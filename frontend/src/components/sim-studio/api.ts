@@ -88,3 +88,37 @@ export function writeLayout(projectId: string, setupId: string, layout: CanvasLa
 export function readSemanticIndex(projectId: string, commit?: string, signal?: AbortSignal): Promise<PrismSemanticIndex> {
     return fetchJson(`${project(projectId)}/semantic-index/identity${commitQuery(commit)}`, { signal }, "Could not load the board's design index");
 }
+
+/** Rebuild the setup's per-rail impedance analyses from its power tree. */
+export function refreshImpedance(projectId: string, setupId: string, etag: string): Promise<SetupRecord> {
+    return fetchJson(`${setup(projectId, setupId)}/pi-ac`, { method: "POST", headers: { "If-Match": etag } });
+}
+
+const runPath = (projectId: string, runId: string) =>
+    `/api/projects/${encodeURIComponent(projectId)}/sim/a0/runs/${encodeURIComponent(runId)}`;
+
+/** Plane voltage of a pi-ac run at one frequency, 1 A into `drive`. */
+export function submitField(projectId: string, runId: string, fHz: number, drive: string): Promise<SimRun> {
+    return fetchJson(`${runPath(projectId, runId)}/field`, json("POST", { f_hz: fHz, drive }));
+}
+
+/** A pi-ac run's frozen setup with `operations` applied; the saved setup is untouched. */
+export function submitWhatIf(projectId: string, runId: string, operations: JsonPatchOperation[]): Promise<SimRun> {
+    return fetchJson(`${runPath(projectId, runId)}/what-if`, json("POST", { operations }));
+}
+
+export function listChildren(projectId: string, runId: string): Promise<SimRun[]> {
+    return fetchJson(`${runPath(projectId, runId)}/children`);
+}
+
+export function readResult<T>(projectId: string, runId: string): Promise<T> {
+    return fetchJson(`${runPath(projectId, runId)}/result`);
+}
+
+export function readRunSetup(projectId: string, runId: string): Promise<SimSetup> {
+    return fetchJson(`${runPath(projectId, runId)}/setup`);
+}
+
+export function runFileUrl(projectId: string, runId: string, path: string): string {
+    return `${runPath(projectId, runId)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}

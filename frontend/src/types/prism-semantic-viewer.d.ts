@@ -192,8 +192,35 @@ export interface PrismSemanticBoardMode {
     /** The operation under a client point, its binding and overlay value; null off the analytic copper. */
     analyticAt(clientX: number, clientY: number): Promise<PrismAnalyticHit | null>;
     analyticStats(): PrismAnalyticStats | null;
+    /** Read a simulation mesh pack and keep it under `key` (default its label); packs of one group show together. */
+    loadMeshPack?(bytes: ArrayBuffer | Uint8Array, options?: { key?: string }): Promise<PrismMeshPackSummary | null>;
+    /** Show the pack under `key` (with its group), or no mesh for null. */
+    setMeshPack?(key: string | null): PrismMeshPackSummary | null;
+    /** Change how the mesh looks; returns the style in force. */
+    setMeshStyle?(style: Partial<PrismMeshStyle>): PrismMeshStyle;
+    meshPacks?(): PrismMeshPackSummary[];
+    unloadMeshPack?(key: string): void;
     /** Back to mesh copper. */
     unloadAnalyticPack(): void;
+}
+
+export interface PrismMeshPackSummary {
+    key: string;
+    label: string;
+    group: string | null;
+    elements: number;
+    /** Fields the mesh can be coloured by, with their finite ranges. */
+    fields: { name: string; unit?: string; scope: "element" | "layer"; range: [number, number] | null }[];
+}
+
+export interface PrismMeshStyle {
+    edges: "copper" | "all" | "off";
+    pieces: "layers" | "domain" | "none";
+    markers: boolean;
+    /** An element field to colour by, or null (plain). */
+    colorBy: string | null;
+    colormap: string | string[];
+    range: [number, number] | null;
 }
 
 export interface PrismAnalyticStyle {

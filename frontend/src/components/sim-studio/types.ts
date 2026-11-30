@@ -73,6 +73,32 @@ export interface DcDropAnalysis {
     settings?: Record<string, unknown>;
 }
 
+/** A load the impedance check judges: a part's pads on the rail and the reference. */
+export interface PiAcLoad {
+    id: string;
+    part: string;
+    rail: string;
+    target?: string;
+}
+
+/** The impedance check and plane noise of rails (one per rail, from the power tree). */
+export interface PiAcAnalysis {
+    id: string;
+    kind: "pi-ac";
+    rails: string[];
+    reference?: string;
+    loads: PiAcLoad[];
+    vrm?: string;
+    probes?: string[];
+    settings?: Record<string, unknown>;
+}
+
+export type Analysis = DcDropAnalysis | PiAcAnalysis;
+
+export type ImpedanceTarget =
+    | { id: string; port: string; kind: "flat"; z_ohm: number; band?: { f_min_hz: number; f_max_hz: number } }
+    | { id: string; port: string; kind: "mask"; points: { f_hz: number; z_ohm: number }[] };
+
 export interface SimSetup {
     schema: "prism.sim.setup";
     version: "a0";
@@ -86,7 +112,9 @@ export interface SimSetup {
     loads: Load[];
     converters: Converter[];
     probes: Probe[];
-    analyses: DcDropAnalysis[];
+    ports?: unknown[];
+    targets?: ImpedanceTarget[];
+    analyses: Analysis[];
 }
 
 export interface SetupSource {
@@ -152,7 +180,12 @@ export interface SimRun {
     /** Why a failed or cancelled run stopped. */
     message?: string;
     created_at: string;
+    /** A child run (a field view or a what-if) names its parent and what it varies. */
+    parent_run_id?: string;
+    variant?: RunVariant | null;
 }
+
+export type RunVariant = { field: { f_hz: number; drive: string } } | { what_if: JsonPatchOperation[] };
 
 export type JsonPatchOperation =
     | { op: "add" | "replace" | "test"; path: string; value: unknown }
