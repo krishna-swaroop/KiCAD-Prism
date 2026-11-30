@@ -199,6 +199,8 @@ export interface PrismSemanticBoardMode {
     /** Change how the mesh looks; returns the style in force. */
     setMeshStyle?(style: Partial<PrismMeshStyle>): PrismMeshStyle;
     meshPacks?(): PrismMeshPackSummary[];
+    cameraState?(): { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number };
+    setCameraState?(state: { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number }): void;
     unloadMeshPack?(key: string): void;
     /** Back to mesh copper. */
     unloadAnalyticPack(): void;
@@ -209,6 +211,8 @@ export interface PrismMeshPackSummary {
     label: string;
     group: string | null;
     elements: number;
+    /** Per conductor on the slice: its net and how many triangles draw its copper. */
+    layers?: { sliceKey: string; netKey: string; pieceTriangles: number; fields: string[] }[];
     /** Fields the mesh can be coloured by, with their finite ranges. */
     fields: { name: string; unit?: string; scope: "element" | "layer"; range: [number, number] | null }[];
 }

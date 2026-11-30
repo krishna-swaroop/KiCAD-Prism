@@ -25,7 +25,7 @@ const result: PiResult = {
 
 vi.mock("../api", () => ({
     readPiSites: vi.fn(async () => [{ analysis_id: "z-1v1", rails: ["1v1"], reference: "GND", sites: [
-        { part: "C1", rail: "1v1", value: "100nF", library_ref: "Device:C", source: "override",
+        { part: "C1", rail: "1v1", value: "1uF", library_ref: "Device:C", source: "override",
           model: { kind: "capacitor", ac: { kind: "rlc", capacitance_f: 1e-7, esr_ohm: 0.02, esl_h: 4e-10 } } },
         { part: "C13", rail: "1v1", value: "10uF", library_ref: "Device:C", source: null, model: null },
     ] }]),
@@ -70,7 +70,8 @@ describe("ImpedanceView", () => {
         render(<ImpedanceView {...props()} />);
         expect(await screen.findByText("−6.9 dB")).toBeTruthy();
         await waitFor(() => expect(screen.getByTestId("chart").textContent).toBe("With parts,Target"));
-        expect(await screen.findByText("100 nF · 20 mΩ · 400 pH")).toBeTruthy();
+        const model = await screen.findByText("100 nF · 20 mΩ · 400 pH");
+        expect(model.getAttribute("title")).toBe("Capacitance differs from the part's value");
         expect(screen.getByText("open")).toBeTruthy();
         expect(screen.getByText("−0.2 dB")).toBeTruthy();
         expect(screen.getByText("−1.1 dB")).toBeTruthy();

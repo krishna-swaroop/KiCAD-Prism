@@ -45,7 +45,7 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
     const open_ = rows.filter((site) => !site.model?.ac).length;
     return (
         <div className="space-y-2 text-xs">
-            <div className="text-muted-foreground">{sites.length} parts{open_ ? ` · ${open_} open` : ""}</div>
+            {listed?.key === key && <div className="text-muted-foreground">{sites.length} parts{open_ ? ` · ${open_} open` : ""}</div>}
             <table className="w-full">
                 <thead className="text-muted-foreground">
                     <tr><th className="py-1 text-left font-normal">Part</th><th className="text-left font-normal">Value</th>
@@ -62,7 +62,10 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
                                         onClick={() => setOpen(open === site.part ? null : site.part)}>{site.part}</button>
                                 </td>
                                 <td className="truncate">{site.value}</td>
-                                <td className={cn("truncate", !site.model?.ac && "text-warning")}>{site.model?.ac ? modelLabel(site.model) : "open"}</td>
+                                <td className={cn("truncate", (!site.model?.ac || disagrees(site)) && "text-warning")}
+                                    title={disagrees(site) ? "Capacitance differs from the part's value" : undefined}>
+                                    {site.model?.ac ? modelLabel(site.model) : "open"}
+                                </td>
                                 <td className="text-right tabular-nums">{effect?.delta == null ? "" : formatDb(effect.delta)}</td>
                             </tr>,
                             open === site.part && (
@@ -80,6 +83,14 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
             </table>
         </div>
     );
+}
+
+/** An RLC model whose capacitance is more than 20 % from the value the part states. */
+function disagrees(site: api.PiSite): boolean {
+    const ac = site.model?.ac;
+    const stated = parseCapacitance(site.value);
+    if (!ac || ac.kind !== "rlc" || stated === null) return false;
+    return Math.abs(Number(ac.capacitance_f) / stated - 1) > 0.2;
 }
 
 function ModelEditor({ site, same, canEdit, boardId, onSave }: {

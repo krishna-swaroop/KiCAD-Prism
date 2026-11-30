@@ -121,7 +121,7 @@ export function ImpedanceView(props: PiViewProps) {
                     )}
                 </div>
                 <div className="min-h-0 flex-[2] border-t">
-                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={fields[0] ?? null} canMutate={canMutate} visible={visible} />
+                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={fields[0] ?? null} net={row ? railName(setup, row.analysis) : undefined} canMutate={canMutate} visible={visible} />
                 </div>
             </div>
             <aside className="flex w-80 shrink-0 flex-col border-l">

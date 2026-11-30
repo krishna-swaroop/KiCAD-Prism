@@ -47,7 +47,7 @@ export function NoiseView(props: PiViewProps) {
                     {result && !result.summary.modes.length && <span className="px-2 py-3 text-xs text-muted-foreground">No modes</span>}
                 </div>
                 <div className="min-h-0 flex-1">
-                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={shown} canMutate={canMutate} visible={visible} />
+                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={shown} net={row ? railName(setup, row.analysis) : undefined} canMutate={canMutate} visible={visible} />
                 </div>
             </div>
             <aside className="w-80 shrink-0 overflow-y-auto border-l p-2">
