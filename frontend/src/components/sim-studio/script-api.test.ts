@@ -119,4 +119,22 @@ describe("window.prismSimStudio", () => {
         remove();
         expect(window.prismSimStudio).toBeUndefined();
     });
+
+    it("refreshes the impedance checks with the ETag it read and filters a run's findings", async () => {
+        fetchJson.mockResolvedValueOnce(record(2)).mockResolvedValueOnce(record(3));
+        const scriptApi = createSimStudioScriptApi("prj 1", hooks);
+        await scriptApi.refreshImpedance("sup_1");
+        const [url, init] = fetchJson.mock.calls[1] as [string, RequestInit];
+        expect(url).toBe(`${SETUP}/pi-ac`);
+        expect(init.headers).toEqual({ "If-Match": '"simsetup:sup_1:2"' });
+        expect(hooks.onChange).toHaveBeenCalledWith("sup_1");
+
+        const findings = [
+            { kind: "over_target", severity: "fail", load: "a", objects: [] },
+            { kind: "anti_resonance", severity: "warn", load: "b", objects: [] },
+        ];
+        fetchJson.mockResolvedValueOnce({ summary: { findings } });
+        expect((await scriptApi.findings("run_1", { severity: "warn" })).map((item) => item.load)).toEqual(["b"]);
+        expect(fetchJson.mock.calls[2][0]).toBe("/api/projects/prj%201/sim/a0/runs/run_1/result");
+    });
 });
