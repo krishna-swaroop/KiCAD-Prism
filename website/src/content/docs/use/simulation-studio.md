@@ -129,15 +129,26 @@ part reruns in seconds.
 - The chart plots a load's impedance **With parts**, **Without derating**, on
   the **Bare board**, and its **Target**, with the findings pinned on it.
   Select a point to pick a frequency, then **Board at** that frequency to see
-  the plane voltage on the board for 1 A drawn by the load.
-- **Parts** lists the parts by how much the margin drops if each is
+  the plane voltage for 1 A drawn by the load. The board shows one copper
+  layer at a time from above; pick the layer in its corner.
+- **Parts** lists every two-pin part between the rail and ground, with its
+  value and model, and after a run, how much the margin drops if each is
   removed. **Findings** lists what the check found, such as a load over its
   target or an anti-resonance between two parts. **Target** sets a load's
   target impedance and, optionally, the frequency it applies up to.
 
-Parts need an AC model (capacitance, ESR and ESL, or a measured file) in the
-setup. Pre-flight lists the footprints without one; the check leaves them
-open.
+### Give parts a model
+
+A part without a model is **open**: the check leaves its footprint empty.
+Select a part in **Parts** to give it a capacitance, ESR and ESL, and
+optionally its dielectric. The capacitance starts from the part's value
+when the value states one; ESR and ESL come from the part's datasheet and
+are never filled in for you. **All** applies the model to every part with
+the same value and symbol on the rail. A model whose capacitance is more
+than 20 % from the part's value is marked.
+
+Measured models (Touchstone or SPICE files) are set through the script API
+for now.
 
 ## Read the plane noise
 
