@@ -149,6 +149,12 @@ are never filled in for you. **All** applies the model to every part with
 the same value and symbol on the rail. A model whose capacitance is more
 than a factor of two from the part's value is marked.
 
+The rail's regulator is listed above the parts. Without a model its port is
+left open, so nothing holds the impedance down at low frequency. Give it a
+**Network** model (R0, L out, R flat and L skew, from its output impedance)
+or an **AVP** model (the droop resistance inside the control loop's band,
+and the loop's band) from its datasheet or a measurement.
+
 Measured models (Touchstone or SPICE files) are set through the script API
 for now.
 

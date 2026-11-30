@@ -128,7 +128,15 @@ def site_list(setup: SimSetup, facts: BoardFacts) -> list[dict[str, Any]]:
                 parts.append({"part": part, "rail": rail, "value": info.get("value", ""),
                               "library_ref": info.get("library_ref", ""), "model": model,
                               "source": item.source if item else None})
-        out.append({"analysis_id": analysis.id, "rails": analysis.rails, "reference": reference, "sites": parts})
+        regulator = None
+        if analysis.vrm:
+            item = setup.components.get(f"{facts.board_id}:{analysis.vrm}")
+            info = facts.parts.get(analysis.vrm, {})
+            regulator = {"part": analysis.vrm, "value": info.get("value", ""), "library_ref": info.get("library_ref", ""),
+                         "model": item.model.model_dump(mode="json", exclude_none=True) if item and item.model else None,
+                         "source": item.source if item else None}
+        out.append({"analysis_id": analysis.id, "rails": analysis.rails, "reference": reference, "sites": parts,
+                    "regulator": regulator})
     return out
 
 

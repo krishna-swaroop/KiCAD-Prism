@@ -34,18 +34,52 @@ export function rlcComponent(input: RlcInput, previous?: { model?: { derating?: 
     return { source: "override", model: { kind: "capacitor", ac, ...(derating ? { derating } : {}) } };
 }
 
-/** A short label of an RLC model ("100 nF · 20 mΩ · 400 pH"); other kinds by their name. */
+/** A regulator's output impedance (sim contract `NetworkRegulatorModel`, one phase). */
+export interface NetworkInput {
+    r0_ohm: number;
+    l_out_h: number;
+    r_flat_ohm: number;
+    l_skew_h: number;
+}
+
+/** Adaptive voltage positioning (sim contract `AvpRegulatorModel`). */
+export interface AvpInput {
+    f_loop_lo_hz: number;
+    f_loop_hi_hz: number;
+    r_droop_ohm: number;
+    l_out_h: number;
+    l_skew_h: number;
+}
+
+/** The setup component of a regulator with a one-phase network or an AVP model. */
+export function regulatorComponent(input: { network: NetworkInput } | { avp: AvpInput }) {
+    const ac = "network" in input
+        ? { kind: "vrm", phases: [{ percent: 100, ...input.network }] }
+        : { kind: "vrm-avp", ...input.avp };
+    return { source: "override", model: { kind: "regulator", ac } };
+}
+
+const fmt = (v: number, units: [number, string][]) => {
+    const [scale, unit] = units.find(([s]) => v >= s) ?? units[units.length - 1];
+    return `${Number((v / scale).toPrecision(3))} ${unit}`;
+};
+const OHM: [number, string][] = [[1, "Ω"], [1e-3, "mΩ"], [1e-6, "µΩ"]];
+const HENRY: [number, string][] = [[1e-6, "µH"], [1e-9, "nH"], [1e-12, "pH"]];
+
+/** A short label of a model ("100 nF · 20 mΩ · 400 pH", "network · 2 mΩ · 5 nH"); other kinds by their name. */
 export function modelLabel(model: { ac?: Record<string, unknown> } | null | undefined): string {
     const ac = model?.ac;
     if (!ac) return "—";
+    if (ac.kind === "vrm") {
+        const phases = (ac.phases as Record<string, number>[] | undefined) ?? [];
+        const one = phases[0];
+        return one ? `network · ${fmt(one.r0_ohm, OHM)} · ${fmt(one.l_out_h, HENRY)}${phases.length > 1 ? ` · ${phases.length} phases` : ""}` : "network";
+    }
+    if (ac.kind === "vrm-avp") return `AVP · ${fmt(Number(ac.r_droop_ohm), OHM)} droop`;
     if (ac.kind !== "rlc") return String(ac.kind);
-    const fmt = (v: number, units: [number, string][]) => {
-        const [scale, unit] = units.find(([s]) => v >= s) ?? units[units.length - 1];
-        return `${Number((v / scale).toPrecision(3))} ${unit}`;
-    };
     return [
         fmt(Number(ac.capacitance_f), [[1e-6, "µF"], [1e-9, "nF"], [1e-12, "pF"]]),
-        fmt(Number(ac.esr_ohm), [[1, "Ω"], [1e-3, "mΩ"], [1e-6, "µΩ"]]),
+        fmt(Number(ac.esr_ohm), OHM),
         fmt(Number(ac.esl_h), [[1e-9, "nH"], [1e-12, "pH"]]),
     ].join(" · ");
 }

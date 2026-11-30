@@ -28,7 +28,7 @@ vi.mock("../api", () => ({
         { part: "C1", rail: "1v1", value: "4.7uF", library_ref: "Device:C", source: "override",
           model: { kind: "capacitor", ac: { kind: "rlc", capacitance_f: 1e-7, esr_ohm: 0.02, esl_h: 4e-10 } } },
         { part: "C13", rail: "1v1", value: "10uF", library_ref: "Device:C", source: null, model: null },
-    ] }]),
+    ], regulator: { part: "U4", value: "LDO", library_ref: "Reg:LDO", source: null, model: null } }]),
     readResult: vi.fn(async () => result),
     listChildren: vi.fn(async () => []),
     submitField: vi.fn(async () => ({})),
@@ -72,7 +72,7 @@ describe("ImpedanceView", () => {
         await waitFor(() => expect(screen.getByTestId("chart").textContent).toBe("With parts,Target"));
         const model = await screen.findByText("100 nF · 20 mΩ · 400 pH");
         expect(model.getAttribute("title")).toBe("Capacitance differs from the part's value");
-        expect(screen.getByText("open")).toBeTruthy();
+        expect(screen.getAllByText("open").length).toBe(2);
         expect(screen.getByText("−0.2 dB")).toBeTruthy();
         expect(screen.getByText("−1.1 dB")).toBeTruthy();
     });
@@ -90,6 +90,22 @@ describe("ImpedanceView", () => {
         expect(next.model.ac.capacitance_f).toBeCloseTo(1e-5);
         expect(next.model.ac.esr_ohm).toBeCloseTo(0.005);
         expect(next.model.ac.esl_h).toBeCloseTo(5e-10);
+    });
+
+    it("gives the regulator a network model from the values entered", async () => {
+        const onSetup = vi.fn(async () => undefined);
+        render(<ImpedanceView {...props({ onSetup })} />);
+        fireEvent.click(await screen.findByText("U4"));
+        for (const [label, value] of [["R0, mΩ", "2"], ["L out, nH", "5"], ["R flat, mΩ", "1"], ["L skew, nH", "1"]]) {
+            fireEvent.change(screen.getByLabelText(label), { target: { value } });
+        }
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(onSetup).toHaveBeenCalled());
+        const change = (onSetup.mock.calls[0] as unknown as [(s: SimSetup) => SimSetup])[0];
+        const next = change(setup).components["main:U4"] as { model: { kind: string; ac: { kind: string; phases: Record<string, number>[] } } };
+        expect(next.model.kind).toBe("regulator");
+        expect(next.model.ac.phases[0].r0_ohm).toBeCloseTo(0.002);
+        expect(next.model.ac.phases[0].l_out_h).toBeCloseTo(5e-9);
     });
 
     it("offers the checks from the tree when the setup has none", () => {

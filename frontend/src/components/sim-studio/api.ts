@@ -138,6 +138,8 @@ export interface PiSites {
     rails: string[];
     reference: string;
     sites: PiSite[];
+    /** The check's regulator (the rail's source part), when it has one. */
+    regulator: Omit<PiSite, "rail"> | null;
 }
 
 export function readPiSites(projectId: string, setupId: string): Promise<PiSites[]> {

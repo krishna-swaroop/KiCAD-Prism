@@ -113,6 +113,8 @@ class PiAcSitesTest(unittest.TestCase):
         c4 = listed[0]["sites"][0]
         self.assertEqual((c4["source"], c4["model"]["ac"]["kind"]), ("component-db", "rlc"))
         self.assertIsNone(listed[0]["sites"][2]["model"])
+        regulator = listed[0]["regulator"]
+        self.assertEqual((regulator["part"], regulator["model"]["ac"]["kind"]), ("U5", "vrm"))
 
 
 class PiAcDraftingTest(unittest.TestCase):

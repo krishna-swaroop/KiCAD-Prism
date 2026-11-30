@@ -12,6 +12,7 @@ import * as api from "../api";
 import type { SimSetup } from "../types";
 
 import { formatDb, partEffects, type PiResult } from "./pi-result";
+import { RegulatorEditor } from "./regulator-editor";
 import { modelLabel, parseCapacitance, rlcComponent } from "./site-models";
 
 const DIELECTRICS = ["c0g", "x5r", "x7r", "x6s", "x7s", "none"];
@@ -39,12 +40,30 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
             .catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
         return () => { cancelled = true; };
     }, [key, projectId, setupId]);
-    const sites = listed?.sites.find((item) => item.analysis_id === analysisId)?.sites ?? [];
+    const check = listed?.sites.find((item) => item.analysis_id === analysisId);
+    const sites = check?.sites ?? [];
+    const regulator = check?.regulator ?? null;
     const effects = useMemo(() => new Map((result && load ? partEffects(result.summary, load) : []).map((e) => [e.part, e])), [load, result]);
     const rows = [...sites].sort((a, b) => (effects.get(a.part)?.delta ?? 0) - (effects.get(b.part)?.delta ?? 0) || a.part.localeCompare(b.part, undefined, { numeric: true }));
     const open_ = rows.filter((site) => !site.model?.ac).length;
     return (
         <div className="space-y-2 text-xs">
+            {regulator && (
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                        <button type="button" className="font-mono hover:underline" aria-expanded={open === `vrm:${regulator.part}`}
+                            onClick={() => setOpen(open === `vrm:${regulator.part}` ? null : `vrm:${regulator.part}`)}>{regulator.part}</button>
+                        <span className="text-muted-foreground">regulator</span>
+                        <span className={cn("ml-auto truncate", !regulator.model?.ac && "text-warning")}>
+                            {regulator.model?.ac ? modelLabel(regulator.model) : "open"}
+                        </span>
+                    </div>
+                    {open === `vrm:${regulator.part}` && (
+                        <RegulatorEditor part={regulator.part} ac={regulator.model?.ac} boardId={setup.bundle.board_id} canEdit={canEdit}
+                            onSave={(change) => onSetup(change).then(() => setOpen(null))} />
+                    )}
+                </div>
+            )}
             {listed?.key === key && <div className="text-muted-foreground">{sites.length} parts{open_ ? ` · ${open_} open` : ""}</div>}
             <table className="w-full">
                 <thead className="text-muted-foreground">
