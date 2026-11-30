@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Loader2, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,10 +13,9 @@ import { useFieldRuns } from "./use-pi-run";
 
 /** Each rail's plane modes (resonances of the bare board) and the transfer impedance between its loads. */
 export function NoiseView(props: PiViewProps) {
-    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRun, running } = props;
+    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRun, running, rail, onRail } = props;
     const rows = useRailRows(projectId, setupId, setup, runs);
-    const [picked, setPicked] = useState<string | null>(null);
-    const row = rows.find((item) => item.analysis.id === picked) ?? rows[0] ?? null;
+    const row = rows.find((item) => item.analysis.id === rail) ?? rows[0] ?? null;
     const parent: SimRun | null = row?.run?.status === "succeeded"
         ? row.run
         : runs.find((run) => run.analysis_id === row?.analysis.id && !run.parent_run_id && run.status === "succeeded") ?? null;
@@ -29,7 +27,7 @@ export function NoiseView(props: PiViewProps) {
     if (!rows.length) return <div className="flex-1" />;
     return (
         <div className="flex min-h-0 flex-1">
-            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={setPicked} show="modes" />
+            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={onRail} show="modes" />
             <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex h-10 shrink-0 items-center gap-3 border-b px-3 text-xs">
                     <span className="font-semibold">{row ? railName(setup, row.analysis) : ""}</span>

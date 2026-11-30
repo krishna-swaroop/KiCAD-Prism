@@ -135,6 +135,13 @@ class PiAcDraftingTest(unittest.TestCase):
         self.assertEqual(z["loads"], [{"id": "mcu", "part": "U1", "rail": "3v3", "target": "mcu-z"}])
         self.assertEqual((z["settings"], z["probes"]), ({"points": 80}, ["TP3"]))
 
+    def test_parts_without_pads_on_the_rail_and_reference_are_not_loads(self) -> None:
+        document = self.tree()
+        document["loads"].append({"id": "pull-up", "rail": "3v3", "terminal": "tp3", "current_a": 0.001,
+                                  "distribution": "uniform", "component": "main:R1"})
+        z = pi_drafting.refresh(document, facts())["analyses"][1]
+        self.assertEqual([load["part"] for load in z["loads"]], ["U1"])
+
     def test_rails_that_lose_their_loads_lose_their_analysis(self) -> None:
         document = pi_drafting.refresh(self.tree())
         document["converters"] = []

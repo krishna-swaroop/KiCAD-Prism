@@ -34,6 +34,9 @@ export type PiViewProps = {
     onRefresh: () => Promise<void>;
     onRun: (analysisId: string) => Promise<void>;
     running: boolean;
+    /** The rail (its pi-ac analysis id) both views show; null is the first. */
+    rail: string | null;
+    onRail: (analysisId: string) => void;
 };
 
 type Curves = { parts: boolean; nominal: boolean; bare: boolean; target: boolean };
@@ -50,10 +53,9 @@ export function useRailRows(projectId: string, setupId: string, setup: SimSetup,
 
 /** Each rail's impedance at its loads against their targets, the parts behind it, and the board at one frequency. */
 export function ImpedanceView(props: PiViewProps) {
-    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running } = props;
+    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running, rail, onRail } = props;
     const rows = useRailRows(projectId, setupId, setup, runs);
-    const [picked, setPicked] = useState<string | null>(null);
-    const row = rows.find((item) => item.analysis.id === picked) ?? rows[0] ?? null;
+    const row = rows.find((item) => item.analysis.id === rail) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
     const load = row?.analysis.loads.find((item) => item.id === loadId) ?? row?.analysis.loads[0] ?? null;
     const [curves, setCurves] = useState<Curves>({ parts: true, nominal: true, bare: false, target: true });
@@ -72,7 +74,7 @@ export function ImpedanceView(props: PiViewProps) {
     const result = row?.result ?? null;
     return (
         <div className="flex min-h-0 flex-1">
-            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={(id) => { setPicked(id); setLoadId(null); setFrequency(null); }} show="margin" />
+            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={(id) => { onRail(id); setLoadId(null); setFrequency(null); }} show="margin" />
             <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1 text-xs">
                     <span className="font-semibold">{row ? railName(setup, row.analysis) : ""}</span>
@@ -186,7 +188,8 @@ function ImpedanceChart({ result, load, target, curves, frequency, findings, onF
             };
         }
         if (frequency !== null && series.length) {
-            (series[0] as { markLine?: object }).markLine = { symbol: "none", silent: true, label: { formatter: formatHz(frequency) },
+            (series[0] as { markLine?: object }).markLine = { symbol: "none", silent: true,
+                label: { formatter: formatHz(frequency), position: "insideEndTop", color: theme.muted },
                 lineStyle: { color: theme.muted }, data: [{ xAxis: frequency }] };
         }
         return {
@@ -200,7 +203,7 @@ function ImpedanceChart({ result, load, target, curves, frequency, findings, onF
             series,
         };
     }, [curves, findings, frequency, load, result, target]);
-    return <EChart option={option} onClick={(params) => {
+    return <EChart option={option} onPlotClick={([hz]) => onFrequency(hz)} onClick={(params) => {
         const point = params.data as [number, number] | { coord?: [number, number] } | undefined;
         const hz = Array.isArray(point) ? point[0] : point?.coord?.[0];
         if (typeof hz === "number") onFrequency(hz);

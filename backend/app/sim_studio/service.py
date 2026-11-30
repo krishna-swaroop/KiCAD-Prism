@@ -214,13 +214,15 @@ class SimStudioService:
         self.runs.read(run_id, project_id)
         return [public_run(row) for row in self.runs.children(run_id)]
 
-    def refresh_impedance(self, project_id: str, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
-        """Rebuild the setup's per-rail pi-ac analyses from its power tree."""
+    def refresh_impedance(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """Rebuild the setup's per-rail pi-ac analyses from its power tree and the board."""
 
         from app.sim_studio import pi_drafting
 
+        project_id = str(project.id)
+        facts = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
         row = self.store.update(project_id, setup_id, expected_revision=expected_revision,
-                                change=lambda old: parse_setup(pi_drafting.refresh(old)).document())
+                                change=lambda old: parse_setup(pi_drafting.refresh(old, facts)).document())
         return record(row)
 
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:

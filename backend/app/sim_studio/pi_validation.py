@@ -78,10 +78,11 @@ def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dic
               warning: Report) -> None:
     """What the run will assume: loads with no target, sites with no model."""
 
-    for index, load in enumerate(analysis.loads):
-        if load.target is None:
-            warning("load-without-target", f"{path}/loads/{index}/target",
-                    f"Load {load.id!r} has no target, so it gets curves but no verdict.")
+    untargeted = [load.part for load in analysis.loads if load.target is None]
+    if untargeted:
+        warning("load-without-target", f"{path}/loads",
+                f"{len(untargeted)} load(s) have no target, so they get curves but no verdict: {', '.join(untargeted[:12])}"
+                + ("..." if len(untargeted) > 12 else "."))
     reference = analysis.reference or DEFAULT_REFERENCE
     named = {load.part for load in analysis.loads} | {analysis.vrm or ""} | set(analysis.probes or [])
     modelled = {ref.partition(":")[2] for ref, item in setup.components.items() if _has_ac(item.model)}

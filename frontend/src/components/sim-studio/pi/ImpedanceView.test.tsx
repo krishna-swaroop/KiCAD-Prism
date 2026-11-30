@@ -55,7 +55,7 @@ const run = { run_id: "run_1", setup_id: "sup", analysis_id: "z-1v1", status: "s
 function props(overrides: Partial<Parameters<typeof ImpedanceView>[0]> = {}) {
     return {
         projectId: "p", setupId: "sup", setup, runs: [run], commit: "c", canMutate: true, visible: true,
-        onSetup: vi.fn(async () => undefined), onRefresh: vi.fn(async () => undefined), onRun: vi.fn(async () => undefined), running: false,
+        onSetup: vi.fn(async () => undefined), onRefresh: vi.fn(async () => undefined), onRun: vi.fn(async () => undefined), running: false, rail: null, onRail: vi.fn(),
         ...overrides,
     };
 }

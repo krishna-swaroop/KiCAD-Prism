@@ -194,10 +194,10 @@ async def refresh_impedance(
 ) -> dict[str, Any]:
     """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    project = get_project_for_role_or_404(project_id, user.role)
     expected = _expected(request, setup_id)
-    with errors.caller_errors((ValueError, 400)):
-        record = await _run(lambda: sim_studio.refresh_impedance(project_id, setup_id, expected))
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        record = await _run(lambda: sim_studio.refresh_impedance(project, setup_id, expected))
     return _with_etag(record, response)
 
 

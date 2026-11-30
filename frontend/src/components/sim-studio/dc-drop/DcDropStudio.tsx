@@ -357,6 +357,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     }, [projectId]);
     const [submitting, setSubmitting] = useState(false);
+    const [piRail, setPiRail] = useState<string | null>(null);
     const runAnalysis = useCallback(async (analysisId: string) => {
         setSubmitting(true);
         try {
@@ -465,7 +466,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     return (
                         <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
                             canMutate={canMutate} visible={active} onSetup={editSetup} onRefresh={refreshImpedance} onRun={runAnalysis}
-                            running={submitting} />
+                            running={submitting} rail={piRail} onRail={setPiRail} />
                     );
                 })()}
                 {/* Results stay mounted once opened (hidden on Setup), so switching tabs keeps the

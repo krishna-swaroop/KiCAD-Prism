@@ -150,5 +150,7 @@ export function formatOhm(ohm: number): string {
 }
 
 export function formatDb(db: number): string {
-    return `${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB`;
+    const shown = Math.abs(db).toFixed(1);
+    if (shown === "0.0") return "0.0 dB";
+    return `${db >= 0 ? "+" : "−"}${shown} dB`;
 }
