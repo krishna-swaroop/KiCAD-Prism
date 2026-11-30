@@ -1764,6 +1764,7 @@ class ReleaseStudioPostgresSchemaTests(unittest.TestCase):
                 (143, "kicad_libraries"),
                 (144, "kicad_library_failed_commit"),
                 (145, "project_import_branch"),
+                (146, "sim_run_variants"),
             ],
         )
 

@@ -2393,6 +2393,12 @@ class FailingFeed(TypedDict, total=True):
     since: str | None
 
 
+class FieldRunRequest(TypedDict, total=True):
+    """Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part)."""
+    drive: str
+    f_hz: float
+
+
 class FileItem(TypedDict, total=True):
     is_dir: bool
     modified_date: str
@@ -7635,6 +7641,11 @@ class WebhookView(TypedDict, total=False):
     url: str
 
 
+class WhatIfRequest(TypedDict, total=True):
+    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+    operations: list[dict[str, Any]]
+
+
 class WorkItemChange(TypedDict, total=False):
     action: str | None
     clear_recheck: bool
@@ -10313,6 +10324,14 @@ class GeneratedClient:
             query={"limit": limit, "min_duration_ms": min_duration_ms, "status_min": status_min, "route_prefix": route_prefix},
         )
 
+    def list_run_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
+        """List Run Children"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children",
+            path_params={"project_id": project_id, "run_id": run_id},
+        )
+
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         """List Runs"""
         return self._request(
@@ -11018,6 +11037,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def refresh_impedance(self, project_id: str, setup_id: str) -> dict[str, Any]:
+        """Refresh Impedance"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def refresh_library(self, name: str) -> LibraryView:
         """Read a path library's folder again"""
         return self._request(
@@ -11632,12 +11659,30 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def submit_field(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit Field"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field",
+            path_params={"project_id": project_id, "run_id": run_id},
+            body=body,
+        )
+
     def submit_setup(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Submit Setup"""
         return self._request(
             "POST",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/submit",
             path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def submit_what_if(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit What If"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if",
+            path_params={"project_id": project_id, "run_id": run_id},
             body=body,
         )
 

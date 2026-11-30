@@ -55,7 +55,19 @@ def prune_meshes(keep: int | None = None, *, now: float | None = None) -> int:
         for path in stale:
             path.unlink(missing_ok=True)
             removed += 1
+        removed += _prune_extractions(project / "pi-ac", keep)
     return removed
+
+
+def _prune_extractions(root: Path, keep: int) -> int:
+    """pi-ac keeps one folder per extraction key; keep the newest ``keep``."""
+
+    if not root.is_dir():
+        return 0
+    folders = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    for folder in folders[max(keep, 0):]:
+        shutil.rmtree(folder, ignore_errors=True)
+    return len(folders[max(keep, 0):])
 
 
 def _remove_orphan_runs(root: Path, known: set[str]) -> int:

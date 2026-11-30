@@ -205,6 +205,24 @@ class SimStudioService:
         return runs.submit(project, setup_id, expected_revision, analysis_id, actor,
                            self._facts, setups=self.store, runs=self.runs)
 
+    def submit_child(self, project: Any, run_id: str, variant: dict[str, Any], actor: str) -> dict[str, Any]:
+        from app.sim_studio import runs
+
+        return runs.submit_child(project, run_id, variant, actor, self._facts, runs=self.runs)
+
+    def list_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
+        self.runs.read(run_id, project_id)
+        return [public_run(row) for row in self.runs.children(run_id)]
+
+    def refresh_impedance(self, project_id: str, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """Rebuild the setup's per-rail pi-ac analyses from its power tree."""
+
+        from app.sim_studio import pi_drafting
+
+        row = self.store.update(project_id, setup_id, expected_revision=expected_revision,
+                                change=lambda old: parse_setup(pi_drafting.refresh(old)).document())
+        return record(row)
+
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         return [public_run(row) for row in self.runs.list(project_id)]
 

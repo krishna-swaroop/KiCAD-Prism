@@ -13410,6 +13410,29 @@
         "title": "FailingFeed",
         "type": "object"
       },
+      "FieldRunRequest": {
+        "additionalProperties": false,
+        "description": "Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part).",
+        "properties": {
+          "drive": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Drive",
+            "type": "string"
+          },
+          "f_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "F Hz",
+            "type": "number"
+          }
+        },
+        "required": [
+          "f_hz",
+          "drive"
+        ],
+        "title": "FieldRunRequest",
+        "type": "object"
+      },
       "FileItem": {
         "properties": {
           "is_dir": {
@@ -17969,6 +17992,47 @@
           "max"
         ],
         "title": "JobUpdateRate",
+        "type": "object"
+      },
+      "JsonPatchOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "remove",
+              "replace",
+              "move",
+              "copy",
+              "test"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "op",
+          "path"
+        ],
+        "title": "JsonPatchOperation",
         "type": "object"
       },
       "KicadDblBundle": {
@@ -42691,6 +42755,26 @@
         "title": "WebhookView",
         "type": "object"
       },
+      "WhatIfRequest": {
+        "additionalProperties": false,
+        "description": "JSON Patch on the parent run's frozen setup (part models, targets, settings).",
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/JsonPatchOperation"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "WhatIfRequest",
+        "type": "object"
+      },
       "WorkItemChange": {
         "additionalProperties": false,
         "properties": {
@@ -57568,6 +57652,127 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children": {
+      "get": {
+        "description": "A run's field views and what-ifs, newest first.",
+        "operationId": "list_run_children",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Run Children",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Children",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field": {
+      "post": {
+        "description": "Queue the plane voltage of a pi-ac run at one frequency, 1 A into one part.",
+        "operationId": "submit_field",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Field",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Field",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/files/{path}": {
       "get": {
         "operationId": "read_result_file",
@@ -57778,6 +57983,70 @@
           }
         },
         "summary": "Read Run Setup",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if": {
+      "post": {
+        "description": "Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed.",
+        "operationId": "submit_what_if",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatIfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit What If",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit What If",
         "tags": [
           "sim-studio"
         ]
@@ -58211,6 +58480,60 @@
           }
         },
         "summary": "Write Layout",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac": {
+      "post": {
+        "description": "Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree.",
+        "operationId": "refresh_impedance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Impedance",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Impedance",
         "tags": [
           "sim-studio"
         ]

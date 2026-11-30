@@ -18,7 +18,7 @@ from app.api._helpers import get_project_for_role_or_404
 from app.core import errors, preconditions
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.sim_studio.models import DraftSetupRequest, SubmitSetupRequest
+from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
 from app.sim_studio import runs
 from app.sim_studio.service import sim_studio
 from app.sim_studio.store import ETAG_KIND
@@ -187,6 +187,20 @@ async def submit_setup(
         return await _run(lambda: sim_studio.submit(project, setup_id, expected, body.analysis_id, user.email))
 
 
+@router.post(SETUP + "/pi-ac")
+async def refresh_impedance(
+    project_id: str, setup_id: str, request: Request, response: Response,
+    user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
+
+    get_project_for_role_or_404(project_id, user.role)
+    expected = _expected(request, setup_id)
+    with errors.caller_errors((ValueError, 400)):
+        record = await _run(lambda: sim_studio.refresh_impedance(project_id, setup_id, expected))
+    return _with_etag(record, response)
+
+
 RUNS = "/projects/{project_id}/sim/a0/runs"
 RUN = RUNS + "/{run_id}"
 
@@ -201,6 +215,41 @@ async def list_runs(project_id: str, user: AuthenticatedUser = Depends(require_v
 async def read_run(project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
     get_project_for_role_or_404(project_id, user.role)
     return await _run(lambda: sim_studio.read_run(project_id, run_id))
+
+
+@router.get(RUN + "/children")
+async def list_run_children(
+    project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[dict[str, Any]]:
+    """A run's field views and what-ifs, newest first."""
+
+    get_project_for_role_or_404(project_id, user.role)
+    return await _run(lambda: sim_studio.list_children(project_id, run_id))
+
+
+@router.post(RUN + "/field", status_code=202)
+async def submit_field(
+    project_id: str, run_id: str, body: FieldRunRequest, user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Queue the plane voltage of a pi-ac run at one frequency, 1 A into one part."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    variant = {"field": body.model_dump(mode="json")}
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
+
+
+@router.post(RUN + "/what-if", status_code=202)
+async def submit_what_if(
+    project_id: str, run_id: str, body: WhatIfRequest, user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    operations = [op.model_dump(mode="json", by_alias=True, exclude_none=True) for op in body.operations]
+    variant = {"what_if": operations}
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
 
 
 @router.get(RUN + "/setup")
@@ -237,7 +286,8 @@ async def read_result_file(
 ) -> FileResponse:
     get_project_for_role_or_404(project_id, user.role)
     row = await _run(lambda: sim_studio.run_row(project_id, run_id))
-    return FileResponse(runs.result_file(row, path), media_type="application/json")
+    media = "application/json" if path.endswith(".json") else "application/octet-stream"
+    return FileResponse(runs.result_file(row, path), media_type=media)
 
 
 @router.get(

@@ -1,0 +1,102 @@
+"""Checks of a ``pi-ac`` analysis: its loads, regulator and probes against the
+board, its targets, and (at preflight) which decoupling sites have no model.
+
+A site is a two-pin part with one pad on a solved rail and one on the
+reference: the engine puts a port on every one, populated or not.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from app.sim_studio.board_facts import BoardFacts
+from app.sim_studio.models import PiAcAnalysis, SimSetup
+
+Report = Callable[..., None]
+
+DEFAULT_REFERENCE = "GND"
+
+
+def part_nets(facts: BoardFacts, part: str) -> set[str]:
+    prefix = f"{part}."
+    return {net for key, net in facts.pad_nets.items() if key.startswith(prefix) and net}
+
+
+def sites(facts: BoardFacts, rail_net: str, reference: str) -> list[str]:
+    """Two-pin parts between ``rail_net`` and ``reference``, by reference designator."""
+
+    pads: dict[str, list[str]] = {}
+    for key, net in facts.pad_nets.items():
+        pads.setdefault(key.partition(".")[0], []).append(net)
+    return sorted(part for part, nets in pads.items() if len(nets) == 2 and set(nets) == {rail_net, reference})
+
+
+def check(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
+          error: Report, warning: Report) -> None:
+    """Board and setup references of one ``pi-ac`` analysis."""
+
+    reference = analysis.reference or DEFAULT_REFERENCE
+    if reference not in facts.nets:
+        error("unknown-net", f"{path}/reference", f"Reference {reference!r} is not a net on the board.")
+    targets = {target.id: target for target in setup.targets or []}
+    ids = [load.id for load in analysis.loads]
+    for index, load in enumerate(analysis.loads):
+        here = f"{path}/loads/{index}"
+        if ids.count(load.id) > 1:
+            error("duplicate-id", f"{here}/id", f"Load id {load.id!r} is used more than once.")
+        if load.rail not in analysis.rails:
+            error("load-rail-not-solved", f"{here}/rail", f"Load {load.id!r} is on rail {load.rail!r}, which this analysis does not solve.")
+        _part_on_rail(f"Load {load.id!r}", load.part, rail_nets.get(load.rail), reference, f"{here}/part", facts, error)
+        if load.target is not None and load.target not in targets:
+            error("unknown-target", f"{here}/target", f"Load {load.id!r} is judged against {load.target!r}, which is not a target.")
+    solved = {rail_nets[rail] for rail in analysis.rails if rail in rail_nets}
+    for label, part, at in [("Regulator", analysis.vrm, f"{path}/vrm")] + [
+        ("Probe", probe, f"{path}/probes/{index}") for index, probe in enumerate(analysis.probes or [])
+    ]:
+        if part and part not in facts.components:
+            error("unknown-component", at, f"{label} {part!r} is not a component on the board.")
+        elif part and not part_nets(facts, part) & solved:
+            error("part-not-on-rail", at, f"{label} {part!r} has no pad on a rail this analysis solves.")
+    settings = analysis.settings
+    if settings and settings.f_min_hz and settings.f_max_hz and settings.f_min_hz >= settings.f_max_hz:
+        error("band-order", f"{path}/settings", "f_min_hz is not below f_max_hz.")
+
+
+def _part_on_rail(owner: str, part: str, rail_net: str | None, reference: str, path: str, facts: BoardFacts,
+                  error: Report) -> None:
+    if part not in facts.components:
+        error("unknown-component", path, f"{owner}: {part!r} is not a component on the board.")
+        return
+    nets = part_nets(facts, part)
+    if rail_net and rail_net not in nets:
+        error("part-not-on-rail", path, f"{owner}: {part} has no pad on {rail_net}.")
+    elif reference not in nets:
+        error("part-not-on-reference", path, f"{owner}: {part} has no pad on {reference}.")
+
+
+def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
+              warning: Report) -> None:
+    """What the run will assume: loads with no target, sites with no model."""
+
+    for index, load in enumerate(analysis.loads):
+        if load.target is None:
+            warning("load-without-target", f"{path}/loads/{index}/target",
+                    f"Load {load.id!r} has no target, so it gets curves but no verdict.")
+    reference = analysis.reference or DEFAULT_REFERENCE
+    named = {load.part for load in analysis.loads} | {analysis.vrm or ""} | set(analysis.probes or [])
+    modelled = {ref.partition(":")[2] for ref, item in setup.components.items() if _has_ac(item.model)}
+    for rail in analysis.rails:
+        net = rail_nets.get(rail)
+        if not net:
+            continue
+        bare = [part for part in sites(facts, net, reference) if part not in named and part not in modelled]
+        if bare:
+            warning("sites-without-model", f"{path}/rails",
+                    f"{len(bare)} site(s) on {net} have no AC model and are left open: {', '.join(bare[:12])}"
+                    + ("..." if len(bare) > 12 else "."), *[f"{facts.board_id}:{part}" for part in bare])
+    if analysis.vrm and analysis.vrm not in modelled:
+        warning("vrm-without-model", f"{path}/vrm", f"Regulator {analysis.vrm!r} has no AC model; its port is left open.")
+
+
+def _has_ac(model: Any) -> bool:
+    return bool(model is not None and getattr(model, "ac", None) is not None)

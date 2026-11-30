@@ -9,8 +9,9 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
+from app.sim_studio import pi_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
-from app.sim_studio.models import SetupIssue, SimSetup
+from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
 
 
 class _Issues:
@@ -162,7 +163,23 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
             issues.error("unknown-terminal", f"/probes/{position}/terminal",
                          f"Probe {probe.id!r} refers to terminal {probe.terminal!r}, which is not defined.")
     _check_analyses(setup, issues)
+    for position, analysis in enumerate(setup.analyses):
+        if isinstance(analysis, PiAcAnalysis):
+            pi_validation.check(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.error, issues.warning)
+    _check_targets(setup, issues)
     return issues.items
+
+
+def _check_targets(setup: SimSetup, issues: _Issues) -> None:
+    targets = setup.targets or []
+    counts = Counter(target.id for target in targets)
+    for position, target in enumerate(targets):
+        if counts[target.id] > 1:
+            issues.error("duplicate-id", f"/targets/{position}/id", f"targets id {target.id!r} is used more than once.")
+        if target.kind == "mask" and any(b.f_hz <= a.f_hz for a, b in zip(target.points, target.points[1:])):
+            issues.error("mask-order", f"/targets/{position}/points", f"Mask {target.id!r} has points out of frequency order.")
+        if target.kind == "flat" and target.band and target.band.f_min_hz >= target.band.f_max_hz:
+            issues.error("band-order", f"/targets/{position}/band", f"Target {target.id!r} has its band ends reversed.")
 
 
 def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
@@ -174,7 +191,7 @@ def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
         for index, rail in enumerate(analysis.rails):
             if rail not in rail_ids:
                 issues.error("unknown-rail", f"{path}/rails/{index}", f"Analysis {analysis.id!r} solves rail {rail!r}, which is not defined.")
-        mesh = analysis.settings.mesh if analysis.settings else None
+        mesh = analysis.settings.mesh if isinstance(analysis, DcDropAnalysis) and analysis.settings else None
         if mesh and mesh.min_element_um and mesh.max_element_um and mesh.min_element_um > mesh.max_element_um:
             issues.error("mesh-size-order", f"{path}/settings/mesh", "min_element_um is larger than max_element_um.")
 
@@ -184,11 +201,18 @@ def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
 
     issues = _Issues()
     issues.items.extend(validate(setup, facts))
+    rail_nets = {rail.id: split_ref(rail.net)[1] for rail in setup.rails}
+    dc = False
     for position, analysis in enumerate(setup.analyses):
-        _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
-    issues.warning("connectivity-not-checked", "/analyses",
-                   "Copper connectivity from loads to sources is checked when the engine meshes the board; "
-                   "this preflight checks nets and the power tree only.")
+        if isinstance(analysis, PiAcAnalysis):
+            pi_validation.preflight(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.warning)
+        else:
+            dc = True
+            _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
+    if dc:
+        issues.warning("connectivity-not-checked", "/analyses",
+                       "Copper connectivity from loads to sources is checked when the engine meshes the board; "
+                       "this preflight checks nets and the power tree only.")
     return issues.items
 
 

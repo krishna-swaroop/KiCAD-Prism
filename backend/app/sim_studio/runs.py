@@ -158,6 +158,53 @@ def submit(
     return public({**created, "job_id": str(job["job_id"])})
 
 
+def submit_child(
+    project: Any, parent_run_id: str, variant: dict[str, Any], actor: str, facts_loader: Any,
+    runs: RunStore | None = None,
+) -> dict[str, Any]:
+    """Queue a child of a succeeded pi-ac run: a field view or a what-if.
+
+    The child runs the parent's frozen setup on the parent's board, so it hits
+    the parent's extraction. A what-if applies its JSON Patch to that frozen
+    setup first (the saved setup is not touched) and must still validate.
+    """
+
+    from app.sim_studio.json_patch import apply_patch
+
+    runs = runs or RunStore()
+    parent = runs.read(parent_run_id, str(project.id))
+    if parent["status"] != "succeeded" or parent.get("parent_run_id"):
+        raise errors.Conflict("Only a succeeded run that is not itself a child can have children.",
+                              code="sim_run_not_parent")
+    if _analysis_kind(parent["setup_document"], str(parent["analysis_id"])) != "pi-ac":
+        raise errors.Invalid("Field views and what-ifs are for pi-ac runs.", code="sim_run_not_pi_ac")
+    document = parent["setup_document"]
+    if "what_if" in variant:
+        document = apply_patch(document, variant["what_if"])
+        setup = parse_setup(document)
+        issues = validation.validate(setup, facts_loader(project, parent.get("source_commit")))
+        found = validation.report("validate", canonical_sha256(document), issues)
+        if not found["ok"]:
+            raise SetupNotReady("The what-if does not validate.", report=found)
+    run_id = runs.new_id()
+    created = runs.create({
+        "run_id": run_id, "project_id": str(project.id), "setup_id": parent["setup_id"],
+        "setup_revision": int(parent["setup_revision"]), "setup_sha256": canonical_sha256(document),
+        "setup_document": document, "analysis_id": parent["analysis_id"],
+        "source_commit": parent.get("solved_commit") or parent.get("source_commit"),
+        "project_path": parent["project_path"], "job_id": "", "created_by": actor,
+        "parent_run_id": parent_run_id, "variant": variant,
+    })
+    try:
+        job = SIM_RUN.enqueue({"run_id": run_id, "project_id": str(project.id)},
+                              subject=JobSubject(project_id=str(project.id)), requested_by=actor)
+    except Exception:
+        runs.update(run_id, status="failed", message="The run could not be queued")
+        raise
+    runs.update(run_id, job_id=str(job["job_id"]))
+    return public({**created, "job_id": str(job["job_id"])})
+
+
 # ---------------------------------------------------------------------------
 # The job
 
@@ -181,6 +228,9 @@ def _stage(run: Mapping[str, Any], workspace: Path, log: list[str]) -> tuple[dic
         "analysis_id": str(run["analysis_id"]),
         "mesh_cache_dir": str(mesh_cache_dir(str(run["project_id"]))),
     }
+    field = (run.get("variant") or {}).get("field")
+    if field:
+        job["field"] = {"f_hz": float(field["f_hz"]), "drive": str(field["drive"])}
     (workspace / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
     return job, board
 
@@ -337,4 +387,4 @@ def materialization(run: Mapping[str, Any]) -> bytes:
     return board_source.materialization(run)
 
 
-__all__ = ["JOB_KINDS", "SIM_RUN", "TERMINAL", "materialization", "result_file", "submit"]
+__all__ = ["JOB_KINDS", "SIM_RUN", "TERMINAL", "materialization", "result_file", "submit", "submit_child"]
