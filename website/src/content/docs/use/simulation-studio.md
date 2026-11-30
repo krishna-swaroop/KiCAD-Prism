@@ -125,6 +125,8 @@ regulator and at every two-pin footprint between the rail and ground, fitted
 or not. Each part's model is then attached to that solution, so changing a
 part reruns in seconds.
 
+![The Impedance tab on Cynthion's +1V1 rail: IC1's impedance with parts and without derating against a 50 mΩ target from 1 to 100 MHz, findings pinned on the curve, the nine decoupling parts ranked by what removing each costs (models from Samsung's published data for their part numbers), and the plane voltage on In3.Cu at 99.2 MHz](../../../assets/screenshots/sim-impedance.jpg)
+
 - The rail list shows each rail's worst margin to its targets.
 - The chart plots a load's impedance **With parts**, **Without derating**, on
   the **Bare board**, and its **Target**, with the findings pinned on it.
@@ -145,7 +147,7 @@ optionally its dielectric. The capacitance starts from the part's value
 when the value states one; ESR and ESL come from the part's datasheet and
 are never filled in for you. **All** applies the model to every part with
 the same value and symbol on the rail. A model whose capacitance is more
-than 20 % from the part's value is marked.
+than a factor of two from the part's value is marked.
 
 Measured models (Touchstone or SPICE files) are set through the script API
 for now.

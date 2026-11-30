@@ -245,12 +245,15 @@ function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
     const flat = target?.kind === "flat" ? target : null;
     const [milliohm, setMilliohm] = useState(flat ? String(flat.z_ohm * 1e3) : "");
     const [topMhz, setTopMhz] = useState(flat?.band ? String(flat.band.f_max_hz / 1e6) : "");
+    const [fromMhz, setFromMhz] = useState(flat?.band ? String(flat.band.f_min_hz / 1e6) : "");
     const save = () => onSetup((setup) => {
         const z = Number(milliohm) / 1e3;
-        const top = Number(topMhz) * 1e6;
+        const sweep = analysis.settings ?? {};
+        const top = topMhz ? Number(topMhz) * 1e6 : ((sweep.f_max_hz as number | undefined) ?? 2e9);
+        const from = fromMhz ? Number(fromMhz) * 1e6 : ((sweep.f_min_hz as number | undefined) ?? 3e4);
         const id = target?.id ?? `${loadId}-z`.slice(0, 80);
         const next: ImpedanceTarget = { id, port: loadId, kind: "flat", z_ohm: z,
-            ...(topMhz && top > 0 ? { band: { f_min_hz: (analysis.settings?.f_min_hz as number | undefined) ?? 3e4, f_max_hz: top } } : {}) };
+            ...(topMhz || fromMhz ? { band: { f_min_hz: from, f_max_hz: top } } : {}) };
         return {
             ...setup,
             targets: [...(setup.targets ?? []).filter((item) => item.id !== id), next],
@@ -259,13 +262,19 @@ function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
             }),
         };
     });
-    const valid = Number(milliohm) > 0 && (!topMhz || Number(topMhz) > 0);
+    const valid = Number(milliohm) > 0 && (!topMhz || Number(topMhz) > 0) && (!fromMhz || Number(fromMhz) > 0)
+        && (!topMhz || !fromMhz || Number(fromMhz) < Number(topMhz));
     return (
         <form className="space-y-3 text-xs" onSubmit={(event) => { event.preventDefault(); if (valid) void save(); }}>
             <Label className="flex items-center justify-between gap-2 font-normal">
                 Impedance, mΩ
                 <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={milliohm} disabled={!canEdit}
                     onChange={(event) => setMilliohm(event.target.value)} />
+            </Label>
+            <Label className="flex items-center justify-between gap-2 font-normal">
+                From, MHz
+                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={fromMhz} disabled={!canEdit}
+                    placeholder="all" onChange={(event) => setFromMhz(event.target.value)} />
             </Label>
             <Label className="flex items-center justify-between gap-2 font-normal">
                 Up to, MHz

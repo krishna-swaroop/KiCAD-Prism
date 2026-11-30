@@ -25,7 +25,7 @@ const result: PiResult = {
 
 vi.mock("../api", () => ({
     readPiSites: vi.fn(async () => [{ analysis_id: "z-1v1", rails: ["1v1"], reference: "GND", sites: [
-        { part: "C1", rail: "1v1", value: "1uF", library_ref: "Device:C", source: "override",
+        { part: "C1", rail: "1v1", value: "4.7uF", library_ref: "Device:C", source: "override",
           model: { kind: "capacitor", ac: { kind: "rlc", capacitance_f: 1e-7, esr_ohm: 0.02, esl_h: 4e-10 } } },
         { part: "C13", rail: "1v1", value: "10uF", library_ref: "Device:C", source: null, model: null },
     ] }]),

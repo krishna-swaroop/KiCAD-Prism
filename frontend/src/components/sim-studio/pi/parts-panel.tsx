@@ -85,12 +85,17 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
     );
 }
 
-/** An RLC model whose capacitance is more than 20 % from the value the part states. */
+/**
+ * An RLC model whose capacitance is more than a factor of two from the value
+ * the part states: a wrong part or decade, not a measured value below nominal
+ * (a class 2 part at a small test level often measures 20-30 % low).
+ */
 function disagrees(site: api.PiSite): boolean {
     const ac = site.model?.ac;
     const stated = parseCapacitance(site.value);
     if (!ac || ac.kind !== "rlc" || stated === null) return false;
-    return Math.abs(Number(ac.capacitance_f) / stated - 1) > 0.2;
+    const ratio = Number(ac.capacitance_f) / stated;
+    return ratio > 2 || ratio < 0.5;
 }
 
 function ModelEditor({ site, same, canEdit, boardId, onSave }: {
