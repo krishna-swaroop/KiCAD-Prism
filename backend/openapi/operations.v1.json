@@ -1944,6 +1944,11 @@
     "path": "/api/v1/sim/a0/catalog",
     "typed": true
   },
+  "read_impedance_sites": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
+    "typed": true
+  },
   "read_layout": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",

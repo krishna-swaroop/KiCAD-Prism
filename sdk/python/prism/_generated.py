@@ -10925,6 +10925,14 @@ class GeneratedClient:
             "/api/v1/sim/a0/catalog",
         )
 
+    def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
+        """Read Impedance Sites"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def read_layout(self, project_id: str, setup_id: str) -> dict[str, Any]:
         """Read Layout"""
         return self._request(

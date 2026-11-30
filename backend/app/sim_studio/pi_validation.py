@@ -101,3 +101,36 @@ def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dic
 
 def _has_ac(model: Any) -> bool:
     return bool(model is not None and getattr(model, "ac", None) is not None)
+
+
+def site_list(setup: SimSetup, facts: BoardFacts) -> list[dict[str, Any]]:
+    """Per pi-ac analysis, its rails' sites with the board's value for each
+    part and the model the setup gives it, for the workspace's Parts tab."""
+
+    rail_nets = {rail.id: split_net(rail.net) for rail in setup.rails}
+    out = []
+    for analysis in setup.analyses:
+        if not isinstance(analysis, PiAcAnalysis):
+            continue
+        reference = analysis.reference or DEFAULT_REFERENCE
+        named = {load.part for load in analysis.loads} | {analysis.vrm or ""} | set(analysis.probes or [])
+        parts = []
+        for rail in analysis.rails:
+            net = rail_nets.get(rail)
+            if not net:
+                continue
+            for part in sites(facts, net, reference):
+                if part in named:
+                    continue
+                item = setup.components.get(f"{facts.board_id}:{part}")
+                model = item.model.model_dump(mode="json", exclude_none=True) if item and item.model else None
+                info = facts.parts.get(part, {})
+                parts.append({"part": part, "rail": rail, "value": info.get("value", ""),
+                              "library_ref": info.get("library_ref", ""), "model": model,
+                              "source": item.source if item else None})
+        out.append({"analysis_id": analysis.id, "rails": analysis.rails, "reference": reference, "sites": parts})
+    return out
+
+
+def split_net(ref: str) -> str:
+    return ref.partition(":")[2]

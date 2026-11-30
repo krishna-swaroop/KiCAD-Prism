@@ -58539,6 +58539,63 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites": {
+      "get": {
+        "description": "Each impedance check's decoupling sites: the part, its board value and the model the setup gives it.",
+        "operationId": "read_impedance_sites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Read Impedance Sites",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Impedance Sites",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/preflight": {
       "post": {
         "operationId": "preflight_setup",

@@ -105,6 +105,16 @@ class PiAcChecksTest(unittest.TestCase):
 
 
 
+class PiAcSitesTest(unittest.TestCase):
+    def test_sites_carry_their_board_value_and_model(self) -> None:
+        listed = pi_validation.site_list(SimSetup.model_validate(setup()), facts())
+        self.assertEqual([(item["analysis_id"], [s["part"] for s in item["sites"]]) for item in listed],
+                         [("z", ["C4", "C5", "C6"])])
+        c4 = listed[0]["sites"][0]
+        self.assertEqual((c4["source"], c4["model"]["ac"]["kind"]), ("component-db", "rlc"))
+        self.assertIsNone(listed[0]["sites"][2]["model"])
+
+
 class PiAcDraftingTest(unittest.TestCase):
     def tree(self) -> dict:
         document = setup()

@@ -96,16 +96,19 @@ export function EChart({ option, className, onClick, onPlotClick }: Props) {
         const instance = echarts.init(element, undefined, { renderer: "canvas" });
         chart.current = instance;
         instance.on("click", (params) => click.current?.(params as Parameters<NonNullable<Props["onClick"]>>[0]));
-        instance.getZr().on("click", (event) => {
+        const zr = instance.getZr();
+        const onPlot = (event: { offsetX: number; offsetY: number }) => {
             const at = [event.offsetX, event.offsetY];
             if (!plotClick.current || !instance.containPixel({ gridIndex: 0 }, at)) return;
             const value = instance.convertFromPixel({ gridIndex: 0 }, at) as number[];
             if (Number.isFinite(value[0]) && Number.isFinite(value[1])) plotClick.current([value[0], value[1]]);
-        });
+        };
+        zr.on("click", onPlot);
         const observer = new ResizeObserver(() => instance.resize());
         observer.observe(element);
         instance.setOption(option(chartTheme(element)), true);
         return () => {
+            zr.off("click", onPlot);
             observer.disconnect();
             instance.dispose();
             chart.current = null;

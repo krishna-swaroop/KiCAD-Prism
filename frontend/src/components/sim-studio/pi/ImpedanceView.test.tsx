@@ -24,6 +24,11 @@ const result: PiResult = {
 };
 
 vi.mock("../api", () => ({
+    readPiSites: vi.fn(async () => [{ analysis_id: "z-1v1", rails: ["1v1"], reference: "GND", sites: [
+        { part: "C1", rail: "1v1", value: "100nF", library_ref: "Device:C", source: "override",
+          model: { kind: "capacitor", ac: { kind: "rlc", capacitance_f: 1e-7, esr_ohm: 0.02, esl_h: 4e-10 } } },
+        { part: "C13", rail: "1v1", value: "10uF", library_ref: "Device:C", source: null, model: null },
+    ] }]),
     readResult: vi.fn(async () => result),
     listChildren: vi.fn(async () => []),
     submitField: vi.fn(async () => ({})),
@@ -65,9 +70,25 @@ describe("ImpedanceView", () => {
         render(<ImpedanceView {...props()} />);
         expect(await screen.findByText("−6.9 dB")).toBeTruthy();
         await waitFor(() => expect(screen.getByTestId("chart").textContent).toBe("With parts,Target"));
-        expect(screen.getByText("rlc · derated")).toBeTruthy();
+        expect(await screen.findByText("100 nF · 20 mΩ · 400 pH")).toBeTruthy();
+        expect(screen.getByText("open")).toBeTruthy();
         expect(screen.getByText("−0.2 dB")).toBeTruthy();
         expect(screen.getByText("−1.1 dB")).toBeTruthy();
+    });
+
+    it("gives an open site an RLC model from its value and the ESR and ESL entered", async () => {
+        const onSetup = vi.fn(async () => undefined);
+        render(<ImpedanceView {...props({ onSetup })} />);
+        fireEvent.click(await screen.findByText("C13"));
+        fireEvent.change(screen.getByLabelText("ESR, mΩ"), { target: { value: "5" } });
+        fireEvent.change(screen.getByLabelText("ESL, pH"), { target: { value: "500" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(onSetup).toHaveBeenCalled());
+        const change = (onSetup.mock.calls[0] as unknown as [(s: SimSetup) => SimSetup])[0];
+        const next = change(setup).components["main:C13"] as { model: { ac: Record<string, number> } };
+        expect(next.model.ac.capacitance_f).toBeCloseTo(1e-5);
+        expect(next.model.ac.esr_ohm).toBeCloseTo(0.005);
+        expect(next.model.ac.esl_h).toBeCloseTo(5e-10);
     });
 
     it("offers the checks from the tree when the setup has none", () => {

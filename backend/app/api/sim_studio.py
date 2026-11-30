@@ -201,6 +201,17 @@ async def refresh_impedance(
     return _with_etag(record, response)
 
 
+@router.get(SETUP + "/pi-ac/sites")
+async def read_impedance_sites(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[dict[str, Any]]:
+    """Each impedance check's decoupling sites: the part, its board value and the model the setup gives it."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.pi_sites(project, setup_id))
+
+
 RUNS = "/projects/{project_id}/sim/a0/runs"
 RUN = RUNS + "/{run_id}"
 

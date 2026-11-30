@@ -225,6 +225,15 @@ class SimStudioService:
                                 change=lambda old: parse_setup(pi_drafting.refresh(old, facts)).document())
         return record(row)
 
+    def pi_sites(self, project: Any, setup_id: str) -> list[dict[str, Any]]:
+        """Each impedance check's decoupling sites with their board values and models."""
+
+        from app.sim_studio import pi_validation
+
+        row = self.store.read(str(project.id), setup_id)
+        setup = parse_setup(row["document"])
+        return pi_validation.site_list(setup, self._facts(project, row.get("source_commit")))
+
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         return [public_run(row) for row in self.runs.list(project_id)]
 

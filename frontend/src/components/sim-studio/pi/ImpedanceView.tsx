@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { Loader2, Play, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,8 +14,9 @@ import { EChart, baseOption, type ChartTheme } from "../dc-drop/results/echart";
 import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
 
 import { FieldBoard } from "./field-board";
+import { PartsPanel } from "./parts-panel";
 import {
-    formatDb, formatHz, formatOhm, latestRun, loadCurve, partEffects, piAnalyses, targetCurve, type PiFinding, type PiResult,
+    formatDb, formatHz, formatOhm, latestRun, loadCurve, piAnalyses, targetCurve, type PiFinding, type PiResult,
 } from "./pi-result";
 import { RailList, railName, type RailRow } from "./rail-list";
 import { useFieldRuns, usePiResults } from "./use-pi-run";
@@ -131,7 +132,8 @@ export function ImpedanceView(props: PiViewProps) {
                         <StudioTabsTrigger value="target">Target</StudioTabsTrigger>
                     </StudioTabsList>
                     <TabsContent value="parts" className="min-h-0 flex-1 overflow-y-auto px-2">
-                        {result && load ? <PartsTable result={result} load={load.id} setup={setup} /> : null}
+                        {row && <PartsPanel projectId={projectId} setupId={setupId} setup={setup} analysisId={row.analysis.id}
+                            load={load?.id ?? null} result={result} canEdit={canMutate} onSetup={props.onSetup} />}
                     </TabsContent>
                     <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto px-2">
                         {result ? <FindingList findings={result.summary.findings} onFrequency={setFrequency} /> : null}
@@ -208,33 +210,6 @@ function ImpedanceChart({ result, load, target, curves, frequency, findings, onF
         const hz = Array.isArray(point) ? point[0] : point?.coord?.[0];
         if (typeof hz === "number") onFrequency(hz);
     }} />;
-}
-
-function PartsTable({ result, load, setup }: { result: PiResult; load: string; setup: SimSetup }) {
-    const rows = useMemo(() => partEffects(result.summary, load), [load, result]);
-    const kind = (part: string) => {
-        const model = (setup.components[`${setup.bundle.board_id}:${part}`] as { model?: { ac?: { kind?: string } } } | undefined)?.model;
-        return model?.ac?.kind ?? "—";
-    };
-    return (
-        <table className="w-full text-xs">
-            <thead className="text-muted-foreground">
-                <tr><th className="py-1 text-left font-normal">Part</th><th className="text-left font-normal">Model</th>
-                    <th className="text-right font-normal" title="Change of the worst margin with the part removed">Removed</th></tr>
-            </thead>
-            <tbody>
-                {rows.map((row) => (
-                    <tr key={row.part} className="border-t">
-                        <td className="py-1 font-mono">{row.part}</td>
-                        <td>{kind(row.part)}{row.derates ? " · derated" : ""}</td>
-                        <td className={cn("text-right tabular-nums", row.delta !== null && row.delta < -0.5 && "font-medium")}>
-                            {row.delta === null ? "—" : formatDb(row.delta)}
-                        </td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
-    );
 }
 
 function FindingList({ findings, onFrequency }: { findings: PiFinding[]; onFrequency: (hz: number) => void }) {

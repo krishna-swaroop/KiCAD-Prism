@@ -122,3 +122,24 @@ export function readRunSetup(projectId: string, runId: string): Promise<SimSetup
 export function runFileUrl(projectId: string, runId: string, path: string): string {
     return `${runPath(projectId, runId)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
+
+/** A decoupling site of an impedance check: its part, board value and the setup's model for it. */
+export interface PiSite {
+    part: string;
+    rail: string;
+    value: string;
+    library_ref: string;
+    model: { kind: string; ac?: Record<string, unknown>; derating?: unknown } | null;
+    source: string | null;
+}
+
+export interface PiSites {
+    analysis_id: string;
+    rails: string[];
+    reference: string;
+    sites: PiSite[];
+}
+
+export function readPiSites(projectId: string, setupId: string): Promise<PiSites[]> {
+    return fetchJson(`${setup(projectId, setupId)}/pi-ac/sites`);
+}
