@@ -40,6 +40,7 @@ import {
 } from "./barrel-records.js";
 import { ANALYTIC_PICK_TAG } from "./analytic-shaders.js";
 import { mat4Multiply } from "./math.js";
+import { HighlightPass } from "./highlight-pass.js";
 
 const LIGHT_DIRECTION = Object.freeze([0.35, -0.5, 0.8, 0]);
 
@@ -1421,6 +1422,7 @@ export class Renderer {
     bytes += this.meshOverlay?.gpuMemoryBytes() || 0;
     // Depth (4 bytes) and pick (rg32uint, 8 bytes) targets.
     bytes += this.canvas.width * this.canvas.height * 12;
+    bytes += this.highlightPass?.gpuMemoryBytes() || 0;
     return bytes;
   }
 
@@ -1943,6 +1945,18 @@ export class Renderer {
    * The component pipelines (SB2-86) for a draw set, compiled on first use and
    * shared with the host renderer: opaque, blended (component opacity) and pick.
    */
+  /** Components as X-ray ghosts: blended, depth tested but not written, back faces culled. Built on first use. */
+  componentGhostPipeline(pipelines) {
+    const set = this.componentPipelines(pipelines);
+    if (!set.ghost) {
+      const owner = this.shareFrom || this;
+      const { instanced, features, key } = owner.pipelineSetKinds.get(pipelines);
+      set.ghost = owner.makePipeline(owner.pipelineLayout, shaderVariant("component", instanced, features), owner.format, owner.vertexBuffers,
+        `component-ghost${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}`, { stencil: STENCIL_OPAQUE, depthWrite: false, cullMode: "back" });
+    }
+    return set.ghost;
+  }
+
   componentPipelines(pipelines) {
     const owner = this.shareFrom || this;
     let set = owner.componentPipelineSets.get(pipelines);
@@ -2028,6 +2042,8 @@ export class Renderer {
   }
 
   dispose() {
+    this.highlightPass?.dispose();
+    this.highlightPass = null;
     this.meshOverlay?.destroy();
     this.meshOverlay = null;
     this.removeEntries(this.entries);
@@ -2149,6 +2165,67 @@ export class Renderer {
       if (readCounts) this.readCullCounts();
     });
     this.frameStats = { triangles: Math.round(triangles), draws };
+    if (options.highlight && panels.length === 1 && !options.compareMode && this.identityOnly) this.renderHighlight(options);
+    else if (this.highlightPass?.targets) this.highlightPass.destroyTargets();
+  }
+
+  /**
+   * The highlight over the frame just drawn (highlight-pass.js): an id pass
+   * of only the highlighted geometry, then the outline, halo and ping.
+   */
+  renderHighlight(options) {
+    const [panel] = options.panels;
+    const { width, height } = this.canvas;
+    this.highlightPass ||= new HighlightPass(this);
+    const targets = this.highlightPass.ensure(width, height);
+    const viewport = clampViewport(panel.viewport, width, height);
+    const encoder = this.device.createCommandEncoder({ label: "highlight" });
+    const depthAttachment = { view: targets.depthView, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" };
+    if (this.stencil) Object.assign(depthAttachment, { stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" });
+    const ids = encoder.beginRenderPass({
+      colorAttachments: [{ view: targets.idsView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
+      depthStencilAttachment: depthAttachment,
+    });
+    ids.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
+    ids.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+    if (this.analytic) this.analytic.viewport = viewport;
+    this.encodeHighlightIds(ids, panel, options);
+    ids.end();
+    const scale = this.canvas.clientWidth ? width / this.canvas.clientWidth : 1;
+    // A lit net outlines its copper; a component's outline shows only without one.
+    const feature = options.xray ? 0 : options.selectedFeatureId || 0;
+    this.highlightPass.write({ width, height, ping: options.pingAge ?? 99, scale, feature });
+    const post = encoder.beginRenderPass({
+      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
+    });
+    post.setPipeline(this.highlightPass.pipeline);
+    post.setBindGroup(0, targets.bindGroup);
+    post.draw(3);
+    post.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /**
+   * The highlighted geometry's ids: the lit nets' copper (analytic, isolated),
+   * or every component (so the selected one is occluded as drawn) when no net is lit.
+   */
+  encodeHighlightIds(pass, panel, options) {
+    this.writeGlobals(panel.matrix, options.activeNetId, panel.layerId, options.time, options.selectedFeatureId);
+    if (options.xray) {
+      if (!this.analytic) return;
+      const layers = panel.layerId ? new Set([panel.layerId]) : options.visibleLayers;
+      this.analytic.encodeInto(pass, options.layerOffsets, layers, true, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: true, showBoard: false });
+      return;
+    }
+    const { pipelines, indirect } = this.drawSet();
+    const entries = this.entries.filter((entry) => entry.kind === "component"
+      && this.visible(entry, panel.layerId, options.visibleLayers, options.showBoard, options.showComponents, options.componentOpacity, false, options.visibleTileIds));
+    for (const entry of entries) this.writeDraw(entry, options.activeNetId, options.componentOpacity, options.boardOpacity, options.isolateNet, false, null);
+    this.flushDraws(entries);
+    for (const entry of entries) {
+      pass.setPipeline(entry.placementCount ? this.componentPipelines(pipelines).pick : pipelines.pick);
+      this.drawEntry(pass, entry, indirect);
+    }
   }
 
   /**
@@ -2234,12 +2311,15 @@ export class Renderer {
     layerAlphas = null,
     visibleTileIds = null,
     layerOffsets = null,
+    xray = false,
+    selectionOutline = false,
   }) {
     let triangles = 0;
     let draws = 0;
     let analyticContext = null;
     if (this.stencil) pass.setStencilReference(1);
-    this.writeGlobals(panel.matrix, activeNetId, panel.layerId, time, selectedFeatureId);
+    // With the highlight pass on (selectionOutline), a selected part keeps its colours: the pass outlines it.
+    this.writeGlobals(panel.matrix, activeNetId, panel.layerId, time, selectionOutline ? 0 : selectedFeatureId);
     // A field relief (the "mountain" view) replaces the board while it is shown.
     if (this.relief?.ready && !compareMode) return { triangles: this.relief.vertexCount / 3, draws: this.relief.encode(pass, panel.matrix) };
     const { pipelines, indirect, barrelInstances } = this.drawSet();
@@ -2253,8 +2333,10 @@ export class Renderer {
     // ones, the barrels and the stand-in boxes, so the copper under the mask
     // shows through it. Marking copper goes last among the opaque ones, which
     // keeps pipeline switches to one.
+    // X-ray: parts are faint ghosts drawn last, without depth, so the copper under them shows.
+    const ghostEntries = xray && this.analytic && !compareMode ? visibleEntries.filter((entry) => entry.kind === "component") : [];
     const opaqueEntries = visibleEntries
-      .filter((entry) => !blendRank(entry))
+      .filter((entry) => !blendRank(entry) && !ghostEntries.includes(entry))
       .sort((a, b) => Number(Boolean(a.stencilMark)) - Number(Boolean(b.stencilMark)));
     const blendedEntries = visibleEntries
       .filter((entry) => blendRank(entry))
@@ -2281,7 +2363,7 @@ export class Renderer {
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers };
+      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray };
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
@@ -2309,6 +2391,15 @@ export class Renderer {
       draws += this.analytic.encodeBlended(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
     }
     this.drawBlended(pass, blendedEntries, pipelines, indirect);
+    if (ghostEntries.length) {
+      // Instanced models read their placements; a one-off model draws through the main family's translucent pipeline.
+      for (const entry of ghostEntries) {
+        pass.setPipeline(entry.placementCount ? this.componentGhostPipeline(pipelines) : pipelines.translucent);
+        this.drawEntry(pass, entry, indirect);
+      }
+    }
+    // The lit nets over everything in front of them.
+    if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {
       const mesh = this.meshOverlay.encode(pass, this.analyticView(panel.matrix), layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers);

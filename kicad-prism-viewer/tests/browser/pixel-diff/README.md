@@ -22,7 +22,7 @@ node tests/browser/pixel-diff/run.mjs \
 |---|---|
 | `--board name=dir` | A bundle directory (the one holding `bundle.json`, or its revision parent). Repeatable. |
 | `--build name=spec` | `worktree` (this checkout's `viewer/src`, uncommitted changes included), a git ref (`origin/dev`, a SHA), or a built `.js` file. Repeatable. The first build is the reference. |
-| `--views a,b` | Any of `default` (the loaded camera), `exploded` (separation 0.5), `top`, `bottom` (the viewer's `Z` / `Shift+Z` keys). Default: `default,exploded,top`. Axis views run last, because they move the camera for good. |
+| `--views a,b` | Any of `default` (the loaded camera), `exploded` (separation 0.5), `top`, `bottom` (the viewer's `Z` / `Shift+Z` keys), `net:<name>` (that net lit, as a cross-probe lights it), `select:<reference>` (that component selected). Default: `default,exploded,top`. Axis views run last, because they move the camera for good. |
 | `--strict a,b` | Views that must match the reference within `--max-px` (default 0). Default: all three. Keep `exploded` strict: outer copper sits under the solder mask, so a copper-only change shows only there. |
 | `--repeat n` | Loads per build (default 2). Load 0 against load 1 of the same build is the noise floor. |
 | `--load` | Time each load from the element's mount: `ready` (the viewer's own event), the first drawn frame, `components-loaded`, the last frame that changed, and the bytes fetched (Chrome's encoded lengths). Printed as a table and stored as `loads` in `summary.json`. |

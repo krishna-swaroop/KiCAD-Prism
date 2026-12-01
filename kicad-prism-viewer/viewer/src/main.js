@@ -40,6 +40,7 @@ import {
   IDENTITY, isIdentity, LOD_FULL, projectToViewport, transformBounds, transformPoint,
 } from "./occurrences.js";
 import { primitiveGpuBytes, Renderer } from "./renderer.js";
+import { PING_SECONDS } from "./highlight-pass.js";
 import { SceneRenderer } from "./scene-renderer.js";
 import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
 import { collectStackupViaData } from "./stackup-vias.js";
@@ -2803,6 +2804,8 @@ function emphasizedNetIds() {
 }
 
 function applyNetProbeVisibility() {
+  // An analytic board in 3D shows a lit net in X-ray instead (board and parts faint, not hidden).
+  if (!system && board.analytic && state.mode === "3d") return;
   applyNetProbePrefs(state);
   syncNetIsolationControls();
   if (typeof refreshControls === "function") refreshControls();
@@ -3563,8 +3566,12 @@ function frame(now, token = activeViewerToken) {
   };
   // The copy holding the selection keeps full detail and its emphasis; none without a selection.
   board.renderer.selectedOccurrence = state.selectedFeatureId || state.activeNetId ? state.selectedOccurrence : -1;
+  // X-ray (a lit net on an analytic board in 3D): every copper layer faint around the net, the board and parts ghosts.
+  const litNets = emphasizedNetIds();
+  const xray = litNets.size > 0 && Boolean(board.analytic) && state.mode === "3d";
+  const pingAge = highlightPingAge(now, litNets);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
-  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001, emphasizedNetIds().size > 0));
+  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
   const visibleLayers = state.mode === "3d" ? board.visible3dLayers : compareRenderLayers();
   const inputs = {
     panels: [panel],
@@ -3577,13 +3584,18 @@ function frame(now, token = activeViewerToken) {
     showComponents: state.showComponents,
     // Paste is a fabrication layer: shown on the assembled board only.
     showPaste: state.separation === 0,
-    componentOpacity: clamp(1 - state.separation / 0.1, 0, 1),
-    boardOpacity: emphasizedNetIds().size ? 0.34 : 1 - state.separation * 0.72,
+    componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - state.separation / 0.1, 0, 1),
+    boardOpacity: xray ? XRAY_BOARD_OPACITY : litNets.size ? 0.34 : 1 - state.separation * 0.72,
     isolateNet: state.isolateNet,
     compareMode: state.mode === "layer",
     compareOffsets,
     layerAlphas: compareAlphas,
     visibleTileIds: state.mode === "3d" ? board.visibleTileIds : null,
+    // The highlight pass: outlines, halo and the one-time ping (highlight-pass.js).
+    xray,
+    highlight: state.mode === "3d" && (xray || Boolean(state.selectedFeatureId)),
+    selectionOutline: state.mode === "3d",
+    pingAge,
   };
   lastFrameInputs = inputs;
   if (frameNeedsRender(now, inputs)) {
@@ -3604,6 +3616,20 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
+// X-ray: how much of the board body and the parts stays around a lit net.
+const XRAY_BOARD_OPACITY = 0.12;
+const XRAY_PART_OPACITY = 0.16;
+const highlightPing = { key: "", at: -Infinity };
+
+/** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
+function highlightPingAge(now, litNets) {
+  const key = `${[...litNets].sort((a, b) => a - b).join(",")}|${state.selectedFeatureId || 0}`;
+  if (key !== highlightPing.key) {
+    highlightPing.key = key;
+    highlightPing.at = key === "|0" ? -Infinity : now;
+  }
+  return (now - highlightPing.at) / 1000;
+}
 const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0 };
 
 // --- IN-60/IN-61: inset views ------------------------------------------
@@ -3728,7 +3754,10 @@ function frameNeedsRender(now, inputs) {
     [...inputs.compareOffsets].map(([id, offset]) => `${id}:${offset}`).join(";"),
     inputs.layerAlphas ? [...inputs.layerAlphas].join(";") : "",
   ].join("|");
-  const animating = Boolean(inputs.activeNetId || inputs.selectedFeatureId || board.renderer.emphasizedNetIds.size);
+  // The highlight pass pings once and then holds still; the mesh-only highlight still pulses.
+  const animating = inputs.highlight
+    ? inputs.pingAge < PING_SECONDS
+    : Boolean(inputs.activeNetId || inputs.selectedFeatureId || board.renderer.emphasizedNetIds.size);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
   const stale = pulseDue

@@ -56,6 +56,10 @@ fn fieldColor(t: f32) -> vec3f {
 }
 `;
 
+// A lit net's colour: Prism blue (the app's --primary in dark mode, #3B82F6).
+export const LIT_NET_RGB = Object.freeze([0.231, 0.51, 0.965]);
+const LIT_NET_WGSL = `const LIT_NET = vec3f(${LIT_NET_RGB.join(", ")});`;
+
 export const ANALYTIC_SHADER = /* wgsl */ `
 struct Globals {
   viewProjection: mat4x4f,
@@ -140,6 +144,7 @@ const EDGE_WORDS = ${EDGE_WORDS}u;
 const EDGE_SKIRT = ${0x40000000}u;
 const PICK_TAG = ${ANALYTIC_PICK_TAG}u;
 const TAU = 6.283185307179586;
+${LIT_NET_WGSL}
 
 const ABSENT = 3e38;
 fn present(value: f32) -> bool { return value < 1e38; }
@@ -316,9 +321,8 @@ fn shadeNormal(operation: u32, board: vec2f, normal: vec3f) -> vec4f {
     if (present(value)) { return vec4f(fieldColor(normalized(value)), 1.0); }
   }
   if (copperSlice() && netLit(netOf(operation))) {
-    // A lit net glows, pulsing, as the mesh copper does.
-    let pulse = 0.88 + 0.12 * sin(globals.time * 3.2);
-    return vec4f(aces(lightNormal(vec3f(0.08, 1.0, 0.2) * pulse, normal)), 1.0);
+    // A lit net: Prism blue copper, lit as copper is, with a little of its own light.
+    return vec4f(aces(lightNormal(LIT_NET, normal) + LIT_NET * 0.3), 1.0);
   }
   return vec4f(aces(litNormal(slice.color.rgb, normal)), slice.color.a);
 }
@@ -975,6 +979,7 @@ struct Barrel {
   // A castellated hole's board edge: the board is where dot(xy, edge.xy) <= edge.z.
   edge: vec4f,
 };
+${LIT_NET_WGSL}
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<uniform> view: View;
 @group(0) @binding(2) var<storage, read> barrels: array<Barrel>;
@@ -1304,7 +1309,7 @@ struct PickOut {
   }
   var base = view.color.rgb;
   if (lit) {
-    base = vec3f(0.1, 1.0, 0.22) * (0.88 + 0.12 * sin(globals.time * 3.2));
+    base = LIT_NET * 1.25;
   } else if (globals.hasHighlight > 0.5) {
     base = mix(base, vec3f(0.12, 0.14, 0.17), 0.58);
   }

@@ -172,9 +172,14 @@
     async applyView(name) {
       const element = state.element;
       element.setSeparation?.(name === "exploded" ? 0.5 : 0);
+      // `net:<name>`: that net lit (as a cross-probe would); `select:<ref>`: that component selected.
+      const net = name.startsWith("net:") ? name.slice(4) : null;
+      const reference = name.startsWith("select:") ? name.slice(7) : null;
+      element.setHighlightedNets?.(net ? [{ netName: net }] : []);
+      element.setSelection?.(reference ? { reference } : null);
       if (name === "top" || name === "bottom") {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", shiftKey: name === "bottom", bubbles: true }));
-      } else if (name !== "default" && name !== "exploded") {
+      } else if (name !== "default" && name !== "exploded" && !net && !reference) {
         throw new Error(`unknown view ${name}`);
       }
       this.resetFrames();

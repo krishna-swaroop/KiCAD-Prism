@@ -45,6 +45,9 @@ export function withSentinels(values) {
  */
 /** Pixels a slice's scissor reaches past its projected extent (MSAA, dilated shapes, wall shading). */
 const SCISSOR_MARGIN_PX = 2;
+// X-ray (a lit net): the copper around it, neutral grey, all its faces together this opaque.
+const XRAY_COPPER_RGB = [0.5, 0.55, 0.64];
+const XRAY_STACK_ALPHA = 0.5;
 
 /** How far (mm) a conformal mask's step stands off its copper, clearing the copper's wall. */
 export const STEP_CLEARANCE_MM = 0.0005;
@@ -514,7 +517,8 @@ export class AnalyticRenderer {
     const barrelValues = this.overlay.mode === OVERLAY_VALUES
       || (this.overlay.mode === OVERLAY_FIELD && this.valuesBuffer !== this.emptyValues);
     words[12] = barrelValues ? 1 : 0;
-    words[13] = context.isolateNet ? 1 : 0;
+    // X-ray draws only the lit nets' barrels, as isolation does: the faint copper shows the rest.
+    words[13] = context.isolateNet || context.xray ? 1 : 0;
     words[14] = this.boardShown(context) ? 1 : 0;
     // Solid: shown, opaque, and not separated (the viewer then hides inner copper).
     words[15] = this.boardShown(context) && (context.boardOpacity ?? 1) >= 0.999 && this.renderer.innerCopperMode !== "all" ? 1 : 0;
@@ -871,6 +875,9 @@ export class AnalyticRenderer {
   }
 
   rebind() {
+    // On-top twins bind the old emphasis mask too: they are rebuilt on use.
+    for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
+    this.onTopTwins = null;
     this.boundNetMask = this.renderer.netMaskBuffer;
     for (const slice of this.slices) {
       slice.bindGroup = this.bindGroup(slice);
@@ -985,7 +992,14 @@ export class AnalyticRenderer {
 
   /** A slice's look for this frame: the copper's, or its board layer's with the opacity rules of the mesh. */
   lookFor(slice, copper, board, context) {
-    if (slice.role === undefined || slice.role === "copper") return copper.get(slice.layerId);
+    if (slice.role === undefined || slice.role === "copper") {
+      const look = copper.get(slice.layerId);
+      // X-ray (a lit net): every copper layer stays, faint, around the net.
+      if (!context.xray || !look) return look;
+      // Neutral, so the lit net's colour carries; each face's opacity chosen so the whole stack adds up to XRAY_STACK_ALPHA.
+      const faces = Math.max(1, this.xrayFaces || 1);
+      return { ...look, metallic: 0, color: [...XRAY_COPPER_RGB, 1 - (1 - XRAY_STACK_ALPHA) ** (1 / faces)] };
+    }
     const opacity = context.boardOpacity ?? 1;
     const of = (role, alpha) => {
       const look = board[role];
@@ -1024,6 +1038,8 @@ export class AnalyticRenderer {
     for (const slice of this.slices) {
       const isCopper = slice.role === undefined || slice.role === "copper";
       if (isCopper ? visibleLayers && !visibleLayers.has(slice.layerId) : pick || slice.role !== "dielectric" || !solid) continue;
+      // X-ray draws copper blended, back to front (encodeBlended).
+      if (isCopper && context.xray && !pick) continue;
       if (isCopper && !slice.outer && slice.role !== undefined && this.renderer.innerCopperMode === "none") continue;
       // A solid board that is not separated shows only its outside faces
       // (the viewer then draws inner copper only when lit, if at all).
@@ -1086,6 +1102,14 @@ export class AnalyticRenderer {
     };
     for (const slice of this.slices) if (fading && slice.role === "dielectric") draw(slice, "blend");
     if (fading) drawn += this.encodeWalls(pass, true);
+    if (context.xray) {
+      // X-ray: every copper layer, faint and back to front; no mask, paste or silkscreen.
+      const faces = this.copperBackToFront(visibleLayers);
+      this.xrayFaces = faces.length;
+      for (const slice of faces) draw(slice, "blend");
+      pass.setStencilReference(1);
+      return drawn;
+    }
     const assembled = boardShown && (context.assemblyOpacity ?? 1) > 0.01;
     // Each side's mask coats its copper, its silkscreen printed on it; the
     // viewer hides any side's mask, silkscreen or paste on its own.
@@ -1108,6 +1132,77 @@ export class AnalyticRenderer {
     for (const slice of this.slices) if (slice.role === "silk" && assembled && shown(slice) && !printed.has(slice)) draw(slice, "blend");
     pass.setStencilReference(1);
     return drawn;
+  }
+
+  /** The shown copper slices, farthest from the eye first (planes: by height against the eye). */
+  copperBackToFront(visibleLayers) {
+    const copper = this.slices.filter((slice) => (slice.role === undefined || slice.role === "copper")
+      && (!visibleLayers || visibleLayers.has(slice.layerId))
+      && !(!slice.outer && slice.role !== undefined && this.renderer.innerCopperMode === "none"));
+    const [, , z, w] = this.eye || [0, 0, 1, 1];
+    // From above (a perspective eye over the stack's middle, or an orthographic view looking down) the lowest layer is farthest.
+    const middle = copper.length ? copper.reduce((sum, slice) => sum + slice.z, 0) / copper.length : 0;
+    const fromAbove = w ? z > middle : z < 0;
+    return copper.sort((a, b) => (fromAbove ? a.z - b.z : b.z - a.z));
+  }
+
+  /**
+   * X-ray: the lit nets' copper again, last and over everything (depth
+   * ignored, back to front), so a net on an inner layer is never hidden by
+   * the faint layers, board or parts in front of it. Each slice draws
+   * through its own twin uniform: the blended pass already wrote its own.
+   */
+  encodeNetOnTop(pass, layerOffsets, visibleLayers, context = {}) {
+    if (!this.stencil) return 0;
+    this.context = { ...context, isolateNet: true };
+    const pipelines = this.onTopPipelines();
+    const copper = this.copperLooks();
+    let drawn = 0;
+    for (const slice of this.copperBackToFront(visibleLayers)) {
+      const twin = this.onTopTwin(this.drawnSlice(slice));
+      const look = copper.get(slice.layerId);
+      const rect = this.sliceRect(twin, layerOffsets);
+      if (rect === null) continue;
+      if (rect) pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
+      this.writeSlice(twin, layerOffsets, look);
+      pass.setBindGroup(0, twin.bindGroup);
+      this.encodeStencilled(pass, pipelines, twin, "blend");
+      if (rect) pass.setScissorRect(this.viewport.x, this.viewport.y, this.viewport.width, this.viewport.height);
+      drawn += 1;
+    }
+    pass.setStencilReference(1);
+    this.context = context;
+    return drawn;
+  }
+
+  /** The stencil steps of a blended slice with the depth test off; built on first use. */
+  onTopPipelines() {
+    if (!this.onTop) {
+      const needed = new Set(["shapeMask", "fan", "coverSubtract", "shapeBlend", "coverBlend", "coverClear", "clear"]);
+      const descriptors = pipelineSet(pipelineContext(this.renderer), this.renderer.format, false, (descriptor) => descriptor);
+      this.onTop = {};
+      for (const [name, descriptor] of Object.entries(descriptors)) {
+        if (!needed.has(name)) continue;
+        this.onTop[name] = this.device.createRenderPipeline({
+          ...descriptor,
+          label: `${descriptor.label}-on-top`,
+          depthStencil: { ...descriptor.depthStencil, depthCompare: "always", depthWriteEnabled: false },
+        });
+      }
+    }
+    return this.onTop;
+  }
+
+  /** A slice's twin for the on-top pass: its geometry, its own uniform. */
+  onTopTwin(slice) {
+    this.onTopTwins ||= new Map();
+    let twin = this.onTopTwins.get(slice);
+    if (!twin) {
+      twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), field: null };
+      twin.bindGroup = this.bindGroup(twin);
+      this.onTopTwins.set(slice, twin);
+    }
+    return twin;
   }
 
   encodeSlice(pass, pipelines, face, mode, layerOffsets, look) {
@@ -1425,6 +1520,8 @@ export class AnalyticRenderer {
   }
 
   releaseSlices() {
+    for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
+    this.onTopTwins = null;
     for (const entry of this.twins?.values() || []) for (const twin of Object.values(entry)) twin.uniform.destroy();
     this.twinBuffers?.forEach((buffer) => buffer.destroy());
     this.twinBuffers = [];
