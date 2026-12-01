@@ -1,5 +1,5 @@
 {
-  "generator_digest": "174ec13d8df94c689b01fdd9a3a3c04e7c3e908680d26a5f5484a3c518ffcbd3",
+  "generator_digest": "7b0104c5a730c057aeac8885917b3a889d80a378df9142c7e698e07e1f65e7c4",
   "fixtures": {
     "fixtures/release-studio/cynthion": {
       "design.json": "d0fc5ab434bbfdb365583f9b74b43ffef77e6e0ba320206710b86267e2140f42",
@@ -125,7 +125,7 @@
       "viewer/models/components.glb": "583b42e28a5909645c807b3e117f65d466eea57f3598ed55b665622527a81b92"
     },
     "backend/tests/fixtures/design_variants/kicad11_tokens": {
-      "bundle.json": "0734dd2e6fa7fdc884c7dec2f70240517b70b8563281005e971f87ff026f6556",
+      "bundle.json": "96d350e5a752a44f873486c4878f56ced7503c564de679e951d57d39ebf9b211",
       "design.json": "e8cdedce7f652874e232c79bee47153809f78a710dae8596456ef206b2f3d649",
       "projections/board-objects.json": "624ef4196e69b43300cc20303cc23fa143eb20de4b723f7a7a6c4945a8884941",
       "projections/occurrences.json": "db4fa985987a3e7c8892ec4e252ca341f542b0efdc507643bbdf4182a710f74b",
@@ -140,7 +140,7 @@
       "sources/k11.kicad_sch": "f8fddbc98634ddcd98498849c5d3301d42417d72f6048ce51da236ef569158bb"
     },
     "backend/tests/fixtures/design_variants/legacy_in_bom": {
-      "bundle.json": "d12e1f3fb18f4e7f50b461e67d33a6a49bd339f09cdd8cfc169c6e7a7db9fb65",
+      "bundle.json": "8144c74b12d3c1c66cd86498671116df651254c5e3412e51ed3d593a79085806",
       "design.json": "9249fbc25caa0e4326c8e6671cda7b661bc680f805952b5808aefd0174635c3d",
       "projections/board-objects.json": "50af79df6c0812cb0fa47f845ae046cded5c8fa5cbdb0ae3a4f374fa0fcd3ee6",
       "projections/occurrences.json": "d490cc946fe5a0329a84cf47b1eb99dfc6f8a4ab16d7370c6fbd25688f5abac5",
@@ -154,7 +154,7 @@
       "sources/legacy.kicad_sch": "ee6a7e16efdba47dd519749764a4e7870e3f9438629b9497aef9ceec8ce68c2e"
     },
     "backend/tests/fixtures/design_variants/malformed": {
-      "bundle.json": "e7d20225c8d5ff928b0faa85a795663a6eab6c5247559a1c9af1bfe7492ccd65",
+      "bundle.json": "6430855b8eaf21ba2599599678da8e6b09e31a055321733c7c585d5e9b372c26",
       "sources/broken.kicad_pcb": "1e81b1f4bf86a0b732bd593c46bdcd5202f0a44a59ef517eb464a008979641b0",
       "sources/broken.kicad_pro": "41eee78536b07d3ff81dbf62e186402272afbeb12362793965489d50e729eed6",
       "sources/broken.kicad_sch": "8be1f0272a62ebe5604a0bc442b4652c5ed2b368a64549e9fa9198d47fc13521"
@@ -214,7 +214,7 @@
       "viewer/models/components.glb": "d2dbe40dac4c832cf4187c778f8bb5886467fd44d73968b7a5cdfd0e122cc9bd"
     },
     "backend/tests/fixtures/design_variants/rule_area": {
-      "bundle.json": "60e63a66ad373b9e77d065230312830068dc6ad8256004b6f917a9a35984976e",
+      "bundle.json": "75abdbea43119215db083349b1613643b735b4add0079540ac026c9f035e8806",
       "design.json": "5c543d7c4bee5516597455436733057c56e8d4a4ab5836044a09deff34ffd826",
       "projections/board-objects.json": "669c3fde67190442283ec412a70c3c8242e70fa610f647e06a4e4474f6289751",
       "projections/occurrences.json": "67cfb9336007feebe86d9d179a004cde4ba83d8cf9f2df2d6138b6321bfda9b1",
@@ -228,7 +228,7 @@
       "sources/rule_area.kicad_sch": "bb37936ceb5754eb1bd36b8a5668b16654f5de67ae0fa8cac2bb8929685b5287"
     },
     "backend/tests/fixtures/design_variants/sch_only": {
-      "bundle.json": "6d45c57e1c6cb892029fe1d59ed1547ed24baef5e6fe769dad45e899c5ce1d19",
+      "bundle.json": "55604cb156f779b51e4dcf263565affe5fc01e7c2ac78119a1da9e9003c8c7e5",
       "design.json": "251977872466cb773d732c454a22cce8df0009b47cc0de55750fe20ac16ac8f7",
       "projections/board-objects.json": "cb320b1dcbf5c8ea542870ec0202d62ac72cfb41945e85e0b6197986eb0c0fcd",
       "projections/occurrences.json": "410463b4f096e1a476d2f8694e5972f6c5680a63fb04e3aa870612f57b6efb67",
@@ -578,7 +578,7 @@
       "viewer/models/components.glb": "0c71008fdfaa5afb747e85098f5e8e005ad20a515022c2e95a1d3eb6f314efa1"
     },
     "backend/tests/fixtures/system_builder/sources/mini_payload/F0": {
-      "bundle.json": "f87e5fef5bf8812ea768e2dbdc180e74f11c00ade0ea63300aa61bce5b53df99",
+      "bundle.json": "fe460178ff4473c09092659e895c14573fba519967368b5640df992d906c05fd",
       "design.json": "10963b344f965feaa0da7cb0e5690edb12d5e2e90df602805a5cd09ee28929b7",
       "projections/board-objects.json": "7e404e9c026479f7f0b970545531298fa6e4cfaa9fc31a7094f12715b8aa99af",
       "projections/occurrences.json": "3b88ea110a64d2d2e288a86d1d1bf872ea012857f32426d4ee0763ec55599d6c",
@@ -626,114 +626,114 @@
     }
   },
   "per_target": {
-    "x86_64-linux": {
+    "aarch64-macos": {
       "fixtures/release-studio/cynthion": {
-        "bundle.json": "4cd7f7e65082abba516dc016433bd594dff806db3cf246ebd91e9e2cb2a92eb0",
-        "materialization/board.kmpack": "ad1825ca4e339d22c402c8bc04b87f26b6bc69bdc710eae63b59e3809a9929dc"
+        "bundle.json": "a7bf5b3fa804c78e8a6fe351e80e8a5fa6d18442ae664d3a222a910edd8c7355",
+        "materialization/board.kmpack": "2389bee82aa87364fec265e03e862f9b3771864c3c4773f50f40378fcc7b628d"
       },
       "fixtures/release-studio/synthetic": {
-        "bundle.json": "bdb0c44135d008e4cc4aaba2094c3f132afb948136531aeff4ae027b99c3238c",
-        "materialization/board.kmpack": "deac904004294a9a3a43696356d8c29e67c1324b1f57d9649c6c0174955166ec"
+        "bundle.json": "af13ec204367f13238892cba03196aba5b4ef78f68bf54272ce438bf394c5847",
+        "materialization/board.kmpack": "47367ee29c15095c4ebde157120ef7c819e163fc95d568de84f0454dcd75d20c"
       },
       "fixtures/release-studio/usb-pd": {
-        "bundle.json": "1b04586512b0e93bb833a845823322b3eeb235cd462518a04cf0fd472a02dac3",
-        "materialization/board.kmpack": "b7b4396347c4969c1b2e810df0e73fa22ad03fd39caf678f242ef6fac6fcdfb3"
+        "bundle.json": "cbeaf277363db9557f6b66a9132af4a0ad88c36f4cd0b75c70bf645c7ff8c045",
+        "materialization/board.kmpack": "17e5d637fef88978bedc9e9f9f93b84011149600da84d8f4751285b728699edf"
       },
       "backend/tests/fixtures/design_variants/case_fold": {
-        "bundle.json": "525d5b418bc3afd2cd750309623c4eba62d4379a9313b065c91481f96b646e1d",
-        "materialization/board.kmpack": "65cc6003881cf74ca609a5a6b53c664247d639b17498faedbbda8e7051445367"
+        "bundle.json": "4e32c4132d3a41cef43b9cb5c9ee66420fc9b6bd81112e7f5ebf3d4f9a62c2b3",
+        "materialization/board.kmpack": "c284c58a3e4394c95887e7c7343671b5e347fc50660dcb65373ed41b0e904393"
       },
       "backend/tests/fixtures/design_variants/no_variants": {
-        "bundle.json": "693647cbc94136bb35ce905ad22cf5900a6d30d9255bd58ef26caf50b267f665",
-        "materialization/board.kmpack": "8d9f1af61a3acdcdf4e34f9586f85a882f9a15d1f072ffa01d8f56d36947a796"
+        "bundle.json": "e69d18ee358b8e27cb2ee10b8fe52dd34fbd64acaf1579148b790f4e0093abcb",
+        "materialization/board.kmpack": "4a760544008cd39ee557f78fd2aff1560489ef44e9b42c5dde4bd2d38061503e"
       },
       "backend/tests/fixtures/design_variants/oracle": {
-        "bundle.json": "067a6e8850a0a756d2126542fee56b1e2f8fd61e76f3f131adf684aea0d71fa3",
-        "materialization/board.kmpack": "68a2752a8c9ed8306a8bafeb072ed5d83693c0b7c0c111b2b946ab0afd547d11"
+        "bundle.json": "16f986b3ae4dc76801d08bab69088e664023618f1e7943a96441b189e7cd6827",
+        "materialization/board.kmpack": "11efc15118b7090dc0915239b5c8b3dc0826fc6e118c068cc8879b16404e2cd2"
       },
       "backend/tests/fixtures/design_variants/oracle_rev2": {
-        "bundle.json": "7c8cfe24e08bf278a4b7d6e35c95264de34e33dafbe1fce3935fceab0a096b0c",
-        "materialization/board.kmpack": "406bbf7d16026a3fc40a13bc5a1993b600f96a139ad6c59698a6f5331cd49589"
+        "bundle.json": "1063f435b271ca5aad0e0ddf184f9c9cd736e10d437083a222c7068e4612b9e4",
+        "materialization/board.kmpack": "5dbf8c00980913d990b8ebf1da3e33fe1b4f7849fa0c8392131c8f9434d7b08b"
       },
       "backend/tests/fixtures/system_builder/p2/sources/ambiguous/F0": {
-        "bundle.json": "15f0c70e4420e7570fee00576c7186a98ef3ce7f4cf66a321ace36860d1c91f0",
-        "materialization/board.kmpack": "d53a14256cc5c03b39a82b5e5fb6ef78e9616e9afdc3fe606f583f716dca52e0"
+        "bundle.json": "05a2d287ed7a6c3ad1b5807c36ee8fe207c9f80e98c649e4569228901ff61365",
+        "materialization/board.kmpack": "3401a30586d390d125489a2dc13918f1569301b173ff9b235c2a28983a3e8b33"
       },
       "backend/tests/fixtures/system_builder/p2/sources/edge_a/F0": {
-        "bundle.json": "7a2ef1ce76ac953ced0f597d13b4e5494172f617c5fb3ae4a830b65f80108e7c",
-        "materialization/board.kmpack": "2ed1a0e2e161f0912cdef3eb10bccf6fec099d44bb6d46b719ff03242eb7f4c6"
+        "bundle.json": "2ec22018b72ed68466f89de2f580ca93488f6421852f4b7aaf96655290a05602",
+        "materialization/board.kmpack": "8fc08be13d4369a3bccddbcaed291f9fe031f9293e9c3ed5a204c5c0f8a97fb8"
       },
       "backend/tests/fixtures/system_builder/p2/sources/edge_b/F0": {
-        "bundle.json": "9ff94e7c7b8854083727c1ba64a3125789dd430a5e1b346026fcf07c821698a9",
-        "materialization/board.kmpack": "f61c9f03378ff7935b7daa8e1ae5d02b7446686d557442f22dae565d0e014e96"
+        "bundle.json": "e4e0098bd214b643dbb4c6f661b248f6a68abf5f5aba1c6c8b7277e43f3d6891",
+        "materialization/board.kmpack": "2ed802d6245c735a28fca179da27faf6a1b765408879a8992a40abd06eb669e3"
       },
       "backend/tests/fixtures/system_builder/p2/sources/mezz_base/F0": {
-        "bundle.json": "992971bd66908166e269682b1245b2bed563545b7abfa5ad9ced1b47a825cb13",
-        "materialization/board.kmpack": "a8b48530940beda548bc7a4a4fcdea9ba1b229ce519f4b97786e4894aff1155f"
+        "bundle.json": "8f112e36d71c3f8b5e1ed5b3411503d028d35c4a6263489e6af908a6264de721",
+        "materialization/board.kmpack": "d1b92114e6f4366e59c29cd17cf550ecf06b0d45c89aabede50b1edf011d6102"
       },
       "backend/tests/fixtures/system_builder/p2/sources/mezz_top/F0": {
-        "bundle.json": "a1368ded1968088109d130dd56a5c568e9132952750f4b20d5e76bd7660dca37",
-        "materialization/board.kmpack": "75df63e25ac8dd01adf8303e3ba0ab3ae5863ead9eae198b3c293f32e64eaf3b"
+        "bundle.json": "951a5d4b1eb65ce9f78523b3f3fecf808be3bde214655ac0ccffe509ee113c89",
+        "materialization/board.kmpack": "034bdb64f111091e9b59f8e6ff08c24c583a9a30bcd04814f4a04cc0a39a9b13"
       },
       "backend/tests/fixtures/system_builder/p2/sources/mezz_top/F1": {
-        "bundle.json": "10972a8c57a2846cd8812110894ac61fc1648573750c35b81bffd805f2a0b38f",
-        "materialization/board.kmpack": "ee8508ba1b2cbe24e0831d61351dedc115d10d9565ad472ce497635421110be9"
+        "bundle.json": "20ddbd0ef578075bbe3ea23dfd10287dad546501f8435edafedd79a918ebe24c",
+        "materialization/board.kmpack": "3607dc2342f379f2a3a99c258067718cd43a151743b5ce254bab65ad9df7696a"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F0": {
-        "bundle.json": "4e14c1ce6bc796f685814cb8fb30b05950b8639d09ac20be838236d3f14f3ad3",
-        "materialization/board.kmpack": "e9f29583c650c7b4c4d389008746bccd6f5e67c22f657f37e57eb9b1d289c694"
+        "bundle.json": "ed99af3115c1fee984d792b646c4480c169196411439d702bb3d97edac80e6aa",
+        "materialization/board.kmpack": "138354bbe979a09b726f5774d977ed1b649253405575b07817f0f0912b07e268"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F1": {
-        "bundle.json": "cf829eded62e9bc0bc82c61fb3b264b307dfd54601118c6d2ac6536364102784",
-        "materialization/board.kmpack": "82329e4c168ca67ba21982da3a6cc2cf8168134c533780e2cc3fee0c45cb5850"
+        "bundle.json": "9c8e7e4d754e253600155d5c1f9bd28097d87c426fb371466f8fc38e4d5d47e9",
+        "materialization/board.kmpack": "68408370445287acef3cfe3d8d22db504cd4f015d93aa0d8cbbca18efc613c42"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F11.1": {
-        "bundle.json": "cf829eded62e9bc0bc82c61fb3b264b307dfd54601118c6d2ac6536364102784",
-        "materialization/board.kmpack": "82329e4c168ca67ba21982da3a6cc2cf8168134c533780e2cc3fee0c45cb5850"
+        "bundle.json": "9c8e7e4d754e253600155d5c1f9bd28097d87c426fb371466f8fc38e4d5d47e9",
+        "materialization/board.kmpack": "68408370445287acef3cfe3d8d22db504cd4f015d93aa0d8cbbca18efc613c42"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F11.2": {
-        "bundle.json": "f31782d7a61005eb10c18ccf77f07825947965e39c8cdc8a6b16afebd04c9df7",
-        "materialization/board.kmpack": "9ff77b05ed6c131b1b8d7a2adc6e7215e50a514cfb97a0d1ceb8a9196d10c761"
+        "bundle.json": "502fa74a20c14c26600af305242e94912bdb4291c7fba70690edfac0b7a02f6a",
+        "materialization/board.kmpack": "513286f65b48b1328b9de51454e5649125086a83c6922539a189c4a5fcc17488"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F2": {
-        "bundle.json": "7d71370f778a215ef978d78e986eda9bb540a864d49a3e1ae6a4b1de754636ff",
-        "materialization/board.kmpack": "9de6a47a6ae4460ab7ff01d8d8c5faa64cbc4df15888811378018bb5a00a6833"
+        "bundle.json": "6d305ab66bc6328bfb6c5ea99935d0ed6c59db049de90180c9ee8ec4f2a46fcf",
+        "materialization/board.kmpack": "a31c3c1a3411935146da86c47ea28ea12ca9b1f4e4cc81767f25c317a62430a0"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F3": {
-        "bundle.json": "818e0081a6ec311997aa8bb7b355db99ad91d2712de7fc1fac523e1c73959070",
-        "materialization/board.kmpack": "6d8e7c165e89108e75c9baad8ae6c655831b119a8ef3fcbcad749df61dd4ede2"
+        "bundle.json": "ca16e5b65ee1e2d9f02898d442ea3c4e9d1047c324eaafea5306db6d30ce5bbb",
+        "materialization/board.kmpack": "69211a20aa30118e2eedfd8341eb4eeb56bd6e9bfe106f97fc19d573895b2173"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F4": {
-        "bundle.json": "cfb8611d67658e9e06a87af6c192f41d79d3b7c7f57d4c70e2dc515965f01fab",
-        "materialization/board.kmpack": "d44893bcbd5d96e69cc023d65089f7af57329bf5480de8cc2c905a4b622d3044"
+        "bundle.json": "19ebef7454b819299218e664c9698a6824daa34f600baf2340dc687b54ff2555",
+        "materialization/board.kmpack": "b5e55eb721ab213bffefbad74231dfa15b1e419d2901dc2f9b9867f3c50a1829"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F5": {
-        "bundle.json": "efb4fc8622bcb7c28698977106db0d8acdfbd7023b955e5dcb897aa55eac69c6",
-        "materialization/board.kmpack": "a340095ec4958e75d031fac5a08fa94da1d3613b989a6e640fe8093b23aa92c6"
+        "bundle.json": "75d681e935fb980fb848209c3c670b37d59984a1e7dc9aa6497dd857a40dacf1",
+        "materialization/board.kmpack": "9ac88e1266bea2885c0636ce883277dca4c814fba25d75fe0a3673766d41998c"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F6": {
-        "bundle.json": "4e14c1ce6bc796f685814cb8fb30b05950b8639d09ac20be838236d3f14f3ad3",
-        "materialization/board.kmpack": "e9f29583c650c7b4c4d389008746bccd6f5e67c22f657f37e57eb9b1d289c694"
+        "bundle.json": "ed99af3115c1fee984d792b646c4480c169196411439d702bb3d97edac80e6aa",
+        "materialization/board.kmpack": "138354bbe979a09b726f5774d977ed1b649253405575b07817f0f0912b07e268"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F7": {
-        "bundle.json": "a40819f2eae66d354522d53362e687fb679676a32da2d77647056d077386f028",
-        "materialization/board.kmpack": "1a994657b535827fcca66e89275abad661d995f7b872188f8aee5768629a9762"
+        "bundle.json": "0241567fafc424b487a4c968dfc4c1cbdd96df78cf3b47d0cd96b3b885c5ff2c",
+        "materialization/board.kmpack": "29be346b2496fae887935bcdfc4e2e28a1364c2cffaa87adbc9960d4b27d840f"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F8": {
-        "bundle.json": "6c8cc6771413c400836c2e17d6f543503d4d8c27ed70773ed7626bc0d78bc512",
-        "materialization/board.kmpack": "e9f29583c650c7b4c4d389008746bccd6f5e67c22f657f37e57eb9b1d289c694"
+        "bundle.json": "7f3ac39166b5531975f5699f2a34e5b311d7c76c40f54c5014ef84d92ee6b8f1",
+        "materialization/board.kmpack": "138354bbe979a09b726f5774d977ed1b649253405575b07817f0f0912b07e268"
       },
       "backend/tests/fixtures/system_builder/sources/mini_obc/F9": {
-        "bundle.json": "684fb97fd7d72d62d14aac42ce6d828f7a9369b3e1393bdb57c3f8e0bf8e342f",
-        "materialization/board.kmpack": "dac59d0e816fc9bcd18c3610a070a85e49879c6ff55b2bc841493b5384081c16"
+        "bundle.json": "ea5463045e96c60a62a6f9edd8e7439af53826dd4f9b669655a75569565c004f",
+        "materialization/board.kmpack": "6d66f6003191dc03943009476f03c072f6c212d163d9040ec91ce4b259005127"
       },
       "backend/tests/fixtures/system_builder/sources/mini_power/F0": {
-        "bundle.json": "83041fff1a9b12b9564d7f70c0d1f99774347f223f9110efb5e7c98f5cad0809",
-        "materialization/board.kmpack": "ec3b753a688a6ec95d8674924318e6b9655f9c0be1a8d1534a8f8cf0331d4f96"
+        "bundle.json": "96236e8b09db7e4ab7763856325d76996d654e026f11db70cd2c1aea6811f2db",
+        "materialization/board.kmpack": "3cb045abd20e5ac1ff573df75707dabfc7889621944ddae8881f064013327b54"
       },
       "backend/tests/fixtures/system_builder/sources/mini_power/F10": {
-        "bundle.json": "b3052943a79645a271911250a33851711f9846fb199d047cb3ea03ac5dcabf30",
-        "materialization/board.kmpack": "ab3e6de8407310338dc20ab6a89773e731e338ef94e4a1d8d2e11c7216e54f50"
+        "bundle.json": "d2d8535f62d720db2c1eb2ec42b42f4a9801b2f46d1b669fd679a5243537fc08",
+        "materialization/board.kmpack": "f0fb6526467b8abaf199ead0233182d84c002f751f535a7fce47826ea23e4d22"
       }
     }
   }

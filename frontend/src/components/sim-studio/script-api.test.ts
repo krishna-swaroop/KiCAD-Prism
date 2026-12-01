@@ -44,6 +44,16 @@ describe("window.prismSimStudio", () => {
         expect(hooks.onChange).toHaveBeenCalledWith("sup_1");
     });
 
+    it("tells the views a script asked for a field on a run", async () => {
+        fetchJson.mockResolvedValueOnce({ run_id: "run_2" });
+        const seen: string[] = [];
+        const listen = (event: Event) => seen.push((event as CustomEvent<string>).detail);
+        window.addEventListener("prism-sim-studio:child-run", listen);
+        await createSimStudioScriptApi("prj 1", hooks).field("run_1", 1e8, "IC1");
+        window.removeEventListener("prism-sim-studio:child-run", listen);
+        expect(seen).toEqual(["run_1"]);
+    });
+
     it("sets the solved rails of an analysis by id", async () => {
         fetchJson.mockResolvedValueOnce(record(2)).mockResolvedValueOnce(record(3));
         await createSimStudioScriptApi("prj 1", hooks).setAnalysisRails("sup_1", ["3v3"]);
@@ -118,5 +128,23 @@ describe("window.prismSimStudio", () => {
         expect(hooks.onOpen).toHaveBeenCalledWith("sup_9");
         remove();
         expect(window.prismSimStudio).toBeUndefined();
+    });
+
+    it("refreshes the impedance checks with the ETag it read and filters a run's findings", async () => {
+        fetchJson.mockResolvedValueOnce(record(2)).mockResolvedValueOnce(record(3));
+        const scriptApi = createSimStudioScriptApi("prj 1", hooks);
+        await scriptApi.refreshImpedance("sup_1");
+        const [url, init] = fetchJson.mock.calls[1] as [string, RequestInit];
+        expect(url).toBe(`${SETUP}/pi-ac`);
+        expect(init.headers).toEqual({ "If-Match": '"simsetup:sup_1:2"' });
+        expect(hooks.onChange).toHaveBeenCalledWith("sup_1");
+
+        const findings = [
+            { kind: "over_target", severity: "fail", load: "a", objects: [] },
+            { kind: "anti_resonance", severity: "warn", load: "b", objects: [] },
+        ];
+        fetchJson.mockResolvedValueOnce({ summary: { findings } });
+        expect((await scriptApi.findings("run_1", { severity: "warn" })).map((item) => item.load)).toEqual(["b"]);
+        expect(fetchJson.mock.calls[2][0]).toBe("/api/projects/prj%201/sim/a0/runs/run_1/result");
     });
 });

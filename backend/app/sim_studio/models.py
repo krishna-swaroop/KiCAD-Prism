@@ -69,11 +69,89 @@ class DcSeriesModel(_Strict):
     pads: Optional[list[str]] = None
 
 
+class RlcAcModel(_Strict):
+    kind: Literal["rlc"]
+    capacitance_f: PositiveFloat
+    esr_ohm: NonNegativeFloat
+    esl_h: NonNegativeFloat
+    dissipation_factor: Optional[NonNegativeFloat] = None
+    dielectric: Optional[str] = None
+
+
+class TouchstoneAcModel(_Strict):
+    kind: Literal["touchstone"]
+    file: str
+    mount: Optional[Literal["series-through", "shunt-through"]] = None
+
+
+class SpiceAcModel(_Strict):
+    kind: Literal["spice"]
+    file: str
+    subcircuit: Optional[str] = None
+
+
+class RegulatorPhase(_Strict):
+    percent: Annotated[float, Field(gt=0, le=100)]
+    r0_ohm: NonNegativeFloat
+    l_out_h: NonNegativeFloat
+    r_flat_ohm: NonNegativeFloat
+    l_skew_h: NonNegativeFloat
+
+
+class NetworkRegulatorModel(_Strict):
+    kind: Literal["vrm"]
+    phases: Annotated[list[RegulatorPhase], Field(min_length=1)]
+
+
+class MeasuredRegulatorPoint(_Strict):
+    file: str
+    load_current_a: Optional[float] = None
+
+
+class MeasuredRegulatorModel(_Strict):
+    kind: Literal["vrm-measured"]
+    points: Annotated[list[MeasuredRegulatorPoint], Field(min_length=1)]
+    load_current_a: Optional[float] = None
+    reference_impedance_ohm: Optional[PositiveFloat] = None
+
+
+class AvpRegulatorModel(_Strict):
+    kind: Literal["vrm-avp"]
+    f_loop_lo_hz: PositiveFloat
+    f_loop_hi_hz: PositiveFloat
+    r_droop_ohm: NonNegativeFloat
+    l_out_h: NonNegativeFloat
+    l_skew_h: NonNegativeFloat
+
+
+AcDeviceModel = Annotated[
+    Union[RlcAcModel, TouchstoneAcModel, SpiceAcModel, NetworkRegulatorModel, MeasuredRegulatorModel, AvpRegulatorModel],
+    Field(discriminator="kind"),
+]
+
+
+class BiasPoint(_Strict):
+    v: NonNegativeFloat
+    c_ratio: PositiveFloat
+
+
+class TemperaturePoint(_Strict):
+    t_c: float
+    c_ratio: PositiveFloat
+
+
+class CapacitorDerating(_Strict):
+    dc_bias: Optional[Annotated[list[BiasPoint], Field(min_length=1)]] = None
+    temperature: Optional[Annotated[list[TemperaturePoint], Field(min_length=1)]] = None
+
+
 class DeviceModelSnapshot(_Strict):
     kind: DeviceModelKind
     revision_id: Optional[str] = None
     file_sha256: Optional[dict[str, Sha256]] = None
     dc: Optional[DcSeriesModel] = None
+    ac: Optional[AcDeviceModel] = None
+    derating: Optional[CapacitorDerating] = None
 
 
 class ComponentAssignment(_Strict):
@@ -230,7 +308,84 @@ class DcDropAnalysis(_Strict):
     settings: Optional[DcDropSettings] = None
 
 
-Analysis = Annotated[Union[DcDropAnalysis], Field(discriminator="kind")]
+class FrequencyBand(_Strict):
+    f_min_hz: PositiveFloat
+    f_max_hz: PositiveFloat
+
+
+class TerminalPort(_Strict):
+    id: Slug
+    terminal: Slug
+    grouping: Literal["tie", "uniform"]
+
+
+class PinPort(_Strict):
+    id: Slug
+    positive: Annotated[list[PinRef], Field(min_length=1)]
+    reference: Annotated[list[PinRef], Field(min_length=1)]
+    grouping: Literal["tie", "uniform"]
+
+
+Port = Union[TerminalPort, PinPort]
+
+
+class FlatTarget(_Strict):
+    id: Slug
+    port: Slug
+    kind: Literal["flat"]
+    z_ohm: PositiveFloat
+    band: Optional[FrequencyBand] = None
+
+
+class TargetPoint(_Strict):
+    f_hz: PositiveFloat
+    z_ohm: PositiveFloat
+
+
+class MaskTarget(_Strict):
+    id: Slug
+    port: Slug
+    kind: Literal["mask"]
+    points: Annotated[list[TargetPoint], Field(min_length=2)]
+
+
+Target = Annotated[Union[FlatTarget, MaskTarget], Field(discriminator="kind")]
+
+
+class PiAcLoad(_Strict):
+    id: Slug
+    part: str
+    rail: Slug
+    target: Optional[Slug] = None
+
+
+class PiAcSettings(_Strict):
+    f_min_hz: Optional[PositiveFloat] = None
+    f_max_hz: Optional[PositiveFloat] = None
+    points: Optional[Annotated[int, Field(ge=2)]] = None
+    derate: Optional[bool] = None
+    board_temperature_c: Optional[float] = None
+    peak_prominence_db: Optional[NonNegativeFloat] = None
+    redundant_db: Optional[NonNegativeFloat] = None
+
+
+class PiAcAnalysis(_Strict):
+    """The impedance check and plane noise of rails, on one extraction per board and port set."""
+
+    id: Slug
+    kind: Literal["pi-ac"]
+    rails: Annotated[list[Slug], Field(min_length=1)]
+    reference: Optional[str] = None
+    loads: Annotated[list[PiAcLoad], Field(min_length=1)]
+    vrm: Optional[str] = None
+    #: The setup terminal the regulator's port stands at, when its own pads are
+    #: not on the rail (a switching regulator behind its output inductor).
+    vrm_terminal: Optional[Slug] = None
+    probes: Optional[list[str]] = None
+    settings: Optional[PiAcSettings] = None
+
+
+Analysis = Annotated[Union[DcDropAnalysis, PiAcAnalysis], Field(discriminator="kind")]
 
 
 class SimSetup(_Strict):
@@ -246,6 +401,8 @@ class SimSetup(_Strict):
     loads: list[Load]
     converters: list[Converter]
     probes: list[Probe]
+    ports: Optional[list[Port]] = None
+    targets: Optional[list[Target]] = None
     analyses: Annotated[list[Analysis], Field(min_length=1)]
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -292,3 +449,16 @@ class JsonPatchOperation(_Strict):
 
 class SubmitSetupRequest(_Strict):
     analysis_id: Slug
+
+
+class FieldRunRequest(_Strict):
+    """Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part)."""
+
+    f_hz: PositiveFloat
+    drive: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class WhatIfRequest(_Strict):
+    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+
+    operations: Annotated[list[JsonPatchOperation], Field(min_length=1, max_length=500)]
