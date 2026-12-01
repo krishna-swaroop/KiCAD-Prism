@@ -23,7 +23,7 @@ export type ViewerOverlayRailTab<T extends string> = {
 
 export type ViewerOverlayRailResize = Omit<UseResizableWidthOptions, "side">;
 
-/** Schematic/PCB Selection inspector: narrower than Comments, reviewer-resizable. */
+/** The Selection inspector on every viewer tab: narrower than Comments, reviewer-resizable. */
 export const SELECTION_INSPECTOR_RAIL_RESIZE: ViewerOverlayRailResize = {
     storageKey: "prism.visualizer.selection-inspector.width",
     defaultWidth: 288,
@@ -41,7 +41,7 @@ type ViewerOverlayRailProps<T extends string> = {
     className?: string;
     /**
      * When set, the rail width is reviewer-controlled instead of the default
-     * `w-96`. Used for the Selection inspector on Schematic/PCB; omit it for
+     * `w-96`. Used for the Selection inspector on every viewer tab; omit it for
      * Comments and other overlay tools so they keep a fixed width.
      */
     resizable?: ViewerOverlayRailResize;
