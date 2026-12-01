@@ -254,7 +254,11 @@ fn pad_drill_and_plating(
     limits: PcbLimits,
 ) -> Result<(Option<PcbPadDrill>, Option<bool>), Error> {
     let drill = physical::pad_drill_from_children(source, children, limits)?;
-    let plated = drill.as_ref().map(|_| kind != "np_thru_hole");
+    // A size-less drill only carries a shape offset; the pad has no hole.
+    let plated = drill
+        .as_ref()
+        .filter(|drill| drill.width > 0.0)
+        .map(|_| kind != "np_thru_hole");
     Ok((drill, plated))
 }
 

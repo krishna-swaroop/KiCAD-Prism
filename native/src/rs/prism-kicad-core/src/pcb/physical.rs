@@ -219,14 +219,18 @@ pub(super) fn pad_drill_from_children(
         .first()
         .is_some_and(|value| token_string(value) == "oval");
     let width_index = usize::from(oval);
-    let Some(width) = optional_f64(values.get(width_index), drill)? else {
-        return Ok(None);
+    let drill_children = direct_children(source, drill, 4, limits)?;
+    // KiCad keeps a size-less `(drill (offset x y))`: a pad with no hole whose
+    // shape is moved by the offset (`PAD::GetOffset`). Its drill is 0 wide.
+    let width = match optional_f64(values.get(width_index), drill)? {
+        Some(width) => width,
+        None if child(&drill_children, "offset").is_some() => 0.0,
+        None => return Ok(None),
     };
     let height = oval
         .then(|| optional_f64(values.get(width_index + 1), drill))
         .transpose()?
         .flatten();
-    let drill_children = direct_children(source, drill, 4, limits)?;
     let offset = optional_pair(source, &drill_children, "offset", [0.0, 0.0])?;
     Ok(Some(PcbPadDrill {
         shape: if oval {
