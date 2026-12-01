@@ -107,11 +107,11 @@ pub(crate) struct PlacedGraphic {
     pub offset_nm: i32,
 }
 
-fn unbound(kind: BindingSourceKind, uid: String) -> Origin {
+pub(crate) fn unbound(kind: BindingSourceKind, uid: String) -> Origin {
     Origin::routed(kind, uid, String::new())
 }
 
-fn record_uid(kind: &str, uuid: &str, position: usize) -> String {
+pub(crate) fn record_uid(kind: &str, uuid: &str, position: usize) -> String {
     if uuid.is_empty() {
         format!("{kind}#{position}")
     } else {
