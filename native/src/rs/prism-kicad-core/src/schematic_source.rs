@@ -94,6 +94,19 @@ pub struct SchematicLabel {
     pub shape: String,
     pub uuid: String,
     pub at: SchematicPoint,
+    /// The values of the label's `Netclass` fields, in file order, empty ones
+    /// dropped (`CONNECTION_SUBGRAPH::GetNetclassesForDriver`).
+    pub netclasses: Vec<String>,
+}
+
+/// A netclass flag (`netclass_flag`, KiCad's SCH_DIRECTIVE_LABEL): it names
+/// no net, and assigns the classes of its `Netclass` fields to the net it
+/// touches.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchematicNetclassFlag {
+    pub uuid: String,
+    pub at: SchematicPoint,
+    pub netclasses: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -185,6 +198,7 @@ pub(crate) struct SchematicSourceCarriers {
     pub junctions: Vec<SchematicJunction>,
     pub no_connects: Vec<SchematicNoConnect>,
     pub labels: Vec<SchematicLabel>,
+    pub flags: Vec<SchematicNetclassFlag>,
     pub connectivity: SchematicConnectivity,
 }
 
@@ -323,20 +337,7 @@ fn parse_carrier(
                 .junctions
                 .push(parse_point_marker(text, "junction", source_path, limits)?);
         }
-        Some("no_connect") => {
-            require_family_capacity(
-                carriers.no_connects.len(),
-                limits.max_no_connects_per_source,
-                source_path,
-                "no-connect",
-            )?;
-            add_points(point_count, 1, source_path, limits)?;
-            let marker = parse_point_marker(text, "no_connect", source_path, limits)?;
-            carriers.no_connects.push(SchematicNoConnect {
-                uuid: marker.uuid,
-                at: marker.at,
-            });
-        }
+        Some("no_connect") => push_no_connect(carriers, point_count, text, source_path, limits)?,
         Some(head @ ("label" | "global_label" | "hierarchical_label")) => {
             require_family_capacity(
                 carriers.labels.len(),
@@ -349,8 +350,57 @@ fn parse_carrier(
                 .labels
                 .push(parse_label(text, head, source_path, limits)?);
         }
+        Some(head @ ("netclass_flag" | "directive_label")) => {
+            push_flag(carriers, point_count, (text, head), source_path, limits)?;
+        }
         _ => {}
     }
+    Ok(())
+}
+
+fn push_no_connect(
+    carriers: &mut SchematicSourceCarriers,
+    point_count: &mut usize,
+    text: &str,
+    source_path: &str,
+    limits: SchematicBundleLimits,
+) -> Result<(), SourceBundleError> {
+    require_family_capacity(
+        carriers.no_connects.len(),
+        limits.max_no_connects_per_source,
+        source_path,
+        "no-connect",
+    )?;
+    add_points(point_count, 1, source_path, limits)?;
+    let marker = parse_point_marker(text, "no_connect", source_path, limits)?;
+    carriers.no_connects.push(SchematicNoConnect {
+        uuid: marker.uuid,
+        at: marker.at,
+    });
+    Ok(())
+}
+
+/// A netclass flag, read with the label grammar and counted with labels.
+fn push_flag(
+    carriers: &mut SchematicSourceCarriers,
+    point_count: &mut usize,
+    (text, head): (&str, &str),
+    source_path: &str,
+    limits: SchematicBundleLimits,
+) -> Result<(), SourceBundleError> {
+    require_family_capacity(
+        carriers.labels.len() + carriers.flags.len(),
+        limits.max_labels_per_source,
+        source_path,
+        "label",
+    )?;
+    add_points(point_count, 1, source_path, limits)?;
+    let label = parse_label(text, head, source_path, limits)?;
+    carriers.flags.push(SchematicNetclassFlag {
+        uuid: label.uuid,
+        at: label.at,
+        netclasses: label.netclasses,
+    });
     Ok(())
 }
 
@@ -389,6 +439,8 @@ fn is_carrier(head: Option<&str>) -> bool {
                 | "label"
                 | "global_label"
                 | "hierarchical_label"
+                | "netclass_flag"
+                | "directive_label"
         )
     )
 }
@@ -520,7 +572,7 @@ fn parse_label(
     // per-symbol field limit rather than a fixed count.
     let spans = carrier_form_spans(
         source,
-        &[root_head, "at", "shape", "uuid"],
+        &[root_head, "at", "shape", "uuid", "property"],
         source_path,
         limits,
         limits.max_symbol_properties_per_symbol.saturating_add(8),
@@ -537,8 +589,24 @@ fn parse_label(
         "label" => SchematicLabelScope::Local,
         "global_label" => SchematicLabelScope::Global,
         "hierarchical_label" => SchematicLabelScope::Hierarchical,
+        // A flag is read with the label grammar; the caller keeps only its
+        // uuid, position and classes.
+        "netclass_flag" | "directive_label" => SchematicLabelScope::Local,
         _ => unreachable!("caller restricts label heads"),
     };
+    let mut netclasses = Vec::new();
+    for span in spans
+        .iter()
+        .filter(|span| span.depth == 1 && span.head.as_deref() == Some("property"))
+    {
+        let values = direct_scalars(source, span, 2, source_path, limits)?;
+        if let [name, value] = values.as_slice()
+            && name == "Netclass"
+            && !value.is_empty()
+        {
+            netclasses.push(value.clone());
+        }
+    }
     Ok(SchematicLabel {
         scope,
         text,
@@ -558,6 +626,7 @@ fn parse_label(
             source_path,
             limits,
         )?,
+        netclasses,
     })
 }
 

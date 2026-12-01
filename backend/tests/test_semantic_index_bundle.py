@@ -1,7 +1,7 @@
 """The semantic index is read from the design bundle (ADR §8, §9.7 R1).
 
 Every public reader of ``semantic_index_service`` serves the bundle member
-``projections/semantic-index.json`` (``prism.semantic_index.a2``). A request
+``projections/semantic-index.json`` (``prism.semantic_index.a3``). A request
 without a commit reads the checkout's HEAD. Pending raises
 ``DesignDataPending`` (the build was queued) and a failed or absent member
 raises ``DesignDataFailed``; there is no legacy build.

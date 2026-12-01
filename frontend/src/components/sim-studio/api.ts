@@ -23,6 +23,21 @@ const json = (method: string, body: unknown, headers: Record<string, string> = {
     body: JSON.stringify(body),
 });
 
+/** A stored model file: its name in a setup, and the hash the setup pins. */
+export interface ModelFile {
+    name: string;
+    sha256: string;
+    size: number;
+}
+
+/** Store a part's Touchstone or SPICE file for the project's setups. */
+export function uploadModelFile(projectId: string, file: Blob, name: string): Promise<ModelFile> {
+    const form = new FormData();
+    form.append("file", file, name);
+    return fetchJson(`/api/projects/${encodeURIComponent(projectId)}/sim/a0/model-files`, { method: "POST", body: form },
+        "Could not store the model file");
+}
+
 export function readCatalog(): Promise<SimCatalog> {
     return fetchJson<SimCatalog>("/api/sim/a0/catalog", undefined, "Could not load the simulation catalog");
 }
@@ -87,4 +102,61 @@ export function writeLayout(projectId: string, setupId: string, layout: CanvasLa
 
 export function readSemanticIndex(projectId: string, commit?: string, signal?: AbortSignal): Promise<PrismSemanticIndex> {
     return fetchJson(`${project(projectId)}/semantic-index/identity${commitQuery(commit)}`, { signal }, "Could not load the board's design index");
+}
+
+/** Rebuild the setup's per-rail impedance analyses from its power tree. */
+export function refreshImpedance(projectId: string, setupId: string, etag: string): Promise<SetupRecord> {
+    return fetchJson(`${setup(projectId, setupId)}/pi-ac`, { method: "POST", headers: { "If-Match": etag } });
+}
+
+const runPath = (projectId: string, runId: string) =>
+    `/api/projects/${encodeURIComponent(projectId)}/sim/a0/runs/${encodeURIComponent(runId)}`;
+
+/** Plane voltage of a pi-ac run at one frequency, 1 A into `drive`. */
+export function submitField(projectId: string, runId: string, fHz: number, drive: string): Promise<SimRun> {
+    return fetchJson(`${runPath(projectId, runId)}/field`, json("POST", { f_hz: fHz, drive }));
+}
+
+/** A pi-ac run's frozen setup with `operations` applied; the saved setup is untouched. */
+export function submitWhatIf(projectId: string, runId: string, operations: JsonPatchOperation[]): Promise<SimRun> {
+    return fetchJson(`${runPath(projectId, runId)}/what-if`, json("POST", { operations }));
+}
+
+export function listChildren(projectId: string, runId: string): Promise<SimRun[]> {
+    return fetchJson(`${runPath(projectId, runId)}/children`);
+}
+
+export function readResult<T>(projectId: string, runId: string): Promise<T> {
+    return fetchJson(`${runPath(projectId, runId)}/result`);
+}
+
+export function readRunSetup(projectId: string, runId: string): Promise<SimSetup> {
+    return fetchJson(`${runPath(projectId, runId)}/setup`);
+}
+
+export function runFileUrl(projectId: string, runId: string, path: string): string {
+    return `${runPath(projectId, runId)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** A decoupling site of an impedance check: its part, board value and the setup's model for it. */
+export interface PiSite {
+    part: string;
+    rail: string;
+    value: string;
+    library_ref: string;
+    model: { kind: string; ac?: Record<string, unknown>; derating?: unknown } | null;
+    source: string | null;
+}
+
+export interface PiSites {
+    analysis_id: string;
+    rails: string[];
+    reference: string;
+    sites: PiSite[];
+    /** The check's regulator (the rail's source part), when it has one. */
+    regulator: (Omit<PiSite, "rail"> & { kind?: "converter" | "source" }) | null;
+}
+
+export function readPiSites(projectId: string, setupId: string): Promise<PiSites[]> {
+    return fetchJson(`${setup(projectId, setupId)}/pi-ac/sites`);
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, SankeyChart } from "echarts/charts";
 import {
-    DataZoomComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, VisualMapComponent,
+    DataZoomComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TooltipComponent, VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { useLatest } from "../../use-latest";
 
 echarts.use([
-    BarChart, LineChart, SankeyChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent,
+    BarChart, LineChart, SankeyChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkPointComponent,
     MarkAreaComponent, DataZoomComponent, VisualMapComponent, CanvasRenderer,
 ]);
 
@@ -79,13 +79,16 @@ type Props = {
     option: (theme: ChartTheme) => echarts.EChartsCoreOption;
     className?: string;
     onClick?: (params: { name?: string; dataIndex?: number; data?: unknown; seriesName?: string }) => void;
+    /** A click anywhere in the first grid, as axis values [x, y]. */
+    onPlotClick?: (value: [number, number]) => void;
 };
 
 /** One ECharts instance that resizes with its box and is themed from Prism's tokens. */
-export function EChart({ option, className, onClick }: Props) {
+export function EChart({ option, className, onClick, onPlotClick }: Props) {
     const host = useRef<HTMLDivElement>(null);
     const chart = useRef<echarts.ECharts | null>(null);
     const click = useLatest(onClick);
+    const plotClick = useLatest(onPlotClick);
 
     useEffect(() => {
         const element = host.current;
@@ -93,10 +96,19 @@ export function EChart({ option, className, onClick }: Props) {
         const instance = echarts.init(element, undefined, { renderer: "canvas" });
         chart.current = instance;
         instance.on("click", (params) => click.current?.(params as Parameters<NonNullable<Props["onClick"]>>[0]));
+        const zr = instance.getZr();
+        const onPlot = (event: { offsetX: number; offsetY: number }) => {
+            const at = [event.offsetX, event.offsetY];
+            if (!plotClick.current || !instance.containPixel({ gridIndex: 0 }, at)) return;
+            const value = instance.convertFromPixel({ gridIndex: 0 }, at) as number[];
+            if (Number.isFinite(value[0]) && Number.isFinite(value[1])) plotClick.current([value[0], value[1]]);
+        };
+        zr.on("click", onPlot);
         const observer = new ResizeObserver(() => instance.resize());
         observer.observe(element);
         instance.setOption(option(chartTheme(element)), true);
         return () => {
+            zr.off("click", onPlot);
             observer.disconnect();
             instance.dispose();
             chart.current = null;

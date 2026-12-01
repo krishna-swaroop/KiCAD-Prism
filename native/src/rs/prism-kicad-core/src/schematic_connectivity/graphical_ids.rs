@@ -4,6 +4,8 @@ use super::*;
 struct SourceGraphicalIds<'a> {
     wires: BorrowedGraphicalIds<'a>,
     junctions: BorrowedGraphicalIds<'a>,
+    bus_entries: BorrowedGraphicalIds<'a>,
+    flags: BorrowedGraphicalIds<'a>,
 }
 
 #[derive(Default)]
@@ -45,11 +47,40 @@ impl OccurrenceBuilder<'_> {
                 .junctions
                 .insert(&junction.uuid);
         }
+        // A wire-to-bus entry belongs to the net at its wire end: the end that
+        // meets a wire (KiCad puts it in the wire's subgraph).
+        for entry in &self.definition.bus_entries {
+            let Some(end) = entry.wire_end() else {
+                continue;
+            };
+            let root = [end, entry.at]
+                .into_iter()
+                .filter_map(|point| union.root_for_point(point))
+                .find(|root| {
+                    borrowed
+                        .get(root)
+                        .is_some_and(|ids| !ids.wires.values.is_empty())
+                });
+            if let Some(root) = root {
+                borrowed
+                    .entry(root)
+                    .or_default()
+                    .bus_entries
+                    .insert(&entry.uuid);
+            }
+        }
+        for flag in &self.definition.flags {
+            if let Some(root) = union.root_for_point(flag.at) {
+                borrowed.entry(root).or_default().flags.insert(&flag.uuid);
+            }
+        }
         let mut by_root = HashMap::with_capacity(borrowed.len());
         for (root, source) in borrowed {
             let mut graphical = SchematicGraphicalIds::default();
             self.append_graphical_ids(&mut graphical.wires, source.wires.values)?;
             self.append_graphical_ids(&mut graphical.junctions, source.junctions.values)?;
+            self.append_graphical_ids(&mut graphical.bus_entries, source.bus_entries.values)?;
+            self.append_graphical_ids(&mut graphical.flags, source.flags.values)?;
             by_root.insert(root, graphical);
         }
         Ok(by_root)

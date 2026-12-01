@@ -400,6 +400,10 @@ class Body_upload_folder_snapshot_file(TypedDict, total=True):
     relative_path: str
 
 
+class Body_upload_model_file(TypedDict, total=True):
+    file: str
+
+
 class Body_upload_project_thumbnail(TypedDict, total=True):
     file: str
 
@@ -2391,6 +2395,12 @@ class FailingFeed(TypedDict, total=True):
     kind: str
     name: str
     since: str | None
+
+
+class FieldRunRequest(TypedDict, total=True):
+    """Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part)."""
+    drive: str
+    f_hz: float
 
 
 class FileItem(TypedDict, total=True):
@@ -7635,6 +7645,11 @@ class WebhookView(TypedDict, total=False):
     url: str
 
 
+class WhatIfRequest(TypedDict, total=True):
+    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+    operations: list[dict[str, Any]]
+
+
 class WorkItemChange(TypedDict, total=False):
     action: str | None
     clear_recheck: bool
@@ -10313,6 +10328,14 @@ class GeneratedClient:
             query={"limit": limit, "min_duration_ms": min_duration_ms, "status_min": status_min, "route_prefix": route_prefix},
         )
 
+    def list_run_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
+        """List Run Children"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children",
+            path_params={"project_id": project_id, "run_id": run_id},
+        )
+
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         """List Runs"""
         return self._request(
@@ -10906,12 +10929,28 @@ class GeneratedClient:
             "/api/v1/sim/a0/catalog",
         )
 
+    def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
+        """Read Impedance Sites"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def read_layout(self, project_id: str, setup_id: str) -> dict[str, Any]:
         """Read Layout"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
             path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
+    def read_model_file(self, project_id: str, sha256: str) -> Any:
+        """Download a stored model file"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
+            path_params={"project_id": project_id, "sha256": sha256},
         )
 
     def read_part_now(self, part_id: str) -> SupplyReadNow:
@@ -11016,6 +11055,14 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/comments/{comment_id}/reattach",
             path_params={"project_id": project_id, "comment_id": comment_id},
             body=body,
+        )
+
+    def refresh_impedance(self, project_id: str, setup_id: str) -> dict[str, Any]:
+        """Refresh Impedance"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def refresh_library(self, name: str) -> LibraryView:
@@ -11632,12 +11679,30 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def submit_field(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit Field"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field",
+            path_params={"project_id": project_id, "run_id": run_id},
+            body=body,
+        )
+
     def submit_setup(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Submit Setup"""
         return self._request(
             "POST",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/submit",
             path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def submit_what_if(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit What If"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if",
+            path_params={"project_id": project_id, "run_id": run_id},
             body=body,
         )
 
@@ -11998,6 +12063,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/files",
             path_params={"snapshot_id": snapshot_id},
+        )
+
+    def upload_model_file(self, project_id: str) -> dict[str, Any]:
+        """Upload Model File"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/model-files",
+            path_params={"project_id": project_id},
         )
 
     def upload_offers_csv(self, connector_id: str, *, filename: str = '') -> SupplyCsvResult:

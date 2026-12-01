@@ -34,7 +34,7 @@ VERSION = {
         {"path": "design.json", "schema": "kicad_monkey.design.a0"},
         {
             "path": "materialization/board.kmpack",
-            "schema": "kicad_monkey.materialization.a0",
+            "schema": "kicad_monkey.materialization.a1",
         },
         {
             "path": "models/assembly-hlr.json",
@@ -59,7 +59,7 @@ VERSION = {
         },
         {
             "path": "projections/semantic-index.json",
-            "schema": "prism.semantic_index.a2",
+            "schema": "prism.semantic_index.a3",
         },
         {"path": "projections/stackup.json", "schema": "prism.stackup.a0"},
         {

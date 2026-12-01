@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 mod bus_promotion;
 mod driver_choice;
 mod driver_storage;
+mod netclass_groups;
 mod occurrence_compile;
 mod sheet_pin_suffix;
 mod sheet_pin_targets;
@@ -20,9 +21,9 @@ use occurrence_compile::{DesignCompilationBudget, compile_design_occurrence};
 use sheet_pin_suffix::{NamedGroup, sheet_pin_suffix_indices};
 use sheet_pin_targets::SheetPinTargetIndex;
 pub use types::{
-    SchematicDesignNet, SchematicDesignNetEndpoint, SchematicDesignNetLimits,
-    SchematicDesignNetMember, SchematicDesignNetTerminal, SchematicHierarchyNetBinding,
-    SchematicScalarDesignNetlist,
+    SchematicDesignBusGroup, SchematicDesignNet, SchematicDesignNetEndpoint,
+    SchematicDesignNetLimits, SchematicDesignNetMember, SchematicDesignNetTerminal,
+    SchematicDesignOccurrenceGraphical, SchematicHierarchyNetBinding, SchematicScalarDesignNetlist,
 };
 use union_find::UnionFind;
 
@@ -141,6 +142,8 @@ struct OutputShape {
 
 struct MaterializedDesign {
     nets: Vec<SchematicDesignNet>,
+    pinless_nets: Vec<SchematicDesignNet>,
+    net_of_flat: HashMap<usize, usize>,
     unmaterialized_net_names: HashMap<(usize, usize), String>,
 }
 
@@ -219,10 +222,14 @@ impl<'a> DesignBuilder<'a> {
         }
         let groups = self.ordered_groups();
         self.preflight_output_shape(&groups)?;
-        let materialized = self.materialize(groups, &promotion)?;
+        let mut materialized = self.materialize(groups, &promotion)?;
+        let bus_groups = self.bus_groups(&materialized.net_of_flat);
+        netclass_groups::propagate_bus_netclasses(&mut materialized.nets, &bus_groups);
         Ok(SchematicCompiledDesign {
             netlist: SchematicScalarDesignNetlist {
                 nets: materialized.nets,
+                pinless_nets: materialized.pinless_nets,
+                bus_groups,
                 hierarchy_bindings,
             },
             occurrences: self.compiled,
@@ -557,6 +564,7 @@ impl<'a> DesignBuilder<'a> {
         let suffix_indices = sheet_pin_suffix_indices(&named);
         let suffix_indices = &suffix_indices;
         let mut nets = Vec::new();
+        let (mut pinless_nets, mut net_of_flat) = (Vec::new(), HashMap::new());
         let mut unmaterialized_net_names = HashMap::new();
         let mut seen_synthetic_sheet_pin_names = HashMap::<String, usize>::new();
         let mut synthetic_sheet_pin_name_bytes = 0_usize;
@@ -579,6 +587,9 @@ impl<'a> DesignBuilder<'a> {
             )?;
             let terminal_refs = self.terminal_refs(&group);
             if terminal_refs.is_empty() {
+                if self.group_has_wires(&group) {
+                    pinless_nets.push(self.pinless_net(name.clone(), &group)?);
+                }
                 let cloned_bytes = name
                     .len()
                     .checked_mul(group.len())
@@ -601,6 +612,8 @@ impl<'a> DesignBuilder<'a> {
             self.retain_output_bytes(name.len())?;
             let terminals = self.materialize_terminals(terminal_refs)?;
             let graphical = self.materialize_graphical(&group)?;
+            let occurrence_graphical = self.occurrence_graphical(&group)?;
+            net_of_flat.extend(group.iter().map(|&flat_index| (flat_index, nets.len())));
             let endpoints = self.materialize_endpoints(&group)?;
             let members = group
                 .iter()
@@ -628,10 +641,14 @@ impl<'a> DesignBuilder<'a> {
                 terminals,
                 graphical,
                 endpoints,
+                netclasses: self.group_netclasses(&group),
+                occurrence_graphical,
             });
         }
         Ok(MaterializedDesign {
             nets,
+            pinless_nets,
+            net_of_flat,
             unmaterialized_net_names,
         })
     }
@@ -644,12 +661,7 @@ impl<'a> DesignBuilder<'a> {
         for &flat_index in group {
             let (occurrence, subgraph_index) = self.flat[flat_index];
             let source = &self.compiled[occurrence].subgraphs[subgraph_index].graphical;
-            append_unique(&mut graphical.wires, &source.wires);
-            append_unique(&mut graphical.junctions, &source.junctions);
-            append_unique(&mut graphical.labels, &source.labels);
-            append_unique(&mut graphical.power_ports, &source.power_ports);
-            append_unique(&mut graphical.ports, &source.ports);
-            append_unique(&mut graphical.sheet_entries, &source.sheet_entries);
+            netclass_groups::append_graphical(&mut graphical, source);
         }
         let bytes = graphical
             .iter()
@@ -897,6 +909,7 @@ impl<'a> DesignBuilder<'a> {
             chosen_priority: SchematicDriverPriority::None,
             chosen_kind: None,
             no_connect: false,
+            netclasses: Vec::new(),
         };
         for &flat_index in group {
             let (occurrence, subgraph_index) = self.flat[flat_index];

@@ -37,6 +37,13 @@ The **Schematic pages** panel on the left lists every sheet in hierarchy
 order. The canvas draws each visible symbol field, including custom fields
 shown on the schematic.
 
+Wires, buses, labels, junctions, sheets and netclass flags look as they do in
+KiCad. A colour, width or line style set on an item is kept. An item that sets
+none takes its net's netclass from the project's **Net Classes** setup,
+including classes assigned by netclass flags and by netclass patterns. For a net
+in more than one class, each style setting comes from the highest-priority
+class that sets it.
+
 <video autoplay loop muted playsinline poster="/KiCAD-Prism/media/schematic-pages-poster.jpg">
   <source src="/KiCAD-Prism/media/schematic-pages.webm" type="video/webm" />
   <source src="/KiCAD-Prism/media/schematic-pages.mp4" type="video/mp4" />

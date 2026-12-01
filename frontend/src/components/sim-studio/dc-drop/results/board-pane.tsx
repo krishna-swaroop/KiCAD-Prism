@@ -1,32 +1,23 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowUpRight, Loader2, Ruler } from "lucide-react";
-import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tabs } from "@/components/ui/tabs";
-import { fetchApi, fetchJson } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { LookPanel, gradientOf, useResultLook } from "../../result-look";
 import { FIELD_QUANTITIES, type FieldQuantity, type RunOverlayState } from "../../run-overlay";
-import type { ViewerBoardState } from "../../viewer-board";
+import { useBoardBundle, type ViewerBoardState } from "../../viewer-board";
 import type { SimRun } from "../../types";
 
 import { CursorProbe } from "./cursor-probe";
 import { displayUnit, formatValue } from "./format";
 import { ProfileTool } from "./profile-tool";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
-
-interface WebGpuStatus {
-    available: boolean;
-    status: string;
-    bundle_url?: string;
-    generated_at?: string;
-}
 
 /** Toolbar labels; the full names are the buttons' titles. */
 const SHORT_QUANTITY: Partial<Record<FieldQuantity, string>> = {
@@ -71,45 +62,12 @@ type Props = {
  * copper, under one docked toolbar of the view's controls.
  */
 export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling, onProfiling, onProfile, viewer, attachViewer, pack, overlay, visible = true }: Props) {
-    const [status, setStatus] = useState<WebGpuStatus | null>(null);
-    const [building, setBuilding] = useState(false);
-    const query = run.commit ? `?commit=${encodeURIComponent(run.commit)}` : "";
-
-    const loadStatus = useCallback(async () => {
-        try {
-            setStatus(await fetchJson<WebGpuStatus>(`/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/status${query}`));
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : String(error));
-        }
-    }, [projectId, query]);
-    useEffect(() => { void loadStatus(); }, [loadStatus]);
-    const pending = building || status?.status === "building";
-    useEffect(() => {
-        if (!pending) return;
-        const timer = window.setInterval(() => void loadStatus(), 3000);
-        return () => window.clearInterval(timer);
-    }, [loadStatus, pending]);
-    useEffect(() => { if (status?.status === "ready") setBuilding(false); }, [status?.status]);
-    const build = async () => {
-        setBuilding(true);
-        try {
-            await fetchApi(`/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/generate`, {
-                method: "POST",
-                body: JSON.stringify({ commit: run.commit || undefined }),
-            });
-        } catch (error) {
-            setBuilding(false);
-            toast.error(error instanceof Error ? error.message : String(error));
-        }
-    };
+    const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit);
 
     const live = overlay.phase === "ready";
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const look = useResultLook(viewer, live);
     const catalog = viewer?.analyticColormaps?.()?.colormaps ?? null;
-    const bundleUrl = status?.available && status.bundle_url
-        ? `${status.bundle_url}${status.bundle_url.includes("?") ? "&" : "?"}viewer=${encodeURIComponent(status.generated_at || "ready")}`
-        : null;
 
     const unit = displayUnit(live ? overlay.units : undefined);
     return (
