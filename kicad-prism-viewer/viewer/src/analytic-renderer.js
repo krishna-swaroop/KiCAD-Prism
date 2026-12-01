@@ -869,6 +869,8 @@ export class AnalyticRenderer {
 
   /** Each operation's viewer net id (0 where it has none), for net glow and isolation. */
   setOperationNets(netIds) {
+    this.operationNets = netIds;
+    this.litIndex = null;
     this.netsBuffer.destroy();
     this.netsBuffer = this.buffer(netIds.length ? netIds : new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.rebind();
@@ -1040,6 +1042,8 @@ export class AnalyticRenderer {
       if (isCopper ? visibleLayers && !visibleLayers.has(slice.layerId) : pick || slice.role !== "dielectric" || !solid) continue;
       // X-ray draws copper blended, back to front (encodeBlended).
       if (isCopper && context.xray && !pick) continue;
+      // A highlight's id pass draws only the slices that hold a lit net.
+      if (context.onlySlices && !context.onlySlices.has(slice)) continue;
       if (isCopper && !slice.outer && slice.role !== undefined && this.renderer.innerCopperMode === "none") continue;
       // A solid board that is not separated shows only its outside faces
       // (the viewer then draws inner copper only when lit, if at all).
@@ -1107,7 +1111,7 @@ export class AnalyticRenderer {
     if (fading) drawn += this.encodeWalls(pass, true);
     if (context.xray) {
       // X-ray: every copper layer, faint and back to front; no mask, paste or silkscreen.
-      const faces = this.copperBackToFront(visibleLayers);
+      const faces = this.copperBackToFront(visibleLayers, { oneFace: true });
       this.xrayFaces = faces.length;
       for (const slice of faces) draw(slice, "blend");
       pass.setStencilReference(1);
@@ -1138,7 +1142,7 @@ export class AnalyticRenderer {
   }
 
   /** The shown copper slices, farthest from the eye first (planes: by height against the eye). */
-  copperBackToFront(visibleLayers) {
+  copperBackToFront(visibleLayers, { oneFace = false, only = null } = {}) {
     const copper = this.slices.filter((slice) => (slice.role === undefined || slice.role === "copper")
       && (!visibleLayers || visibleLayers.has(slice.layerId))
       && !(!slice.outer && slice.role !== undefined && this.renderer.innerCopperMode === "none"));
@@ -1146,7 +1150,94 @@ export class AnalyticRenderer {
     // From above (a perspective eye over the stack's middle, or an orthographic view looking down) the lowest layer is farthest.
     const middle = copper.length ? copper.reduce((sum, slice) => sum + slice.z, 0) / copper.length : 0;
     const fromAbove = w ? z > middle : z < 0;
-    return copper.sort((a, b) => (fromAbove ? a.z - b.z : b.z - a.z));
+    // A layer's two faces lie 35 µm apart and look the same: X-ray's faint copper needs only the one facing the eye.
+    const facing = fromAbove ? "top" : "bottom";
+    return copper
+      .filter((slice) => (!oneFace || !slice.face || slice.face === facing || !copper.some((other) => other !== slice && other.layerId === slice.layerId && other.face === facing))
+        && (!only || only.has(slice)))
+      .sort((a, b) => (fromAbove ? a.z - b.z : b.z - a.z));
+  }
+
+  /**
+   * Per net, the copper slices holding it and its board extent (millimetres,
+   * KiCad frame), read once from the lowered shapes and regions; rebuilt when
+   * the operation → net table changes.
+   */
+  netIndex() {
+    if (this.litIndex) return this.litIndex;
+    const slices = new Map();
+    const extents = new Map();
+    const nets = this.operationNets || [];
+    const grow = (net, slice, x0, y0, x1, y1) => {
+      if (!net) return;
+      let held = slices.get(net);
+      if (!held) slices.set(net, (held = new Set()));
+      held.add(slice);
+      const e = extents.get(net);
+      if (!e) extents.set(net, [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)]);
+      else {
+        e[0] = Math.min(e[0], x0, x1); e[1] = Math.min(e[1], y0, y1);
+        e[2] = Math.max(e[2], x0, x1); e[3] = Math.max(e[3], y0, y1);
+      }
+    };
+    for (const slice of this.slices) {
+      if (!(slice.role === undefined || slice.role === "copper") || !slice.lowered) continue;
+      const { shapes, covers } = slice.lowered;
+      const sw = new Uint32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
+      const sf = new Float32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
+      for (let r = 0; r + SHAPE_WORDS <= sw.length; r += SHAPE_WORDS) {
+        const net = nets[sw[r + 1]] || 0;
+        if (!net) continue;
+        // Local box through the record's 2×2 and translation (as vs_shape does).
+        // mat2x2f(w4, w6, w5, w7) is column-major: x = w4·lx + w5·ly, y = w6·lx + w7·ly.
+        const [m4, m5, m6, m7, tx, ty, lx, ly, hx, hy] = [sf[r + 4], sf[r + 5], sf[r + 6], sf[r + 7], sf[r + 8], sf[r + 9], sf[r + 10], sf[r + 11], sf[r + 12], sf[r + 13]];
+        const xs = [m4 * lx + m5 * ly, m4 * hx + m5 * ly, m4 * lx + m5 * hy, m4 * hx + m5 * hy];
+        const ys = [m6 * lx + m7 * ly, m6 * hx + m7 * ly, m6 * lx + m7 * hy, m6 * hx + m7 * hy];
+        grow(net, slice, Math.min(...xs) + tx, Math.min(...ys) + ty, Math.max(...xs) + tx, Math.max(...ys) + ty);
+      }
+      const cw = new Uint32Array(covers.buffer, covers.byteOffset, covers.byteLength / 4);
+      const cf = new Float32Array(covers.buffer, covers.byteOffset, covers.byteLength / 4);
+      for (let r = 0; r + COVER_WORDS <= cw.length; r += COVER_WORDS) {
+        grow(nets[cw[r]] || 0, slice, cf[r + 2], cf[r + 3], cf[r + 4], cf[r + 5]);
+      }
+    }
+    this.litIndex = { slices, extents };
+    return this.litIndex;
+  }
+
+  /** The slices holding any of `nets`, one face per layer (the one toward the eye): what a highlight draws. */
+  litFacingSlices(nets, visibleLayers = null) {
+    return new Set(this.copperBackToFront(visibleLayers, { oneFace: true, only: this.litSlices(nets) }));
+  }
+
+  /** The copper slices holding any of `nets`. */
+  litSlices(nets) {
+    const { slices } = this.netIndex();
+    const out = new Set();
+    for (const net of nets) for (const slice of slices.get(net) || []) out.add(slice);
+    return out;
+  }
+
+  /** The world box (metres, `[x0, y0, z0, x1, y1, z1]`) around `nets`' copper, or null when none is drawn. */
+  litExtent(nets, layerOffsets) {
+    const { extents } = this.netIndex();
+    let box = null;
+    for (const net of nets) {
+      const e = extents.get(net);
+      if (!e) continue;
+      box = box ? [Math.min(box[0], e[0]), Math.min(box[1], e[1]), Math.max(box[2], e[2]), Math.max(box[3], e[3])] : [...e];
+    }
+    if (!box) return null;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (const slice of this.litSlices(nets)) {
+      const [a, b] = slice.offsetLayers || [slice.layerId, slice.layerId];
+      const lift = 0.5 * ((layerOffsets?.[a] || 0) + (layerOffsets?.[b] || 0));
+      z0 = Math.min(z0, (slice.zBottom ?? slice.z) + lift);
+      z1 = Math.max(z1, (slice.zTop ?? slice.z) + lift);
+    }
+    // Board millimetres (Y down) to world metres (Y up).
+    return [box[0] / 1000, -box[3] / 1000, z0, box[2] / 1000, -box[1] / 1000, z1];
   }
 
   /**
@@ -1162,7 +1253,7 @@ export class AnalyticRenderer {
     const pipelines = this.pipelines.color;
     const copper = this.copperLooks();
     let drawn = 0;
-    for (const slice of this.copperBackToFront(visibleLayers)) {
+    for (const slice of this.copperBackToFront(visibleLayers, { oneFace: true, only: context.litNets ? this.litSlices(context.litNets) : null })) {
       const twin = this.onTopTwin(this.drawnSlice(slice));
       const look = copper.get(slice.layerId);
       const rect = this.sliceRect(twin, layerOffsets);

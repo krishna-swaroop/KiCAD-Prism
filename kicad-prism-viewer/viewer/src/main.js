@@ -3190,6 +3190,8 @@ function sceneStats() {
     lod: single ? { full: 1, board: 0, body: 0, box: 0, culled: 0 } : { ...counts },
     triangles: board.renderer?.frameStats.triangles || 0,
     draws: board.renderer?.frameStats.draws || 0,
+    highlightDraws: board.renderer?.frameStats.highlightDraws || 0,
+    highlightPixels: board.renderer?.frameStats.highlightPixels || 0,
     gpuMemoryBytes: board.renderer?.gpuMemoryBytes() || 0,
     gpuBreakdown: board.renderer?.gpuMemoryBreakdown() || null,
     gpuBudgetBytes: state.gpuBudgetBytes,
@@ -3595,6 +3597,8 @@ function frame(now, token = activeViewerToken) {
     xray,
     highlight: state.mode === "3d" && (xray || Boolean(state.selectedFeatureId)),
     selectionOutline: state.mode === "3d",
+    // The selected part's world box (from its placed models), for the highlight's screen box.
+    selectedBox: state.selectedFeatureId ? board.scene.features.get(Number(state.selectedFeatureId))?.bounds || null : null,
     pingAge,
   };
   lastFrameInputs = inputs;
