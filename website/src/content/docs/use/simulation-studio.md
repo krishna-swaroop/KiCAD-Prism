@@ -11,7 +11,7 @@ rails and loads) and runs two checks on it: **DC drop**, the voltage drop and
 current density in the copper, and **Impedance**, the impedance each load sees
 against its target, with the plane resonances behind it.
 
-![Simulation Studio: DC IR Drop available, with PDN impedance, Decoupling and Thermal with DC marked Planned](../../../assets/screenshots/simulation-studio.jpg)
+![Simulation Studio: Power integrity available, with Decoupling and Thermal with DC marked Planned](../../../assets/screenshots/simulation-studio.jpg)
 
 :::note
 Simulation Studio is experimental and off by default. If you don't see
@@ -47,7 +47,7 @@ run it.
 
 The **Overview** tab shows the power tree as a canvas.
 
-![The Setup tab of an OpenSwitch LAN969x setup: the power tree canvas from the 20 V input through its converters to the loads, and the Settings panel listing the rails to solve and the accuracy](../../../assets/screenshots/sim-setup.jpg)
+![The Overview tab of an OpenSwitch LAN969x setup: the power tree canvas from the 20 V input through its converters to the loads, and the Settings panel listing the rails to solve and the accuracy](../../../assets/screenshots/sim-setup.jpg)
 
 - **Add elements** adds a **Source**, **Converter**, **Rail** or **Load**.
   Pick the part or net it belongs to from the board.
@@ -130,9 +130,12 @@ part reruns in seconds.
 - The rail list shows each rail's worst margin to its targets.
 - The chart plots a load's impedance **With parts**, **Without derating**, on
   the **Bare board**, and its **Target**, with the findings pinned on it.
-  Select a point to pick a frequency, then **Board at** that frequency to see
-  the plane voltage for 1 A drawn by the load. The board shows one copper
-  layer at a time from above; pick the layer in its corner.
+  Below the chart, **Board at** shows the plane voltage for 1 A drawn by the
+  load, at the worst finding's frequency; select a point on the chart to
+  pick another. The board shows one copper layer at a time from above,
+  starting on the rail's plane; pick another layer in its corner. Drag to
+  turn the board and scroll to zoom; the blue **Z** on the axes returns to
+  the view from above.
 - **Parts** lists every two-pin part between the rail and ground, with its
   value and model, and after a run, how much the margin drops if each is
   removed. **Findings** lists what the check found, such as a load over its
