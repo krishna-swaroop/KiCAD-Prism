@@ -12,8 +12,8 @@ use prism_artwork::artwork::geometry::{self, Bounds, Point};
 use prism_kicad_contracts::generated::prism_placements_a1::{
     PlacementsA1, PlacementsFootprint, Side as PlacementSide,
 };
-use prism_kicad_contracts::generated::prism_semantic_index_a2::{
-    RecordString, SemanticIndexA2, SemanticIndexComponent, SemanticIndexTerminal,
+use prism_kicad_contracts::generated::prism_semantic_index_a3::{
+    RecordString, SemanticIndexA3, SemanticIndexComponent, SemanticIndexTerminal,
 };
 use prism_kicad_core::{PcbFootprint, PcbLimits, PcbModelReference, PcbPad, PcbView};
 
@@ -312,7 +312,7 @@ pub fn load(
     if board_geometry.outer.is_empty() {
         return Err(LabError::new("the board has no closed Edge.Cuts outline"));
     }
-    let semantic: SemanticIndexA2 = bundle.required_json(SEMANTIC_INDEX)?;
+    let semantic: SemanticIndexA3 = bundle.required_json(SEMANTIC_INDEX)?;
     let placements: Option<PlacementsA1> = bundle.json(PLACEMENTS)?;
     let board = Arc::new(BoardShape {
         outline: board_geometry.outer.clone(),
@@ -360,7 +360,7 @@ fn board_bounds(board: &geometry::BoardGeometry) -> Bounds {
     Bounds::of_ring(&board.outer)
 }
 
-fn identity(bundle: &Bundle, semantic: &SemanticIndexA2) -> (&'static str, String) {
+fn identity(bundle: &Bundle, semantic: &SemanticIndexA3) -> (&'static str, String) {
     match &bundle.manifest().revision_key {
         Some(key) => ("revision key", short(&key.0)),
         None => ("design key", short(&semantic.design_key.0)),
@@ -399,7 +399,7 @@ impl<'a> Facts<'a> {
     fn new(
         view: &'a PcbView<'a>,
         board: &'a BoardShape,
-        semantic: &'a SemanticIndexA2,
+        semantic: &'a SemanticIndexA3,
         placements: Option<&'a PlacementsA1>,
         bundle: &'a Bundle,
         options: &'a LoadOptions,

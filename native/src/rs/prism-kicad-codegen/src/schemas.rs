@@ -123,7 +123,7 @@ pub const SCHEMAS: [(&str, &str); 73] = [
         "prism_revision_key_vectors_a1.rs",
     ),
     ("RouteMetricsA0.json", "prism_route_metrics_a0.rs"),
-    ("SemanticIndexA2.json", "prism_semantic_index_a2.rs"),
+    ("SemanticIndexA3.json", "prism_semantic_index_a3.rs"),
     ("StackupA0.json", "prism_stackup_a0.rs"),
     (
         "StrokeTextRequestA0.json",

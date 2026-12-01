@@ -1,5 +1,5 @@
 {
-  "schema": "prism.semantic_index.a2",
+  "schema": "prism.semantic_index.a3",
   "designKey": "1ed0599ae609a553014ee3cb3ba920ab762196adb166018b3ad62a78c18636df",
   "components": [
     {
@@ -231,6 +231,8 @@
           "wireUuids": [],
           "labelUuids": [],
           "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [],
           "pinUuids": [
             "519fe5ea-0f00-525c-a377-33f7d11051f4"
           ],
@@ -261,6 +263,8 @@
           "wireUuids": [],
           "labelUuids": [],
           "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [],
           "pinUuids": [
             "468c9274-4fd0-5e33-9b7b-ede5162364d7"
           ],
@@ -291,6 +295,8 @@
           "wireUuids": [],
           "labelUuids": [],
           "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [],
           "pinUuids": [
             "917d5e63-2375-5f26-96f1-7cb6db4437dd"
           ],
@@ -321,6 +327,8 @@
           "wireUuids": [],
           "labelUuids": [],
           "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [],
           "pinUuids": [
             "d8d92904-1019-5103-ab00-000df25c0237"
           ],
@@ -351,6 +359,8 @@
           "wireUuids": [],
           "labelUuids": [],
           "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [],
           "pinUuids": [
             "0cd04fde-a98d-50dd-b65a-b578e0302784"
           ],
@@ -367,6 +377,32 @@
         }
       ],
       "webgpuRefs": []
+    }
+  ],
+  "pinlessNets": [
+    {
+      "name": "/SPARE",
+      "netClass": "HV,Default",
+      "schematicRefs": [
+        {
+          "sheetInstancePath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+          "sheetPath": "/",
+          "page": "variants_oracle.kicad_sch",
+          "wireUuids": [
+            "0f6d2a3c-4b5e-4f70-8a91-b2c3d4e5f601"
+          ],
+          "labelUuids": [
+            "0f6d2a3c-4b5e-4f70-8a91-b2c3d4e5f602"
+          ],
+          "junctionUuids": [],
+          "busEntryUuids": [],
+          "flagUuids": [
+            "0f6d2a3c-4b5e-4f70-8a91-b2c3d4e5f603"
+          ],
+          "pinUuids": [],
+          "labelInstanceCount": 1
+        }
+      ]
     }
   ],
   "terminals": [

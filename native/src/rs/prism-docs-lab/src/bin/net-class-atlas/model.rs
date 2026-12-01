@@ -13,8 +13,8 @@ use prism_kicad_contracts::generated::prism_placements_a1::{
     PlacementsA1, PlacementsFootprint, Side as PlacementSide,
 };
 use prism_kicad_contracts::generated::prism_route_metrics_a0::RouteMetricsA0;
-use prism_kicad_contracts::generated::prism_semantic_index_a2::{
-    SemanticIndexA2, SemanticIndexPinType,
+use prism_kicad_contracts::generated::prism_semantic_index_a3::{
+    SemanticIndexA3, SemanticIndexPinType,
 };
 use prism_kicad_contracts::generated::prism_stackup_a0::StackupA0;
 use prism_kicad_core::{PcbFootprint, PcbLimits, PcbView, PcbZonePolygon};
@@ -410,7 +410,7 @@ pub fn load(bundle: &Bundle) -> Result<Atlas, LabError> {
         return Err(LabError::new("the board has no closed Edge.Cuts outline"));
     }
     let stackup: StackupA0 = bundle.required_json(STACKUP)?;
-    let semantic: SemanticIndexA2 = bundle.required_json(SEMANTIC_INDEX)?;
+    let semantic: SemanticIndexA3 = bundle.required_json(SEMANTIC_INDEX)?;
     let metrics: RouteMetricsA0 = bundle.required_json(ROUTE_METRICS)?;
     let placements: Option<PlacementsA1> = bundle.json(PLACEMENTS)?;
     let hlr: Option<AssemblyHlrA0> = bundle.json(ASSEMBLY_HLR)?;
@@ -433,7 +433,7 @@ pub fn load(bundle: &Bundle) -> Result<Atlas, LabError> {
 
 /// The identity the masthead shows: the revision key the bundle was built for
 /// when the manifest records one, else the semantic index's design key.
-fn identity(bundle: &Bundle, semantic: &SemanticIndexA2) -> (&'static str, String) {
+fn identity(bundle: &Bundle, semantic: &SemanticIndexA3) -> (&'static str, String) {
     match &bundle.manifest().revision_key {
         Some(key) => ("revision key", short(&key.0)),
         None => ("design key", short(&semantic.design_key.0)),
@@ -471,7 +471,7 @@ fn copper_order(stackup: &StackupA0, view: &PcbView<'_>) -> Vec<String> {
 // ------------------------------------------------------------- net inputs
 
 /// Every net the board carries, from the projections and the board's pads.
-fn net_inputs(semantic: &SemanticIndexA2, metrics: &RouteMetricsA0) -> Vec<NetInput> {
+fn net_inputs(semantic: &SemanticIndexA3, metrics: &RouteMetricsA0) -> Vec<NetInput> {
     let power_pins = power_pin_shares(semantic);
     let mut nets: BTreeMap<String, NetInput> = BTreeMap::new();
     for net in &semantic.nets {
@@ -513,7 +513,7 @@ fn net_inputs(semantic: &SemanticIndexA2, metrics: &RouteMetricsA0) -> Vec<NetIn
 
 /// Per net, how many of its typed terminals are power pins, and how many
 /// terminals carry a pin type at all.
-fn power_pin_shares(semantic: &SemanticIndexA2) -> BTreeMap<String, (usize, usize)> {
+fn power_pin_shares(semantic: &SemanticIndexA3) -> BTreeMap<String, (usize, usize)> {
     let mut shares: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for terminal in &semantic.terminals {
         let Some(net) = terminal.net_name.as_ref() else {

@@ -6,26 +6,31 @@ using Prism.Contracts.Common;
 
 /**
  * `projections/semantic-index.json`: the design's semantic identity index,
- * schema `prism.semantic_index.a2`. It is a parity document (conventions.md
+ * schema `prism.semantic_index.a3`. It is a parity document (conventions.md
  * §4, §5, §14): every field keeps the name, unit, null-versus-absent
  * behaviour and value of today's `prism.semantic_index_a0`
  * (`backend/app/services/semantic_index_service.py:784-1171`,
  * `semantic_index_nets.py`, `semantic_index_variants.py`), except the
  * changes listed in `field-maps/semantic-index.md` ("Expected divergences"):
  *
- * - the envelope: `schema` becomes `prism.semantic_index.a2`,
+ * - the envelope: `schema` becomes `prism.semantic_index.a3`,
  *   `sourceRevisionKey` is replaced by `designKey` (a2, ADR amendment K2
  *   §3.6), and `commit`, `generator` and `generatedAt` are not member
  *   fields;
  * - the fields ADR §6 adds: `components[].libraryRef`,
  *   `terminals[].pinName`, `terminals[].pinType` and
  *   `terminals[].schematicNetName` (`netName` stays the pad-resolved name);
- * - every map is serialized with its keys in code point order.
+ * - every map is serialized with its keys in code point order;
+ * - a3 (ADR amendment S): `nets[].netClass` is KiCad's effective netclass,
+ *   every net's schematic refs list only their own sheet instance's items
+ *   and add `busEntryUuids` and `flagUuids`, sheet pins are placed, bus
+ *   wires carry `netClass`, and `pinlessNets` lists the nets KiCad's
+ *   netlist leaves out.
  *
  * Coordinates in `buses` are schematic millimetres as today (a parity
  * document keeps today's units); no other field holds a length.
  */
-namespace Prism.Contracts.SemanticIndexA2;
+namespace Prism.Contracts.SemanticIndexA3;
 
 // ------------------------------------------------------------------ scalars
 
@@ -375,7 +380,9 @@ model SemanticIndexComponent {
  * A net's schematic items on one sheet instance (`_group_schematic_refs`,
  * `semantic_index_service.py:721-781`). The three location fields are
  * present together, or all absent on the one "unplaced" entry that collects
- * items with no known sheet instance.
+ * items with no known sheet instance. Since a3 an entry lists only items
+ * that belong to the net on that instance: on a sheet used more than once,
+ * a net local to one instance is not listed under the others.
  */
 model SemanticIndexNetSchematicRef {
   /** The sheet instance, schematic-form KiidPath (starts at the root sheet's UUID). Absent on the unplaced entry. */
@@ -397,8 +404,18 @@ model SemanticIndexNetSchematicRef {
    */
   labelUuids: KiCadUuid[];
 
-  /** UUIDs of the net's junctions, then sheet entries, on this sheet instance; each group in the order the net lists it, without repeats. */
+  /**
+   * UUIDs of the net's junctions, then sheet entries, on this sheet instance;
+   * each group in the order the net lists it, without repeats. A sheet entry
+   * is on the instance that draws its sheet symbol (a3).
+   */
   junctionUuids: KiCadUuid[];
+
+  /** UUIDs of the net's wire-to-bus entries on this sheet instance, in file order, without repeats (a3). */
+  busEntryUuids: KiCadUuid[];
+
+  /** UUIDs of the `netclass_flag`s on the net on this sheet instance, in file order, without repeats (a3). */
+  flagUuids: KiCadUuid[];
 
   /**
    * `schematicPinUuid`s of the net's terminals on this sheet instance (the
@@ -453,7 +470,16 @@ model SemanticIndexNet {
    */
   name: NetName;
 
-  /** Net class name from the netlist (`Default` when unassigned); empty for a board-only net with no absorbed schematic net. */
+  /**
+   * KiCad's effective netclass name, as `kicad-cli sch export netlist`
+   * writes the net's `class` (ADR amendment S §2.1): the classes assigned by
+   * `Netclass` fields of the net's labels and flags (and of a bus it is a
+   * member of), by the `.kicad_pro` `netclass_assignments` and by every
+   * matching `netclass_patterns` entry, sorted by priority then name and
+   * joined with `,`, with `Default` appended when it fills a parameter they
+   * leave unset; `Default` when none applies. Empty for a board-only net
+   * with no absorbed schematic net.
+   */
   netClass: string;
 
   /**
@@ -499,6 +525,18 @@ model SemanticIndexNet {
    * pass) whose items carry no number.
    */
   netCode?: SemanticIndexNetCode | null;
+}
+
+/** A schematic net with no symbol pin (a3, ADR amendment S §2.4). */
+model SemanticIndexPinlessNet {
+  /** KiCad full net name. */
+  name: NetName;
+
+  /** KiCad's effective netclass name, as `SemanticIndexNet.netClass`. */
+  netClass: string;
+
+  /** The net's items per sheet instance, in the order and form of `SemanticIndexNet.schematicRefs` (first-seen sheet-instance order, unplaced entry last); `pinUuids` is always empty. */
+  schematicRefs: SemanticIndexNetSchematicRef[];
 }
 
 // ---------------------------------------------------------------- terminals
@@ -625,6 +663,15 @@ model SemanticIndexBusWire {
 
   /** The wire's `(pts …)` in file order, schematic millimetres (KiCad writes two). */
   points: SemanticIndexMmPair[];
+
+  /**
+   * The effective netclass of the bus connection this wire carries on its
+   * sheet instance, named as `nets[].netClass` is (a3): the classes assigned
+   * to the bus name or matching it, else its members' class when every
+   * member shares one other than `Default`; `Default` otherwise, and empty
+   * when the bus has no name.
+   */
+  netClass: string;
 
   /** Always `null` on a bus wire (a bus wire has no `at`). */
   at: null;
@@ -1055,11 +1102,11 @@ model SemanticIndexAssembly {
  * and Simulation Studio board facts.
  */
 @jsonSchema
-@id("urn:prism:schema:prism.semantic_index:a2")
-@extension("title", "Semantic index a2")
-model SemanticIndexA2 {
-  /** Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`. */
-  schema: "prism.semantic_index.a2";
+@id("urn:prism:schema:prism.semantic_index:a3")
+@extension("title", "Semantic index a3")
+model SemanticIndexA3 {
+  /** Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`; a3 is amendment S's. */
+  schema: "prism.semantic_index.a3";
 
   /**
    * The design key (ADR amendment K2 §3.6): lowercase hex SHA-256 over
@@ -1084,6 +1131,13 @@ model SemanticIndexA2 {
    * reconciliation are removed and the rest keep their relative order.
    */
   nets: SemanticIndexNet[];
+
+  /**
+   * Schematic nets with no symbol pin, which KiCad's netlist and `nets`
+   * leave out, in the order the design netlist builds them (a3, ADR
+   * amendment S §2.4). Their items still take a netclass in KiCad.
+   */
+  pinlessNets: SemanticIndexPinlessNet[];
 
   /**
    * Every terminal: per schematic net in netlist order, the terminals

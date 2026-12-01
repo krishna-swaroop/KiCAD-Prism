@@ -73,6 +73,9 @@ pub struct SchematicWireSubgraph {
     pub chosen_priority: SchematicDriverPriority,
     pub chosen_kind: Option<SchematicWireDriverKind>,
     pub no_connect: bool,
+    /// Classes the `Netclass` fields of the subgraph's labels and flags name,
+    /// sorted, without repeats (amendment S).
+    pub netclasses: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -83,6 +86,10 @@ pub struct SchematicGraphicalIds {
     pub power_ports: Vec<String>,
     pub ports: Vec<String>,
     pub sheet_entries: Vec<String>,
+    /// Wire-to-bus entries whose wire end is on this subgraph (amendment S).
+    pub bus_entries: Vec<String>,
+    /// Netclass flags on this subgraph (amendment S).
+    pub flags: Vec<String>,
 }
 
 impl SchematicGraphicalIds {
@@ -94,6 +101,8 @@ impl SchematicGraphicalIds {
             .chain(&self.power_ports)
             .chain(&self.ports)
             .chain(&self.sheet_entries)
+            .chain(&self.bus_entries)
+            .chain(&self.flags)
     }
 }
 
