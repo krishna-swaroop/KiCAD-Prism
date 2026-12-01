@@ -117,6 +117,11 @@ export interface SimStudioScriptApi {
     whatIf(runId: string, operations: JsonPatchOperation[]): Promise<SimRun>;
     /** A run's field views and what-ifs, newest first. */
     children(runId: string): Promise<SimRun[]>;
+    /**
+     * Store a part's Touchstone or SPICE file; a component's model then names
+     * it (`ac.file`) and pins the hash (`file_sha256: {name: sha256}`).
+     */
+    uploadModelFile(name: string, content: string | Blob): Promise<api.ModelFile>;
 }
 
 declare global {
@@ -279,6 +284,8 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         field: async (runId, fHz, drive) => announced(runId, await api.submitField(projectId, runId, fHz, drive)),
         whatIf: async (runId, operations) => announced(runId, await api.submitWhatIf(projectId, runId, operations)),
         children: (runId) => api.listChildren(projectId, runId),
+        uploadModelFile: (name, content) =>
+            api.uploadModelFile(projectId, typeof content === "string" ? new Blob([content], { type: "text/plain" }) : content, name),
     };
 }
 

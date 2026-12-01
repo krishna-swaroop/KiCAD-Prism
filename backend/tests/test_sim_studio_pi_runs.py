@@ -6,6 +6,7 @@ import json
 import unittest
 
 from app.api import sim_studio as sim_api
+from app.sim_studio import model_files
 from app.sim_studio import runs as runs_module
 from app.sim_studio.service import SimStudioService
 from support.asgi import request as _request
@@ -41,6 +42,9 @@ class PiRunTest(unittest.TestCase):
         sim_api.sim_studio = self.service  # restored by the base setUp's patcher
         document = setup()
         document["analyses"] = [{"id": "dc", "kind": "dc-drop", "rails": ["3v3"]}]
+        # C5's Touchstone file, stored so the run can stage it (the vector pins a placeholder hash)
+        stored = model_files.save(PROJECT.id, "c5.s2p", b"# Hz S RI R 50\n1e6 0.9 0 0 0 0 0 0.9 0\n")
+        document["components"]["main:C5"]["model"]["file_sha256"] = {"c5.s2p": stored["sha256"]}
         row = self._setup(document)
         setup_id = row["setup_id"]
         refreshed = _request(_app(), "POST", f"{SETUPS}/{setup_id}/pi-ac",
@@ -66,6 +70,8 @@ class PiRunTest(unittest.TestCase):
         runs_module.run_sim_job(FakeContext({"run_id": child.json["run_id"]}), runs=self.runs)
         job = json.loads((runs_module.run_dir(child.json["run_id"]) / "job.json").read_text())
         self.assertEqual(job["field"], {"f_hz": 1e8, "drive": "U1"})
+        self.assertEqual(job["model_dir"], "input/models")
+        self.assertTrue((runs_module.run_dir(child.json["run_id"]) / "input" / "models" / "c5.s2p").is_file())
         self.assertEqual(job["engine"], {"id": "ac-cell"})
         pack = _request(_app(), "GET", f"/api/projects/{PROJECT.id}/sim/a0/runs/{child.json['run_id']}/files/out/copper-front.meshpack")
         self.assertEqual((pack.status, pack.headers.get("content-type")), (200, "application/octet-stream"))

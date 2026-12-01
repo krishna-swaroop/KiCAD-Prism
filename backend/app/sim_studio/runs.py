@@ -27,7 +27,7 @@ from app.core import errors
 from app.core.config import settings
 from app.services.job_kinds import JobKind, JobSubject, memory_units
 from app.services.job_runtime import JobCancelled, JobContext, JobResult
-from app.sim_studio import board_source, validation
+from app.sim_studio import board_source, model_files, validation
 from app.sim_studio.run_store import TERMINAL, RunStore, public
 from app.sim_studio.service import canonical_sha256, parse_setup
 from app.sim_studio.store import SetupStore
@@ -228,6 +228,9 @@ def _stage(run: Mapping[str, Any], workspace: Path, log: list[str]) -> tuple[dic
         "analysis_id": str(run["analysis_id"]),
         "mesh_cache_dir": str(mesh_cache_dir(str(run["project_id"]))),
     }
+    # the setup's pinned model files, under their names where the engine reads them
+    if model_files.stage(str(run["project_id"]), setup, inputs / "models"):
+        job["model_dir"] = "input/models"
     field = (run.get("variant") or {}).get("field")
     if field:
         job["field"] = {"f_hz": float(field["f_hz"]), "drive": str(field["drive"])}

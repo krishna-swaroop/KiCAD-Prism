@@ -162,8 +162,13 @@ at low frequency. Give it a
 or an **AVP** model (the droop resistance inside the control loop's band,
 and the loop's band) from its datasheet or a measurement.
 
-Measured models (Touchstone or SPICE files) are set through the script API
-for now.
+A part can also take its model from the vendor's file: in its editor choose
+**File** and pick a Touchstone file (`.s2p`, with how it was measured,
+series-through or shunt-through) or a SPICE netlist of R, L and C elements
+(`.cir`, `.lib`, `.mod`, with its subcircuit when the file holds several).
+Prism stores the file with the project and the setup pins its exact
+contents, so a later run reads the same file. A file model holds its own
+DC-bias behaviour: use the vendor's file for the rail's voltage.
 
 ## Read the plane noise
 

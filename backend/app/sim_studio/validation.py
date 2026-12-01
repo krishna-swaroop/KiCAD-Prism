@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
-from app.sim_studio import pi_validation
+from app.sim_studio import model_files, pi_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
 
@@ -201,6 +201,7 @@ def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
 
     issues = _Issues()
     issues.items.extend(validate(setup, facts))
+    _model_files(setup, issues)
     rail_nets = {rail.id: split_ref(rail.net)[1] for rail in setup.rails}
     dc = False
     for position, analysis in enumerate(setup.analyses):
@@ -214,6 +215,18 @@ def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
                        "Copper connectivity from loads to sources is checked when the engine meshes the board; "
                        "this preflight checks nets and the power tree only.")
     return issues.items
+
+
+def _model_files(setup: SimSetup, issues: _Issues) -> None:
+    """Every file a model reads is uploaded and pinned, each name to one file."""
+
+    document = setup.document()
+    for ref, name in model_files.unpinned(document):
+        issues.error("model-file-unpinned", f"/components/{ref}", f"{ref}: its model reads {name!r}, which has no uploaded file.")
+    try:
+        model_files.pins(document)
+    except ValueError as exc:
+        issues.error("model-file-conflict", "/components", str(exc))
 
 
 def _power_tree(setup: SimSetup, analysis_id: str, rails: Iterable[str], path: str, issues: _Issues) -> None:

@@ -400,6 +400,10 @@ class Body_upload_folder_snapshot_file(TypedDict, total=True):
     relative_path: str
 
 
+class Body_upload_model_file(TypedDict, total=True):
+    file: str
+
+
 class Body_upload_project_thumbnail(TypedDict, total=True):
     file: str
 
@@ -10941,6 +10945,14 @@ class GeneratedClient:
             path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
+    def read_model_file(self, project_id: str, sha256: str) -> Any:
+        """Download a stored model file"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
+            path_params={"project_id": project_id, "sha256": sha256},
+        )
+
     def read_part_now(self, part_id: str) -> SupplyReadNow:
         """Read Part Now"""
         return self._request(
@@ -12051,6 +12063,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/files",
             path_params={"snapshot_id": snapshot_id},
+        )
+
+    def upload_model_file(self, project_id: str) -> dict[str, Any]:
+        """Upload Model File"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/model-files",
+            path_params={"project_id": project_id},
         )
 
     def upload_offers_csv(self, connector_id: str, *, filename: str = '') -> SupplyCsvResult:

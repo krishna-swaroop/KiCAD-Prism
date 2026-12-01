@@ -34,6 +34,29 @@ export function rlcComponent(input: RlcInput, previous?: { model?: { derating?: 
     return { source: "override", model: { kind: "capacitor", ac, ...(derating ? { derating } : {}) } };
 }
 
+/** A model read from a stored file: Touchstone (`.sNp`) or a SPICE R/L/C subcircuit. */
+export interface FileInput {
+    name: string;
+    sha256: string;
+    /** How a two-port Touchstone file was measured. */
+    mount?: "series-through" | "shunt-through";
+    /** The subcircuit to read from a SPICE file, else its first. */
+    subcircuit?: string;
+}
+
+/** Whether `name` is a Touchstone file (by extension), else a SPICE netlist. */
+export function isTouchstone(name: string): boolean {
+    return /\.(s\dp|ts)$/i.test(name);
+}
+
+/** The setup component of a capacitor read from a stored file, its hash pinned. */
+export function fileComponent(input: FileInput) {
+    const ac = isTouchstone(input.name)
+        ? { kind: "touchstone", file: input.name, ...(input.mount ? { mount: input.mount } : {}) }
+        : { kind: "spice", file: input.name, ...(input.subcircuit ? { subcircuit: input.subcircuit } : {}) };
+    return { source: "override", model: { kind: "capacitor", file_sha256: { [input.name]: input.sha256 }, ac } };
+}
+
 /** A regulator's output impedance (sim contract `NetworkRegulatorModel`, one phase). */
 export interface NetworkInput {
     r0_ohm: number;
@@ -76,6 +99,7 @@ export function modelLabel(model: { ac?: Record<string, unknown> } | null | unde
         return one ? `network · ${fmt(one.r0_ohm, OHM)} · ${fmt(one.l_out_h, HENRY)}${phases.length > 1 ? ` · ${phases.length} phases` : ""}` : "network";
     }
     if (ac.kind === "vrm-avp") return `AVP · ${fmt(Number(ac.r_droop_ohm), OHM)} droop`;
+    if (ac.kind === "touchstone" || ac.kind === "spice") return `${ac.kind === "spice" ? "SPICE" : "Touchstone"} · ${String(ac.file)}`;
     if (ac.kind !== "rlc") return String(ac.kind);
     return [
         fmt(Number(ac.capacitance_f), [[1e-6, "µF"], [1e-9, "nF"], [1e-12, "pF"]]),

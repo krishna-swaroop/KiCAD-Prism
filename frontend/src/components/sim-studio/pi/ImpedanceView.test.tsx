@@ -32,6 +32,7 @@ vi.mock("../api", () => ({
     readResult: vi.fn(async () => result),
     listChildren: vi.fn(async () => []),
     submitField: vi.fn(async () => ({})),
+    uploadModelFile: vi.fn(async (_p: string, _f: Blob, name: string) => ({ name, sha256: "a".repeat(64), size: 10 })),
 }));
 vi.mock("./field-board", () => ({ FieldBoard: ({ empty }: { empty?: import("react").ReactNode }) => <div>{empty}</div> }));
 let lastOption: { series: { name: string }[] } | null = null;
@@ -90,6 +91,22 @@ describe("ImpedanceView", () => {
         expect(next.model.ac.capacitance_f).toBeCloseTo(1e-5);
         expect(next.model.ac.esr_ohm).toBeCloseTo(0.005);
         expect(next.model.ac.esl_h).toBeCloseTo(5e-10);
+    });
+
+    it("gives a site a model from a vendor file, its hash pinned", async () => {
+        const onSetup = vi.fn(async () => undefined);
+        render(<ImpedanceView {...props({ onSetup })} />);
+        fireEvent.click(await screen.findByText("C13"));
+        fireEvent.mouseDown(screen.getByRole("tab", { name: "File" }));
+        fireEvent.click(screen.getByRole("tab", { name: "File" }));
+        const file = new File([".SUBCKT X a b\nC1 a b 1u\n.ENDS"], "GRM033.cir", { type: "text/plain" });
+        fireEvent.change(await screen.findByLabelText("File"), { target: { files: [file] } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(onSetup).toHaveBeenCalled());
+        const change = (onSetup.mock.calls[0] as unknown as [(s: SimSetup) => SimSetup])[0];
+        const next = change(setup).components["main:C13"] as { model: { file_sha256: Record<string, string>; ac: Record<string, string> } };
+        expect(next.model.ac).toEqual({ kind: "spice", file: "GRM033.cir" });
+        expect(next.model.file_sha256).toEqual({ "GRM033.cir": "a".repeat(64) });
     });
 
     it("gives the regulator a network model from the values entered", async () => {

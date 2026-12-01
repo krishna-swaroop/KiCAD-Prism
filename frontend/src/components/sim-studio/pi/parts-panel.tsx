@@ -6,11 +6,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
+import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 import * as api from "../api";
 import type { SimSetup } from "../types";
 
+import { FileModelForm } from "./file-model-form";
 import { formatDb, partEffects, type PiResult } from "./pi-result";
 import { RegulatorEditor } from "./regulator-editor";
 import { modelLabel, parseCapacitance, rlcComponent } from "./site-models";
@@ -90,7 +93,7 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
                             open === site.part && (
                                 <tr key={`${site.part}-edit`}>
                                     <td colSpan={4} className="pb-2">
-                                        <ModelEditor site={site} same={sites.filter((other) => other.value === site.value && other.library_ref === site.library_ref)}
+                                        <ModelEditor projectId={projectId} site={site} same={sites.filter((other) => other.value === site.value && other.library_ref === site.library_ref)}
                                             canEdit={canEdit} boardId={setup.bundle.board_id}
                                             onSave={(change) => onSetup(change).then(() => setOpen(null))} />
                                     </td>
@@ -117,7 +120,8 @@ function disagrees(site: api.PiSite): boolean {
     return ratio > 2 || ratio < 0.5;
 }
 
-function ModelEditor({ site, same, canEdit, boardId, onSave }: {
+function ModelEditor({ projectId, site, same, canEdit, boardId, onSave }: {
+    projectId: string;
     site: api.PiSite;
     same: api.PiSite[];
     canEdit: boolean;
@@ -125,6 +129,7 @@ function ModelEditor({ site, same, canEdit, boardId, onSave }: {
     onSave: (change: (setup: SimSetup) => SimSetup) => Promise<void>;
 }) {
     const ac = site.model?.ac?.kind === "rlc" ? site.model.ac : null;
+    const [mode, setMode] = useState(site.model?.ac && !ac ? "file" : "rlc");
     const [cap, setCap] = useState(ac ? `${Number(ac.capacitance_f) * 1e9}n` : site.value);
     const [esr, setEsr] = useState(ac ? String(Number(ac.esr_ohm) * 1e3) : "");
     const [esl, setEsl] = useState(ac ? String(Number(ac.esl_h) * 1e12) : "");
@@ -148,7 +153,17 @@ function ModelEditor({ site, same, canEdit, boardId, onSave }: {
         return { ...setup, components };
     });
     return (
-        <form className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-md border bg-background p-2" onSubmit={(event) => { event.preventDefault(); if (valid) void save(); }}>
+        <div className="space-y-2 rounded-md border bg-background p-2">
+        <Tabs value={mode} onValueChange={setMode}>
+            <StudioTabsList>
+                <StudioTabsTrigger value="rlc">R, L, C</StudioTabsTrigger>
+                <StudioTabsTrigger value="file">File</StudioTabsTrigger>
+            </StudioTabsList>
+        </Tabs>
+        {mode === "file" ? (
+            <FileModelForm projectId={projectId} site={site} same={same} canEdit={canEdit} boardId={boardId} onSave={onSave} />
+        ) : (
+        <form className="grid grid-cols-2 gap-x-3 gap-y-2" onSubmit={(event) => { event.preventDefault(); if (valid) void save(); }}>
             <Label className="flex flex-col gap-1 font-normal">C
                 <Input className="h-7 text-xs" value={cap} disabled={!canEdit} onChange={(e) => setCap(e.target.value)} />
             </Label>
@@ -178,5 +193,7 @@ function ModelEditor({ site, same, canEdit, boardId, onSave }: {
                 {site.model && <Button type="button" variant="ghost" size="xs" disabled={!canEdit} onClick={() => void clear()}>Remove model</Button>}
             </div>
         </form>
+        )}
+        </div>
     );
 }

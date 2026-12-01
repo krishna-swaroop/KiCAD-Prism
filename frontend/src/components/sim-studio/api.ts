@@ -23,6 +23,21 @@ const json = (method: string, body: unknown, headers: Record<string, string> = {
     body: JSON.stringify(body),
 });
 
+/** A stored model file: its name in a setup, and the hash the setup pins. */
+export interface ModelFile {
+    name: string;
+    sha256: string;
+    size: number;
+}
+
+/** Store a part's Touchstone or SPICE file for the project's setups. */
+export function uploadModelFile(projectId: string, file: Blob, name: string): Promise<ModelFile> {
+    const form = new FormData();
+    form.append("file", file, name);
+    return fetchJson(`/api/projects/${encodeURIComponent(projectId)}/sim/a0/model-files`, { method: "POST", body: form },
+        "Could not store the model file");
+}
+
 export function readCatalog(): Promise<SimCatalog> {
     return fetchJson<SimCatalog>("/api/sim/a0/catalog", undefined, "Could not load the simulation catalog");
 }

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable, TypeVar
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from app.api._helpers import get_project_for_role_or_404
@@ -19,7 +19,7 @@ from app.core import errors, preconditions
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
-from app.sim_studio import runs
+from app.sim_studio import model_files, runs
 from app.sim_studio.service import sim_studio
 from app.sim_studio.store import ETAG_KIND
 
@@ -35,6 +35,7 @@ router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 SETUPS = "/projects/{project_id}/sim/a0/setups"
 SETUP = SETUPS + "/{setup_id}"
+MODEL_FILES = "/projects/{project_id}/sim/a0/model-files"
 
 
 async def _run(call: Callable[[], T]) -> T:
@@ -317,6 +318,31 @@ async def read_run_materialization(
     data = await _run(lambda: runs.materialization(row))
     return Response(content=data, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, max-age=86400, immutable"})
+
+
+@router.post(MODEL_FILES, status_code=201)
+async def upload_model_file(
+    project_id: str, file: UploadFile = File(...), user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Store a part's Touchstone or SPICE file; a setup then names it and pins the returned hash."""
+
+    get_project_for_role_or_404(project_id, user.role)
+    data = await file.read(model_files.MAX_BYTES + 1)
+    with errors.caller_errors((ValueError, 400)):
+        return await _run(lambda: model_files.save(project_id, file.filename or "", data))
+
+
+@router.get(
+    MODEL_FILES + "/{sha256}",
+    response_class=FileResponse,
+    summary="Download a stored model file",
+    responses={200: {"content": {"text/plain": {}}, "description": "The model file."}},
+)
+async def read_model_file(
+    project_id: str, sha256: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> FileResponse:
+    get_project_for_role_or_404(project_id, user.role)
+    return FileResponse(await _run(lambda: model_files.path(project_id, sha256)), media_type="text/plain")
 
 
 __all__ = ["router"]
