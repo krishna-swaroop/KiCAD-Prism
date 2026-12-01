@@ -9,7 +9,10 @@ import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { asLayout, autoArrange, emptyLayout, mergeInferred, type CanvasLayout, type TreeState } from "./power-tree-model";
 import { withSetting } from "./settings";
 
-export type StudioTab = "setup" | "results";
+/** The workspace's views: the tree (Overview), DC drop results, Impedance and Plane noise. */
+export type StudioTab = "setup" | "results" | "impedance" | "noise";
+
+export const STUDIO_TABS: readonly StudioTab[] = ["setup", "results", "impedance", "noise"];
 
 /**
  * Reads and writes one setup's power tree: the setup document (guarded by its

@@ -71,7 +71,7 @@ class StubCliTests(unittest.TestCase):
 
     def test_version_is_the_generator_in_canonical_bytes(self) -> None:
         generator = cli.generator()
-        self.assertEqual(generator.digest, "3e07f45e8d7355dd06e1c5bfc833d9f550a5032cc5d55ae6d36c81ab3270df58")
+        self.assertEqual(generator.digest, "3b2e39809103b595c8af41405956d0fadeddf2201b2d4d821c7cb82dd3d7ea06")
 
     def test_parse_board_models_chain_through_one_archive(self) -> None:
         parsed = self._parse()

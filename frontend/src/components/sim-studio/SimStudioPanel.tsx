@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
-import { Activity, Loader2, Thermometer, Waves, Zap } from "lucide-react";
+import { Activity, Loader2, Thermometer, Zap } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 
 import * as api from "./api";
 import { DcDropStudio, type StudioControls, type StudioProps } from "./dc-drop/DcDropStudio";
-import type { StudioTab } from "./dc-drop/power-tree-session";
+import { STUDIO_TABS, type StudioTab } from "./dc-drop/power-tree-session";
 import { installSimStudioScriptApi } from "./script-api";
 import type { CatalogEntry } from "./types";
 
@@ -22,7 +22,6 @@ type Props = {
 
 const ICONS: Record<string, ComponentType<{ className?: string }>> = {
     "dc-drop": Zap,
-    "ac-pdn": Waves,
     decoupling: Activity,
     thermal: Thermometer,
 };
@@ -50,7 +49,8 @@ export function SimStudioPanel({ projectId, canMutate, active = true, headCommit
     const studio = useRef<StudioControls | null>(null);
     const kind = params.get("sim");
     const setupId = params.get("setup");
-    const tab: StudioTab = params.get("view") === "results" ? "results" : "setup";
+    const view = params.get("view");
+    const tab: StudioTab = STUDIO_TABS.find((item) => item !== "setup" && item === view) ?? "setup";
 
     // react-router does not queue functional updates: two in one tick would
     // each start from the same URL. Build on the last URL we asked for.
@@ -67,7 +67,7 @@ export function SimStudioPanel({ projectId, canMutate, active = true, headCommit
     }, [setParams]);
     const openSimulation = useCallback((value: string | null) => update({ sim: value, setup: null, view: null }), [update]);
     const openSetup = useCallback((value: string | null) => update({ setup: value }), [update]);
-    const setTab = useCallback((value: StudioTab) => update({ view: value === "results" ? "results" : null }), [update]);
+    const setTab = useCallback((value: StudioTab) => update({ view: value === "setup" ? null : value }), [update]);
 
     useEffect(() => {
         let cancelled = false;
