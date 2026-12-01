@@ -1,6 +1,7 @@
 //! Board materialization driver: parse, emit requested products, chunk.
 
 use super::apertures::BoardMargins;
+use super::barcodes::barcode_graphics;
 use super::design_facts::{FactInputs, ProjectRules, design_facts};
 use super::design_zones::ZoneInputs;
 use super::dielectric::dielectric_regions;
@@ -20,8 +21,8 @@ use super::routing::{route_copper, routes, via_lands, zone_fills};
 use super::source_graphics::{copper_graphics, outline_bounds};
 use super::stack::CopperStack;
 use super::technical::{
-    FootprintTextFacts, SourceGraphics, TECHNICAL_LAYERS, TechnicalBoard, TextContext,
-    document_graphics, emit_copper_text, technical_graphics,
+    FootprintTextFacts, PlacedGraphic, SourceGraphics, TECHNICAL_LAYERS, TechnicalBoard,
+    TextContext, document_graphics, emit_copper_text, technical_graphics,
 };
 use super::zone_ids::ZoneIds;
 use super::{MaterializationError, error};
@@ -70,6 +71,7 @@ fn selection() -> PcbSelection {
         PcbFamily::Vias,
         PcbFamily::Zones,
         PcbFamily::Profile,
+        PcbFamily::Barcodes,
     ]
     .into_iter()
     .fold(PcbSelection::none(), PcbSelection::with)
@@ -347,6 +349,11 @@ fn emit_view(
     if let Some(text) = text.as_ref().filter(|_| wants(MaterialProduct::Copper)) {
         text.emit_copper(&copper, &mut emitter);
     }
+    let barcodes = drawn_barcodes(view, &sources, drawn)?;
+    if wants(MaterialProduct::Copper) {
+        emitter.product = Some(MaterialProduct::Copper);
+        emit_copper_text(&barcodes, &copper, &mut emitter);
+    }
     let regions = profile_regions(view, &sources, products, &mut emitter)?;
     let vias = ViaDefaults::from_setup(
         setup.as_ref(),
@@ -369,7 +376,7 @@ fn emit_view(
         graphics: &graphics,
         text: text.as_ref(),
     };
-    emit_technical(&board, products, &mut emitter);
+    emit_technical(&board, barcodes, products, &mut emitter);
     let version = view.metadata().map_or(0, |metadata| metadata.version);
     let components = if wants(MaterialProduct::Components) {
         components(&sources, &graphics.1, version)
@@ -693,7 +700,28 @@ fn text_context(source: &str, view: &PcbView<'_>, graphics: &[PcbGraphic]) -> Te
     }
 }
 
-fn emit_technical(board: &Board<'_, '_>, products: &[MaterialProduct], emitter: &mut Emitter) {
+/// Board and footprint barcodes when a drawn product is requested.
+fn drawn_barcodes(
+    view: &PcbView<'_>,
+    sources: &Sources<'_>,
+    drawn: bool,
+) -> Result<Vec<PlacedGraphic>, MaterializationError> {
+    if !drawn {
+        return Ok(Vec::new());
+    }
+    Ok(barcode_graphics(
+        &collect(view.barcodes())?,
+        &collect(view.footprint_barcodes())?,
+        &sources.footprints,
+    ))
+}
+
+fn emit_technical(
+    board: &Board<'_, '_>,
+    barcodes: Vec<PlacedGraphic>,
+    products: &[MaterialProduct],
+    emitter: &mut Emitter,
+) {
     let wanted: Vec<MaterialProduct> = TECHNICAL_PRODUCTS
         .into_iter()
         .filter(|product| products.contains(product))
@@ -710,7 +738,8 @@ fn emit_technical(board: &Board<'_, '_>, products: &[MaterialProduct], emitter: 
         zone_ids: &board.sources.zone_ids,
         mask_margin_nm: margins.mask_nm,
     };
-    let placed = technical_graphics(&graphics, document.as_ref(), context);
+    let mut placed = technical_graphics(&graphics, document.as_ref(), context);
+    placed.extend(barcodes);
     let technical = TechnicalBoard {
         stack: board.stack,
         regions: board.regions,

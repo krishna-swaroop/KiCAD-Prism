@@ -16,6 +16,11 @@ FreeType (native/src/rs/prism-kicad-core/src/fake_style.rs)
   Used under the FreeType License (FTL); its full text is
   native/licenses/FTL.TXT.
 
+zint (native/src/rs/prism-kicad-core/src/barcode/)
+  Copyright (C) 2008-2025 Robin Stuart <rstuart114@gmail.com>
+  Used under the BSD 3-Clause License; its full text is
+  native/licenses/ZINT-BSD-3.txt.
+
 Newstroke stroke fonts (native/assets/fonts/)
   Dedicated to the public domain under CC0 1.0.
 

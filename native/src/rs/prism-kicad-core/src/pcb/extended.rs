@@ -15,6 +15,14 @@ pub(super) struct IndexedTable {
     cell_range: Range<usize>,
 }
 
+/// Board barcodes, and barcodes owned by footprints. KiCad writes both with
+/// board-frame `(at x y angle)` (`PCB_BARCODE::GetPosition`, `GetAngle`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct IndexedBarcodes {
+    pub(super) board: Vec<FormSpan>,
+    pub(super) footprint: Vec<IndexedNestedForm>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbBoardMetadata {
     pub version: i64,
@@ -244,9 +252,26 @@ impl<'a> PcbView<'a> {
 
     pub fn barcodes(&self) -> impl Iterator<Item = Result<PcbBarcode, Error>> + '_ {
         self.barcodes
+            .board
             .iter()
             .filter(move |_| self.selection.contains(PcbFamily::Barcodes))
             .map(|span| barcode_from_span(self.source, span, self.limits))
+    }
+
+    /// Barcodes inside footprints, in board and child source order.
+    pub fn footprint_barcodes(
+        &self,
+    ) -> impl Iterator<Item = Result<PcbFootprintBarcode, Error>> + '_ {
+        self.barcodes
+            .footprint
+            .iter()
+            .filter(move |_| self.selection.contains(PcbFamily::Barcodes))
+            .map(|indexed| {
+                Ok(PcbFootprintBarcode {
+                    footprint_index: indexed.parent_index,
+                    barcode: barcode_from_span(self.source, &indexed.span, self.limits)?,
+                })
+            })
     }
 
     pub fn tables(&self) -> impl Iterator<Item = Result<PcbTable, Error>> + '_ {
