@@ -1945,16 +1945,21 @@ export class Renderer {
    * The component pipelines (SB2-86) for a draw set, compiled on first use and
    * shared with the host renderer: opaque, blended (component opacity) and pick.
    */
-  /** Components as X-ray ghosts: blended, depth tested but not written, back faces culled. Built on first use. */
-  componentGhostPipeline(pipelines) {
+  /**
+   * Parts as X-ray ghosts: blended, depth tested but not written, no faces
+   * culled (baked and mirrored models wind either way). `placed`: the
+   * instanced component shader; otherwise the main one (baked models). Built on first use.
+   */
+  ghostPipeline(pipelines, placed) {
     const set = this.componentPipelines(pipelines);
-    if (!set.ghost) {
+    const name = placed ? "ghost" : "bakedGhost";
+    if (!set[name]) {
       const owner = this.shareFrom || this;
       const { instanced, features, key } = owner.pipelineSetKinds.get(pipelines);
-      set.ghost = owner.makePipeline(owner.pipelineLayout, shaderVariant("component", instanced, features), owner.format, owner.vertexBuffers,
-        `component-ghost${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}`, { stencil: STENCIL_OPAQUE, depthWrite: false, cullMode: "back" });
+      set[name] = owner.makePipeline(owner.pipelineLayout, shaderVariant(placed ? "component" : "main", instanced, features), owner.format, owner.vertexBuffers,
+        `${placed ? "component" : "baked"}-ghost${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}`, { stencil: STENCIL_OPAQUE, depthWrite: false });
     }
-    return set.ghost;
+    return set[name];
   }
 
   componentPipelines(pipelines) {
@@ -2370,6 +2375,7 @@ export class Renderer {
     visibleTileIds = null,
     layerOffsets = null,
     xray = false,
+    xrayParts = null,
     selectionOutline = false,
   }) {
     let triangles = 0;
@@ -2392,9 +2398,13 @@ export class Renderer {
     // shows through it. Marking copper goes last among the opaque ones, which
     // keeps pipeline switches to one.
     // X-ray: parts are faint ghosts drawn last, without depth, so the copper under them shows.
-    const ghostEntries = xray && this.analytic && !compareMode ? visibleEntries.filter((entry) => entry.kind === "component") : [];
+    // Only models holding a part the lit nets connect to (xrayParts; the rest are masked out); baked models may hold any.
+    const ghostEntries = xray && this.analytic && !compareMode
+      ? visibleEntries.filter((entry) => entry.kind === "component"
+        && (!xrayParts || !entry.placementRecords || entry.placementRecords.some((placement) => xrayParts.has(placement.featureId))))
+      : [];
     const opaqueEntries = visibleEntries
-      .filter((entry) => !blendRank(entry) && !ghostEntries.includes(entry))
+      .filter((entry) => !blendRank(entry) && !(xray && this.analytic && !compareMode && entry.kind === "component"))
       .sort((a, b) => Number(Boolean(a.stencilMark)) - Number(Boolean(b.stencilMark)));
     const blendedEntries = visibleEntries
       .filter((entry) => blendRank(entry))
@@ -2452,7 +2462,7 @@ export class Renderer {
     if (ghostEntries.length) {
       // Instanced models read their placements; a one-off model draws through the main family's translucent pipeline.
       for (const entry of ghostEntries) {
-        pass.setPipeline(entry.placementCount ? this.componentGhostPipeline(pipelines) : pipelines.translucent);
+        pass.setPipeline(this.ghostPipeline(pipelines, Boolean(entry.placementCount)));
         this.drawEntry(pass, entry, indirect);
       }
     }

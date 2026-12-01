@@ -80,9 +80,9 @@ fn ring(p: vec2i, r: f32, taps: u32, spin: f32) -> vec4f {
     colour = mix(select(next.rgb, near.rgb, near.w > 0.0), vec3f(1.0), 0.45);
     alpha = min(1.0, 0.3 + edge * 1.5);
   }
-  // A soft, short halo.
-  let h1 = ring(p, 3.5 * s, 12u, 0.2);
-  let h2 = ring(p, 6.0 * s, 12u, 0.45);
+  // A soft halo out to 3 px.
+  let h1 = ring(p, 2.5 * s, 12u, 0.2);
+  let h2 = ring(p, 3.0 * s, 12u, 0.45);
   let halo = h1.w * 0.65 + h2.w * 0.35;
   if (halo > 0.0 && alpha < 0.3) {
     colour = select(select(h2.rgb, h1.rgb, h1.w > 0.0), colour, alpha > 0.0);

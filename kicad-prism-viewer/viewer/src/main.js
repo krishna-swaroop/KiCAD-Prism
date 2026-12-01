@@ -18,6 +18,7 @@ import {
   buildComponentFeatureGroups,
   isComponentHidden,
   planComponentVisibility,
+  planXrayVisibility,
 } from "./component-visibility.js";
 import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
 import {
@@ -867,6 +868,9 @@ function releaseAnalytic(b = board) {
   b.renderer?.setAnalytic(null);
   b.analytic?.pack.free();
   b.analytic = null;
+  // Net → part references were read from this pack's bindings.
+  b.netPartCache = null;
+  b.xrayKey = null;
 }
 
 // ----- system scene (SB3b) -----------------------------------------------------
@@ -3572,6 +3576,7 @@ function frame(now, token = activeViewerToken) {
   const litNets = emphasizedNetIds();
   const xray = litNets.size > 0 && Boolean(board.analytic) && state.mode === "3d";
   const pingAge = highlightPingAge(now, litNets);
+  applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
   board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
   const visibleLayers = state.mode === "3d" ? board.visible3dLayers : compareRenderLayers();
@@ -3582,11 +3587,13 @@ function frame(now, token = activeViewerToken) {
     time: now / 1000,
     layerOffsets: layerZOffsets,
     visibleLayers,
-    showBoard: state.showBoard,
+    showBoard: state.showBoard && !xray,
     showComponents: state.showComponents,
     // Paste is a fabrication layer: shown on the assembled board only.
     showPaste: state.separation === 0,
     componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - state.separation / 0.1, 0, 1),
+    // X-ray shows the net among its copper and the parts it connects to: no board body.
+    xrayParts: xray ? board.xrayParts : null,
     boardOpacity: xray ? XRAY_BOARD_OPACITY : litNets.size ? 0.34 : 1 - state.separation * 0.72,
     isolateNet: state.isolateNet,
     compareMode: state.mode === "layer",
@@ -3622,7 +3629,64 @@ const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
-const XRAY_PART_OPACITY = 0.16;
+const XRAY_PART_OPACITY = 0.28;
+
+/**
+ * X-ray hides every part the lit nets do not connect to (on top of the
+ * host's hidden set) and restores the host's set when the nets go out.
+ * Redone only when the lit nets change, or the host's hidden set does. The
+ * parts come from the pack's pad bindings (netParts), read once per net in
+ * the background: until they are known, no part shows.
+ */
+function applyXrayParts(litNets) {
+  const key = litNets ? [...litNets].sort((a, b) => a - b).join(",") : "";
+  if (key === board.xrayKey || !board.renderer) return;
+  board.xrayKey = key;
+  const groups = componentFeatureGroups();
+  const own = planComponentVisibility(board.hiddenComponentRequest || [], groups).hiddenFeatureIds;
+  if (!litNets) {
+    board.xrayParts = null;
+    board.renderer.setHiddenFeatureIds(own);
+    return;
+  }
+  const show = (references) => {
+    const plan = planXrayVisibility(groups, references, own);
+    board.xrayParts = plan.shownFeatureIds;
+    board.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
+  };
+  show([]);
+  const b = board;
+  void netParts(b, litNets).then((references) => {
+    if (board !== b || board.xrayKey !== key) return;
+    show(references);
+  }).catch(() => {});
+}
+
+/**
+ * The references of the parts whose pads lie on `nets`: each net's pad
+ * operations (analytic netIds) and their bindings' refdes, cached per net.
+ */
+async function netParts(b, nets) {
+  const analytic = b.analytic;
+  if (!analytic?.pack || !analytic.netIds) return [];
+  b.netPartCache ||= new Map();
+  const references = new Set();
+  for (const net of nets) {
+    let parts = b.netPartCache.get(net);
+    if (!parts) {
+      parts = new Set();
+      const ids = analytic.netIds;
+      for (let op = 0; op < ids.length; op += 1) {
+        if (ids[op] !== net) continue;
+        const binding = await analytic.pack.binding(op);
+        if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
+      }
+      b.netPartCache.set(net, parts);
+    }
+    for (const reference of parts) references.add(reference);
+  }
+  return references;
+}
 const highlightPing = { key: "", at: -Infinity };
 
 /** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
@@ -4752,6 +4816,8 @@ function applyHiddenComponents(references) {
   const plan = planComponentVisibility(references, componentFeatureGroups());
   board.hiddenComponents = plan.hiddenReferences;
   board.renderer?.setHiddenFeatureIds(plan.hiddenFeatureIds);
+  // An X-ray view in progress lays its own hiding over this set: redo it.
+  board.xrayKey = null;
   if (plan.ambiguous.length) {
     console.warn(
       `[prism-semantic-viewer] keeping ambiguous components visible: ${plan.ambiguous.join(", ")}`,
