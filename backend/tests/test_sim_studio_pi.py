@@ -36,6 +36,24 @@ def facts() -> BoardFacts:
     })
 
 
+def buck_facts() -> BoardFacts:
+    """facts() with U5 switching into L1: U5's output pad on SW, L1 from SW to +3V3."""
+
+    pads = (
+        ("U5", "1", "+12V"), ("U5", "2", "SW"), ("U5", "3", "GND"), ("L1", "1", "SW"), ("L1", "2", "+3V3"),
+        ("U1", "12", "+3V3"), ("U1", "30", "+3V3"), ("U1", "13", "GND"),
+        ("C4", "1", "+3V3"), ("C4", "2", "GND"), ("C5", "1", "GND"), ("C5", "2", "+3V3"),
+        ("C6", "1", "+3V3"), ("C6", "2", "GND"), ("C9", "1", "+12V"), ("C9", "2", "GND"),
+        ("R1", "1", "+3V3"), ("R1", "2", "SDA"), ("TP3", "1", "+3V3"),
+    )
+    refs = sorted({ref for ref, _, _ in pads})
+    return from_semantic_index({
+        "components": [{"reference": ref, "pcbRefs": [{}]} for ref in refs],
+        "nets": [{"name": name} for name in ("+3V3", "+12V", "GND", "SDA", "SW")],
+        "terminals": [{"reference": r, "pin": p, "netName": n, "pcbPadUuid": f"{r}-{p}"} for r, p, n in pads],
+    })
+
+
 def setup() -> dict:
     document = vector("SimSetup.valid.pi-ac.json")
     document["materials"] = {"slices": {}}
@@ -161,6 +179,28 @@ class PiAcDraftingTest(unittest.TestCase):
                                   "distribution": "uniform", "component": "main:R1"})
         z = pi_drafting.refresh(document, facts())["analyses"][1]
         self.assertEqual([load["part"] for load in z["loads"]], ["U1"])
+
+    def test_a_regulator_behind_its_inductor_stands_at_its_source_terminal(self) -> None:
+        # U5 switches into L1, which reaches +3V3: the source's pin is L1's
+        document = self.tree()
+        document["terminals"][0]["positive"] = ["main:L1.2"]
+        z = pi_drafting.refresh(document, buck_facts())["analyses"][1]
+        self.assertEqual((z["vrm"], z["vrm_terminal"]), ("U5", "vrm-out"))
+        parsed = SimSetup.model_validate(pi_drafting.refresh(document, buck_facts()))
+        self.assertEqual(codes(validation.validate(parsed, buck_facts())), set())
+        # a regulator whose own pin is the source keeps its own pads
+        self.assertNotIn("vrm_terminal", pi_drafting.refresh(self.tree(), facts())["analyses"][1])
+        # one with a sense pin on the rail but its output behind L1 stands at the terminal too
+        sensing = pi_drafting.refresh(document, facts())["analyses"][1]
+        self.assertEqual(sensing["vrm_terminal"], "vrm-out")
+
+    def test_a_regulator_terminal_must_exist_and_reach_the_rail(self) -> None:
+        document = pi_drafting.refresh(self.tree())
+        document["analyses"][1]["vrm_terminal"] = "nowhere"
+        self.assertIn("unknown-terminal", codes(validation.validate(SimSetup.model_validate(document), buck_facts())))
+        document["analyses"][1]["vrm_terminal"] = "vrm-in"
+        self.assertIn("terminal-not-on-rail",
+                      codes(validation.validate(SimSetup.model_validate(document), buck_facts())))
 
     def test_rails_that_lose_their_loads_lose_their_analysis(self) -> None:
         document = pi_drafting.refresh(self.tree())

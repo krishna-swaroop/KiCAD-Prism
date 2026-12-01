@@ -153,7 +153,9 @@ the same value and symbol on the rail. A model whose capacitance is more
 than a factor of two from the part's value is marked.
 
 The rail's regulator is listed above the parts; a rail fed straight from the
-board's input lists the part where the supply enters as its **source**.
+board's input lists the part where the supply enters as its **source**. A
+switching regulator whose output reaches the rail through its inductor has
+its port at the inductor's output, against the regulator's ground pins.
 Without a model its port is left open, so nothing holds the impedance down
 at low frequency. Give it a
 **Network** model (R0, L out, R flat and L skew, from its output impedance)

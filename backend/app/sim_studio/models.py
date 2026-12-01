@@ -378,6 +378,9 @@ class PiAcAnalysis(_Strict):
     reference: Optional[str] = None
     loads: Annotated[list[PiAcLoad], Field(min_length=1)]
     vrm: Optional[str] = None
+    #: The setup terminal the regulator's port stands at, when its own pads are
+    #: not on the rail (a switching regulator behind its output inductor).
+    vrm_terminal: Optional[Slug] = None
     probes: Optional[list[str]] = None
     settings: Optional[PiAcSettings] = None
 

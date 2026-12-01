@@ -50,7 +50,8 @@ def check(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[st
         if load.target is not None and load.target not in targets:
             error("unknown-target", f"{here}/target", f"Load {load.id!r} is judged against {load.target!r}, which is not a target.")
     solved = {rail_nets[rail] for rail in analysis.rails if rail in rail_nets}
-    for label, part, at in [("Regulator", analysis.vrm, f"{path}/vrm")] + [
+    at_terminal = _vrm_terminal(setup, analysis, path, solved, facts, error)
+    for label, part, at in [("Regulator", None if at_terminal else analysis.vrm, f"{path}/vrm")] + [
         ("Probe", probe, f"{path}/probes/{index}") for index, probe in enumerate(analysis.probes or [])
     ]:
         if part and part not in facts.components:
@@ -60,6 +61,25 @@ def check(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[st
     settings = analysis.settings
     if settings and settings.f_min_hz and settings.f_max_hz and settings.f_min_hz >= settings.f_max_hz:
         error("band-order", f"{path}/settings", "f_min_hz is not below f_max_hz.")
+
+
+def _vrm_terminal(setup: SimSetup, analysis: PiAcAnalysis, path: str, solved: set[str], facts: BoardFacts,
+                  error: Report) -> bool:
+    """Whether the regulator stands at a terminal (checked: it exists, its positive pins on a solved rail)."""
+
+    if not analysis.vrm_terminal:
+        return False
+    at = f"{path}/vrm_terminal"
+    terminal = next((t for t in setup.terminals if t.id == analysis.vrm_terminal), None)
+    if terminal is None:
+        error("unknown-terminal", at, f"Regulator terminal {analysis.vrm_terminal!r} is not a terminal of the setup.")
+    elif not terminal.reference:
+        error("terminal-no-reference", at, f"Regulator terminal {terminal.id!r} has no reference pins.")
+    elif not {facts.pad_nets.get(split_ref(pin)[1], "") for pin in terminal.positive} & solved:
+        error("terminal-not-on-rail", at, f"Regulator terminal {terminal.id!r} has no positive pin on a rail this analysis solves.")
+    if analysis.vrm and analysis.vrm not in facts.components:
+        error("unknown-component", f"{path}/vrm", f"Regulator {analysis.vrm!r} is not a component on the board.")
+    return True
 
 
 def _part_on_rail(owner: str, part: str, rail_net: str | None, reference: str, path: str, facts: BoardFacts,

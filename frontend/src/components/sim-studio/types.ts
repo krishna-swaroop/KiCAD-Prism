@@ -89,6 +89,8 @@ export interface PiAcAnalysis {
     reference?: string;
     loads: PiAcLoad[];
     vrm?: string;
+    /** The setup terminal the regulator's port stands at, when its own pads are not on the rail. */
+    vrm_terminal?: string;
     probes?: string[];
     settings?: Record<string, unknown>;
 }

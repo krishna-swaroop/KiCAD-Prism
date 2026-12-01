@@ -53,10 +53,16 @@ def _derived(setup: SimSetup, rail_id: str, before: PiAcAnalysis | None, ports: 
             for load_id, part in loads
         ],
     }
-    vrm = next((split_ref(source.component)[1] for source in setup.sources
-                if source.rail == rail_id and source.component), None)
-    if vrm:
+    source = next((source for source in setup.sources if source.rail == rail_id and source.component), None)
+    if source and source.component:
+        vrm = split_ref(source.component)[1]
         analysis["vrm"] = vrm
+        # a regulator behind its output inductor (the source's pins are another
+        # part's: its own pin on the rail, if any, only senses): the port stands
+        # at the source's terminal
+        terminal = next((t for t in setup.terminals if t.id == source.terminal), None)
+        if terminal and any(split_ref(pin)[1].partition(".")[0] != vrm for pin in terminal.positive):
+            analysis["vrm_terminal"] = terminal.id
     if before:
         for key in ("reference", "probes", "settings"):
             value = getattr(before, key)
