@@ -1547,8 +1547,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                         onVisibleWidthChange={setRightRailInset}
                         ariaLabel="Viewer details"
                         resizable={
-                            (activeTab === "sch" || activeTab === "pcb")
-                                && rightRailTab === "selection"
+                            rightRailTab === "selection"
                                 ? SELECTION_INSPECTOR_RAIL_RESIZE
                                 : undefined
                         }
