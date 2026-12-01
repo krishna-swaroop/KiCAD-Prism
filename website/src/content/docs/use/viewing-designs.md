@@ -276,7 +276,15 @@ the parts; a badge at the top shows the loading stage until everything is in.
 - **Show DNP** shows the parts marked do-not-populate, which the 3D view hides
   by default.
 
-Highlighted nets are emphasized in 3D as well. With a net selected:
+Highlighted nets are emphasized in 3D as well, as an X-ray of the board:
+
+- Each net is drawn in its own colour, with an outline, over everything in
+  front of it, so a net on an inner layer stays in view.
+- The copper of every layer stays, faint, around it.
+- Only the parts the net connects to stay, as see-through shells. The board
+  body and the other parts return when you clear the net.
+
+A selected part keeps its colours and gets an outline. With a net selected:
 
 - **Net layers** shows only the layers that net uses.
 - **Isolate**, or `I`, hides everything except that net.

@@ -101,3 +101,16 @@ describe("isComponentHidden", () => {
         assert.equal(isComponentHidden("", hiddenReferences), false);
     });
 });
+
+it("X-ray shows only the parts the lit nets connect to, over the host's hidden set", async () => {
+  const { planXrayVisibility } = await import("./component-visibility.js");
+  const groups = new Map([
+    ["R1", { featureIds: [11] }],
+    ["U1", { featureIds: [12] }],
+    ["C1", { featureIds: [13] }],
+    ["J1", { featureIds: [14, 15] }],
+  ]);
+  const plan = planXrayVisibility(groups, ["U1", "J1", "C1"], new Set([13]));
+  assert.deepEqual([...plan.shownFeatureIds].sort(), [12, 14, 15]);
+  assert.deepEqual([...plan.hiddenFeatureIds].sort(), [11, 13]);
+});

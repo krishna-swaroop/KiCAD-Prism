@@ -18,6 +18,7 @@ import {
   buildComponentFeatureGroups,
   isComponentHidden,
   planComponentVisibility,
+  planXrayVisibility,
 } from "./component-visibility.js";
 import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
 import {
@@ -40,6 +41,7 @@ import {
   IDENTITY, isIdentity, LOD_FULL, projectToViewport, transformBounds, transformPoint,
 } from "./occurrences.js";
 import { primitiveGpuBytes, Renderer } from "./renderer.js";
+import { PING_SECONDS } from "./highlight-pass.js";
 import { SceneRenderer } from "./scene-renderer.js";
 import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
 import { collectStackupViaData } from "./stackup-vias.js";
@@ -866,6 +868,9 @@ function releaseAnalytic(b = board) {
   b.renderer?.setAnalytic(null);
   b.analytic?.pack.free();
   b.analytic = null;
+  // Net → part references were read from this pack's bindings.
+  b.netPartCache = null;
+  b.xrayKey = null;
 }
 
 // ----- system scene (SB3b) -----------------------------------------------------
@@ -2803,6 +2808,15 @@ function emphasizedNetIds() {
 }
 
 function applyNetProbeVisibility() {
+  // An analytic board shows a lit net in X-ray instead (3D; layer mode draws only copper), so the
+  // board and parts stay as the user set them. The snapshot is still taken: clearing restores it.
+  if (!system && board.analytic) {
+    if (state.showBoard || state.showComponents) {
+      state.savedShowBoard = state.showBoard;
+      state.savedShowComponents = state.showComponents;
+    }
+    return;
+  }
   applyNetProbePrefs(state);
   syncNetIsolationControls();
   if (typeof refreshControls === "function") refreshControls();
@@ -3187,6 +3201,8 @@ function sceneStats() {
     lod: single ? { full: 1, board: 0, body: 0, box: 0, culled: 0 } : { ...counts },
     triangles: board.renderer?.frameStats.triangles || 0,
     draws: board.renderer?.frameStats.draws || 0,
+    highlightDraws: board.renderer?.frameStats.highlightDraws || 0,
+    highlightPixels: board.renderer?.frameStats.highlightPixels || 0,
     gpuMemoryBytes: board.renderer?.gpuMemoryBytes() || 0,
     gpuBreakdown: board.renderer?.gpuMemoryBreakdown() || null,
     gpuBudgetBytes: state.gpuBudgetBytes,
@@ -3563,8 +3579,15 @@ function frame(now, token = activeViewerToken) {
   };
   // The copy holding the selection keeps full detail and its emphasis; none without a selection.
   board.renderer.selectedOccurrence = state.selectedFeatureId || state.activeNetId ? state.selectedOccurrence : -1;
+  // X-ray (a lit net on an analytic board in 3D): every copper layer faint around the net, the board and parts ghosts.
+  const litNets = emphasizedNetIds();
+  // X-ray's faint and lit copper are stencil fills: without stencil the lit net keeps the plain highlight.
+  const xray = litNets.size > 0 && Boolean(board.analytic) && Boolean(board.renderer.stencil) && state.mode === "3d";
+  // The ping belongs to the 3D highlight: a change made in another mode pings on entering 3D.
+  const pingAge = state.mode === "3d" ? highlightPingAge(now, litNets) : Infinity;
+  applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
-  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001, emphasizedNetIds().size > 0));
+  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
   const visibleLayers = state.mode === "3d" ? board.visible3dLayers : compareRenderLayers();
   const inputs = {
     panels: [panel],
@@ -3573,17 +3596,26 @@ function frame(now, token = activeViewerToken) {
     time: now / 1000,
     layerOffsets: layerZOffsets,
     visibleLayers,
-    showBoard: state.showBoard,
+    showBoard: state.showBoard && !xray,
     showComponents: state.showComponents,
     // Paste is a fabrication layer: shown on the assembled board only.
     showPaste: state.separation === 0,
-    componentOpacity: clamp(1 - state.separation / 0.1, 0, 1),
-    boardOpacity: emphasizedNetIds().size ? 0.34 : 1 - state.separation * 0.72,
+    componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - state.separation / 0.1, 0, 1),
+    // X-ray shows the net among its copper and the parts it connects to: no board body.
+    xrayParts: xray ? board.xrayParts : null,
+    boardOpacity: xray ? XRAY_BOARD_OPACITY : litNets.size ? 0.34 : 1 - state.separation * 0.72,
     isolateNet: state.isolateNet,
     compareMode: state.mode === "layer",
     compareOffsets,
     layerAlphas: compareAlphas,
     visibleTileIds: state.mode === "3d" ? board.visibleTileIds : null,
+    // The highlight pass: outlines, halo and the one-time ping (highlight-pass.js).
+    xray,
+    highlight: state.mode === "3d" && (xray || Boolean(state.selectedFeatureId)),
+    selectionOutline: state.mode === "3d",
+    // The selected part's world box (from its placed models), for the highlight's screen box.
+    selectedBox: state.selectedFeatureId ? board.scene.features.get(Number(state.selectedFeatureId))?.bounds || null : null,
+    pingAge,
   };
   lastFrameInputs = inputs;
   if (frameNeedsRender(now, inputs)) {
@@ -3604,6 +3636,89 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
+// X-ray: how much of the board body and the parts stays around a lit net.
+const XRAY_BOARD_OPACITY = 0.12;
+const XRAY_PART_OPACITY = 0.28;
+
+/**
+ * X-ray hides every part the lit nets do not connect to (on top of the
+ * host's hidden set) and restores the host's set when the nets go out.
+ * Redone only when the lit nets change, or the host's hidden set does. The
+ * parts come from the pack's pad bindings (netParts), read once per net in
+ * the background: until they are known, no part shows.
+ */
+function applyXrayParts(litNets) {
+  const key = litNets ? [...litNets].sort((a, b) => a - b).join(",") : "";
+  if (key === board.xrayKey || !board.renderer) return;
+  board.xrayKey = key;
+  const groups = componentFeatureGroups();
+  const own = planComponentVisibility(board.hiddenComponentRequest || [], groups).hiddenFeatureIds;
+  if (!litNets) {
+    board.xrayParts = null;
+    board.renderer.setHiddenFeatureIds(own);
+    return;
+  }
+  const show = (references) => {
+    const plan = planXrayVisibility(groups, references, own);
+    board.xrayParts = plan.shownFeatureIds;
+    board.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
+  };
+  show([]);
+  const b = board;
+  const analytic = board.analytic;
+  void netParts(b, litNets).then((references) => {
+    // A reloaded pack can light the same ids: its parts come from its own bindings.
+    if (board !== b || b.analytic !== analytic || board.xrayKey !== key) return;
+    show(references);
+  }).catch(() => {});
+}
+
+/**
+ * The references of the parts whose pads lie on `nets`: each net's pad
+ * operations (analytic netIds) and their bindings' refdes, cached per net.
+ */
+async function netParts(b, nets) {
+  const analytic = b.analytic;
+  if (!analytic?.pack || !analytic.netIds) return [];
+  // The cache belongs to this pack: releaseAnalytic replaces it, and a late answer lands in the old one.
+  const cache = (b.netPartCache ||= new Map());
+  const references = new Set();
+  await Promise.all([...nets].map(async (net) => {
+    let parts = cache.get(net);
+    if (!parts) {
+      // One in-flight lookup per net, shared by every X-ray that asks meanwhile.
+      parts = netPartLookup(analytic, net);
+      cache.set(net, parts);
+    }
+    for (const reference of await parts) references.add(reference);
+  }));
+  return references;
+}
+
+/** The parts with a pad on `net`: its pad operations' bindings, asked all at once; a failed one is skipped. */
+async function netPartLookup(analytic, net) {
+  const ids = analytic.netIds;
+  const asks = [];
+  for (let op = 0; op < ids.length; op += 1) {
+    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
+  }
+  const parts = new Set();
+  for (const binding of await Promise.all(asks)) {
+    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
+  }
+  return parts;
+}
+const highlightPing = { key: "", at: -Infinity };
+
+/** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
+function highlightPingAge(now, litNets) {
+  const key = `${[...litNets].sort((a, b) => a - b).join(",")}|${state.selectedFeatureId || 0}`;
+  if (key !== highlightPing.key) {
+    highlightPing.key = key;
+    highlightPing.at = key === "|0" ? -Infinity : now;
+  }
+  return (now - highlightPing.at) / 1000;
+}
 const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0 };
 
 // --- IN-60/IN-61: inset views ------------------------------------------
@@ -3728,7 +3843,12 @@ function frameNeedsRender(now, inputs) {
     [...inputs.compareOffsets].map(([id, offset]) => `${id}:${offset}`).join(";"),
     inputs.layerAlphas ? [...inputs.layerAlphas].join(";") : "",
   ].join("|");
-  const animating = Boolean(inputs.activeNetId || inputs.selectedFeatureId || board.renderer.emphasizedNetIds.size);
+  // The highlight pass pings once and then holds still; the mesh-only highlight still pulses.
+  // Outside X-ray, lit mesh copper keeps its pulse under the pass.
+  const meshPulse = Boolean(inputs.activeNetId || board.renderer.emphasizedNetIds.size);
+  const animating = inputs.highlight
+    ? inputs.pingAge < PING_SECONDS || (!inputs.xray && meshPulse)
+    : Boolean(meshPulse || inputs.selectedFeatureId);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
   const stale = pulseDue
@@ -4719,6 +4839,8 @@ function applyHiddenComponents(references) {
   const plan = planComponentVisibility(references, componentFeatureGroups());
   board.hiddenComponents = plan.hiddenReferences;
   board.renderer?.setHiddenFeatureIds(plan.hiddenFeatureIds);
+  // An X-ray view in progress lays its own hiding over this set: redo it.
+  board.xrayKey = null;
   if (plan.ambiguous.length) {
     console.warn(
       `[prism-semantic-viewer] keeping ambiguous components visible: ${plan.ambiguous.join(", ")}`,
