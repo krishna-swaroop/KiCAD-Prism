@@ -9,6 +9,7 @@
 /// Version of the Rust KiCad Monkey engine producing reusable core artifacts.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod barcode;
 pub mod board_materialization;
 pub mod board_plot_contract;
 pub mod board_plotter_ir;
@@ -75,6 +76,7 @@ pub mod text_topology;
 pub mod worksheet;
 mod worksheet_preflight;
 
+pub use barcode::{BarcodeEcc, BarcodeError, BarcodeKind, BarcodeSymbol, encode_barcode};
 pub use board_plot_contract::{
     BoardPlotContractLimits, ProjectedBoardPlotArtifact, project_board_plot_artifact_a0,
     project_board_plot_document_a0, project_board_plot_document_with_metadata_a0,
@@ -136,18 +138,19 @@ pub use newstroke::{
 pub use pcb::{
     PcbBarcode, PcbBoardMetadata, PcbBoardVariant, PcbComponentClassRef, PcbCounts, PcbDimension,
     PcbDocument, PcbDrillLayerSpan, PcbDrillProperties, PcbEdit, PcbEmbeddedFile, PcbFamily,
-    PcbFootprint, PcbFootprintGraphic, PcbFootprintMemberOwner, PcbFootprintProperty,
-    PcbFootprintText, PcbFootprintTextBox, PcbFootprintTransform, PcbFootprintZone,
-    PcbFrontBackOptionalBool, PcbGeneratedItem, PcbGraphic, PcbGraphicKind, PcbGroup, PcbHole,
-    PcbHoleOwner, PcbHoleShape, PcbImage, PcbLayer, PcbLimits, PcbModelReference, PcbNet,
-    PcbNetRef, PcbPad, PcbPadCustomOptions, PcbPadCustomPrimitive, PcbPadDrill, PcbPadNameGroup,
-    PcbPadPolygonPoint, PcbPadPrimitiveGeometry, PcbPadstack, PcbPadstackLayer, PcbPoint,
-    PcbPolygonPoint, PcbPostMachiningProperties, PcbProfileOwner, PcbProfilePrimitive, PcbProperty,
-    PcbResolvedPadCopperLayer, PcbRoutingArc, PcbSegment, PcbSelection, PcbSetup, PcbStackup,
-    PcbStackupLayer, PcbStackupSublayer, PcbTable, PcbTableCell, PcbTeardropParameters, PcbVia,
-    PcbViaStack, PcbViaStackLayer, PcbView, PcbZone, PcbZoneFilledPolygon, PcbZoneKeepout,
-    PcbZoneLayerConnections, PcbZoneLayerProperty, PcbZoneOutlineArc, PcbZonePlacement,
-    PcbZonePlacementSource, PcbZonePolygon, kicad_rotate, resolve_pad_copper_layer,
+    PcbFootprint, PcbFootprintBarcode, PcbFootprintGraphic, PcbFootprintMemberOwner,
+    PcbFootprintProperty, PcbFootprintText, PcbFootprintTextBox, PcbFootprintTransform,
+    PcbFootprintZone, PcbFrontBackOptionalBool, PcbGeneratedItem, PcbGraphic, PcbGraphicKind,
+    PcbGroup, PcbHole, PcbHoleOwner, PcbHoleShape, PcbImage, PcbLayer, PcbLimits,
+    PcbModelReference, PcbNet, PcbNetRef, PcbPad, PcbPadCustomOptions, PcbPadCustomPrimitive,
+    PcbPadDrill, PcbPadNameGroup, PcbPadPolygonPoint, PcbPadPrimitiveGeometry, PcbPadstack,
+    PcbPadstackLayer, PcbPoint, PcbPolygonPoint, PcbPostMachiningProperties, PcbProfileOwner,
+    PcbProfilePrimitive, PcbProperty, PcbResolvedPadCopperLayer, PcbRoutingArc, PcbSegment,
+    PcbSelection, PcbSetup, PcbStackup, PcbStackupLayer, PcbStackupSublayer, PcbTable,
+    PcbTableCell, PcbTeardropParameters, PcbVia, PcbViaStack, PcbViaStackLayer, PcbView, PcbZone,
+    PcbZoneFilledPolygon, PcbZoneKeepout, PcbZoneLayerConnections, PcbZoneLayerProperty,
+    PcbZoneOutlineArc, PcbZonePlacement, PcbZonePlacementSource, PcbZonePolygon, kicad_rotate,
+    resolve_pad_copper_layer,
 };
 pub use pcb_authoring::{
     AuthoredBackdrill, AuthoredBoardText, AuthoredChamferCorner, AuthoredColor,
@@ -206,9 +209,10 @@ pub use schematic_connectivity::{
     build_schematic_occurrence_subgraphs, build_schematic_occurrence_subgraphs_with_settings,
 };
 pub use schematic_design::{
-    SchematicDesignNet, SchematicDesignNetLimits, SchematicDesignNetMember,
-    SchematicDesignNetTerminal, SchematicHierarchyNetBinding, SchematicScalarDesignNetlist,
-    build_schematic_scalar_design_nets, build_schematic_scalar_design_nets_with_settings,
+    SchematicDesignBusGroup, SchematicDesignNet, SchematicDesignNetLimits,
+    SchematicDesignNetMember, SchematicDesignNetTerminal, SchematicDesignOccurrenceGraphical,
+    SchematicHierarchyNetBinding, SchematicScalarDesignNetlist, build_schematic_scalar_design_nets,
+    build_schematic_scalar_design_nets_with_settings,
 };
 pub use schematic_effective::SchematicEffectiveSymbol;
 pub use schematic_netlist::{
@@ -247,10 +251,11 @@ pub use schematic_source::library_symbols::parse_symbol_library_symbols;
 pub use schematic_source::{
     SCHEMATIC_IU_PER_MM, SchematicBusAlias, SchematicBusEntry, SchematicConnectivity,
     SchematicJunction, SchematicLabel, SchematicLabelScope, SchematicLegacySymbolInstance,
-    SchematicLibraryPin, SchematicLibrarySubsymbol, SchematicLibrarySymbol, SchematicNoConnect,
-    SchematicPinShape, SchematicPlacedSymbol, SchematicPoint, SchematicPolyline, SchematicSheetPin,
-    SchematicSymbolInstance, SchematicSymbolInstanceLookupError, SchematicSymbolInstanceVariant,
-    SchematicSymbolPin, SchematicSymbolProperty, SchematicSymbolVariantField,
+    SchematicLibraryPin, SchematicLibrarySubsymbol, SchematicLibrarySymbol, SchematicNetclassFlag,
+    SchematicNoConnect, SchematicPinShape, SchematicPlacedSymbol, SchematicPoint,
+    SchematicPolyline, SchematicSheetPin, SchematicSymbolInstance,
+    SchematicSymbolInstanceLookupError, SchematicSymbolInstanceVariant, SchematicSymbolPin,
+    SchematicSymbolProperty, SchematicSymbolVariantField,
 };
 pub use schematic_terminals::SchematicSymbolTerminal;
 pub use source_bundle::{

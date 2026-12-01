@@ -44,8 +44,8 @@ pub use extended::{
     PcbBarcode, PcbBoardMetadata, PcbBoardVariant, PcbImage, PcbTable, PcbTableCell,
 };
 pub use footprints::{
-    PcbFootprintGraphic, PcbFootprintProperty, PcbFootprintText, PcbFootprintTextBox,
-    PcbFootprintZone,
+    PcbFootprintBarcode, PcbFootprintGraphic, PcbFootprintProperty, PcbFootprintText,
+    PcbFootprintTextBox, PcbFootprintZone,
 };
 pub use manufacturing::{
     PcbDrillLayerSpan, PcbDrillProperties, PcbPostMachiningProperties, PcbTeardropParameters,
@@ -66,8 +66,8 @@ pub use selection::{PcbFamily, PcbSelection};
 pub use setup::{PcbSetup, PcbStackup, PcbStackupLayer, PcbStackupSublayer};
 pub use vias::{PcbFrontBackOptionalBool, PcbVia};
 pub use zones::{
-    PcbZone, PcbZoneFilledPolygon, PcbZoneKeepout, PcbZoneLayerProperty, PcbZoneOutlineArc,
-    PcbZonePlacement, PcbZonePlacementSource, PcbZonePolygon,
+    PcbZone, PcbZoneFilledPolygon, PcbZoneHatchFill, PcbZoneKeepout, PcbZoneLayerProperty,
+    PcbZoneOutlineArc, PcbZonePlacement, PcbZonePlacementSource, PcbZonePolygon,
 };
 
 /// Resource ceilings for one native PCB read or focused edit.
@@ -725,7 +725,7 @@ struct PcbIndex {
     embedded_files: Vec<IndexedEmbeddedFile>,
     variants: Vec<FormSpan>,
     images: Vec<FormSpan>,
-    barcodes: Vec<FormSpan>,
+    barcodes: extended::IndexedBarcodes,
     tables: Vec<extended::IndexedTable>,
     table_cells: Vec<IndexedNestedForm>,
     counts: PcbCounts,
@@ -759,7 +759,7 @@ pub struct PcbView<'a> {
     embedded_files: Vec<IndexedEmbeddedFile>,
     variants: Vec<FormSpan>,
     images: Vec<FormSpan>,
-    barcodes: Vec<FormSpan>,
+    barcodes: extended::IndexedBarcodes,
     tables: Vec<extended::IndexedTable>,
     table_cells: Vec<IndexedNestedForm>,
     net_resolver: NetResolver,

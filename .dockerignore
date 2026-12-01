@@ -1,5 +1,8 @@
 .git
 .gitignore
+# Other checkouts and dependency trees never belong in a build context.
+.worktrees/
+**/node_modules/
 
 # Runtime data and generated local state
 data/

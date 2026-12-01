@@ -1,0 +1,156 @@
+import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
+
+/** The pi-ac summary the engine writes (prism-sim-studio `PiAcSummary`). */
+export interface PiLoadSummary {
+    id: string;
+    part: string;
+    rail: string;
+    target?: string;
+    worst_margin_db?: number;
+    worst_f_hz?: number;
+    verdict?: "pass" | "fail";
+}
+
+export interface PiPartSummary {
+    part: string;
+    site: string;
+    model_id?: string;
+    derates?: boolean;
+    if_removed?: { load: string; worst_margin_db: number }[];
+}
+
+export interface PiMode {
+    f_hz: number;
+    q?: number;
+    /** The observed port where the mode is strongest, and |Z| there. */
+    port: string;
+    z_ohm: number;
+    /** Observed ports within 3 dB of the strongest. */
+    antinodes: string[];
+}
+
+/** Peak transfer impedance between two observed ports. */
+export interface PiCoupling {
+    a: string;
+    b: string;
+    f_hz: number;
+    z_ohm: number;
+}
+
+export interface PiFinding {
+    check: string;
+    kind: string;
+    severity: "fail" | "warn" | "info";
+    load?: string;
+    at_hz?: number;
+    band_hz?: [number, number];
+    value_ohm?: number;
+    limit_ohm?: number;
+    margin_db?: number;
+    objects: string[];
+}
+
+export interface PiAcSummary {
+    kind: "pi-ac";
+    band: { f_min_hz: number; f_max_hz: number };
+    validity_limit_hz?: number;
+    extraction: { key: string; cached: boolean; ports: number; unknowns?: number; seconds?: number };
+    loads: PiLoadSummary[];
+    parts: PiPartSummary[];
+    modes: PiMode[];
+    couplings: PiCoupling[];
+    findings: PiFinding[];
+    field?: { ports: { port: string; v_re: number; v_im: number; i_re: number; i_im: number }[] };
+}
+
+interface SeriesField {
+    id: string;
+    refs?: string[];
+    axes: { name: string; values: number[] }[];
+    values: { type: "complex"; re: number[]; im: number[] } | { type: "real"; values: number[] };
+}
+
+export interface PiResult {
+    status: string;
+    summary: PiAcSummary;
+    fields?: SeriesField[];
+    artifacts?: { kind: string; path: string }[];
+}
+
+export interface Curve {
+    f: number[];
+    z: number[];
+}
+
+/** The load's curve: `""` with parts, `"bare"` the board alone, `"nominal"` without derating. */
+export function loadCurve(result: PiResult, load: string, kind: "" | "bare" | "nominal" = ""): Curve | null {
+    const id = kind ? `z-${load}-${kind}` : `z-${load}`;
+    const field = result.fields?.find((item) => item.id === id);
+    if (!field) return null;
+    const f = field.axes[0]?.values ?? [];
+    const z = field.values.type === "complex"
+        ? field.values.re.map((re, k) => Math.hypot(re, (field.values as { im: number[] }).im[k]))
+        : field.values.values.map(Math.abs);
+    return { f, z };
+}
+
+/** The target's limit at each of `f` (null outside a flat target's band), as the engine judges it. */
+export function targetCurve(target: ImpedanceTarget, f: number[]): (number | null)[] {
+    if (target.kind === "flat") {
+        return f.map((x) => (!target.band || (x >= target.band.f_min_hz && x <= target.band.f_max_hz) ? target.z_ohm : null));
+    }
+    const points = target.points;
+    return f.map((x) => {
+        if (x < points[0].f_hz || x > points[points.length - 1].f_hz) return null;
+        const k = Math.max(0, points.findIndex((p, i) => i > 0 && x <= p.f_hz) - 1);
+        const [a, b] = [points[k], points[k + 1] ?? points[k]];
+        if (b.f_hz === a.f_hz) return a.z_ohm;
+        const t = Math.log(x / a.f_hz) / Math.log(b.f_hz / a.f_hz);
+        return Math.exp(Math.log(a.z_ohm) + t * Math.log(b.z_ohm / a.z_ohm));
+    });
+}
+
+/** The setup's pi-ac analyses, in setup order. */
+export function piAnalyses(setup: SimSetup): PiAcAnalysis[] {
+    return setup.analyses.filter((analysis): analysis is PiAcAnalysis => analysis.kind === "pi-ac");
+}
+
+/** An analysis's newest finished parent run, or a newer one still going. */
+export function latestRun(runs: SimRun[], setupId: string, analysisId: string): SimRun | null {
+    return runs.find((run) => run.setup_id === setupId && run.analysis_id === analysisId && !run.parent_run_id) ?? null;
+}
+
+/** The worst load margin, dB, and whether any load fails; null without verdicts. */
+export function railVerdict(summary: PiAcSummary): { margin: number; fail: boolean } | null {
+    const judged = summary.loads.filter((load) => load.worst_margin_db !== undefined);
+    if (!judged.length) return null;
+    const margin = Math.min(...judged.map((load) => load.worst_margin_db as number));
+    return { margin, fail: judged.some((load) => load.verdict === "fail") };
+}
+
+/** Each part's cost to the load's worst margin if removed (dB, negative is worse), worst first. */
+export function partEffects(summary: PiAcSummary, load: string): { part: string; derates: boolean; delta: number | null }[] {
+    const base = summary.loads.find((item) => item.id === load)?.worst_margin_db;
+    return summary.parts
+        .map((part) => {
+            const removed = part.if_removed?.find((item) => item.load === load)?.worst_margin_db;
+            return { part: part.part, derates: !!part.derates, delta: base !== undefined && removed !== undefined ? removed - base : null };
+        })
+        .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0));
+}
+
+export function formatHz(hz: number): string {
+    const [scale, unit] = hz >= 1e9 ? [1e9, "GHz"] : hz >= 1e6 ? [1e6, "MHz"] : hz >= 1e3 ? [1e3, "kHz"] : [1, "Hz"];
+    return `${Number((hz / scale).toPrecision(3))} ${unit}`;
+}
+
+export function formatOhm(ohm: number): string {
+    const [scale, unit] = ohm >= 1 ? [1, "Ω"] : ohm >= 1e-3 ? [1e-3, "mΩ"] : [1e-6, "µΩ"];
+    return `${Number((ohm / scale).toPrecision(3))} ${unit}`;
+}
+
+export function formatDb(db: number): string {
+    const shown = Math.abs(db).toFixed(1);
+    if (shown === "0.0") return "0.0 dB";
+    return `${db >= 0 ? "+" : "−"}${shown} dB`;
+}

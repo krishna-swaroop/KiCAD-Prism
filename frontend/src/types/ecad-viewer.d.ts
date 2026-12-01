@@ -159,6 +159,17 @@ export interface SchematicNetMembers {
     pages: Array<{ sheetPath: string; uuids: string[] }>;
 }
 
+/**
+ * The schematic items of one netclass per sheet instance. The viewer styles
+ * them from the `.kicad_pro` netclass named here (colour, wire and bus width,
+ * line style) wherever an item sets none of its own; unlisted items are in
+ * Default. The name may be a composite KiCad's netlist writes (`HV,Default`).
+ */
+export interface SchematicNetclassMembers {
+    netClass: string;
+    pages: Array<{ sheetPath: string; uuids: string[] }>;
+}
+
 export interface EcadNetRef {
     /** Board net name. */
     name: string;
@@ -512,6 +523,8 @@ export interface ECadViewerElement extends HTMLElement {
      * are drawn over it on whichever sheet is open. Empty clears it.
      */
     setSchematicHighlightedNets?(nets: readonly SchematicNetMembers[]): Promise<void>;
+    /** Netclass styling for the schematic; an empty list puts every item in Default. */
+    setSchematicNetClasses?(entries: readonly SchematicNetclassMembers[]): Promise<void>;
     /**
      * The world view: every sheet the net of a label, sheet entry or power
      * symbol reaches, on one canvas, with the connections between them. `~`

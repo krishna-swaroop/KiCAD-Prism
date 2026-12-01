@@ -5,6 +5,7 @@ mod emit;
 mod glob;
 mod json;
 mod merge;
+mod netclass;
 mod resource;
 mod types;
 mod variables;
@@ -14,6 +15,7 @@ pub use emit::emit_kicad_netlist;
 pub use json::{KiCadNetlistJsonMetadata, build_kicad_netlist_json};
 pub use types::{
     KiCadDesignSheet, KiCadLibPart, KiCadLibPartPin, KiCadNet, KiCadNetClass, KiCadNetlist,
-    KiCadNetlistComponent, KiCadNetlistComponentUnit, KiCadNetlistEndpoint,
-    KiCadNetlistGraphicalIds, KiCadNetlistLimits, KiCadNetlistTerminal,
+    KiCadNetlistBus, KiCadNetlistComponent, KiCadNetlistComponentUnit, KiCadNetlistEndpoint,
+    KiCadNetlistGraphicalIds, KiCadNetlistLimits, KiCadNetlistOccurrenceGraphical,
+    KiCadNetlistTerminal,
 };

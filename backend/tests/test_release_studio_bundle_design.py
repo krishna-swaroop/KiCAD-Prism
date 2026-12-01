@@ -124,7 +124,7 @@ class SemanticA0Tests(unittest.TestCase):
 
     def test_the_four_a1_fields_are_removed_at_every_depth(self) -> None:
         member = {
-            "schema": "prism.semantic_index.a2",
+            "schema": "prism.semantic_index.a3",
             "components": [
                 {
                     "componentUid": "c1",
@@ -660,7 +660,7 @@ class ImportBoundaryTests(unittest.TestCase):
             scopes = semantic_module.semantic_scope_projections(
                 bundle_projections.semantic_index_a0(
                     {
-                        "schema": "prism.semantic_index.a2",
+                        "schema": "prism.semantic_index.a3",
                         "components": [{"componentUid": "c1", "libraryRef": {}}],
                         "nets": [],
                         "terminals": [{"terminalUid": "t1", "pinName": "VCC"}],

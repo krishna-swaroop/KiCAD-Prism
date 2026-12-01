@@ -2195,6 +2195,20 @@
         "title": "Body_upload_folder_snapshot_file",
         "type": "object"
       },
+      "Body_upload_model_file": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_model_file",
+        "type": "object"
+      },
       "Body_upload_project_thumbnail": {
         "properties": {
           "file": {
@@ -13441,6 +13455,29 @@
         "title": "FailingFeed",
         "type": "object"
       },
+      "FieldRunRequest": {
+        "additionalProperties": false,
+        "description": "Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part).",
+        "properties": {
+          "drive": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Drive",
+            "type": "string"
+          },
+          "f_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "F Hz",
+            "type": "number"
+          }
+        },
+        "required": [
+          "f_hz",
+          "drive"
+        ],
+        "title": "FieldRunRequest",
+        "type": "object"
+      },
       "FileItem": {
         "properties": {
           "is_dir": {
@@ -18000,6 +18037,47 @@
           "max"
         ],
         "title": "JobUpdateRate",
+        "type": "object"
+      },
+      "JsonPatchOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "remove",
+              "replace",
+              "move",
+              "copy",
+              "test"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "op",
+          "path"
+        ],
+        "title": "JsonPatchOperation",
         "type": "object"
       },
       "KicadDblBundle": {
@@ -42722,6 +42800,26 @@
         "title": "WebhookView",
         "type": "object"
       },
+      "WhatIfRequest": {
+        "additionalProperties": false,
+        "description": "JSON Patch on the parent run's frozen setup (part models, targets, settings).",
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/JsonPatchOperation"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "WhatIfRequest",
+        "type": "object"
+      },
       "WorkItemChange": {
         "additionalProperties": false,
         "properties": {
@@ -57437,6 +57535,108 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/sim/a0/model-files": {
+      "post": {
+        "description": "Store a part's Touchstone or SPICE file; a setup then names it and pins the returned hash.",
+        "operationId": "upload_model_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_model_file"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload Model File",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Model File",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}": {
+      "get": {
+        "operationId": "read_model_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {}
+            },
+            "description": "The model file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a stored model file",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/sim/a0/power-tree": {
       "get": {
         "description": "Rails, sources, converters and loads proposed from the netlist, for the setup canvas.",
@@ -57594,6 +57794,127 @@
           }
         },
         "summary": "Read Run",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children": {
+      "get": {
+        "description": "A run's field views and what-ifs, newest first.",
+        "operationId": "list_run_children",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Run Children",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Children",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field": {
+      "post": {
+        "description": "Queue the plane voltage of a pi-ac run at one frequency, 1 A into one part.",
+        "operationId": "submit_field",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Field",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Field",
         "tags": [
           "sim-studio"
         ]
@@ -57809,6 +58130,70 @@
           }
         },
         "summary": "Read Run Setup",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if": {
+      "post": {
+        "description": "Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed.",
+        "operationId": "submit_what_if",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatIfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit What If",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit What If",
         "tags": [
           "sim-studio"
         ]
@@ -58242,6 +58627,117 @@
           }
         },
         "summary": "Write Layout",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac": {
+      "post": {
+        "description": "Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree.",
+        "operationId": "refresh_impedance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Impedance",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Impedance",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites": {
+      "get": {
+        "description": "Each impedance check's decoupling sites: the part, its board value and the model the setup gives it.",
+        "operationId": "read_impedance_sites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Read Impedance Sites",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Impedance Sites",
         "tags": [
           "sim-studio"
         ]

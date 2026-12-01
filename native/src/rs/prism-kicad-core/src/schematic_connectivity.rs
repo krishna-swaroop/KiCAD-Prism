@@ -14,6 +14,7 @@ mod driver_selection;
 mod driver_types;
 mod graphical_ids;
 pub(crate) mod label_text;
+mod netclass_flags;
 mod pin_naming;
 mod pin_power;
 mod render_ids;
@@ -212,6 +213,7 @@ impl<'a> OccurrenceBuilder<'a> {
         self.bridge_wire_entries(&mut union, &geometry)?;
         let mut labels = self.collect_labels(&mut union)?;
         self.attach_labels(&mut union, &labels, &geometry, &entry_index)?;
+        self.attach_flags(&mut union, &geometry)?;
         let mut pins = self.collect_pins(&mut union)?;
         self.merge_jumper_pins(&mut union, &pins)?;
         self.merge_same_sheet_names(&mut union, &labels, &pins);
@@ -835,6 +837,7 @@ impl<'a> OccurrenceBuilder<'a> {
             .map(|marker| marker.at)
             .collect::<HashSet<_>>();
         let mut graphical_by_root = self.index_source_graphics(union)?;
+        let classes_by_uuid = self.netclasses_by_uuid();
         let groups = union.groups(self.limits.max_subgraphs, self.definition)?;
         let mut out = Vec::with_capacity(groups.len());
         for (root, mut coords) in groups {
@@ -843,6 +846,8 @@ impl<'a> OccurrenceBuilder<'a> {
             let label_drivers = labels_by_root.remove(&root).unwrap_or_default();
             let mut graphical = graphical_by_root.remove(&root).unwrap_or_default();
             self.attach_driver_graphics(&mut graphical, &pin_drivers, &label_drivers)?;
+            let netclasses =
+                Self::subgraph_netclasses(&classes_by_uuid, &label_drivers, &graphical);
             let (chosen_name, chosen_priority, chosen_kind) =
                 resolve_driver(&label_drivers, &pin_drivers);
             self.retain_strings([chosen_name.as_str()])?;
@@ -856,6 +861,7 @@ impl<'a> OccurrenceBuilder<'a> {
                 chosen_priority,
                 chosen_kind,
                 no_connect,
+                netclasses,
             });
         }
         out.sort_by(|left, right| {

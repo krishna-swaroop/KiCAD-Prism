@@ -3,7 +3,7 @@ import { fetchJson } from "@/lib/api";
 import type { PrismAnalyticOverlay, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packGrid, packNets, packOf, packRange, packValues, type PackGrid, type QuantityPack } from "./quantity-pack";
-import type { DcDropAnalysis, SimRun, SimSetup } from "./types";
+import type { SimRun, SimSetup } from "./types";
 
 export const runBase = (projectId: string, runId: string) =>
     `/api/projects/${encodeURIComponent(projectId)}/sim/a0/runs/${encodeURIComponent(runId)}`;
@@ -194,7 +194,7 @@ export type RunOverlayState =
 
 /** Net names of the rails the run's analysis solved, from its frozen setup. */
 export function solvedNets(setup: SimSetup, analysisId: string): string[] {
-    const analysis = setup.analyses.find((item: DcDropAnalysis) => item.id === analysisId);
+    const analysis = setup.analyses.find((item) => item.id === analysisId);
     const rails = new Set(analysis?.rails ?? []);
     return setup.rails.flatMap((rail) => (rails.has(rail.id) ? [rail.net.slice(rail.net.indexOf(":") + 1)] : []));
 }

@@ -186,7 +186,7 @@ fn index_container_family(
             &mut index.counts.images,
         )?,
         "barcode" => push_counted(
-            &mut index.barcodes,
+            &mut index.barcodes.board,
             span,
             limits.max_barcodes,
             &mut index.counts.barcodes,
@@ -384,6 +384,13 @@ fn index_footprint_child(
             indexed,
             selection.contains(PcbFamily::Zones),
             limits.max_zones,
+        ),
+        Some("barcode") => retain_nested(
+            &mut index.counts.barcodes,
+            &mut index.barcodes.footprint,
+            indexed,
+            selection.contains(PcbFamily::Barcodes),
+            limits.max_barcodes,
         ),
         Some("embedded_files") => index_footprint_embedded_files(
             source,
