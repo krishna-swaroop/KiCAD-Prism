@@ -41,7 +41,6 @@ export function CreateFromButton({
         variant="outline"
         className="h-7"
         disabled={!releasedRevisionId || loading}
-        title={releasedRevisionId ? "New component with the assets of the released revision" : "Needs a released revision"}
         onClick={() => void open()}
       >
         {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CopyPlus className="h-3.5 w-3.5" />}

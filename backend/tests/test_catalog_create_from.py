@@ -132,7 +132,10 @@ class CreateFromTests(unittest.TestCase):
         return self._release(component_id) if release else attached
 
     def _store_files(self) -> set[Path]:
-        return {path for path in self.store_root.rglob("*") if path.is_file()}
+        """Asset files in the store. Preview renders (``previews/``) are a cache keyed by asset and
+        hash: a host with kicad-cli renders them on demand, so they are not asset copies."""
+        previews = self.store_root / "previews"
+        return {path for path in self.store_root.rglob("*") if path.is_file() and previews not in path.parents}
 
     @staticmethod
     def _links(component: dict) -> tuple[list[tuple[str, str]], list[tuple[str, str, bool]]]:
@@ -193,6 +196,34 @@ class CreateFromTests(unittest.TestCase):
             target_library=f"CreateFrom_{self.token}", actor=ACTOR, expected_revision_id=released_id,
         )
         self.assertEqual(self._links(self.service.get_component(new_id)), self._links(created))
+
+    def test_a_draft_after_the_release_does_not_reach_the_new_part(self) -> None:
+        source = self._source()
+        source_id, released_id = str(source["id"]), str(source["revision_id"])
+        # The source moves on: a new draft swaps the footprint.
+        draft = self.service.import_footprint(
+            source_id, upload_name="R_0805.kicad_mod",
+            payload=f'(footprint "R_0805" (version 20240108) (generator "test") (descr "{self.token}"))\n'.encode(),
+            target_library=f"CreateFrom_{self.token}", selected_footprint="R_0805", actor=ACTOR,
+            expected_revision_id=released_id,
+        )
+        draft = draft.get("component", draft)
+        self.assertNotEqual(str(draft["revision_id"]), released_id)
+        self.assertNotEqual(self._links(draft), self._links(source))
+
+        created = self._create(
+            f"NEW-{self.token}", source={"component_id": source_id, "expected_revision_id": released_id},
+        )
+        self.assertEqual(self._links(created), self._links(source))
+
+    def test_a_retired_source_is_not_found(self) -> None:
+        source = self._source()
+        self.service.deactivate_component(str(source["id"]), actor=ACTOR, reason="retired")
+        with self.assertRaises(NotFound):
+            self._create(
+                f"NEW-{self.token}",
+                source={"component_id": str(source["id"]), "expected_revision_id": str(source["revision_id"])},
+            )
 
     def test_a_source_without_a_release_is_refused(self) -> None:
         draft = self._source(release=False)

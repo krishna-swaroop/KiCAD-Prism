@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CatalogComponent } from "@/types/catalog";
-import { createComponent, getComponentRevision } from "./catalog-client";
+import { createComponent, getComponentRevision, listMetadataFields } from "./catalog-client";
 import { CreateFromButton } from "./library-component-create-from";
 
 vi.mock("./catalog-client");
@@ -50,11 +50,11 @@ describe("CreateFromButton", () => {
     render(<CreateFromButton component={{ ...draft, released_revision_id: "" }} onCreated={vi.fn()} />);
     const button = screen.getByRole("button", { name: /Create from/ });
     expect((button as HTMLButtonElement).disabled).toBe(true);
-    expect(button.getAttribute("title")).toBe("Needs a released revision");
   });
 
   it("fills the form from the released revision and sends the source with the kept fields", async () => {
     vi.mocked(getComponentRevision).mockResolvedValue(released);
+    vi.mocked(listMetadataFields).mockResolvedValue({ items: [] } as never);
     vi.mocked(createComponent).mockResolvedValue({ ...released, id: "cmp_4k7", name: "4k7 0603", revision: 1 });
     const onCreated = vi.fn();
     render(<CreateFromButton component={draft} onCreated={onCreated} />);
@@ -68,7 +68,10 @@ describe("CreateFromButton", () => {
     expect(screen.getByText("Footprint · R_0603")).toBeTruthy();
     expect(screen.getByText("3D model · R_0603.step")).toBeTruthy();
     expect(screen.getByText("Max temperature")).toBeTruthy();
-    expect(screen.getByText("tolerance")).toBeTruthy();
+    // A custom field the source fills in is editable: this part's own value replaces it.
+    const tolerance = screen.getByLabelText("tolerance") as HTMLInputElement;
+    expect(tolerance.value).toBe("1%");
+    fireEvent.change(tolerance, { target: { value: "5%" } });
 
     fireEvent.change(screen.getByLabelText("Value *"), { target: { value: "4k7" } });
     fireEvent.change(screen.getByLabelText("Manufacturer part number *"), { target: { value: "RC0603FR-074K7L" } });
@@ -86,10 +89,25 @@ describe("CreateFromButton", () => {
       temp_min_c: "-55",
       temp_max_c: "155",
       power_dissipation_w: "0.1",
-      extra_fields: { tolerance: "1%" },
+      extra_fields: { tolerance: "5%" },
       source: { component_id: "cmp_10k", expected_revision_id: "rev_released" },
     });
     expect(body).not.toHaveProperty("vendor_part_number");
     expect(body).not.toHaveProperty("sap_code");
+  });
+
+  it("drops a custom field the user clears", async () => {
+    vi.mocked(getComponentRevision).mockResolvedValue(released);
+    vi.mocked(listMetadataFields).mockResolvedValue({ items: [] } as never);
+    vi.mocked(createComponent).mockResolvedValue({ ...released, id: "cmp_new", revision: 1 });
+    render(<CreateFromButton component={draft} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Create from/ }));
+    fireEvent.change(await screen.findByLabelText("tolerance"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Manufacturer part number *"), { target: { value: "NEW-1" } });
+    fireEvent.change(screen.getByLabelText("Datasheet URL *"), { target: { value: "https://example.com/n.pdf" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create revision/ }));
+    await waitFor(() => expect(createComponent).toHaveBeenCalled());
+    const [body] = vi.mocked(createComponent).mock.calls[0];
+    expect((body as { extra_fields: Record<string, string> }).extra_fields).toEqual({});
   });
 });

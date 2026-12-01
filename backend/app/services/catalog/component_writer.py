@@ -443,6 +443,8 @@ class CatalogComponentWriter:
             finalize_revision=False,
             change_kind=CHANGE_KIND_CREATE_FROM,
         )
+        # A released revision's models are never purged (asset_files.PROTECTED_REVISION_SQL), and
+        # the FOR SHARE read holds the release, so these links need no lock_and_check_asset_bytes.
         self._revision_kernel.copy_revision_links(conn, source_revision_id, revision_id, now)
         self._revision_kernel.inherit_validation_evidence(conn, source_revision_id, revision_id)
         catalog_models.copy_alignments(conn, source_component_id, component_id, revision_id, actor=actor, now=now)

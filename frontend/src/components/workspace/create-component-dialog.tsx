@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { CatalogComponent } from "@/types/catalog";
 import { createComponent } from "./catalog-client";
-import { CreateFromSummary, createFromRequest } from "./library-component-create-from-fields";
+import { CreateFromCustomFields, CreateFromSummary, createFromExtraFields, createFromRequest } from "./library-component-create-from-fields";
 
 export type CreateComponentForm = {
   value: string;
@@ -53,6 +53,7 @@ export function CreateComponentDialog({
 }) {
   const [form, setForm] = useState<CreateComponentForm>(() => ({ ...EMPTY_CREATE_FORM, ...initial }));
   const [submitting, setSubmitting] = useState(false);
+  const [extraFields, setExtraFields] = useState<Record<string, string>>(() => (source ? createFromExtraFields(source) : {}));
 
   const setField = (field: keyof CreateComponentForm, value: string) => setForm((current) => ({ ...current, [field]: value }));
   const canSubmit = Boolean(form.value.trim() && form.manufacturer.trim() && form.manufacturerPartNumber.trim() && form.description.trim() && form.datasheet.trim() && form.changeSummary.trim());
@@ -73,7 +74,7 @@ export function CreateComponentDialog({
         category: form.category.trim(),
         package_name: form.packageName.trim(),
         change_summary: form.changeSummary.trim(),
-        ...(source ? createFromRequest(source) : {}),
+        ...(source ? createFromRequest(source, extraFields) : {}),
       });
       toast.success(`${component.name} v${component.revision} created`);
       setForm(EMPTY_CREATE_FORM);
@@ -104,6 +105,12 @@ export function CreateComponentDialog({
           <div className="space-y-2 sm:col-span-2"><Label htmlFor="catalog-create-description">Description *</Label><Textarea id="catalog-create-description" required value={form.description} onChange={(event) => setField("description", event.target.value)} rows={3} /></div>
           <div className="space-y-2 sm:col-span-2"><Label htmlFor="catalog-create-summary">Change summary *</Label><Input id="catalog-create-summary" required value={form.changeSummary} onChange={(event) => setField("changeSummary", event.target.value)} /></div>
         </div>
+        {source ? (
+          <CreateFromCustomFields
+            values={extraFields}
+            onChange={(key, value) => setExtraFields((current) => ({ ...current, [key]: value }))}
+          />
+        ) : null}
         <DialogFooter>
           <Button variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button disabled={submitting || !canSubmit} onClick={() => void handleSubmit()}>{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Create revision</Button>

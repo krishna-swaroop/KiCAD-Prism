@@ -82,14 +82,16 @@ Parts in a series, such as 0603 resistors, use the same symbol, footprint and
 1. Open a released component of the series and select **Create from**.
 2. The form shows the released revision's fields. **Manufacturer part number**
    and **Datasheet URL** are empty: enter the values of the new part, and change
-   **Value** and **Description**.
+   **Value** and **Description**. The source's custom fields are below the form:
+   change or clear any that belong to one part only.
 3. Select **Create revision**.
 
 The new component links the same files as the released revision: symbol,
 footprint, 3D models, SPICE models and representations. Prism does not copy the
 files, and later changes to the source component do not change the new one. The
-new component also keeps the source's vendor, thermal, temperature, power and
-custom fields, but not its vendor part number or SAP code. It starts in
+new component also keeps the source's vendor, thermal, temperature and power
+fields, and the custom fields as the form leaves them, but not its vendor part
+number or SAP code. A 3D model keeps the source's alignment. It starts in
 **Open**, and it goes through review and release like any other component.
 
 **Create from** is available only when the component has a released revision.
