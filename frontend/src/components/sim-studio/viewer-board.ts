@@ -1,6 +1,56 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
+import { fetchApi, fetchJson } from "@/lib/api";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
+
+interface WebGpuStatus {
+    available: boolean;
+    status: string;
+    bundle_url?: string;
+    generated_at?: string;
+}
+
+/**
+ * The 3D view's bundle of a commit for `<prism-semantic-viewer>`: its URL once
+ * built, whether a build is under way, and `build` to start one.
+ */
+export function useBoardBundle(projectId: string, commit: string | undefined) {
+    const [status, setStatus] = useState<WebGpuStatus | null>(null);
+    const [building, setBuilding] = useState(false);
+    const query = commit ? `?commit=${encodeURIComponent(commit)}` : "";
+    const loadStatus = useCallback(async () => {
+        try {
+            setStatus(await fetchJson<WebGpuStatus>(`/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/status${query}`));
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+        }
+    }, [projectId, query]);
+    useEffect(() => { void loadStatus(); }, [loadStatus]);
+    const pending = building || status?.status === "building";
+    useEffect(() => {
+        if (!pending) return;
+        const timer = window.setInterval(() => void loadStatus(), 3000);
+        return () => window.clearInterval(timer);
+    }, [loadStatus, pending]);
+    useEffect(() => { if (status?.status === "ready") setBuilding(false); }, [status?.status]);
+    const build = useCallback(async () => {
+        setBuilding(true);
+        try {
+            await fetchApi(`/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/generate`, {
+                method: "POST",
+                body: JSON.stringify({ commit: commit || undefined }),
+            });
+        } catch (error) {
+            setBuilding(false);
+            toast.error(error instanceof Error ? error.message : String(error));
+        }
+    }, [commit, projectId]);
+    const bundleUrl = status?.available && status.bundle_url
+        ? `${status.bundle_url}${status.bundle_url.includes("?") ? "&" : "?"}viewer=${encodeURIComponent(status.generated_at || "ready")}`
+        : null;
+    return { bundleUrl, pending, build };
+}
 
 export type ViewerBoardState =
     | { phase: "off" }

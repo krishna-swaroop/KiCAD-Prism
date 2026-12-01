@@ -11,15 +11,15 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable, TypeVar
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from app.api._helpers import get_project_for_role_or_404
 from app.core import errors, preconditions
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.sim_studio.models import DraftSetupRequest, SubmitSetupRequest
-from app.sim_studio import runs
+from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
+from app.sim_studio import model_files, runs
 from app.sim_studio.service import sim_studio
 from app.sim_studio.store import ETAG_KIND
 
@@ -35,6 +35,7 @@ router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 SETUPS = "/projects/{project_id}/sim/a0/setups"
 SETUP = SETUPS + "/{setup_id}"
+MODEL_FILES = "/projects/{project_id}/sim/a0/model-files"
 
 
 async def _run(call: Callable[[], T]) -> T:
@@ -187,6 +188,31 @@ async def submit_setup(
         return await _run(lambda: sim_studio.submit(project, setup_id, expected, body.analysis_id, user.email))
 
 
+@router.post(SETUP + "/pi-ac")
+async def refresh_impedance(
+    project_id: str, setup_id: str, request: Request, response: Response,
+    user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    expected = _expected(request, setup_id)
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        record = await _run(lambda: sim_studio.refresh_impedance(project, setup_id, expected))
+    return _with_etag(record, response)
+
+
+@router.get(SETUP + "/pi-ac/sites")
+async def read_impedance_sites(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[dict[str, Any]]:
+    """Each impedance check's decoupling sites: the part, its board value and the model the setup gives it."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.pi_sites(project, setup_id))
+
+
 RUNS = "/projects/{project_id}/sim/a0/runs"
 RUN = RUNS + "/{run_id}"
 
@@ -201,6 +227,41 @@ async def list_runs(project_id: str, user: AuthenticatedUser = Depends(require_v
 async def read_run(project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
     get_project_for_role_or_404(project_id, user.role)
     return await _run(lambda: sim_studio.read_run(project_id, run_id))
+
+
+@router.get(RUN + "/children")
+async def list_run_children(
+    project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[dict[str, Any]]:
+    """A run's field views and what-ifs, newest first."""
+
+    get_project_for_role_or_404(project_id, user.role)
+    return await _run(lambda: sim_studio.list_children(project_id, run_id))
+
+
+@router.post(RUN + "/field", status_code=202)
+async def submit_field(
+    project_id: str, run_id: str, body: FieldRunRequest, user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Queue the plane voltage of a pi-ac run at one frequency, 1 A into one part."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    variant = {"field": body.model_dump(mode="json")}
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
+
+
+@router.post(RUN + "/what-if", status_code=202)
+async def submit_what_if(
+    project_id: str, run_id: str, body: WhatIfRequest, user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
+
+    project = get_project_for_role_or_404(project_id, user.role)
+    operations = [op.model_dump(mode="json", by_alias=True, exclude_none=True) for op in body.operations]
+    variant = {"what_if": operations}
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
 
 
 @router.get(RUN + "/setup")
@@ -237,7 +298,8 @@ async def read_result_file(
 ) -> FileResponse:
     get_project_for_role_or_404(project_id, user.role)
     row = await _run(lambda: sim_studio.run_row(project_id, run_id))
-    return FileResponse(runs.result_file(row, path), media_type="application/json")
+    media = "application/json" if path.endswith(".json") else "application/octet-stream"
+    return FileResponse(runs.result_file(row, path), media_type=media)
 
 
 @router.get(
@@ -256,6 +318,31 @@ async def read_run_materialization(
     data = await _run(lambda: runs.materialization(row))
     return Response(content=data, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, max-age=86400, immutable"})
+
+
+@router.post(MODEL_FILES, status_code=201)
+async def upload_model_file(
+    project_id: str, file: UploadFile = File(...), user: AuthenticatedUser = Depends(require_designer),
+) -> dict[str, Any]:
+    """Store a part's Touchstone or SPICE file; a setup then names it and pins the returned hash."""
+
+    get_project_for_role_or_404(project_id, user.role)
+    data = await file.read(model_files.MAX_BYTES + 1)
+    with errors.caller_errors((ValueError, 400)):
+        return await _run(lambda: model_files.save(project_id, file.filename or "", data))
+
+
+@router.get(
+    MODEL_FILES + "/{sha256}",
+    response_class=FileResponse,
+    summary="Download a stored model file",
+    responses={200: {"content": {"text/plain": {}}, "description": "The model file."}},
+)
+async def read_model_file(
+    project_id: str, sha256: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> FileResponse:
+    get_project_for_role_or_404(project_id, user.role)
+    return FileResponse(await _run(lambda: model_files.path(project_id, sha256)), media_type="text/plain")
 
 
 __all__ = ["router"]

@@ -1574,6 +1574,11 @@
     "path": "/api/v1/ops/requests",
     "typed": true
   },
+  "list_run_children": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children",
+    "typed": true
+  },
   "list_runs": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/runs",
@@ -1939,9 +1944,19 @@
     "path": "/api/v1/sim/a0/catalog",
     "typed": true
   },
+  "read_impedance_sites": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
+    "typed": true
+  },
   "read_layout": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
+    "typed": true
+  },
+  "read_model_file": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
     "typed": true
   },
   "read_part_now": {
@@ -2007,6 +2022,11 @@
   "reattach_comment": {
     "method": "POST",
     "path": "/api/v1/projects/{project_id}/comments/{comment_id}/reattach",
+    "typed": true
+  },
+  "refresh_impedance": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac",
     "typed": true
   },
   "refresh_library": {
@@ -2384,9 +2404,19 @@
     "path": "/api/v1/supply/tracking/parts/{part_id}",
     "typed": true
   },
+  "submit_field": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field",
+    "typed": true
+  },
   "submit_setup": {
     "method": "POST",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/submit",
+    "typed": true
+  },
+  "submit_what_if": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if",
     "typed": true
   },
   "supply_health": {
@@ -2602,6 +2632,11 @@
   "upload_folder_snapshot_file": {
     "method": "POST",
     "path": "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/files",
+    "typed": true
+  },
+  "upload_model_file": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files",
     "typed": true
   },
   "upload_offers_csv": {

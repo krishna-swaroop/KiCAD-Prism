@@ -994,20 +994,6 @@
       "15fe6497-110a-5ab9-a45c-444586aec814"
      ],
      "labelInstanceCount": 1
-    },
-    {
-     "sheetInstancePath": "/d3146c74-5e35-516d-8c6e-8aa74fa572ef/fa5dc19a-38e3-5a2d-9e7b-ce5a9ff878e9",
-     "sheetPath": "/CH_A/",
-     "page": "channel.kicad_sch",
-     "wireUuids": [],
-     "labelUuids": [
-      "87a7cc70-5393-59d5-b1e5-26325d8b02c2"
-     ],
-     "junctionUuids": [],
-     "pinUuids": [
-      "15fe6497-110a-5ab9-a45c-444586aec814"
-     ],
-     "labelInstanceCount": 1
     }
    ],
    "pcbRefs": [
@@ -1030,20 +1016,6 @@
     "/fa5dc19a-38e3-5a2d-9e7b-ce5a9ff878e9/"
    ],
    "schematicRefs": [
-    {
-     "sheetInstancePath": "/d3146c74-5e35-516d-8c6e-8aa74fa572ef/1be6926c-1f66-559e-b180-22b373d042c4",
-     "sheetPath": "/CH_B/",
-     "page": "channel.kicad_sch",
-     "wireUuids": [],
-     "labelUuids": [
-      "87a7cc70-5393-59d5-b1e5-26325d8b02c2"
-     ],
-     "junctionUuids": [],
-     "pinUuids": [
-      "15fe6497-110a-5ab9-a45c-444586aec814"
-     ],
-     "labelInstanceCount": 1
-    },
     {
      "sheetInstancePath": "/d3146c74-5e35-516d-8c6e-8aa74fa572ef/fa5dc19a-38e3-5a2d-9e7b-ce5a9ff878e9",
      "sheetPath": "/CH_A/",

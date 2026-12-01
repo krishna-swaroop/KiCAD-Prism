@@ -7,9 +7,9 @@ use crate::schematic_effective::{SchematicEffectiveSymbol, resolve_effective_sym
 use crate::schematic_project::{ProjectSchematicSettings, project_schematic_settings_with_limits};
 use crate::schematic_source::{
     SchematicBusAlias, SchematicBusEntry, SchematicConnectivity, SchematicJunction, SchematicLabel,
-    SchematicLegacySymbolInstance, SchematicLibrarySymbol, SchematicNoConnect,
-    SchematicPlacedSymbol, SchematicPolyline, SchematicSheetPin, SchematicSymbolProperty,
-    direct_scalars, parse_bus_aliases, parse_embedded_library_symbols,
+    SchematicLegacySymbolInstance, SchematicLibrarySymbol, SchematicNetclassFlag,
+    SchematicNoConnect, SchematicPlacedSymbol, SchematicPolyline, SchematicSheetPin,
+    SchematicSymbolProperty, direct_scalars, parse_bus_aliases, parse_embedded_library_symbols,
     parse_legacy_symbol_instances, parse_placed_symbols, parse_sheet_pin, parse_source_carriers,
     property_scalars,
 };
@@ -72,6 +72,8 @@ pub struct SchematicDefinition {
     pub junctions: Vec<SchematicJunction>,
     pub no_connects: Vec<SchematicNoConnect>,
     pub labels: Vec<SchematicLabel>,
+    /// Netclass flags (amendment S); not connectivity drivers.
+    pub flags: Vec<SchematicNetclassFlag>,
     pub connectivity: SchematicConnectivity,
     legacy_symbol_instance_by_path: HashMap<String, usize>,
     pub(crate) library_symbol_by_key: HashMap<String, usize>,
@@ -399,6 +401,7 @@ fn parse_schematic_definition_text(
         junctions: Vec::new(),
         no_connects: Vec::new(),
         labels: Vec::new(),
+        flags: Vec::new(),
         connectivity: SchematicConnectivity::default(),
         legacy_symbol_instance_by_path: HashMap::new(),
         library_symbol_by_key: HashMap::new(),
@@ -436,6 +439,7 @@ fn parse_schematic_definition_text(
     definition.junctions = carriers.junctions;
     definition.no_connects = carriers.no_connects;
     definition.labels = carriers.labels;
+    definition.flags = carriers.flags;
     definition.connectivity = carriers.connectivity;
     if definition
         .sheets
@@ -736,6 +740,8 @@ fn schematic_selector() -> Selector {
         &["kicad_sch", "label"],
         &["kicad_sch", "global_label"],
         &["kicad_sch", "hierarchical_label"],
+        &["kicad_sch", "netclass_flag"],
+        &["kicad_sch", "directive_label"],
         &["kicad_sch", "symbol"],
         &["kicad_sch", "lib_symbols"],
         &["kicad_sch", "symbol_instances"],

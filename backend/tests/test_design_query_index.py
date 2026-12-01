@@ -1,6 +1,6 @@
 """Design queries over a revision's semantic index (ADR §3.8).
 
-The fixture is a small ``prism.semantic_index.a2`` member: two sheets, eight
+The fixture is a small ``prism.semantic_index.a3`` member: two sheets, eight
 components and six nets, one of them with ``/`` in its name. The tests pin the
 three answers (search ranking, one component, one net) and the parsed-index
 cache.
@@ -202,7 +202,7 @@ class LoadTests(unittest.TestCase):
             second, again = design_index.load(self.project, "commit")
         self.assertEqual(design_key, REVISION_KEY)
         self.assertEqual(again, REVISION_KEY)
-        self.assertEqual(first["schema"], "prism.semantic_index.a2")
+        self.assertEqual(first["schema"], "prism.semantic_index.a3")
         self.assertIs(second, first)
         self.assertEqual(parse.call_count, 1)
 

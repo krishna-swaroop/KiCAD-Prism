@@ -11,6 +11,8 @@ use prism_kicad_core::{
 fn empty_version_e_emit_matches_python_exactly_and_fails_closed() {
     let netlist = KiCadNetlist {
         nets: Vec::new(),
+        pinless_nets: Vec::new(),
+        buses: Vec::new(),
         components: Vec::new(),
         libparts: Vec::new(),
         libraries: Vec::new(),
@@ -124,7 +126,10 @@ fn assert_off_board_child_is_retained(netlist: &KiCadNetlist) {
 }
 
 #[test]
-fn project_patterns_assign_the_first_declared_valid_net_class() {
+/// Every matching pattern counts (`NET_SETTINGS::GetEffectiveNetClass`): a
+/// class the project does not define is an implicit one, classes with no
+/// priority sort by name, and Default fills the parameters they leave unset.
+fn project_patterns_assign_every_matching_net_class() {
     let project = r#"{
       "net_settings": {
         "classes": [{"name":""}, {"name":"Power"}, {"name":"Fallback"}],
@@ -145,7 +150,12 @@ fn project_patterns_assign_the_first_declared_valid_net_class() {
     )
     .expect("native netlist");
     assert!(!netlist.nets.is_empty());
-    assert!(netlist.nets.iter().all(|net| net.net_class == "Power"));
+    assert!(
+        netlist
+            .nets
+            .iter()
+            .all(|net| net.net_class == "Fallback,Power,missing,Default")
+    );
 }
 
 #[test]

@@ -75,6 +75,26 @@ pub struct KiCadNetlistGraphicalIds {
     pub power_ports: Vec<String>,
     pub ports: Vec<String>,
     pub sheet_entries: Vec<String>,
+    pub bus_entries: Vec<String>,
+    pub flags: Vec<String>,
+}
+
+/// A net's items on one sheet occurrence (amendment S).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct KiCadNetlistOccurrenceGraphical {
+    /// KiCad's KIID path of the occurrence.
+    pub sheet: String,
+    pub graphical: KiCadNetlistGraphicalIds,
+}
+
+/// A bus connection on one sheet occurrence and its effective class
+/// (amendment S §2.3).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct KiCadNetlistBus {
+    pub sheet: String,
+    pub bus_uuids: Vec<String>,
+    pub name: String,
+    pub net_class: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -89,6 +109,7 @@ pub struct KiCadNet {
     pub aliases: Vec<String>,
     pub graphical: KiCadNetlistGraphicalIds,
     pub endpoints: Vec<KiCadNetlistEndpoint>,
+    pub occurrence_graphical: Vec<KiCadNetlistOccurrenceGraphical>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -156,6 +177,9 @@ pub struct KiCadNetClass {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct KiCadNetlist {
     pub nets: Vec<KiCadNet>,
+    /// Nets with no symbol pin, which KiCad's netlist leaves out (amendment S).
+    pub pinless_nets: Vec<KiCadNet>,
+    pub buses: Vec<KiCadNetlistBus>,
     pub components: Vec<KiCadNetlistComponent>,
     pub libparts: Vec<KiCadLibPart>,
     pub libraries: Vec<String>,
