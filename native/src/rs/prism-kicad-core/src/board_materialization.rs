@@ -18,6 +18,7 @@
 //! the header's `design_facts` (a1).
 
 mod apertures;
+mod barcodes;
 mod design_facts;
 mod design_zones;
 mod dielectric;

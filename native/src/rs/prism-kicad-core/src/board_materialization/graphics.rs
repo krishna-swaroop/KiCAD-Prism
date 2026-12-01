@@ -81,7 +81,7 @@ pub(crate) fn closed_stroke(points: &[[i64; 2]], width: i64) -> Option<Shape2d> 
     Some(swept(point(first[0], first[1]), segments, width))
 }
 
-fn region(points: &[[i64; 2]]) -> Option<Shape2d> {
+pub(crate) fn region(points: &[[i64; 2]]) -> Option<Shape2d> {
     let contour = polyline_contour(points.iter().map(|p| point(p[0], p[1])).collect())?;
     Some(Shape2d::PlanarRegion2d(PlanarRegion2d {
         kind: "planar_region_2d".to_owned(),

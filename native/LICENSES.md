@@ -10,4 +10,5 @@ Everything imported here is MIT (`LICENSE`, Copyright (c) 2026 Wavenumber LLC) e
 | `tests/parity/fixtures/yoshi_mainboard/11-10080__yoshi-mainboard__A.kicad_pcb` | one Wavenumber-sanitized KiCad board, moved here when the imported `kicad-cruncher` package left the workspace (WP-R2) | MIT (published by Wavenumber as a redistributable fixture) |
 | `tests/parity/fonts/` | synthetic font fixtures built with fontTools | MIT |
 | `third_party/geometer-client/` | Geometer's Rust IPC client at commit `6d659f18` (2026.9.19), vendored without its optional static-SDK dependency (ADR amendment C3 §2 item 4) | MIT, Copyright (c) Wavenumber LLC; text in `third_party/geometer-client/LICENSE`, credit in `NOTICE` |
+| `src/rs/prism-kicad-core/src/barcode/` | port of zint 2.15.0's QR Code, Micro QR Code, Data Matrix, Code 39 and Code 128 encoders (backend `qr.c`, `dmatrix.c`, `code.c`, `code128.c`, `reedsol.c` and their helpers) | BSD-3-Clause: its text is `licenses/ZINT-BSD-3.txt` and its credit is in `NOTICE` |
 | Rust dependencies (`Cargo.lock`) | crates.io packages | each crate's own; WP-L adds a `cargo deny` licence check |
