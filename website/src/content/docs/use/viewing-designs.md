@@ -289,11 +289,11 @@ A selected part keeps its colours and gets an outline. With a net selected:
 - **Net layers** shows only the layers that net uses.
 - **Isolate**, or `I`, hides everything except that net.
 
-![The 3D tab with the +3V3 net isolated: only its copper is drawn, in green](../../../assets/screenshots/net-isolate-3d.jpg)
+![ThunderScope in the 3D tab with /ADC/D4B_P lit in X-ray: the net in blue on Inner 3, the board's copper faint around it, and the ADC and FPGA it connects as see-through shells](../../../assets/screenshots/net-xray-3d.jpg)
 
-<video autoplay loop muted playsinline poster="/KiCAD-Prism/media/3d-isolate-poster.jpg">
-  <source src="/KiCAD-Prism/media/3d-isolate.webm" type="video/webm" />
-  <source src="/KiCAD-Prism/media/3d-isolate.mp4" type="video/mp4" />
+<video autoplay loop muted playsinline poster="/KiCAD-Prism/media/3d-xray-poster.jpg">
+  <source src="/KiCAD-Prism/media/3d-xray.webm" type="video/webm" />
+  <source src="/KiCAD-Prism/media/3d-xray.mp4" type="video/mp4" />
 </video>
 
 If a revision's 3D model has not been built yet, the tab says so. A designer
