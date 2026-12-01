@@ -7,7 +7,7 @@ import {
   normalizeHiddenFeatureIds,
   packFeatureVisibility,
 } from "./feature-visibility.js";
-import {
+import { CROSS_PROBE_COLORS,
   MIN_NET_MASK_CAPACITY,
   NET_MASK_WGSL,
   OCCURRENCE_EMPHASIS_WGSL,
@@ -1576,7 +1576,7 @@ export class Renderer {
       data = table.data;
     } else {
       this.emphasisStride = 0;
-      data = packNetEmphasis(this.emphasizedNetIds, this.netMaskCapacity);
+      data = packNetEmphasis(this.emphasizedNetIds, this.netMaskCapacity, CROSS_PROBE_COLORS);
     }
     if (data.length > this.netMaskCapacity) {
       this.netMaskBuffer?.destroy?.();
@@ -2199,7 +2199,7 @@ export class Renderer {
       colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
     });
     post.setPipeline(this.highlightPass.pipeline);
-    post.setBindGroup(0, targets.bindGroup);
+    post.setBindGroup(0, this.highlightPass.bindGroup(this.analytic?.netsBuffer, this.netMaskBuffer));
     post.draw(3);
     post.end();
     this.device.queue.submit([encoder.finish()]);
@@ -2398,7 +2398,7 @@ export class Renderer {
         this.drawEntry(pass, entry, indirect);
       }
     }
-    // The lit nets over everything in front of them.
+    // The lit nets last, over the faint layers, ghosts and board (none of which wrote depth).
     if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {

@@ -175,7 +175,8 @@
       // `net:<name>`: that net lit (as a cross-probe would); `select:<ref>`: that component selected.
       const net = name.startsWith("net:") ? name.slice(4) : null;
       const reference = name.startsWith("select:") ? name.slice(7) : null;
-      element.setHighlightedNets?.(net ? [{ netName: net }] : []);
+      // Several nets: `net:<a>|<b>`, lit in that order (each in its own colour).
+      element.setHighlightedNets?.(net ? net.split("|").map((netName) => ({ netName })) : []);
       element.setSelection?.(reference ? { reference } : null);
       if (name === "top" || name === "bottom") {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", shiftKey: name === "bottom", bubbles: true }));

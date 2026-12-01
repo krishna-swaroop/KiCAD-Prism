@@ -1095,12 +1095,15 @@ export class AnalyticRenderer {
     const boardShown = this.boardShown(context);
     const fading = boardShown && (context.boardOpacity ?? 1) < 0.999;
     let drawn = 0;
+    // X-ray's faint layers write no depth: the lit nets, drawn after, then occlude only by their own geometry (their barrels).
+    const pipelines = context.xray ? this.faintPipelines() : this.pipelines.color;
     const draw = (slice, mode) => {
       if (this.behindBoard(slice, context)) return;
-      this.encodeSlice(pass, this.pipelines.color, slice, mode, layerOffsets, this.lookFor(slice, copper, board, context));
+      this.encodeSlice(pass, pipelines, slice, mode, layerOffsets, this.lookFor(slice, copper, board, context));
       drawn += 1;
     };
-    for (const slice of this.slices) if (fading && slice.role === "dielectric") draw(slice, "blend");
+    // X-ray: only the board's outside faces (its inner laminate faces would stack their tint, with no depth to stop them).
+    for (const slice of this.slices) if (fading && slice.role === "dielectric" && (!context.xray || slice.skin)) draw(slice, "blend");
     if (fading) drawn += this.encodeWalls(pass, true);
     if (context.xray) {
       // X-ray: every copper layer, faint and back to front; no mask, paste or silkscreen.
@@ -1147,15 +1150,16 @@ export class AnalyticRenderer {
   }
 
   /**
-   * X-ray: the lit nets' copper again, last and over everything (depth
-   * ignored, back to front), so a net on an inner layer is never hidden by
-   * the faint layers, board or parts in front of it. Each slice draws
-   * through its own twin uniform: the blended pass already wrote its own.
+   * X-ray: the lit nets' copper again, last, depth tested as usual. The faint
+   * layers, board and parts wrote no depth, so a net on an inner layer is
+   * never hidden by them, while its own barrels still hide the pads behind
+   * them. Each slice draws through its own twin uniform: the blended pass
+   * already wrote its own.
    */
   encodeNetOnTop(pass, layerOffsets, visibleLayers, context = {}) {
     if (!this.stencil) return 0;
     this.context = { ...context, isolateNet: true };
-    const pipelines = this.onTopPipelines();
+    const pipelines = this.pipelines.color;
     const copper = this.copperLooks();
     let drawn = 0;
     for (const slice of this.copperBackToFront(visibleLayers)) {
@@ -1175,22 +1179,22 @@ export class AnalyticRenderer {
     return drawn;
   }
 
-  /** The stencil steps of a blended slice with the depth test off; built on first use. */
-  onTopPipelines() {
-    if (!this.onTop) {
+  /** The stencil steps of a blended slice that write no depth (X-ray's faint layers); built on first use. */
+  faintPipelines() {
+    if (!this.faint) {
       const needed = new Set(["shapeMask", "fan", "coverSubtract", "shapeBlend", "coverBlend", "coverClear", "clear"]);
       const descriptors = pipelineSet(pipelineContext(this.renderer), this.renderer.format, false, (descriptor) => descriptor);
-      this.onTop = {};
+      this.faint = {};
       for (const [name, descriptor] of Object.entries(descriptors)) {
         if (!needed.has(name)) continue;
-        this.onTop[name] = this.device.createRenderPipeline({
+        this.faint[name] = this.device.createRenderPipeline({
           ...descriptor,
-          label: `${descriptor.label}-on-top`,
-          depthStencil: { ...descriptor.depthStencil, depthCompare: "always", depthWriteEnabled: false },
+          label: `${descriptor.label}-faint`,
+          depthStencil: { ...descriptor.depthStencil, depthWriteEnabled: false },
         });
       }
     }
-    return this.onTop;
+    return this.faint;
   }
 
   /** A slice's twin for the on-top pass: its geometry, its own uniform. */

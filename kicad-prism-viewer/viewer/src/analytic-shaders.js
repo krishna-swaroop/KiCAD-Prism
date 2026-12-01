@@ -58,7 +58,18 @@ fn fieldColor(t: f32) -> vec3f {
 
 // A lit net's colour: Prism blue (the app's --primary in dark mode, #3B82F6).
 export const LIT_NET_RGB = Object.freeze([0.231, 0.51, 0.965]);
-const LIT_NET_WGSL = `const LIT_NET = vec3f(${LIT_NET_RGB.join(", ")});`;
+// A lit net's own colour: an emphasised net's packed colour in its mask word
+// (net-emphasis.js packEmphasisColor), else Prism blue (the clicked net).
+export const LIT_NET_WGSL = `const LIT_NET = vec3f(${LIT_NET_RGB.join(", ")});
+fn litColor(net: u32) -> vec3f {
+  if (net != 0u && net < arrayLength(&netMask)) {
+    let packed = netMask[net];
+    if ((packed >> 24u) != 0u) {
+      return vec3f(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u)) / 255.0;
+    }
+  }
+  return LIT_NET;
+}`;
 
 export const ANALYTIC_SHADER = /* wgsl */ `
 struct Globals {
@@ -322,7 +333,8 @@ fn shadeNormal(operation: u32, board: vec2f, normal: vec3f) -> vec4f {
   }
   if (copperSlice() && netLit(netOf(operation))) {
     // A lit net: Prism blue copper, lit as copper is, with a little of its own light.
-    return vec4f(aces(lightNormal(LIT_NET, normal) + LIT_NET * 0.3), 1.0);
+    let colour = litColor(netOf(operation));
+    return vec4f(aces(lightNormal(colour, normal) + colour * 0.3), 1.0);
   }
   return vec4f(aces(litNormal(slice.color.rgb, normal)), slice.color.a);
 }
@@ -1309,7 +1321,7 @@ struct PickOut {
   }
   var base = view.color.rgb;
   if (lit) {
-    base = LIT_NET * 1.25;
+    base = litColor(select(0u, nets[b.ids.x], b.ids.x < arrayLength(&nets))) * 1.25;
   } else if (globals.hasHighlight > 0.5) {
     base = mix(base, vec3f(0.12, 0.14, 0.17), 0.58);
   }
