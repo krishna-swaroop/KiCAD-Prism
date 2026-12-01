@@ -1,20 +1,20 @@
 {
   "schema": "prism.sim.engines.lock.a0",
   "repository": "krishna-swaroop/prism-sim-studio",
-  "tag": "v0.2.0",
-  "commit": "81efb636379fa346f53e27aeb1db3390d67395ca",
+  "tag": "v0.2.1",
+  "commit": "94e7d23ab9810e270ebbb4590b4aa58f4719c017",
   "assets": {
     "linux-arm64": {
-      "archive": "prism-sim-v0.2.0-linux-arm64.tar.gz",
-      "sha256": "8c971ab51e24b2cb6c626604e5d86fe877364528a93943ded2909f64204fa04f"
+      "archive": "prism-sim-v0.2.1-linux-arm64.tar.gz",
+      "sha256": "fd58e4cb5d8a24583f9aaf431d9c3a5fdaf5f9c6a7fa56c76fb076838ab95c7e"
     },
     "linux-x64": {
-      "archive": "prism-sim-v0.2.0-linux-x64.tar.gz",
-      "sha256": "27bf98b17726f263824cbd379a7e70c838acf7f13e82f39ca8426aab7e5875a6"
+      "archive": "prism-sim-v0.2.1-linux-x64.tar.gz",
+      "sha256": "f06bb5e1f4f608ed1f979f16a1494cc0b8970a601d88dd33a6f1046312dbe0f9"
     },
     "macos-arm64": {
-      "archive": "prism-sim-v0.2.0-macos-arm64.tar.gz",
-      "sha256": "4f806a926edb2bd40b58537510fb6481b592608ffa8cf5626b72f814c4b5a08b"
+      "archive": "prism-sim-v0.2.1-macos-arm64.tar.gz",
+      "sha256": "4389eb077f39eb8b3e4148b9aec68e69cdcbf989dd5768390d594106964ff200"
     }
   },
   "engines": [
