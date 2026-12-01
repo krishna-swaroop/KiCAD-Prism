@@ -139,7 +139,7 @@ export interface PiSites {
     reference: string;
     sites: PiSite[];
     /** The check's regulator (the rail's source part), when it has one. */
-    regulator: Omit<PiSite, "rail"> | null;
+    regulator: (Omit<PiSite, "rail"> & { kind?: "converter" | "source" }) | null;
 }
 
 export function readPiSites(projectId: string, setupId: string): Promise<PiSites[]> {

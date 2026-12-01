@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from app.sim_studio.board_facts import BoardFacts
+from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.models import PiAcAnalysis, SimSetup
 
 Report = Callable[..., None]
@@ -134,7 +134,11 @@ def site_list(setup: SimSetup, facts: BoardFacts) -> list[dict[str, Any]]:
             info = facts.parts.get(analysis.vrm, {})
             regulator = {"part": analysis.vrm, "value": info.get("value", ""), "library_ref": info.get("library_ref", ""),
                          "model": item.model.model_dump(mode="json", exclude_none=True) if item and item.model else None,
-                         "source": item.source if item else None}
+                         "source": item.source if item else None,
+                         # a converter's output, or where the board's supply enters
+                         "kind": "converter" if any(
+                             c.output_source in {src.id for src in setup.sources if src.rail in analysis.rails}
+                             and split_ref(c.component)[1] == analysis.vrm for c in setup.converters) else "source"}
         out.append({"analysis_id": analysis.id, "rails": analysis.rails, "reference": reference, "sites": parts,
                     "regulator": regulator})
     return out

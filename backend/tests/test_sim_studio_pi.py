@@ -114,7 +114,15 @@ class PiAcSitesTest(unittest.TestCase):
         self.assertEqual((c4["source"], c4["model"]["ac"]["kind"]), ("component-db", "rlc"))
         self.assertIsNone(listed[0]["sites"][2]["model"])
         regulator = listed[0]["regulator"]
-        self.assertEqual((regulator["part"], regulator["model"]["ac"]["kind"]), ("U5", "vrm"))
+        self.assertEqual((regulator["part"], regulator["model"]["ac"]["kind"], regulator["kind"]), ("U5", "vrm", "source"))
+
+    def test_a_converters_output_is_its_regulator(self) -> None:
+        document = setup()
+        source = next(s for s in document["sources"] if s["rail"] == "3v3")
+        document["converters"] = [{"id": "u5", "component": "main:U5", "input_rail": "12v", "input_terminal": "vrm-in",
+                                   "output_source": source["id"], "efficiency": 0.9}]
+        listed = pi_validation.site_list(SimSetup.model_validate(document), facts())
+        self.assertEqual(listed[0]["regulator"]["kind"], "converter")
 
 
 class PiAcDraftingTest(unittest.TestCase):

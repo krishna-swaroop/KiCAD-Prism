@@ -28,7 +28,7 @@ vi.mock("../api", () => ({
         { part: "C1", rail: "1v1", value: "4.7uF", library_ref: "Device:C", source: "override",
           model: { kind: "capacitor", ac: { kind: "rlc", capacitance_f: 1e-7, esr_ohm: 0.02, esl_h: 4e-10 } } },
         { part: "C13", rail: "1v1", value: "10uF", library_ref: "Device:C", source: null, model: null },
-    ], regulator: { part: "U4", value: "LDO", library_ref: "Reg:LDO", source: null, model: null } }]),
+    ], regulator: { part: "U4", value: "LDO", library_ref: "Reg:LDO", source: null, model: null, kind: "converter" } }]),
     readResult: vi.fn(async () => result),
     listChildren: vi.fn(async () => []),
     submitField: vi.fn(async () => ({})),
@@ -96,6 +96,7 @@ describe("ImpedanceView", () => {
         const onSetup = vi.fn(async () => undefined);
         render(<ImpedanceView {...props({ onSetup })} />);
         fireEvent.click(await screen.findByText("U4"));
+        expect(screen.getByText("regulator")).toBeTruthy();
         for (const [label, value] of [["R0, mΩ", "2"], ["L out, nH", "5"], ["R flat, mΩ", "1"], ["L skew, nH", "1"]]) {
             fireEvent.change(screen.getByLabelText(label), { target: { value } });
         }

@@ -53,7 +53,7 @@ export function PartsPanel({ projectId, setupId, setup, analysisId, load, result
                     <div className="flex items-center gap-2">
                         <button type="button" className="font-mono hover:underline" aria-expanded={open === `vrm:${regulator.part}`}
                             onClick={() => setOpen(open === `vrm:${regulator.part}` ? null : `vrm:${regulator.part}`)}>{regulator.part}</button>
-                        <span className="text-muted-foreground">regulator</span>
+                        <span className="text-muted-foreground">{regulator.kind === "source" ? "source" : "regulator"}</span>
                         <span className={cn("ml-auto truncate", !regulator.model?.ac && "text-warning")}>
                             {regulator.model?.ac ? modelLabel(regulator.model) : "open"}
                         </span>
