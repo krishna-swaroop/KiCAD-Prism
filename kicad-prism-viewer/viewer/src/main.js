@@ -2808,8 +2808,15 @@ function emphasizedNetIds() {
 }
 
 function applyNetProbeVisibility() {
-  // An analytic board in 3D shows a lit net in X-ray instead (board and parts faint, not hidden).
-  if (!system && board.analytic && state.mode === "3d") return;
+  // An analytic board shows a lit net in X-ray instead (3D; layer mode draws only copper), so the
+  // board and parts stay as the user set them. The snapshot is still taken: clearing restores it.
+  if (!system && board.analytic) {
+    if (state.showBoard || state.showComponents) {
+      state.savedShowBoard = state.showBoard;
+      state.savedShowComponents = state.showComponents;
+    }
+    return;
+  }
   applyNetProbePrefs(state);
   syncNetIsolationControls();
   if (typeof refreshControls === "function") refreshControls();
@@ -3574,8 +3581,10 @@ function frame(now, token = activeViewerToken) {
   board.renderer.selectedOccurrence = state.selectedFeatureId || state.activeNetId ? state.selectedOccurrence : -1;
   // X-ray (a lit net on an analytic board in 3D): every copper layer faint around the net, the board and parts ghosts.
   const litNets = emphasizedNetIds();
-  const xray = litNets.size > 0 && Boolean(board.analytic) && state.mode === "3d";
-  const pingAge = highlightPingAge(now, litNets);
+  // X-ray's faint and lit copper are stencil fills: without stencil the lit net keeps the plain highlight.
+  const xray = litNets.size > 0 && Boolean(board.analytic) && Boolean(board.renderer.stencil) && state.mode === "3d";
+  // The ping belongs to the 3D highlight: a change made in another mode pings on entering 3D.
+  const pingAge = state.mode === "3d" ? highlightPingAge(now, litNets) : Infinity;
   applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
   board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
@@ -3656,8 +3665,10 @@ function applyXrayParts(litNets) {
   };
   show([]);
   const b = board;
+  const analytic = board.analytic;
   void netParts(b, litNets).then((references) => {
-    if (board !== b || board.xrayKey !== key) return;
+    // A reloaded pack can light the same ids: its parts come from its own bindings.
+    if (board !== b || b.analytic !== analytic || board.xrayKey !== key) return;
     show(references);
   }).catch(() => {});
 }
@@ -3669,23 +3680,33 @@ function applyXrayParts(litNets) {
 async function netParts(b, nets) {
   const analytic = b.analytic;
   if (!analytic?.pack || !analytic.netIds) return [];
-  b.netPartCache ||= new Map();
+  // The cache belongs to this pack: releaseAnalytic replaces it, and a late answer lands in the old one.
+  const cache = (b.netPartCache ||= new Map());
   const references = new Set();
-  for (const net of nets) {
-    let parts = b.netPartCache.get(net);
+  await Promise.all([...nets].map(async (net) => {
+    let parts = cache.get(net);
     if (!parts) {
-      parts = new Set();
-      const ids = analytic.netIds;
-      for (let op = 0; op < ids.length; op += 1) {
-        if (ids[op] !== net) continue;
-        const binding = await analytic.pack.binding(op);
-        if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
-      }
-      b.netPartCache.set(net, parts);
+      // One in-flight lookup per net, shared by every X-ray that asks meanwhile.
+      parts = netPartLookup(analytic, net);
+      cache.set(net, parts);
     }
-    for (const reference of parts) references.add(reference);
-  }
+    for (const reference of await parts) references.add(reference);
+  }));
   return references;
+}
+
+/** The parts with a pad on `net`: its pad operations' bindings, asked all at once; a failed one is skipped. */
+async function netPartLookup(analytic, net) {
+  const ids = analytic.netIds;
+  const asks = [];
+  for (let op = 0; op < ids.length; op += 1) {
+    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
+  }
+  const parts = new Set();
+  for (const binding of await Promise.all(asks)) {
+    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
+  }
+  return parts;
 }
 const highlightPing = { key: "", at: -Infinity };
 
@@ -3823,9 +3844,11 @@ function frameNeedsRender(now, inputs) {
     inputs.layerAlphas ? [...inputs.layerAlphas].join(";") : "",
   ].join("|");
   // The highlight pass pings once and then holds still; the mesh-only highlight still pulses.
+  // Outside X-ray, lit mesh copper keeps its pulse under the pass.
+  const meshPulse = Boolean(inputs.activeNetId || board.renderer.emphasizedNetIds.size);
   const animating = inputs.highlight
-    ? inputs.pingAge < PING_SECONDS
-    : Boolean(inputs.activeNetId || inputs.selectedFeatureId || board.renderer.emphasizedNetIds.size);
+    ? inputs.pingAge < PING_SECONDS || (!inputs.xray && meshPulse)
+    : Boolean(meshPulse || inputs.selectedFeatureId);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
   const stale = pulseDue

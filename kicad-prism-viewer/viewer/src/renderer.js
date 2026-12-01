@@ -8,6 +8,7 @@ import {
   packFeatureVisibility,
 } from "./feature-visibility.js";
 import { CROSS_PROBE_COLORS,
+  assignColorSlots,
   MIN_NET_MASK_CAPACITY,
   NET_MASK_WGSL,
   OCCURRENCE_EMPHASIS_WGSL,
@@ -1576,7 +1577,7 @@ export class Renderer {
       data = table.data;
     } else {
       this.emphasisStride = 0;
-      data = packNetEmphasis(this.emphasizedNetIds, this.netMaskCapacity, CROSS_PROBE_COLORS);
+      data = packNetEmphasis(this.emphasizedNetIds, this.netMaskCapacity, CROSS_PROBE_COLORS, this.netColorSlots);
     }
     if (data.length > this.netMaskCapacity) {
       this.netMaskBuffer?.destroy?.();
@@ -1616,6 +1617,7 @@ export class Renderer {
    */
   setEmphasizedNetIds(ids) {
     this.emphasizedNetIds = normalizeNetIds(ids);
+    this.netColorSlots = assignColorSlots(this.netColorSlots || new Map(), this.emphasizedNetIds);
     this.occurrenceEmphasis = null;
     const capacity = netMaskCapacityFor(this.emphasizedNetIds, this.netMaskCapacity);
     if (capacity !== this.netMaskCapacity) {
@@ -2151,6 +2153,10 @@ export class Renderer {
     const targetView = this.context.getCurrentTexture().createView();
     let triangles = 0;
     let draws = 0;
+    const highlightRuns = Boolean(options.highlight && panels.length === 1 && !options.compareMode && this.identityOnly);
+    // The pass outlines a selected part in place of its tint, so the tint stays wherever the
+    // pass will not run, or runs only for lit copper (X-ray).
+    const drawOptions = highlightRuns && !options.xray ? options : { ...options, selectionOutline: false };
     panels.forEach((panel, panelIndex) => {
       const encoder = this.device.createCommandEncoder();
       const readCounts = !this.identityOnly && this.encodeCull(encoder, panel);
@@ -2162,7 +2168,7 @@ export class Renderer {
       pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
       pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
       if (this.analytic) this.analytic.viewport = viewport;
-      const counted = this.encodeDraws(pass, panel, options);
+      const counted = this.encodeDraws(pass, panel, drawOptions);
       triangles += counted.triangles;
       draws += counted.draws;
       pass.end();
@@ -2170,7 +2176,7 @@ export class Renderer {
       if (readCounts) this.readCullCounts();
     });
     this.frameStats = { triangles: Math.round(triangles), draws };
-    if (options.highlight && panels.length === 1 && !options.compareMode && this.identityOnly) this.renderHighlight(options);
+    if (highlightRuns) this.renderHighlight(options);
     else if (this.highlightPass?.targets) this.highlightPass.destroyTargets();
   }
 
@@ -2399,15 +2405,17 @@ export class Renderer {
     // keeps pipeline switches to one.
     // X-ray: parts are faint ghosts drawn last, without depth, so the copper under them shows.
     // Only models holding a part the lit nets connect to (xrayParts; the rest are masked out); baked models may hold any.
-    const ghostEntries = xray && this.analytic && !compareMode
+    const ghosting = Boolean(xray && this.analytic && !compareMode);
+    const ghostEntries = ghosting
       ? visibleEntries.filter((entry) => entry.kind === "component"
         && (!xrayParts || !entry.placementRecords || entry.placementRecords.some((placement) => xrayParts.has(placement.featureId))))
       : [];
     const opaqueEntries = visibleEntries
-      .filter((entry) => !blendRank(entry) && !(xray && this.analytic && !compareMode && entry.kind === "component"))
+      .filter((entry) => !blendRank(entry) && !(ghosting && entry.kind === "component"))
       .sort((a, b) => Number(Boolean(a.stencilMark)) - Number(Boolean(b.stencilMark)));
+    // Translucent placeholder boxes are components too: in X-ray they draw once, as ghosts.
     const blendedEntries = visibleEntries
-      .filter((entry) => blendRank(entry))
+      .filter((entry) => blendRank(entry) && !(ghosting && entry.kind === "component"))
       .sort((a, b) => blendRank(a) - blendRank(b));
     for (const entry of visibleEntries) {
       this.writeDraw(
