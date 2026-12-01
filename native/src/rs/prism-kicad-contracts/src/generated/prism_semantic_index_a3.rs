@@ -715,8 +715,8 @@ and Simulation Studio board facts.*/
 ///
 /// ```json
 ///{
-///  "$id": "urn:prism:schema:prism.semantic_index:a2",
-///  "title": "SemanticIndexA2",
+///  "$id": "urn:prism:schema:prism.semantic_index:a3",
+///  "title": "SemanticIndexA3",
 ///  "description": "`projections/semantic-index.json`, written at stage `parse`. Read by the\nidentity endpoint (streamed as is), the inspector, search, BOM table,\nvariants UI and API, component import, Release Studio, Design Comparison\nand Simulation Studio board facts.",
 ///  "type": "object",
 ///  "required": [
@@ -726,6 +726,7 @@ and Simulation Studio board facts.*/
 ///    "designKey",
 ///    "indexes",
 ///    "nets",
+///    "pinlessNets",
 ///    "schema",
 ///    "sheetInstances",
 ///    "terminals"
@@ -764,10 +765,17 @@ and Simulation Studio board facts.*/
 ///        "$ref": "#/$defs/SemanticIndexNet"
 ///      }
 ///    },
+///    "pinlessNets": {
+///      "description": "Schematic nets with no symbol pin, which KiCad's netlist and `nets`\nleave out, in the order the design netlist builds them (a3, ADR\namendment S §2.4). Their items still take a netclass in KiCad.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SemanticIndexPinlessNet"
+///      }
+///    },
 ///    "schema": {
-///      "description": "Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`.",
+///      "description": "Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`; a3 is amendment S's.",
 ///      "type": "string",
-///      "const": "prism.semantic_index.a2"
+///      "const": "prism.semantic_index.a3"
 ///    },
 ///    "sheetInstances": {
 ///      "description": "Every sheet instance, in hierarchy walk order: the root first, then depth-first pre-order, a sheet's child sheets in the order its file places them.",
@@ -790,8 +798,8 @@ and Simulation Studio board facts.*/
 /// </details>
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-pub struct SemanticIndexA2 {
-    ///Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`.
+pub struct SemanticIndexA3 {
+    ///Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`; a3 is amendment S's.
     pub schema: ::std::string::String,
     /**The design key (ADR amendment K2 §3.6): lowercase hex SHA-256 over
     `"prism.design_key.a0" NUL config_digest NUL R`, where `R` is the bundle's
@@ -811,6 +819,11 @@ pub struct SemanticIndexA2 {
     segments, arcs, vias, zones); nets absorbed by the split-net
     reconciliation are removed and the rest keep their relative order.*/
     pub nets: ::std::vec::Vec<SemanticIndexNet>,
+    /**Schematic nets with no symbol pin, which KiCad's netlist and `nets`
+    leave out, in the order the design netlist builds them (a3, ADR
+    amendment S §2.4). Their items still take a netclass in KiCad.*/
+    #[serde(rename = "pinlessNets")]
+    pub pinless_nets: ::std::vec::Vec<SemanticIndexPinlessNet>,
     /**Every terminal: per schematic net in netlist order, the terminals
     `design.json` lists for it (sorted by designator, then pin, in code point
     order; a repeated (designator, pin) keeps its first position), then pins
@@ -1662,6 +1675,7 @@ impl ::std::fmt::Display for SemanticIndexBusUid {
 ///    "at",
 ///    "busUid",
 ///    "kind",
+///    "netClass",
 ///    "page",
 ///    "points",
 ///    "sheetInstancePath",
@@ -1682,6 +1696,10 @@ impl ::std::fmt::Display for SemanticIndexBusUid {
 ///      "description": "Discriminator.",
 ///      "type": "string",
 ///      "const": "bus"
+///    },
+///    "netClass": {
+///      "description": "The effective netclass of the bus connection this wire carries on its\nsheet instance, named as `nets[].netClass` is (a3): the classes assigned\nto the bus name or matching it, else its members' class when every\nmember shares one other than `Default`; `Default` otherwise, and empty\nwhen the bus has no name.",
+///      "type": "string"
 ///    },
 ///    "page": {
 ///      "description": "The sheet's `.kicad_sch`, repository-relative.",
@@ -1736,6 +1754,13 @@ pub struct SemanticIndexBusWire {
     pub page: RepoPath,
     ///The wire's `(pts …)` in file order, schematic millimetres (KiCad writes two).
     pub points: ::std::vec::Vec<SemanticIndexMmPair>,
+    /**The effective netclass of the bus connection this wire carries on its
+    sheet instance, named as `nets[].netClass` is (a3): the classes assigned
+    to the bus name or matching it, else its members' class when every
+    member shares one other than `Default`; `Default` otherwise, and empty
+    when the bus has no name.*/
+    #[serde(rename = "netClass")]
+    pub net_class: ::std::string::String,
     ///Always `null` on a bus wire (a bus wire has no `at`).
     pub at: (),
     ///Always `null` on a bus wire (a bus wire has no `size`).
@@ -2965,7 +2990,7 @@ schematic netlist disagree; see the field map.*/
 ///      "$ref": "#/$defs/NetName"
 ///    },
 ///    "netClass": {
-///      "description": "Net class name from the netlist (`Default` when unassigned); empty for a board-only net with no absorbed schematic net.",
+///      "description": "KiCad's effective netclass name, as `kicad-cli sch export netlist`\nwrites the net's `class` (ADR amendment S §2.1): the classes assigned by\n`Netclass` fields of the net's labels and flags (and of a bus it is a\nmember of), by the `.kicad_pro` `netclass_assignments` and by every\nmatching `netclass_patterns` entry, sorted by priority then name and\njoined with `,`, with `Default` appended when it fills a parameter they\nleave unset; `Default` when none applies. Empty for a board-only net\nwith no absorbed schematic net.",
 ///      "type": "string"
 ///    },
 ///    "netCode": {
@@ -3029,7 +3054,14 @@ pub struct SemanticIndexNet {
     board's name for a net only the board has, including one that absorbed
     schematic nets in the split-net reconciliation.*/
     pub name: NetName,
-    ///Net class name from the netlist (`Default` when unassigned); empty for a board-only net with no absorbed schematic net.
+    /**KiCad's effective netclass name, as `kicad-cli sch export netlist`
+    writes the net's `class` (ADR amendment S §2.1): the classes assigned by
+    `Netclass` fields of the net's labels and flags (and of a bus it is a
+    member of), by the `.kicad_pro` `netclass_assignments` and by every
+    matching `netclass_patterns` entry, sorted by priority then name and
+    joined with `,`, with `Default` appended when it fills a parameter they
+    leave unset; `Default` when none applies. Empty for a board-only net
+    with no absorbed schematic net.*/
     #[serde(rename = "netClass")]
     pub net_class: ::std::string::String,
     /**Other names of this net. On a schematic net: the netlist's aliases,
@@ -3211,15 +3243,19 @@ pub struct SemanticIndexNetPcbRef {
 /**A net's schematic items on one sheet instance (`_group_schematic_refs`,
 `semantic_index_service.py:721-781`). The three location fields are
 present together, or all absent on the one "unplaced" entry that collects
-items with no known sheet instance.*/
+items with no known sheet instance. Since a3 an entry lists only items
+that belong to the net on that instance: on a sheet used more than once,
+a net local to one instance is not listed under the others.*/
 ///
 /// <details><summary>JSON schema</summary>
 ///
 /// ```json
 ///{
-///  "description": "A net's schematic items on one sheet instance (`_group_schematic_refs`,\n`semantic_index_service.py:721-781`). The three location fields are\npresent together, or all absent on the one \"unplaced\" entry that collects\nitems with no known sheet instance.",
+///  "description": "A net's schematic items on one sheet instance (`_group_schematic_refs`,\n`semantic_index_service.py:721-781`). The three location fields are\npresent together, or all absent on the one \"unplaced\" entry that collects\nitems with no known sheet instance. Since a3 an entry lists only items\nthat belong to the net on that instance: on a sheet used more than once,\na net local to one instance is not listed under the others.",
 ///  "type": "object",
 ///  "required": [
+///    "busEntryUuids",
+///    "flagUuids",
 ///    "junctionUuids",
 ///    "labelInstanceCount",
 ///    "labelUuids",
@@ -3227,8 +3263,22 @@ items with no known sheet instance.*/
 ///    "wireUuids"
 ///  ],
 ///  "properties": {
+///    "busEntryUuids": {
+///      "description": "UUIDs of the net's wire-to-bus entries on this sheet instance, in file order, without repeats (a3).",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/KiCadUuid"
+///      }
+///    },
+///    "flagUuids": {
+///      "description": "UUIDs of the `netclass_flag`s on the net on this sheet instance, in file order, without repeats (a3).",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/KiCadUuid"
+///      }
+///    },
 ///    "junctionUuids": {
-///      "description": "UUIDs of the net's junctions, then sheet entries, on this sheet instance; each group in the order the net lists it, without repeats.",
+///      "description": "UUIDs of the net's junctions, then sheet entries, on this sheet instance;\neach group in the order the net lists it, without repeats. A sheet entry\nis on the instance that draws its sheet symbol (a3).",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/KiCadUuid"
@@ -3304,9 +3354,17 @@ pub struct SemanticIndexNetSchematicRef {
     group in the order the net lists it, without repeats.*/
     #[serde(rename = "labelUuids")]
     pub label_uuids: ::std::vec::Vec<KiCadUuid>,
-    ///UUIDs of the net's junctions, then sheet entries, on this sheet instance; each group in the order the net lists it, without repeats.
+    /**UUIDs of the net's junctions, then sheet entries, on this sheet instance;
+    each group in the order the net lists it, without repeats. A sheet entry
+    is on the instance that draws its sheet symbol (a3).*/
     #[serde(rename = "junctionUuids")]
     pub junction_uuids: ::std::vec::Vec<KiCadUuid>,
+    ///UUIDs of the net's wire-to-bus entries on this sheet instance, in file order, without repeats (a3).
+    #[serde(rename = "busEntryUuids")]
+    pub bus_entry_uuids: ::std::vec::Vec<KiCadUuid>,
+    ///UUIDs of the `netclass_flag`s on the net on this sheet instance, in file order, without repeats (a3).
+    #[serde(rename = "flagUuids")]
+    pub flag_uuids: ::std::vec::Vec<KiCadUuid>,
     /**`schematicPinUuid`s of the net's terminals on this sheet instance (the
     first entry when the pin's sheet instance is unknown), in terminal
     order, without repeats.*/
@@ -3730,6 +3788,52 @@ impl ::std::convert::TryFrom<::std::string::String> for SemanticIndexPinType {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///A schematic net with no symbol pin (a3, ADR amendment S §2.4).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A schematic net with no symbol pin (a3, ADR amendment S §2.4).",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "netClass",
+///    "schematicRefs"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "KiCad full net name.",
+///      "$ref": "#/$defs/NetName"
+///    },
+///    "netClass": {
+///      "description": "KiCad's effective netclass name, as `SemanticIndexNet.netClass`.",
+///      "type": "string"
+///    },
+///    "schematicRefs": {
+///      "description": "The net's items per sheet instance, in the order and form of `SemanticIndexNet.schematicRefs` (first-seen sheet-instance order, unplaced entry last); `pinUuids` is always empty.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SemanticIndexNetSchematicRef"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticIndexPinlessNet {
+    ///KiCad full net name.
+    pub name: NetName,
+    ///KiCad's effective netclass name, as `SemanticIndexNet.netClass`.
+    #[serde(rename = "netClass")]
+    pub net_class: ::std::string::String,
+    ///The net's items per sheet instance, in the order and form of `SemanticIndexNet.schematicRefs` (first-seen sheet-instance order, unplaced entry last); `pinUuids` is always empty.
+    #[serde(rename = "schematicRefs")]
+    pub schematic_refs: ::std::vec::Vec<SemanticIndexNetSchematicRef>,
 }
 ///Zero-based position of an element in the array an index map names.
 ///

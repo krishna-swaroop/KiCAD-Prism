@@ -120,16 +120,16 @@ class BundleKeyVectorTests(unittest.TestCase):
     def test_generator_bytes_and_digest(self) -> None:
         data = gen.generator_bytes(self.version)
         self.assertEqual(len(data), 1268)
-        self.assertEqual(gen.generator_digest(self.version), "ed72101b8bfbfaa8a89c98fc9c116efe90e486268b8b2b162b033fbb3b27f01e")
+        self.assertEqual(gen.generator_digest(self.version), "3b2e39809103b595c8af41405956d0fadeddf2201b2d4d821c7cb82dd3d7ea06")
         # Key order of the parsed document does not matter (§5.1.3).
         shuffled = dict(reversed(list(self.version.items())))
         self.assertEqual(gen.generator_bytes(shuffled), data)
 
     def test_bundle_keys(self) -> None:
         cases = {
-            "0" * 64: "a9a09149d354a2a8edea1900c28657cc2bb0b727864054a92fcc5357ca861599",
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": "39c14ba5740ae2e516b00e853804c510e91ba5a99e6a427d3dec1c13bfce4c40",
-            "42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34": "32ca1bc05dfc4a840dfa797fa618012332df58f743632f5aa4c3924b3f27591d",
+            "0" * 64: "bb14c12405722cbadbe1f4d70633a40e06dc921a21f1416f70c9fff59d84e439",
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": "24fdf511aff4855f8af1e8ee35a6ebc55cc6172d3dbf834c0ca49f918429c0a8",
+            "42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34": "70f29e8bdd0acddf4183b7feaa46b5dbe169ff150cf5419c36a5b365fa22a033",
         }
         for revision_key, bundle_key in cases.items():
             with self.subTest(revision_key=revision_key[:8]):
@@ -137,8 +137,8 @@ class BundleKeyVectorTests(unittest.TestCase):
 
     def test_a_kicad_bump_is_a_new_generator(self) -> None:
         bumped = {**self.version, "kicad_version": "10.0.7"}
-        self.assertEqual(gen.generator_digest(bumped), "adeb8290a058e3b94a02bf0e063ab2d9e9be8858d177c6aa17d6d2eee3a29103")
-        self.assertEqual(gen.bundle_key("0" * 64, bumped), "1526370711b561e52c2a0b4b5b01fbcc9f06790e347272a236819231889670b3")
+        self.assertEqual(gen.generator_digest(bumped), "a5898ecd70f3a853dffb5d7af474c8d34785c4a7ce8b57b4a5ae167201ab41c1")
+        self.assertEqual(gen.bundle_key("0" * 64, bumped), "b1feb545f010157776f0a8df40dc7e6c4522032e2385d838e3af76ec3e260924")
 
     def test_the_manifest_example_bundle_key(self) -> None:
         manifest = json.loads((EXAMPLES / "BundleManifestA3.example.json").read_text(encoding="utf-8"))

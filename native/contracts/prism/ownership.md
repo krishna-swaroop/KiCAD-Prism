@@ -572,7 +572,7 @@ Every path a WP may edit in its wave, from `ownership.json` `/workPackages`. "AD
 | `native/contracts/generated/schema/RevisionKeyRecordA1.json` | new | generated from W0's TypeSpec; never edited by hand |
 | `native/contracts/generated/schema/RevisionKeyVectorsA1.json` | new | generated from W0's TypeSpec; never edited by hand |
 | `native/contracts/generated/schema/RouteMetricsA0.json` | new | generated from W0's TypeSpec; never edited by hand |
-| `native/contracts/generated/schema/SemanticIndexA2.json` | new | generated from W0's TypeSpec; never edited by hand |
+| `native/contracts/generated/schema/SemanticIndexA3.json` | new | generated from W0's TypeSpec; never edited by hand |
 | `native/contracts/generated/schema/StackupA0.json` | new | generated from W0's TypeSpec; never edited by hand |
 | `native/contracts/generated/schema/SystemInterfaceV1.json` | new | generated from W0's TypeSpec; never edited by hand |
 | `native/contracts/prism/**` | new | proposed home of STAGE's examples/, field-maps/, scripts/, conventions.md, cli-spec.md, bundle-format.md, revision-key.md, revision-key-vectors.json and this map (STAGE/README.md, 'After WP-F1') |

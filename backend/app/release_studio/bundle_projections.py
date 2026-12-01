@@ -57,11 +57,20 @@ MEMBERS = (
 SEMANTIC_MEMBER = "projections/semantic-index.json"
 SEMANTIC_A0_SCHEMA = "prism.semantic_index_a0"
 
-#: Fields `prism.semantic_index.a1`/`a2` adds to the a0 document.  They appear
-#: on terminals; the walk is recursive so a future nesting cannot reintroduce
-#: them into the fingerprint.
+#: Fields `prism.semantic_index.a1`/`a2`/`a3` add to the a0 document.  They
+#: appear on terminals and (a3, ADR amendment S) on schematic refs; the walk is
+#: recursive so a future nesting cannot reintroduce them into the fingerprint.
+#: a3's `pinlessNets` is not hashed, and a bus wire's `netClass` is removed by
+#: :func:`semantic_index_a0` (a net's `netClass` is a0's own).
 SEMANTIC_A1_FIELDS = frozenset(
-    {"pinName", "pinType", "libraryRef", "schematicNetName"}
+    {
+        "pinName",
+        "pinType",
+        "libraryRef",
+        "schematicNetName",
+        "busEntryUuids",
+        "flagUuids",
+    }
 )
 
 STACKUP_SCHEMA = "prism.release_studio.stackup.a0"
@@ -547,6 +556,13 @@ def semantic_index_a0(member: Mapping[str, Any]) -> dict[str, Any]:
 
     reduced = _without_a1_fields(member)
     reduced["schema"] = SEMANTIC_A0_SCHEMA
+    reduced.pop("pinlessNets", None)
+    reduced["buses"] = [
+        {key: value for key, value in bus.items() if key != "netClass"}
+        if isinstance(bus, Mapping)
+        else bus
+        for bus in reduced.get("buses") or []
+    ]
     return dict(reduced)
 
 

@@ -206,9 +206,10 @@ pub use schematic_connectivity::{
     build_schematic_occurrence_subgraphs, build_schematic_occurrence_subgraphs_with_settings,
 };
 pub use schematic_design::{
-    SchematicDesignNet, SchematicDesignNetLimits, SchematicDesignNetMember,
-    SchematicDesignNetTerminal, SchematicHierarchyNetBinding, SchematicScalarDesignNetlist,
-    build_schematic_scalar_design_nets, build_schematic_scalar_design_nets_with_settings,
+    SchematicDesignBusGroup, SchematicDesignNet, SchematicDesignNetLimits,
+    SchematicDesignNetMember, SchematicDesignNetTerminal, SchematicDesignOccurrenceGraphical,
+    SchematicHierarchyNetBinding, SchematicScalarDesignNetlist, build_schematic_scalar_design_nets,
+    build_schematic_scalar_design_nets_with_settings,
 };
 pub use schematic_effective::SchematicEffectiveSymbol;
 pub use schematic_netlist::{
@@ -247,10 +248,11 @@ pub use schematic_source::library_symbols::parse_symbol_library_symbols;
 pub use schematic_source::{
     SCHEMATIC_IU_PER_MM, SchematicBusAlias, SchematicBusEntry, SchematicConnectivity,
     SchematicJunction, SchematicLabel, SchematicLabelScope, SchematicLegacySymbolInstance,
-    SchematicLibraryPin, SchematicLibrarySubsymbol, SchematicLibrarySymbol, SchematicNoConnect,
-    SchematicPinShape, SchematicPlacedSymbol, SchematicPoint, SchematicPolyline, SchematicSheetPin,
-    SchematicSymbolInstance, SchematicSymbolInstanceLookupError, SchematicSymbolInstanceVariant,
-    SchematicSymbolPin, SchematicSymbolProperty, SchematicSymbolVariantField,
+    SchematicLibraryPin, SchematicLibrarySubsymbol, SchematicLibrarySymbol, SchematicNetclassFlag,
+    SchematicNoConnect, SchematicPinShape, SchematicPlacedSymbol, SchematicPoint,
+    SchematicPolyline, SchematicSheetPin, SchematicSymbolInstance,
+    SchematicSymbolInstanceLookupError, SchematicSymbolInstanceVariant, SchematicSymbolPin,
+    SchematicSymbolProperty, SchematicSymbolVariantField,
 };
 pub use schematic_terminals::SchematicSymbolTerminal;
 pub use source_bundle::{

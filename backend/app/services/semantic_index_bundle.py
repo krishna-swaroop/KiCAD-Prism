@@ -1,7 +1,7 @@
 """The semantic index served from the design bundle (WP-C1, ADR §8 ``SEMANTIC_INDEX``).
 
 ``semantic_index_service`` answers every request from the bundle member
-``projections/semantic-index.json`` (``prism.semantic_index.a2``;
+``projections/semantic-index.json`` (``prism.semantic_index.a3``;
 native/contracts/prism/field-maps/semantic-index.md) instead of building and
 storing its own index. A request without a commit reads the checkout's HEAD
 (``design_bundle.reader``). This module holds the member's mapping.

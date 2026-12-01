@@ -18,6 +18,7 @@ import type {
     EcadModeChangeDetail,
     EcadNetRef,
     SchematicNetMembers,
+    SchematicNetclassMembers,
     EcadNetStatistics,
     EcadNetStatisticsRef,
     EcadPcbObjectVisibilityKind,
@@ -359,6 +360,10 @@ export class EcadViewer {
 
     setSchematicHighlightedNets(nets: readonly SchematicNetMembers[]): void {
         void this.#element?.setSchematicHighlightedNets?.(nets);
+    }
+
+    setSchematicNetClasses(entries: readonly SchematicNetclassMembers[]): void {
+        void this.#element?.setSchematicNetClasses?.(entries);
     }
 
     focusHighlightedNets(): void {

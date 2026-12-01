@@ -130,8 +130,8 @@ pub const SCHEMA_FILES: [(&str, &str); 33] = [
         include_str!("../schema/RouteMetricsA0.json"),
     ),
     (
-        "SemanticIndexA2.json",
-        include_str!("../schema/SemanticIndexA2.json"),
+        "SemanticIndexA3.json",
+        include_str!("../schema/SemanticIndexA3.json"),
     ),
     ("StackupA0.json", include_str!("../schema/StackupA0.json")),
     (
