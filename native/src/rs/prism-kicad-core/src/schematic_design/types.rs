@@ -113,6 +113,24 @@ pub struct SchematicDesignNet {
     pub occurrence_graphical: Vec<SchematicDesignOccurrenceGraphical>,
 }
 
+impl SchematicDesignNet {
+    /// Bytes of every graphical id the net retains, its per-occurrence lists
+    /// and their sheet paths included.
+    pub fn graphical_bytes(&self) -> usize {
+        let occurrences = self.occurrence_graphical.iter().flat_map(|entry| {
+            entry
+                .graphical
+                .iter()
+                .chain(std::iter::once(&entry.legacy_address))
+        });
+        self.graphical
+            .iter()
+            .chain(occurrences)
+            .map(String::len)
+            .sum()
+    }
+}
+
 /// A net's items on one sheet occurrence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchematicDesignOccurrenceGraphical {

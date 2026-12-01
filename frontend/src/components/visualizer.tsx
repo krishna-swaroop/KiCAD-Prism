@@ -33,6 +33,7 @@ import {
     toggleHighlightedNet,
     type HighlightedNet,
 } from "@/lib/net-highlights";
+import { schematicNetClasses } from "@/lib/schematic-netclasses";
 import { NetHighlightBar } from "./net-highlight-bar";
 import { selectionFromDesignSearchHit, type DesignSearchHit } from "@/lib/design-search";
 import {
@@ -886,6 +887,14 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         if (pcb.generation === 0) return;
         viewers.pcb.setHighlightedNets(highlightRefs(highlightedNets));
     }, [highlightedNets, pcb.element, pcb.generation, viewers]);
+
+    // Netclass styling for the schematic (ADR amendment S): which items are
+    // in which class comes from the index; the viewer reads the classes'
+    // styles from the `.kicad_pro`.
+    useEffect(() => {
+        if (sch.generation === 0) return;
+        viewers.sch.setSchematicNetClasses(schematicNetClasses(semanticIndex));
+    }, [sch.element, sch.generation, semanticIndex, viewers]);
 
     // The same collection on the schematic, on every sheet (Shift+click
     // builds it): members come from the semantic index, so this waits for

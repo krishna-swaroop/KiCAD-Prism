@@ -337,20 +337,7 @@ fn parse_carrier(
                 .junctions
                 .push(parse_point_marker(text, "junction", source_path, limits)?);
         }
-        Some("no_connect") => {
-            require_family_capacity(
-                carriers.no_connects.len(),
-                limits.max_no_connects_per_source,
-                source_path,
-                "no-connect",
-            )?;
-            add_points(point_count, 1, source_path, limits)?;
-            let marker = parse_point_marker(text, "no_connect", source_path, limits)?;
-            carriers.no_connects.push(SchematicNoConnect {
-                uuid: marker.uuid,
-                at: marker.at,
-            });
-        }
+        Some("no_connect") => push_no_connect(carriers, point_count, text, source_path, limits)?,
         Some(head @ ("label" | "global_label" | "hierarchical_label")) => {
             require_family_capacity(
                 carriers.labels.len(),
@@ -364,22 +351,56 @@ fn parse_carrier(
                 .push(parse_label(text, head, source_path, limits)?);
         }
         Some(head @ ("netclass_flag" | "directive_label")) => {
-            require_family_capacity(
-                carriers.labels.len() + carriers.flags.len(),
-                limits.max_labels_per_source,
-                source_path,
-                "label",
-            )?;
-            add_points(point_count, 1, source_path, limits)?;
-            let label = parse_label(text, head, source_path, limits)?;
-            carriers.flags.push(SchematicNetclassFlag {
-                uuid: label.uuid,
-                at: label.at,
-                netclasses: label.netclasses,
-            });
+            push_flag(carriers, point_count, (text, head), source_path, limits)?;
         }
         _ => {}
     }
+    Ok(())
+}
+
+fn push_no_connect(
+    carriers: &mut SchematicSourceCarriers,
+    point_count: &mut usize,
+    text: &str,
+    source_path: &str,
+    limits: SchematicBundleLimits,
+) -> Result<(), SourceBundleError> {
+    require_family_capacity(
+        carriers.no_connects.len(),
+        limits.max_no_connects_per_source,
+        source_path,
+        "no-connect",
+    )?;
+    add_points(point_count, 1, source_path, limits)?;
+    let marker = parse_point_marker(text, "no_connect", source_path, limits)?;
+    carriers.no_connects.push(SchematicNoConnect {
+        uuid: marker.uuid,
+        at: marker.at,
+    });
+    Ok(())
+}
+
+/// A netclass flag, read with the label grammar and counted with labels.
+fn push_flag(
+    carriers: &mut SchematicSourceCarriers,
+    point_count: &mut usize,
+    (text, head): (&str, &str),
+    source_path: &str,
+    limits: SchematicBundleLimits,
+) -> Result<(), SourceBundleError> {
+    require_family_capacity(
+        carriers.labels.len() + carriers.flags.len(),
+        limits.max_labels_per_source,
+        source_path,
+        "label",
+    )?;
+    add_points(point_count, 1, source_path, limits)?;
+    let label = parse_label(text, head, source_path, limits)?;
+    carriers.flags.push(SchematicNetclassFlag {
+        uuid: label.uuid,
+        at: label.at,
+        netclasses: label.netclasses,
+    });
     Ok(())
 }
 

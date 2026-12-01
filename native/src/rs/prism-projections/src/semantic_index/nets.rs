@@ -36,6 +36,7 @@ pub(super) fn project(design: &Value, placements: &Placements, state: &mut State
 
         let net_index = state.nets.len();
         let mut schematic_refs = group_schematic_refs(raw, &state.placement_by_legacy);
+        order_like_a2(&mut schematic_refs, graphical, placements);
         // `indexes["netBySchematicUuid"]` from every placed or unplaced
         // wire/label/junction uuid, before the pins (:958-961).
         index_net_items(state, &schematic_refs, net_index);
@@ -232,6 +233,12 @@ fn group_schematic_refs(raw: &Value, by_legacy: &BTreeMap<String, Placement>) ->
     let mut refs: Vec<SchematicRef> = Vec::new();
     let mut unplaced = SchematicRef::unplaced();
     for occurrence in value_list(raw, "graphical_occurrences") {
+        // As a2: an instance where the net has only pins adds no ref.
+        let mut items = SchematicRef::unplaced();
+        items.add_occurrence(occurrence);
+        if items.is_empty() {
+            continue;
+        }
         let target = match by_legacy.get(&string(occurrence.get("sheet"))) {
             Some(placement) => {
                 let slot = refs
@@ -252,6 +259,37 @@ fn group_schematic_refs(raw: &Value, by_legacy: &BTreeMap<String, Placement>) ->
         out.push(ref_to_value(&unplaced));
     }
     out
+}
+
+/// Keep a2's ref order (semantic_index_service.py:748-774): the order the
+/// walk over the net's wires, then labels, then junctions first meets each
+/// instance, each uuid's instances in placement order. A ref only flags or
+/// bus entries reach keeps its place after them; the unplaced entry stays last.
+fn order_like_a2(refs: &mut [Value], graphical: &Map<String, Value>, placements: &Placements) {
+    let walk = [
+        "wires",
+        "labels",
+        "ports",
+        "power_ports",
+        "junctions",
+        "sheet_entries",
+    ]
+    .into_iter()
+    .flat_map(|key| object_list(graphical, key))
+    .map(|uuid| string(Some(uuid)));
+    let mut rank = BTreeMap::<String, usize>::new();
+    for uuid in walk {
+        for placement in placements.get(&uuid).into_iter().flatten() {
+            let next = rank.len();
+            rank.entry(placement.sheet_instance_path.clone())
+                .or_insert(next);
+        }
+    }
+    let key = |item: &Value| match item.get("sheetInstancePath").and_then(Value::as_str) {
+        Some(path) => (0, rank.get(path).copied().unwrap_or(usize::MAX)),
+        None => (1, 0),
+    };
+    refs.sort_by_key(key);
 }
 
 /// a3: every pinless schematic net (`design.json` `pinless_nets`), in order.
@@ -550,27 +588,24 @@ mod tests {
         }
     }
 
-    fn placements(rows: &[(&str, Placement)]) -> Placements {
-        let mut map = Placements::new();
-        for (uuid, placement) in rows {
-            map.entry((*uuid).to_owned())
-                .or_default()
-                .push(placement.clone());
-        }
-        map
+    fn by_legacy(rows: &[(&str, Placement)]) -> BTreeMap<String, Placement> {
+        rows.iter()
+            .map(|(legacy, placement)| ((*legacy).to_owned(), placement.clone()))
+            .collect()
     }
 
     #[test]
     fn an_empty_net_gets_one_unplaced_entry() {
         // `if not refs: refs.append(unplaced)` (semantic_index_service.py:779-780).
-        let graphical = Map::new();
-        let refs = group_schematic_refs(&graphical, &Placements::new());
+        let refs = group_schematic_refs(&json!({}), &BTreeMap::new());
         assert_eq!(
             refs,
             vec![json!({
                 "wireUuids": [],
                 "labelUuids": [],
                 "junctionUuids": [],
+                "busEntryUuids": [],
+                "flagUuids": [],
                 "pinUuids": [],
                 "labelInstanceCount": 0,
             })]
@@ -578,40 +613,39 @@ mod tests {
     }
 
     #[test]
-    fn refs_group_by_sheet_instance_in_first_seen_order() {
-        // The key is `(sheetInstancePath or "/", page or "")`; a later item on
-        // an existing instance joins its bucket (semantic_index_service.py:748-774).
-        let graphical = json!({
-            "wires": ["w1", "w2"],
-            "labels": ["l1"],
-        });
-        let graphical = graphical.as_object().unwrap();
+    fn refs_group_by_occurrence_in_the_order_the_net_meets_them() {
+        // a3 (amendment S §2.2): each occurrence's own lists, so a sheet used
+        // twice lists a net only under the instance it is on.
+        let raw = json!({"graphical_occurrences": [
+            {"sheet": "/A/", "wires": ["w1"], "labels": ["l1"], "flags": ["f1"]},
+            {"sheet": "/B/", "wires": ["w2"], "sheet_entries": ["s1"], "bus_entries": ["e1"]},
+            {"sheet": "/A/", "ports": ["p1"]},
+        ]});
         let rows = [
-            ("w1", placement("/a", "/A/", "a.kicad_sch")),
-            ("w2", placement("/b", "/B/", "b.kicad_sch")),
-            ("l1", placement("/a", "/A/", "a.kicad_sch")),
+            ("/A/", placement("/r/a", "/A/", "a.kicad_sch")),
+            ("/B/", placement("/r/b", "/B/", "a.kicad_sch")),
         ];
-        let refs = group_schematic_refs(graphical, &placements(&rows));
+        let refs = group_schematic_refs(&raw, &by_legacy(&rows));
         assert_eq!(refs.len(), 2);
-        assert_eq!(refs[0]["sheetInstancePath"], "/a");
+        assert_eq!(refs[0]["sheetInstancePath"], "/r/a");
         assert_eq!(refs[0]["wireUuids"], json!(["w1"]));
-        assert_eq!(refs[0]["labelUuids"], json!(["l1"]));
+        assert_eq!(refs[0]["labelUuids"], json!(["l1", "p1"]));
+        assert_eq!(refs[0]["flagUuids"], json!(["f1"]));
         assert_eq!(refs[0]["labelInstanceCount"], 1);
-        assert_eq!(refs[1]["sheetInstancePath"], "/b");
+        assert_eq!(refs[1]["sheetInstancePath"], "/r/b");
         assert_eq!(refs[1]["wireUuids"], json!(["w2"]));
+        assert_eq!(refs[1]["junctionUuids"], json!(["s1"]));
+        assert_eq!(refs[1]["busEntryUuids"], json!(["e1"]));
     }
 
     #[test]
-    fn unplaced_items_go_to_a_last_entry_with_the_total_label_count() {
-        // `any(unplaced[bucket])` appends the unplaced entry last, with the
-        // net's total local-label count (semantic_index_service.py:776-778).
-        let graphical = json!({
-            "wires": ["w1"],
-            "labels": ["l1", "l2"],
-        });
-        let graphical = graphical.as_object().unwrap();
-        let rows = [("w1", placement("/a", "/A/", "a.kicad_sch"))];
-        let refs = group_schematic_refs(graphical, &placements(&rows));
+    fn an_unknown_occurrence_goes_to_a_last_unplaced_entry() {
+        let raw = json!({"graphical_occurrences": [
+            {"sheet": "/A/", "wires": ["w1"]},
+            {"sheet": "/gone/", "labels": ["l1", "l2"]},
+        ]});
+        let rows = [("/A/", placement("/r/a", "/A/", "a.kicad_sch"))];
+        let refs = group_schematic_refs(&raw, &by_legacy(&rows));
         assert_eq!(refs.len(), 2);
         assert_eq!(refs[1]["wireUuids"], json!([]));
         assert_eq!(refs[1]["labelUuids"], json!(["l1", "l2"]));

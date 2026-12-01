@@ -21,14 +21,14 @@ fn index(page: &str, parent: &str) -> SemanticIndexA3 {
             "netUid": "net:vcc", "name": "VCC", "netClass": "Default", "aliases": [],
             "schematicRefs": [
                 {"sheetInstancePath": "/root", "sheetPath": "/", "page": page, "wireUuids": [], "labelUuids": [],
-                 "junctionUuids": [], "pinUuids": [], "labelInstanceCount": 0},
+                 "junctionUuids": [], "busEntryUuids": [], "flagUuids": [], "pinUuids": [], "labelInstanceCount": 0},
                 {"sheetInstancePath": "/root", "sheetPath": "/", "wireUuids": [], "labelUuids": [],
-                 "junctionUuids": [], "pinUuids": [], "labelInstanceCount": 0}
+                 "junctionUuids": [], "busEntryUuids": [], "flagUuids": [], "pinUuids": [], "labelInstanceCount": 0}
             ],
             "pcbRefs": [{"trackUuids": [], "arcUuids": [], "viaUuids": [], "zoneUuids": [], "padUuids": []}],
             "webgpuRefs": []
         }],
-        "terminals": [],
+        "pinlessNets": [], "terminals": [],
         "sheetInstances": [{
             "sheetInstanceUid": "sheet:1", "sheetInstancePath": "/root/1", "sheetPath": "/child/",
             "page": page, "parentSheetInstancePath": "/root", "sheetSymbolUuid": null,
@@ -36,7 +36,7 @@ fn index(page: &str, parent: &str) -> SemanticIndexA3 {
         }],
         "buses": [{
             "kind": "bus", "busUid": "bus:1", "sourceUuid": "b1", "sheetInstancePath": "/root",
-            "sheetPath": "/", "page": page, "points": [[1.0, 2.0], [3.0, 4.0]], "at": null, "size": null
+            "sheetPath": "/", "page": page, "points": [[1.0, 2.0], [3.0, 4.0]], "netClass": "", "at": null, "size": null
         }],
         "indexes": {
             "componentByReference": {}, "componentBySchematicUuid": {},

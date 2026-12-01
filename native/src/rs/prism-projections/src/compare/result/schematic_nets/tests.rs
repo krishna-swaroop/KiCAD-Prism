@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 fn reference(pins: &[&str]) -> Value {
     json!({
         "sheetInstancePath": "/root", "sheetPath": "/", "page": "root.kicad_sch",
-        "wireUuids": [], "labelUuids": [], "junctionUuids": [], "pinUuids": pins,
+        "wireUuids": [], "labelUuids": [], "junctionUuids": [], "busEntryUuids": [], "flagUuids": [], "pinUuids": pins,
         "labelInstanceCount": 1
     })
 }
@@ -33,7 +33,7 @@ fn terminal(reference: &str, schematic_name: &str, board_name: &str, pin: &str) 
 fn index(nets: Value, terminals: Value) -> SemanticIndexA3 {
     serde_json::from_value(json!({
         "schema": "prism.semantic_index.a3", "designKey": "0".repeat(64),
-        "components": [], "nets": nets, "terminals": terminals, "sheetInstances": [], "buses": [],
+        "components": [], "nets": nets, "pinlessNets": [], "terminals": terminals, "sheetInstances": [], "buses": [],
         "indexes": {
             "componentByReference": {}, "componentBySchematicUuid": {},
             "componentByPcbFootprintUuid": {}, "terminalBySchematicPinUuid": {},

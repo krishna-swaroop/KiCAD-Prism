@@ -21,7 +21,7 @@ fn semantic(nets: Value, terminals: Value, sheets: Value, buses: Value) -> Seman
         "designKey": "0".repeat(64),
         "components": [],
         "nets": nets,
-        "terminals": terminals,
+        "pinlessNets": [], "terminals": terminals,
         "sheetInstances": sheets,
         "buses": buses,
         "indexes": {
@@ -61,7 +61,7 @@ fn net(
             "page": "root.kicad_sch",
             "wireUuids": wires,
             "labelUuids": labels,
-            "junctionUuids": [],
+            "junctionUuids": [], "busEntryUuids": [], "flagUuids": [],
             "pinUuids": pins,
             "labelInstanceCount": label_count
         }],
@@ -109,7 +109,7 @@ fn bus_wire(uid: &str, source: &str) -> Value {
     json!({
         "kind": "bus", "busUid": uid, "sourceUuid": source,
         "sheetInstancePath": "/root", "sheetPath": "/", "page": "root.kicad_sch",
-        "points": [[1.0, 2.0], [3.0, 4.0]], "at": null, "size": null
+        "points": [[1.0, 2.0], [3.0, 4.0]], "netClass": "", "at": null, "size": null
     })
 }
 
