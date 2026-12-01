@@ -9,6 +9,7 @@
 /// Version of the Rust KiCad Monkey engine producing reusable core artifacts.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod barcode;
 pub mod board_materialization;
 pub mod board_plot_contract;
 pub mod board_plotter_ir;
@@ -75,6 +76,7 @@ pub mod text_topology;
 pub mod worksheet;
 mod worksheet_preflight;
 
+pub use barcode::{BarcodeEcc, BarcodeError, BarcodeKind, BarcodeSymbol, encode_barcode};
 pub use board_plot_contract::{
     BoardPlotContractLimits, ProjectedBoardPlotArtifact, project_board_plot_artifact_a0,
     project_board_plot_document_a0, project_board_plot_document_with_metadata_a0,
