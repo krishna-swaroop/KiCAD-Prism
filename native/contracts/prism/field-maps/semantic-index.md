@@ -1,6 +1,6 @@
-# Field map: projections/semantic-index.json (`prism.semantic_index.a2`)
+# Field map: projections/semantic-index.json (`prism.semantic_index.a3`)
 
-Root model `SemanticIndexA2` in `tsp/prism/semantic-index-a2.tsp`. Example `examples/SemanticIndexA2.example.json`. a2 is a1 with `designKey` in place of `sourceRevisionKey` (ADR amendment K2 §3.6); every other field is unchanged.
+Root model `SemanticIndexA3` in `tsp/prism/semantic-index-a3.tsp`. Example `examples/SemanticIndexA3.example.json`. a3 is a2 with ADR amendment S's schematic netclass data (see "a3 (amendment S)" below). a2 is a1 with `designKey` in place of `sourceRevisionKey` (ADR amendment K2 §3.6); every other field is unchanged.
 Written by: P1, `native/src/rs/prism-projections/src/semantic_index.rs`. Stage: parse.
 
 This is a parity document (conventions.md §4, §5, §14). Every field keeps today's name, unit, value and null-versus-absent behaviour from `prism.semantic_index_a0`, except the changes listed under "Expected divergences". The ADR §6 additions (`libraryRef`, `pinName`, `pinType`, `schematicNetName`) are marked **a1**.
@@ -223,6 +223,21 @@ Built by `siv:1040-1071` (`assemble_semantic_index`): the catalog from `vcs:270-
 
 Not in the contract although `pst:206` declares it: `footprintUuid` on a diagnostic. No producer writes it (contract packet §3.2 lists it; nothing emits it).
 
+## a3 (amendment S)
+
+[ADR amendment S](../../../../docs/architecture/adr-native-design-bundle-amendment-s.md) adds what ecad-viewer needs to draw schematic items in their netclass styles, and makes `netClass` KiCad's.
+
+| Field (JSON pointer) | Type | Order / nullability | Source | Consumers |
+|---|---|---|---|---|
+| `/nets/*/netClass` | string | required; may be empty | `prism-kicad-core/src/kicad_netlist/netclass.rs` (`NET_SETTINGS::GetEffectiveNetClass`): the classes of the net's labels' and flags' `Netclass` fields (and of a bus it is a member of), its `netclass_assignments` entry (list or legacy string) and every matching `netclass_patterns` entry; sorted by priority (no `priority` = -1, undefined class just above Default) then name; joined with `,`; `Default` appended when it fills a parameter | `insp:730`; `dsr:189`; the frontend's netclass styling (`frontend/src/lib/schematic-netclasses.ts`) |
+| `/nets/*/schematicRefs` | `SemanticIndexNetSchematicRef[]` | as a2; built from `design.json` `graphical_occurrences`, so an instance lists only its own items; a2's order (`order_like_a2`) | `semantic_index/nets.rs` | as a2 |
+| `/nets/*/schematicRefs/*/busEntryUuids` | `KiCadUuid[]` | required; occurrence order, no repeats | wire-to-bus entries whose wire end is on the net (`schematic_connectivity/graphical_ids.rs`) | netclass styling |
+| `/nets/*/schematicRefs/*/flagUuids` | `KiCadUuid[]` | required; occurrence order, no repeats | `netclass_flag`s on the net (`schematic_connectivity/netclass_flags.rs`) | netclass styling |
+| `/pinlessNets` | `SemanticIndexPinlessNet[]` | required; design-netlist order | groups with a wire and no pin (`schematic_design/netclass_groups.rs`), which KiCad's netlist and `nets` omit | netclass styling |
+| `/buses/*/netClass` (bus wire) | string | required on `kind: "bus"`; empty for an unnamed bus | the bus name's classes, else its members' shared class unless Default (`kicad_netlist/netclass.rs` `bus_class`) | netclass styling |
+
+Sheet entries in `junctionUuids` are now placed on the instance that draws the sheet symbol (a2 left them in the unplaced entry). Rule areas count only through the saved `netclass_assignments` (amendment S §5 Q2).
+
 ## How a golden is produced from today's code
 
 1. **Producer.** dev's `semantic_index_service.build_semantic_index(project_file, source_revision_key=…, commit=None)` with its defaults (`include_pcb`, `include_components`, `include_assembly` all true; no injected board), patched in memory with the four a1 additions:
@@ -262,6 +277,7 @@ Not in the contract although `pst:206` declares it: `footprintUuid` on a diagnos
 | D7 Design Comparison input | Design Comparison builds its own index with `include_pcb=False, include_components=False` (`design_compare_service.py:416-427`): terminal `netName` is the schematic name, no `pcbPadUuid`, no board-only nets or terminals, no `netCode`, `components` empty, terminal `componentUid` reference-only | the member is the full index | one parse per revision (ADR §2.4) | C2 derives the schematic view: terminals' `schematicNetName` (uid `_stable_uid("net", name)`), nets with a non-empty `schematicRefs`; a design whose split nets were reconciled (`sin:69-163`, e.g. `system_builder/mini_obc/F8`) gets each absorbed schematic net back under its own name: `compare` splits the board net by its aliases and its refs' pins (`compare/result/schematic_nets.rs`) |
 | D8 Release Studio digests | `semantic_digest` per domain = sha256 over `rss:33-52` (includes `schema` and every component/net/terminal object) | the a1 schema id and the added fields change every digest | — | C3: dossier fingerprints (`release_studio/dossier.py:276-306`) change unless C3 digests an a0-compatible view (open question) |
 | D9 paths (maintainer decision, conventions §8; issue #681) | `page`, `parentPage`, `schematicRefs[].page` and diagnostic `path` relative to the project directory (`_relative_schematic_page`, `sis:557-564`) | repository-relative `RepoPath`; `sheetInstanceUid`, which hashes `page` (`sis:616-620`), follows | one spelling per file whichever project refers to it; files are attributed by the anchor and the effective configuration, never by directory | equal for a project at the repository root, as in the example; otherwise C1 (`sel:281-293`, `dsr:137`) and C2 (`dcs:312`) see the project directory prefixed and new sheet-instance uids |
+| S1 netclass and per-instance refs (a3, ADR amendment S) | `netClass` from the first assignment or pattern; every placement of a source uuid listed under every instance; sheet entries unplaced | KiCad's effective class name (`HV,Default`); refs per occurrence; sheet entries placed; `busEntryUuids`, `flagUuids`, `pinlessNets`, bus `netClass` added | `kicad-cli sch export netlist`'s `class` on `.local-fixtures/schematic-netclass-parity` (`HV_OUT` = `HV,Default`, `/FLAGGED` = `SLOW,Default`); a reused sheet's local net is on one instance | C3: Release Studio strips the added fields (`bundle_projections.py`); a changed class name changes the scope fingerprint once. Golden `sb-mini_payload-F0` updated (`/CH_A/CH_PWR`, `/CH_B/CH_PWR`) |
 
 ## Example provenance
 

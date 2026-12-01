@@ -1,12 +1,12 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "urn:prism:schema:prism.semantic_index:a2",
+    "$id": "urn:prism:schema:prism.semantic_index:a3",
     "type": "object",
     "properties": {
         "schema": {
             "type": "string",
-            "const": "prism.semantic_index.a2",
-            "description": "Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`."
+            "const": "prism.semantic_index.a3",
+            "description": "Schema id. a0 was `prism.semantic_index_a0`; a1 carried `sourceRevisionKey`; a2 carries `designKey`; a3 is amendment S's."
         },
         "designKey": {
             "$ref": "#/$defs/Sha256Hex",
@@ -25,6 +25,13 @@
                 "$ref": "#/$defs/SemanticIndexNet"
             },
             "description": "Every net: schematic nets in design-netlist net order (`design.json`\n`nets[]`, skipping unnamed ones), then nets only the board names, in the\norder the board pass meets them (footprint pads in file order, then\nsegments, arcs, vias, zones); nets absorbed by the split-net\nreconciliation are removed and the rest keep their relative order."
+        },
+        "pinlessNets": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/SemanticIndexPinlessNet"
+            },
+            "description": "Schematic nets with no symbol pin, which KiCad's netlist and `nets`\nleave out, in the order the design netlist builds them (a3, ADR\namendment S §2.4). Their items still take a netclass in KiCad."
         },
         "terminals": {
             "type": "array",
@@ -61,6 +68,7 @@
         "designKey",
         "components",
         "nets",
+        "pinlessNets",
         "terminals",
         "sheetInstances",
         "buses",
@@ -71,7 +79,7 @@
         "not": {}
     },
     "description": "`projections/semantic-index.json`, written at stage `parse`. Read by the\nidentity endpoint (streamed as is), the inspector, search, BOM table,\nvariants UI and API, component import, Release Studio, Design Comparison\nand Simulation Studio board facts.",
-    "title": "Semantic index a2",
+    "title": "Semantic index a3",
     "$defs": {
         "Sha256Hex": {
             "type": "string",
@@ -157,7 +165,7 @@
                 },
                 "netClass": {
                     "type": "string",
-                    "description": "Net class name from the netlist (`Default` when unassigned); empty for a board-only net with no absorbed schematic net."
+                    "description": "KiCad's effective netclass name, as `kicad-cli sch export netlist`\nwrites the net's `class` (ADR amendment S §2.1): the classes assigned by\n`Netclass` fields of the net's labels and flags (and of a bus it is a\nmember of), by the `.kicad_pro` `netclass_assignments` and by every\nmatching `netclass_patterns` entry, sorted by priority then name and\njoined with `,`, with `Default` appended when it fills a parameter they\nleave unset; `Default` when none applies. Empty for a board-only net\nwith no absorbed schematic net."
                 },
                 "aliases": {
                     "type": "array",
@@ -221,6 +229,35 @@
                 "not": {}
             },
             "description": "One net (`semantic_index_service.py:929-961`, `:1043-1066`,\n`semantic_index_nets.py`). The board names the net when the board and the\nschematic netlist disagree; see the field map."
+        },
+        "SemanticIndexPinlessNet": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "$ref": "#/$defs/NetName",
+                    "description": "KiCad full net name."
+                },
+                "netClass": {
+                    "type": "string",
+                    "description": "KiCad's effective netclass name, as `SemanticIndexNet.netClass`."
+                },
+                "schematicRefs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SemanticIndexNetSchematicRef"
+                    },
+                    "description": "The net's items per sheet instance, in the order and form of `SemanticIndexNet.schematicRefs` (first-seen sheet-instance order, unplaced entry last); `pinUuids` is always empty."
+                }
+            },
+            "required": [
+                "name",
+                "netClass",
+                "schematicRefs"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A schematic net with no symbol pin (a3, ADR amendment S §2.4)."
         },
         "SemanticIndexTerminal": {
             "type": "object",
@@ -633,7 +670,21 @@
                     "items": {
                         "$ref": "#/$defs/KiCadUuid"
                     },
-                    "description": "UUIDs of the net's junctions, then sheet entries, on this sheet instance; each group in the order the net lists it, without repeats."
+                    "description": "UUIDs of the net's junctions, then sheet entries, on this sheet instance;\neach group in the order the net lists it, without repeats. A sheet entry\nis on the instance that draws its sheet symbol (a3)."
+                },
+                "busEntryUuids": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/KiCadUuid"
+                    },
+                    "description": "UUIDs of the net's wire-to-bus entries on this sheet instance, in file order, without repeats (a3)."
+                },
+                "flagUuids": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/KiCadUuid"
+                    },
+                    "description": "UUIDs of the `netclass_flag`s on the net on this sheet instance, in file order, without repeats (a3)."
                 },
                 "pinUuids": {
                     "type": "array",
@@ -651,13 +702,15 @@
                 "wireUuids",
                 "labelUuids",
                 "junctionUuids",
+                "busEntryUuids",
+                "flagUuids",
                 "pinUuids",
                 "labelInstanceCount"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "A net's schematic items on one sheet instance (`_group_schematic_refs`,\n`semantic_index_service.py:721-781`). The three location fields are\npresent together, or all absent on the one \"unplaced\" entry that collects\nitems with no known sheet instance."
+            "description": "A net's schematic items on one sheet instance (`_group_schematic_refs`,\n`semantic_index_service.py:721-781`). The three location fields are\npresent together, or all absent on the one \"unplaced\" entry that collects\nitems with no known sheet instance. Since a3 an entry lists only items\nthat belong to the net on that instance: on a sheet used more than once,\na net local to one instance is not listed under the others."
         },
         "SemanticIndexNetPcbRef": {
             "type": "object",
@@ -804,6 +857,10 @@
                     },
                     "description": "The wire's `(pts …)` in file order, schematic millimetres (KiCad writes two)."
                 },
+                "netClass": {
+                    "type": "string",
+                    "description": "The effective netclass of the bus connection this wire carries on its\nsheet instance, named as `nets[].netClass` is (a3): the classes assigned\nto the bus name or matching it, else its members' class when every\nmember shares one other than `Default`; `Default` otherwise, and empty\nwhen the bus has no name."
+                },
                 "at": {
                     "type": "null",
                     "description": "Always `null` on a bus wire (a bus wire has no `at`)."
@@ -821,6 +878,7 @@
                 "sheetPath",
                 "page",
                 "points",
+                "netClass",
                 "at",
                 "size"
             ],

@@ -136,20 +136,20 @@ mod tests {
         assert_eq!(bytes.len(), 1268);
         assert_eq!(
             digest(&bytes),
-            "ed72101b8bfbfaa8a89c98fc9c116efe90e486268b8b2b162b033fbb3b27f01e"
+            "3b2e39809103b595c8af41405956d0fadeddf2201b2d4d821c7cb82dd3d7ea06"
         );
         let vectors = [
             (
                 "0000000000000000000000000000000000000000000000000000000000000000",
-                "a9a09149d354a2a8edea1900c28657cc2bb0b727864054a92fcc5357ca861599",
+                "bb14c12405722cbadbe1f4d70633a40e06dc921a21f1416f70c9fff59d84e439",
             ),
             (
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "39c14ba5740ae2e516b00e853804c510e91ba5a99e6a427d3dec1c13bfce4c40",
+                "24fdf511aff4855f8af1e8ee35a6ebc55cc6172d3dbf834c0ca49f918429c0a8",
             ),
             (
                 "42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34",
-                "32ca1bc05dfc4a840dfa797fa618012332df58f743632f5aa4c3924b3f27591d",
+                "70f29e8bdd0acddf4183b7feaa46b5dbe169ff150cf5419c36a5b365fa22a033",
             ),
         ];
         for (revision_key, expected) in vectors {
@@ -160,11 +160,11 @@ mod tests {
         let bytes = canonical(&bumped);
         assert_eq!(
             digest(&bytes),
-            "adeb8290a058e3b94a02bf0e063ab2d9e9be8858d177c6aa17d6d2eee3a29103"
+            "a5898ecd70f3a853dffb5d7af474c8d34785c4a7ce8b57b4a5ae167201ab41c1"
         );
         assert_eq!(
             bundle_key(&"0".repeat(64), &bytes),
-            "1526370711b561e52c2a0b4b5b01fbcc9f06790e347272a236819231889670b3"
+            "b1feb545f010157776f0a8df40dc7e6c4522032e2385d838e3af76ec3e260924"
         );
     }
 
