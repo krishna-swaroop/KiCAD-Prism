@@ -1,6 +1,6 @@
 # ADR amendment S: schematic netclass styling (semantic index a3)
 
-- **Status:** Proposed (2026-12-01).
+- **Status:** Accepted (2026-12-01). The maintainer took both questions as recommended: Q1 a separate `pinlessNets`, Q2 rule areas through the saved `netclass_assignments`. §6's text changes are applied in the same pull request.
 - **Revises:** the parent ADR §6 row `projections/semantic-index.json` (schema `prism.semantic_index.a2` → `prism.semantic_index.a3`) and P1's parity target for `nets[].netClass`.
 - **Parent:** [`adr-native-design-bundle.md`](adr-native-design-bundle.md) §6, §7 (as replaced by [amendment U](adr-native-design-bundle-amendment-u.md) §3.1), §9.6 P1 and C1. It keeps [amendment K2](adr-native-design-bundle-amendment-k2.md)'s identity rules.
 - **Decided before this draft** (maintainer, 2026-12-01):
