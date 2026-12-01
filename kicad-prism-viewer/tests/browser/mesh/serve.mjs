@@ -6,7 +6,7 @@
 // prism.viewer_3d.analytic.a0 beside the members it names), or `demo` (the
 // analytic fixture board with a synthetic mesh, tests/browser/mesh/fixture.mjs).
 // For a design bundle the server answers the viewer's bundle document itself,
-// naming the members the backend would (viewer_3d_bundle.py), and serves them
+// naming the members as the backend's 3D bundle service does, and serves them
 // out of the archive.
 //
 // Files are read when asked for, not at start: another tool rewrites packs
