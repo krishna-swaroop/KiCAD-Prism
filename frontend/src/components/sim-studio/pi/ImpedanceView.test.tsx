@@ -33,7 +33,7 @@ vi.mock("../api", () => ({
     listChildren: vi.fn(async () => []),
     submitField: vi.fn(async () => ({})),
 }));
-vi.mock("./field-board", () => ({ FieldBoard: () => null }));
+vi.mock("./field-board", () => ({ FieldBoard: ({ empty }: { empty?: import("react").ReactNode }) => <div>{empty}</div> }));
 let lastOption: { series: { name: string }[] } | null = null;
 vi.mock("../dc-drop/results/echart", () => ({
     baseOption: () => ({}),
@@ -107,6 +107,13 @@ describe("ImpedanceView", () => {
         expect(next.model.kind).toBe("regulator");
         expect(next.model.ac.phases[0].r0_ohm).toBeCloseTo(0.002);
         expect(next.model.ac.phases[0].l_out_h).toBeCloseTo(5e-9);
+    });
+
+    it("offers the board at the worst finding before any field", async () => {
+        const api = await import("../api");
+        render(<ImpedanceView {...props()} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Board at 98 MHz" }));
+        await waitFor(() => expect(api.submitField).toHaveBeenCalledWith("p", "run_1", 9.8e7, "IC1"));
     });
 
     it("offers the checks from the tree when the setup has none", () => {

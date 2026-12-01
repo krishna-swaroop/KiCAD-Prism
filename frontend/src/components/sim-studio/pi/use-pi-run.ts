@@ -6,6 +6,9 @@ import type { SimRun } from "../types";
 
 import type { PiResult } from "./pi-result";
 
+/** Window event (detail: the parent run id) when a script asks for a field or a what-if on a run. */
+export const CHILD_RUN_EVENT = "prism-sim-studio:child-run";
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const busy = (run: SimRun) => run.status === "queued" || run.status === "running";
 
@@ -47,7 +50,10 @@ export function useFieldRuns(projectId: string, parent: SimRun | null) {
             .catch(() => undefined);
         void load();
         const timer = going ? window.setInterval(load, 2000) : undefined;
-        return () => { cancelled = true; if (timer) window.clearInterval(timer); };
+        // a script's request on this run (window.prismSimStudio)
+        const onChild = (event: Event) => { if ((event as CustomEvent<string>).detail === parentId) void load(); };
+        window.addEventListener(CHILD_RUN_EVENT, onChild);
+        return () => { cancelled = true; if (timer) window.clearInterval(timer); window.removeEventListener(CHILD_RUN_EVENT, onChild); };
     }, [going, parentId, projectId, tick]);
     const field = useCallback(async (fHz: number, drive: string) => {
         if (!parentId) return;

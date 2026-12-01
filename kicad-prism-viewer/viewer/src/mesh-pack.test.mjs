@@ -95,6 +95,8 @@ test("summary, slices and nets", async () => {
   assert.equal(summary.key, "p1");
   assert.equal(summary.elements, 2);
   assert.equal(summary.pieceTriangles, 1);
+  // the copper triangle is half of a 1 x 1 mm square
+  assert.ok(Math.abs(summary.layers[0].areaMm2 - 0.5) < 1e-12);
   assert.deepEqual(summary.fields.find((field) => field.name === "cut_fraction").range, [0.25, 0.25]);
   assert.deepEqual(meshSlices(pack), ["copper.front", "copper.in1"]);
   assert.deepEqual(meshNets(pack), ["GND"]);

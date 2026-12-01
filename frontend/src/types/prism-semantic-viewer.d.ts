@@ -211,8 +211,8 @@ export interface PrismMeshPackSummary {
     label: string;
     group: string | null;
     elements: number;
-    /** Per conductor on the slice: its net and how many triangles draw its copper. */
-    layers?: { sliceKey: string; netKey: string; pieceTriangles: number; fields: string[] }[];
+    /** Per conductor on the slice: its net, how many triangles draw its copper and its area (mm²). */
+    layers?: { sliceKey: string; netKey: string; pieceTriangles: number; areaMm2?: number; fields: string[] }[];
     /** Fields the mesh can be coloured by, with their finite ranges. */
     fields: { name: string; unit?: string; scope: "element" | "layer"; range: [number, number] | null }[];
 }

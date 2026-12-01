@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchApi } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import * as api from "../api";
@@ -31,10 +32,12 @@ export function layerOf(path: string): string | null {
 
 /**
  * The board with a pi-ac field run's plane voltage over it (`v_abs`, V per A
- * into the drive). `run` is the field child; null shows the bare board.
+ * into the drive). `run` is the field child; null shows `empty` instead.
  */
-export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: {
+export function FieldBoard({ projectId, commit, run, net, canMutate, visible, empty }: {
     projectId: string;
+    /** What stands in the board's place before any field: the action that asks for one. */
+    empty?: ReactNode;
     /** The rail's net: the board opens on the inner layer carrying most of it. */
     net?: string;
     commit: string | undefined;
@@ -67,7 +70,9 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
                 if (!summary) continue;
                 keys.push(summary.key);
                 const field = summary.fields.find((item) => item.name === "v_abs");
-                const rail = (summary.layers ?? []).filter((item) => !!net && item.netKey === net).reduce((sum, item) => sum + item.pieceTriangles, 0);
+                // the rail's copper on this layer (mm²; triangle counts on an older viewer)
+                const rail = (summary.layers ?? []).filter((item) => !!net && item.netKey === net)
+                    .reduce((sum, item) => sum + (item.areaMm2 ?? item.pieceTriangles), 0);
                 if (field?.range) layers.push({ key: summary.key, name: layerOf(artifact.path)!, range: field.range, rail });
             }
             if (cancelled) return;
@@ -80,10 +85,9 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
             const camera = viewer.cameraState?.();
             if (camera) viewer.setCameraState?.({ ...camera, azimuth: 0, polar: 0 });
             setShown({ runId: run.run_id, keys, layers });
-            // an inner layer carrying the rail's net, the most of it first; else an outer one
-            const inner = (l: Layer) => (l.name.startsWith("In") ? 1 : 0);
+            // the layer with the most of the rail's copper: its plane
             setLayer((current) => current && layers.some((l) => l.name === current) ? current
-                : [...layers].sort((a, b) => inner(b) * Math.sign(b.rail) - inner(a) * Math.sign(a.rail) || b.rail - a.rail)[0].name);
+                : [...layers].sort((a, b) => b.rail - a.rail)[0].name);
             setError(null);
         })().catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); });
         return () => {
@@ -103,9 +107,14 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
     const field = run?.variant && "field" in run.variant ? run.variant.field : null;
     return (
         <div className="relative h-full min-h-0 overflow-hidden bg-muted/40">
-            {bundleUrl ? (
-                <prism-semantic-viewer key={bundleUrl} ref={setViewer} bundle-url={bundleUrl} workspace="pcb"
-                    active={visible ? "true" : undefined} hide-panel="true" className="block h-full w-full" />
+            {!run ? (
+                <div className="flex h-full items-center justify-center">{empty}</div>
+            ) : bundleUrl ? (
+                // hidden until the field is on it: the bare board, tilted, would show first
+                <div className={cn("h-full w-full", shown?.runId !== run.run_id && "invisible")}>
+                    <prism-semantic-viewer key={bundleUrl} ref={setViewer} bundle-url={bundleUrl} workspace="pcb"
+                        active={visible ? "true" : undefined} hide-panel="true" className="block h-full w-full" />
+                </div>
             ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                     {pending && <Loader2 className="size-5 animate-spin" aria-hidden />}

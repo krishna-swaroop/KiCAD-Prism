@@ -73,6 +73,11 @@ export function ImpedanceView(props: PiViewProps) {
         );
     }
     const result = row?.result ?? null;
+    // the board's frequency before any field: the one picked, else the load's worst finding
+    const worst = result && load ? result.summary.findings
+        .filter((item) => item.load === load.id && item.at_hz !== undefined)
+        .sort((a, b) => (a.margin_db ?? 0) - (b.margin_db ?? 0))[0] ?? null : null;
+    const boardHz = frequency ?? worst?.at_hz ?? null;
     return (
         <div className="flex min-h-0 flex-1">
             <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={(id) => { onRail(id); setLoadId(null); setFrequency(null); }} show="margin" />
@@ -121,7 +126,12 @@ export function ImpedanceView(props: PiViewProps) {
                     )}
                 </div>
                 <div className="min-h-0 flex-[2] border-t">
-                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={fields[0] ?? null} net={row ? railName(setup, row.analysis) : undefined} canMutate={canMutate} visible={visible} />
+                    <FieldBoard projectId={projectId} commit={parent?.commit ?? commit} run={fields[0] ?? null} net={row ? railName(setup, row.analysis) : undefined} canMutate={canMutate} visible={visible}
+                        empty={boardHz !== null && load && parent && (
+                            <Button variant="outline" size="sm" onClick={() => void field(boardHz, load.part)} title="Plane voltage at this frequency, 1 A into the load">
+                                Board at {formatHz(boardHz)}
+                            </Button>
+                        )} />
                 </div>
             </div>
             <aside className="flex w-80 shrink-0 flex-col border-l">

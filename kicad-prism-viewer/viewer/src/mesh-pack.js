@@ -179,6 +179,18 @@ export function finiteRange(values) {
   return min <= max ? [min, max] : null;
 }
 
+/** A conductor's copper area (mm²): the producer's exact area, else its piece triangles' (vertices in nm). */
+export function copperAreaMm2(layer) {
+  if (Number.isFinite(layer.exactAreaNm2)) return layer.exactAreaNm2 * 1e-12;
+  const { vertices: v, triangles: t } = layer;
+  let twice = 0;
+  for (let k = 0; k + 2 < t.length; k += 3) {
+    const a = 2 * t[k], b = 2 * t[k + 1], c = 2 * t[k + 2];
+    twice += Math.abs((v[b] - v[a]) * (v[c + 1] - v[a + 1]) - (v[c] - v[a]) * (v[b + 1] - v[a + 1]));
+  }
+  return twice * 0.5e-12;
+}
+
 /** What a host lists for a pack: its identity, sizes, layers and fields. */
 export function meshPackSummary(pack, key) {
   const { header } = pack;
@@ -193,7 +205,7 @@ export function meshPackSummary(pack, key) {
     nodes: pack.nodeCount,
     elements: pack.elementCount,
     pieceTriangles: pack.layers.reduce((sum, layer) => sum + layer.pieceCount, 0),
-    layers: pack.layers.map((layer) => ({ sliceKey: layer.sliceKey, netKey: layer.netKey, pieceTriangles: layer.pieceCount, fields: (layer.fields || []).map((field) => field.name) })),
+    layers: pack.layers.map((layer) => ({ sliceKey: layer.sliceKey, netKey: layer.netKey, pieceTriangles: layer.pieceCount, areaMm2: copperAreaMm2(layer), fields: (layer.fields || []).map((field) => field.name) })),
     group: pack.group ?? null,
     quads: pack.quadCount || 0,
     domain: Boolean(pack.domain),

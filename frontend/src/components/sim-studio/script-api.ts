@@ -10,6 +10,7 @@ import { boardIndex, candidatesFor, createSetup, loadTree, saveTree, type Studio
 import { withSetting } from "./dc-drop/settings";
 import type { BoardIndex } from "./dc-drop/board-index";
 import type { PiAcSummary, PiFinding, PiResult } from "./pi/pi-result";
+import { CHILD_RUN_EVENT } from "./pi/use-pi-run";
 import type {
     Converter,
     JsonPatchOperation,
@@ -275,10 +276,16 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         results: async (runId) => (await api.readResult<PiResult>(projectId, runId)).summary,
         findings: async (runId, filter = {}) => (await api.readResult<PiResult>(projectId, runId)).summary.findings
             .filter((item) => (!filter.load || item.load === filter.load) && (!filter.severity || item.severity === filter.severity)),
-        field: (runId, fHz, drive) => api.submitField(projectId, runId, fHz, drive),
-        whatIf: (runId, operations) => api.submitWhatIf(projectId, runId, operations),
+        field: async (runId, fHz, drive) => announced(runId, await api.submitField(projectId, runId, fHz, drive)),
+        whatIf: async (runId, operations) => announced(runId, await api.submitWhatIf(projectId, runId, operations)),
         children: (runId) => api.listChildren(projectId, runId),
     };
+}
+
+/** `run` after telling the views that `parentId` has a new child run. */
+function announced(parentId: string, run: SimRun): SimRun {
+    window.dispatchEvent(new CustomEvent(CHILD_RUN_EVENT, { detail: parentId }));
+    return run;
 }
 
 /** Installs the API on `window` and returns the function that removes it again. */
