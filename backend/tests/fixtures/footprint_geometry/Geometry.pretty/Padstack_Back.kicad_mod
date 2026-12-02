@@ -1,0 +1,11 @@
+(footprint "Padstack_Back"
+  (version 20241229)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_rect (start -1.5 -1.5) (end 1.5 1.5) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -0.75 -0.75) (end 0.75 0.75) (stroke (width 0.05) (type solid)) (fill none) (layer "B.CrtYd"))
+  (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu" "*.Mask")
+    (padstack (mode front_inner_back)
+      (layer "Inner" (shape circle) (size 1 1))
+      (layer "B.Cu" (shape circle) (size 2 2))))
+)

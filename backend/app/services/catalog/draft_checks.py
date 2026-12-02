@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -95,12 +96,28 @@ def _previews(svgs: list[tuple[int, bytes]]) -> tuple[list[dict[str, Any]], str]
         return [], f"Previews unavailable: {exc}".splitlines()[0]
 
 
+def _text_details(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding whose details are text, as the draft response gives them.
+
+    The footprint geometry finding carries its measurement as an object; a
+    draft check returns it as compact JSON text.
+    """
+    details = [
+        detail if isinstance(detail, str) else json.dumps(detail, sort_keys=True, separators=(",", ":"))
+        for detail in finding.get("details", [])
+    ]
+    return {**finding, "details": details}
+
+
 def _klc(asset_type: str, path: Path, scratch: Path, name: str) -> dict[str, Any]:
     status, exit_code, findings, _stdout, stderr = CatalogKlcValidation.run_checker(
         asset_type, path, scratch / "klc.junit.xml", object_name=name
     )
     # Errors first, so a capped list still shows what blocks the part.
-    ordered = sorted(findings, key=lambda f: f["severity"] != VALIDATION_SEVERITY_ERROR)
+    ordered = sorted(
+        (_text_details(finding) for finding in findings),
+        key=lambda f: f["severity"] != VALIDATION_SEVERITY_ERROR,
+    )
     return {
         "status": status,
         "exit_code": exit_code,

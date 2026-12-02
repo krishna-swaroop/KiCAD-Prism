@@ -1,0 +1,9 @@
+(footprint "Open_Courtyard"
+  (version 20240108)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_line (start -1 -1) (end 1 -1) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+  (fp_line (start 1 -1) (end 1 1) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+  (fp_line (start 1 1) (end -1 1) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))
+)

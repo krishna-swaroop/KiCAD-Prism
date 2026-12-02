@@ -171,6 +171,24 @@ class KlcRunTests(unittest.TestCase):
         insert = next(params for sql, params in conn.calls if "INSERT INTO asset_validation_runs" in sql)
         self.assertEqual(insert[6], "warning")
 
+    def test_a_footprint_run_records_the_geometry_rules(self) -> None:
+        from app.services.catalog import footprint_geometry
+
+        conn = _RecordingConnection()
+        with (
+            patch.object(settings, "CATALOG_KLC_UTILS_PATH", str(self.root / "absent")),
+            patch.object(footprint_geometry, "check_footprint", return_value=[]),
+        ):
+            self.klc.run_klc_for_asset(
+                conn,
+                self.runtime,
+                component_id="c1",
+                revision_id="r1",
+                asset={**self.asset, "asset_type": "footprint", "canonical_path": str(self.root / "F.kicad_mod")},
+            )
+        insert = next(params for sql, params in conn.calls if "INSERT INTO asset_validation_runs" in sql)
+        self.assertIn(footprint_geometry.GEOMETRY_RULES, str(insert[10]).split())
+
     def test_unsupported_asset_type_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             self.klc.run_klc_for_asset(
