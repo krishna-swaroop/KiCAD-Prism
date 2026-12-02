@@ -89,6 +89,9 @@ export interface CatalogValidationFinding {
   rule_code: string;
   rule_url: string;
   message: string;
+  /** Rule-specific data; Prism geometry findings put their measurements here. */
+  details?: unknown[];
+  object_name?: string;
 }
 
 /** Every catalog entry is a KiCad library part; System Builder v2 adds its own kind. */

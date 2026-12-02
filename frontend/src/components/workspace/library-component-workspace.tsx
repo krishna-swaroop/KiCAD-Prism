@@ -104,6 +104,7 @@ import {
 import { AssetsPanel, ProvisionalNotice, isProvisionalPart } from "./library-component-assets";
 import { MatesWithPanel } from "./library-component-mates";
 import { ModelsPanel } from "./library-component-models";
+import { validationEvidenceKey } from "./library-footprint-geometry";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import {
   ASSET_LABELS,
@@ -240,6 +241,9 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
               label={component.name}
               symbolAssetId={previewPair.symbolAssetId}
               footprintAssetId={previewPair.footprintAssetId}
+              componentId={component.id}
+              revisionId={component.revision_id}
+              validationKey={validationEvidenceKey(component)}
             />
           ) : (
             <EmptyState icon={SearchCheck} title="No renderable assets" />

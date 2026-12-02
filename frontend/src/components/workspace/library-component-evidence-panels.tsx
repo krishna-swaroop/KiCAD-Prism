@@ -25,6 +25,16 @@ import { WORKFLOW_BADGE_VARIANT } from "@/lib/catalog-badges";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { catalogPreviewUrl as previewUrl, getComponentValidation } from "./catalog-client";
+import { courtyardCheck, footprintGeometry, pitchCheck, validationEvidenceKey, type GeometryCheck } from "./library-footprint-geometry";
+
+/** A warning passes the readiness row (it does not block) and says so. */
+const readiness = (check: GeometryCheck) => ({
+  passed: check.passed,
+  warning: check.passed && check.warning,
+  detail: check.warning ? `Warning · ${check.detail}` : check.detail,
+});
+import { FootprintDataPanel } from "./library-footprint-inspection";
+import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
 import { allowedWorkflowTransitions, workflowStage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
@@ -389,7 +399,8 @@ export function RevisionsPanel({
   );
 }
 
-type ReadinessCheck = { label: string; detail: string; passed: boolean };
+/** `warning`: passed, but the reviewer must look (it does not block). */
+type ReadinessCheck = { label: string; detail: string; passed: boolean; warning?: boolean };
 
 function ReleaseRecordsPanel({
   releases,
@@ -482,31 +493,60 @@ function validationBadgeVariant(status: CatalogValidationStatus) {
   return "outline" as const;
 }
 
-function KlcValidationEvidence({ component, historical }: { component: CatalogComponent; historical: boolean }) {
-  const [evidence, setEvidence] = useState<CatalogComponentValidationEvidence | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+/**
+ * The validation runs of the current revision, with their findings. The
+ * response is kept with its key (component, revision, latest runs): when the
+ * key changes, or a read fails, the old evidence is not shown.
+ */
+function useComponentValidationEvidence(component: CatalogComponent, historical: boolean) {
+  const [state, setState] = useState<{
+    key: string;
+    evidence: CatalogComponentValidationEvidence | null;
+    error: string;
+  }>({ key: "", evidence: null, error: "" });
+  const key = historical ? "" : validationEvidenceKey(component);
+  const componentId = component.id;
+  const revisionId = component.revision_id;
 
   useEffect(() => {
-    if (historical) {
-      setEvidence(null);
-      setError("");
-      return;
-    }
+    if (!key) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    void getComponentValidation(component.id, controller.signal).then((response) => {
-      if (!controller.signal.aborted) setEvidence(response);
+    void getComponentValidation(componentId, controller.signal).then((response) => {
+      if (controller.signal.aborted) return;
+      // The endpoint answers for the current revision; do not show the runs
+      // of another revision as this one's.
+      if (response.summary.revision_id && response.summary.revision_id !== revisionId) {
+        setState({ key, evidence: null, error: "The validation evidence is for another revision. Reload the component." });
+        return;
+      }
+      setState({ key, evidence: response, error: "" });
     }).catch((reason: unknown) => {
-      if (reason instanceof DOMException && reason.name === "AbortError") return;
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      if (controller.signal.aborted) return;
+      setState({ key, evidence: null, error: reason instanceof Error ? reason.message : String(reason) });
     });
     return () => controller.abort();
-  }, [component.id, historical]);
+  }, [key, componentId, revisionId]);
+  const current = Boolean(key) && state.key === key;
+  return {
+    evidence: current ? state.evidence : null,
+    loading: Boolean(key) && !current,
+    error: current ? state.error : "",
+  };
+}
 
+function KlcValidationEvidence({
+  component,
+  historical,
+  evidence,
+  loading,
+  error,
+}: {
+  component: CatalogComponent;
+  historical: boolean;
+  evidence: CatalogComponentValidationEvidence | null;
+  loading: boolean;
+  error: string;
+}) {
   const status = evidence?.summary.status || component.validation.status;
   const errorCount = evidence?.summary.error_count ?? component.validation.error_count;
   const warningCount = evidence?.summary.warning_count ?? component.validation.warning_count;
@@ -597,9 +637,19 @@ export function ReleaseReviewPanel({
   user: User | null;
   onTransition: (next: WorkflowStage) => void;
 }) {
+  const validation = useComponentValidationEvidence(component, historical);
+  const footprintAssetId = resolveLibraryPreviewPairAssetIds(component).footprintAssetId;
+  const geometry = footprintGeometry(validation.evidence?.runs, footprintAssetId);
+  const geometryChecks: ReadinessCheck[] = historical || !footprintAssetId || validation.loading
+    ? []
+    : [
+        { label: "Courtyard clearance", ...readiness(courtyardCheck(geometry)) },
+        { label: "Pad pitch", ...readiness(pitchCheck(geometry)) },
+      ];
   const checks: ReadinessCheck[] = [
     { label: "Required CAD assets", detail: component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "Symbol and footprint are attached", passed: component.missing_assets.length === 0 },
     { label: "KLC validation", detail: `${VALIDATION_LABELS[component.validation.status]} · ${component.validation.error_count} errors`, passed: component.validation.status !== "failed" && component.validation.error_count === 0 },
+    ...geometryChecks,
     { label: "Visual evidence", detail: `${component.previews.filter((preview) => preview.status === "ready").length} previews ready`, passed: component.previews.some((preview) => preview.kind === "symbol" && preview.status === "ready") && component.previews.some((preview) => preview.kind === "footprint" && preview.status === "ready") },
     { label: "Sourcing identity", detail: component.manufacturer && component.mpn ? `${component.manufacturer} · ${component.mpn}` : "Manufacturer or MPN is missing", passed: Boolean(component.manufacturer && component.mpn) },
     { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
@@ -620,9 +670,11 @@ export function ReleaseReviewPanel({
         <PanelCard title="Release readiness">
           <div className="divide-y divide-border">
             {checks.map((check) => (
-              check.label === "KLC validation" ? <KlcValidationEvidence key={check.label} component={component} historical={historical} /> : (
+              check.label === "KLC validation" ? <KlcValidationEvidence key={check.label} component={component} historical={historical} {...validation} /> : (
                 <div key={check.label} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                  {check.passed ? <CheckCircle2 className="mt-0.5 h-4 w-4 text-primary" /> : <XCircle className="mt-0.5 h-4 w-4 text-destructive" />}
+                  {check.warning ? (
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Warning" />
+                  ) : check.passed ? <CheckCircle2 className="mt-0.5 h-4 w-4 text-primary" /> : <XCircle className="mt-0.5 h-4 w-4 text-destructive" />}
                   <div><p className="text-sm font-medium">{check.label}</p><p className="text-xs text-muted-foreground">{check.detail}</p></div>
                 </div>
               )
@@ -651,6 +703,17 @@ export function ReleaseReviewPanel({
           </div>
         </PanelCard>
       </div>
+
+      {!historical && footprintAssetId ? (
+        <PanelCard title="Footprint data">
+          <FootprintDataPanel
+            footprintAssetId={footprintAssetId}
+            result={validation.loading ? null : geometry}
+            resultError={validation.error}
+            tableClassName="max-h-80"
+          />
+        </PanelCard>
+      ) : null}
 
       <PanelCard title="Changes under review">
         {diffLoading ? <LoadingState label="Loading review evidence…" /> : diff ? <RevisionDiffView diff={diff} /> : <EmptyState icon={FileDiff} title="No parent revision" />}

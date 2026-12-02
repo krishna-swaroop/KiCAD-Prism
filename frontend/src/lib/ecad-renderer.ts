@@ -47,8 +47,64 @@ export function assetContentUrl(source: AssetSource, assetId: string): string {
   return CONTENT_URL[source](assetId);
 }
 
-export interface RenderHandle {
-  controller: RenderController;
+export type FootprintLayerPreset = "front" | "back" | "copper" | "all";
+
+/** One layer that the footprint uses, in KiCad's layer order. */
+export interface FootprintLayerState {
+  name: string;
+  userName?: string;
+  color: string;
+  visible: boolean;
+  highlighted: boolean;
+}
+
+export interface FootprintMeasureSnap {
+  kind: string;
+  /** Footprint millimetres. */
+  x: number;
+  y: number;
+  label: string;
+  net: string | null;
+}
+
+export interface FootprintMeasureState {
+  phase: "idle" | "placing" | "done";
+  measurement: {
+    a: FootprintMeasureSnap;
+    b: FootprintMeasureSnap;
+    /** Millimetres; dx and dy are absolute. */
+    distance: number;
+    dx: number;
+    dy: number;
+    angle: number;
+  } | null;
+  hover: FootprintMeasureSnap | null;
+}
+
+/**
+ * The footprint viewer's own controls: its layers and a two-point measure in
+ * millimetres. Measure needs a selectable render.
+ */
+export interface FootprintRenderController extends RenderController {
+  layers(): FootprintLayerState[];
+  setLayerVisible(name: string, visible: boolean): boolean;
+  isolateLayer(name: string | null): boolean;
+  applyLayerPreset(preset: FootprintLayerPreset): void;
+  setMeasureMode(on: boolean): void;
+  readonly measureMode: boolean;
+  /** Clears the points first, then leaves the mode. True when it did either. */
+  escapeMeasure(): boolean;
+}
+
+/** A renderer built before the footprint controls has only the base methods. */
+export function isFootprintController(
+  controller: RenderController | null,
+): controller is FootprintRenderController {
+  return typeof (controller as Partial<FootprintRenderController> | null)?.layers === "function";
+}
+
+export interface RenderHandle<TController extends RenderController = RenderController> {
+  controller: TController;
   dispose(): void;
 }
 
@@ -57,6 +113,11 @@ interface BaseRenderOptions {
   selectable?: boolean;
   navigation?: Partial<RenderNavigationOptions>;
   onProbe?: (event: ProbeEvent) => void;
+}
+
+interface FootprintRenderOptions extends BaseRenderOptions {
+  onLayersChange?: (layers: FootprintLayerState[]) => void;
+  onMeasure?: (state: FootprintMeasureState) => void;
 }
 
 export interface EcadRenderer {
@@ -68,8 +129,8 @@ export interface EcadRenderer {
   ): Promise<RenderHandle>;
   renderFootprint(
     footprint: unknown,
-    options: BaseRenderOptions,
-  ): Promise<RenderHandle>;
+    options: FootprintRenderOptions,
+  ): Promise<RenderHandle<FootprintRenderController | RenderController>>;
 }
 
 /**
