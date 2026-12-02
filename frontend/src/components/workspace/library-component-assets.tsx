@@ -12,6 +12,7 @@ import type { CatalogAsset, CatalogComponent, CatalogRepresentation } from "@/ty
 import { createRepresentation, deleteRepresentation, updateRepresentation } from "./catalog-client";
 import type { AssetType } from "./library-component-asset-dialog";
 import { EmptyState, PanelCard, formatBytes, shortHash } from "./library-component-chrome";
+import { validationEvidenceKey } from "./library-footprint-geometry";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
 
@@ -333,7 +334,7 @@ export function AssetsPanel({
         </div>
         <PanelCard title={previewed ? `Preview · ${previewed.label}` : "Preview"} className="self-start xl:sticky xl:top-0">
           {symbolAssetId || footprintAssetId ? (
-            <LibraryPreviewPair label={component.name} symbolAssetId={symbolAssetId} footprintAssetId={footprintAssetId} />
+            <LibraryPreviewPair label={component.name} symbolAssetId={symbolAssetId} footprintAssetId={footprintAssetId} componentId={component.id} revisionId={component.revision_id} validationKey={validationEvidenceKey(component)} />
           ) : (
             <EmptyState icon={Layers3} title="Nothing to preview" />
           )}

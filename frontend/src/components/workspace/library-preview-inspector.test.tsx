@@ -80,6 +80,27 @@ vi.mock("./library-asset-renderer", async () => {
 });
 
 describe("LibraryPreviewPair", () => {
+  it("releases a latched probe on Escape before it closes the dialog", async () => {
+    render(
+      <LibraryPreviewPair
+        label="Test component"
+        symbolAssetId="symbol-a"
+        footprintAssetId="footprint-a"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Expand paired preview" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Latch pin 1" }));
+    expect(await within(dialog).findByText("Pin 1 ↔ Pad 1")).toBeInTheDocument();
+
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Latch pin 1" }), { key: "Escape" });
+    await waitFor(() => expect(within(dialog).queryByText("Pin 1 ↔ Pad 1")).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Latch pin 1" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("opens the expanded session with the embedded latch and symbol unit", async () => {
     render(
       <LibraryPreviewPair
