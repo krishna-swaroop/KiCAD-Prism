@@ -174,6 +174,19 @@ symbol and footprint directly. Choose a representation to see its symbol and foo
 together. Select a pin in the symbol or a pad in the footprint to highlight
 the matching item in the other. Pan and zoom inside the preview.
 
+Select the expand control to open the larger view. There, the footprint has
+these extra tools:
+
+- **Layers**: show or hide each layer that the footprint uses, or select
+  **Front**, **Back**, **Copper** or **All**. Select a layer name to show
+  only that layer.
+- **Measure** (or Ctrl+Shift+M; Cmd+Shift+M on macOS): click two points. The
+  pointer snaps to pad centers and edges. The distance is in millimetres.
+  Press Escape to clear the points, and again to stop measuring.
+- **Pad table**: the type, shape, position, size, drill, layers, and mask and
+  paste margins of each pad, with its distance to the courtyard after KLC
+  validation. Select a pad number to highlight that pad and its pin.
+
 A preview is for inspection only. It is not approval evidence.
 
 The other tabs are **Revisions / Compare** (earlier revisions and what
@@ -186,8 +199,9 @@ QA reviewers work from **Release Queue**, which lists components that are
 **Awaiting QA** or **Ready to release**. Filter by stage, then open a component.
 
 1. Open the component's **Release Review** tab.
-2. Check the evidence: required CAD assets, KLC validation, visual evidence,
-   sourcing identity and the revision manifest.
+2. Check the evidence: required CAD assets, KLC validation, courtyard
+   clearance, pad pitch, visual evidence, sourcing identity and the revision
+   manifest. **Footprint data** under the checklist shows the pad table.
 3. Select **Move to Approved**, or **Request changes** to send it back.
 4. Write a review note. A note is required for both approving and requesting
    changes from QA review.
@@ -216,6 +230,28 @@ Prism checks each symbol and footprint and shows the result in the catalog's
 validation column and on the **Release Review** tab. Depending on the server
 setting, failures are ignored, shown as warnings, or block release. Prism
 reports problems but never changes your files to fix them.
+
+For a footprint, the same check also measures the footprint with KiCad:
+
+- **Courtyard clearance**: the smallest distance from the copper of the pads
+  and from the closed body outline on the fabrication layer to the courtyard
+  on the same side. Copper or a body outside the courtyard is an error. A
+  clearance less than 0.25 mm (0.15 mm for a part body smaller than 1.5 mm)
+  is an error; one 0.01 mm courtyard grid step is tolerated. KLC F5.3 also
+  recommends 1.0 mm for BGA and WLCSP, and 0.5 mm for connectors, crystals
+  and canned capacitors, chosen from the footprint name. Less than that is a
+  warning, because many KiCad library footprints use 0.25 mm there. Copper
+  on a side without a courtyard (a thermal land on the back of a front part,
+  for example) is not measured.
+- **Pad pitch**: rows of equal pads, and the smallest distance between pads
+  in each row. When the footprint name gives a pitch, for example `_P0.5mm`,
+  and no row has it, that is a warning: staggered rows and missing pins also
+  cause it, so check the footprint. When no row is found, Prism says so and
+  you check the pitch.
+
+Errors count like KLC errors; warnings show on the review and do not block. A footprint checked before Prism had
+these rules shows **Not validated** until you select **Validate** on the
+**Assets** tab; when KLC blocks release, so does this.
 
 The settings are described in [Configuration](/KiCAD-Prism/admin/configuration/).
 

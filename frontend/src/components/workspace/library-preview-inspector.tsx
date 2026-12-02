@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Maximize2, Minus, Plus, RotateCcw } from "lucide-react";
 
@@ -11,8 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  isFootprintController,
   symbolUnitLabel,
   type AssetSource,
+  type FootprintLayerState,
+  type FootprintMeasureState,
   type RenderController,
   type RenderNavigationOptions,
 } from "@/lib/ecad-renderer";
@@ -29,6 +32,11 @@ import {
   type LibraryProbeSelection,
   useLibraryCrossProbe,
 } from "./library-cross-probe";
+import {
+  FootprintDataPanel,
+  FootprintInspectionRail,
+  useComponentFootprintGeometry,
+} from "./library-footprint-inspection";
 
 function LibraryLivePreviewViewport({
   controller,
@@ -133,6 +141,7 @@ function LivePreviewPane({
   onUnitChange,
   className,
   loadAsset,
+  inspect = false,
 }: {
   assetId?: string;
   kind: "symbol" | "footprint";
@@ -143,9 +152,15 @@ function LivePreviewPane({
   onUnitChange?: (unit: number) => void;
   className?: string;
   loadAsset?: (url: string) => Promise<string>;
+  /** Show the footprint's layers and measure beside it. */
+  inspect?: boolean;
 }) {
   const [controller, setController] = useState<RenderController | null>(null);
   const [units, setUnits] = useState(1);
+  const [layers, setLayers] = useState<FootprintLayerState[] | null>(null);
+  const [measure, setMeasure] = useState<FootprintMeasureState | null>(null);
+  const footprintController =
+    inspect && kind === "footprint" && isFootprintController(controller) ? controller : null;
   const clearProbe = useLibraryCrossProbe()?.clear;
   if (!assetId) {
     return (
@@ -173,23 +188,34 @@ function LivePreviewPane({
           }}
         />
       ) : null}
-      <LibraryLivePreviewViewport
-        controller={controller}
-        className="min-h-0 flex-1"
-      >
-        <LibraryAssetRenderer
-          key={assetId}
-          assetId={assetId}
-          kind={kind}
-          label={label}
-          source={source}
-          navigation={navigation}
-          unit={unit}
-          onUnitsChange={setUnits}
-          onControllerChange={setController}
-          loadAsset={loadAsset}
-        />
-      </LibraryLivePreviewViewport>
+      <div className="flex min-h-0 flex-1 gap-3">
+        <LibraryLivePreviewViewport
+          controller={controller}
+          className="min-h-0 min-w-0 flex-1"
+        >
+          <LibraryAssetRenderer
+            key={assetId}
+            assetId={assetId}
+            kind={kind}
+            label={label}
+            source={source}
+            navigation={navigation}
+            unit={unit}
+            onUnitsChange={setUnits}
+            onControllerChange={setController}
+            onLayersChange={setLayers}
+            onMeasure={setMeasure}
+            loadAsset={loadAsset}
+          />
+        </LibraryLivePreviewViewport>
+        {footprintController ? (
+          <FootprintInspectionRail
+            controller={footprintController}
+            layers={layers ?? footprintController.layers()}
+            measure={measure}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -205,6 +231,12 @@ export interface LibraryPreviewPairProps {
   footprintMeta?: string;
   className?: string;
   loadAsset?: (url: string) => Promise<string>;
+  /** A catalog component: its validation gives the footprint checks. */
+  componentId?: string;
+  /** The revision on view; evidence of another revision is not shown. */
+  revisionId?: string;
+  /** `validationEvidenceKey` of the component: a new run reads the evidence again. */
+  validationKey?: string;
 }
 
 function LibraryPreviewPanes({
@@ -265,6 +297,7 @@ function LibraryPreviewPanes({
           navigation={navigation}
           className={expandedView ? "min-h-0 flex-1" : paneClassName}
           loadAsset={loadAsset}
+          inspect={expandedView}
         />
       </div>
     </div>
@@ -282,8 +315,21 @@ function LibraryPreviewPairSession({
   footprintMeta,
   className,
   loadAsset,
+  componentId,
+  revisionId,
+  validationKey,
 }: LibraryPreviewPairProps) {
   const [expanded, setExpanded] = useState(false);
+  // The probe latched inside the dialog. While there is one, Escape releases
+  // it and does not close the dialog.
+  const dialogLatchedRef = useRef<LibraryProbeSelection | null>(null);
+  const geometry = useComponentFootprintGeometry(
+    componentId,
+    revisionId,
+    footprintAssetId,
+    expanded && source === "catalog",
+    validationKey,
+  );
   const [latchedProbe, setLatchedProbe] =
     useState<LibraryProbeSelection | null>(null);
   const [symbolUnit, setSymbolUnit] = useState(1);
@@ -309,7 +355,10 @@ function LibraryPreviewPairSession({
             size="icon-sm"
             variant="ghost"
             aria-label="Expand paired preview"
-            onClick={() => setExpanded(true)}
+            onClick={() => {
+              dialogLatchedRef.current = latchedProbe;
+              setExpanded(true);
+            }}
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </Button>
@@ -337,10 +386,20 @@ function LibraryPreviewPairSession({
           changed the badge on the page underneath. The dialog unmounts its
           children when closed, so nothing here is registered until it opens. */}
       <Dialog open={expanded} onOpenChange={setExpanded}>
-        <DialogContent className="flex h-[85vh] max-w-6xl flex-col overflow-hidden p-0">
+        <DialogContent
+          className="flex h-[85vh] max-w-6xl flex-col overflow-hidden p-0"
+          onEscapeKeyDown={(event) => {
+            // Radix sees Escape first (document capture). Keep the dialog
+            // open; the probe session below then releases the probe.
+            if (dialogLatchedRef.current) event.preventDefault();
+          }}
+        >
           <LibraryCrossProbeProvider
             resetKey={resetKey}
             initialLatched={latchedProbe}
+            onLatchedChange={(probe) => {
+              dialogLatchedRef.current = probe;
+            }}
             className="flex min-h-0 flex-1 flex-col gap-4 p-6"
           >
             <DialogHeader className="shrink-0 pr-8">
@@ -367,6 +426,17 @@ function LibraryPreviewPairSession({
               expandedView
               loadAsset={loadAsset}
             />
+            {footprintAssetId ? (
+              <section className="flex max-h-[30%] min-h-0 shrink-0 flex-col" aria-label="Footprint pads">
+                <FootprintDataPanel
+                  footprintAssetId={footprintAssetId}
+                  source={source}
+                  loadAsset={loadAsset}
+                  result={geometry.result}
+                  resultError={geometry.error}
+                />
+              </section>
+            ) : null}
           </LibraryCrossProbeProvider>
         </DialogContent>
       </Dialog>

@@ -7,12 +7,15 @@ import {
   loadEcadRenderer,
   symbolUnitCount,
   type AssetSource,
+  type FootprintLayerState,
+  type FootprintMeasureState,
   type RenderController,
   type RenderHandle,
   type RenderNavigationOptions,
 } from "@/lib/ecad-renderer";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import { useLibraryCrossProbe } from "./library-cross-probe";
 
@@ -64,6 +67,8 @@ export function LibraryAssetRenderer({
   unit = 1,
   navigation = EMBEDDED_PREVIEW_NAVIGATION,
   onControllerChange,
+  onLayersChange,
+  onMeasure,
   loadAsset = loadAssetText,
 }: {
   assetId: string;
@@ -77,6 +82,10 @@ export function LibraryAssetRenderer({
   unit?: number;
   navigation?: RenderNavigationOptions;
   onControllerChange?: (controller: RenderController | null) => void;
+  /** Footprint only: the layer list after each change through the controller. */
+  onLayersChange?: (layers: FootprintLayerState[]) => void;
+  /** Footprint only: each change of the measure points. */
+  onMeasure?: (state: FootprintMeasureState) => void;
   loadAsset?: (url: string) => Promise<string>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -87,6 +96,10 @@ export function LibraryAssetRenderer({
   const crossProbe = useLibraryCrossProbe();
   const registerProbe = crossProbe?.register;
   const handleProbe = crossProbe?.handleProbe;
+  // Read through refs: a new callback from the parent must not re-render the
+  // footprint and lose its view.
+  const layersChangeRef = useCommittedRef(onLayersChange);
+  const measureRef = useCommittedRef(onMeasure);
 
   const url = useMemo(
     () => assetContentUrl(source, assetId),
@@ -135,7 +148,14 @@ export function LibraryAssetRenderer({
           onUnitsChange?.(1);
           nextHandle = await renderer.renderFootprint(
             renderer.parseFootprint(text),
-            { canvas, selectable: true, navigation, onProbe: handleProbe },
+            {
+              canvas,
+              selectable: true,
+              navigation,
+              onProbe: handleProbe,
+              onLayersChange: (layers) => layersChangeRef.current?.(layers),
+              onMeasure: (state) => measureRef.current?.(state),
+            },
           );
         }
         if (cancelled) {
@@ -173,6 +193,8 @@ export function LibraryAssetRenderer({
     onControllerChange,
     loadAsset,
     retryNonce,
+    layersChangeRef,
+    measureRef,
   ]);
 
   // Unmount is the only place the last render is torn down; the effect above

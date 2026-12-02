@@ -1077,6 +1077,18 @@ jobs:
             release-studio-live-kicad:ci \
             -m tests.release_studio_live_runner
 
+      - name: Run footprint geometry live KiCad tests
+        # The catalog footprint check runs pcbnew in KiCad's Python, not in the
+        # backend venv. Run it in the image the way the product launches it;
+        # PRISM_REQUIRE_KICAD_PYTHON turns a missing pcbnew into a failure.
+        run: |
+          docker run --rm \
+            --platform linux/amd64 \
+            --env PRISM_REQUIRE_KICAD_PYTHON=1 \
+            --entrypoint /app/venv/bin/python \
+            release-studio-live-kicad:ci \
+            -m unittest -v tests.test_catalog_footprint_geometry_kicad
+
   quality-gate:
     name: Quality gate
     if: ${{ always() }}

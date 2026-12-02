@@ -108,6 +108,11 @@ KICAD_IMPORT_SITES: dict[str, Site] = {
         f"{_LIBRARY_TEXT}: projects stored library text into catalog rows",
         text=True,
     ),
+    "app.services.catalog.footprint_geometry_probe": Site(
+        "pcbnew runs in its own subprocess to measure a footprint's courtyard "
+        "clearance and pads for KLC validation; the API process never loads it",
+        parsers=frozenset({"pcbnew"}),
+    ),
     "app.services.kicad_footprint_normalizer": Site(
         "pcbnew runs in its own subprocess to flip a library footprint into the "
         "catalog asset store; the API process never loads it",

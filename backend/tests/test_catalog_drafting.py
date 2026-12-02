@@ -209,6 +209,26 @@ class DraftCheckTests(unittest.TestCase):
         self.assertEqual(result["kicad_message"], "Unable to load library")
         self.assertEqual(kicad.calls[0][:3], ["sym", "upgrade", "--force"])
 
+    def test_footprint_geometry_evidence_fits_the_draft_response(self) -> None:
+        # The geometry finding carries its measurement as an object; the draft
+        # response gives finding details as text.
+        evidence = {
+            "severity": "info",
+            "rule_code": "PRISM-FP-GEOMETRY",
+            "rule_url": "",
+            "message": "PRISM-FP-GEOMETRY: Footprint geometry measured with KiCad",
+            "details": [{"limit": {"value": 0.25}, "pads": []}],
+            "object_name": "F",
+        }
+        with patch.object(
+            draft_checks.CatalogKlcValidation, "run_checker", return_value=("passed", 0, [evidence], "", "")
+        ):
+            result = draft_checks.check_draft(
+                StubKicad(ToolResult(0)), asset_type="footprint", file_name="f.kicad_mod", payload=b'(footprint "F")'
+            )
+        klc = catalog_drafting.DraftKlcResult.model_validate(result["klc"])
+        self.assertEqual(klc.findings[0].details, ['{"limit":{"value":0.25},"pads":[]}'])
+
     def test_only_symbols_and_footprints_are_checked(self) -> None:
         with self.assertRaises(ValueError):
             draft_checks.check_draft(StubKicad(ToolResult(0)), asset_type="3dmodel", file_name="m.step", payload=b"x")

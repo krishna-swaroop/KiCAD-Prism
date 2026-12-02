@@ -1,0 +1,7 @@
+(footprint "Oval_THT"
+  (version 20240108)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_rect (start -1.25 -1.75) (end 1.25 1.75) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" thru_hole oval (at 0 0) (size 1.5 2.5) (drill oval 0.8 1.6) (layers "*.Cu" "*.Mask"))
+)
