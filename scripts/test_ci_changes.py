@@ -32,6 +32,16 @@ class CiChangesTest(unittest.TestCase):
         self.assertIn("image", jobs("backend/sim-engines.lock.json"))
         self.assertEqual(jobs("backend/Dockerfile"), {"backend", "deps", "image", "image_live"})
 
+    def test_the_footprint_geometry_check_runs_its_live_kicad_tests(self) -> None:
+        for path in (
+            "backend/app/services/catalog/footprint_geometry_probe.py",
+            "backend/tests/test_catalog_footprint_geometry_kicad.py",
+            "backend/tests/fixtures/footprint_geometry/Geometry.pretty/Rect_Pad.kicad_mod",
+            "backend/app/services/kicad_tools.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("image_live", jobs(path))
+
     def test_files_read_by_name_from_another_area_run_that_area_too(self) -> None:
         self.assertIn("agent", jobs("backend/app/services/kicad_noise_service.py"))  # tools/tests/test_gitignore
 

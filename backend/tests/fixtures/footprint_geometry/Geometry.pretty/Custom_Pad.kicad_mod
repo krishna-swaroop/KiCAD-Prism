@@ -1,0 +1,9 @@
+(footprint "Custom_Pad"
+  (version 20240108)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_rect (start -1 -1) (end 3 1.5) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Paste" "F.Mask")
+    (options (clearance outline) (anchor circle))
+    (primitives (gr_poly (pts (xy 0 0) (xy 2 0) (xy 2 0.5) (xy 0 0.5)) (width 0) (fill yes))))
+)

@@ -15,6 +15,7 @@ import uuid
 from xml.etree import ElementTree
 
 from app.core.config import settings
+from app.services.catalog import footprint_geometry
 from app.services.catalog.component_read_models import (
     KLC_RELEASE_GATE_VALUES,
     VALIDATION_STATUS_FAILED,
@@ -291,9 +292,37 @@ class CatalogKlcValidation:
     ) -> tuple[str, int | None, list[dict[str, Any]], str, str]:
         """Run the KLC checker on one file: ``(status, exit_code, findings, stdout, stderr)``.
 
+        A footprint also gets the Prism geometry findings (courtyard clearance
+        and pad pitch, ``footprint_geometry``). Their errors fail the run like
+        KLC errors, also when the KLC checker was skipped: ``failed`` blocks
+        the release under every gate that blocks at all.
+
         Persists nothing, so a draft that is not in the catalog yet can be
         checked the same way a revision's asset is.
         """
+        status, exit_code, findings, stdout, stderr = cls._run_klc_checker(
+            asset_type, file_path, junit_path, object_name=object_name
+        )
+        if asset_type != "footprint":
+            return status, exit_code, findings, stdout, stderr
+        geometry = footprint_geometry.check_footprint(file_path, object_name=object_name)
+        if any(finding["severity"] == VALIDATION_SEVERITY_ERROR for finding in geometry):
+            status = VALIDATION_STATUS_FAILED
+        elif status == VALIDATION_STATUS_PASSED and any(
+            finding["severity"] == VALIDATION_SEVERITY_WARNING for finding in geometry
+        ):
+            status = VALIDATION_STATUS_WARNING
+        return status, exit_code, [*findings, *geometry], stdout, stderr
+
+    @classmethod
+    def _run_klc_checker(
+        cls,
+        asset_type: str,
+        file_path: Path,
+        junit_path: Path,
+        *,
+        object_name: str,
+    ) -> tuple[str, int | None, list[dict[str, Any]], str, str]:
         checker = cls.checker_path(asset_type)
         findings: list[dict[str, Any]] = []
         stdout = ""
@@ -385,6 +414,10 @@ class CatalogKlcValidation:
         junit_path = report_dir / "report.junit.xml"
         json_path = report_dir / "report.json"
         tool_version = self.tool_version()
+        if asset_type == "footprint":
+            # Records which geometry rules judged this run (see
+            # ``component_read_models``: a footprint run without it is stale).
+            tool_version = " ".join(filter(None, [tool_version, footprint_geometry.GEOMETRY_RULES]))
         status, exit_code, findings, stdout, stderr = self.run_checker(
             asset_type,
             Path(str(asset["canonical_path"])),

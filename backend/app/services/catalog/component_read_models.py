@@ -6,6 +6,7 @@ from typing import Any, Mapping
 
 from app.core.config import settings
 from app.services.catalog.asset_types import PLACE_REQUIRED_ASSET_TYPES
+from app.services.catalog.footprint_geometry import footprint_run_is_current
 from app.services.catalog.inventory_policy import aggregate_inventory_locations
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import (
@@ -573,6 +574,10 @@ class CatalogComponentReadModels:
             run = latest.get(asset_id)
             validation = self.validation_run_payload(run) if run else None
             status = str(run["status"]) if run else VALIDATION_STATUS_NOT_RUN
+            if run and not footprint_run_is_current(str(asset["asset_type"]), str(run["tool_version"] or "")):
+                # A footprint run from before the geometry rules, or under other
+                # rules, did not check the courtyard clearance and pitch.
+                status = VALIDATION_STATUS_NOT_RUN
             statuses.append(status)
             if run:
                 error_count += int(run["error_count"] or 0)
@@ -591,14 +596,16 @@ class CatalogComponentReadModels:
 
         if not relevant_assets:
             status = VALIDATION_STATUS_NOT_RUN
+        # The states that block a release come first: a warning on one asset
+        # must not hide an asset that was not checked.
         elif VALIDATION_STATUS_FAILED in statuses:
             status = VALIDATION_STATUS_FAILED
-        elif VALIDATION_STATUS_WARNING in statuses:
-            status = VALIDATION_STATUS_WARNING
         elif VALIDATION_STATUS_SKIPPED in statuses:
             status = VALIDATION_STATUS_SKIPPED
         elif VALIDATION_STATUS_NOT_RUN in statuses:
             status = VALIDATION_STATUS_NOT_RUN
+        elif VALIDATION_STATUS_WARNING in statuses:
+            status = VALIDATION_STATUS_WARNING
         else:
             status = VALIDATION_STATUS_PASSED
 

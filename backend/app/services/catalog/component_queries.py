@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.catalog.footprint_geometry import GEOMETRY_RULES
 from app.services.catalog.metadata_normalization import dedupe
 from app.services.catalog.component_read_models import (
     CatalogComponentReadModels,
@@ -154,6 +155,16 @@ class CatalogComponentQueries:
                 f"AND asset_validation_any.asset_type IN ('symbol', 'footprint'))"
             )
 
+            def current_status(run: str, suffix: str) -> str:
+                # As in the read model: a footprint run without the current
+                # geometry rules did not check the courtyard and pitch.
+                return (
+                    f"CASE WHEN asset_validation_{suffix}.asset_type = 'footprint' "
+                    f"AND NOT ('{GEOMETRY_RULES}' = ANY(regexp_split_to_array("
+                    f"COALESCE({run}.tool_version, ''), '[[:space:]]+'))) "
+                    f"THEN '{VALIDATION_STATUS_NOT_RUN}' ELSE {run}.status END"
+                )
+
             def latest_status_exists(status: str, suffix: str) -> str:
                 # Scope runs to the revision (direct or inherited evidence). Matching
                 # by asset_id alone incorrectly picks status from unrelated revisions.
@@ -163,14 +174,14 @@ class CatalogComponentQueries:
                     f"WHERE ra_validation_{suffix}.revision_id = {revision_ref}.id "
                     f"AND asset_validation_{suffix}.asset_type IN ('symbol', 'footprint') "
                     f"AND COALESCE(("
-                    f"SELECT avr_validation_{suffix}.status "
+                    f"SELECT {current_status(f'avr_validation_{suffix}', suffix)} "
                     f"FROM asset_validation_runs avr_validation_{suffix} "
                     f"WHERE avr_validation_{suffix}.revision_id = {revision_ref}.id "
                     f"AND avr_validation_{suffix}.asset_id = asset_validation_{suffix}.id "
                     f"ORDER BY avr_validation_{suffix}.finished_at DESC, avr_validation_{suffix}.created_at DESC "
                     f"LIMIT 1"
                     f"), COALESCE(("
-                    f"SELECT inherited_run_{suffix}.status "
+                    f"SELECT {current_status(f'inherited_run_{suffix}', suffix)} "
                     f"FROM revision_validation_evidence_links inherited_link_{suffix} "
                     f"JOIN asset_validation_runs inherited_run_{suffix} "
                     f"  ON inherited_run_{suffix}.id = inherited_link_{suffix}.source_run_id "
@@ -185,16 +196,20 @@ class CatalogComponentQueries:
             skipped_exists = latest_status_exists(VALIDATION_STATUS_SKIPPED, "skipped")
             not_run_exists = latest_status_exists(VALIDATION_STATUS_NOT_RUN, "not_run")
 
+            # The read model's precedence: the states that block a release
+            # come first, so a warning never hides an unchecked asset.
             if validation_status == VALIDATION_STATUS_FAILED:
                 filters.append(failed_exists)
-            elif validation_status == VALIDATION_STATUS_WARNING:
-                filters.append(f"NOT {failed_exists} AND {warning_exists}")
             elif validation_status == VALIDATION_STATUS_SKIPPED:
-                filters.append(f"NOT {failed_exists} AND NOT {warning_exists} AND {skipped_exists}")
+                filters.append(f"NOT {failed_exists} AND {skipped_exists}")
             elif validation_status == VALIDATION_STATUS_NOT_RUN:
                 filters.append(
                     f"(NOT {relevant_assets_exist} OR "
-                    f"(NOT {failed_exists} AND NOT {warning_exists} AND NOT {skipped_exists} AND {not_run_exists}))"
+                    f"(NOT {failed_exists} AND NOT {skipped_exists} AND {not_run_exists}))"
+                )
+            elif validation_status == VALIDATION_STATUS_WARNING:
+                filters.append(
+                    f"NOT {failed_exists} AND NOT {skipped_exists} AND NOT {not_run_exists} AND {warning_exists}"
                 )
             elif validation_status == VALIDATION_STATUS_PASSED:
                 filters.append(
