@@ -34,13 +34,24 @@ DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def display_name(provider: str | None) -> str:
+def display_name(provider: str | None, *, instance_kind: str | None = None) -> str:
     """Human name for a provider id, e.g. ``gitlab`` -> ``GitLab``."""
 
     key = (provider or "").strip().casefold()
     if key == "github.com":
         key = "github"
+    if key == "gitea" and (instance_kind or "").strip().casefold() == "forgejo":
+        return DISPLAY_NAMES["forgejo"]
     return DISPLAY_NAMES.get(key, key.title() or "the tracker")
+
+
+def effective_provider(provider: str | None, instance_kind: str | None = None) -> str:
+    """Effective provider label for issue paths (``gitea`` + ``forgejo`` -> ``forgejo``)."""
+
+    raw = (provider or "").strip()
+    if raw.casefold() == "gitea" and (instance_kind or "").strip().casefold() == "forgejo":
+        return "forgejo"
+    return raw
 
 
 @dataclass(frozen=True)
@@ -314,6 +325,89 @@ GITLAB = ProviderKit(
 )
 
 
+# --- Forgejo (confirmed Forgejo instances under provider=gitea) --------------
+
+
+def _forgejo_auth(connector: Mapping[str, Any], material: Mapping[str, Any], http: Any = None) -> Any:
+    from app.services.trackers.forgejo_auth import ForgejoBotAuth, ForgejoBotCredentials
+
+    creds = ForgejoBotCredentials(
+        access_token=str(material.get("accessToken") or material.get("access_token") or ""),
+        base_url=str(connector.get("base_url") or ""),
+    )
+    return ForgejoBotAuth(creds, http=http) if http is not None else ForgejoBotAuth(creds)
+
+
+def _forgejo_issue_adapter(connector: Mapping[str, Any], material: Mapping[str, Any], http: Any = None) -> Any:
+    from app.services.trackers.forgejo_issues import ForgejoIssueAdapter
+
+    auth = _forgejo_auth(connector, material, http)
+    return ForgejoIssueAdapter(
+        auth,
+        http=auth.http,
+        bot_user_id=str(connector.get("bot_forge_user_id") or ""),
+        bot_login=str(connector.get("bot_login") or ""),
+    )
+
+
+def _forgejo_comment_adapter(issue_adapter: Any, connector: Mapping[str, Any]) -> Any:
+    from app.services.trackers.forgejo_comments import ForgejoCommentAdapter
+
+    return ForgejoCommentAdapter(
+        issue_adapter.auth,
+        http=issue_adapter.http,
+        bot_user_id=str(connector.get("bot_forge_user_id") or ""),
+        bot_login=str(connector.get("bot_login") or ""),
+    )
+
+
+def _forgejo_web_root(connector: Mapping[str, Any]) -> str:
+    from app.services.trackers.forgejo_auth import web_root_for
+
+    return web_root_for(str(connector.get("base_url") or ""))
+
+
+def _forgejo_issue_url(connector: Mapping[str, Any], container_path: str, number: Any) -> str:
+    return f"{_forgejo_web_root(connector)}/{_repo_path(container_path)}/issues/{number}"
+
+
+def _forgejo_comment_url(connector: Mapping[str, Any], container_path: str, number: Any, comment_id: str) -> str:
+    return f"{_forgejo_issue_url(connector, container_path, number)}#issuecomment-{comment_id}"
+
+
+def _forgejo_test(connector: Mapping[str, Any], material: Mapping[str, Any]) -> dict[str, Any]:
+    return _forgejo_auth(connector, material).test_connection()
+
+
+def _forgejo_repositories(connector: Mapping[str, Any], material: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return _forgejo_auth(connector, material).list_repositories()
+
+
+def _forgejo_webhook() -> WebhookCodec:
+    from app.services.trackers import forgejo_webhooks as hooks
+
+    return WebhookCodec(
+        delivery_id=hooks.delivery_id,
+        event_type=hooks.event_type,
+        verify=hooks.verify_signature,
+        parse=hooks.parse_forgejo_event,
+    )
+
+
+FORGEJO = ProviderKit(
+    provider="gitea",
+    credential_fields=("accessToken",),
+    credential_aliases={"accessToken": "access_token"},
+    credential_error="A Forgejo bot access token is required.",
+    issue_adapter=_forgejo_issue_adapter,
+    comment_adapter=_forgejo_comment_adapter,
+    test_connection=_forgejo_test,
+    list_repositories=_forgejo_repositories,
+    issue_web_url=_forgejo_issue_url,
+    comment_web_url=_forgejo_comment_url,
+)
+
+
 # --- Hosts: instance validation and account linking --------------------------
 
 
@@ -338,10 +432,21 @@ class HostKit:
     # credentials it counts as revoked.
     links_without_credentials: bool = True
     issues: Optional[ProviderKit] = None
+    # When set, only these instance kinds may publish issues (e.g. confirmed
+    # ``forgejo`` instances under ``provider=gitea`` while ``self-hosted`` stays
+    # account-linking only).
+    issue_instance_kinds: Optional[tuple[str, ...]] = None
 
     @property
     def linking_only(self) -> bool:
         return self.issues is None
+
+    def supports_issues(self, instance_kind: str | None = None) -> bool:
+        if self.issues is None:
+            return False
+        if self.issue_instance_kinds is None:
+            return True
+        return (instance_kind or "").strip() in self.issue_instance_kinds
 
 
 def _github_validate(instance_kind: str, base_url: str) -> None:
@@ -432,22 +537,31 @@ GITLAB_HOST = HostKit(
     identity_adapter=_gitlab_identity,
     issues=GITLAB,
 )
-# Account linking only; one kit serves Gitea and Forgejo servers.
+# One kit serves Gitea and Forgejo servers. Legacy/unconfirmed ``self-hosted``
+# connections stay account-linking only; confirmed ``forgejo`` instances enable
+# issue publishing while preserving connector ids and linked user identities.
 GITEA_HOST = HostKit(
     provider="gitea",
-    instance_kinds=("self-hosted",),
+    instance_kinds=("self-hosted", "forgejo"),
     default_host="",
     nested_paths=False,
     validate_instance=_gitea_validate,
     oauth_app=_gitea_oauth_app,
     identity_adapter=_gitea_identity,
+    issues=FORGEJO,
+    issue_instance_kinds=("forgejo",),
 )
 
 
 # --- Registry ---------------------------------------------------------------
 
 _HOSTS: dict[str, HostKit] = {kit.provider: kit for kit in (GITHUB_HOST, GITLAB_HOST, GITEA_HOST)}
-_WEBHOOK_FACTORIES: dict[str, Callable[[], WebhookCodec]] = {"github": _github_webhook, "gitlab": _gitlab_webhook}
+_WEBHOOK_FACTORIES: dict[str, Callable[[], WebhookCodec]] = {
+    "github": _github_webhook,
+    "gitlab": _gitlab_webhook,
+    "gitea": _forgejo_webhook,
+    "forgejo": _forgejo_webhook,
+}
 
 
 def host_kits() -> tuple[HostKit, ...]:
@@ -463,21 +577,31 @@ def host_kit(provider: str | None) -> HostKit:
     return kit
 
 
-def is_issue_provider(provider: str | None) -> bool:
+def is_issue_provider(provider: str | None, *, instance_kind: str | None = None) -> bool:
     kit = _HOSTS.get(provider or "")
-    return kit is not None and kit.issues is not None
+    return kit is not None and kit.supports_issues(instance_kind)
 
 
-def kit_for(provider: str | None) -> ProviderKit:
+def is_issue_connector(connector: Mapping[str, Any] | None) -> bool:
+    if not connector:
+        return False
+    return is_issue_provider(
+        str(connector.get("provider") or ""),
+        instance_kind=str(connector.get("instance_kind") or ""),
+    )
+
+
+def kit_for(provider: str | None, *, instance_kind: str | None = None) -> ProviderKit:
     """The issue kit for an issue-capable provider; refuses linking-only hosts by name."""
 
     host = _HOSTS.get(provider or "")
-    if host is not None and host.issues is not None:
+    if host is not None and host.issues is not None and host.supports_issues(instance_kind):
         return host.issues
     if (provider or "") in DISPLAY_NAMES:
         raise ProviderError(
             "capability_missing",
-            f"Issue publishing is not available for {display_name(provider)} yet; this host is for account linking.",
+            f"Issue publishing is not available for {display_name(provider, instance_kind=instance_kind)} yet; "
+            "this host is for account linking.",
         )
     raise ProviderError("invalid_request", f"Unknown tracker provider {provider!r}.")
 
@@ -488,23 +612,35 @@ def webhook_codec(provider: str | None) -> Optional[WebhookCodec]:
 
 
 def issue_adapter_for(connector: Mapping[str, Any], material: Mapping[str, Any], *, http: Any = None) -> Any:
-    return kit_for(str(connector.get("provider") or "")).issue_adapter(connector, material, http)
+    return kit_for(
+        str(connector.get("provider") or ""),
+        instance_kind=str(connector.get("instance_kind") or ""),
+    ).issue_adapter(connector, material, http)
 
 
 def comment_adapter_for(connector: Mapping[str, Any], issue_adapter: Any) -> Any:
-    return kit_for(str(connector.get("provider") or "")).comment_adapter(issue_adapter, connector)
+    return kit_for(
+        str(connector.get("provider") or ""),
+        instance_kind=str(connector.get("instance_kind") or ""),
+    ).comment_adapter(issue_adapter, connector)
 
 
 def issue_web_url(connector: Mapping[str, Any], container_path: str, number: Any) -> str:
     """Web page of an issue, used when the forge's response did not carry one."""
 
-    return kit_for(str(connector.get("provider") or "")).issue_web_url(connector, container_path, number)
+    return kit_for(
+        str(connector.get("provider") or ""),
+        instance_kind=str(connector.get("instance_kind") or ""),
+    ).issue_web_url(connector, container_path, number)
 
 
 def comment_web_url(connector: Mapping[str, Any], container_path: str, number: Any, comment_id: str) -> str:
     """Web page of a comment, used when the forge's response did not carry one."""
 
-    kit = kit_for(str(connector.get("provider") or ""))
+    kit = kit_for(
+        str(connector.get("provider") or ""),
+        instance_kind=str(connector.get("instance_kind") or ""),
+    )
     return kit.comment_web_url(connector, container_path, number, comment_id)
 
 
@@ -517,6 +653,7 @@ def _repo_path(container_path: str) -> str:
 
 __all__ = [
     "DISPLAY_NAMES",
+    "FORGEJO",
     "GITEA_HOST",
     "GITHUB",
     "GITHUB_HOST",
@@ -528,8 +665,10 @@ __all__ = [
     "comment_adapter_for",
     "comment_web_url",
     "display_name",
+    "effective_provider",
     "host_kit",
     "host_kits",
+    "is_issue_connector",
     "is_issue_provider",
     "issue_adapter_for",
     "issue_web_url",

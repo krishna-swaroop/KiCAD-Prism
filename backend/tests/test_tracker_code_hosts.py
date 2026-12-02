@@ -205,6 +205,52 @@ class CodeHostPostgresTests(unittest.TestCase):
         )
         self.assertTrue(all(isinstance(app, GitLabOAuthApp) for app in self.oauth_apps))
 
+    def test_upgrading_gitea_to_forgejo_preserves_connector_and_linked_identities(self) -> None:
+        gitea = self.connectors.create(
+            actor_user_id="u_admin",
+            provider="gitea",
+            instance_kind="self-hosted",
+            display_name="Codeberg",
+            base_url=CODEBERG,
+            credentials={"oauthClientId": "gt_app", "oauthClientSecret": "gt_secret"},
+        )
+        self.assertEqual(gitea["capabilities"], {"issues": False, "accountLinking": True})
+        self.assertEqual(gitea["status"], "linking-only")
+        # Unconfirmed Gitea instances refuse bot tokens.
+        with self.assertRaises(ProviderError) as refused:
+            self.connectors.update(
+                gitea["id"],
+                actor_user_id="u_admin",
+                credentials={"accessToken": "fj-bot-token"},
+            )
+        self.assertEqual(refused.exception.class_, "capability_missing")
+        # Link a user identity before confirming Forgejo.
+        user = session("designer", user_id="u_1", session_id="sid_1")
+        begun = run(
+            identity_api.begin_oauth(gitea["id"], request=_request(), returnTo="/?settings=accounts", user=user)
+        )
+        state = parse_qs(urlsplit(begun.authorizeUrl).query)["state"][0]
+        run(identity_api.oauth_callback(request=_request(), code="code", state=state, user=user))
+        before_identities = run(identity_api.list_identities(user=user))
+        self.assertEqual(len(before_identities), 1)
+        # Confirming Forgejo keeps connector id, OAuth app, and linked users intact.
+        upgraded = self.connectors.update(
+            gitea["id"],
+            actor_user_id="u_admin",
+            instance_kind="forgejo",
+            credentials={"accessToken": "fj-bot-token"},
+        )
+        self.assertEqual(upgraded["id"], gitea["id"])
+        self.assertEqual(upgraded["instanceKind"], "forgejo")
+        self.assertEqual(upgraded["capabilities"], {"issues": True, "accountLinking": True})
+        self.assertEqual(upgraded["status"], "needs-test")
+        self.assertEqual(
+            upgraded["webhookUrl"],
+            f"{self.settings.PUBLIC_BASE_URL}/api/trackers/webhooks/forgejo/{gitea['id']}",
+        )
+        after_identities = run(identity_api.list_identities(user=user))
+        self.assertEqual(after_identities, before_identities)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -168,6 +168,41 @@ class _GitLab(_Kit):
         }
 
 
+class _Forgejo(_Kit):
+    provider = "gitea"
+    host = "codeberg.example"
+    api = "https://codeberg.example/api/v1"
+    connector = {
+        "id": "cn_fj", "provider": "gitea", "instance_kind": "forgejo", "base_url": "https://codeberg.example",
+        "bot_forge_user_id": BOT_ID, "bot_login": "prism-bot",
+    }
+    material = {"accessToken": "fj-pat-fixture-not-a-credential"}
+    dest = Destination(
+        connectorId="cn_fj", containerKind="repo", containerPath="hw/board", remoteContainerId="77", generation=1
+    )
+
+    def issue_url(self, number: int) -> str:
+        return f"{self.api}/repos/hw/board/issues/{number}"
+
+    def issues_url(self) -> str:
+        return f"{self.api}/repos/hw/board/issues"
+
+    def comment_id(self, number: int, note: int) -> str:
+        return str(note)
+
+    def comment_url(self, number: int, note: int) -> str:
+        return f"{self.api}/repos/hw/board/issues/comments/{note}"
+
+    def issue_payload(self, number: int, *, body: str, author_id: str) -> dict[str, Any]:
+        login = "prism-bot" if author_id == BOT_ID else "ana"
+        return {
+            "id": 8000 + number, "number": number, "title": "Fix the TVS diode", "body": body,
+            "state": "open", "html_url": f"https://codeberg.example/hw/board/issues/{number}",
+            "user": {"id": int(author_id), "login": login, "full_name": login},
+            "labels": [], "assignees": [], "updated_at": "2026-09-25T10:00:00Z",
+        }
+
+
 class _Forge:
     def __init__(self) -> None:
         self.routes: dict[tuple[str, str], list[tuple[_Raw, bool]]] = {}
@@ -277,9 +312,13 @@ class GitLabKitContractTests(KitContract, unittest.TestCase):
     kit_type = _GitLab
 
 
+class ForgejoKitContractTests(KitContract, unittest.TestCase):
+    kit_type = _Forgejo
+
+
 class KitCoverageTests(unittest.TestCase):
     def test_every_issue_capable_kit_runs_the_contract(self) -> None:
-        covered = {kit.kit_type.provider for kit in (GitHubKitContractTests, GitLabKitContractTests)}
+        covered = {kit.kit_type.provider for kit in (GitHubKitContractTests, GitLabKitContractTests, ForgejoKitContractTests)}
         issue_kits = {kit.provider for kit in providers.host_kits() if not kit.linking_only}
         self.assertEqual(covered, issue_kits)
 

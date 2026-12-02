@@ -47,6 +47,15 @@ const HOST_TERMS: Record<IssueHostProvider, {
         clientHint: "Confidential · scope read_user",
         clientIdPlaceholder: "",
     },
+    gitea: {
+        name: "Forgejo",
+        events: "Events: Issues, Issue comment",
+        callback: "Redirect URI",
+        clientId: "Client ID",
+        clientSecret: "Client Secret",
+        clientHint: "Confidential · scope read:user",
+        clientIdPlaceholder: "",
+    },
 };
 
 interface ConnectorDeliverySettingsProps {
@@ -55,6 +64,8 @@ interface ConnectorDeliverySettingsProps {
     credentials: ConnectorCredentialFields;
     setCredentials: Dispatch<SetStateAction<ConnectorCredentialFields>>;
     prismOrigin?: string;
+    oauthCallbackUrl?: string | null;
+    supportsWebhook?: boolean;
 }
 
 export function ConnectorDeliverySettings({
@@ -63,63 +74,74 @@ export function ConnectorDeliverySettings({
     credentials,
     setCredentials,
     prismOrigin,
+    oauthCallbackUrl: explicitCallbackUrl,
+    supportsWebhook = true,
 }: ConnectorDeliverySettingsProps) {
     const terms = HOST_TERMS[provider];
-    const [oauthOpen, setOauthOpen] = useState(Boolean(connector?.oauthClientConfigured));
+    const [oauthOpen, setOauthOpen] = useState(!supportsWebhook || Boolean(connector?.oauthClientConfigured));
 
     const webhookUrl = useMemo(() => {
         if (!connector?.id) return null;
-        return connector.webhookUrl ?? connectorWebhookPublicUrl(connector.id, prismOrigin, connector.provider);
-    }, [connector?.id, connector?.provider, connector?.webhookUrl, prismOrigin]);
+        const webhookProvider =
+            connector.provider === "gitea" && connector.instanceKind === "forgejo"
+                ? "forgejo"
+                : connector.provider;
+        return connector.webhookUrl ?? connectorWebhookPublicUrl(connector.id, prismOrigin, webhookProvider);
+    }, [connector?.id, connector?.instanceKind, connector?.provider, connector?.webhookUrl, prismOrigin]);
 
     const oauthCallbackUrl = useMemo(() => {
+        if (explicitCallbackUrl) return explicitCallbackUrl;
         if (!webhookUrl) return null;
         try {
             return `${new URL(webhookUrl).origin}/api/trackers/oauth/callback`;
         } catch {
             return null;
         }
-    }, [webhookUrl]);
+    }, [explicitCallbackUrl, webhookUrl]);
 
     return (
         <>
-            <FormSection
-                step={3}
-                title="Webhook"
-                description="Optional. Updates arrive instantly instead of every few minutes."
-                trailing={connector?.webhookConfigured ? <Badge variant="success">Configured</Badge> : <Badge variant="secondary">Optional</Badge>}
-            >
-                {connector?.id ? (
-                    <CopyField
-                        label="Webhook URL"
-                        value={webhookUrl}
-                        copyLabel="Copy webhook URL"
-                        hint={terms.events}
-                    />
-                ) : (
-                    <p className="text-[11px] text-muted-foreground">Available after the connection is created.</p>
-                )}
-                <div className="space-y-1.5">
-                    <Label htmlFor="tracker-webhook-secret">Webhook secret</Label>
-                    <Input
-                        id="tracker-webhook-secret"
-                        type="password"
-                        value={credentials.webhookSecret}
-                        onChange={(event) =>
-                            setCredentials((prev) => ({ ...prev, webhookSecret: event.target.value }))
-                        }
-                        placeholder={connector?.webhookConfigured ? credentialRotationHint(true) : `The same secret as on ${terms.name}`}
-                        autoComplete="off"
-                    />
-                </div>
-            </FormSection>
+            {supportsWebhook ? (
+                <>
+                    <FormSection
+                        step={3}
+                        title="Webhook"
+                        description="Optional. Updates arrive instantly instead of every few minutes."
+                        trailing={connector?.webhookConfigured ? <Badge variant="success">Configured</Badge> : <Badge variant="secondary">Optional</Badge>}
+                    >
+                        {connector?.id ? (
+                            <CopyField
+                                label="Webhook URL"
+                                value={webhookUrl}
+                                copyLabel="Copy webhook URL"
+                                hint={terms.events}
+                            />
+                        ) : (
+                            <p className="text-[11px] text-muted-foreground">Available after the connection is created.</p>
+                        )}
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tracker-webhook-secret">Webhook secret</Label>
+                            <Input
+                                id="tracker-webhook-secret"
+                                type="password"
+                                value={credentials.webhookSecret}
+                                onChange={(event) =>
+                                    setCredentials((prev) => ({ ...prev, webhookSecret: event.target.value }))
+                                }
+                                placeholder={connector?.webhookConfigured ? credentialRotationHint(true) : `The same secret as on ${terms.name}`}
+                                autoComplete="off"
+                            />
+                        </div>
+                    </FormSection>
 
-            <Separator />
+                    <Separator />
+                </>
+            ) : null}
 
             <Collapsible open={oauthOpen} onOpenChange={setOauthOpen}>
                 <div className="flex items-start justify-between gap-3">
                     <SectionHeading
-                        step={4}
+                        step={supportsWebhook ? 4 : 2}
                         title="Account linking"
                         description={`Optional. Lets people connect their ${terms.name} account.`}
                         trailing={connector?.oauthClientConfigured ? <Badge variant="success">Enabled</Badge> : <Badge variant="secondary">Optional</Badge>}

@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import { Check, Github, Gitlab, SquareKanban, Workflow, type LucideIcon } from "lucide-react";
+import { Check, Github, Gitlab, Server, SquareKanban, Workflow, type LucideIcon } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,6 +23,7 @@ interface TrackerOption {
 const TRACKERS: TrackerOption[] = [
     { id: "github", name: "GitHub Issues", icon: Github, supported: true },
     { id: "gitlab", name: "GitLab Issues", icon: Gitlab, supported: true },
+    { id: "gitea", name: "Forgejo Issues", icon: Server, supported: true },
     { id: "jira", name: "Jira", icon: SquareKanban, supported: false },
     { id: "linear", name: "Linear", icon: Workflow, supported: false },
 ];

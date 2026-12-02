@@ -27,7 +27,7 @@ import {
 } from "@/lib/trackers-client";
 import type { ConnectorTestResult, TrackerConnector } from "@/types/trackers";
 import { ConnectorDeliverySettings } from "./connector-delivery-settings";
-import { ConnectorIdentitySettings, isSelfHostedInstance } from "./connector-identity-settings";
+import { ConnectorIdentitySettings, instanceSupportsIssues, isSelfHostedInstance } from "./connector-identity-settings";
 import { ConnectorInstallationSettings } from "./connector-installation-settings";
 import { ConnectorTokenSettings } from "./connector-token-settings";
 import {
@@ -41,8 +41,8 @@ export { connectorWebhookPublicUrl } from "./connector-delivery-settings";
 
 export type ConnectorSettingsPhase = "loading" | "ready" | "empty" | "forbidden" | "offline" | "revoked";
 
-/** Code hosts that publish issues and share this editor. */
-export type IssueHostProvider = "github" | "gitlab";
+/** Code hosts that share the connector editor. */
+export type IssueHostProvider = "github" | "gitlab" | "gitea";
 
 export interface ConnectorCredentialFields {
     accessToken: string;
@@ -61,18 +61,29 @@ export interface ConnectorSettingsProps {
     isAdmin: boolean;
     /** Origin used to build the public webhook URL guidance (defaults to window.location.origin). */
     prismOrigin?: string;
+    /** Server-computed OAuth callback URL so admins can copy it before saving. */
+    oauthCallbackUrl?: string | null;
     className?: string;
     onConnectorChange?: (connector: TrackerConnector) => void;
 }
 
-/** Step-by-step GitHub App registration for deployers. */
+/** Step-by-step setup guides for deployers. */
 const DOCS = "https://krishna-swaroop.github.io/KiCAD-Prism";
 const SETUP_GUIDE: Record<IssueHostProvider, string> = {
     github: `${DOCS}/admin/github/`,
     gitlab: `${DOCS}/admin/gitlab/`,
+    gitea: `${DOCS}/admin/forgejo/`,
 };
-const DEFAULT_INSTANCE: Record<IssueHostProvider, string> = { github: "github.com", gitlab: "gitlab.com" };
-const PROVIDER_NAME: Record<IssueHostProvider, string> = { github: "GitHub", gitlab: "GitLab" };
+const DEFAULT_INSTANCE: Record<IssueHostProvider, string> = {
+    github: "github.com",
+    gitlab: "gitlab.com",
+    gitea: "forgejo",
+};
+const PROVIDER_NAME: Record<IssueHostProvider, string> = {
+    github: "GitHub",
+    gitlab: "GitLab",
+    gitea: "Gitea / Forgejo",
+};
 
 const EMPTY_CREDENTIALS: ConnectorCredentialFields = {
     accessToken: "",
@@ -129,6 +140,7 @@ export function ConnectorSettings({
     provider: requestedProvider = "github",
     isAdmin,
     prismOrigin,
+    oauthCallbackUrl,
     className,
     onConnectorChange,
 // react-doctor-disable-next-line prefer-useReducer - loading, credentials and lifecycle flags are independent async surfaces
@@ -147,8 +159,17 @@ export function ConnectorSettings({
     const [testResult, setTestResult] = useState<ConnectorTestResult | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
     const phase = connectorPhase(isAdmin, connector, loading, offline);
-    const provider: IssueHostProvider = connector?.provider === "gitlab" ? "gitlab" : connector ? "github" : requestedProvider;
+    const provider: IssueHostProvider =
+        connector?.provider === "gitlab"
+            ? "gitlab"
+            : connector?.provider === "gitea"
+              ? "gitea"
+              : connector
+                ? "github"
+                : requestedProvider;
     const selfHosted = isSelfHostedInstance(provider, instanceKind);
+    const supportsIssues = instanceSupportsIssues(provider, instanceKind);
+    const canChangeInstance = !connector?.id || (provider === "gitea" && connector.instanceKind === "self-hosted");
 
     // The host may pass a new callback on every render. Reading it through a
     // ref keeps the load effect below from re-running (and re-notifying the
@@ -207,10 +228,14 @@ export function ConnectorSettings({
         setSaving(true);
         setFormError(null);
         try {
+            const cleanedCredentials = credentialsPayload(
+                supportsIssues ? credentials : { ...credentials, accessToken: "", webhookSecret: "" },
+            );
             const payload = {
                 displayName: displayName.trim(),
                 baseUrl: baseUrl.trim(),
-                credentials: credentialsPayload(credentials),
+                ...(connector?.id && instanceKind !== connector.instanceKind ? { instanceKind } : {}),
+                credentials: cleanedCredentials,
             };
             const saved = connector?.id
                 ? await updateConnector(connector.id, payload)
@@ -219,7 +244,7 @@ export function ConnectorSettings({
                       instanceKind: instanceKind.trim() || DEFAULT_INSTANCE[provider],
                       displayName: displayName.trim() || PROVIDER_NAME[provider],
                       baseUrl: selfHosted ? baseUrl.trim() : "",
-                      credentials: credentialsPayload(credentials) ?? {},
+                      credentials: cleanedCredentials ?? {},
                   });
             applyConnector(saved, true);
             toast.success(connector?.id ? "Connector updated." : "Connector created.");
@@ -286,17 +311,20 @@ export function ConnectorSettings({
 
     const readyToSave = connector
         ? true
-        : provider === "gitlab"
-          // A GitLab connection can start with account linking only; the token can come later.
-          ? !selfHosted || /^https:\/\/[^/]+/.test(baseUrl.trim())
-          : Boolean(credentials.appId.trim() && credentials.installationId.trim() && credentials.privateKey.trim());
+        : provider === "github"
+          ? Boolean(credentials.appId.trim() && credentials.installationId.trim() && credentials.privateKey.trim())
+          : // GitLab and Gitea/Forgejo connections can start with account linking only; the bot token can come later.
+            !selfHosted || /^https:\/\/[^/]+/.test(baseUrl.trim());
+
+    const titleName =
+        provider === "gitea" && instanceKind === "forgejo" ? "Forgejo" : PROVIDER_NAME[provider];
 
     return (
         <Card className={cn("gap-0 py-0", className)} data-tracker-phase={phase}>
             <CardHeader className="border-b py-3">
                 <CardTitle className="flex flex-wrap items-center gap-2">
                     <KeyRound className="size-4" aria-hidden="true" />
-                    {connector ? connector.displayName : `New ${PROVIDER_NAME[provider]} connection`}
+                    {connector ? connector.displayName : `New ${titleName} connection`}
                     {connector?.paused ? <Badge variant="warning">Paused</Badge> : null}
                     {phase === "revoked" ? <Badge variant="destructive">Revoked</Badge> : null}
                     <a
@@ -322,6 +350,7 @@ export function ConnectorSettings({
                 <ConnectorIdentitySettings
                     provider={provider}
                     connectorId={connector?.id}
+                    canChangeInstance={canChangeInstance}
                     displayName={displayName}
                     setDisplayName={setDisplayName}
                     instanceKind={instanceKind}
@@ -330,39 +359,45 @@ export function ConnectorSettings({
                     setBaseUrl={setBaseUrl}
                 />
 
-                <Separator />
-
-                {provider === "gitlab" ? (
-                    <ConnectorTokenSettings
-                        connector={connector}
-                        credentials={credentials}
-                        setCredentials={setCredentials}
-                        testing={testing}
-                        lifecycleBusy={lifecycleBusy}
-                        testResult={testResult}
-                        onTest={runTest}
-                    />
-                ) : (
-                    <ConnectorInstallationSettings
-                        connector={connector}
-                        credentials={credentials}
-                        setCredentials={setCredentials}
-                        testing={testing}
-                        lifecycleBusy={lifecycleBusy}
-                        testResult={testResult}
-                        onTest={runTest}
-                    />
-                )}
+                {supportsIssues ? (
+                    <>
+                        <Separator />
+                        {provider === "github" ? (
+                            <ConnectorInstallationSettings
+                                connector={connector}
+                                credentials={credentials}
+                                setCredentials={setCredentials}
+                                testing={testing}
+                                lifecycleBusy={lifecycleBusy}
+                                testResult={testResult}
+                                onTest={runTest}
+                            />
+                        ) : (
+                            <ConnectorTokenSettings
+                                provider={provider}
+                                connector={connector}
+                                credentials={credentials}
+                                setCredentials={setCredentials}
+                                testing={testing}
+                                lifecycleBusy={lifecycleBusy}
+                                testResult={testResult}
+                                onTest={runTest}
+                            />
+                        )}
+                    </>
+                ) : null}
 
                 <Separator />
 
                 <ConnectorDeliverySettings
-                    key={`${connector?.id ?? "new"}:${Boolean(connector?.oauthClientConfigured)}`}
+                    key={`${connector?.id ?? "new"}:${instanceKind}:${Boolean(connector?.oauthClientConfigured)}`}
                     provider={provider}
                     connector={connector}
                     credentials={credentials}
                     setCredentials={setCredentials}
                     prismOrigin={prismOrigin}
+                    oauthCallbackUrl={oauthCallbackUrl}
+                    supportsWebhook={supportsIssues}
                 />
             </CardContent>
 

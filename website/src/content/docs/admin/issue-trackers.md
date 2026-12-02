@@ -1,15 +1,16 @@
 ---
 title: Run issue tracker connections
-description: Prepare the server for GitHub and GitLab issue publishing, then monitor, pause, rotate and recover the connections.
+description: Prepare the server for GitHub, GitLab and Forgejo issue publishing, then monitor, pause, rotate and recover the connections.
 sidebar:
-  order: 7
+  order: 8
 ---
 
-Prism can publish review comments as GitHub or GitLab issues and keep replies,
+Prism can publish review comments as GitHub, GitLab or Forgejo issues and keep replies,
 edits and status in step both ways. This page covers what the server needs and
 how to run the connections. Setting up a connection step by step is in
-[Connect GitHub](/KiCAD-Prism/admin/github/) and
-[Connect GitLab](/KiCAD-Prism/admin/gitlab/). How reviewers use it is in
+[Connect GitHub](/KiCAD-Prism/admin/github/),
+[Connect GitLab](/KiCAD-Prism/admin/gitlab/) and
+[Connect Forgejo](/KiCAD-Prism/admin/forgejo/). How reviewers use it is in
 [Comments](/KiCAD-Prism/use/comments/).
 
 Credentials are never stored in plain text. Prism encrypts them with a root key
@@ -47,7 +48,7 @@ that lives only in the environment file, outside the database.
 uses them to write to the code host. A mismatch fails in confusing, partial
 ways. `catalog-worker` needs neither.
 
-For images in GitHub issues, also set `COMMENT_ATTACHMENT_LINK_SECRET` for both
+For images in GitHub or Forgejo issues, also set `COMMENT_ATTACHMENT_LINK_SECRET` for both
 services. The settings are described under
 [Issue trackers](/KiCAD-Prism/admin/configuration/#issue-trackers) and
 [Comments](/KiCAD-Prism/admin/configuration/#comments).
@@ -64,6 +65,7 @@ All of them derive from `PUBLIC_BASE_URL`:
 | Account linking callback | `https://prism.example.com/api/trackers/oauth/callback` |
 | GitHub webhook | `https://prism.example.com/api/trackers/webhooks/github/<connection id>` |
 | GitLab webhook | `https://prism.example.com/api/trackers/webhooks/gitlab/<connection id>` |
+| Forgejo webhook | `https://prism.example.com/api/trackers/webhooks/forgejo/<connection id>` |
 
 The connection's settings show the exact webhook URL to copy.
 
@@ -160,11 +162,12 @@ Outbound webhooks also need the root key; see
 - Issue bodies escape the comment text and leave email addresses out of the
   attribution. Text people write themselves is published as written.
 - Attachments travel with published threads. GitLab receives each file through
-  its uploads API. GitHub has no attachment API, so Prism links each file with a
-  signed, expiring URL that opens without a Prism session. Anyone who can read
-  the issue can open those files until the link expires, and GitHub's image
-  proxy must be able to reach `PUBLIC_BASE_URL`. Without
-  `COMMENT_ATTACHMENT_LINK_SECRET`, the issue shows the file name instead.
+  its uploads API. GitHub and Forgejo do not expose a pre-creation upload URL,
+  so Prism links each file with a signed, expiring URL that opens without a
+  Prism session. Anyone who can read the issue can open those files until the
+  link expires, and the forge (or viewer's browser) must be able to reach
+  `PUBLIC_BASE_URL`. Without `COMMENT_ATTACHMENT_LINK_SECRET`, the issue shows
+  the file name instead.
 
 ## What Prism guarantees on conflicts
 
@@ -179,8 +182,11 @@ Outbound webhooks also need the root key; see
 ## Account linking on Gitea and Forgejo
 
 Gitea and Forgejo servers, Codeberg included, can be added under
-**Settings → Code hosts** so people can link their accounts. Issue publishing
-to them is not available.
+**Settings → Code hosts** so people can link their accounts. Confirmed Forgejo
+instances also publish issues once an administrator selects **Forgejo (issues &
+account linking)** and configures a bot access token; see
+[Connect Forgejo](/KiCAD-Prism/admin/forgejo/). Legacy or unconfirmed Gitea
+connections remain account-linking-only.
 
 Register Prism on the server as a confidential OAuth2 application under
 **User settings → Applications → OAuth2 applications**, with the redirect URI

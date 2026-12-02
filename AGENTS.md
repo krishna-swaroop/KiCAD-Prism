@@ -180,9 +180,10 @@ in `backend/app/services/comment_anchor_bindings.py`. Read
 `backend/app/services/trackers/op_store.py` →
 `backend/app/services/trackers/jobs.py` →
 `backend/app/services/trackers/connector_runtime.py` →
-`backend/app/services/trackers/providers.py`. GitHub and GitLab issue
-publication are available; Gitea/Forgejo is account-linking only. See
-`website/src/content/docs/admin/issue-trackers.md` for credentials, destinations, and recovery.
+`backend/app/services/trackers/providers.py`. GitHub, GitLab and confirmed
+Forgejo issue publication are available; unconfirmed Gitea stays account-linking
+only. See `website/src/content/docs/admin/issue-trackers.md` for credentials,
+destinations, and recovery.
 
 **Select a design variant**
 `backend/app/services/variant_catalog_service.py` (the bundle catalog) →

@@ -11,6 +11,7 @@ import { SectionHeading } from "./connector-settings-section";
 import { credentialRotationHint } from "./connector-installation-settings";
 
 interface ConnectorTokenSettingsProps {
+    provider?: "gitlab" | "gitea";
     connector: TrackerConnector | null;
     credentials: ConnectorCredentialFields;
     setCredentials: Dispatch<SetStateAction<ConnectorCredentialFields>>;
@@ -20,8 +21,22 @@ interface ConnectorTokenSettingsProps {
     onTest: () => void | Promise<void>;
 }
 
-/** GitLab publishes as a bot user through one access token. */
+const TOKEN_COPY: Record<"gitlab" | "gitea", { legend: string; placeholder: string; hint: string }> = {
+    gitlab: {
+        legend: "GitLab bot token",
+        placeholder: "glpat-…",
+        hint: "Project or group access token, or a bot user's personal access token · scope api · role Developer",
+    },
+    gitea: {
+        legend: "Forgejo bot token",
+        placeholder: "Bot access token",
+        hint: "Dedicated Forgejo bot user's access token · scopes write:issue, read:repository, read:user",
+    },
+};
+
+/** GitLab and Forgejo publish as a bot user through one access token. */
 export function ConnectorTokenSettings({
+    provider = "gitlab",
     connector,
     credentials,
     setCredentials,
@@ -31,9 +46,10 @@ export function ConnectorTokenSettings({
     onTest,
 }: ConnectorTokenSettingsProps) {
     const stored = Boolean(connector?.credentialConfigured);
+    const copy = TOKEN_COPY[provider];
     return (
         <fieldset className="space-y-3">
-            <legend className="sr-only">GitLab bot token</legend>
+            <legend className="sr-only">{copy.legend}</legend>
             <SectionHeading
                 step={2}
                 title="Bot token"
@@ -47,13 +63,11 @@ export function ConnectorTokenSettings({
                     type="password"
                     value={credentials.accessToken}
                     onChange={(event) => setCredentials((prev) => ({ ...prev, accessToken: event.target.value }))}
-                    placeholder={stored ? credentialRotationHint(true) : "glpat-…"}
+                    placeholder={stored ? credentialRotationHint(true) : copy.placeholder}
                     autoComplete="off"
                     spellCheck={false}
                 />
-                <p className="text-[11px] text-muted-foreground">
-                    Project or group access token, or a bot user&apos;s personal access token · scope api · role Developer
-                </p>
+                <p className="text-[11px] text-muted-foreground">{copy.hint}</p>
             </div>
             {connector?.id && stored ? (
                 <div className="flex flex-wrap items-center gap-2">

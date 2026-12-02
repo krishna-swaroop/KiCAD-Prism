@@ -111,7 +111,7 @@ export interface TrackerConnector {
 
 /** What a code host can do in Prism today. */
 export interface CodeHostCapabilities {
-    /** Promote threads to issues (GitHub only for now). */
+    /** Promote threads to issues (GitHub, GitLab, and confirmed Forgejo instances). */
     issues: boolean;
     /** An OAuth app is registered, so people can link accounts. */
     accountLinking: boolean;
@@ -276,6 +276,7 @@ export interface CreateConnectorRequest {
 export interface UpdateConnectorRequest {
     displayName?: string;
     baseUrl?: string;
+    instanceKind?: string;
     credentials?: Record<string, string>;
 }
 
