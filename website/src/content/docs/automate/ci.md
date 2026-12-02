@@ -1,11 +1,11 @@
 ---
 title: Design review in CI
-description: Sync, compare and export the BOM for every KiCad pull or merge request with the GitHub Actions and GitLab CI templates.
+description: Sync, compare and export the BOM for every KiCad pull or merge request with the GitHub Actions, Forgejo Actions and GitLab CI templates.
 sidebar:
   order: 8
 ---
 
-The CI templates run a Prism design review on every pull request (GitHub) or merge request (GitLab). Each run syncs the project, compares the base and head commits, exports the head's BOM, and keeps `comparison.json` and `bom.csv` as build artifacts.
+The CI templates run a Prism design review on every pull request (GitHub, Forgejo) or merge request (GitLab). Each run syncs the project, compares the base and head commits, exports the head's BOM, and keeps `comparison.json` and `bom.csv` as build artifacts.
 
 ## Before you start
 
@@ -27,6 +27,21 @@ Store the token as a secret or masked variable, never in the workflow file.
 6. Open a pull request. The **Prism design review** workflow runs and uploads the `prism-design-review` artifact.
 
 The workflow checks out the repository with `fetch-depth: 0`, because the comparison needs both the base and the head commit.
+
+## Forgejo Actions
+
+1. Copy `examples/ci/forgejo/prism-design-review.yml` from the Prism repository to `.forgejo/workflows/prism-design-review.yml` in your KiCad repository (or `.github/workflows/prism-design-review.yml` if the repository has no `.forgejo/workflows/` directory).
+2. Set `runs-on` to a label advertised by your Forgejo Runner (such as `docker` or `ubuntu-latest`) whose job container includes Python 3.12 and `git`.
+3. In the repository's **Settings → Actions → Variables**, add `PRISM_URL` and `PRISM_PROJECT`.
+4. Under **Settings → Actions → Secrets**, add `PRISM_TOKEN` with `api:read` and `design:write`.
+5. Set `PRISM_SDK_REF` in the workflow to a Prism release tag or a full commit sha matching your server.
+6. Open or update a pull request. The **Prism design review** workflow runs the same three CLI commands and uploads `comparison.json` and `bom.csv` in the `prism-design-review` artifact.
+
+Forgejo differences to keep in mind:
+
+- **Artifact upload:** Upstream GitHub `actions/upload-artifact@v4` fails against Forgejo's artifact API. The Forgejo template uses Forgejo's patched v4 action (`https://code.forgejo.org/forgejo/upload-artifact@v4`); `v3` also works.
+- **Action sources:** The template pins `https://data.forgejo.org/actions/checkout@v4` and `https://data.forgejo.org/actions/setup-python@v5` so runs do not depend on `DEFAULT_ACTIONS_URL` pointing to GitHub.
+- **External fork PRs:** Keep the trigger on `pull_request` (never `pull_request_target`) so untrusted fork pull requests never receive `PRISM_TOKEN`. Before enabling fork-PR reviews, confirm whether Prism can fetch the fork's head commit.
 
 ## GitLab CI
 
