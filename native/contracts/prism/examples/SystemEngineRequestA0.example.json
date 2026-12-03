@@ -2,7 +2,7 @@
   "schema": "prism.system_engine.request.a0",
   "operation": {
     "kind": "view",
-    "document": "{\"schema\":\"prism.system.v4\",\"version\":3,\"occurrences\":[{\"id\":\"power\",\"name\":\"POWER\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\"}},{\"id\":\"payload\",\"name\":\"PAYLOAD\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\",\"follow\":true}}],\"connections\":[{\"id\":\"c1\",\"kind\":\"cable\",\"a\":{\"occ\":\"power\",\"conn\":\"J1\"},\"b\":{\"occ\":\"payload\",\"conn\":\"J1\"}}],\"subports\":[],\"exports\":[{\"id\":\"e1\",\"name\":\"USB\",\"end\":{\"occ\":\"power\",\"conn\":\"J1\"}}],\"dismissedSubportSuggestions\":[],\"dismissedSuggestions\":[],\"acceptedFindings\":[],\"layout\":{},\"retiredIds\":[]}",
+    "document": "{\"schema\":\"prism.system.v4\",\"version\":3,\"occurrences\":[{\"id\":\"power\",\"name\":\"POWER\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\"}},{\"id\":\"payload\",\"name\":\"PAYLOAD\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\",\"follow\":true}}],\"connections\":[{\"id\":\"c1\",\"kind\":\"cable\",\"a\":{\"occ\":\"power\",\"conn\":\"J1\"},\"b\":{\"occ\":\"payload\",\"conn\":\"J1\"},\"mapping\":{\"kind\":\"by-number\"}}],\"subports\":[],\"exports\":[{\"id\":\"e1\",\"name\":\"USB\",\"end\":{\"occ\":\"power\",\"conn\":\"J1\"}}],\"dismissedSubportSuggestions\":[],\"dismissedSuggestions\":[],\"acceptedFindings\":[],\"layout\":{},\"retiredIds\":[]}",
     "sources": {
       "boards": {
         "power@4f2c1d0": {

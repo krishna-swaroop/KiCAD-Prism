@@ -1,4 +1,4 @@
-"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, create, delete, apply a plan).
+"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, map, create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
 table by default, the raw JSON body with ``--json``. A write is sent at the
@@ -141,6 +141,23 @@ def _accept_change(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _map(client: Client, args: argparse.Namespace) -> int:
+    """``set-mapping``: decide a mate the catalog cannot map (D35)."""
+    from .cli_catalog import _pin_map
+
+    mapping: Any = None if args.clear else "by-number" if args.by_number else _pin_map(args.pin_map)
+    result = client.apply_system_ops(
+        args.system, body={"ops": [{"op": "set-mapping", "id": args.connection, "mapping": mapping}],
+                           "dryRun": args.dry_run},
+        if_match=_etag(client, args.system, args.revision)) or {}
+    if args.json:
+        _print_json(result)
+        return 0
+    state = "dry run, nothing stored" if result.get("dryRun") else f"revision {result.get('revision')}"
+    print(f"{args.connection} → {mapping if isinstance(mapping, str) or mapping is None else 'pin map'}: {state}")
+    return 0
+
+
 def _create(client: Client, args: argparse.Namespace) -> int:
     system = client.create_system(body={"name": args.name, "folderId": args.folder}) or {}
     _print_json(system) if args.json else _summary_table([system])
@@ -213,6 +230,18 @@ def register(commands: Any) -> None:
     accept.add_argument("--dry-run", action="store_true", help="show the result without storing it")
     accept.add_argument("--json", action="store_true", help="print the raw JSON")
     accept.set_defaults(handler=_accept_change)
+
+    mapping = actions.add_parser("map", help="Decide how a mate's pins meet when the catalog cannot")
+    mapping.add_argument("system", help="system id")
+    mapping.add_argument("connection", help="connection id")
+    how = mapping.add_mutually_exclusive_group(required=True)
+    how.add_argument("--by-number", action="store_true", help="each pin meets the pin with the same number")
+    how.add_argument("--pin-map", help="JSON object or @file: A pin to B pin")
+    how.add_argument("--clear", action="store_true", help="let the catalog decide again")
+    mapping.add_argument("--revision", type=int, help="the system revision you read (default: current)")
+    mapping.add_argument("--dry-run", action="store_true", help="show the result without storing it")
+    mapping.add_argument("--json", action="store_true", help="print the raw JSON")
+    mapping.set_defaults(handler=_map)
 
     trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
     trace.add_argument("system", help="system id")

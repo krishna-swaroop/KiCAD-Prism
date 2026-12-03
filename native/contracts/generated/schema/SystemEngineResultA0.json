@@ -510,6 +510,17 @@
                     ],
                     "description": "Where the mapping came from; null when unmapped."
                 },
+                "mapping": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemAuthoredMapping"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The authored mapping; null when the catalog decides."
+                },
                 "pair": {
                     "anyOf": [
                         {
@@ -536,6 +547,7 @@
                 "b",
                 "status",
                 "basis",
+                "mapping",
                 "pair",
                 "pins"
             ],
@@ -665,6 +677,17 @@
                     },
                     "description": "The ids it concerns, sorted."
                 },
+                "action": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemFindingAction"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What resolves it; null when only the user can."
+                },
                 "accepted": {
                     "anyOf": [
                         {
@@ -683,6 +706,7 @@
                 "severity",
                 "message",
                 "items",
+                "action",
                 "accepted"
             ],
             "unevaluatedProperties": {
@@ -1167,9 +1191,30 @@
             "type": "string",
             "enum": [
                 "geometry",
-                "pin-map"
+                "pin-map",
+                "system"
             ],
             "description": "Where a connection's mapping came from."
+        },
+        "SystemAuthoredMapping": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/$defs/SystemAuthoredMappingKind",
+                    "description": "By number or by pin map."
+                },
+                "pinMap": {
+                    "$ref": "#/$defs/RecordString",
+                    "description": "A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`."
+                }
+            },
+            "required": [
+                "kind"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pin mapping the system's author decided for a mate (D35)."
         },
         "SystemPairData": {
             "type": "object",
@@ -1393,6 +1438,44 @@
             ],
             "description": "A finding's severity."
         },
+        "SystemFindingAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "catalog-import",
+                    "description": "`catalog-import`: the catalog's project import of one component."
+                },
+                "scope": {
+                    "type": "string",
+                    "const": "component",
+                    "description": "The import scope."
+                },
+                "projectId": {
+                    "type": "string",
+                    "description": "The project to import from."
+                },
+                "sourceRevision": {
+                    "type": "string",
+                    "description": "The commit the system pins."
+                },
+                "selection": {
+                    "$ref": "#/$defs/SystemImportSelection",
+                    "description": "The component to import."
+                }
+            },
+            "required": [
+                "kind",
+                "scope",
+                "projectId",
+                "sourceRevision",
+                "selection"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What resolves a finding when Prism can do it for the user (D35)."
+        },
         "SystemAcceptance": {
             "type": "object",
             "properties": {
@@ -1534,6 +1617,21 @@
             },
             "description": "A catalog part as a connector names it."
         },
+        "SystemAuthoredMappingKind": {
+            "type": "string",
+            "enum": [
+                "by-number",
+                "pin-map"
+            ],
+            "description": "How an authored mapping joins pins (D35)."
+        },
+        "RecordString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "string"
+            }
+        },
         "SystemKeyRelation": {
             "type": "string",
             "enum": [
@@ -1542,13 +1640,6 @@
                 "either"
             ],
             "description": "How a mated pair's keys relate (D16)."
-        },
-        "RecordString": {
-            "type": "object",
-            "properties": {},
-            "unevaluatedProperties": {
-                "type": "string"
-            }
         },
         "SystemDatum": {
             "type": "object",
@@ -1616,6 +1707,22 @@
                 "not": {}
             },
             "description": "A pad in its connector's frame, mm."
+        },
+        "SystemImportSelection": {
+            "type": "object",
+            "properties": {
+                "reference": {
+                    "type": "string",
+                    "description": "The board component's reference designator."
+                }
+            },
+            "required": [
+                "reference"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Which component a catalog import takes."
         },
         "SystemPinChange": {
             "type": "object",

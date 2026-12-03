@@ -1,7 +1,7 @@
 //! Collecting findings with stable keys (`code:subject`), so an acceptance survives recomputation.
 
 use crate::document::AcceptedFinding;
-use crate::out::{Acceptance, Counts, Finding, Severity};
+use crate::out::{Acceptance, Action, Counts, Finding, Severity};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Findings<'a> {
@@ -31,6 +31,21 @@ impl<'a> Findings<'a> {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        self.add_with((code, severity), subject, message, items, None);
+    }
+
+    /// [`Self::add`], with the action that resolves the finding.
+    pub(crate) fn add_with<I, S>(
+        &mut self,
+        (code, severity): (&'static str, Severity),
+        subject: &str,
+        message: String,
+        items: I,
+        action: Option<Action>,
+    ) where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         let key = format!("{code}:{subject}");
         if !self.keys.insert(key.clone()) {
             return;
@@ -49,6 +64,7 @@ impl<'a> Findings<'a> {
             severity,
             message,
             items,
+            action,
             accepted,
         });
     }

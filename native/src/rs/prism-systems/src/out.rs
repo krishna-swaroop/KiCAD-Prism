@@ -2,7 +2,7 @@
 //! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
 
 use crate::connector::{Datum, Pad, Pin};
-use crate::document::{End, Source};
+use crate::document::{AuthoredMapping, End, Source};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -89,6 +89,8 @@ pub struct ConnectionOut {
     pub b: End,
     pub status: &'static str,
     pub basis: Option<&'static str>,
+    /// The authored mapping (D35); null when the catalog decides.
+    pub mapping: Option<AuthoredMapping>,
     pub pair: Option<PairOut>,
     pub pins: Vec<PinRow>,
 }
@@ -166,7 +168,27 @@ pub struct Finding {
     pub severity: Severity,
     pub message: String,
     pub items: Vec<String>,
+    /// What resolves it, when Prism can do it for the user (D35).
+    pub action: Option<Action>,
     pub accepted: Option<Acceptance>,
+}
+
+/// An action that resolves a finding: the catalog's project import of one
+/// component (`POST /api/catalog/import-sessions/projects`, scope `component`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Action {
+    pub kind: &'static str,
+    pub scope: &'static str,
+    pub project_id: String,
+    pub source_revision: String,
+    pub selection: Selection,
+}
+
+/// Which component an import takes.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Selection {
+    pub reference: String,
 }
 
 /// Open findings per severity, and how many are accepted.

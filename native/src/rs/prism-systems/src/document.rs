@@ -127,6 +127,43 @@ pub struct Connection {
     pub kind: String,
     pub a: End,
     pub b: End,
+    /// The authored pin mapping (D35); absent when the catalog decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<AuthoredMapping>,
+}
+
+/// A pin mapping the system's author decided (D35): pin number to pin number,
+/// or an explicit pin map in the author's order.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum AuthoredMapping {
+    /// Each pin meets the pin with the same number.
+    ByNumber,
+    /// `a pin → b pin`.
+    PinMap {
+        #[serde(rename = "pinMap")]
+        pin_map: serde_json::Map<String, serde_json::Value>,
+    },
+}
+
+impl Document {
+    /// The connector names each occurrence's connections, sub-ports and exports name (D35).
+    #[must_use]
+    pub fn named_ends(&self, occ: &str) -> Vec<String> {
+        let ends = self
+            .connections
+            .iter()
+            .flat_map(|c| [(&c.a.occ, &c.a.conn), (&c.b.occ, &c.b.conn)])
+            .chain(self.subports.iter().map(|s| (&s.occ, &s.conn)))
+            .chain(self.exports.iter().map(|e| (&e.end.occ, &e.end.conn)));
+        let mut names: Vec<String> = ends
+            .filter(|(o, _)| o.as_str() == occ)
+            .map(|(_, c)| c.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
 }
 
 /// A named, ordered set of one connector's pins (D33).

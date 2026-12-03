@@ -5,7 +5,7 @@ use super::geometry::geometry_map;
 use super::nets::Union;
 use super::{Context, datum, node};
 use crate::connector::{Connector, Pin};
-use crate::document::{Connection, End};
+use crate::document::{AuthoredMapping, Connection, End};
 use crate::out::{ConnectionOut, PairOut, PinRow, Severity};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
@@ -71,6 +71,7 @@ fn connection(
         b: b.clone(),
         status: "unmapped",
         basis: None,
+        mapping: connection.mapping.clone(),
         pair: None,
         pins: Vec::new(),
     };
@@ -91,14 +92,81 @@ fn connection(
         );
         findings.add("mate.pin-count", Severity::Error, cid, message, [cid]);
     }
-    let part_a = part_findings(cx, &a.occ, ca, cid, findings);
-    let part_b = part_findings(cx, &b.occ, cb, cid, findings);
-    let Some(mapping) = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry, findings)
-    else {
+    let authored = connection.mapping.as_ref();
+    let part_a = datum_findings(cx, &a.occ, ca, cid, authored.is_none(), findings);
+    let part_b = datum_findings(cx, &b.occ, cb, cid, authored.is_none(), findings);
+    let catalog = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry);
+    let Some(mapping) = decide(authored, catalog, (ca, cb), &mut entry, findings) else {
         return entry;
     };
     rows((a, ca), (b, cb), &mapping, &mut entry, findings, union);
     entry
+}
+
+/// What the catalog says: a mapping and its basis, or the finding that says why there is
+/// none (`None` when the parts or datums are missing, which other findings report).
+type CatalogAnswer = Result<(Mapping, &'static str), Option<(&'static str, String)>>;
+
+/// The mapping the connection uses: the authored one when there is one (basis `system`,
+/// with `mate.mapping-differs` if the catalog maps otherwise), else the catalog's (D35).
+fn decide(
+    authored: Option<&AuthoredMapping>,
+    catalog: CatalogAnswer,
+    (ca, cb): (&Connector, &Connector),
+    entry: &mut ConnectionOut,
+    findings: &mut Findings<'_>,
+) -> Option<Mapping> {
+    let cid = entry.id.clone();
+    let Some(authored) = authored else {
+        return match catalog {
+            Ok((mapping, basis)) => {
+                entry.basis = Some(basis);
+                Some(mapping)
+            }
+            Err(problem) => {
+                if let Some((code, message)) = problem {
+                    findings.add(code, Severity::Warning, &cid, message, [cid.as_str()]);
+                }
+                None
+            }
+        };
+    };
+    let own = authored_rows(authored, ca, cb);
+    entry.basis = Some("system");
+    if let Ok((theirs, basis)) = catalog
+        && sorted(Some(&theirs)) != sorted(Some(&own))
+    {
+        let message =
+            format!("{cid}: the authored mapping differs from the catalog's {basis} mapping");
+        findings.add(
+            "mate.mapping-differs",
+            Severity::Warning,
+            &cid,
+            message,
+            [cid.as_str()],
+        );
+    }
+    Some(own)
+}
+
+/// An authored mapping as rows: by number (every `a` pin whose number `b` also has), or the pin map.
+fn authored_rows(authored: &AuthoredMapping, ca: &Connector, cb: &Connector) -> Mapping {
+    match authored {
+        AuthoredMapping::ByNumber => {
+            let on_b = by_number(cb);
+            let mut seen = HashSet::new();
+            ca.pins
+                .iter()
+                .map(|p| p.number.as_str())
+                .filter(|n| seen.insert(*n) && on_b.contains_key(n))
+                .map(|n| (n.to_owned(), n.to_owned()))
+                .collect()
+        }
+        AuthoredMapping::PinMap { pin_map } => pin_map
+            .iter()
+            .map(|(a, b)| (a.clone(), py_str(b)))
+            .collect(),
+    }
 }
 
 /// Both ends' connectors, or a `mate.end-missing` finding naming the missing ones.
@@ -128,47 +196,33 @@ fn ends<'a>(
     (None, None)
 }
 
-fn part_findings<'a>(
+/// The connector's catalog part; a board connector's part without a datum is
+/// `conn.datum-missing` unless the mate is authored (`check` false). A connector with no
+/// catalog part is reported once per MPN by [`super::parts`].
+fn datum_findings<'a>(
     cx: &Context<'a>,
     occ: &str,
     conn: &Connector,
     item: &str,
+    check: bool,
     findings: &mut Findings<'_>,
 ) -> Option<&'a Part> {
-    let part = cx.part(conn);
-    let subject = format!("{occ}/{}", token(&conn.name));
-    let place = format!("{} {}", cx.name(occ), conn.name);
-    match part {
-        None => {
-            let reason = match conn.mpn.as_deref().filter(|m| !m.is_empty()) {
-                None => "has no MPN".to_owned(),
-                Some(mpn) => format!("{mpn} is not in the catalog"),
-            };
-            findings.add(
-                "conn.part-unresolved",
-                Severity::Warning,
-                &subject,
-                format!("{place} {reason}"),
-                [occ, item],
-            );
-        }
-        Some(p) if conn.owner == crate::connector::Owner::Board && datum(conn, part).is_none() => {
-            let detail = p
-                .datum_error
-                .clone()
-                .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| "no datum".to_owned());
-            findings.add(
-                "conn.datum-missing",
-                Severity::Warning,
-                &subject,
-                format!("{place}: {} has {detail}", p.mpn),
-                [occ, item],
-            );
-        }
-        Some(_) => {}
+    let part = cx.part(conn)?;
+    if check && conn.owner == crate::connector::Owner::Board && datum(conn, Some(part)).is_none() {
+        let detail = part
+            .datum_error
+            .clone()
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| "no datum".to_owned());
+        findings.add(
+            "conn.datum-missing",
+            Severity::Warning,
+            &format!("{occ}/{}", token(&conn.name)),
+            format!("{} {}: {} has {detail}", cx.name(occ), conn.name, part.mpn),
+            [occ, item],
+        );
     }
-    part
+    Some(part)
 }
 
 /// The mapping the catalog gives: the pair's pin map, else geometry from the two datums.
@@ -177,9 +231,10 @@ fn catalog_mapping(
     (ca, part_a): (&Connector, Option<&Part>),
     (cb, part_b): (&Connector, Option<&Part>),
     entry: &mut ConnectionOut,
-    findings: &mut Findings<'_>,
-) -> Option<Mapping> {
-    let (part_a, part_b) = (part_a?, part_b?);
+) -> CatalogAnswer {
+    let (Some(part_a), Some(part_b)) = (part_a, part_b) else {
+        return Err(None);
+    };
     let cid = entry.id.clone();
     let pair = cx
         .catalog
@@ -201,25 +256,22 @@ fn catalog_mapping(
             "have no mated gap or key relation"
         };
         let message = format!("{cid}: {} and {} {why}", part_a.mpn, part_b.mpn);
-        findings.add(
-            "mate.pair-missing",
-            Severity::Warning,
-            &cid,
-            message,
-            [cid.as_str()],
-        );
-        return None;
+        return Err(Some(("mate.pair-missing", message)));
     };
     if let Some(pins) = pair.pin_map.as_ref().filter(|m| !m.is_empty()) {
-        entry.basis = Some("pin-map");
-        return Some(pins.iter().map(|(a, b)| (a.clone(), py_str(b))).collect());
+        return Ok((
+            pins.iter().map(|(a, b)| (a.clone(), py_str(b))).collect(),
+            "pin-map",
+        ));
     }
     let turns: &[f64] = match pair.key_relation.as_deref() {
         Some("aligned") => &[1.0],
         Some("opposite") => &[-1.0],
         _ => &[1.0, -1.0],
     };
-    let (da, db) = (datum(ca, Some(part_a))?, datum(cb, Some(part_b))?);
+    let (Some(da), Some(db)) = (datum(ca, Some(part_a)), datum(cb, Some(part_b))) else {
+        return Err(None);
+    };
     let found: Vec<Option<Mapping>> = turns
         .iter()
         .map(|t| geometry_map((da, &ca.pads), (db, &cb.pads), *t))
@@ -232,17 +284,14 @@ fn catalog_mapping(
         None
     };
     if let Some(why) = open {
-        findings.add(
-            "mate.unmapped-pins",
-            Severity::Warning,
-            &cid,
-            format!("{cid}: {why}"),
-            [cid.as_str()],
-        );
-        return None;
+        return Err(Some(("mate.unmapped-pins", format!("{cid}: {why}"))));
     }
-    entry.basis = Some("geometry");
-    found.into_iter().next().flatten()
+    found
+        .into_iter()
+        .next()
+        .flatten()
+        .map(|m| (m, "geometry"))
+        .ok_or(None)
 }
 
 fn sorted(mapping: Option<&Mapping>) -> Vec<(String, String)> {

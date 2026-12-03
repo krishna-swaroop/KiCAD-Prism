@@ -5,52 +5,12 @@
 //! with what Python answered; `tests/parity/capture.py` made it. Each case must
 //! give the same JSON, numbers equal within 1e-9.
 
-use prism_systems::document::Document;
-use prism_systems::sources::Sources;
+mod common;
+
+use common::{document, record, sources};
 use prism_systems::view::{self, Filter};
 use prism_systems::{changes, ops};
 use serde_json::{Map, Value, json};
-
-fn record() -> Value {
-    let packed = include_bytes!("parity/python-engine.json.zz");
-    let bytes = miniz_oxide::inflate::decompress_to_vec_zlib(packed).expect("the record inflates");
-    serde_json::from_slice(&bytes).expect("the record is JSON")
-}
-
-/// The case's sources, with each ready board's two projections filled in from the record.
-fn sources(case: &Value, boards: &Map<String, Value>) -> Sources {
-    let mut pool = case["sources"].clone();
-    for entry in pool["boards"]
-        .as_object_mut()
-        .into_iter()
-        .flat_map(|b| b.values_mut())
-    {
-        if let Some(digest) = entry
-            .get("board")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-        {
-            let board = &boards[&digest];
-            entry["systemInterface"] = board[0].clone();
-            entry["occurrences"] = board[1].clone();
-        }
-    }
-    for device in pool["catalog"]["devices"]
-        .as_object_mut()
-        .into_iter()
-        .flat_map(|d| d.values_mut())
-    {
-        let connectors = device.pointer("/interface/connectors").cloned();
-        let is_device = device["isDevice"].as_bool().unwrap_or(false) && connectors.is_some();
-        device["connectors"] = connectors.unwrap_or_else(|| json!([]));
-        device["isDevice"] = json!(is_device);
-    }
-    serde_json::from_value(pool).expect("the sources read")
-}
-
-fn document(value: &Value) -> Document {
-    serde_json::from_value(value.clone()).expect("the document reads")
-}
 
 /// The first difference between `actual` and `expected`, by JSON path.
 fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
@@ -81,7 +41,54 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
     }
 }
 
+/// The record predates P1-16 (D35), which added `mapping` to connections and `action` to
+/// findings, and regrouped `conn.part-unresolved` per MPN. The new fields are dropped when
+/// null; where either side has a part-unresolved finding, those findings and the counts
+/// they feed are left out of both sides. Everything else must still match the record.
+const UNRESOLVED: &str = "conn.part-unresolved";
+
+/// Whether a member stays: not a null `action`/`mapping`, and, when regrouped, not counts.
+fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
+    let new_null = (key == "action" || key == "mapping") && value.is_null();
+    let counts =
+        key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
+    !new_null && !(regrouped && counts)
+}
+
+/// Whether an item stays: when regrouped, not a part-unresolved finding or key.
+fn kept_item(value: &Value, regrouped: bool) -> bool {
+    let unresolved = value.get("code").and_then(Value::as_str) == Some(UNRESOLVED)
+        || value.as_str().is_some_and(|k| k.starts_with(UNRESOLVED));
+    !(regrouped && unresolved)
+}
+
+fn before_p1_16(value: &Value, regrouped: bool) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(k, v)| kept_member(k, v, regrouped))
+                .map(|(k, v)| (k.clone(), before_p1_16(v, regrouped)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter(|v| kept_item(v, regrouped))
+                .map(|v| before_p1_16(v, regrouped))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn check(name: &str, actual: &Value, expected: &Value, failures: &mut Vec<String>) {
+    let regrouped = [actual, expected]
+        .iter()
+        .any(|v| v.to_string().contains(UNRESOLVED));
+    let (actual, expected) = (
+        &before_p1_16(actual, regrouped),
+        &before_p1_16(expected, regrouped),
+    );
     if let Some(found) = diff("$", actual, expected) {
         failures.push(format!("{name}: {found}"));
     }
@@ -149,6 +156,11 @@ fn run_apply(case: &Value, failures: &mut Vec<String>) {
     check(&name, &actual, &case["expected"], failures);
 }
 
+/// Cases whose recorded answer P1-16 changed on purpose; `tests/uncatalogued.rs` holds
+/// their new behaviour. `not-a-connector`: a mate names a component that is not detected
+/// as a connector; D35 makes a named end a connector, so `mate.end-missing` is gone.
+const SUPERSEDED: [&str; 1] = ["not-a-connector"];
+
 #[test]
 fn every_python_case_gives_the_same_answer() {
     let record = record();
@@ -156,6 +168,9 @@ fn every_python_case_gives_the_same_answer() {
     let mut failures = Vec::new();
     let cases = record["cases"].as_array().expect("cases");
     for case in cases {
+        if SUPERSEDED.contains(&case["name"].as_str().unwrap_or("")) {
+            continue;
+        }
         match case["kind"].as_str() {
             Some("view") => run_view(case, boards, &mut failures),
             Some("trace") => run_trace(case, boards, &mut failures),

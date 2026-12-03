@@ -8,7 +8,8 @@
 //! goes to `retiredIds`.
 
 use crate::document::{
-    AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
+    AcceptedFinding, AuthoredMapping, Connection, Document, End, Export, Kind, Occurrence, Source,
+    Subport,
 };
 use crate::text::py_str;
 use serde::Serialize;
@@ -115,7 +116,7 @@ pub fn apply(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 20] = [
+const HANDLERS: [(&str, Handler); 21] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -123,6 +124,7 @@ const HANDLERS: [(&str, Handler); 20] = [
     ("accept-change", accept_change),
     ("connect", connect),
     ("disconnect", disconnect),
+    ("set-mapping", set_mapping),
     ("add-subport", add_subport),
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
@@ -588,6 +590,7 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         kind: kind.to_owned(),
         a,
         b: z,
+        mapping: None,
     });
     Ok(())
 }
@@ -607,6 +610,48 @@ fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.doc.connections.remove(at).id;
     b.retire(id);
     Ok(())
+}
+
+/// An authored pin mapping for a mate the catalog cannot map (D35): `"by-number"`,
+/// a pin map `{a pin: b pin}`, or null to let the catalog decide again.
+fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.connections, op.get("id"), "connection")?;
+    b.doc.connections[at].mapping = authored(op.get("mapping"))?;
+    Ok(())
+}
+
+fn authored(value: Option<&Value>) -> Step<Option<AuthoredMapping>> {
+    let pairs = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(kind)) if kind == "by-number" => {
+            return Ok(Some(AuthoredMapping::ByNumber));
+        }
+        Some(Value::Object(pairs)) if !pairs.is_empty() => pairs,
+        Some(_) => {
+            return Err(reject(
+                "invalid",
+                "mapping must be 'by-number', a pin map {a pin: b pin} or null",
+            ));
+        }
+    };
+    let mut pin_map = Map::new();
+    for (a, z) in pairs {
+        let z = z.as_str().map(str::trim).unwrap_or("");
+        if a.trim().is_empty() || z.is_empty() {
+            return Err(reject(
+                "invalid",
+                "a pin map joins pin numbers to pin numbers",
+            ));
+        }
+        pin_map.insert(a.trim().to_owned(), Value::from(z));
+    }
+    let mut targets: Vec<&str> = pin_map.values().filter_map(Value::as_str).collect();
+    targets.sort_unstable();
+    targets.dedup();
+    if targets.len() != pin_map.len() {
+        return Err(reject("invalid", "a b pin is mapped twice"));
+    }
+    Ok(Some(AuthoredMapping::PinMap { pin_map }))
 }
 
 fn add_subport(b: &mut Batch<'_>, op: &Op) -> Step {

@@ -289,6 +289,117 @@ pub struct SystemAppliedResult {
     ///The new document as JSON text.
     pub document: ::std::string::String,
 }
+///A pin mapping the system's author decided for a mate (D35).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin mapping the system's author decided for a mate (D35).",
+///  "type": "object",
+///  "required": [
+///    "kind"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "By number or by pin map.",
+///      "$ref": "#/$defs/SystemAuthoredMappingKind"
+///    },
+///    "pinMap": {
+///      "description": "A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`.",
+///      "$ref": "#/$defs/RecordString"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAuthoredMapping {
+    ///By number or by pin map.
+    pub kind: SystemAuthoredMappingKind,
+    ///A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`.
+    #[serde(
+        rename = "pinMap",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin_map: ::std::option::Option<RecordString>,
+}
+///How an authored mapping joins pins (D35).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How an authored mapping joins pins (D35).",
+///  "type": "string",
+///  "enum": [
+///    "by-number",
+///    "pin-map"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemAuthoredMappingKind {
+    #[serde(rename = "by-number")]
+    ByNumber,
+    #[serde(rename = "pin-map")]
+    PinMap,
+}
+impl ::std::fmt::Display for SystemAuthoredMappingKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::ByNumber => f.write_str("by-number"),
+            Self::PinMap => f.write_str("pin-map"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemAuthoredMappingKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "by-number" => Ok(Self::ByNumber),
+            "pin-map" => Ok(Self::PinMap),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///One available change.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1137,6 +1248,7 @@ pub struct SystemExported {
 ///  "type": "object",
 ///  "required": [
 ///    "accepted",
+///    "action",
 ///    "code",
 ///    "items",
 ///    "key",
@@ -1149,6 +1261,17 @@ pub struct SystemExported {
 ///      "oneOf": [
 ///        {
 ///          "$ref": "#/$defs/SystemAcceptance"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "action": {
+///      "description": "What resolves it; null when only the user can.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemFindingAction"
 ///        },
 ///        {
 ///          "type": "null"
@@ -1196,8 +1319,69 @@ pub struct SystemFinding {
     pub message: ::std::string::String,
     ///The ids it concerns, sorted.
     pub items: ::std::vec::Vec<::std::string::String>,
+    ///What resolves it; null when only the user can.
+    pub action: ::std::option::Option<SystemFindingAction>,
     ///Its acceptance; null when open.
     pub accepted: ::std::option::Option<SystemAcceptance>,
+}
+///What resolves a finding when Prism can do it for the user (D35).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What resolves a finding when Prism can do it for the user (D35).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "projectId",
+///    "scope",
+///    "selection",
+///    "sourceRevision"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`catalog-import`: the catalog's project import of one component.",
+///      "type": "string",
+///      "const": "catalog-import"
+///    },
+///    "projectId": {
+///      "description": "The project to import from.",
+///      "type": "string"
+///    },
+///    "scope": {
+///      "description": "The import scope.",
+///      "type": "string",
+///      "const": "component"
+///    },
+///    "selection": {
+///      "description": "The component to import.",
+///      "$ref": "#/$defs/SystemImportSelection"
+///    },
+///    "sourceRevision": {
+///      "description": "The commit the system pins.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFindingAction {
+    ///`catalog-import`: the catalog's project import of one component.
+    pub kind: ::std::string::String,
+    ///The import scope.
+    pub scope: ::std::string::String,
+    ///The project to import from.
+    #[serde(rename = "projectId")]
+    pub project_id: ::std::string::String,
+    ///The commit the system pins.
+    #[serde(rename = "sourceRevision")]
+    pub source_revision: ::std::string::String,
+    ///The component to import.
+    pub selection: SystemImportSelection,
 }
 ///Findings raised and cleared.
 ///
@@ -1238,6 +1422,33 @@ pub struct SystemFindingsDelta {
     pub raised: ::std::vec::Vec<SystemFinding>,
     ///Keys of findings gone, sorted.
     pub cleared: ::std::vec::Vec<::std::string::String>,
+}
+///Which component a catalog import takes.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Which component a catalog import takes.",
+///  "type": "object",
+///  "required": [
+///    "reference"
+///  ],
+///  "properties": {
+///    "reference": {
+///      "description": "The board component's reference designator.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemImportSelection {
+    ///The board component's reference designator.
+    pub reference: ::std::string::String,
 }
 ///The connector differences of one occurrence.
 ///
@@ -1414,7 +1625,8 @@ pub struct SystemLocalNet {
 ///  "type": "string",
 ///  "enum": [
 ///    "geometry",
-///    "pin-map"
+///    "pin-map",
+///    "system"
 ///  ]
 ///}
 /// ```
@@ -1436,12 +1648,15 @@ pub enum SystemMappingBasis {
     Geometry,
     #[serde(rename = "pin-map")]
     PinMap,
+    #[serde(rename = "system")]
+    System,
 }
 impl ::std::fmt::Display for SystemMappingBasis {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Geometry => f.write_str("geometry"),
             Self::PinMap => f.write_str("pin-map"),
+            Self::System => f.write_str("system"),
         }
     }
 }
@@ -1451,6 +1666,7 @@ impl ::std::str::FromStr for SystemMappingBasis {
         match value {
             "geometry" => Ok(Self::Geometry),
             "pin-map" => Ok(Self::PinMap),
+            "system" => Ok(Self::System),
             _ => Err("invalid value".into()),
         }
     }
@@ -2837,6 +3053,7 @@ pub struct SystemView {
 ///    "basis",
 ///    "id",
 ///    "kind",
+///    "mapping",
 ///    "pair",
 ///    "pins",
 ///    "status"
@@ -2868,6 +3085,17 @@ pub struct SystemView {
 ///    "kind": {
 ///      "description": "`b2b` or `harness`.",
 ///      "type": "string"
+///    },
+///    "mapping": {
+///      "description": "The authored mapping; null when the catalog decides.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemAuthoredMapping"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "pair": {
 ///      "description": "The catalog pair data; null when the parts are unknown or not paired.",
@@ -2911,6 +3139,8 @@ pub struct SystemViewConnection {
     pub status: SystemConnectionStatus,
     ///Where the mapping came from; null when unmapped.
     pub basis: ::std::option::Option<SystemMappingBasis>,
+    ///The authored mapping; null when the catalog decides.
+    pub mapping: ::std::option::Option<SystemAuthoredMapping>,
     ///The catalog pair data; null when the parts are unknown or not paired.
     pub pair: ::std::option::Option<SystemPairData>,
     ///The mapped pairs, in natural order of A's pin.

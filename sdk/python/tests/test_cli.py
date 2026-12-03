@@ -556,6 +556,21 @@ class SystemsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no change", stderr)
 
+    def test_map_sends_set_mapping(self) -> None:
+        transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
+        code, stdout, _stderr = run(["systems", "map", "sys_1", "m1", "--by-number"], transport)
+        self.assertEqual(code, 0)
+        post = transport.calls[-1]
+        self.assertEqual(json.loads(post["body"])["ops"], [{"op": "set-mapping", "id": "m1", "mapping": "by-number"}])
+        self.assertIn("revision 4", stdout)
+        transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 1, "dryRun": True, "changed": True})
+        run(["systems", "map", "sys_1", "m1", "--pin-map", '{"1": "2"}', "--dry-run"], transport)
+        body = json.loads(transport.calls[-1]["body"])
+        self.assertEqual((body["ops"][0]["mapping"], body["dryRun"]), ({"1": "2"}, True))
+        transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 5, "dryRun": False, "changed": True})
+        run(["systems", "map", "sys_1", "m1", "--clear"], transport)
+        self.assertIsNone(json.loads(transport.calls[-1]["body"])["ops"][0]["mapping"])
+
     def test_trace_lists_the_joined_pins(self) -> None:
         trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
                                                                                 "label": "VBUS"},
