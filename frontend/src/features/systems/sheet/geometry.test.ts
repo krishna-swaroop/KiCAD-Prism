@@ -147,3 +147,17 @@ describe("unfold, groups and hierarchical labels", () => {
     expect(entryAt(g, { x: 0, y: 0 })).toBeNull();
   });
 });
+
+describe("suggested mates", () => {
+  it("draws a suggestion as a ghost wire between the pin ends and hit-tests it by key", () => {
+    const suggestion = { key: "sug:eps/J1~obc/J1", a: { occ: "eps", conn: "J1" }, b: { occ: "obc", conn: "J1" },
+      basis: "catalog-pair" as const, group: 1, ambiguous: false, complete: true };
+    const g = sheetGeometry({ layout }, { ...view([occurrence("obc", ["J1"]), occurrence("eps", ["J1"])]), suggestions: [suggestion] });
+    const [ghost] = g.ghosts;
+    expect(ghost.key).toBe(suggestion.key);
+    expect(ghost.points[0]).toEqual(g.items[1].pins[0].end);
+    expect(ghost.points.at(-1)).toEqual(g.items[0].pins[0].end);
+    expect(g.wires).toEqual([]);
+    expect(itemAt(g, ghost.mark)).toBe(suggestion.key);
+  });
+});

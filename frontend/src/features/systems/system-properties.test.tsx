@@ -86,3 +86,47 @@ describe("SystemProperties ports", () => {
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith(null));
   });
 });
+
+describe("SystemProperties mates", () => {
+  const part = (componentId: string, mpn: string) => ({ componentId, mpn, name: mpn, manufacturer: null });
+  const j = (name: string, p: ReturnType<typeof part>) => ({ name, mpn: p.mpn, mount: "board", pinCount: 2, part: p, pins: [] });
+  const suggestion = (key: string, b: string) => ({ key, a: { occ: "car", conn: "J1" }, b: { occ: b, conn: "J1" },
+    basis: "catalog-pair" as const, group: 1, ambiguous: true, complete: false });
+  const mated: SystemView = {
+    ...view, findings: [],
+    occurrences: [
+      { ...view.occurrences[0], connectors: [j("J202", part("c1", "DF40-80R")), j("J1", part("c1", "DF40-80R"))] },
+      { ...view.occurrences[1], connectors: [j("J1", part("c2", "DF40-80P"))] },
+    ],
+    connections: [{ ...view.connections[0], pair: null }],
+    suggestions: [suggestion("sug:car/J1~som/J1", "som"), suggestion("sug:car/J1~x/J1", "x")],
+  };
+
+  it("lists suggested mates and accepts one with a fresh id", async () => {
+    const onApply = vi.fn(async () => true);
+    const onSelect = vi.fn();
+    const { rerender } = render(<SystemProperties system={system} view={mated} selected={null} onSelect={onSelect} />);
+    expect(screen.getByText("Suggested mates · 2")).toBeTruthy();
+    fireEvent.click(screen.getByText("Carrier / J1 ↔ SoM / J1"));
+    expect(onSelect).toHaveBeenCalledWith("sug:car/J1~som/J1");
+    rerender(<SystemProperties system={system} view={mated} selected="sug:car/J1~som/J1" onSelect={onSelect}
+      canEdit onApply={onApply} />);
+    expect(screen.getByText("Rivals · 1")).toBeTruthy();
+    expect(screen.getByText("missing")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("m1"));
+    expect(onApply).toHaveBeenCalledWith([{ op: "accept-suggestions", keys: ["sug:car/J1~som/J1"], ids: ["m1"] }]);
+  });
+
+  it("offers to pair a mate's parts only to a catalog writer, and opens the dialog for a mate just drawn", () => {
+    const onOffered = vi.fn();
+    const { rerender } = render(<SystemProperties system={system} view={mated} selected="m1" onSelect={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Pair parts" })).toBeNull();
+    rerender(<SystemProperties system={system} view={mated} selected="m1" onSelect={() => undefined} canPair
+      offerPair="m1" onPairOffered={onOffered} />);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("Pair with DF40-80P")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOffered).toHaveBeenCalled();
+  });
+});
