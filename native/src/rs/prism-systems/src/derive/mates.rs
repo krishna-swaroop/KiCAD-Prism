@@ -341,6 +341,7 @@ fn rows(
         .chain(unpaired("b", cb, &mapped_b))
         .collect();
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
+    let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
         union.union(&node_a, &node(&b.occ, &b.conn, pb));
@@ -349,8 +350,86 @@ fn rows(
             b: pb.into(),
             net: node_a,
         });
-        pin_findings(&cid, (a, pa), (b, pb), findings);
+        match pin_findings(&cid, (a, pa), (b, pb), findings) {
+            Some(Grouped::Renamed) => renamed.push((pa, pb)),
+            Some(Grouped::OneSided) => one_sided.push((pa, pb)),
+            None => {}
+        }
     }
+    grouped_finding(&cid, (a, b), &renamed, Grouped::Renamed, findings);
+    grouped_finding(&cid, (a, b), &one_sided, Grouped::OneSided, findings);
+}
+
+/// Pin findings raised once per connection, so one acceptance covers every pin (P1-18).
+#[derive(Clone, Copy)]
+enum Grouped {
+    /// Both pins have nets, with different names.
+    Renamed,
+    /// One pin has a net and the other has none.
+    OneSided,
+}
+
+/// Pins shown in a grouped finding's message before the rest are counted.
+const EXAMPLES: usize = 3;
+
+/// One finding per connection for the grouped pins, giving the count and a few examples.
+fn grouped_finding(
+    cid: &str,
+    (a, b): (&End, &End),
+    pins: &[(&Pin, &Pin)],
+    group: Grouped,
+    findings: &mut Findings<'_>,
+) {
+    let Some(count) = std::num::NonZeroUsize::new(pins.len()) else {
+        return;
+    };
+    let net = |p: &Pin| p.net.clone().unwrap_or_else(|| "no net".to_owned());
+    let mut examples: Vec<String> = pins
+        .iter()
+        .take(EXAMPLES)
+        .map(|(pa, pb)| {
+            format!(
+                "{}-{} {} ↔ {}-{} {}",
+                a.conn,
+                pa.number,
+                net(pa),
+                b.conn,
+                pb.number,
+                net(pb)
+            )
+        })
+        .collect();
+    if count.get() > EXAMPLES {
+        examples.push(format!("{} more", count.get() - EXAMPLES));
+    }
+    let one = count.get() == 1;
+    let (code, severity, what) = match group {
+        Grouped::Renamed => (
+            "mate.net-name-differs",
+            Severity::Warning,
+            if one {
+                "pin joins nets with different names"
+            } else {
+                "pins join nets with different names"
+            },
+        ),
+        Grouped::OneSided => (
+            "mate.one-side-unconnected",
+            Severity::Info,
+            if one {
+                "pin has a net on one side only"
+            } else {
+                "pins have a net on one side only"
+            },
+        ),
+    };
+    findings.add(
+        code,
+        severity,
+        cid,
+        format!("{cid}: {count} {what}: {}", examples.join("; ")),
+        [cid],
+    );
 }
 
 /// The connector's pins not in `mapped`, once per number, in connector order.
@@ -370,12 +449,13 @@ fn unpaired<'a>(
         })
 }
 
+/// The per-pin findings; returns the group of a pin pair whose finding is raised per connection.
 fn pin_findings(
     cid: &str,
     (a, pa): (&End, &Pin),
     (b, pb): (&End, &Pin),
     findings: &mut Findings<'_>,
-) {
+) -> Option<Grouped> {
     let subject = format!("{cid}:{}", token(&pa.number));
     let pair_text = format!("{cid} {}-{} ↔ {}-{}", a.conn, pa.number, b.conn, pb.number);
     let (type_a, type_b) = (
@@ -394,25 +474,7 @@ fn pin_findings(
     let (net_a, net_b) = (pa.net.as_deref(), pb.net.as_deref());
     let (on_a, on_b) = (connected(net_a), connected(net_b));
     if on_a && on_b && short(net_a.unwrap_or("")) != short(net_b.unwrap_or("")) {
-        let message = format!(
-            "{pair_text}: {} meets {}",
-            net_a.unwrap_or(""),
-            net_b.unwrap_or("")
-        );
-        findings.add(
-            "mate.net-name-differs",
-            Severity::Warning,
-            &subject,
-            message,
-            [cid],
-        );
-    } else if on_a != on_b && !(pa.device || pb.device) {
-        findings.add(
-            "mate.one-side-unconnected",
-            Severity::Info,
-            &subject,
-            format!("{pair_text}: one side has no net"),
-            [cid],
-        );
+        return Some(Grouped::Renamed);
     }
+    (on_a != on_b && !(pa.device || pb.device)).then_some(Grouped::OneSided)
 }
