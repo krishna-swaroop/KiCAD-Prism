@@ -6,7 +6,7 @@ use super::nets::Union;
 use super::{Context, datum, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
-use crate::out::{ConnectionOut, PairOut, PinRow, Severity};
+use crate::out::{ConnectionOut, PairOut, PinRow, Severity, Unpaired};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +74,7 @@ fn connection(
         mapping: connection.mapping.clone(),
         pair: None,
         pins: Vec::new(),
+        unpaired: Vec::new(),
     };
     if !(cx.ready(&a.occ) && cx.ready(&b.occ)) {
         entry.status = "unknown";
@@ -335,6 +336,10 @@ fn rows(
             [cid.as_str()],
         );
     }
+    let mapped_a: HashSet<&str> = rows.iter().map(|(pa, _)| pa.number.as_str()).collect();
+    entry.unpaired = unpaired("a", ca, &mapped_a)
+        .chain(unpaired("b", cb, &mapped_b))
+        .collect();
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
@@ -346,6 +351,23 @@ fn rows(
         });
         pin_findings(&cid, (a, pa), (b, pb), findings);
     }
+}
+
+/// The connector's pins not in `mapped`, once per number, in connector order.
+fn unpaired<'a>(
+    side: &'static str,
+    connector: &'a Connector,
+    mapped: &'a HashSet<&str>,
+) -> impl Iterator<Item = Unpaired> + 'a {
+    let mut seen = HashSet::new();
+    connector
+        .pins
+        .iter()
+        .filter(move |p| seen.insert(p.number.as_str()) && !mapped.contains(p.number.as_str()))
+        .map(move |p| Unpaired {
+            side,
+            pin: p.into(),
+        })
 }
 
 fn pin_findings(

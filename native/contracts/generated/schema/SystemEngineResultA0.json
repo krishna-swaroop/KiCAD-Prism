@@ -601,6 +601,13 @@
                         "$ref": "#/$defs/SystemPinRow"
                     },
                     "description": "The mapped pairs, in natural order of A's pin."
+                },
+                "unpaired": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemUnpairedPin"
+                    },
+                    "description": "Pins without a partner when mapped or partial: A's, then B's, each in connector order."
                 }
             },
             "required": [
@@ -612,7 +619,8 @@
                 "basis",
                 "mapping",
                 "pair",
-                "pins"
+                "pins",
+                "unpaired"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -1373,6 +1381,27 @@
             },
             "description": "One mapped pin pair."
         },
+        "SystemUnpairedPin": {
+            "type": "object",
+            "properties": {
+                "side": {
+                    "$ref": "#/$defs/SystemConnectionSide",
+                    "description": "Its end."
+                },
+                "pin": {
+                    "$ref": "#/$defs/SystemPin",
+                    "description": "The pin."
+                }
+            },
+            "required": [
+                "side",
+                "pin"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pin the mapping gives no partner."
+        },
         "SystemLocalNet": {
             "type": "object",
             "properties": {
@@ -1712,6 +1741,14 @@
                 "either"
             ],
             "description": "How a mated pair's keys relate (D16)."
+        },
+        "SystemConnectionSide": {
+            "type": "string",
+            "enum": [
+                "a",
+                "b"
+            ],
+            "description": "Which end of a connection."
         },
         "SystemDatum": {
             "type": "object",

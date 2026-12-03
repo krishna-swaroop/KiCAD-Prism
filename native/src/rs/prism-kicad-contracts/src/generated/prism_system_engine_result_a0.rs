@@ -555,6 +555,79 @@ pub struct SystemChangesResult {
     ///The available changes, sorted by occurrence id.
     pub changes: ::std::vec::Vec<SystemChange>,
 }
+///Which end of a connection.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Which end of a connection.",
+///  "type": "string",
+///  "enum": [
+///    "a",
+///    "b"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemConnectionSide {
+    #[serde(rename = "a")]
+    A,
+    #[serde(rename = "b")]
+    B,
+}
+impl ::std::fmt::Display for SystemConnectionSide {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::A => f.write_str("a"),
+            Self::B => f.write_str("b"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemConnectionSide {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "a" => Ok(Self::A),
+            "b" => Ok(Self::B),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///A connection's mapping state.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3132,6 +3205,40 @@ pub struct SystemTraceResult {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub trace: ::std::option::Option<SystemTrace>,
 }
+///A pin the mapping gives no partner.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin the mapping gives no partner.",
+///  "type": "object",
+///  "required": [
+///    "pin",
+///    "side"
+///  ],
+///  "properties": {
+///    "pin": {
+///      "description": "The pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "side": {
+///      "description": "Its end.",
+///      "$ref": "#/$defs/SystemConnectionSide"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemUnpairedPin {
+    ///Its end.
+    pub side: SystemConnectionSide,
+    ///The pin.
+    pub pin: SystemPin,
+}
 ///The derived view of a system.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3233,7 +3340,8 @@ pub struct SystemView {
 ///    "mapping",
 ///    "pair",
 ///    "pins",
-///    "status"
+///    "status",
+///    "unpaired"
 ///  ],
 ///  "properties": {
 ///    "a": {
@@ -3295,6 +3403,13 @@ pub struct SystemView {
 ///    "status": {
 ///      "description": "Its mapping state.",
 ///      "$ref": "#/$defs/SystemConnectionStatus"
+///    },
+///    "unpaired": {
+///      "description": "Pins without a partner when mapped or partial: A's, then B's, each in connector order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemUnpairedPin"
+///      }
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3322,6 +3437,8 @@ pub struct SystemViewConnection {
     pub pair: ::std::option::Option<SystemPairData>,
     ///The mapped pairs, in natural order of A's pin.
     pub pins: ::std::vec::Vec<SystemPinRow>,
+    ///Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    pub unpaired: ::std::vec::Vec<SystemUnpairedPin>,
 }
 ///An occurrence with its source status and connectors.
 ///

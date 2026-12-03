@@ -625,6 +625,24 @@ model SystemPinRow {
   net: string;
 }
 
+/** Which end of a connection. */
+enum SystemConnectionSide {
+  /** The A end. */
+  a,
+
+  /** The B end. */
+  b,
+}
+
+/** A pin the mapping gives no partner. */
+model SystemUnpairedPin {
+  /** Its end. */
+  side: SystemConnectionSide;
+
+  /** The pin. */
+  pin: SystemPin;
+}
+
 /** A connection with its pin mapping. */
 model SystemViewConnection {
   /** Its id. */
@@ -653,6 +671,9 @@ model SystemViewConnection {
 
   /** The mapped pairs, in natural order of A's pin. */
   pins: SystemPinRow[];
+
+  /** Pins without a partner when mapped or partial: A's, then B's, each in connector order. */
+  unpaired: SystemUnpairedPin[];
 }
 
 /** One board net in a system net. */

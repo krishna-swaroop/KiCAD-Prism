@@ -80,6 +80,14 @@ pub struct PinRow {
     pub net: String,
 }
 
+/// A pin of one end that the mapping gives no partner (P1-08: the ICD lists it).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Unpaired {
+    /// `a` or `b`.
+    pub side: &'static str,
+    pub pin: PinOut,
+}
+
 /// A connection with its pin mapping.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct ConnectionOut {
@@ -93,6 +101,8 @@ pub struct ConnectionOut {
     pub mapping: Option<AuthoredMapping>,
     pub pair: Option<PairOut>,
     pub pins: Vec<PinRow>,
+    /// Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    pub unpaired: Vec<Unpaired>,
 }
 
 /// One board-local net in a system net.

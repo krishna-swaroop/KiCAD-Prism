@@ -47,9 +47,10 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 /// they feed are left out of both sides. Everything else must still match the record.
 const UNRESOLVED: &str = "conn.part-unresolved";
 
-/// Whether a member stays: not a null `action`/`mapping`, and, when regrouped, not counts.
+/// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08), and,
+/// when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
-    let new_null = (key == "action" || key == "mapping") && value.is_null();
+    let new_null = ((key == "action" || key == "mapping") && value.is_null()) || key == "unpaired";
     let counts =
         key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
     !new_null && !(regrouped && counts)

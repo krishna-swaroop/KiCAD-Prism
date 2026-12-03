@@ -188,3 +188,61 @@ fn set_mapping_refuses_what_is_not_a_mapping() {
         json!({"kind": "pin-map", "pinMap": {"A01": "A02"}})
     );
 }
+
+#[test]
+fn pins_without_a_partner_are_listed_per_side() {
+    let (doc, sources, _) = case("pin-map");
+    let partial = view(&doc, &sources);
+    let connection = &partial["connections"][0];
+    assert_eq!(connection["status"], "partial");
+    let unpaired = connection["unpaired"].as_array().unwrap();
+    let sides: Vec<&str> = unpaired
+        .iter()
+        .map(|u| u["side"].as_str().unwrap())
+        .collect();
+    let first_b = sides.iter().position(|s| *s == "b").unwrap();
+    assert!(sides[..first_b].iter().all(|s| *s == "a"));
+    assert!(sides[first_b..].iter().all(|s| *s == "b"));
+    let numbers = |side: &str| -> Vec<String> {
+        unpaired
+            .iter()
+            .filter(|u| u["side"] == side)
+            .map(|u| u["pin"]["number"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for row in connection["pins"].as_array().unwrap() {
+        assert!(!numbers("a").contains(&row["a"]["number"].as_str().unwrap().to_owned()));
+        assert!(!numbers("b").contains(&row["b"]["number"].as_str().unwrap().to_owned()));
+    }
+    let connectors = |occ: &str| {
+        partial["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == occ)
+            .unwrap()["connectors"]
+            .clone()
+    };
+    let end = &connection["a"];
+    let pins_a = connectors(end["occ"].as_str().unwrap())
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == end["conn"])
+        .unwrap()["pinCount"]
+        .as_u64()
+        .unwrap() as usize;
+    assert_eq!(
+        numbers("a").len() + connection["pins"].as_array().unwrap().len(),
+        pins_a
+    );
+    let mapped = with_ops(
+        &doc,
+        json!([{"op": "set-mapping", "id": "m1", "mapping": "by-number"}]),
+    )
+    .unwrap();
+    let full = view(&mapped, &sources);
+    if full["connections"][0]["status"] == "mapped" {
+        assert_eq!(full["connections"][0]["unpaired"], json!([]));
+    }
+}
