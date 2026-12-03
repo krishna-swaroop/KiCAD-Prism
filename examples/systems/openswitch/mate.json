@@ -1,0 +1,9 @@
+[
+  {
+    "op": "connect",
+    "id": "m1",
+    "kind": "b2b",
+    "a": { "occ": "carrier", "conn": "J202" },
+    "b": { "occ": "som", "conn": "J1" }
+  }
+]

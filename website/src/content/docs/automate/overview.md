@@ -14,6 +14,7 @@ You can drive Prism from scripts, CI, AI assistants and other services. This pag
 | Call Prism from any language | the HTTP API at `/api/v1` with a personal access token | [API and tokens](/KiCAD-Prism/automate/api-and-tokens/) |
 | Write a Python script or run a terminal command | the `kicad-prism` package and its `prism` command | [Python SDK and CLI](/KiCAD-Prism/automate/sdk-and-cli/) |
 | Let an AI assistant read designs and leave review comments | the MCP server at `/mcp` | [AI assistants (MCP)](/KiCAD-Prism/automate/mcp/) |
+| Build or change a System Builder system from a script or an assistant | a plan of ops, checked with a dry run | [Build a system with a script or an assistant](/KiCAD-Prism/automate/systems/) |
 | Let an admin's assistant look into a slow or stuck server | the ops tools and `/api/v1/ops` | [Ops diagnostics](/KiCAD-Prism/automate/ops-diagnostics/) |
 | Tell another system when something happens in Prism | outbound webhooks | [Webhooks](/KiCAD-Prism/automate/webhooks/) |
 | Link to one exact view of a design | view-state URL parameters and `window.prism` | [Links to a view](/KiCAD-Prism/automate/view-links/) |
