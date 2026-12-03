@@ -164,8 +164,10 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism catalog pair <component> <partner> [--gap MM] [--tolerance MM] [--key-relation aligned\|opposite\|either] [--pin-map JSON\|@file] [--clear FIELD]` | records how two parts mate, pairing them if needed |
 | `prism systems list` | lists the System Builder systems you can see |
 | `prism systems show <system> [--json]` | shows a system's revision and counts; `--json` prints its document |
+| `prism systems view <system> [--occurrence ID] [--mate ID] [--net NAME] [--findings error\|warning\|info]` | shows connections, their mapping status and the findings; `--mate` adds the pin table |
+| `prism systems trace <system> <occurrence/connector/pin>` | lists every connector pin joined to that pin across mates |
 | `prism systems create <name> [--folder ID]` | creates an empty system |
-| `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing |
+| `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing; `--dry-run --json` includes the findings it would raise and clear |
 | `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |

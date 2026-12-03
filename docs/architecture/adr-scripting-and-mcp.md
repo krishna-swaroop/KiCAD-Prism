@@ -446,6 +446,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | D39 | **Pair data lives on the "mates with" pair.** The gap between two datums when mated, its tolerance, how the keys relate and a pin map override are columns of `catalog_mates_with` (catalog migration 24), set through `PATCH /catalog/components/{id}/mates-with/{other}`. The route pairs the parts when they are not paired yet. Omitted fields keep their value; `null` clears one. A pin map is read and written from the caller's side. |
 | D40 | **A device's interface is parsed on save and stored per revision.** `catalog_device_interfaces` (catalog migration 25) holds whether the symbol declares `Prism.<conn>.*` fields, the parsed connectors and the findings that need only the files. Stored errors block the release. Findings that depend on other parts (the connector part, its datum, the mating part, the pair data, the model bounds) are computed on read. |
 | D41 | **A system is one stored document edited by batches of ops.** `ws_systems` (workspace migration 147) holds the `prism.system.v4` document and an integer revision; folder visibility decides who sees it. `POST /systems/{id}/ops` applies a batch all or nothing at the `If-Match` revision, or with `dryRun` returns the document it would store. A refused op is a 422 `op_refused` naming its index and reason. Ids are the client's and never reused (`retiredIds`). Each stored batch is audited in `ws_system_events` and announced as `system.revised` on the event log in the same transaction. Routes and tools exist only while `PRISM_SYSTEMS_ENABLED` is on. |
+| D42 | **A system's view is derived on request.** `GET /systems/{id}/view` reads each board's bundle at its pinned commit, each device's stored interface, each package's release, and asks the catalog once for parts, datums, mounts and pairs (`catalog.system_parts`). A B2B mate maps pins from the pair's pin map, else from the two datums and the key relation (pads paired within 0.1 mm), and only when the pair has a gap and key relation (PHASE1 D16). While a board bundle builds the view is partial and answered 202 with `Retry-After`. A dry run of `/ops` adds the view delta: findings raised and cleared, connection status changes (D25). |
 
 ### 15.2 Tools
 
@@ -457,6 +458,8 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | `search_catalog_devices` | read | `GET /catalog/devices` |
 | `list_systems` | read | `GET /systems` (D41) |
 | `get_system` | read | `GET /systems/{id}` |
+| `system_view` | read | `GET /systems/{id}/view` (D42) |
+| `trace_system_net` | read | `GET /systems/{id}/trace` |
 | `create_system` | write, `design_write` | `POST /systems` |
 | `delete_system` | write, destructive, `design_write` | `DELETE /systems/{id}` with `If-Match` |
 | `apply_system_ops` | write, `design_write` | `POST /systems/{id}/ops` with `If-Match` |

@@ -60,6 +60,52 @@ register(
 
 register(
     Tool(
+        name="system_view",
+        title="Derive a system's view",
+        description=(
+            "A system's derived view: each occurrence's connectors, each B2B connection's pin mapping (from the "
+            "catalog pair's pin map or from the connectors' datums), system nets across boards, exports, and "
+            "findings with stable keys (accept one with apply_system_ops accept-finding). Narrow it with "
+            "occurrence, connection, net or severity. status pending means a board is still being prepared: "
+            "the view is partial, ask again after retryAfterSeconds."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "occurrence": {"type": "string", "description": "Only this occurrence id and what touches it."},
+            "connection": {"type": "string", "description": "Only this connection id, its nets and findings."},
+            "net": {"type": "string", "description": "Only the system net with this id or name."},
+            "severity": {"type": "string", "enum": ["error", "warning", "info"],
+                         "description": "Only findings of this severity or worse."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/view"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]},
+                                {k: arguments[k] for k in ("occurrence", "connection", "net", "severity")
+                                 if arguments.get(k)}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="trace_system_net",
+        title="Trace a pin through a system",
+        description=(
+            "Every connector pin joined to one pin through its board's nets and the system's mapped mates, with "
+            "the system net it belongs to. The pin is occurrence/connector/pin, such as obc1/J202/14."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "pin": {"type": "string", "minLength": 5, "maxLength": 300,
+                    "description": "occurrence/connector/pin, such as obc1/J202/14."},
+        }, ("system_id", "pin")),
+        route=("get", f"{_SYSTEM}/trace"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {"pin": arguments["pin"]}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="create_system",
         title="Create a system",
         description="Create an empty system, optionally in a project folder. Returns its id and revision 1.",
@@ -128,7 +174,8 @@ register(
             "pins), rename-subport, set-subport-pins, delete-subport, export (id, name, end), rename-export, "
             "unexport, dismiss-suggestion, restore-suggestion, dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). You choose the ids: lowercase, unique in the system, "
-            "never reused. Send dry_run true first to see the resulting document without storing it. A refused "
+            "never reused. Send dry_run true first: the result is the document it would store and the view's "
+            "delta (findings raised and cleared, connection status changes), and nothing is stored. A refused "
             "op names its index and a reason; a stale revision means read again with get_system and re-plan."
         ),
         input_schema=_object(

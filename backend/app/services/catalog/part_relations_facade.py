@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import device_store, mates as catalog_mates, models as catalog_models
+from app.services.catalog import device_store, mates as catalog_mates, models as catalog_models, system_parts
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -108,6 +108,14 @@ class CatalogPartRelationsFacade:
             items = device_store.search(conn, query, limit=limit)
             conn.commit()
             return items
+
+    def system_parts(self, mpns: list[str], device_sources: list[tuple[str, str]]) -> dict[str, Any]:
+        """The catalog facts a System Builder view needs (``system_parts.gather``)."""
+        self._initialize()
+        with self._connect() as conn:
+            facts = system_parts.gather(conn, mpns=mpns, device_sources=device_sources)
+            conn.commit()  # ensure() may have parsed a revision saved before migration 25
+            return facts
 
     # Models and alignment -------------------------------------------------------------
 

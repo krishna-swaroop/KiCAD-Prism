@@ -9,17 +9,25 @@ with ``dryRun`` to see the result without storing it (D25).
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import store as system_store
+from app.systems import store as system_store, view as system_view
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
+_views: system_view.ViewService | None = None
+
+
+def _view_service() -> system_view.ViewService:
+    global _views
+    if _views is None:
+        _views = system_view.default_service()
+    return _views
 
 
 class SystemSummary(BaseModel):
@@ -57,6 +65,34 @@ class SystemOps(BaseModel):
 class SystemOpsResult(SystemOut):
     dryRun: bool
     changed: bool
+    #: With ``dryRun``: findings raised and cleared, connection status changes and net counts (D25).
+    delta: dict[str, Any] | None = None
+
+
+class SystemView(BaseModel):
+    """The derived view (design note §5): occurrences, connections, system nets, exports, findings."""
+
+    model_config = ConfigDict(extra="allow")
+
+    systemId: str
+    revision: int
+    etag: str
+    status: Literal["ready", "pending"]
+    retryAfterSeconds: int | None = None
+    occurrences: list[dict[str, Any]]
+    connections: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    counts: dict[str, int]
+
+
+class SystemTrace(BaseModel):
+    systemId: str
+    revision: int
+    pin: str
+    net: dict[str, Any] | None
+    members: list[dict[str, Any]]
 
 
 #: The system's ``etag`` from a read; a write at an older one is refused (412).
@@ -100,7 +136,41 @@ def delete_system(system_id: str, if_match: str | None = _IF_MATCH,
 @router.post("/{system_id}/ops", response_model=SystemOpsResult, summary="Apply a batch of ops to a system")
 def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_match: str | None = _IF_MATCH,
                      user: AuthenticatedUser = Depends(require_designer)):
+    before = _store.read(user.role, system_id) if body.dryRun else None
     result = _store.apply(user.role, system_id, body.ops, expected_revision=_expected(if_match, system_id),
                           dry_run=body.dryRun, actor=user.email, actor_type=user.auth_type,
                           now=datetime.now(timezone.utc).isoformat())
+    if before is not None:
+        views = _view_service()
+        result["delta"] = system_view.delta(views.view(before), views.view(result))
     return _with_etag(result, response)
+
+
+@router.get("/{system_id}/view", response_model=SystemView, summary="Derive a system's view",
+            responses={202: {"description": "A board is still being prepared; the view is partial. Retry."}})
+def get_system_view(
+    system_id: str,
+    response: Response,
+    occurrence: str | None = Query(default=None, description="Only this occurrence and what touches it."),
+    connection: str | None = Query(default=None, description="Only this connection, its nets and findings."),
+    net: str | None = Query(default=None, description="Only the system net with this id or name."),
+    severity: Literal["error", "warning", "info"] | None = Query(
+        default=None, description="Only findings of this severity or worse."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _store.read(user.role, system_id)
+    view = _view_service().view(system)
+    response.headers["ETag"] = system["etag"]
+    if view["status"] == "pending":
+        response.status_code = 202
+        response.headers["Retry-After"] = str(view["retryAfterSeconds"])
+    return system_view.filtered(view, occurrence=occurrence, connection=connection, net=net, severity=severity)
+
+
+@router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates")
+def trace_system_net(
+    system_id: str,
+    pin: str = Query(min_length=5, max_length=300, description="occurrence/connector/pin, such as obc1/J202/14."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    return _view_service().trace(_store.read(user.role, system_id), pin)

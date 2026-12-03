@@ -86,6 +86,8 @@ These tools change nothing in Prism.
 | `get_device_interface` | a part's System Builder device interface: its connectors, pins and pads, and the "System device" readiness findings |
 | `search_catalog_devices` | released parts that are System Builder devices with no interface errors |
 | `list_systems` | the System Builder systems you can see, with their revision |
+| `system_view` | a system's derived view: each B2B connection's pin mapping (from the catalog pair's pin map, or from the connectors' datums and key relation), system nets across boards, exports, and findings with stable keys; narrowed by occurrence, connection, net or severity. While a board is still being prepared the view is partial and says when to ask again. |
+| `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
 | `get_system` | one system's document (its boards, devices and packages with their pinned sources, connections, sub-ports, exports and accepted findings) and its revision |
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |
@@ -119,7 +121,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `request_catalog_approval` | changes nothing: returns the component's page, where a QA reviewer approves it | `catalog:write` |
 | `set_catalog_pair` | records how two parts mate (gap, tolerance, key relation, pin map), pairing them if needed; values come from datasheets | `catalog:write` |
 | `create_system` | creates an empty System Builder system, optionally in a project folder | `design:write` |
-| `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result without storing it. A refused op names its index and reason. | `design:write` |
+| `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result and the findings it raises and clears without storing anything. A refused op names its index and reason. | `design:write` |
 | `delete_system` | deletes a system at the revision it read; its releases stay | `design:write` |
 | `add_comment` | comments on a component, a net, a schematic sheet or one comparison change, with an optional class and severity. Prism places the comment from the design at that revision, not from coordinates. | `comments:write` |
 | `reply_to_comment` | replies in an existing thread | `comments:write` |

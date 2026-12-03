@@ -213,6 +213,44 @@ class DeviceStoreTests(unittest.TestCase):
         self.assertIn("device.part-no-datum", found)
         self.assertNotIn("device.part-unresolved", found)
 
+    def _revision(self, component_id: str) -> str:
+        with self.service.connection() as conn:
+            return str(conn.execute("SELECT current_revision_id FROM components WHERE id = %s",
+                                    (component_id,)).fetchone()["current_revision_id"])
+
+    def test_system_parts_gathers_parts_datums_pairs_and_devices(self) -> None:
+        socket = self._part("SOCK", {})
+        plug = self._part("PLUG", {})
+        self.service.update_component_metadata(
+            socket, {"category": "Connectors", "extra_fields": {"connector_datum_origin": "0 0 1.5",
+                                                                "connector_datum_normal": "+Z",
+                                                                "connector_datum_key": "+X",
+                                                                "connector_mount": "board"}},
+            actor=ACTOR, expected_revision_id=self._revision(socket))
+        self.service.update_component_metadata(
+            plug, {"category": "Mechanical", "extra_fields": {"connector_datum_origin": "0 0"}},
+            actor=ACTOR, expected_revision_id=self._revision(plug))
+        self.service.part_relations.set_pair_data(socket, plug, {"matedGapMm": 3.0, "keyRelation": "aligned",
+                                                                 "pinMap": {"1": "2"}})
+        device = self._part("FPA", {**FIELDS, "Prism.P1.Part": f"PLUG-{self.token}"})
+        revision = self._revision(device)
+
+        facts = self.service.part_relations.system_parts(
+            [f"sock-{self.token}", f"NOPE-{self.token}"], [(device, revision), ("other", revision)])
+        sock, plug_part = facts["parts"][f"sock-{self.token}"], facts["parts"][f"plug-{self.token}"]
+        self.assertEqual((sock["componentId"], sock["connector"], sock["mount"]), (socket, True, "board"))
+        self.assertEqual(sock["datum"], {"origin": [0.0, 0.0, 1.5], "normal": [0.0, 0.0, 1.0], "key": [1.0, 0.0, 0.0]})
+        self.assertEqual((plug_part["connector"], plug_part["datum"]), (False, None))
+        self.assertEqual(plug_part["datumError"], "missing Datum normal, Datum key")
+        self.assertNotIn(f"nope-{self.token}", facts["parts"])
+        self.assertEqual(facts["pairs"][f"{socket}|{plug}"]["pinMap"], {"1": "2"})
+        self.assertEqual(facts["pairs"][f"{plug}|{socket}"]["pinMap"], {"2": "1"})
+        found = facts["devices"][f"{device}|{revision}"]
+        self.assertTrue(found["isDevice"])
+        self.assertEqual(found["interface"]["connectors"][0]["name"], "P1")
+        self.assertIn("device.model-missing", [e["code"] for e in found["errors"]])
+        self.assertEqual(facts["devices"][f"other|{revision}"], {"found": False})
+
     def test_a_stale_parser_row_is_parsed_again(self) -> None:
         component_id = self._part("STALE", FIELDS)
         with self.service.connection() as conn:

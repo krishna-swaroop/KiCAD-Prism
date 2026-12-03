@@ -142,9 +142,21 @@ class SystemRouteTests(_Postgres):
         user = AuthenticatedUser(email=ACTOR, name="D", role="designer")
         app.dependency_overrides[require_viewer] = lambda: user
         app.dependency_overrides[require_designer] = lambda: user
-        patcher = patch.object(systems_api, "_store", self.store)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        from app.services.design_bundle.errors import DesignDataPending, install_handlers
+        from app.systems import view as system_view
+
+        install_handlers(app)
+
+        def pending_board(project: str, commit: str):
+            raise DesignDataPending(["projections/system-interface.json"])
+
+        views = system_view.ViewService(read_board=pending_board,
+                                        read_catalog=lambda mpns, devices: {"parts": {}, "devices": {}, "pairs": {}},
+                                        read_release=lambda system_id, number: None)
+        for name, value in (("_store", self.store), ("_views", views)):
+            patcher = patch.object(systems_api, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.client = TestClient(app)
 
     def test_create_read_and_apply_through_the_etag(self) -> None:
@@ -171,6 +183,35 @@ class SystemRouteTests(_Postgres):
                                     headers={"If-Match": created.headers["ETag"]})
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["refused"]["reason"], "op-not-available")
+
+    def test_view_is_202_while_a_board_is_pending(self) -> None:
+        created = self.client.post("/api/systems", json={"name": "S"})
+        system_id, etag = created.json()["id"], created.headers["ETag"]
+        empty = self.client.get(f"/api/systems/{system_id}/view")
+        self.assertEqual((empty.status_code, empty.json()["status"], empty.json()["counts"]["error"]), (200, "ready", 0))
+        applied = self.client.post(f"/api/systems/{system_id}/ops", json={"ops": [ADD_BOARD]}, headers={"If-Match": etag})
+        view = self.client.get(f"/api/systems/{system_id}/view")
+        self.assertEqual((view.status_code, view.headers["Retry-After"]), (202, "3"))
+        self.assertEqual(view.headers["ETag"], applied.headers["ETag"])
+        self.assertEqual([f["key"] for f in view.json()["findings"]], ["source.pending:obc"])
+        self.assertEqual(self.client.get(f"/api/systems/{system_id}/view", params={"severity": "error"}).json()["findings"],
+                         [])
+        missing = self.client.get(f"/api/systems/{system_id}/trace", params={"pin": "obc/J1/1"})
+        self.assertEqual(missing.status_code, 404)
+
+    def test_a_dry_run_returns_the_view_delta(self) -> None:
+        created = self.client.post("/api/systems", json={"name": "S"})
+        package = {"op": "add-occurrence", "id": "pkg", "name": "PKG", "kind": "package",
+                   "source": {"systemId": "sys_gone", "release": 1}}
+        dry = self.client.post(f"/api/systems/{created.json()['id']}/ops", json={"ops": [package], "dryRun": True},
+                               headers={"If-Match": created.headers["ETag"]})
+        self.assertEqual(dry.status_code, 200)
+        delta = dry.json()["delta"]
+        self.assertEqual([f["key"] for f in delta["findings"]["raised"]], ["source.failed:pkg"])
+        self.assertEqual(delta["counts"]["after"]["error"], 1)
+        applied = self.client.post(f"/api/systems/{created.json()['id']}/ops", json={"ops": [package]},
+                                   headers={"If-Match": created.headers["ETag"]})
+        self.assertIsNone(applied.json()["delta"])
 
     def test_delete_needs_the_etag(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})

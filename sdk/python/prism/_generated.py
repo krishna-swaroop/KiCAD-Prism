@@ -7046,10 +7046,11 @@ class SystemOps(TypedDict, total=False):
     ops: list[dict[str, Any]]
 
 
-class SystemOpsResult(TypedDict, total=True):
+class SystemOpsResult(TypedDict, total=False):
     changed: bool
     createdAt: str
     createdBy: str
+    delta: dict[str, Any] | None
     document: dict[str, Any]
     dryRun: bool
     etag: str
@@ -7088,6 +7089,29 @@ class SystemSummary(TypedDict, total=True):
     revision: int
     updatedAt: str
     updatedBy: str
+
+
+class SystemTrace(TypedDict, total=True):
+    members: list[dict[str, Any]]
+    net: dict[str, Any] | None
+    pin: str
+    revision: int
+    systemId: str
+
+
+class SystemView(TypedDict, total=False):
+    """The derived view (design note §5): occurrences, connections, system nets, exports, findings."""
+    connections: list[dict[str, Any]]
+    counts: dict[str, int]
+    etag: str
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    occurrences: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    revision: int
+    status: str
+    systemId: str
 
 
 class TaskRun(TypedDict, total=True):
@@ -9949,6 +9973,15 @@ class GeneratedClient:
             path_params={"system_id": system_id},
         )
 
+    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
+        """Derive a system's view"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/view",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
+        )
+
     def get_validation_job(self, job_id: str) -> CatalogJob:
         """Read a validation job"""
         return self._request(
@@ -11963,6 +11996,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/ops/requests/{request_id}",
             path_params={"request_id": request_id},
+        )
+
+    def trace_system_net(self, system_id: str, *, pin: str) -> SystemTrace:
+        """Trace a pin through a system's mates"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/trace",
+            path_params={"system_id": system_id},
+            query={"pin": pin},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:
