@@ -581,6 +581,27 @@ class SystemsTests(unittest.TestCase):
         code, stdout, _stderr = run(["systems", "exports", "sys_1"], FakeTransport(view))
         self.assertIn("obc/J5/sp1", stdout)
 
+    def test_suggestions_lists_and_accept_suggestions_sends_the_op(self) -> None:
+        view = {"suggestions": [{"key": "sug:a/J1~b/J2", "a": {"occ": "a", "conn": "J1"}, "b": {"occ": "b", "conn": "J2"},
+                                 "basis": "catalog-pair", "group": 1, "ambiguous": True, "complete": False}]}
+        code, stdout, _stderr = run(["systems", "suggestions", "sys_1"], FakeTransport(view))
+        self.assertEqual(code, 0)
+        self.assertIn("sug:a/J1~b/J2", stdout)
+        self.assertIn("1 ambiguous", stdout)
+        transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
+        code, stdout, _stderr = run(["systems", "accept-suggestions", "sys_1", "sug:a/J1~b/J2", "--ids", "can"],
+                                    transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(transport.calls[-1]["body"])["ops"],
+                         [{"op": "accept-suggestions", "keys": ["sug:a/J1~b/J2"], "ids": ["can"]}])
+        self.assertIn("revision 4", stdout)
+        transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 5, "dryRun": True, "changed": True})
+        run(["systems", "accept-suggestions", "sys_1", "--all", "--dry-run"], transport)
+        body = json.loads(transport.calls[-1]["body"])
+        self.assertEqual((body["ops"], body["dryRun"]), ([{"op": "accept-suggestions", "all": True}], True))
+        code, _stdout, _stderr = run(["systems", "accept-suggestions", "sys_1"], QueueTransport())
+        self.assertEqual(code, 2)
+
     def test_map_sends_set_mapping(self) -> None:
         transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
         code, stdout, _stderr = run(["systems", "map", "sys_1", "m1", "--by-number"], transport)

@@ -48,12 +48,13 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 const UNRESOLVED: &str = "conn.part-unresolved";
 
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
-/// `subportSuggestions` (P1-15), and,
+/// `subportSuggestions` (P1-15) or `suggestions` (P1-14), and,
 /// when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     let new_null = ((key == "action" || key == "mapping") && value.is_null())
         || key == "unpaired"
-        || key == "subportSuggestions";
+        || key == "subportSuggestions"
+        || key == "suggestions";
     let counts =
         key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
     !new_null && !(regrouped && counts)
@@ -162,9 +163,10 @@ fn run_apply(case: &Value, failures: &mut Vec<String>) {
 
 /// Cases whose recorded answer a later work package changed on purpose. `not-a-connector`
 /// (P1-16, `tests/uncatalogued.rs`): a mate names a component that is not detected as a
-/// connector; D35 makes a named end a connector, so `mate.end-missing` is gone. `ops-48`
+/// connector; D35 makes a named end a connector, so `mate.end-missing` is gone. `ops-47`
+/// (P1-14, `tests/suggestions.rs`): `accept-suggestions` was refused until P1-14. `ops-48`
 /// (P1-15, `tests/subports.rs`): `accept-subport-suggestion` was refused until P1-15.
-const SUPERSEDED: [&str; 2] = ["not-a-connector", "ops-48"];
+const SUPERSEDED: [&str; 3] = ["not-a-connector", "ops-47", "ops-48"];
 
 #[test]
 fn every_python_case_gives_the_same_answer() {

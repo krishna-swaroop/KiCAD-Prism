@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRightFromLine, Brackets, Cable, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical, Unplug,
+  ArrowLeft, ArrowRightFromLine, Brackets, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
+  Unplug,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { canManageProjects } from "@/lib/roles";
+import { canManageProjects, canWriteCatalog } from "@/lib/roles";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
@@ -51,6 +52,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
   const navigate = useNavigate();
   const canEdit = canManageProjects(user?.role);
+  const canPair = canWriteCatalog(user?.role);
   const system = useServerState(["systems", "one", systemId], (signal) => readSystem(systemId, signal));
   const record = system.data;
   const [retryMs, setRetryMs] = useState<number | null>(null);
@@ -78,6 +80,8 @@ export function SystemPage({ user }: { user: User | null }) {
   const [placing, setPlacing] = useState<SystemAddable | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
+  const [drawn, setDrawn] = useState<string | null>(null);
+  const clearDrawn = useCallback(() => setDrawn(null), []);
 
   const pick = (next: SheetTool) => {
     if (next !== "select" && !canEdit) return;
@@ -139,7 +143,10 @@ export function SystemPage({ user }: { user: User | null }) {
     if (!record) return;
     const id = newConnectionId(usedIds(record.document));
     const op = { op: "connect", id, kind: "b2b", a: { occ: a.occ, conn: a.conn }, b: { occ: b.occ, conn: b.conn } };
-    if (await apply([op])) setSelected(id);
+    if (await apply([op])) {
+      setSelected(id);
+      setDrawn(id);
+    }
   };
 
   const group = async (occ: string, conn: string, pins: string[], name: string) => {
@@ -162,7 +169,12 @@ export function SystemPage({ user }: { user: User | null }) {
     await apply([change.accept]);
   };
 
+  const acceptAll = async () => {
+    if (await apply([{ op: "accept-suggestions", all: true }])) toast.success(`Connected ${unambiguous}`);
+  };
+
   const counts = view.data?.counts;
+  const unambiguous = (view.data?.suggestions ?? []).filter((x) => !x.ambiguous).length;
   const changeCount = changes.data?.changes.length ?? 0;
   return (
     <div className="h-app-viewport flex flex-col bg-background">
@@ -182,6 +194,13 @@ export function SystemPage({ user }: { user: User | null }) {
           <Count label="warnings" value={counts?.warning} tone="text-warning" onClick={() => setSelected(null)} />
         </div>
         <div className="flex items-center gap-1.5">
+          {unambiguous > 0 ? (
+            <Button variant="secondary" size="sm" className="gap-1.5" title="Accept all suggested mates"
+              disabled={!canEdit} onClick={() => void acceptAll()}>
+              <CheckCheck className="h-4 w-4" />
+              <span className="tabular-nums">{unambiguous}</span>
+            </Button>
+          ) : null}
           <Button variant={changeCount ? "secondary" : "ghost"} size="sm" className="gap-1.5" title="Changes"
             disabled={!changeCount} onClick={() => setReviewOpen(true)}>
             <GitPullRequestArrow className="h-4 w-4" />
@@ -225,7 +244,9 @@ export function SystemPage({ user }: { user: User | null }) {
             ))}
           </nav>
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
-            canEdit={canEdit} onApply={apply}>
+            canEdit={canEdit} onApply={apply} canPair={canPair} offerPair={drawn}
+            onPairOffered={clearDrawn}
+            onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
             <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
               onDownload={(format, release) => void icd.download(format, release)} />
           </SystemProperties>

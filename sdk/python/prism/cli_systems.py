@@ -289,6 +289,48 @@ def _subports(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _end(e: dict[str, Any]) -> str:
+    text = f"{e['occ']}/{e['conn']}"
+    return f"{text}/{e['subport']}" if e.get("subport") else text
+
+
+def _suggestions(client: Client, args: argparse.Namespace) -> int:
+    """The mates the catalog suggests (D28): ends, basis, group, and whether pair data is complete."""
+    from .cli import _table
+
+    view = client.get_system_view(args.system, occurrence=args.occurrence) or {}
+    suggestions = view.get("suggestions") or []
+    if args.json:
+        _print_json(suggestions)
+        return 0
+    _table(["KEY", "A", "B", "BASIS", "GROUP", "PAIR DATA"],
+           ([s["key"], _end(s["a"]), _end(s["b"]), s["basis"],
+             f"{s['group']}{' ambiguous' if s['ambiguous'] else ''}", "complete" if s["complete"] else "missing"]
+            for s in suggestions))
+    return 0
+
+
+def _accept_suggestions(client: Client, args: argparse.Namespace) -> int:
+    """Accept mate suggestions as B2B connections: the KEYs, or ``--all`` unambiguous ones."""
+    if bool(args.keys) == bool(args.all):
+        print("give suggestion keys, or --all", file=sys.stderr)
+        return 2
+    if args.ids and len(args.ids) != len(args.keys):
+        print("--ids needs one id per key", file=sys.stderr)
+        return 2
+    op: dict[str, Any] = {"op": "accept-suggestions", **({"all": True} if args.all else {"keys": args.keys})}
+    if args.ids:
+        op["ids"] = args.ids
+    result = client.apply_system_ops(args.system, body={"ops": [op], "dryRun": args.dry_run},
+                                     if_match=_etag(client, args.system, args.revision)) or {}
+    if args.json:
+        _print_json(result)
+        return 0
+    state = "dry run, nothing stored" if result.get("dryRun") else f"revision {result.get('revision')}"
+    print(f"accepted: {state}")
+    return 0
+
+
 def _exports(client: Client, args: argparse.Namespace) -> int:
     """The system's interface (D31): each export, its end and the pins it exposes."""
     from .cli import _table
@@ -299,12 +341,8 @@ def _exports(client: Client, args: argparse.Namespace) -> int:
         _print_json(exports)
         return 0
 
-    def end(e: dict[str, Any]) -> str:
-        text = f"{e['occ']}/{e['conn']}"
-        return f"{text}/{e['subport']}" if e.get("subport") else text
-
     _table(["ID", "NAME", "END", "PINS"],
-           ([x["id"], x["name"], end(x["end"]), str(len(x.get("pins") or []))] for x in exports))
+           ([x["id"], x["name"], _end(x["end"]), str(len(x.get("pins") or []))] for x in exports))
     return 0
 
 
@@ -373,6 +411,22 @@ def register(commands: Any) -> None:
     subports.add_argument("--dry-run", action="store_true", help="show the result without storing it")
     subports.add_argument("--json", action="store_true", help="print the raw JSON")
     subports.set_defaults(handler=_subports)
+
+    suggestions = actions.add_parser("suggestions", help="The mates the catalog suggests")
+    suggestions.add_argument("system", help="system id")
+    suggestions.add_argument("--occurrence", help="only this occurrence")
+    suggestions.add_argument("--json", action="store_true", help="print the raw JSON")
+    suggestions.set_defaults(handler=_suggestions)
+
+    accept = actions.add_parser("accept-suggestions", help="Accept mate suggestions as B2B connections")
+    accept.add_argument("system", help="system id")
+    accept.add_argument("keys", nargs="*", metavar="KEY", help="suggestion keys, such as sug:a/J1~b/J2")
+    accept.add_argument("--all", action="store_true", help="every unambiguous suggestion")
+    accept.add_argument("--ids", nargs="+", metavar="ID", help="the new connections' ids, one per key (default: m1, m2, …)")
+    accept.add_argument("--revision", type=int, help="the system revision you read (default: current)")
+    accept.add_argument("--dry-run", action="store_true", help="show the result without storing it")
+    accept.add_argument("--json", action="store_true", help="print the raw JSON")
+    accept.set_defaults(handler=_accept_suggestions)
 
     exports = actions.add_parser("exports", help="The system's interface: its exports and their pins")
     exports.add_argument("system", help="system id")

@@ -20,7 +20,6 @@ from typing import Any
 from app.systems.engine import run_cli
 
 REAL = os.environ.get("PRISM_TEST_REAL_SYSTEM_ENGINE") == "1"
-_LATER = {"accept-suggestions"}
 _SEVERITIES = ("error", "warning", "info")
 
 
@@ -60,7 +59,7 @@ class FakeEngine:
             elif name == "rename-occurrence" and op["id"] in ids:
                 next(o for o in document["occurrences"] if o["id"] == op["id"])["name"] = op["name"]
             elif name != "restore-suggestion":
-                reason = "op-not-available" if name in _LATER else "unknown-id"
+                reason = "not-found" if name == "rename-occurrence" else "unknown-id"
                 return {"kind": "refused", "refusal": {"index": index, "op": name, "reason": reason,
                                                        "detail": "refused by the fake engine"}}
         return {"kind": "applied", "document": json.dumps(document)}
@@ -86,7 +85,7 @@ class FakeEngine:
                                  "message": occ["name"], "items": [occ["id"]], "accepted": None})
         counts = {s: sum(f["severity"] == s for f in findings) for s in _SEVERITIES}
         return {"status": "pending" if pending else "ready", "occurrences": [], "connections": [], "nets": [],
-                "exports": [], "subportSuggestions": [], "findings": findings, "counts": {**counts, "accepted": 0}}
+                "exports": [], "subportSuggestions": [], "suggestions": [], "findings": findings, "counts": {**counts, "accepted": 0}}
 
     def _view(self, operation: dict[str, Any]) -> dict[str, Any]:
         after = self._derive(json.loads(operation["document"]), operation["sources"])

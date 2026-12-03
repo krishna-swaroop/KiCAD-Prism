@@ -267,6 +267,7 @@ pub fn connectors(
             mount: None,
             datum: None,
             detected: is_connector,
+            mating: Vec::new(),
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),
         };

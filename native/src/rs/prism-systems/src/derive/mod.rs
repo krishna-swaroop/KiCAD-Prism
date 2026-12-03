@@ -14,6 +14,7 @@ mod mates;
 pub mod nets;
 mod parts;
 mod subports;
+pub mod suggestions;
 
 use crate::connector::{Connector, Datum, Owner, Pin};
 use crate::document::{Document, Source};
@@ -111,6 +112,7 @@ pub fn derive(
     let exports = exports::exports(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
+    let suggestions = suggestions::suggestions(&cx);
     let (findings, counts) = findings.finish();
     let pending = interfaces.values().any(|i| i.status == Status::Pending);
     View {
@@ -120,6 +122,7 @@ pub fn derive(
         nets,
         exports,
         subport_suggestions,
+        suggestions,
         findings,
         counts,
     }

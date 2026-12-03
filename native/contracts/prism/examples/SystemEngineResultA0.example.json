@@ -201,6 +201,7 @@
         }
       ],
       "subportSuggestions": [],
+      "suggestions": [],
       "findings": [
         {
           "key": "change.available:payload:9a81e77",

@@ -106,7 +106,10 @@ export interface ViewConnection {
   /** `mapped`, `partial` or `unmapped`. */
   status: string;
   basis: string | null;
-  pair: { matedGapMm: number | null; matedGapTolMm: number | null; keyRelation: string | null } | null;
+  pair: {
+    matedGapMm: number | null; matedGapTolMm: number | null; keyRelation: string | null;
+    pinMap?: Record<string, string> | null;
+  } | null;
   pins: ViewPinRow[];
   unpaired: { side: "a" | "b"; pin: ViewPin }[];
 }
@@ -129,6 +132,7 @@ export interface SystemView {
   connections: ViewConnection[];
   exports?: ViewExport[];
   subportSuggestions?: SubportSuggestion[];
+  suggestions?: MateSuggestion[];
   findings: ViewFinding[];
   counts: Record<string, number>;
 }
@@ -139,6 +143,20 @@ export interface ViewExport {
   end: ConnectionEnd;
   /** The pins it exposes: the sub-port's, in its order, or every pin of the connector. */
   pins: ViewPin[];
+}
+
+/** A B2B mate the catalog suggests (D28): two free rigid connectors whose parts mate. */
+export interface MateSuggestion {
+  key: string;
+  a: ConnectionEnd;
+  b: ConnectionEnd;
+  basis: "catalog-pair" | "mating-part";
+  /** Its group of competing candidates, from 1. */
+  group: number;
+  /** A connector of it has another candidate; Accept all leaves it. */
+  ambiguous: boolean;
+  /** The pair has a mated gap and key relation, so the mate will map. */
+  complete: boolean;
 }
 
 /** A group of a board connector's pins the nets suggest as a sub-port (D33). */

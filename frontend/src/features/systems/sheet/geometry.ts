@@ -53,6 +53,14 @@ export interface SheetWire {
   status: string;
 }
 
+/** A suggested mate (D28), drawn as a ghosted wire until accepted or dismissed. */
+export interface SheetGhost {
+  key: string;
+  points: Point[];
+  mark: Point;
+  ambiguous: boolean;
+}
+
 export interface SheetMarker {
   item: string;
   at: Point;
@@ -111,6 +119,7 @@ export interface SheetLabel {
 export interface SheetGeometry {
   items: SheetItem[];
   wires: SheetWire[];
+  ghosts: SheetGhost[];
   buses: SheetBus[];
   groups: SheetGroup[];
   labels: SheetLabel[];
@@ -320,6 +329,15 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     wires.push({ id: connection.id, points, mark: markOf(points), status: connection.status });
   }
 
+  const ghosts: SheetGhost[] = [];
+  for (const suggestion of view?.suggestions ?? []) {
+    const a = pins.get(connectorKey(suggestion.a.occ, suggestion.a.conn));
+    const b = pins.get(connectorKey(suggestion.b.occ, suggestion.b.conn));
+    if (!a || !b) continue;
+    const points = route(a, b);
+    ghosts.push({ key: suggestion.key, points, mark: markOf(points), ambiguous: suggestion.ambiguous });
+  }
+
   const worst = new Map<string, "error" | "warning">();
   for (const finding of view?.findings ?? []) {
     if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
@@ -341,7 +359,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...branches.map((g) => g.outer + 12.7), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
   const ys = [...items.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
   return {
-    items, wires, buses, groups: branches, labels: hierLabels, markers,
+    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers,
     page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
   };
 }
@@ -387,19 +405,25 @@ export function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetP
   return best;
 }
 
+/** Whether `at` is within 0.8 mm of an orthogonal polyline. */
+function onPolyline(points: Point[], at: Point): boolean {
+  for (let i = 1; i < points.length; i += 1) {
+    const [p, q] = [points[i - 1], points[i]];
+    const near = p.y === q.y
+      ? Math.abs(at.y - p.y) <= 0.8 && at.x >= Math.min(p.x, q.x) - 0.8 && at.x <= Math.max(p.x, q.x) + 0.8
+      : Math.abs(at.x - p.x) <= 0.8 && at.y >= Math.min(p.y, q.y) - 0.8 && at.y <= Math.max(p.y, q.y) + 0.8;
+    if (near) return true;
+  }
+  return false;
+}
+
 /** The topmost item or wire under `at`: the occurrence body, else a wire's mate mark or run. */
 export function itemAt(geometry: SheetGeometry, at: Point): string | null {
   for (const item of [...geometry.items].reverse()) {
     if (at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h) return item.id;
   }
-  for (const wire of geometry.wires) {
-    for (let i = 1; i < wire.points.length; i += 1) {
-      const [p, q] = [wire.points[i - 1], wire.points[i]];
-      const near = p.y === q.y
-        ? Math.abs(at.y - p.y) <= 0.8 && at.x >= Math.min(p.x, q.x) - 0.8 && at.x <= Math.max(p.x, q.x) + 0.8
-        : Math.abs(at.x - p.x) <= 0.8 && at.y >= Math.min(p.y, q.y) - 0.8 && at.y <= Math.max(p.y, q.y) + 0.8;
-      if (near) return wire.id;
-    }
+  for (const wire of [...geometry.wires, ...geometry.ghosts]) {
+    if (onPolyline(wire.points, at)) return "id" in wire ? wire.id : wire.key;
   }
   return null;
 }

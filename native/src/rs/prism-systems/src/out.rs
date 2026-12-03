@@ -222,6 +222,8 @@ pub struct View {
     /// Sub-ports the boards' nets suggest (D33), never stored until accepted.
     #[serde(rename = "subportSuggestions")]
     pub subport_suggestions: Vec<SubportSuggestion>,
+    /// B2B mates the catalog suggests (D28), never stored until accepted.
+    pub suggestions: Vec<MateSuggestion>,
     pub findings: Vec<Finding>,
     pub counts: Counts,
 }
@@ -238,4 +240,21 @@ pub struct SubportSuggestion {
     pub pins: Vec<String>,
     pub nets: Vec<String>,
     pub accept: Value,
+}
+
+/// A suggested B2B mate (D28) between two free rigid connectors whose parts mate.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MateSuggestion {
+    /// `sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.
+    pub key: String,
+    pub a: End,
+    pub b: End,
+    /// `catalog-pair` or `mating-part`.
+    pub basis: &'static str,
+    /// Its group of competing candidates, numbered from 1 in key order.
+    pub group: usize,
+    /// False when it is the only candidate of both its connectors: `accept-suggestions` with `all` takes it.
+    pub ambiguous: bool,
+    /// The pair has a mated gap and key relation, so the mate will map.
+    pub complete: bool,
 }

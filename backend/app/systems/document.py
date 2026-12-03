@@ -63,10 +63,14 @@ def _readable(op: dict[str, Any]) -> bool:
     return needed is not None and all(source.get(k) is not None for k in needed)
 
 
+_CONNECTING = ("connect", "accept-suggestions")
+
+
 def placed(document: dict[str, Any], ops: list[Any]) -> dict[str, Any] | None:
-    """The occurrences whose connectors a batch's ``connect`` ops may name: the document's and every
-    readable one the batch adds. None when the batch connects nothing, so no source is read."""
-    if not any(isinstance(op, dict) and op.get("op") == "connect" for op in ops):
+    """The occurrences whose connectors a batch's ``connect`` or ``accept-suggestions`` ops may name: the
+    document's and every readable one the batch adds. None when the batch connects nothing, so no source is
+    read."""
+    if not any(isinstance(op, dict) and op.get("op") in _CONNECTING for op in ops):
         return None
     occurrences = list(document.get("occurrences") or [])
     occurrences += [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in ops

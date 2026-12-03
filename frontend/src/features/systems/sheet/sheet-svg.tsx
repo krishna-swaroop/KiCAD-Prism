@@ -227,6 +227,11 @@ export function SheetSvg({ geometry, title, revision, selected, hotPin, drawing,
   return (
     <g>
       <Worksheet page={geometry.page} title={title} revision={revision} />
+      {geometry.ghosts.map((ghost) => (
+        <g key={ghost.key} data-suggestion={ghost.key}>
+          <Wire wire={ghost} selected={selected === ghost.key} ghost />
+        </g>
+      ))}
       {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} />)}
       {geometry.buses.map((bus) => {
         const key = `${bus.occ}/${bus.conn}`;

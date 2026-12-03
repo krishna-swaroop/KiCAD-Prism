@@ -186,10 +186,11 @@ class SystemRouteTests(_Postgres):
     def test_a_refused_op_is_a_422_with_its_reason(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
         response = self.client.post(f"/api/systems/{created.json()['id']}/ops",
-                                    json={"ops": [{"op": "accept-suggestions"}], "dryRun": True},
+                                    json={"ops": [{"op": "rename-occurrence", "id": "nope", "name": "N"}],
+                                          "dryRun": True},
                                     headers={"If-Match": created.headers["ETag"]})
         self.assertEqual(response.status_code, 422)
-        self.assertEqual(response.json()["refused"]["reason"], "op-not-available")
+        self.assertEqual(response.json()["refused"]["reason"], "not-found")
 
     def test_a_batch_that_connects_sends_its_sources_for_the_mount_check(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
@@ -200,9 +201,13 @@ class SystemRouteTests(_Postgres):
                    "b": {"occ": "obc", "conn": "J2"}}
         self.client.post(f"/api/systems/{system_id}/ops", json={"ops": [ADD_BOARD, connect], "dryRun": True},
                          headers={"If-Match": etag})
-        plain, connecting = self.engine.operations("apply")
+        self.client.post(f"/api/systems/{system_id}/ops",
+                         json={"ops": [ADD_BOARD, {"op": "accept-suggestions", "all": True}], "dryRun": True},
+                         headers={"If-Match": etag})
+        plain, connecting, accepting = self.engine.operations("apply")
         self.assertNotIn("sources", plain)
         self.assertEqual(list(connecting["sources"]["boards"]), [f"p1@{COMMIT}"])
+        self.assertEqual(list(accepting["sources"]["boards"]), [f"p1@{COMMIT}"])
 
     def test_view_is_202_while_a_board_is_pending(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
@@ -273,3 +278,15 @@ class SystemRouteTests(_Postgres):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatalogFactsTests(unittest.TestCase):
+    def test_a_device_connector_keeps_its_mating_parts(self) -> None:
+        from app.systems.engine import catalog_facts
+
+        device = {"found": True, "isDevice": True, "interface": {"connectors": [
+            {"name": "P1", "part": "DF40-80", "matingParts": ["DF40-80R", "DF40-80S"], "pins": [], "pads": []},
+            {"name": "P2", "pins": [], "pads": []}]}}
+        connectors = catalog_facts({"devices": {"c|r": device}})["devices"]["c|r"]["connectors"]
+        self.assertEqual(connectors[0]["matingParts"], ["DF40-80R", "DF40-80S"])
+        self.assertNotIn("matingParts", connectors[1])

@@ -281,6 +281,13 @@
                     },
                     "description": "Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted."
                 },
+                "suggestions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemMateSuggestion"
+                    },
+                    "description": "B2B mates the catalog suggests (D28), ordered by key; never stored until accepted."
+                },
                 "findings": {
                     "type": "array",
                     "items": {
@@ -300,6 +307,7 @@
                 "nets",
                 "exports",
                 "subportSuggestions",
+                "suggestions",
                 "findings",
                 "counts"
             ],
@@ -786,6 +794,54 @@
                 "not": {}
             },
             "description": "A suggested sub-port (D33)."
+        },
+        "SystemMateSuggestion": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "description": "`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemEnd",
+                    "description": "The first end."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemEnd",
+                    "description": "The second end."
+                },
+                "basis": {
+                    "$ref": "#/$defs/SystemMateBasis",
+                    "description": "Why they are suggested."
+                },
+                "group": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "Its group of competing candidates, numbered from 1 in key order."
+                },
+                "ambiguous": {
+                    "type": "boolean",
+                    "description": "Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones."
+                },
+                "complete": {
+                    "type": "boolean",
+                    "description": "Whether the pair has a mated gap and key relation, so the mate will map."
+                }
+            },
+            "required": [
+                "key",
+                "a",
+                "b",
+                "basis",
+                "group",
+                "ambiguous",
+                "complete"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A suggested B2B mate (D28) between two free rigid connectors."
         },
         "SystemFinding": {
             "type": "object",
@@ -1647,6 +1703,14 @@
                 "not": {}
             },
             "description": "The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`."
+        },
+        "SystemMateBasis": {
+            "type": "string",
+            "enum": [
+                "catalog-pair",
+                "mating-part"
+            ],
+            "description": "Why two connectors are suggested as a mate."
         },
         "SystemSeverity": {
             "type": "string",

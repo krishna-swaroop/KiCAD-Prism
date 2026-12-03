@@ -312,6 +312,9 @@ model SystemDeviceConnector {
   /** The connector's catalog MPN; absent when it names none. */
   part?: string;
 
+  /** MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none. */
+  matingParts?: string[];
+
   /** Its datum in the device frame; absent when it has none. */
   datum?: SystemDatum;
 
@@ -810,11 +813,47 @@ model SystemView {
   /** Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted. */
   subportSuggestions: SystemSubportSuggestion[];
 
+  /** B2B mates the catalog suggests (D28), ordered by key; never stored until accepted. */
+  suggestions: SystemMateSuggestion[];
+
   /** Findings, ordered worst first, then by key. */
   findings: SystemFinding[];
 
   /** Finding counts. */
   counts: SystemCounts;
+}
+
+/** Why two connectors are suggested as a mate. */
+enum SystemMateBasis {
+  /** Their parts are paired in the catalog. */
+  catalogPair: "catalog-pair",
+
+  /** One names the other's MPN as a mating part. */
+  matingPart: "mating-part",
+}
+
+/** A suggested B2B mate (D28) between two free rigid connectors. */
+model SystemMateSuggestion {
+  /** `sug:<occA>/<connA>~<occB>/<connB>`, sides sorted. */
+  key: string;
+
+  /** The first end. */
+  a: SystemEnd;
+
+  /** The second end. */
+  b: SystemEnd;
+
+  /** Why they are suggested. */
+  basis: SystemMateBasis;
+
+  /** Its group of competing candidates, numbered from 1 in key order. */
+  group: int32;
+
+  /** Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones. */
+  ambiguous: boolean;
+
+  /** Whether the pair has a mated gap and key relation, so the mate will map. */
+  complete: boolean;
 }
 
 /** Where a suggested sub-port comes from. */

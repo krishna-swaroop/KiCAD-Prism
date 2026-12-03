@@ -25,7 +25,7 @@ pub const MAX_NOTE: usize = 2000;
 /// A stored document larger than this is refused, in characters of ASCII-escaped compact JSON.
 pub const MAX_DOCUMENT_CHARS: usize = 2 * 1024 * 1024;
 /// Ops whose derivation lands in a later work package.
-pub const LATER_OPS: [(&str, &str); 1] = [("accept-suggestions", "P1-14")];
+pub const LATER_OPS: [(&str, &str); 0] = [];
 
 /// Op `index` of the batch cannot be applied, for `reason`. `index` is −1 for an empty batch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -148,7 +148,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 22] = [
+const HANDLERS: [(&str, Handler); 23] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -166,6 +166,7 @@ const HANDLERS: [(&str, Handler); 22] = [
     ("export", export),
     ("rename-export", rename_export),
     ("unexport", unexport),
+    ("accept-suggestions", accept_suggestions),
     ("dismiss-suggestion", dismiss_suggestion),
     ("restore-suggestion", restore_suggestion),
     ("accept-finding", accept_finding),
@@ -465,6 +466,15 @@ impl Batch<'_> {
             ));
         }
         Ok(id.to_owned())
+    }
+
+    /// The first `<prefix><N>` from 1 that is neither live nor retired.
+    fn free_id(&self, prefix: &str) -> String {
+        let live = self.live_ids();
+        (1..)
+            .map(|n| format!("{prefix}{n}"))
+            .find(|id| !live.contains(&id.as_str()) && !self.doc.retired_ids.contains(id))
+            .expect("an unused id")
     }
 
     fn retire(&mut self, id: String) {
@@ -823,6 +833,72 @@ fn dismiss(list: &mut Vec<String>, op: &Op) -> Step {
     let key = key(op)?;
     if !list.contains(&key) {
         list.push(key);
+    }
+    Ok(())
+}
+
+/// Accept mate suggestions (D28): `keys`, or `all` for every unambiguous one. Each
+/// becomes a B2B `connect` with the matching entry of `ids`, else the next free `m<N>`.
+fn accept_suggestions(b: &mut Batch<'_>, op: &Op) -> Step {
+    let Some(sources) = b.sources else {
+        return Err(reject(
+            "invalid",
+            "accept-suggestions needs the system's sources; send it through the ops endpoint",
+        ));
+    };
+    let offered = crate::view(&b.doc, sources).suggestions;
+    let all = op.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let keys: Vec<String> = match op.get("keys") {
+        Some(Value::Array(keys)) if !all => keys
+            .iter()
+            .map(|k| k.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(|| reject("invalid", "keys must be suggestion keys"))?,
+        None if all => offered
+            .iter()
+            .filter(|s| !s.ambiguous)
+            .map(|s| s.key.clone())
+            .collect(),
+        _ => return Err(reject("invalid", "give keys, or all: true")),
+    };
+    if keys.is_empty() {
+        return Err(reject("invalid", "no suggestion to accept"));
+    }
+    let ids: Vec<Value> = match op.get("ids") {
+        None => Vec::new(),
+        Some(Value::Array(ids)) if ids.len() == keys.len() => ids.clone(),
+        Some(_) => {
+            return Err(reject(
+                "invalid",
+                "ids must be a list with one id per accepted key",
+            ));
+        }
+    };
+    for (i, key) in keys.iter().enumerate() {
+        // Each accepted mate frees no connector and may take a rival's, so ask again.
+        let offered = if i == 0 {
+            offered.clone()
+        } else {
+            crate::view(&b.doc, sources).suggestions
+        };
+        let Some(s) = offered.iter().find(|s| s.key == *key) else {
+            return Err(reject(
+                "not-found",
+                format!("{key} is not a current suggestion"),
+            ));
+        };
+        let id = ids
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| Value::String(b.free_id("m")));
+        connect(
+            b,
+            serde_json::json!({ "op": "connect", "id": id, "kind": "b2b",
+                                "a": { "occ": s.a.occ, "conn": s.a.conn },
+                                "b": { "occ": s.b.occ, "conn": s.b.conn } })
+            .as_object()
+            .expect("an object"),
+        )?;
     }
     Ok(())
 }
