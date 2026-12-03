@@ -174,9 +174,12 @@ const HANDLERS: [(&str, Handler); 23] = [
     ("set-layout", set_layout),
 ];
 
+mod harness;
+
 fn handler(name: &str) -> Option<Handler> {
     HANDLERS
         .iter()
+        .chain(harness::HANDLERS.iter())
         .find(|(known, _)| *known == name)
         .map(|(_, found)| *found)
 }
@@ -443,6 +446,7 @@ impl Batch<'_> {
             .chain(d.connections.iter().map(Item::id))
             .chain(d.subports.iter().map(Item::id))
             .chain(d.exports.iter().map(Item::id))
+            .chain(d.harnesses.iter().map(|h| h.id.as_str()))
             .collect()
     }
 
@@ -585,6 +589,7 @@ fn remove_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
         .id
         .clone();
     in_use(&b.users(Some(&id), None))?;
+    in_use(&harness::ends_on(b, &id))?;
     let subports: Vec<String> = b
         .doc
         .subports
@@ -946,7 +951,7 @@ fn set_layout(b: &mut Batch<'_>, op: &Op) -> Step {
         items.ok_or_else(|| reject("invalid", "items must map ids to layout objects or null"))?;
     let live: Vec<String> = b.live_ids().into_iter().map(str::to_owned).collect();
     for (id, value) in items {
-        if !live.contains(id) {
+        if !live.contains(id) && !harness::is_layout_key(b, id) {
             return Err(reject("not-found", format!("no item {id}")));
         }
         match value {

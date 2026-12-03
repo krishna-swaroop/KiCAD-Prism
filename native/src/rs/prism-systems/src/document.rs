@@ -30,6 +30,9 @@ pub struct Document {
     pub dismissed_suggestions: Vec<String>,
     #[serde(default)]
     pub accepted_findings: Vec<AcceptedFinding>,
+    /// Harnesses (phase 2, D36); absent in documents that have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harnesses: Vec<crate::harness::Harness>,
     /// Sheet layout: item id → layout object. The engine never reads it.
     #[serde(default)]
     pub layout: Map<String, Value>,
