@@ -27,6 +27,8 @@ import { WorkspaceProjectPropertiesSheet } from "./workspace/workspace-project-p
 import { WorkspaceProjectToolbar } from "./workspace/workspace-project-toolbar";
 import { WorkspaceSidebar } from "./workspace/workspace-sidebar";
 import { WorkspaceSection, ViewMode } from "./workspace/workspace-types";
+import { SystemsSection } from "@/features/systems/systems-section";
+import { useSystemsAvailable } from "@/features/systems/use-systems-available";
 
 const WORKSPACE_PAGE_SIZE = 25;
 
@@ -90,7 +92,9 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
 
   const requestedSectionParam = searchParams.get("section");
   const requestedSection: WorkspaceSection =
-    requestedSectionParam === "library-manager" || requestedSectionParam === "supply" ? requestedSectionParam : "projects";
+    requestedSectionParam === "library-manager" || requestedSectionParam === "supply" || requestedSectionParam === "systems"
+      ? requestedSectionParam
+      : "projects";
   const [section, setSection] = useState<WorkspaceSection>(requestedSection);
   const [viewMode, setViewMode] = useState<ViewMode>("gallery");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -123,6 +127,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const [pageState, setPageState] = useState({ scope: "", page: 1 });
   const watchJob = useJobWatcher();
   const canManageProjects = roleCanManageProjects(user?.role);
+  const systemsOn = useSystemsAvailable();
   // Everyone has personal settings (connected accounts, password); the
   // dialog itself hides workspace pages from non-admins.
   const canOpenSettings = Boolean(user);
@@ -165,10 +170,11 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     setSection(nextSection);
     setSearchParams((currentParams) => {
       const next = new URLSearchParams(currentParams);
-      if (nextSection === "library-manager" || nextSection === "supply") {
+      if (nextSection === "library-manager" || nextSection === "supply" || nextSection === "systems") {
         next.set("section", nextSection);
-        // Each section owns its own view parameter; leaving one drops the other's.
-        next.delete(nextSection === "supply" ? "libraryView" : "supplyView");
+        // Each section owns its own view parameter; leaving one drops the others'.
+        if (nextSection !== "library-manager") next.delete("libraryView");
+        if (nextSection !== "supply") next.delete("supplyView");
       } else {
         next.delete("section");
         next.delete("libraryView");
@@ -639,6 +645,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
           onToggle={() => setIsSidebarCollapsed((previous) => !previous)}
           onSectionChange={handleSectionChange}
           canOpenSupply={canOpenSupply(user?.role)}
+          canOpenSystems={systemsOn}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -678,6 +685,8 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
             <ErrorBoundary label="this section" resetKeys={[section]}>
               {loading ? (
                 <WorkspaceLoadingState />
+              ) : section === "systems" && systemsOn ? (
+                <SystemsSection folderById={folderById} canCreate={canManageProjects} />
               ) : section === "supply" ? (
                 <Suspense fallback={<WorkspaceLoadingState />}>
                   <SupplyWorkspace user={user} />

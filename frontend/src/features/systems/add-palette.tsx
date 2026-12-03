@@ -1,0 +1,91 @@
+import { useDeferredValue, useState } from "react";
+import { Box, CircuitBoard, Cpu } from "lucide-react";
+
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { useServerState } from "@/lib/server-state";
+
+import { searchAddables, type OccurrenceKind, type SystemAddable } from "./api";
+
+const GROUPS: { kind: OccurrenceKind; title: string; icon: typeof Box }[] = [
+  { kind: "board", title: "Boards", icon: CircuitBoard },
+  { kind: "device", title: "Devices", icon: Cpu },
+  { kind: "package", title: "Packages", icon: Box },
+];
+
+interface AddPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  systemId: string;
+  onPick: (item: SystemAddable) => void;
+}
+
+/** Add (A): projects, ready devices and package releases in one search (design note §10). */
+export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteProps) {
+  const [query, setQuery] = useState("");
+  const deferred = useDeferredValue(query.trim());
+  const { data, error } = useServerState(
+    open ? ["systems", "addables", systemId, deferred] : null,
+    (signal) => searchAddables(deferred, systemId, signal),
+    { keepPrevious: true },
+  );
+  const items = data?.items ?? [];
+  const pickable = items.filter((item) => item.source);
+
+  const pick = (item: SystemAddable) => {
+    onOpenChange(false);
+    setQuery("");
+    onPick(item);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-0 p-0 sm:max-w-lg" aria-describedby={undefined}>
+        <DialogTitle className="sr-only">Add</DialogTitle>
+        <div className="border-b p-3">
+          <Input
+            autoFocus
+            aria-label="Search"
+            placeholder="Search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && pickable[0]) {
+                event.preventDefault();
+                pick(pickable[0]);
+              }
+            }}
+          />
+        </div>
+        <div className="max-h-[60vh] overflow-y-auto p-2" role="listbox" aria-label="Addables">
+          {error && !data ? <p className="p-2 text-sm text-destructive">{error.message}</p> : null}
+          {data && items.length === 0 ? <p className="p-4 text-center text-sm text-muted-foreground">No matches</p> : null}
+          {GROUPS.map(({ kind, title, icon: Icon }) => {
+            const rows = items.filter((item) => item.kind === kind);
+            if (rows.length === 0) return null;
+            return (
+              <div key={kind} className="py-1">
+                <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+                {rows.map((item) => (
+                  <button
+                    key={`${kind}:${JSON.stringify(item.source)}:${item.name}`}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={!item.source}
+                    onClick={() => pick(item)}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50 disabled:hover:bg-transparent"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                    <span className="shrink-0 truncate font-mono text-xs text-muted-foreground">{item.detail ?? "—"}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
 
 // The rest of lib/api stays real: the Supply screens the workspace loads build their errors on its ApiHttpError.
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
+// System Builder's flag is read from the app config through fetchJson; off here, it reads nothing.
+vi.mock("@/features/systems/use-systems-available", () => ({ useSystemsAvailable: () => false }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn() } }));
 
 import { clearWorkspaceDataCache } from "@/hooks/use-workspace-data";
