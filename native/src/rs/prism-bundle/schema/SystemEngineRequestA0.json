@@ -40,6 +40,10 @@
                 {
                     "$ref": "#/$defs/SystemChangesOperation",
                     "description": "Review changes."
+                },
+                {
+                    "$ref": "#/$defs/SystemReleaseOperation",
+                    "description": "Check and freeze a release."
                 }
             ],
             "description": "One engine operation."
@@ -67,6 +71,10 @@
                 "now": {
                     "type": "string",
                     "description": "When, recorded on accepted findings."
+                },
+                "nesting": {
+                    "$ref": "#/$defs/SystemNesting",
+                    "description": "Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`)."
                 }
             },
             "required": [
@@ -178,6 +186,61 @@
                 "not": {}
             },
             "description": "Review the available changes."
+        },
+        "SystemReleaseOperation": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "release",
+                    "description": "The operation."
+                },
+                "document": {
+                    "type": "string",
+                    "description": "The `prism.system.v4` document as JSON text."
+                },
+                "sources": {
+                    "$ref": "#/$defs/SystemSources",
+                    "description": "The document's sources."
+                },
+                "systemId": {
+                    "type": "string",
+                    "description": "The system's id, to find a package that contains it."
+                }
+            },
+            "required": [
+                "kind",
+                "document",
+                "sources",
+                "systemId"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8)."
+        },
+        "SystemNesting": {
+            "type": "object",
+            "properties": {
+                "system": {
+                    "type": "string",
+                    "description": "The system's id."
+                },
+                "containing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Every release (`systemId@number`) that contains the system at any depth, in any order."
+                }
+            },
+            "required": [
+                "system"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The edited system and the releases that contain it."
         },
         "SystemSources": {
             "type": "object",
@@ -342,6 +405,13 @@
                         "$ref": "#/$defs/SystemExport"
                     },
                     "description": "Its frozen exports, the package's ports, in the release's order."
+                },
+                "contains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Every system it contains, at any depth, sorted; absent is none."
                 }
             },
             "required": [

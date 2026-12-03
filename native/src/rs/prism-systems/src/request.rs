@@ -3,7 +3,7 @@
 use crate::document::Document;
 use crate::sources::Sources;
 use crate::view::{self, Filter};
-use crate::{changes, ops};
+use crate::{changes, ops, release};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,6 +29,8 @@ enum Operation {
         ops: String,
         actor: String,
         now: String,
+        #[serde(default)]
+        nesting: Option<ops::Nesting>,
     },
     View {
         document: String,
@@ -48,6 +50,12 @@ enum Operation {
         sources: Sources,
         #[serde(default)]
         occurrence: Option<String>,
+    },
+    Release {
+        document: String,
+        sources: Sources,
+        #[serde(rename = "systemId")]
+        system_id: String,
     },
 }
 
@@ -75,13 +83,14 @@ pub fn run(request: Value) -> Result<Value, InputError> {
             ops: batch,
             actor,
             now,
+            nesting,
         } => {
             let doc = document(&doc, "document")?;
             let batch: Vec<Value> = serde_json::from_str(&batch).map_err(|e| InputError {
                 field: "ops",
                 message: format!("not a JSON array: {e}"),
             })?;
-            match ops::apply(&doc, &batch, &actor, &now) {
+            match ops::apply_nested(&doc, &batch, &actor, &now, nesting.as_ref()) {
                 Ok(applied) => {
                     json!({ "kind": "applied", "document": serde_json::to_string(&applied).unwrap_or_default() })
                 }
@@ -128,6 +137,14 @@ pub fn run(request: Value) -> Result<Value, InputError> {
                 occurrence.as_deref(),
             );
             json!({ "kind": "changes", "changes": found })
+        }
+        Operation::Release {
+            document: doc,
+            sources,
+            system_id,
+        } => {
+            let made = release::release(&document(&doc, "document")?, &sources, &system_id);
+            json!({ "kind": "release", "view": made.view, "contains": made.contains, "blockers": made.blockers })
         }
     };
     Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))

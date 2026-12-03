@@ -63,3 +63,34 @@ fn bad_requests_exit_three() {
     assert_eq!(unknown.code, 3);
     assert_eq!(unknown.code_field(), "input-invalid");
 }
+
+#[test]
+fn a_release_is_a_result() {
+    let mut request = example("SystemEngineRequestA0.example.json");
+    let operation = request["operation"].clone();
+    request["operation"] = json!({
+        "kind": "release",
+        "document": operation["document"],
+        "sources": operation["sources"],
+        "systemId": "sys_top",
+    });
+    let path = request_file("system-release", &request);
+    let made = run(&["system", "--request", s(&path)]);
+    assert_eq!(made.code, 0, "{:?}", made.diagnostics);
+    assert_eq!(made.document["result"]["kind"], "release");
+    assert!(made.document["result"]["blockers"].is_array());
+
+    let mut cycle = example("SystemEngineRequestA0.example.json");
+    cycle["operation"] = json!({
+        "kind": "apply",
+        "document": operation["document"],
+        "ops": r#"[{"op": "add-occurrence", "id": "p9", "kind": "package", "name": "P9", "source": {"systemId": "sys_top", "release": 1}}]"#,
+        "actor": "tester",
+        "now": "2026-12-03T00:00:00Z",
+        "nesting": {"system": "sys_top", "containing": []},
+    });
+    let path = request_file("system-cycle", &cycle);
+    let refused = run(&["system", "--request", s(&path)]);
+    assert_eq!(refused.code, 0, "{:?}", refused.diagnostics);
+    assert_eq!(refused.document["result"]["refusal"]["reason"], "cycle");
+}

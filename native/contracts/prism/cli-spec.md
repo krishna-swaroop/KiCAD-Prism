@@ -699,11 +699,12 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 `prism-kicad system --request <engine.json>` is the System Builder V4 engine (design note D21). It reads one `SystemEngineRequestA0` and prints one `SystemEngineResultA0`. It reads no other file, writes no file and touches no repository: the caller gathers every source.
 
 - **Operations,** by `operation.kind`:
-  - `apply`: the document and an op batch, both as JSON text, with the actor and time. The result is `applied` with the new document text, or `refused` with the first refused op's index, op, reason and detail.
+  - `apply`: the document and an op batch, both as JSON text, with the actor and time. The result is `applied` with the new document text, or `refused` with the first refused op's index, op, reason and detail. With `nesting` (the system's id and every release that contains it), placing or moving a package that would contain the system itself is refused, reason `cycle`.
   - `view`: the derived view (occurrences, connections, nets, exports, findings, counts), filtered by `filter`. With `baseline`, also the delta against the baseline document.
   - `trace`: the net of one pin and every member of it, or null when the pin is not in the system.
   - `changes`: the reviewable source changes, each with its interface diff, the connections and exports it touches, the findings delta and the `accept-change` op.
-- **Sources.** `sources` holds board projections by `projectId@commit` (`systemInterface` and `occurrences`, or a `pending`/`failed` status), package releases by `systemId@release`, the catalog facts the engine reads (parts by lowercased MPN, devices by `componentId|revisionId`, pairs by `a|b`), follow tips and latest releases.
+  - `release`: what a release of the document would freeze: the whole view, every system its packages contain at any depth (`contains`, from each pinned release's own `contains`), and the blockers (`pending`, `errors`, `cycle`); none means the release can be made.
+- **Sources.** `sources` holds board projections by `projectId@commit` (`systemInterface` and `occurrences`, or a `pending`/`failed` status), package releases by `systemId@release` (frozen exports and `contains`), the catalog facts the engine reads (parts by lowercased MPN, devices by `componentId|revisionId`, pairs by `a|b`), follow tips and latest releases.
 - **Arguments.** `--request` is required, with no positional argument (exit 2 otherwise). The request validates against its schema before any work, with unknown fields refused; a document or op batch that is not JSON, or a document that does not read, is exit 3, `input-invalid`. A refused op batch is a result, exit 0.
 - **Parity:** equal to the Python engine it replaced (`backend/app/systems` at f8e90f985) on the captured record `prism-systems/tests/parity/python-engine.json.zz`, numbers within 1e-9.
 - **Idempotence.** The same request gives byte-identical stdout.

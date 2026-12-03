@@ -1849,6 +1849,10 @@ impl ::std::fmt::Display for RepoPath {
 ///      "type": "string",
 ///      "const": "apply"
 ///    },
+///    "nesting": {
+///      "description": "Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`).",
+///      "$ref": "#/$defs/SystemNesting"
+///    },
 ///    "now": {
 ///      "description": "When, recorded on accepted findings.",
 ///      "type": "string"
@@ -1875,6 +1879,9 @@ pub struct SystemApplyOperation {
     pub actor: ::std::string::String,
     ///When, recorded on accepted findings.
     pub now: ::std::string::String,
+    ///Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub nesting: ::std::option::Option<SystemNesting>,
 }
 ///A board at one commit.
 ///
@@ -4720,6 +4727,43 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
         value.parse()
     }
 }
+///The edited system and the releases that contain it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The edited system and the releases that contain it.",
+///  "type": "object",
+///  "required": [
+///    "system"
+///  ],
+///  "properties": {
+///    "containing": {
+///      "description": "Every release (`systemId@number`) that contains the system at any depth, in any order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "system": {
+///      "description": "The system's id.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNesting {
+    ///The system's id.
+    pub system: ::std::string::String,
+    ///Every release (`systemId@number`) that contains the system at any depth, in any order.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub containing: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+}
 ///One engine operation.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4743,6 +4787,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
 ///    {
 ///      "description": "Review changes.",
 ///      "$ref": "#/$defs/SystemChangesOperation"
+///    },
+///    {
+///      "description": "Check and freeze a release.",
+///      "$ref": "#/$defs/SystemReleaseOperation"
 ///    }
 ///  ]
 ///}
@@ -4759,6 +4807,7 @@ pub enum SystemOperation {
     ViewOperation(SystemViewOperation),
     TraceOperation(SystemTraceOperation),
     ChangesOperation(SystemChangesOperation),
+    ReleaseOperation(SystemReleaseOperation),
 }
 impl ::std::convert::From<SystemApplyOperation> for SystemOperation {
     fn from(value: SystemApplyOperation) -> Self {
@@ -4778,6 +4827,11 @@ impl ::std::convert::From<SystemTraceOperation> for SystemOperation {
 impl ::std::convert::From<SystemChangesOperation> for SystemOperation {
     fn from(value: SystemChangesOperation) -> Self {
         Self::ChangesOperation(value)
+    }
+}
+impl ::std::convert::From<SystemReleaseOperation> for SystemOperation {
+    fn from(value: SystemReleaseOperation) -> Self {
+        Self::ReleaseOperation(value)
     }
 }
 ///A pad in its connector's frame, mm.
@@ -5056,6 +5110,13 @@ pub struct SystemPin {
 ///    "exports"
 ///  ],
 ///  "properties": {
+///    "contains": {
+///      "description": "Every system it contains, at any depth, sorted; absent is none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "exports": {
 ///      "description": "Its frozen exports, the package's ports, in the release's order.",
 ///      "type": "array",
@@ -5073,6 +5134,59 @@ pub struct SystemPin {
 pub struct SystemRelease {
     ///Its frozen exports, the package's ports, in the release's order.
     pub exports: ::std::vec::Vec<SystemExport>,
+    ///Every system it contains, at any depth, sorted; absent is none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub contains: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+}
+///What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8).",
+///  "type": "object",
+///  "required": [
+///    "document",
+///    "kind",
+///    "sources",
+///    "systemId"
+///  ],
+///  "properties": {
+///    "document": {
+///      "description": "The `prism.system.v4` document as JSON text.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "The operation.",
+///      "type": "string",
+///      "const": "release"
+///    },
+///    "sources": {
+///      "description": "The document's sources.",
+///      "$ref": "#/$defs/SystemSources"
+///    },
+///    "systemId": {
+///      "description": "The system's id, to find a package that contains it.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemReleaseOperation {
+    ///The operation.
+    pub kind: ::std::string::String,
+    ///The `prism.system.v4` document as JSON text.
+    pub document: ::std::string::String,
+    ///The document's sources.
+    pub sources: SystemSources,
+    ///The system's id, to find a package that contains it.
+    #[serde(rename = "systemId")]
+    pub system_id: ::std::string::String,
 }
 ///A finding's severity.
 ///
@@ -5474,6 +5588,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemOperation {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("changes") {
             return ::serde_json::from_value::<SystemChangesOperation>(value)
                 .map(Self::ChangesOperation)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("release") {
+            return ::serde_json::from_value::<SystemReleaseOperation>(value)
+                .map(Self::ReleaseOperation)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(
