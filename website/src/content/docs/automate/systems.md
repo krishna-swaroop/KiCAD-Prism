@@ -1,0 +1,259 @@
+---
+title: Build a system with a script or an assistant
+description: Read a System Builder system, write a plan of ops, check it with a dry run and apply it, from an AI assistant, the prism command or the API.
+sidebar:
+  order: 5
+---
+
+A System Builder system can be built and changed without the browser. You read the system, write a plan (a list of ops), send it as a dry run to see what it would change, then apply it. This page is written so that an AI assistant given only this page can follow it.
+
+## Before you start
+
+- An administrator turns on System Builder with `PRISM_SYSTEMS_ENABLED`, and the MCP server with `PRISM_MCP_ENABLED` if an assistant will connect. See [Configuration](/KiCAD-Prism/admin/configuration/#system-builder) and [Turn on the MCP server](/KiCAD-Prism/automate/mcp/#turn-on-the-mcp-server).
+- Reading needs a viewer. Writing needs the designer role, and a token with `design:write`. See [API and tokens](/KiCAD-Prism/automate/api-and-tokens/).
+- Each board you place is a Prism project. Each device is a released catalog part that passes the "System device" check. Each package is a release of another system.
+
+## The recipe
+
+1. **Read.** Get the system's document and its revision, and its view: what each connection maps to, the system nets, the suggestions and the findings.
+2. **Plan.** Write the ops as a JSON list. You choose every new id.
+3. **Dry run.** Send the plan at the revision you read, with dry run on. Nothing is stored. Read the result: the findings it would raise and clear, and how each connection's status would change.
+4. **Apply.** Send the same plan at the same revision, with dry run off.
+5. **Check.** Read the view again. Trace a pin when you need to see a net across boards.
+
+Each step with each tool:
+
+| Step | MCP tool | `prism` command | API (`/api/v1`) |
+| --- | --- | --- | --- |
+| Find a system | `list_systems` | `prism systems list` | `GET /systems` |
+| Start a new one | `create_system` | `prism systems create NAME` | `POST /systems` |
+| Read the document and revision | `get_system` | `prism systems show SYSTEM --json` | `GET /systems/{id}` |
+| Read the view | `system_view` | `prism systems view SYSTEM` | `GET /systems/{id}/view` |
+| Find what you can place | `search_system_addables` | `prism systems addables QUERY` | `GET /systems/addables?q=` |
+| Dry run | `apply_system_ops` with `dry_run` | `prism systems apply SYSTEM PLAN --dry-run --json` | `POST /systems/{id}/ops` with `"dryRun": true` |
+| Apply | `apply_system_ops` | `prism systems apply SYSTEM PLAN --revision N` | `POST /systems/{id}/ops` |
+| Trace a pin | `trace_system_net` | `prism systems trace SYSTEM occ/conn/pin` | `GET /systems/{id}/trace?pin=` |
+
+Every write names the revision it was planned against: `revision` for MCP, `--revision` for the command, an `If-Match` header with the system's `ETag` for the API.
+
+Have a person read the dry run before a plan is applied. Prism never invents a mate: it suggests one only when the catalog pairs the two parts, or a device names the other part as its mating part.
+
+## Write a plan
+
+A plan is a JSON list of ops, applied in order and all or nothing. A batch holds at most 500 ops. Each op is an object with `op` and its fields.
+
+**Ids.** You choose the id of everything you add: an occurrence, a connection, a sub-port or an export. An id starts with a lowercase letter, then lowercase letters, digits and `-`, up to 48 characters. It is unique in the system and never reused, even after the item is removed. A later op in the same plan can refer to an id an earlier one created.
+
+**Ends.** A connection's end is `{"occ": "carrier", "conn": "J202"}`: an occurrence id and a connector's reference designator. An export's end can also name a sub-port: `{"occ": "carrier", "conn": "J203", "subport": "fan"}`.
+
+**Sources.** `search_system_addables` returns each placeable item with the `source` that `add-occurrence` takes. Copy it as it is:
+
+| Kind | Source |
+| --- | --- |
+| `board` | `{"projectId": "prj_…", "commit": "…", "follow": true}`; `follow` makes newer commits on the branch show up as changes to review |
+| `device` | `{"componentId": "…", "revisionId": "…"}` |
+| `package` | `{"systemId": "sys_…", "release": 1}` |
+
+### Ops
+
+| Op | Fields | Does |
+| --- | --- | --- |
+| `add-occurrence` | `id`, `name`, `kind`, `source` | places a board, device or package |
+| `remove-occurrence` | `id` | removes it; refused while a connection or export uses it |
+| `rename-occurrence` | `id`, `name` | renames it |
+| `set-follow` | `id`, `follow` | a board follows its branch, or stops following it |
+| `accept-change` | `id`, `to` | moves an occurrence to a newer source; `system_changes` gives the whole op |
+| `connect` | `id`, `kind` (`b2b`), `a`, `b` | mates two connectors directly. A component that Prism doesn't detect as a connector becomes one when a connection names it |
+| `disconnect` | `id` | removes a connection |
+| `set-mapping` | `id`, `mapping` | decides how a mate's pins meet when the catalog can't: `"by-number"`, a pin map `{"1": "1", …}` (A pin to B pin), or `null` to let the catalog decide again |
+| `accept-suggestions` | `keys`, or `all: true`; optional `ids` | connects suggested mates; `all` takes every one without rivals; without `ids` the connections are named `m1`, `m2`, … in order |
+| `dismiss-suggestion`, `restore-suggestion` | `key` | hides a suggested mate, or brings it back |
+| `add-subport` | `id`, `occ`, `conn`, `name`, `pins` | groups some of a connector's pins |
+| `rename-subport`, `set-subport-pins`, `delete-subport` | `id`, then `name` or `pins` | changes or removes a sub-port |
+| `accept-subport-suggestion` | the op the view gives, plus `id` | stores a suggested sub-port |
+| `dismiss-subport-suggestion` | `key` | hides a suggested sub-port |
+| `export` | `id`, `name`, `end` | makes a connector or sub-port part of the system's interface, which a package of it shows |
+| `rename-export`, `unexport` | `id`, then `name` | changes or removes an export |
+| `accept-finding` | `key`, `note` | accepts a finding; the note is required |
+| `unaccept-finding` | `key` | reopens it |
+| `set-layout` | `items` | places items on the system sheet: `{"carrier": {"x": 50.8, "y": 50.8}}`, in millimetres; `null` forgets an item's place |
+
+## Read a dry run
+
+The dry run returns the document it would store, `changed`, and `delta`:
+
+```json
+{
+  "dryRun": true,
+  "changed": true,
+  "delta": {
+    "findings": {
+      "raised": [
+        {
+          "key": "conn.part-unresolved:mpn:qth-060-01-l-d-a-k-tr",
+          "severity": "warning",
+          "message": "QTH-060-01-L-D-A-K-TR is not in the catalog: Carrier J202",
+          "action": { "kind": "catalog-import", "projectId": "prj_…", "selection": { "reference": "J202" } }
+        }
+      ],
+      "cleared": []
+    },
+    "connections": [{ "id": "m1", "before": null, "after": "unmapped" }],
+    "nets": { "before": 0, "after": 0 },
+    "counts": {
+      "before": { "error": 0, "warning": 0, "info": 4, "accepted": 0 },
+      "after": { "error": 0, "warning": 2, "info": 4, "accepted": 0 }
+    },
+    "status": "ready"
+  }
+}
+```
+
+- A connection's status is `mapped` when every pin has a partner, `partial` when some do, and `unmapped` when Prism can't map it yet.
+- A finding's `key` stays the same across revisions, so you can accept it or match it later. Its `action`, when it has one, is what fixes it. `catalog-import` files the part in the catalog from the board it is on.
+- `status` is `pending` while a board is still being prepared. The view is then partial. Ask again after `retryAfterSeconds`; the API answers 202 with `Retry-After`.
+
+## When a write is refused
+
+Nothing is stored when any op is refused. The answer says which op and why:
+
+```json
+{
+  "code": "op_refused",
+  "detail": "remove-occurrence: in use by m1",
+  "refused": { "index": 0, "op": "remove-occurrence", "reason": "in-use", "detail": "in use by m1" }
+}
+```
+
+`index` counts from 0 in your plan. Fix that op and send the plan again.
+
+| Reason | Means |
+| --- | --- |
+| `invalid` | a field is missing or has the wrong shape; `detail` says which |
+| `invalid-id`, `id-taken`, `id-retired` | the new id is malformed, in use, or was used before |
+| `not-found` | no occurrence, connection, sub-port or suggestion with that id or key |
+| `in-use` | a connection or export still uses the item |
+| `duplicate` | another connection already joins these two connectors |
+| `same-connector` | both ends are the same connector |
+| `cable-connector` | a B2B connection can't end on a connector whose mount is `cable` |
+| `subport-not-allowed`, `subport-mismatch` | a B2B connection joins whole connectors; the sub-port is on another connector |
+| `cycle` | the package would make the system contain itself |
+| `not-a-board` | only a board follows a branch |
+| `kind-not-available` | harness connections aren't available yet |
+| `unknown-op` | the op name is not one of the ops above |
+
+A write planned against an older revision is refused with `system_stale` (HTTP 412) and the `currentRevision`. Someone changed the system after you read it: read it again and plan again rather than resending. The API answers 428 when a write has no `If-Match`.
+
+## Mapping a mate
+
+Prism maps a B2B connection's pins from the catalog: the pair's pin map, or the two connectors' datums and how their keys relate. Until the catalog has both parts and their pair, the connection stays `unmapped`, with a finding for each missing part.
+
+1. File each missing part with its finding's `catalog-import` action, in Prism.
+2. Record the pair with `set_catalog_pair` (`prism catalog pair`): the mated gap, its tolerance and the key relation, taken from the parts' datasheets. Never estimate them.
+3. Read the view again. The connection maps, and its pin table lists each pin with its net on both boards.
+
+When the catalog can't map a pair, a person decides the mapping, and you store it with `set-mapping`.
+
+Once both parts are filed in the catalog as connectors and paired, two free connectors of those parts show up in the view's `suggestions`. Accept one with `accept-suggestions` instead of writing the `connect` op yourself.
+
+## Example: the OpenSwitch carrier and its SoM
+
+This example mates the OpenSwitch 10×10G carrier with its LAN969x SoM through the carrier's J202 and the SoM's J1. Both designs are public: [openswitch-10x10g-carrier](https://gitlab.com/qfreiman/openswitch-10x10g-carrier) and [openswitch-lan969x](https://gitlab.com/qfreiman/openswitch-lan969x) by Quentin Freimanis. Import both into Prism first. The plans are in the Prism repository under `examples/systems/openswitch/`.
+
+1. Create the system:
+
+   ```bash
+   prism systems create "OpenSwitch"
+   ```
+
+2. Find the two boards' sources:
+
+   ```bash
+   prism systems addables openswitch
+   ```
+
+3. Copy `examples/systems/openswitch/place.json` and replace `CARRIER_PROJECT_ID`, `CARRIER_COMMIT`, `SOM_PROJECT_ID` and `SOM_COMMIT` with the values from step 2:
+
+   ```json
+   [
+     {
+       "op": "add-occurrence",
+       "id": "carrier",
+       "name": "Carrier",
+       "kind": "board",
+       "source": { "projectId": "CARRIER_PROJECT_ID", "commit": "CARRIER_COMMIT", "follow": true }
+     },
+     {
+       "op": "add-occurrence",
+       "id": "som",
+       "name": "LAN969x SoM",
+       "kind": "board",
+       "source": { "projectId": "SOM_PROJECT_ID", "commit": "SOM_COMMIT" }
+     },
+     {
+       "op": "set-layout",
+       "items": {
+         "carrier": { "x": 50.8, "y": 50.8 },
+         "som": { "x": 152.4, "y": 50.8 }
+       }
+     }
+   ]
+   ```
+
+4. Dry run it, then apply it at revision 1:
+
+   ```bash
+   prism systems apply SYSTEM place.json --revision 1 --dry-run --json
+   ```
+
+   ```bash
+   prism systems apply SYSTEM place.json --revision 1
+   ```
+
+5. Read the view, and repeat until it is `ready`:
+
+   ```bash
+   prism systems view SYSTEM
+   ```
+
+6. Mate J202 with J1. `examples/systems/openswitch/mate.json` holds the op:
+
+   ```json
+   [
+     {
+       "op": "connect",
+       "id": "m1",
+       "kind": "b2b",
+       "a": { "occ": "carrier", "conn": "J202" },
+       "b": { "occ": "som", "conn": "J1" }
+     }
+   ]
+   ```
+
+   ```bash
+   prism systems apply SYSTEM mate.json --revision 2 --dry-run --json
+   ```
+
+   ```bash
+   prism systems apply SYSTEM mate.json --revision 2
+   ```
+
+7. Check the mate:
+
+   ```bash
+   prism systems view SYSTEM --mate m1
+   ```
+
+With a catalog that has neither connector, `m1` is `unmapped`, with a warning for QTH-060-01-L-D-A-K-TR (J202) and one for QSH-060-01-L-D-A-K-TR (J1). Follow [Mapping a mate](#mapping-a-mate) to map it. Once the two parts are filed and paired in the catalog, the view offers the mate as the suggestion `sug:carrier/J202~som/J1` as soon as both boards are placed, and step 6 becomes:
+
+```json
+[{ "op": "accept-suggestions", "keys": ["sug:carrier/J202~som/J1"], "ids": ["m1"] }]
+```
+
+## Ask an assistant to do it
+
+With the MCP server connected, a prompt like this one is enough:
+
+> Using Prism's System Builder tools and the page "Build a system with a script or an assistant", create a system named "OpenSwitch", place the openswitch-10x10g-carrier and openswitch-lan969x boards, and mate the carrier's J202 with the SoM's J1. Dry run each batch and show me the plan and its delta. Apply only after I say so.
+
+The assistant reads the revision with `get_system`, finds the boards with `search_system_addables`, and sends each plan to `apply_system_ops`, first with `dry_run`.

@@ -137,7 +137,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `pi_run` | builds one impedance check per rail with loads from the power tree and queues them, for every rail or the ones you name; returns run ids | `design:write` |
 | `pi_what_if` | runs a finished impedance check again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |
 
-The System Builder tools are listed only while `PRISM_SYSTEMS_ENABLED` is on.
+The System Builder tools are listed only while `PRISM_SYSTEMS_ENABLED` is on. [Build a system with a script or an assistant](/KiCAD-Prism/automate/systems/) walks through reading a system, planning ops, a dry run and applying it.
 
 `resolve_comment`, `request_release_approval` and `request_catalog_approval` hand the step back to you as a link. Your client opens it, and you act in Prism.
 
