@@ -6,7 +6,7 @@ on:
       - dev
       - main
       - feature/release-studio
-      - feature/system-builder
+      - feature/system-builder-v4
       - feature/native-design-bundle
       - feature/scripting-mcp
       - feature/supply
