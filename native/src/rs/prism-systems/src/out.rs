@@ -219,6 +219,23 @@ pub struct View {
     pub connections: Vec<ConnectionOut>,
     pub nets: Vec<Net>,
     pub exports: Vec<ExportOut>,
+    /// Sub-ports the boards' nets suggest (D33), never stored until accepted.
+    #[serde(rename = "subportSuggestions")]
+    pub subport_suggestions: Vec<SubportSuggestion>,
     pub findings: Vec<Finding>,
     pub counts: Counts,
+}
+
+/// A suggested sub-port (D33): `accept` is the op that stores it, once the client adds an `id`.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct SubportSuggestion {
+    pub key: String,
+    pub occ: String,
+    pub conn: String,
+    pub name: String,
+    /// `sheet` or `net-family`.
+    pub basis: &'static str,
+    pub pins: Vec<String>,
+    pub nets: Vec<String>,
+    pub accept: Value,
 }

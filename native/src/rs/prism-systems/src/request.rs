@@ -31,6 +31,8 @@ enum Operation {
         now: String,
         #[serde(default)]
         nesting: Option<ops::Nesting>,
+        #[serde(default)]
+        sources: Option<Sources>,
     },
     View {
         document: String,
@@ -84,13 +86,21 @@ pub fn run(request: Value) -> Result<Value, InputError> {
             actor,
             now,
             nesting,
+            sources,
         } => {
             let doc = document(&doc, "document")?;
             let batch: Vec<Value> = serde_json::from_str(&batch).map_err(|e| InputError {
                 field: "ops",
                 message: format!("not a JSON array: {e}"),
             })?;
-            match ops::apply_nested(&doc, &batch, &actor, &now, nesting.as_ref()) {
+            match ops::apply_checked(
+                &doc,
+                &batch,
+                &actor,
+                &now,
+                nesting.as_ref(),
+                sources.as_ref(),
+            ) {
                 Ok(applied) => {
                     json!({ "kind": "applied", "document": serde_json::to_string(&applied).unwrap_or_default() })
                 }

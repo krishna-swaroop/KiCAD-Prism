@@ -191,6 +191,19 @@ class SystemRouteTests(_Postgres):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["refused"]["reason"], "op-not-available")
 
+    def test_a_batch_that_connects_sends_its_sources_for_the_mount_check(self) -> None:
+        created = self.client.post("/api/systems", json={"name": "S"})
+        system_id, etag = created.json()["id"], created.headers["ETag"]
+        self.client.post(f"/api/systems/{system_id}/ops", json={"ops": [ADD_BOARD], "dryRun": True},
+                         headers={"If-Match": etag})
+        connect = {"op": "connect", "id": "m1", "kind": "b2b", "a": {"occ": "obc", "conn": "J1"},
+                   "b": {"occ": "obc", "conn": "J2"}}
+        self.client.post(f"/api/systems/{system_id}/ops", json={"ops": [ADD_BOARD, connect], "dryRun": True},
+                         headers={"If-Match": etag})
+        plain, connecting = self.engine.operations("apply")
+        self.assertNotIn("sources", plain)
+        self.assertEqual(list(connecting["sources"]["boards"]), [f"p1@{COMMIT}"])
+
     def test_view_is_202_while_a_board_is_pending(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
         system_id, etag = created.json()["id"], created.headers["ETag"]

@@ -5,6 +5,9 @@ import { DefinitionRows } from "@/components/workspace/library-component-chrome"
 import { Badge } from "@/components/ui/badge";
 
 import type { SystemRecord, SystemView, ViewConnection, ViewFinding, ViewOccurrence, ViewPin } from "./api";
+import { ConnectorProperties } from "./connector-properties";
+import { ExportProperties } from "./export-properties";
+import { SubportProperties } from "./subport-properties";
 
 function sourceText(occurrence: ViewOccurrence): string {
   const source = occurrence.source as Record<string, unknown>;
@@ -147,28 +150,57 @@ interface SystemPropertiesProps {
   view: SystemView | undefined;
   selected: string | null;
   onSelect: (id: string | null) => void;
+  canEdit?: boolean;
+  /** Apply ops at the shown revision; true when they were stored. */
+  onApply?: (ops: Record<string, unknown>[]) => Promise<boolean>;
   /** Shown under the system's findings when nothing is selected. */
   children?: ReactNode;
 }
 
+const NO_APPLY = async () => false;
+
 /** The properties rail: the selection, or the system and all its findings when nothing is selected. */
-export function SystemProperties({ system, view, selected, onSelect, children }: SystemPropertiesProps) {
+export function SystemProperties(props: SystemPropertiesProps) {
+  const { system, view, selected, onSelect, canEdit = false, onApply = NO_APPLY, children } = props;
+  const document = system.document;
   const occurrence = view?.occurrences.find((o) => o.id === selected);
   const connection = view?.connections.find((c) => c.id === selected);
+  const subport = (document.subports ?? []).find((s) => s.id === selected);
+  const exported = (document.exports ?? []).find((x) => x.id === selected);
+  // A connector is selected as `occ/conn`.
+  const [connOcc, connName] = selected?.includes("/") ? [selected.slice(0, selected.indexOf("/")), selected.slice(selected.indexOf("/") + 1)] : [null, null];
+  const connectorOwner = view?.occurrences.find((o) => o.id === connOcc);
+  const connector = connectorOwner?.connectors.find((c) => c.name === connName);
   const findings = (view?.findings ?? []).filter((f) => (selected ? f.items.includes(selected) : true));
   const names = new Map((view?.occurrences ?? []).map((o) => [o.id, o.name]));
-  const title = occurrence?.name ?? connection?.id ?? system.name;
+  const title = occurrence?.name ?? connection?.id ?? subport?.name ?? exported?.name
+    ?? (connector ? `${connectorOwner?.name} / ${connector.name}` : system.name);
+  const portOf = (occ: string, conn: string) => view?.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn);
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l bg-card" aria-label="Properties">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {connection ? <Badge variant="outline">B2B</Badge> : null}
+        {subport ? <Badge variant="outline">Sub-port</Badge> : null}
+        {exported ? <Badge variant="outline">Export</Badge> : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {occurrence ? (
           <OccurrenceProperties occurrence={occurrence} findings={findings} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings} />
+        ) : connector && connectorOwner ? (
+          <ConnectorProperties occ={connectorOwner.id} occName={connectorOwner.name} connector={connector} document={document}
+            suggestions={(view?.subportSuggestions ?? []).filter((s) => s.occ === connectorOwner.id && s.conn === connector.name)}
+            canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
+        ) : subport ? (
+          <SubportProperties subport={subport} connector={portOf(subport.occ, subport.conn)} occName={names.get(subport.occ) ?? subport.occ}
+            document={document}
+            canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
+        ) : exported ? (
+          <ExportProperties exported={exported} pins={view?.exports?.find((x) => x.id === exported.id)?.pins ?? []}
+            names={new Map([...names, ...(document.subports ?? []).map((s) => [s.id, s.name] as const)])}
+            canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
         ) : (
           <div className="space-y-4">
             <DefinitionRows rows={[

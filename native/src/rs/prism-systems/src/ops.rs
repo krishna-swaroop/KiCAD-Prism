@@ -11,6 +11,7 @@ use crate::document::{
     AcceptedFinding, AuthoredMapping, Connection, Document, End, Export, Kind, Occurrence, Source,
     Subport,
 };
+use crate::sources::Sources;
 use crate::text::py_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -24,10 +25,7 @@ pub const MAX_NOTE: usize = 2000;
 /// A stored document larger than this is refused, in characters of ASCII-escaped compact JSON.
 pub const MAX_DOCUMENT_CHARS: usize = 2 * 1024 * 1024;
 /// Ops whose derivation lands in a later work package.
-pub const LATER_OPS: [(&str, &str); 2] = [
-    ("accept-suggestions", "P1-14"),
-    ("accept-subport-suggestion", "P1-15"),
-];
+pub const LATER_OPS: [(&str, &str); 1] = [("accept-suggestions", "P1-14")];
 
 /// Op `index` of the batch cannot be applied, for `reason`. `index` is −1 for an empty batch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -82,11 +80,24 @@ pub fn apply_nested(
     now: &str,
     nesting: Option<&Nesting>,
 ) -> Result<Document, Refusal> {
+    apply_checked(document, ops, actor, now, nesting, None)
+}
+
+/// [`apply_nested`]; with `sources`, a B2B connection to a connector whose mount is `cable` is refused (D32).
+pub fn apply_checked(
+    document: &Document,
+    ops: &[Value],
+    actor: &str,
+    now: &str,
+    nesting: Option<&Nesting>,
+    sources: Option<&Sources>,
+) -> Result<Document, Refusal> {
     let mut batch = Batch {
         doc: document.clone(),
         actor,
         now,
         nesting,
+        sources,
     };
     for (index, raw) in ops.iter().enumerate() {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
@@ -137,7 +148,7 @@ pub fn apply_nested(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 21] = [
+const HANDLERS: [(&str, Handler); 22] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -150,6 +161,7 @@ const HANDLERS: [(&str, Handler); 21] = [
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
     ("delete-subport", delete_subport),
+    ("accept-subport-suggestion", accept_subport_suggestion),
     ("dismiss-subport-suggestion", dismiss_subport_suggestion),
     ("export", export),
     ("rename-export", rename_export),
@@ -371,9 +383,39 @@ struct Batch<'a> {
     actor: &'a str,
     now: &'a str,
     nesting: Option<&'a Nesting>,
+    sources: Option<&'a Sources>,
 }
 
 impl Batch<'_> {
+    /// Refuse a B2B end on a connector whose mount is `cable` (D32). Unread mounts pass.
+    fn rigid(&self, ends: [&End; 2]) -> Step {
+        let Some(sources) = self.sources else {
+            return Ok(());
+        };
+        let interfaces = crate::sources::interfaces(&self.doc, sources);
+        for end in ends {
+            let Some(conn) = interfaces
+                .get(&end.occ)
+                .and_then(|i| i.connector(&end.conn))
+            else {
+                continue;
+            };
+            let mount = conn.mount.clone().filter(|m| !m.is_empty()).or_else(|| {
+                crate::derive::part(conn, &sources.catalog).and_then(|p| p.mount.clone())
+            });
+            if mount.as_deref() == Some("cable") {
+                return Err(reject(
+                    "cable-connector",
+                    format!(
+                        "{}/{} ends a cable; a B2B joins two rigid connectors (D32)",
+                        end.occ, end.conn
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse a package of `system` at `release` that contains, at any depth, this system.
     fn nest(&self, system: &str, release: i64) -> Step {
         let Some(nesting) = self.nesting else {
@@ -616,6 +658,7 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
             "a connection joins two different connectors",
         ));
     }
+    b.rigid([&a, &z])?;
     let wanted = pair(&a, &z);
     let whole = a.subport.is_none() && z.subport.is_none();
     if let Some(existing) = b
@@ -713,6 +756,24 @@ fn add_subport(b: &mut Batch<'_>, op: &Op) -> Step {
         name,
         pins,
     });
+    Ok(())
+}
+
+/// A suggested sub-port (D33), as the view's `accept` op gives it plus the client's `id`.
+/// The key must be a sub-port suggestion of that connector; a dismissed one is restored.
+fn accept_subport_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
+    let key = key(op)?;
+    let occ = op.get("occ").and_then(Value::as_str).unwrap_or("");
+    let conn = op.get("conn").and_then(Value::as_str).unwrap_or("");
+    let prefix = format!("sps:{occ}/{}/", crate::text::token(conn));
+    if !key.starts_with(&prefix) || key.len() == prefix.len() {
+        return Err(reject(
+            "invalid",
+            format!("key must be a sub-port suggestion of {occ}/{conn}"),
+        ));
+    }
+    add_subport(b, op)?;
+    b.doc.dismissed_subport_suggestions.retain(|k| *k != key);
     Ok(())
 }
 

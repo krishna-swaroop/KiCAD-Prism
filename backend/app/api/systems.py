@@ -84,7 +84,8 @@ class SystemOpsResult(SystemOut):
 
 
 class SystemView(BaseModel):
-    """The derived view (design note §5): occurrences, connections, system nets, exports, findings."""
+    """The derived view (design note §5): occurrences, connections, system nets, exports, sub-port suggestions
+    (D33, each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``), findings."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -97,6 +98,7 @@ class SystemView(BaseModel):
     connections: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     exports: list[dict[str, Any]]
+    subportSuggestions: list[dict[str, Any]] = []
     findings: list[dict[str, Any]]
     counts: dict[str, int]
 
@@ -224,7 +226,7 @@ def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_mat
     before = _store.read(user.role, system_id) if body.dryRun else None
     result = _store.apply(user.role, system_id, body.ops, expected_revision=_expected(if_match, system_id),
                           dry_run=body.dryRun, actor=user.email, actor_type=user.auth_type,
-                          now=datetime.now(timezone.utc).isoformat())
+                          now=datetime.now(timezone.utc).isoformat(), read_sources=_view_service().sources)
     if before is not None:
         result["delta"] = _view_service().view(result, baseline=before["document"])["delta"]
     return _with_etag(result, response)

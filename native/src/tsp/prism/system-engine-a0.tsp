@@ -428,6 +428,9 @@ model SystemApplyOperation {
 
   /** Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`). */
   nesting?: SystemNesting;
+
+  /** The document's sources; present, a B2B connection to a connector whose mount is `cable` is refused (`cable-connector`, D32). */
+  sources?: SystemSources;
 }
 
 /** The edited system and the releases that contain it. */
@@ -804,11 +807,71 @@ model SystemView {
   /** Exports, in document order. */
   exports: SystemExport[];
 
+  /** Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted. */
+  subportSuggestions: SystemSubportSuggestion[];
+
   /** Findings, ordered worst first, then by key. */
   findings: SystemFinding[];
 
   /** Finding counts. */
   counts: SystemCounts;
+}
+
+/** Where a suggested sub-port comes from. */
+enum SystemSubportBasis {
+  /** The pins whose nets belong to one hierarchical sheet. */
+  sheet: "sheet",
+
+  /** The pins whose net names share a stem (`CAN_H`, `CAN_L`). */
+  netFamily: "net-family",
+}
+
+/** The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`. */
+model SystemSubportAccept {
+  /** Always `accept-subport-suggestion`. */
+  `op`: "accept-subport-suggestion";
+
+  /** The suggestion's key. */
+  key: string;
+
+  /** The occurrence. */
+  occ: string;
+
+  /** The connector. */
+  conn: string;
+
+  /** The sub-port's name. */
+  name: string;
+
+  /** Its pin numbers, in connector order. */
+  pins: string[];
+}
+
+/** A suggested sub-port (D33). */
+model SystemSubportSuggestion {
+  /** `sps:<occ>/<conn>/<source>`. */
+  key: string;
+
+  /** The occurrence. */
+  occ: string;
+
+  /** The connector. */
+  conn: string;
+
+  /** The suggested name. */
+  name: string;
+
+  /** Where it comes from. */
+  basis: SystemSubportBasis;
+
+  /** Pin numbers, in connector order. */
+  pins: string[];
+
+  /** The pins' nets, in the same order. */
+  nets: string[];
+
+  /** The op that stores it. */
+  accept: SystemSubportAccept;
 }
 
 /** Findings raised and cleared. */

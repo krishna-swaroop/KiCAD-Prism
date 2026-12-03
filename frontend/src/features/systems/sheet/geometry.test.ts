@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemView, ViewConnection, ViewOccurrence } from "../api";
-import { itemAt, pinAt, route, sheetGeometry } from "./geometry";
+import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry } from "./geometry";
 
 function occurrence(id: string, connectors: string[], kind: ViewOccurrence["kind"] = "board"): ViewOccurrence {
   return {
@@ -93,5 +93,57 @@ describe("hit tests", () => {
     const points = route({ end: { x: 0, y: 0 }, side: "right" }, { end: { x: 20, y: 10 }, side: "left" });
     expect(points[0]).toEqual({ x: 0, y: 0 });
     expect(points.at(-1)).toEqual({ x: 20, y: 10 });
+  });
+});
+
+describe("unfold, groups and hierarchical labels", () => {
+  const pins = ["1", "2", "3", "10"].map((number) => ({ number, name: null, type: null, net: `/Power/N${number}` }));
+  const board: ViewOccurrence = {
+    id: "obc", name: "OBC", kind: "board", status: "ready", source: { projectId: "obc", commit: "0123456789abcdef" },
+    connectors: [{ name: "J1", mpn: null, mount: "board", pinCount: 4, part: null, pins }],
+  };
+  const document = {
+    layout: { obc: { x: 25.4, y: 50.8, unfolded: ["J1"] } },
+    subports: [{ id: "sp1", occ: "obc", conn: "J1", name: "PWR", pins: ["2", "3"] }],
+    exports: [{ id: "x1", name: "POWER", end: { occ: "obc", conn: "J1", subport: "sp1" } }],
+  };
+
+  it("draws an unfolded connector as a bus with one entry per pin in the view's pin order with short net labels", () => {
+    const folded = sheetGeometry({ layout: { obc: { x: 25.4, y: 50.8 } } }, view([board]));
+    const g = sheetGeometry(document, view([board]));
+    expect(folded.buses).toEqual([]);
+    expect(g.items[0].h).toBeGreaterThan(folded.items[0].h);
+    const bus = g.buses[0];
+    expect(bus.entries.map((e) => e.pin)).toEqual(["1", "2", "3", "10"]);
+    expect(bus.entries.map((e) => e.label)).toEqual(["N1", "N2", "N3", "N10"]);
+    expect(bus.trunk[0]).toEqual(g.items[0].pins[0].end);
+    expect(bus.trunk.at(-1)!.x).toBe(bus.trunk[1].x);
+  });
+
+  it("brackets a sub-port's entries past the labels and puts its export on the branch", () => {
+    const g = sheetGeometry(document, view([board]));
+    const [group] = g.groups;
+    const rows = Object.fromEntries(g.buses[0].entries.map((e) => [e.pin, e]));
+    expect(group.ticks).toEqual([rows["2"].y, rows["3"].y]);
+    expect(group.label).toBe("PWR{N2 N3}");
+    expect(group.x).toBeGreaterThan(Math.max(...g.buses[0].entries.map((e) => e.outer)));
+    expect(g.labels).toEqual([expect.objectContaining({ id: "x1", name: "POWER" })]);
+    expect(g.labels[0].at.x).toBeGreaterThan(group.outer);
+  });
+
+  it("puts a connector's export on its pin end when it is folded", () => {
+    const g = sheetGeometry({ layout: { obc: { x: 25.4, y: 50.8 } }, exports: [{ id: "x1", name: "J1", end: { occ: "obc", conn: "J1" } }] }, view([board]));
+    expect(g.labels[0].at).toEqual(g.items[0].pins[0].end);
+  });
+
+  it("finds the entry, the branch and the label under a point", () => {
+    const g = sheetGeometry(document, view([board]));
+    const entry = g.buses[0].entries[2];
+    expect(entryAt(g, { x: entry.labelAt.x, y: entry.y })).toEqual({ occ: "obc", conn: "J1", pin: "3" });
+    const group = g.groups[0];
+    expect(annotationAt(g, { x: group.x, y: group.top })).toBe("sp1");
+    const label = g.labels[0];
+    expect(annotationAt(g, { x: label.at.x + 1, y: label.at.y })).toBe("x1");
+    expect(entryAt(g, { x: 0, y: 0 })).toBeNull();
   });
 });

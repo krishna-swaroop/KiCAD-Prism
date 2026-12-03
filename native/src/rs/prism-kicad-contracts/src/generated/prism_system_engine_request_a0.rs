@@ -1860,6 +1860,10 @@ impl ::std::fmt::Display for RepoPath {
 ///    "ops": {
 ///      "description": "The op batch as a JSON array text; the engine checks each op and refuses the first bad one by index.",
 ///      "type": "string"
+///    },
+///    "sources": {
+///      "description": "The document's sources; present, a B2B connection to a connector whose mount is `cable` is refused (`cable-connector`, D32).",
+///      "$ref": "#/$defs/SystemSources"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -1882,6 +1886,9 @@ pub struct SystemApplyOperation {
     ///Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`).
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub nesting: ::std::option::Option<SystemNesting>,
+    ///The document's sources; present, a B2B connection to a connector whose mount is `cable` is refused (`cable-connector`, D32).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub sources: ::std::option::Option<SystemSources>,
 }
 ///A board at one commit.
 ///

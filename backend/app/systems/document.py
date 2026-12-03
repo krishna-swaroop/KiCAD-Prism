@@ -31,11 +31,13 @@ def empty() -> dict[str, Any]:
 
 def apply_ops(document: dict[str, Any], ops: list[Any], *, actor: str, now: str,
               run: Callable[[dict[str, Any]], dict[str, Any]] = run_cli,
-              nesting: dict[str, Any] | None = None) -> dict[str, Any]:
+              nesting: dict[str, Any] | None = None, sources: dict[str, Any] | None = None) -> dict[str, Any]:
     """The document after every op in ``ops``, in order; ``document`` is not changed.
 
     ``nesting`` (``{"system", "containing"}``: the system's id and every release that contains it)
-    refuses a package that would make the system contain itself, reason ``cycle`` (§8).
+    refuses a package that would make the system contain itself, reason ``cycle`` (§8). ``sources``
+    (``Engine.sources``) refuses a B2B end on a connector whose mount is ``cable``, reason
+    ``cable-connector`` (D32).
     Raises :class:`OpRefused` for the first op that cannot be applied, and nothing is applied.
     """
     operation: dict[str, Any] = {
@@ -43,6 +45,8 @@ def apply_ops(document: dict[str, Any], ops: list[Any], *, actor: str, now: str,
         "ops": json.dumps(ops, ensure_ascii=False), "actor": actor, "now": now}
     if nesting is not None:
         operation["nesting"] = nesting
+    if sources is not None:
+        operation["sources"] = sources
     result = run({"schema": REQUEST_SCHEMA, "operation": operation})
     if result["kind"] == "refused":
         refusal = result["refusal"]
@@ -50,4 +54,24 @@ def apply_ops(document: dict[str, Any], ops: list[Any], *, actor: str, now: str,
     return json.loads(result["document"])
 
 
-__all__ = ["SCHEMA", "VERSION", "OpRefused", "apply_ops", "empty"]
+def _readable(op: dict[str, Any]) -> bool:
+    source = op.get("source")
+    if not isinstance(source, dict) or not isinstance(op.get("id"), str):
+        return False
+    needed = {"board": ("projectId", "commit"), "device": ("componentId", "revisionId"),
+              "package": ("systemId", "release")}.get(op.get("kind"))
+    return needed is not None and all(source.get(k) is not None for k in needed)
+
+
+def placed(document: dict[str, Any], ops: list[Any]) -> dict[str, Any] | None:
+    """The occurrences whose connectors a batch's ``connect`` ops may name: the document's and every
+    readable one the batch adds. None when the batch connects nothing, so no source is read."""
+    if not any(isinstance(op, dict) and op.get("op") == "connect" for op in ops):
+        return None
+    occurrences = list(document.get("occurrences") or [])
+    occurrences += [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in ops
+                    if isinstance(op, dict) and op.get("op") == "add-occurrence" and _readable(op)]
+    return {"occurrences": occurrences}
+
+
+__all__ = ["SCHEMA", "VERSION", "OpRefused", "apply_ops", "empty", "placed"]

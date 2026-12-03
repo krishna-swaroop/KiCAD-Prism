@@ -169,6 +169,8 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems changes <system> [--occurrence ID]` | lists occurrences with a newer source and what moving would change; `--json` gives the full review |
 | `prism systems accept-change <system> <occurrence> [--to REF] [--dry-run]` | moves an occurrence to the newer source its review offers, or to `--to` |
 | `prism systems map <system> <connection> (--by-number \| --pin-map JSON\|@file \| --clear) [--dry-run]` | decides how a mate's pins meet when the catalog cannot map it; `--clear` lets the catalog decide again |
+| `prism systems subports <system> [--occurrence ID] [--accept KEY --id ID [--name NAME]] [--dry-run]` | lists sub-ports and the ones the boards suggest (pins on one hierarchical sheet, or nets such as `CAN_H`/`CAN_L`); `--accept` stores a suggestion under a new id |
+| `prism systems exports <system>` | lists the system's exports, its interface: each one's connector or sub-port and pin count |
 | `prism systems release <system> [--label TEXT] [--revision N]` | freezes the system as its next numbered release, which other systems place as a package; refused while a board is pending, an error is open or a package contains the system |
 | `prism systems releases <system>` | the system's releases, newest first, with what each contains |
 | `prism systems addables [QUERY] [--system ID]` | what a system can place: projects at their branch tip, ready devices, the latest release of each other system |
@@ -205,4 +207,4 @@ Behaviour to know:
 - `prism systems apply` and `prism systems delete` send the revision given with `--revision`, or the current one. Name the revision a plan was written against, so a change made since is refused rather than overwritten.
 - A refused request exits with status 1 and prints `code: detail` on standard error. A missing `PRISM_URL` exits with status 2.
 
-The write commands need a token with `comments:write` (`comment add`, `comment reply`) or `design:write` (`sync`, `release build`, `systems create`, `systems apply`, `systems delete`). `compare` only needs `api:read`.
+The write commands need a token with `comments:write` (`comment add`, `comment reply`) or `design:write` (`sync`, `release build`, `systems create`, `systems apply`, `systems subports --accept`, `systems delete`). `compare` only needs `api:read`.

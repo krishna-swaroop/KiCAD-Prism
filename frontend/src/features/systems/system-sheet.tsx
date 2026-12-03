@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
-import type { SystemRecord, SystemView } from "./api";
-import { itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetPin } from "./sheet/geometry";
+import { connectorKey, type ConnectionEnd, type SystemRecord, type SystemView } from "./api";
+import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetPin } from "./sheet/geometry";
 import { SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 
-export type SheetTool = "select" | "mate" | "add";
+export type SheetTool = "select" | "mate" | "unfold" | "group" | "export" | "add";
 
 interface Camera {
   cx: number;
@@ -45,6 +46,12 @@ interface SystemSheetProps {
   onPlace: ((at: Point) => void) | null;
   onMove: (id: string, at: Point) => void;
   onMate: (a: SheetPin, b: SheetPin) => void;
+  /** Unfold a connector into a bus, or fold it again. */
+  onUnfold: (occ: string, conn: string) => void;
+  /** Store picked entries as a sub-port; true when it was stored. */
+  onGroup: (occ: string, conn: string, pins: string[], name: string) => Promise<boolean>;
+  /** Export a connector or sub-port under a name; true when it was stored. */
+  onExport: (end: ConnectionEnd, name: string) => Promise<boolean>;
   findOpen: boolean;
   onFindOpenChange: (open: boolean) => void;
   /** Bumped to ask for zoom-to-fit (Home). */
@@ -66,7 +73,7 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onMate, findOpen, onFindOpenChange, fitRequest } = props;
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onMate, onUnfold, onGroup, onExport, findOpen, onFindOpenChange, fitRequest } = props;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // The camera the user moved to, for this fit request; until then (and after Home) the sheet is fitted.
@@ -77,6 +84,11 @@ export function SystemSheet(props: SystemSheetProps) {
   // A wire in progress belongs to the Mate tool; switching tools drops it.
   const mateFrom = tool === "mate" ? heldPin : null;
   const [cursor, setCursor] = useState<Point | null>(null);
+  // Entries picked with Group, and the end the Export tool is naming; each belongs to its tool.
+  const [heldPick, setPicked] = useState<{ occ: string; conn: string; pins: string[]; last: string } | null>(null);
+  const picked = tool === "group" ? heldPick : null;
+  const [heldExport, setExporting] = useState<{ end: ConnectionEnd; name: string } | null>(null);
+  const exporting = tool === "export" ? heldExport : null;
 
   // A drag shows at its new place until the record that stores it arrives.
   const shownDrag = drag && drag.revision === record.revision ? drag : null;
@@ -131,6 +143,34 @@ export function SystemSheet(props: SystemSheetProps) {
     return () => element.removeEventListener("wheel", onWheel);
   }, [fallback]);
 
+  /** Toggle one entry; with Shift, take every entry from the last one picked. A new connector starts afresh. */
+  const pick = (entry: { occ: string; conn: string; pin: string }, range: boolean) => {
+    const bus = geometry.buses.find((b) => b.occ === entry.occ && b.conn === entry.conn);
+    const order = bus?.entries.map((e) => e.pin) ?? [];
+    const same = picked && picked.occ === entry.occ && picked.conn === entry.conn ? picked : null;
+    let pins = new Set(same?.pins ?? []);
+    if (range && same) {
+      const [from, to] = [order.indexOf(same.last), order.indexOf(entry.pin)].sort((x, y) => x - y);
+      pins = new Set([...pins, ...order.slice(from, to + 1)]);
+    } else if (pins.has(entry.pin)) {
+      pins.delete(entry.pin);
+    } else {
+      pins.add(entry.pin);
+    }
+    setPicked(pins.size ? { occ: entry.occ, conn: entry.conn, pins: order.filter((p) => pins.has(p)), last: entry.pin } : null);
+  };
+
+  /** What the Export tool exports at `at`: a sub-port branch, else a connector pin. */
+  const exportTarget = (at: Point): { end: ConnectionEnd; name: string } | null => {
+    const branch = geometry.groups.find((g) => g.id === annotationAt(geometry, at));
+    if (branch) {
+      const name = record.document.subports?.find((sp) => sp.id === branch.id)?.name ?? branch.id;
+      return { end: { occ: branch.occ, conn: branch.conn, subport: branch.id }, name };
+    }
+    const pin = pinAt(geometry, at);
+    return pin ? { end: { occ: pin.occ, conn: pin.conn }, name: pin.conn } : null;
+  };
+
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
     const at = world(event);
     if (!at || !camera) return;
@@ -144,6 +184,27 @@ export function SystemSheet(props: SystemSheetProps) {
       onPlace({ x: snap(at.x), y: snap(at.y) });
       return;
     }
+    if (tool === "unfold" && canEdit) {
+      const pin = pinAt(geometry, at);
+      if (pin) {
+        onUnfold(pin.occ, pin.conn);
+        return;
+      }
+    }
+    if (tool === "group" && canEdit) {
+      const entry = entryAt(geometry, at);
+      if (entry) {
+        pick(entry, event.shiftKey);
+        return;
+      }
+    }
+    if (tool === "export" && canEdit) {
+      const target = exportTarget(at);
+      if (target) {
+        setExporting(target);
+        return;
+      }
+    }
     if (tool === "mate") {
       const pin = pinAt(geometry, at);
       if (mateFrom) {
@@ -154,6 +215,15 @@ export function SystemSheet(props: SystemSheetProps) {
       // B2B never starts from a cable connector (D32).
       if (pin && pin.mount !== "cable" && canEdit) {
         setMateFrom(pin);
+        return;
+      }
+    }
+    if (tool === "select") {
+      const annotation = annotationAt(geometry, at);
+      const pin = annotation ? null : pinAt(geometry, at);
+      if (annotation || pin) {
+        onSelect(annotation ?? connectorKey(pin!.occ, pin!.conn));
+        gesture.current = { kind: "pan", from: screen, camera, moved: true };
         return;
       }
     }
@@ -200,7 +270,7 @@ export function SystemSheet(props: SystemSheetProps) {
     if (g.kind === "move" && g.moved && drag) onMove(g.id, drag.at);
   };
 
-  const hotPin = tool === "mate" && cursor ? pinAt(geometry, cursor) : null;
+  const hotPin = (tool === "mate" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
   const drawing = mateFrom && cursor
     ? route(mateFrom, { end: hotPin?.end ?? cursor, side: hotPin?.side ?? (cursor.x >= mateFrom.end.x ? "left" : "right") })
     : null;
@@ -226,8 +296,23 @@ export function SystemSheet(props: SystemSheetProps) {
       <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="block">
         <SheetSvg geometry={geometry} title={record.name} revision={`rev ${record.revision}`} selected={selected}
           hotPin={hotPin ? `${hotPin.occ}/${hotPin.conn}` : mateFrom ? `${mateFrom.occ}/${mateFrom.conn}` : null}
-          drawing={drawing} />
+          drawing={drawing}
+          picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
       </svg>
+      {picked ? (
+        <NameBox key={connectorKey(picked.occ, picked.conn)} label="Sub-port" action={`Group · ${picked.pins.length}`}
+          initial="" onClose={() => setPicked(null)}
+          onSubmit={async (name) => {
+            if (await onGroup(picked.occ, picked.conn, picked.pins, name)) setPicked(null);
+          }} />
+      ) : null}
+      {exporting ? (
+        <NameBox key={`${connectorKey(exporting.end.occ, exporting.end.conn)}/${exporting.end.subport ?? ""}`} label="Export"
+          action="Export" initial={exporting.name} onClose={() => setExporting(null)}
+          onSubmit={async (name) => {
+            if (await onExport(exporting.end, name)) setExporting(null);
+          }} />
+      ) : null}
       {findOpen ? (
         <FindBox
           targets={findTargets(view)}
@@ -242,6 +327,31 @@ export function SystemSheet(props: SystemSheetProps) {
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** A name for what the Group or Export tool makes, at the sheet's top left. */
+function NameBox({ label, action, initial, onSubmit, onClose }: {
+  label: string; action: string; initial: string; onSubmit: (name: string) => Promise<void>; onClose: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const submit = () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    void onSubmit(name.trim()).finally(() => setBusy(false));
+  };
+  return (
+    <div className="absolute left-3 top-3 flex w-80 gap-2 rounded-md border bg-popover p-2 shadow-md"
+      onPointerDown={(event) => event.stopPropagation()}>
+      <Input autoFocus aria-label={label} placeholder={label} value={name} maxLength={120}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+          if (event.key === "Enter") submit();
+        }} />
+      <Button size="sm" disabled={!name.trim() || busy} onClick={submit}>{action}</Button>
     </div>
   );
 }

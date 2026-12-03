@@ -7160,7 +7160,8 @@ class SystemTrace(TypedDict, total=True):
 
 
 class SystemView(TypedDict, total=False):
-    """The derived view (design note §5): occurrences, connections, system nets, exports, findings."""
+    """The derived view (design note §5): occurrences, connections, system nets, exports, sub-port suggestions
+(D33, each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``), findings."""
     connections: list[dict[str, Any]]
     counts: dict[str, int]
     etag: str
@@ -7171,6 +7172,7 @@ class SystemView(TypedDict, total=False):
     retryAfterSeconds: int | None
     revision: int
     status: str
+    subportSuggestions: list[dict[str, Any]]
     systemId: str
 
 

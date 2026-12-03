@@ -36,6 +36,7 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
                 || n.pins.iter().any(|p| p.split('/').next() == Some(occ))
         });
         view.exports.retain(|e| e.end.occ == occ);
+        view.subport_suggestions.retain(|s| s.occ == occ);
         view.findings.retain(|f| f.items.iter().any(|i| i == occ));
     }
     if let Some(cid) = filter.connection.as_deref().filter(|c| !c.is_empty()) {

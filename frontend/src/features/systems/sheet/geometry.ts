@@ -6,8 +6,8 @@
  * its ports. A b2b connection is an orthogonal wire between two pin ends with
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
-import { snap } from "../api";
-import type { SystemDocument, SystemView, ViewConnection, ViewOccurrence } from "../api";
+import { connectorKey, snap } from "../api";
+import type { SystemDocument, SystemView, ViewConnection, ViewOccurrence, ViewPin } from "../api";
 
 export const GRID = 1.27;
 export const PITCH = 2.54;
@@ -59,9 +59,61 @@ export interface SheetMarker {
   severity: "error" | "warning";
 }
 
+/** One bus entry of an unfolded connector: entry, wire, and the pin's net label. */
+export interface SheetEntry {
+  pin: string;
+  label: string;
+  y: number;
+  /** The 45° entry from the trunk. */
+  entry: [Point, Point];
+  /** Where the net label's text starts. */
+  labelAt: Point;
+  /** The outer end of the label: hit tests and the selection band end here. */
+  outer: number;
+}
+
+/** An unfolded connector (Unfold): a bus out of the pin with one entry per pin. */
+export interface SheetBus {
+  occ: string;
+  conn: string;
+  side: Side;
+  /** Out of the pin end, then down past the last entry. */
+  trunk: Point[];
+  entries: SheetEntry[];
+}
+
+/** A sub-port on an unfolded connector: a bus branch over its entries and a group label `NAME{NET …}`. */
+export interface SheetGroup {
+  id: string;
+  occ: string;
+  conn: string;
+  side: Side;
+  x: number;
+  top: number;
+  bottom: number;
+  ticks: number[];
+  label: string;
+  labelAt: Point;
+  /** The far end of the group label. */
+  outer: number;
+}
+
+/** An export (D31): a hierarchical label on a pin or a sub-port branch. */
+export interface SheetLabel {
+  id: string;
+  name: string;
+  side: Side;
+  /** The label's point, where it touches its pin or branch. */
+  at: Point;
+  w: number;
+}
+
 export interface SheetGeometry {
   items: SheetItem[];
   wires: SheetWire[];
+  buses: SheetBus[];
+  groups: SheetGroup[];
+  labels: SheetLabel[];
   markers: SheetMarker[];
   /** The worksheet: at least A3 landscape, grown to hold everything. */
   page: { w: number; h: number };
@@ -119,17 +171,29 @@ function widthOf(occurrence: ViewOccurrence, side: Map<string, Side>): number {
   return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
 }
 
-function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>): SheetItem {
+/** The pin numbers of a connector, each once, in its order. */
+function numbers(pins: ViewPin[]): ViewPin[] {
+  const seen = new Set<string>();
+  return pins.filter((p) => (seen.has(p.number) ? false : (seen.add(p.number), true)));
+}
+
+function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>, unfolded: Set<string>): SheetItem {
   const w = widthOf(occurrence, side);
   const left = occurrence.connectors.filter((c) => side.get(c.name) === "left");
   const right = occurrence.connectors.filter((c) => side.get(c.name) === "right");
-  const rows = Math.max(1, left.length, right.length);
+  // An unfolded connector takes a row for itself and one per pin, so its entries never cross the next pin.
+  const span = (c: ViewOccurrence["connectors"][number]) => 1 + (unfolded.has(c.name) ? numbers(c.pins).length : 0);
+  const height = (list: typeof left) => list.reduce((sum, c) => sum + span(c), 0);
+  const rows = Math.max(1, height(left), height(right));
   const h = PITCH * (rows + 1);
   const isSheet = occurrence.kind === "package";
   const pins: SheetPin[] = [];
   for (const [list, s] of [[left, "left"], [right, "right"]] as const) {
-    list.forEach((connector, index) => {
-      const y = at.y + PITCH * (index + 1);
+    let row = 0;
+    list.forEach((connector) => {
+      row += 1;
+      const y = at.y + PITCH * row;
+      row += span(connector) - 1;
       const edge = s === "left" ? at.x : at.x + w;
       const stub = isSheet ? 0 : PIN_LENGTH;
       pins.push({
@@ -165,13 +229,87 @@ function markOf(points: Point[]): Point {
   return best.at;
 }
 
+function shortNet(net: string | null): string | null {
+  return net ? net.slice(net.lastIndexOf("/") + 1) || net : null;
+}
+
+/** The bus of an unfolded connector: a trunk down from the pin end, one entry and net label per pin. */
+function bus(pin: SheetPin, pins: ViewPin[]): SheetBus {
+  const dir = pin.side === "right" ? 1 : -1;
+  const trunkX = pin.end.x + dir * PITCH;
+  const entries = numbers(pins).map((p, index) => {
+    const y = pin.end.y + PITCH * (index + 1);
+    const label = shortNet(p.net) ?? `#${p.number}`;
+    const labelX = trunkX + dir * (GRID + PITCH);
+    return {
+      pin: p.number, label, y, entry: [{ x: trunkX, y: y - GRID }, { x: trunkX + dir * GRID, y }] as [Point, Point],
+      labelAt: { x: labelX, y }, outer: labelX + dir * label.length * CHAR,
+    };
+  });
+  const last = entries.length ? entries[entries.length - 1].y - GRID : pin.end.y;
+  const trunk = [pin.end, { x: trunkX, y: pin.end.y }, { x: trunkX, y: last }];
+  return { occ: pin.occ, conn: pin.conn, side: pin.side, trunk, entries };
+}
+
+function groupLabel(name: string, nets: string[]): string {
+  const shown = nets.slice(0, 4).join(" ");
+  return `${name}{${shown}${nets.length > 4 ? " …" : ""}}`;
+}
+
+/** Each sub-port of an unfolded connector as a branch past the entry labels, one column each. */
+function groups(document: SystemDocument, buses: SheetBus[]): SheetGroup[] {
+  const out: SheetGroup[] = [];
+  for (const b of buses) {
+    const dir = b.side === "right" ? 1 : -1;
+    const rows = new Map(b.entries.map((e) => [e.pin, e]));
+    let x = b.entries.reduce((far, e) => (dir > 0 ? Math.max(far, e.outer) : Math.min(far, e.outer)), b.trunk[1].x) + dir * PITCH;
+    for (const sp of (document.subports ?? []).filter((s) => s.occ === b.occ && s.conn === b.conn)) {
+      const members = sp.pins.flatMap((n) => (rows.has(n) ? [rows.get(n)!] : []));
+      if (members.length === 0) continue;
+      const ticks = members.map((e) => e.y);
+      const top = Math.min(...ticks);
+      const bottom = Math.max(...ticks);
+      const label = groupLabel(sp.name, members.map((e) => e.label));
+      const labelAt = { x: x + dir * GRID, y: (top + bottom) / 2 + TEXT * 0.35 };
+      const outer = labelAt.x + dir * label.length * CHAR;
+      out.push({ id: sp.id, occ: b.occ, conn: b.conn, side: b.side, x, top, bottom, ticks, label, labelAt, outer });
+      x = outer + dir * PITCH;
+    }
+  }
+  return out;
+}
+
+/** Each export's hierarchical label: on its sub-port's branch when drawn, else on its connector's pin end. */
+function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches: SheetGroup[]): SheetLabel[] {
+  const out: SheetLabel[] = [];
+  const byId = new Map(branches.map((g) => [g.id, g]));
+  for (const e of document.exports ?? []) {
+    const branch = e.end.subport ? byId.get(e.end.subport) : undefined;
+    const pin = pins.get(connectorKey(e.end.occ, e.end.conn));
+    const w = e.name.length * CHAR + 2.5;
+    if (branch) {
+      out.push({ id: e.id, name: e.name, side: branch.side, w, at: { x: branch.outer + (branch.side === "right" ? GRID : -GRID), y: (branch.top + branch.bottom) / 2 } });
+    } else if (pin) {
+      out.push({ id: e.id, name: e.name, side: pin.side, w, at: pin.end });
+    }
+  }
+  return out;
+}
+
 export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
   const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
-  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections)));
-  const pins = new Map(items.flatMap((i) => i.pins.map((p) => [`${p.occ}/${p.conn}`, p] as const)));
+  const unfoldedOf = (id: string) => new Set(document.layout?.[id]?.unfolded ?? []);
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections), unfoldedOf(o.id)));
+  const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
+  const buses = occurrences.flatMap((o) => o.connectors.flatMap((c) => {
+    const pin = pins.get(connectorKey(o.id, c.name));
+    return pin && unfoldedOf(o.id).has(c.name) ? [bus(pin, c.pins)] : [];
+  }));
+  const branches = groups(document, buses);
+  const hierLabels = labels(document, pins, branches);
 
   const wires: SheetWire[] = [];
   for (const connection of connections) {
@@ -199,9 +337,38 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     if (severity) markers.push({ item: wire.id, severity, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
   }
 
-  const xs = [...items.map((i) => i.x + i.w + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.x + 12.7))];
+  const xs = [...items.map((i) => i.x + i.w + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.x + 12.7)),
+    ...branches.map((g) => g.outer + 12.7), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
   const ys = [...items.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
-  return { items, wires, markers, page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) } };
+  return {
+    items, wires, buses, groups: branches, labels: hierLabels, markers,
+    page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
+  };
+}
+
+/** The bus entry under `at`: its connector and pin. */
+export function entryAt(geometry: SheetGeometry, at: Point): { occ: string; conn: string; pin: string } | null {
+  for (const b of geometry.buses) {
+    for (const e of b.entries) {
+      const [lo, hi] = [Math.min(b.trunk[1].x, e.outer), Math.max(b.trunk[1].x, e.outer)];
+      if (Math.abs(at.y - e.y) < PITCH / 2 && at.x >= lo && at.x <= hi) return { occ: b.occ, conn: b.conn, pin: e.pin };
+    }
+  }
+  return null;
+}
+
+/** The sub-port branch or export label under `at`, by id. */
+export function annotationAt(geometry: SheetGeometry, at: Point): string | null {
+  for (const l of geometry.labels) {
+    const { x, y } = l.at;
+    const [lo, hi] = l.side === "right" ? [x, x + l.w] : [x - l.w, x];
+    if (Math.abs(at.y - y) <= GRID && at.x >= lo && at.x <= hi) return l.id;
+  }
+  for (const g of geometry.groups) {
+    const [lo, hi] = [Math.min(g.x, g.outer), Math.max(g.x, g.outer)];
+    if (at.y >= g.top - GRID && at.y <= g.bottom + GRID && at.x >= lo - 0.8 && at.x <= hi) return g.id;
+  }
+  return null;
 }
 
 /** The pin whose end is within `radius` of `at`, if any. */

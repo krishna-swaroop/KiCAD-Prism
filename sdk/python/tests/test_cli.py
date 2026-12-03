@@ -556,6 +556,31 @@ class SystemsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no change", stderr)
 
+    def test_subports_lists_and_accepts_a_suggestion(self) -> None:
+        suggestion = {"key": "sps:obc/J5/net-CAN", "occ": "obc", "conn": "J5", "name": "CAN", "basis": "net-family",
+                      "pins": ["3", "4"], "nets": ["/CAN_H", "/CAN_L"],
+                      "accept": {"op": "accept-subport-suggestion", "key": "sps:obc/J5/net-CAN", "occ": "obc",
+                                 "conn": "J5", "name": "CAN", "pins": ["3", "4"]}}
+        view = {"subportSuggestions": [suggestion], "exports": [
+            {"id": "x1", "name": "CAN-A", "end": {"occ": "obc", "conn": "J5", "subport": "sp1"}, "pins": [{}, {}]}]}
+        stored = {**SYSTEM, "document": {"subports": [
+            {"id": "sp0", "occ": "obc", "conn": "J1", "name": "PWR", "pins": ["1", "2"]}]}}
+        code, stdout, _stderr = run(["systems", "subports", "sys_1"], QueueTransport(stored, view))
+        self.assertEqual(code, 0)
+        self.assertIn("PWR", stdout)
+        self.assertIn("sps:obc/J5/net-CAN", stdout)
+        transport = QueueTransport(stored, view, SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
+        code, stdout, _stderr = run(["systems", "subports", "sys_1", "--accept", "sps:obc/J5/net-CAN", "--id", "sp1"],
+                                    transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(transport.calls[-1]["body"])["ops"], [{**suggestion["accept"], "id": "sp1"}])
+        self.assertIn("revision 4", stdout)
+        code, _stdout, stderr = run(["systems", "subports", "sys_1", "--accept", "sps:obc/J5/net-CAN"],
+                                    QueueTransport())
+        self.assertEqual(code, 2)
+        code, stdout, _stderr = run(["systems", "exports", "sys_1"], FakeTransport(view))
+        self.assertIn("obc/J5/sp1", stdout)
+
     def test_map_sends_set_mapping(self) -> None:
         transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
         code, stdout, _stderr = run(["systems", "map", "sys_1", "m1", "--by-number"], transport)
