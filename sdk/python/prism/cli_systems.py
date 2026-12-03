@@ -1,4 +1,4 @@
-"""``prism systems``: System Builder systems (list, show, create, delete, apply a plan).
+"""``prism systems``: System Builder systems (list, show, view, trace, create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
 table by default, the raw JSON body with ``--json``. A write is sent at the
@@ -57,6 +57,47 @@ def _show(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _view(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    view = client.get_system_view(args.system, occurrence=args.occurrence, connection=args.mate, net=args.net,
+                                  severity=args.findings) or {}
+    if args.json:
+        _print_json(view)
+        return 0
+    counts = view.get("counts") or {}
+    print(f"{view.get('status', '')}  revision {view.get('revision', '')}  "
+          f"{counts.get('error', 0)} errors, {counts.get('warning', 0)} warnings, {counts.get('info', 0)} info")
+    print()
+    _table(["CONNECTION", "A", "B", "STATUS", "BASIS", "PINS"],
+           ([c["id"], f"{c['a']['occ']}/{c['a']['conn']}", f"{c['b']['occ']}/{c['b']['conn']}", c["status"],
+             c.get("basis") or "", str(len(c.get("pins") or []))] for c in view.get("connections") or []))
+    if args.mate:
+        print()
+        _table(["A PIN", "A NET", "B PIN", "B NET", "SYSTEM NET"],
+               ([r["a"]["number"], r["a"].get("net") or "", r["b"]["number"], r["b"].get("net") or "", r["net"]]
+                for c in view.get("connections") or [] for r in c.get("pins") or []))
+    print()
+    _table(["SEVERITY", "FINDING", "ACCEPTED"],
+           ([f["severity"], f["message"], "yes" if f.get("accepted") else ""] for f in view.get("findings") or []))
+    return 0
+
+
+def _trace(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    trace = client.trace_system_net(args.system, pin=args.pin) or {}
+    if args.json:
+        _print_json(trace)
+        return 0
+    net = trace.get("net") or {}
+    print(net.get("label") or "not mated")
+    _table(["OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET"],
+           ([m["occurrence"], m["conn"], m["number"], m.get("name") or "", m.get("net") or ""]
+            for m in trace.get("members") or []))
+    return 0
+
+
 def _create(client: Client, args: argparse.Namespace) -> int:
     system = client.create_system(body={"name": args.name, "folderId": args.folder}) or {}
     _print_json(system) if args.json else _summary_table([system])
@@ -105,6 +146,21 @@ def register(commands: Any) -> None:
     show.add_argument("system", help="system id")
     show.add_argument("--json", action="store_true", help="print the document as JSON")
     show.set_defaults(handler=_show)
+
+    view = actions.add_parser("view", help="The derived view: mates, pin mapping, system nets, findings")
+    view.add_argument("system", help="system id")
+    view.add_argument("--occurrence", help="only this occurrence")
+    view.add_argument("--mate", help="only this connection, with its pin table")
+    view.add_argument("--net", help="only this system net (id or name)")
+    view.add_argument("--findings", choices=("error", "warning", "info"), help="findings of this severity or worse")
+    view.add_argument("--json", action="store_true", help="print the raw JSON")
+    view.set_defaults(handler=_view)
+
+    trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
+    trace.add_argument("system", help="system id")
+    trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")
+    trace.add_argument("--json", action="store_true", help="print the raw JSON")
+    trace.set_defaults(handler=_trace)
 
     create = actions.add_parser("create", help="Create an empty system")
     create.add_argument("name")

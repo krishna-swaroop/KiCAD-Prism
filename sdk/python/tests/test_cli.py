@@ -519,6 +519,33 @@ class SystemsTests(unittest.TestCase):
         (call,) = transport.calls
         self.assertEqual((call["method"], call["headers"]["If-Match"]), ("DELETE", '"system:sys_1:2"'))
 
+    def test_view_sends_its_filters_and_prints_the_pin_table(self) -> None:
+        view = {"systemId": "sys_1", "revision": 3, "etag": "e", "status": "ready", "counts": {"error": 1},
+                "occurrences": [], "nets": [], "exports": [],
+                "connections": [{"id": "m1", "kind": "b2b", "a": {"occ": "obc", "conn": "J1"},
+                                 "b": {"occ": "som", "conn": "J202"}, "status": "mapped", "basis": "geometry",
+                                 "pins": [{"a": {"number": "1", "net": "/VBUS"}, "b": {"number": "1", "net": "/VIN"},
+                                           "net": "net:obc#/VBUS"}]}],
+                "findings": [{"severity": "warning", "message": "m1 J1-1 ↔ J202-1: /VBUS meets /VIN",
+                              "accepted": None}]}
+        transport = FakeTransport(view)
+        code, stdout, _stderr = run(["systems", "view", "sys_1", "--mate", "m1", "--findings", "warning"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("/api/v1/systems/sys_1/view?connection=m1&severity=warning", transport.calls[0]["url"])
+        self.assertIn("net:obc#/VBUS", stdout)
+        self.assertIn("/VBUS meets /VIN", stdout)
+
+    def test_trace_lists_the_joined_pins(self) -> None:
+        trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
+                                                                                "label": "VBUS"},
+                 "members": [{"occ": "som", "occurrence": "SoM", "conn": "J202", "number": "1", "name": "VIN",
+                              "net": "/VIN"}]}
+        transport = FakeTransport(trace)
+        code, stdout, _stderr = run(["systems", "trace", "sys_1", "obc/J1/1"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("trace?pin=obc%2FJ1%2F1", transport.calls[0]["url"])
+        self.assertIn("J202", stdout)
+
     def test_list_and_show(self) -> None:
         code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [SYSTEM]}))
         self.assertEqual(code, 0)

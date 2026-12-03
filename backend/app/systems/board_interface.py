@@ -295,6 +295,22 @@ def compose(
     )
 
 
+def mpns(system_interface: Mapping[str, Any]) -> list[str]:
+    """Every component MPN in a ``system-interface`` projection, for the catalog lookup of rule 4."""
+
+    return sorted({str(item["mpn"]) for item in system_interface.get("components", ()) if item.get("mpn")})
+
+
+def load(project_id: str, commit: str, *, requested_by: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two projections at ``commit``, for :func:`compose` once the catalog is asked about their MPNs.
+
+    Raises ``DesignDataPending`` / ``DesignDataFailed`` like :func:`read`.
+    """
+
+    answer = consumer.bundle_read(CONSUMER, project_id, commit, MEMBERS, requested_by=requested_by)
+    return answer.json(SYSTEM_INTERFACE), answer.json(OCCURRENCES)
+
+
 def read(
     project_id: str,
     commit: str,
