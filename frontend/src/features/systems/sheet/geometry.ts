@@ -53,6 +53,14 @@ export interface SheetWire {
   status: string;
 }
 
+/** A harness (phase 2): a cable from each end's connector to one mark carrying its name. */
+export interface SheetCable {
+  id: string;
+  name: string;
+  legs: Point[][];
+  mark: Point;
+}
+
 /** A suggested mate (D28), drawn as a ghosted wire until accepted or dismissed. */
 export interface SheetGhost {
   key: string;
@@ -126,6 +134,7 @@ export interface SheetGeometry {
   markers: SheetMarker[];
   /** The worksheet: at least A3 landscape, grown to hold everything. */
   page: { w: number; h: number };
+  cables: SheetCable[];
 }
 
 export { snap };
@@ -329,6 +338,18 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     wires.push({ id: connection.id, points, mark: markOf(points), status: connection.status });
   }
 
+  const cables: SheetCable[] = [];
+  for (const harness of document.harnesses ?? []) {
+    const ends = harness.ends.flatMap((e) => pins.get(connectorKey(e.occ, e.conn)) ?? []);
+    if (!ends.length) continue;
+    const mark = {
+      x: snap(ends.reduce((sum, p) => sum + p.end.x, 0) / ends.length),
+      y: snap(ends.reduce((sum, p) => sum + p.end.y, 0) / ends.length - (ends.length === 1 ? 7.62 : 0)),
+    };
+    const legs = ends.map((p) => route(p, { end: mark, side: mark.x >= p.end.x ? "left" : "right" }));
+    cables.push({ id: harness.id, name: harness.name, legs, mark });
+  }
+
   const ghosts: SheetGhost[] = [];
   for (const suggestion of view?.suggestions ?? []) {
     const a = pins.get(connectorKey(suggestion.a.occ, suggestion.a.conn));
@@ -359,7 +380,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...branches.map((g) => g.outer + 12.7), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
   const ys = [...items.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
   return {
-    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers,
+    items, wires, cables, ghosts, buses, groups: branches, labels: hierLabels, markers,
     page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
   };
 }
@@ -424,6 +445,10 @@ export function itemAt(geometry: SheetGeometry, at: Point): string | null {
   }
   for (const wire of [...geometry.wires, ...geometry.ghosts]) {
     if (onPolyline(wire.points, at)) return "id" in wire ? wire.id : wire.key;
+  }
+  for (const cable of geometry.cables) {
+    if (Math.hypot(at.x - cable.mark.x, at.y - cable.mark.y) <= 2.54) return cable.id;
+    if (cable.legs.some((leg) => onPolyline(leg, at))) return cable.id;
   }
   return null;
 }

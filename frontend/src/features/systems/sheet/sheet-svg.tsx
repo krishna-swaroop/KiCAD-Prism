@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import {
   GRID, PIN_LENGTH, TEXT, type Point, type SheetBus, type SheetGeometry, type SheetGroup, type SheetItem, type SheetLabel,
-  type SheetPin, type SheetWire,
+  type SheetCable, type SheetPin, type SheetWire,
 } from "./geometry";
 import { SCH } from "./theme";
 
@@ -179,6 +179,26 @@ function Wire({ wire, selected, ghost = false }: { wire: Pick<SheetWire, "points
   );
 }
 
+/** A harness: a thick cable from each end's connector to its name mark. */
+function Cable({ cable, selected }: { cable: SheetCable; selected: boolean }) {
+  const { x, y } = cable.mark;
+  return (
+    <g data-cable={cable.id}>
+      {cable.legs.map((leg, i) => {
+        const points = leg.map((p) => `${p.x},${p.y}`).join(" ");
+        return (
+          <g key={i}>
+            {selected ? <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={2} strokeLinejoin="round" /> : null}
+            <polyline points={points} fill="none" stroke={SCH.bus} strokeWidth={BUS} strokeLinejoin="round" />
+          </g>
+        );
+      })}
+      <circle cx={x} cy={y} r={1.1} fill={SCH.sheetBackground} stroke={SCH.bus} strokeWidth={STROKE * 2} />
+      <Text at={{ x: x + 1.8, y: y - 1.4 }} fill={SCH.fields} size={TEXT}>{cable.name}</Text>
+    </g>
+  );
+}
+
 /** KiCad's ERC marker: a small arrow pointing at the item it is about. */
 function Marker({ at, severity }: { at: Point; severity: "error" | "warning" }) {
   const k = 0.7;
@@ -233,6 +253,7 @@ export function SheetSvg({ geometry, title, revision, selected, hotPin, drawing,
         </g>
       ))}
       {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} />)}
+      {geometry.cables.map((cable) => <Cable key={cable.id} cable={cable} selected={selected === cable.id} />)}
       {geometry.buses.map((bus) => {
         const key = `${bus.occ}/${bus.conn}`;
         return <Bus key={key} bus={bus} picked={picked?.key === key ? picked.pins : NONE} />;

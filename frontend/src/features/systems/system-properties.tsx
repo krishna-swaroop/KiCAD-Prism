@@ -4,7 +4,9 @@ import type { ReactNode } from "react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 
-import type { SystemRecord, SystemView, ViewConnection, ViewFinding, ViewOccurrence, ViewPin } from "./api";
+import type {
+  DocumentHarness, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
+} from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
 import { MateSuggestionProperties } from "./mate-suggestion-properties";
@@ -156,16 +158,48 @@ interface SystemPropertiesProps {
   onPairOffered?: () => void;
   /** The catalog changed under the view. */
   onCatalogChanged?: () => void;
+  /** Open a harness's editor tab. */
+  onOpenHarness?: (id: string) => void;
   /** Shown under the system's findings when nothing is selected. */
   children?: ReactNode;
 }
 
 const NO_APPLY = async () => false;
 
+/** The system's harnesses with their counts; a click opens one's editor. Draw one with the Harness tool (W). */
+function HarnessList({ harnesses, documentHarnesses, findings, onOpen }: {
+  harnesses: ViewHarness[]; documentHarnesses: DocumentHarness[]; findings: ViewFinding[]; onOpen?: (id: string) => void;
+}) {
+  if (!documentHarnesses.length) return null;
+  const derived = new Map(harnesses.map((h) => [h.id, h]));
+  return (
+    <section className="space-y-1.5" aria-label="Harnesses">
+      <Heading>{`Harnesses · ${documentHarnesses.length}`}</Heading>
+      <ul className="space-y-0.5 text-xs">
+        {documentHarnesses.map((h) => {
+          const open = findings.filter((f) => !f.accepted && f.items.includes(h.id) && f.severity !== "info").length;
+          return (
+            <li key={h.id}>
+              <button type="button" disabled={!onOpen} onClick={() => onOpen?.(h.id)}
+                className="flex w-full items-center gap-2 rounded px-1 py-1 text-left enabled:hover:bg-accent">
+                <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {`${h.ends.length} · ${derived.get(h.id)?.wires.length ?? h.wires.length}`}
+                </span>
+                {open ? <Badge variant="warning">{open}</Badge> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** The properties rail: the selection, or the system and all its findings when nothing is selected. */
 export function SystemProperties(props: SystemPropertiesProps) {
   const { system, view, selected, onSelect, canEdit = false, onApply = NO_APPLY, canPair = false, offerPair = null,
-    onPairOffered, onCatalogChanged = () => undefined, children } = props;
+    onPairOffered, onCatalogChanged = () => undefined, onOpenHarness, children } = props;
   const document = system.document;
   const occurrence = view?.occurrences.find((o) => o.id === selected);
   const connection = view?.connections.find((c) => c.id === selected);
@@ -177,7 +211,9 @@ export function SystemProperties(props: SystemPropertiesProps) {
   const [connOcc, connName] = selected?.includes("/") ? [selected.slice(0, selected.indexOf("/")), selected.slice(selected.indexOf("/") + 1)] : [null, null];
   const connectorOwner = view?.occurrences.find((o) => o.id === connOcc);
   const connector = connectorOwner?.connectors.find((c) => c.name === connName);
-  const findings = (view?.findings ?? []).filter((f) => (selected ? f.items.includes(selected) : true));
+  // Selections the rail shows its own properties for; anything else (a harness part) keeps the system's findings.
+  const shown = occurrence ?? connection ?? subport ?? exported ?? suggestion ?? connector;
+  const findings = (view?.findings ?? []).filter((f) => (selected && shown ? f.items.includes(selected) : true));
   const names = new Map((view?.occurrences ?? []).map((o) => [o.id, o.name]));
   const title = occurrence?.name ?? connection?.id ?? subport?.name ?? exported?.name
     ?? (suggestion ? "Suggested mate" : undefined)
@@ -243,6 +279,8 @@ export function SystemProperties(props: SystemPropertiesProps) {
                 </ul>
               </section>
             ) : null}
+            <HarnessList harnesses={view?.harnesses ?? []} documentHarnesses={document.harnesses ?? []}
+              findings={view?.findings ?? []} onOpen={onOpenHarness} />
             {children}
           </div>
         )}

@@ -153,6 +153,8 @@ export interface ViewFinding {
   message: string;
   items: string[];
   accepted: unknown;
+  /** What resolves it: a catalog import, or one op to apply as it is. */
+  action?: { kind: string; op?: Record<string, unknown> } | null;
 }
 
 export interface SystemView {
@@ -167,6 +169,77 @@ export interface SystemView {
   suggestions?: MateSuggestion[];
   findings: ViewFinding[];
   counts: Record<string, number>;
+  /** Present when the document has harnesses (phase 2). */
+  harnesses?: ViewHarness[];
+}
+
+export interface HarnessCavity extends ViewPin {
+  /** The wire on this cavity, if any. */
+  wire: string | null;
+}
+
+export interface ViewHarnessEnd {
+  id: string;
+  occ: string;
+  occurrence: string;
+  conn: string;
+  status: "ok" | "missing" | "unknown";
+  mpn: string | null;
+  mount: string | null;
+  housing: string | null;
+  contact: string | null;
+  backshell: string | null;
+  proposals: { housing: string[]; contact: string[] };
+  assembly: string;
+  cavities: HarnessCavity[];
+}
+
+export interface ViewHarnessWireEnd {
+  end: string;
+  occ: string;
+  conn: string;
+  cavity: string;
+  pin: ViewPin | null;
+}
+
+export interface ViewHarnessWire {
+  id: string;
+  a: ViewHarnessWireEnd;
+  b: ViewHarnessWireEnd;
+  signal: string;
+  net: string | null;
+  awg: number | null;
+  colour: WireColour | null;
+  type: string | null;
+  twist: string | null;
+  route: string[] | null;
+  segments: { id: string; assembly: string | null; lengthMm: number | null }[];
+  lengthMm: number | null;
+}
+
+export interface ViewHarnessBomLine {
+  assembly: string | null;
+  kind: string;
+  mpn: string | null;
+  quantity: number;
+  unit: string;
+  awg: number | null;
+  colour: string | null;
+  refs: string[];
+  unknownLength: number;
+}
+
+/** A harness as the view derives it (PHASE2-DESIGN §4). */
+export interface ViewHarness {
+  id: string;
+  name: string;
+  ends: ViewHarnessEnd[];
+  nodes: { id: string; kind: "breakout" | "patch"; name: string; ways: number | null; plug: string | null;
+    receptacle: string | null; used: number; assemblies: string[] }[];
+  bundles: { id: string; a: string; b: string; lengthMm: number | null; assembly: string | null; wires: string[] }[];
+  wires: ViewHarnessWire[];
+  assemblies: { id: string; name: string; ends: string[]; nodes: string[]; segments: string[] }[];
+  bom: ViewHarnessBomLine[];
 }
 
 export interface ViewExport {
@@ -332,6 +405,18 @@ export function queueIcd(id: string, format: IcdFormat, release: number | null, 
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/icd`,
     json("POST", { format, release }, release === null && etag ? { "If-Match": etag } : undefined),
     "Could not queue the ICD");
+}
+
+/** Queue a harness drawing of a release, or of the shown revision (`release` null, at `etag`). */
+export function queueHarnessDrawing(id: string, harness: string, release: number | null, etag?: string): Promise<{ job_id: string }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/drawing`,
+    json("POST", { release }, release === null && etag ? { "If-Match": etag } : undefined),
+    "Could not queue the drawing");
+}
+
+/** Where a harness's wire list or BOM downloads as CSV. */
+export function harnessCsvUrl(id: string, harness: string, kind: "wirelist" | "bom"): string {
+  return `${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/${kind}?format=csv`;
 }
 
 export function jobArtifactUrl(jobId: string): string {
