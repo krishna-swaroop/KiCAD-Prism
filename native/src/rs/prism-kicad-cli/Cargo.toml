@@ -46,6 +46,7 @@ prism-bundle = { path = "../prism-bundle" }
 prism-kicad-contracts = { path = "../prism-kicad-contracts" }
 prism-kicad-core = { path = "../prism-kicad-core" }
 prism-kicad-materialization-pack = { path = "../prism-kicad-materialization-pack" }
+prism-systems = { path = "../prism-systems" }
 prism-vendors = { path = "../prism-vendors" }
 serde.workspace = true
 serde_json.workspace = true

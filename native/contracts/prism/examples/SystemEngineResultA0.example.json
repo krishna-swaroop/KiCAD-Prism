@@ -1,0 +1,193 @@
+{
+  "schema": "prism.system_engine.result.a0",
+  "result": {
+    "kind": "view",
+    "view": {
+      "status": "ready",
+      "occurrences": [
+        {
+          "id": "power",
+          "name": "POWER",
+          "kind": "board",
+          "source": {
+            "projectId": "power",
+            "commit": "4f2c1d0"
+          },
+          "status": "ready",
+          "change": null,
+          "connectors": [
+            {
+              "name": "J1",
+              "mpn": "USB4056-03-A",
+              "part": {
+                "componentId": "usb4056",
+                "mpn": "USB4056-03-A",
+                "name": null,
+                "manufacturer": "GCT"
+              },
+              "mount": "board",
+              "hasDatum": false,
+              "pinCount": 2,
+              "pins": [
+                {
+                  "number": "A4",
+                  "name": "CC1",
+                  "type": "passive",
+                  "net": "Net-(J1-CC1)"
+                },
+                {
+                  "number": "B8",
+                  "name": "SBU2",
+                  "type": "passive",
+                  "net": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "payload",
+          "name": "PAYLOAD",
+          "kind": "board",
+          "source": {
+            "projectId": "power",
+            "commit": "4f2c1d0",
+            "follow": true
+          },
+          "status": "ready",
+          "change": {
+            "commit": "9a81e77"
+          },
+          "connectors": [
+            {
+              "name": "J1",
+              "mpn": "USB4056-03-A",
+              "part": {
+                "componentId": "usb4056",
+                "mpn": "USB4056-03-A",
+                "name": null,
+                "manufacturer": "GCT"
+              },
+              "mount": "board",
+              "hasDatum": false,
+              "pinCount": 2,
+              "pins": [
+                {
+                  "number": "A4",
+                  "name": "CC1",
+                  "type": "passive",
+                  "net": "Net-(J1-CC1)"
+                },
+                {
+                  "number": "B8",
+                  "name": "SBU2",
+                  "type": "passive",
+                  "net": null
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "cable",
+          "a": {
+            "occ": "power",
+            "conn": "J1"
+          },
+          "b": {
+            "occ": "payload",
+            "conn": "J1"
+          },
+          "status": "unmapped",
+          "basis": null,
+          "pair": null,
+          "pins": []
+        }
+      ],
+      "nets": [],
+      "exports": [
+        {
+          "id": "e1",
+          "name": "USB",
+          "end": {
+            "occ": "power",
+            "conn": "J1"
+          },
+          "pins": [
+            {
+              "number": "A4",
+              "name": "CC1",
+              "type": "passive",
+              "net": "Net-(J1-CC1)"
+            },
+            {
+              "number": "B8",
+              "name": "SBU2",
+              "type": "passive",
+              "net": null
+            }
+          ],
+          "connector": {
+            "mpn": "USB4056-03-A",
+            "mount": "board",
+            "datum": null,
+            "pads": []
+          }
+        }
+      ],
+      "findings": [
+        {
+          "key": "conn.datum-missing:payload/J1",
+          "code": "conn.datum-missing",
+          "severity": "warning",
+          "message": "PAYLOAD J1: USB4056-03-A has no datum",
+          "items": [
+            "c1",
+            "payload"
+          ],
+          "accepted": null
+        },
+        {
+          "key": "conn.datum-missing:power/J1",
+          "code": "conn.datum-missing",
+          "severity": "warning",
+          "message": "POWER J1: USB4056-03-A has no datum",
+          "items": [
+            "c1",
+            "power"
+          ],
+          "accepted": null
+        },
+        {
+          "key": "mate.pair-missing:c1",
+          "code": "mate.pair-missing",
+          "severity": "warning",
+          "message": "c1: USB4056-03-A and USB4056-03-A are not paired",
+          "items": [
+            "c1"
+          ],
+          "accepted": null
+        },
+        {
+          "key": "change.available:payload:9a81e77",
+          "code": "change.available",
+          "severity": "info",
+          "message": "PAYLOAD: commit 4f2c1d0 → 9a81e77 is ready for review",
+          "items": [
+            "payload"
+          ],
+          "accepted": null
+        }
+      ],
+      "counts": {
+        "error": 0,
+        "warning": 3,
+        "info": 1,
+        "accepted": 0
+      }
+    }
+  }
+}

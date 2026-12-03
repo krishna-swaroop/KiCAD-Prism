@@ -1,7 +1,12 @@
-"""System Builder V4 systems store and routes: visibility, guarded ops, dry runs, audit, events (P1-04)."""
+"""System Builder V4 systems store and routes: visibility, guarded ops, dry runs, audit, events (P1-04).
+
+The engine is ``prism-kicad system``; these tests check the wiring around it
+through :class:`support.system_engine.FakeEngine` (P1-17).
+"""
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 import uuid
@@ -15,6 +20,7 @@ from app.services import event_log  # noqa: E402
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER  # noqa: E402
 from app.systems import store as system_store  # noqa: E402
 from support.postgres import requires_scratch_postgres, scratch_schema, seed_folder  # noqa: E402
+from support.system_engine import FakeEngine  # noqa: E402
 
 try:
     from fastapi import FastAPI
@@ -37,7 +43,8 @@ class _Postgres(unittest.TestCase):
         patcher = patch.object(event_log, "connect", self.scratch.connection)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.store = system_store.SystemStore(self.scratch.connection)
+        self.engine = FakeEngine()
+        self.store = system_store.SystemStore(self.scratch.connection, run_engine=self.engine)
         self.admin_folder = f"admins-{uuid.uuid4().hex[:6]}"
         seed_folder(self.scratch.conn, self.admin_folder, allowed_roles=["admin"], visibility_mode="roles")
         self.scratch.conn.commit()
@@ -143,17 +150,17 @@ class SystemRouteTests(_Postgres):
         app.dependency_overrides[require_viewer] = lambda: user
         app.dependency_overrides[require_designer] = lambda: user
         from app.services.design_bundle.errors import DesignDataPending, install_handlers
-        from app.systems import view as system_view
+        from app.systems import engine as system_engine
 
         install_handlers(app)
 
         def pending_board(project: str, commit: str):
             raise DesignDataPending(["projections/system-interface.json"])
 
-        views = system_view.ViewService(read_board=pending_board,
-                                        read_catalog=lambda mpns, devices: {"parts": {}, "devices": {}, "pairs": {}},
-                                        read_release=lambda system_id, number: None)
-        for name, value in (("_store", self.store), ("_views", views)):
+        engine = system_engine.Engine(read_board=pending_board,
+                                      read_catalog=lambda mpns, devices: {"parts": {}, "devices": {}, "pairs": {}},
+                                      read_release=lambda system_id, number: None, run=self.engine)
+        for name, value in (("_store", self.store), ("_engine", engine)):
             patcher = patch.object(systems_api, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -196,8 +203,12 @@ class SystemRouteTests(_Postgres):
         self.assertEqual([f["key"] for f in view.json()["findings"]], ["source.pending:obc"])
         self.assertEqual(self.client.get(f"/api/systems/{system_id}/view", params={"severity": "error"}).json()["findings"],
                          [])
+        sent = self.engine.operations("view")[-1]
+        self.assertEqual(sent["filter"], {"severity": "error"})
+        self.assertEqual(sent["sources"]["boards"], {f"p1@{COMMIT}": {"status": "pending"}})
         missing = self.client.get(f"/api/systems/{system_id}/trace", params={"pin": "obc/J1/1"})
         self.assertEqual(missing.status_code, 404)
+        self.assertEqual(self.engine.operations("trace")[-1]["pin"], "obc/J1/1")
 
     def test_a_dry_run_returns_the_view_delta(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
@@ -209,6 +220,9 @@ class SystemRouteTests(_Postgres):
         delta = dry.json()["delta"]
         self.assertEqual([f["key"] for f in delta["findings"]["raised"]], ["source.failed:pkg"])
         self.assertEqual(delta["counts"]["after"]["error"], 1)
+        sent = self.engine.operations("view")[-1]
+        self.assertEqual(json.loads(sent["baseline"])["occurrences"], [])
+        self.assertEqual(sent["sources"]["releases"], {})
         applied = self.client.post(f"/api/systems/{created.json()['id']}/ops", json={"ops": [package]},
                                    headers={"If-Match": created.headers["ETag"]})
         self.assertIsNone(applied.json()["delta"])

@@ -1385,6 +1385,10 @@ impl<'de> ::serde::Deserialize<'de> for SemanticIndexAssemblyVariantName {
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum SemanticIndexBus {
     Wire(SemanticIndexBusWire),
     Entry(SemanticIndexBusEntry),
@@ -2321,6 +2325,10 @@ questions).*/
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum SemanticIndexDiagnosticDetail {
     SemanticIndexVersionDetail(SemanticIndexVersionDetail),
     SemanticIndexTokensDetail(SemanticIndexTokensDetail),
@@ -2410,6 +2418,10 @@ impl
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum SemanticIndexDiagnosticDetailObjectValueValue {
     Boolean(bool),
     String(::std::string::String),

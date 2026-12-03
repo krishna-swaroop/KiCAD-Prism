@@ -41,6 +41,8 @@ pub enum Command {
     DrawingSheet,
     /// `artwork`.
     Artwork,
+    /// `system`.
+    System,
 }
 
 /// A `bundle build` stage.
@@ -207,7 +209,7 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::VendorList | Command::VendorRun => &["in", "config", "output", "variant"],
         Command::Artwork => &["in", "config", "view", "output", "variant", "paper-scale"],
         Command::StrokeText => &["request", "metrics"],
-        Command::DrawingSheet => &["request"],
+        Command::DrawingSheet | Command::System => &["request"],
         _ => &[],
     }
 }
@@ -220,7 +222,7 @@ fn conflict(message: impl Into<String>, argument: &'static str) -> Failure {
     Failure::usage("option-conflict", message).argument(argument)
 }
 
-const ONE_WORD: [(&str, Command); 9] = [
+const ONE_WORD: [(&str, Command); 10] = [
     ("version", Command::Version),
     ("--version", Command::Version),
     ("-h", Command::Help),
@@ -230,6 +232,7 @@ const ONE_WORD: [(&str, Command); 9] = [
     ("stroke-text", Command::StrokeText),
     ("drawing-sheet", Command::DrawingSheet),
     ("artwork", Command::Artwork),
+    ("system", Command::System),
 ];
 
 fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
@@ -244,7 +247,7 @@ fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
         "bundle" => bundle_command(argv.get(1).map(String::as_str)),
         _ => Err(Failure::usage(
             "unknown-command",
-            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet or artwork",
+            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork or system",
         )
         .argument("command")),
     }
@@ -711,9 +714,11 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
         Command::Reuse => check_reuse(raw),
         Command::Compare => check_compare(raw),
         Command::VendorList | Command::VendorRun => check_vendor(raw, command),
-        Command::StrokeText | Command::DrawingSheet | Command::Artwork | Command::Version => {
-            check_leaf_command(command, raw)
-        }
+        Command::StrokeText
+        | Command::DrawingSheet
+        | Command::Artwork
+        | Command::System
+        | Command::Version => check_leaf_command(command, raw),
         _ => Ok(()),
     }
 }
@@ -723,7 +728,8 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
 fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
     match command {
         Command::StrokeText => check_stroke_text(raw),
-        Command::DrawingSheet => check_drawing_sheet(raw),
+        Command::DrawingSheet => check_request_only("drawing-sheet", raw),
+        Command::System => check_request_only("system", raw),
         Command::Artwork => check_artwork(raw),
         Command::Version => check_version(raw),
         _ => Ok(()),
@@ -748,16 +754,16 @@ fn check_stroke_text(raw: &Raw) -> Outcome<()> {
     }
 }
 
-/// `drawing-sheet` takes `--request` and no positional argument (cli-spec.md
-/// §5.9).
-fn check_drawing_sheet(raw: &Raw) -> Outcome<()> {
+/// `drawing-sheet` (cli-spec.md §5.9) and `system` (§5.11) take `--request`
+/// and no positional argument.
+fn check_request_only(name: &str, raw: &Raw) -> Outcome<()> {
     if !raw.positional.is_empty() {
-        return Err(usage("drawing-sheet takes no positional argument").argument("command"));
+        return Err(usage(format!("{name} takes no positional argument")).argument("command"));
     }
     if raw.options.contains_key("request") {
         Ok(())
     } else {
-        Err(usage("drawing-sheet takes --request").argument("request"))
+        Err(usage(format!("{name} takes --request")).argument("request"))
     }
 }
 

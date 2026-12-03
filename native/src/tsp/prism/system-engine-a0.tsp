@@ -1,0 +1,1016 @@
+import "@typespec/json-schema";
+import "./common.tsp";
+import "./occurrences-a0.tsp";
+import "./system-interface-v1.tsp";
+
+using TypeSpec.JsonSchema;
+using Prism.Contracts.Common;
+
+/**
+ * System Builder's engine as `prism-kicad system --request` runs it
+ * (PHASE1-DESIGN D21, amended 2026-12-03; cli-spec.md §5.11): one request in,
+ * one result out. The backend reads boards, the catalog and releases and keeps
+ * the stored documents; the engine applies op batches, derives the system view,
+ * traces a pin and reviews changes. It ports `backend/app/systems/` at
+ * f8e90f985 and gives the same answers on that engine's recorded cases
+ * (`src/rs/prism-systems/tests/parity/`).
+ *
+ * The view, its delta, a trace and a change review are parity documents
+ * (conventions.md §4, §5, §10): they keep the names and the `null`s the
+ * backend's API, SDK and MCP tools already serve. Lengths are millimetres as
+ * the catalog stores them, in each connector's footprint frame (KiCad's Y
+ * down, front side) or its device frame.
+ */
+namespace Prism.Contracts.SystemEngineA0;
+
+// -------------------------------------------------------------------- enums
+
+/** What an occurrence places. */
+enum SystemOccurrenceKind {
+  /** A KiCad board pinned to a commit. */
+  board,
+
+  /** A catalog device pinned to a released revision. */
+  device,
+
+  /** A system release placed as a package. */
+  package,
+}
+
+/** How far a source could be read. */
+enum SystemSourceStatus {
+  /** Read. */
+  ready,
+
+  /** The board's design bundle is still being built; ask again. */
+  pending,
+
+  /** The source cannot be read; `detail` says why. */
+  failed,
+}
+
+/** Whether a view is complete. */
+enum SystemViewStatus {
+  /** Every source was read. */
+  ready,
+
+  /** A board is still being prepared: the view is partial. */
+  pending,
+}
+
+/** How a mated pair's keys relate (D16). */
+enum SystemKeyRelation {
+  /** B's key points the same way as A's. */
+  aligned,
+
+  /** B's key points the other way. */
+  opposite,
+
+  /** Either way: geometry maps only when both agree. */
+  either,
+}
+
+/** A connection's mapping state. */
+enum SystemConnectionStatus {
+  /** Every pin of both connectors has a partner. */
+  mapped,
+
+  /** Some pins have no partner. */
+  partial,
+
+  /** No mapping: pair data or datums are missing. */
+  unmapped,
+
+  /** An end is not ready yet. */
+  `unknown`,
+}
+
+/** Where a connection's mapping came from. */
+enum SystemMappingBasis {
+  /** The connectors' datums and the pair's key relation. */
+  geometry,
+
+  /** The catalog pair's pin map. */
+  pinMap: "pin-map",
+}
+
+/** A finding's severity. */
+enum SystemSeverity {
+  /** Blocks a release. */
+  error,
+
+  /** Needs a look. */
+  warning,
+
+  /** For information. */
+  info,
+}
+
+// ------------------------------------------------------------ shared models
+
+/** A connector datum (D15): origin, mating normal and key direction, mm. */
+model SystemDatum {
+  /** The origin, ordered `[x, y, z]`. */
+  @minItems(3)
+  @maxItems(3)
+  origin: float64[];
+
+  /** The unit mating normal, ordered `[x, y, z]`. */
+  @minItems(3)
+  @maxItems(3)
+  normal: float64[];
+
+  /** The unit key direction, ordered `[x, y, z]`. */
+  @minItems(3)
+  @maxItems(3)
+  key: float64[];
+}
+
+/** A pad in its connector's frame, mm. */
+model SystemPad {
+  /** The pin number the pad belongs to. */
+  pin: string;
+
+  /** X, mm. */
+  x: float64;
+
+  /** Y, mm. */
+  y: float64;
+}
+
+/** A pin as the view shows it. */
+model SystemPin {
+  /** The pin number. */
+  number: string;
+
+  /** The pin name; null when the source has none. */
+  name: string | null;
+
+  /** The electrical type; null when the source has none. */
+  type: string | null;
+
+  /** The board net; null for a device pin or an unconnected one. */
+  net: string | null;
+}
+
+/** One end of a connection, sub-port or export. */
+model SystemEnd {
+  /** The occurrence id. */
+  occ: string;
+
+  /** The connector name: a board reference, a device connector or a package port. */
+  conn: string;
+
+  /** One sub-port of the connector; absent for the whole connector. */
+  subport?: string;
+}
+
+/**
+ * A pinned or offered source. A board has `projectId`, `commit` and `follow`;
+ * a device `componentId` and `revisionId`; a package `systemId` and `release`.
+ * A change names only the field it moves.
+ */
+model SystemSource {
+  /** The board's project. */
+  projectId?: string;
+
+  /** The board's commit. */
+  commit?: string;
+
+  /** Whether the board's branch tip is offered for review. */
+  follow?: boolean;
+
+  /** The device's catalog component. */
+  componentId?: string;
+
+  /** The device's catalog revision. */
+  revisionId?: string;
+
+  /** The package's system. */
+  systemId?: string;
+
+  /** The package's release number. */
+  @minValue(1)
+  release?: int32;
+}
+
+// ------------------------------------------------------------------ request
+
+/** A board at one commit. */
+model SystemBoardSource {
+  /** How far it could be read. */
+  status: SystemSourceStatus;
+
+  /** Why it failed; absent otherwise. */
+  detail?: string;
+
+  /** Its system-interface projection; present when ready. */
+  systemInterface?: Prism.Contracts.SystemInterfaceV1.SystemInterfaceV1;
+
+  /** Its occurrences projection; present when ready. */
+  occurrences?: Prism.Contracts.OccurrencesA0.OccurrencesA0;
+}
+
+/** A system release as a nesting system reads it. */
+model SystemRelease {
+  /** Its frozen exports, the package's ports, in the release's order. */
+  exports: SystemExport[];
+}
+
+/** A catalog part. */
+model SystemPart {
+  /** The catalog component. */
+  componentId: string;
+
+  /** The MPN as the catalog files it. */
+  mpn: string;
+
+  /** The part name; absent when it has none. */
+  name?: string;
+
+  /** The manufacturer; absent when it has none. */
+  manufacturer?: string;
+
+  /** Whether its category files it as a connector. */
+  connector: boolean;
+
+  /** `board`, `panel` or `cable` (D30); absent when unset. */
+  mount?: string;
+
+  /** Its connector datum; absent when it has none or it cannot be read. */
+  datum?: SystemDatum;
+
+  /** Why the datum cannot be read; absent when it can or there is none. */
+  datumError?: string;
+}
+
+/** One device connector pin. */
+model SystemDevicePin {
+  /** The pin number. */
+  pin: string;
+
+  /** The pin name; absent when it has none. */
+  name?: string;
+
+  /** The electrical type; absent when it has none. */
+  type?: string;
+}
+
+/** One device connector, from its stored interface (P1-03). */
+model SystemDeviceConnector {
+  /** The connector name. */
+  name: string;
+
+  /** The connector's catalog MPN; absent when it names none. */
+  part?: string;
+
+  /** Its datum in the device frame; absent when it has none. */
+  datum?: SystemDatum;
+
+  /** Its pins, in the interface's order. */
+  pins: SystemDevicePin[];
+
+  /** Its pads, in the interface's order. */
+  pads: SystemPad[];
+}
+
+/** A release-blocking device error. */
+model SystemDeviceError {
+  /** The error code. */
+  code: string;
+
+  /** What is wrong. */
+  message: string;
+}
+
+/** A device revision as the catalog holds it. */
+model SystemDevice {
+  /** Whether the revision is on the component the system names. */
+  found: boolean;
+
+  /** Whether the part is a system device. */
+  isDevice: boolean;
+
+  /** Its connectors, in the interface's order; empty when it is not a device. */
+  connectors: SystemDeviceConnector[];
+
+  /** Its release-blocking errors, in the catalog's order. */
+  errors: SystemDeviceError[];
+
+  /** The component's released revision; absent when none is released. */
+  latestReleased?: string;
+}
+
+/** Pair data seen from one part (D16, D29). */
+model SystemPair {
+  /** The mated gap, mm; absent when unset. */
+  matedGapMm?: float64;
+
+  /** The mated gap's tolerance, mm; absent when unset. */
+  matedGapTolMm?: float64;
+
+  /** How the keys relate; absent when unset. */
+  keyRelation?: SystemKeyRelation;
+
+  /** This part's pin → the partner's pin, keys in the catalog's order; absent when there is none. */
+  pinMap?: Record<string>;
+}
+
+/** The catalog facts a request needs. */
+model SystemCatalog {
+  /** Parts; the keys are lowercased MPNs. */
+  parts: Record<SystemPart>;
+
+  /** Device revisions; the keys are `componentId|revisionId`. */
+  devices: Record<SystemDevice>;
+
+  /** Pair data seen from part `a`; the keys are `a|b` component ids. */
+  pairs: Record<SystemPair>;
+}
+
+/** Every source a request's documents pin or are offered. */
+model SystemSources {
+  /** Boards; the keys are `projectId@commit`. */
+  boards: Record<SystemBoardSource>;
+
+  /** Releases; the keys are `systemId@release`, and a missing key is a release that does not exist. */
+  releases: Record<SystemRelease>;
+
+  /** The catalog facts. */
+  catalog: SystemCatalog;
+
+  /** Branch tips of followed boards; the keys are project ids. */
+  tips: Record<string>;
+
+  /** Latest release numbers; the keys are system ids. */
+  latestReleases: Record<int32>;
+}
+
+/** What to keep of a view. */
+model SystemViewFilter {
+  /** Only this occurrence and what touches it. */
+  occurrence?: string;
+
+  /** Only this connection, its nets and findings. */
+  connection?: string;
+
+  /** Only the system net with this id, name or label (names ignore case). */
+  net?: string;
+
+  /** Only findings of this severity or worse. */
+  severity?: SystemSeverity;
+}
+
+/** Apply an op batch, all or nothing (PHASE1-DESIGN §4.3). */
+model SystemApplyOperation {
+  /** The operation. */
+  kind: "apply";
+
+  /** The stored `prism.system.v4` document as JSON text. */
+  document: string;
+
+  /** The op batch as a JSON array text; the engine checks each op and refuses the first bad one by index. */
+  ops: string;
+
+  /** Who applies it, recorded on accepted findings. */
+  actor: string;
+
+  /** When, recorded on accepted findings. */
+  now: string;
+}
+
+/** Derive a document's view. */
+model SystemViewOperation {
+  /** The operation. */
+  kind: "view";
+
+  /** The `prism.system.v4` document as JSON text. */
+  document: string;
+
+  /** Another document as JSON text; when present, the result's `delta` compares the view with this one's. */
+  baseline?: string;
+
+  /** The sources of both documents. */
+  sources: SystemSources;
+
+  /** What to keep of the view; the delta is of the whole views. */
+  filter?: SystemViewFilter;
+}
+
+/** Trace one pin through the system. */
+model SystemTraceOperation {
+  /** The operation. */
+  kind: "trace";
+
+  /** The `prism.system.v4` document as JSON text. */
+  document: string;
+
+  /** The document's sources. */
+  sources: SystemSources;
+
+  /** `occurrence/connector/pin`. */
+  pin: string;
+}
+
+/** Review the available changes. */
+model SystemChangesOperation {
+  /** The operation. */
+  kind: "changes";
+
+  /** The `prism.system.v4` document as JSON text. */
+  document: string;
+
+  /** The pinned sources and the offered ones. */
+  sources: SystemSources;
+
+  /** Only this occurrence's change; absent for all. */
+  occurrence?: string;
+}
+
+/** One engine operation. */
+@oneOf
+union SystemOperation {
+  /** Apply an op batch. */
+  apply: SystemApplyOperation,
+
+  /** Derive the view. */
+  view: SystemViewOperation,
+
+  /** Trace a pin. */
+  trace: SystemTraceOperation,
+
+  /** Review changes. */
+  changes: SystemChangesOperation,
+}
+
+/** The input of `prism-kicad system --request`. */
+@jsonSchema
+@id("urn:prism:schema:prism.system_engine.request:a0")
+@extension("title", "System engine request a0")
+model SystemEngineRequestA0 {
+  /** Schema id. */
+  schema: "prism.system_engine.request.a0";
+
+  /** What to do. */
+  operation: SystemOperation;
+}
+
+// ------------------------------------------------------------------- view
+
+/** A catalog part as a connector names it. */
+model SystemPartRef {
+  /** The catalog component. */
+  componentId: string;
+
+  /** Its MPN. */
+  mpn: string;
+
+  /** Its name; null when it has none. */
+  name: string | null;
+
+  /** Its manufacturer; null when it has none. */
+  manufacturer: string | null;
+}
+
+/** A connector of an occurrence. */
+model SystemConnector {
+  /** Its name. */
+  name: string;
+
+  /** Its MPN; null when it has none. */
+  mpn: string | null;
+
+  /** Its catalog part; null when the MPN is not in the catalog. */
+  part: SystemPartRef | null;
+
+  /** Its mount; null when unknown. */
+  mount: string | null;
+
+  /** Whether a datum is known for it. */
+  hasDatum: boolean;
+
+  /** How many pins it has. */
+  pinCount: Count;
+
+  /** Its pins, in the source's order. */
+  pins: SystemPin[];
+}
+
+/** An occurrence with its source status and connectors. */
+model SystemViewOccurrence {
+  /** Its id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** What it places. */
+  kind: SystemOccurrenceKind;
+
+  /** Its pinned source. */
+  source: SystemSource;
+
+  /** How far its source could be read. */
+  status: SystemSourceStatus;
+
+  /** The newer source offered for review; null when there is none. */
+  change: SystemSource | null;
+
+  /** Its connectors, in the source's order. */
+  connectors: SystemConnector[];
+}
+
+/** The pair data a connection used. */
+model SystemPairData {
+  /** The mated gap, mm; null when unset. */
+  matedGapMm: float64 | null;
+
+  /** Its tolerance, mm; null when unset. */
+  matedGapTolMm: float64 | null;
+
+  /** How the keys relate; null when unset. */
+  keyRelation: SystemKeyRelation | null;
+
+  /** Pin map; the keys are A's pins, in the catalog's order. Null when there is none. */
+  pinMap: Record<string> | null;
+}
+
+/** One mapped pin pair. */
+model SystemPinRow {
+  /** A's pin. */
+  a: SystemPin;
+
+  /** B's pin. */
+  b: SystemPin;
+
+  /** The system net id it joins. */
+  net: string;
+}
+
+/** A connection with its pin mapping. */
+model SystemViewConnection {
+  /** Its id. */
+  id: string;
+
+  /** `b2b` or `harness`. */
+  kind: string;
+
+  /** The A end. */
+  a: SystemEnd;
+
+  /** The B end. */
+  b: SystemEnd;
+
+  /** Its mapping state. */
+  status: SystemConnectionStatus;
+
+  /** Where the mapping came from; null when unmapped. */
+  basis: SystemMappingBasis | null;
+
+  /** The catalog pair data; null when the parts are unknown or not paired. */
+  pair: SystemPairData | null;
+
+  /** The mapped pairs, in natural order of A's pin. */
+  pins: SystemPinRow[];
+}
+
+/** One board net in a system net. */
+model SystemLocalNet {
+  /** The occurrence. */
+  occ: string;
+
+  /** The board net. */
+  net: string;
+}
+
+/** A system net. */
+model SystemNet {
+  /** `net:` and its smallest node. */
+  id: string;
+
+  /** The one short net name its board nets share; null when they differ or it has none. */
+  name: string | null;
+
+  /** Its name, the names joined by ` / `, or its first node. */
+  label: string;
+
+  /** Its board nets, in node order. */
+  nets: SystemLocalNet[];
+
+  /** Its net-less pins as `occ/conn/pin`, in node order. */
+  pins: string[];
+}
+
+/** What a release freezes for a package port. */
+model SystemExported {
+  /** The connector's MPN; null when it has none. */
+  mpn: string | null;
+
+  /** Its mount; null when unknown. */
+  mount: string | null;
+
+  /** Its datum; null when none is known. */
+  datum: SystemDatum | null;
+
+  /** The exported pins' pads, in the connector's order. */
+  pads: SystemPad[];
+}
+
+/** An export with the pins it exposes. */
+model SystemExport {
+  /** Its id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** What it exports. */
+  end: SystemEnd;
+
+  /** The pins it exposes: the sub-port's in its order, else the connector's. */
+  pins: SystemPin[];
+
+  /** What a release freezes; null when the end is missing or not ready. */
+  connector: SystemExported | null;
+}
+
+/** Who accepted a finding. */
+model SystemAcceptance {
+  /** Why. */
+  note: string;
+
+  /** Who. */
+  by: string;
+
+  /** When. */
+  at: string;
+}
+
+/** A finding with its stable key. */
+model SystemFinding {
+  /** `code:subject`, stable across recomputation. */
+  key: string;
+
+  /** The finding code (PHASE1-DESIGN §6). */
+  code: string;
+
+  /** Its severity. */
+  severity: SystemSeverity;
+
+  /** What is wrong. */
+  message: string;
+
+  /** The ids it concerns, sorted. */
+  items: string[];
+
+  /** Its acceptance; null when open. */
+  accepted: SystemAcceptance | null;
+}
+
+/** Open findings per severity, and how many are accepted. */
+model SystemCounts {
+  /** Open errors. */
+  error: Count;
+
+  /** Open warnings. */
+  warning: Count;
+
+  /** Open infos. */
+  info: Count;
+
+  /** Accepted findings. */
+  accepted: Count;
+}
+
+/** The derived view of a system. */
+model SystemView {
+  /** Whether every source was read. */
+  status: SystemViewStatus;
+
+  /** Occurrences, in document order. */
+  occurrences: SystemViewOccurrence[];
+
+  /** Connections, in document order. */
+  connections: SystemViewConnection[];
+
+  /** System nets, ordered by label ignoring case, then id. */
+  nets: SystemNet[];
+
+  /** Exports, in document order. */
+  exports: SystemExport[];
+
+  /** Findings, ordered worst first, then by key. */
+  findings: SystemFinding[];
+
+  /** Finding counts. */
+  counts: SystemCounts;
+}
+
+/** Findings raised and cleared. */
+model SystemFindingsDelta {
+  /** New findings, sorted by key. */
+  raised: SystemFinding[];
+
+  /** Keys of findings gone, sorted. */
+  cleared: string[];
+}
+
+/** A connection whose status changed. */
+model SystemStatusChange {
+  /** The connection. */
+  id: string;
+
+  /** Its status before; null when it did not exist. */
+  before: SystemConnectionStatus | null;
+
+  /** Its status after; null when it no longer exists. */
+  after: SystemConnectionStatus | null;
+}
+
+/** Net counts before and after. */
+model SystemNetCounts {
+  /** Before. */
+  before: Count;
+
+  /** After. */
+  after: Count;
+}
+
+/** Finding counts before and after. */
+model SystemCountsChange {
+  /** Before. */
+  before: SystemCounts;
+
+  /** After. */
+  after: SystemCounts;
+}
+
+/** What a batch or a change does to the view (D25). */
+model SystemDelta {
+  /** Findings raised and cleared. */
+  findings: SystemFindingsDelta;
+
+  /** Connections whose status changed, sorted by id. */
+  connections: SystemStatusChange[];
+
+  /** Net counts. */
+  nets: SystemNetCounts;
+
+  /** Finding counts. */
+  counts: SystemCountsChange;
+
+  /** The after side's status. */
+  status: SystemSourceStatus;
+}
+
+// ------------------------------------------------------------ trace, review
+
+/** The system net a traced pin is on. */
+model SystemTraceNet {
+  /** Its id. */
+  id: string;
+
+  /** Its name; null when its board nets' names differ. */
+  name: string | null;
+
+  /** Its label. */
+  label: string;
+}
+
+/** One pin joined to the traced pin. */
+model SystemTraceMember {
+  /** The occurrence id. */
+  occ: string;
+
+  /** The occurrence name. */
+  occurrence: string;
+
+  /** The connector. */
+  conn: string;
+
+  /** The pin number. */
+  number: string;
+
+  /** The pin name; null when it has none. */
+  name: string | null;
+
+  /** The electrical type; null when it has none. */
+  type: string | null;
+
+  /** The board net; null when it has none. */
+  net: string | null;
+}
+
+/** Every pin joined to one pin. */
+model SystemTrace {
+  /** Its system net; null when the pin is on no mapped mate. */
+  net: SystemTraceNet | null;
+
+  /** The joined pins, by occurrence id, then connector and pin order. */
+  members: SystemTraceMember[];
+}
+
+/** A pin whose name or net changed. */
+model SystemPinChange {
+  /** The pin. */
+  pin: string;
+
+  /** Before; null when it had none. */
+  from: string | null;
+
+  /** After; null when it has none. */
+  to: string | null;
+}
+
+/** A connector's MPN changed. */
+model SystemMpnChange {
+  /** Before; null when it had none. */
+  from: string | null;
+
+  /** After; null when it has none. */
+  to: string | null;
+}
+
+/** What changed on a kept connector. */
+model SystemConnectorChange {
+  /** The connector. */
+  name: string;
+
+  /** Pins added, sorted. */
+  pinsAdded: string[];
+
+  /** Pins removed, sorted. */
+  pinsRemoved: string[];
+
+  /** Pins renamed, sorted by pin. */
+  pinsRenamed: SystemPinChange[];
+
+  /** Nets changed, sorted by pin. */
+  netsChanged: SystemPinChange[];
+
+  /** The MPN change; null when it is the same. */
+  mpnChanged: SystemMpnChange | null;
+
+  /** Whether the datum or a pad moved. */
+  datumMoved: boolean;
+}
+
+/** The connector differences of one occurrence. */
+model SystemInterfaceDiff {
+  /** Connectors added, sorted. */
+  connectorsAdded: string[];
+
+  /** Connectors removed, sorted. */
+  connectorsRemoved: string[];
+
+  /** Connectors changed, sorted by name. */
+  connectorsChanged: SystemConnectorChange[];
+}
+
+/** The op that accepts a change. */
+model SystemAccept {
+  /** Always `accept-change`. */
+  `op`: "accept-change";
+
+  /** The occurrence. */
+  id: string;
+
+  /** The new commit or revision, or the new release number. */
+  to: string | int32;
+}
+
+/** One available change. */
+model SystemChange {
+  /** The occurrence. */
+  occurrence: string;
+
+  /** Its name. */
+  name: string;
+
+  /** What it places. */
+  kind: SystemOccurrenceKind;
+
+  /** The pinned value of the field the change moves. */
+  from: SystemSource;
+
+  /** The offered value. */
+  to: SystemSource;
+
+  /** How far the offered source could be read. */
+  status: SystemSourceStatus;
+
+  /** Why it failed; null otherwise. */
+  detail: string | null;
+
+  /** The connector differences. */
+  `interface`: SystemInterfaceDiff;
+
+  /** Connections on changed or removed connectors, sorted. */
+  connections: string[];
+
+  /** Exports on changed or removed connectors, sorted. */
+  exports: string[];
+
+  /** What accepting does to the view. */
+  delta: SystemDelta;
+
+  /** The op that accepts it. */
+  accept: SystemAccept;
+}
+
+// ------------------------------------------------------------------ result
+
+/** An op batch was applied. */
+model SystemAppliedResult {
+  /** The answer. */
+  kind: "applied";
+
+  /** The new document as JSON text. */
+  document: string;
+}
+
+/** An op could not be applied, so nothing was. */
+model SystemRefusal {
+  /** The op's index in the batch; −1 for an empty batch. */
+  @minValue(-1)
+  index: int32;
+
+  /** The op's name, or `batch`. */
+  `op`: string;
+
+  /** The reason code. */
+  reason: string;
+
+  /** What is wrong. */
+  detail: string;
+}
+
+/** An op batch was refused. */
+model SystemRefusedResult {
+  /** The answer. */
+  kind: "refused";
+
+  /** The first refused op. */
+  refusal: SystemRefusal;
+}
+
+/** A derived view. */
+model SystemViewResult {
+  /** The answer. */
+  kind: "view";
+
+  /** The view, filtered as asked. */
+  view: SystemView;
+
+  /** The whole view compared with the baseline's; absent without a baseline. */
+  delta?: SystemDelta;
+}
+
+/** A trace. */
+model SystemTraceResult {
+  /** The answer. */
+  kind: "trace";
+
+  /** The trace; absent when the system has no such pin. */
+  trace?: SystemTrace;
+}
+
+/** A change review. */
+model SystemChangesResult {
+  /** The answer. */
+  kind: "changes";
+
+  /** The available changes, sorted by occurrence id. */
+  changes: SystemChange[];
+}
+
+/** One engine answer. */
+@oneOf
+union SystemResult {
+  /** Applied. */
+  applied: SystemAppliedResult,
+
+  /** Refused. */
+  refused: SystemRefusedResult,
+
+  /** A view. */
+  view: SystemViewResult,
+
+  /** A trace. */
+  trace: SystemTraceResult,
+
+  /** A review. */
+  changes: SystemChangesResult,
+}
+
+/** What `prism-kicad system` prints on stdout. */
+@jsonSchema
+@id("urn:prism:schema:prism.system_engine.result:a0")
+@extension("title", "System engine result a0")
+model SystemEngineResultA0 {
+  /** Schema id. */
+  schema: "prism.system_engine.result.a0";
+
+  /** The answer. */
+  result: SystemResult;
+}
