@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentHarness, SystemDocument } from "../api";
-import { addEndOps, innerId, newHarnessOps, removeOps, splitOps } from "./ops";
+import { addEndOps, arrangeViaOps, innerId, newHarnessOps, removeOps, shiftViaOps, splitOps } from "./ops";
 
 const harness: DocumentHarness = {
   id: "h1",
@@ -43,5 +43,33 @@ describe("harness ops", () => {
     expect(removeOps(harness, "b1")).toEqual([{ op: "remove-bundle", harness: "h1", bundle: "b1" }]);
     expect(removeOps(harness, "e2")).toEqual([{ op: "remove-harness-end", harness: "h1", end: "e2" }]);
     expect(removeOps(harness, "zz")).toEqual([]);
+  });
+});
+
+describe("patch cavities", () => {
+  const patched: DocumentHarness = {
+    ...harness,
+    nodes: [{ id: "pc1", kind: "patch", name: "PC1" }],
+    wires: [
+      { id: "w1", a: { end: "e1", cavity: "2" }, b: { end: "e2", cavity: "2" }, via: [{ node: "pc1", cavity: "1" }] },
+      { id: "w2", a: { end: "e1", cavity: "1" }, b: { end: "e2", cavity: "1" }, via: [{ node: "pc1", cavity: "2" }] },
+    ],
+  };
+
+  it("swaps two cavities through placeholders", () => {
+    const ops = shiftViaOps(patched, "pc1", "w1", 1);
+    expect(ops.map((op) => [op.id, (op.via as { cavity: string }[])[0].cavity])).toEqual([
+      ["w1", "~1"], ["w2", "~2"], ["w1", "2"], ["w2", "1"],
+    ]);
+    expect(shiftViaOps(patched, "pc1", "w1", -1)).toEqual([]);
+  });
+
+  it("arranges by the first end's cavity and leaves seated wires alone", () => {
+    expect(arrangeViaOps(patched, "pc1").map((op) => op.id)).toEqual(["w2", "w1", "w2", "w1"]);
+    const arranged = { ...patched, wires: [
+      { ...patched.wires[0], via: [{ node: "pc1", cavity: "2" }] },
+      { ...patched.wires[1], via: [{ node: "pc1", cavity: "1" }] },
+    ] };
+    expect(arrangeViaOps(arranged, "pc1")).toEqual([]);
   });
 });

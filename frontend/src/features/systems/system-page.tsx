@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRightFromLine, Brackets, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
-  Unplug, X,
+  Unplug,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -19,7 +19,8 @@ import {
   applyOps, listReleases, moveOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
   unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
-import { HarnessEditor } from "./harness/harness-editor";
+import { HarnessInspector } from "./harness/harness-inspector";
+import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { newHarnessOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
 import type { SheetPin } from "./sheet/geometry";
@@ -84,21 +85,9 @@ export function SystemPage({ user }: { user: User | null }) {
   const [fitRequest, setFitRequest] = useState(0);
   const [drawn, setDrawn] = useState<string | null>(null);
   const clearDrawn = useCallback(() => setDrawn(null), []);
-  // Harness tabs beside the sheet (PHASE2-DESIGN §6); `tab` null is the sheet.
-  const [tabs, setTabs] = useState<string[]>([]);
-  const [tab, setTab] = useState<string | null>(null);
-  const harnesses = record?.document.harnesses ?? [];
-  const openTabs = tabs.filter((id) => harnesses.some((h) => h.id === id));
-  const activeTab = tab && openTabs.includes(tab) ? tab : null;
-  const openHarness = (id: string) => {
-    setTabs((current) => (current.includes(id) ? current : [...current, id]));
-    setTab(id);
-    setSelected(id);
-  };
-  const closeTab = (id: string) => {
-    setTabs((current) => current.filter((t) => t !== id));
-    if (tab === id) setTab(null);
-  };
+  const harnessTabs = useHarnessTabs(record, view.data, selected, setSelected);
+  const activeTab = harnessTabs.active;
+  const openHarness = harnessTabs.openHarness;
 
   const pick = (next: SheetTool) => {
     if (next !== "select" && !canEdit) return;
@@ -123,7 +112,7 @@ export function SystemPage({ user }: { user: User | null }) {
 
   const remove = () => {
     if (!record || !selected || !canEdit) return;
-    if (harnesses.some((h) => h.id === selected)) {
+    if ((record.document.harnesses ?? []).some((h) => h.id === selected)) {
       void apply([{ op: "remove-harness", harness: selected }]).then((done) => done && setSelected(null));
       return;
     }
@@ -249,26 +238,9 @@ export function SystemPage({ user }: { user: User | null }) {
       ) : record ? (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {openTabs.length > 0 ? (
-              <div className="flex h-9 shrink-0 items-center gap-1 border-b bg-card px-2" role="tablist" aria-label="Pages">
-                <Button variant={activeTab === null ? "secondary" : "ghost"} size="sm" role="tab" aria-selected={activeTab === null}
-                  onClick={() => setTab(null)}>Sheet</Button>
-                {openTabs.map((id) => (
-                  <div key={id} className="flex items-center">
-                    <Button variant={activeTab === id ? "secondary" : "ghost"} size="sm" role="tab" aria-selected={activeTab === id}
-                      className="gap-1.5 pr-1" onClick={() => setTab(id)}>
-                      <Cable className="h-3.5 w-3.5" />
-                      {harnesses.find((h) => h.id === id)?.name ?? id}
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" onClick={() => closeTab(id)}>
-                      <X className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            <PageTabs record={record} tabs={harnessTabs} />
             {activeTab ? (
-              <HarnessEditor record={record} view={view.data} harnessId={activeTab} canEdit={canEdit} selected={selected}
+              <HarnessPage record={record} view={view.data} tabs={harnessTabs} canEdit={canEdit} selected={selected}
                 onSelect={setSelected} onApply={apply} />
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1">
@@ -301,6 +273,10 @@ export function SystemPage({ user }: { user: User | null }) {
               </div>
             )}
           </div>
+          {harnessTabs.harness ? (
+            <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
+              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} onApply={apply} />
+          ) : (
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
             onOpenHarness={openHarness}
             canEdit={canEdit} onApply={apply} canPair={canPair} offerPair={drawn}
@@ -309,6 +285,7 @@ export function SystemPage({ user }: { user: User | null }) {
             <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
               onDownload={(format, release) => void icd.download(format, release)} />
           </SystemProperties>
+          )}
           <ChangeReview
             open={reviewOpen}
             onOpenChange={setReviewOpen}

@@ -219,6 +219,9 @@ const COLOURS: Record<string, string> = {
   pink: "#ec4899",
 };
 
+/** The colour names the inspector offers, in the IEC 60757 order. */
+export const WIRE_COLOURS = ["black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "grey", "white", "pink"];
+
 export function insulation(name: string | undefined | null): string {
   return (name && COLOURS[name.toLowerCase()]) || COLOURS.grey;
 }
