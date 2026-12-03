@@ -447,6 +447,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | D40 | **A device's interface is parsed on save and stored per revision.** `catalog_device_interfaces` (catalog migration 25) holds whether the symbol declares `Prism.<conn>.*` fields, the parsed connectors and the findings that need only the files. Stored errors block the release. Findings that depend on other parts (the connector part, its datum, the mating part, the pair data, the model bounds) are computed on read. |
 | D41 | **A system is one stored document edited by batches of ops.** `ws_systems` (workspace migration 147) holds the `prism.system.v4` document and an integer revision; folder visibility decides who sees it. `POST /systems/{id}/ops` applies a batch all or nothing at the `If-Match` revision, or with `dryRun` returns the document it would store. A refused op is a 422 `op_refused` naming its index and reason. Ids are the client's and never reused (`retiredIds`). Each stored batch is audited in `ws_system_events` and announced as `system.revised` on the event log in the same transaction. Routes and tools exist only while `PRISM_SYSTEMS_ENABLED` is on. |
 | D42 | **A system's view is derived on request.** `GET /systems/{id}/view` reads each board's bundle at its pinned commit, each device's stored interface, each package's release, and asks the catalog once for parts, datums, mounts and pairs (`catalog.system_parts`). A B2B mate maps pins from the pair's pin map, else from the two datums and the key relation (pads paired within 0.1 mm), and only when the pair has a gap and key relation (PHASE1 D16). While a board bundle builds the view is partial and answered 202 with `Retry-After`. A dry run of `/ops` adds the view delta: findings raised and cleared, connection status changes (D25). |
+| D43 | **A newer source is offered, never taken.** A followed board's branch tip, a device's latest released revision and a package's latest release are candidates; the view raises `change.available` (keyed by the candidate, so a later one is raised again). `GET /systems/{id}/changes` derives the system against each candidate and returns the interface diff, the connections and exports on changed connectors and the view delta. The `accept-change` op (`id`, `to`) moves the pin; keeping it is doing nothing. |
 
 ### 15.2 Tools
 
@@ -460,6 +461,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | `get_system` | read | `GET /systems/{id}` |
 | `system_view` | read | `GET /systems/{id}/view` (D42) |
 | `trace_system_net` | read | `GET /systems/{id}/trace` |
+| `system_changes` | read | `GET /systems/{id}/changes` (D43); accepting is the `accept-change` op |
 | `create_system` | write, `design_write` | `POST /systems` |
 | `delete_system` | write, destructive, `design_write` | `DELETE /systems/{id}` with `If-Match` |
 | `apply_system_ops` | write, `design_write` | `POST /systems/{id}/ops` with `If-Match` |

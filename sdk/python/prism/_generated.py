@@ -7036,6 +7036,14 @@ class SyncResult(TypedDict, total=True):
     unmatched: int
 
 
+class SystemChanges(TypedDict, total=True):
+    """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
+    changes: list[dict[str, Any]]
+    etag: str
+    revision: int
+    systemId: str
+
+
 class SystemCreate(TypedDict, total=False):
     folderId: str | None
     name: str
@@ -9971,6 +9979,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/systems/{system_id}",
             path_params={"system_id": system_id},
+        )
+
+    def get_system_changes(self, system_id: str, *, occurrence: str | None = None) -> SystemChanges:
+        """Review a system's available changes"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/changes",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence},
         )
 
     def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:

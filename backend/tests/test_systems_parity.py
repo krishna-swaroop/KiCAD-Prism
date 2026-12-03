@@ -29,6 +29,7 @@ CLI = {
     ("delete", "/api/v1/systems/{system_id}"): ["systems", "delete", "sys_1"],
     ("post", "/api/v1/systems/{system_id}/ops"): ["systems", "apply", "sys_1", "plan.json"],
     ("get", "/api/v1/systems/{system_id}/view"): ["systems", "view", "sys_1"],
+    ("get", "/api/v1/systems/{system_id}/changes"): ["systems", "changes", "sys_1"],
     ("get", "/api/v1/systems/{system_id}/trace"): ["systems", "trace", "sys_1", "obc/J1/1"],
     ("get", "/api/v1/catalog/components/{component_id}/device-interface"): ["catalog", "device", "c1"],
     ("get", "/api/v1/catalog/devices"): ["catalog", "devices"],

@@ -1,4 +1,4 @@
-"""``prism systems``: System Builder systems (list, show, view, trace, create, delete, apply a plan).
+"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
 table by default, the raw JSON body with ``--json``. A write is sent at the
@@ -98,6 +98,49 @@ def _trace(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _changes(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    review = client.get_system_changes(args.system, occurrence=args.occurrence) or {}
+    if args.json:
+        _print_json(review)
+        return 0
+
+    def summary(item: dict[str, Any]) -> str:
+        diff = item.get("interface") or {}
+        parts = [f"+{len(diff.get('connectorsAdded') or [])}", f"-{len(diff.get('connectorsRemoved') or [])}",
+                 f"~{len(diff.get('connectorsChanged') or [])}"]
+        return " ".join(parts)
+
+    _table(["OCCURRENCE", "FROM", "TO", "CONNECTORS", "RAISES", "CLEARS", "CONNECTIONS"],
+           ([c["occurrence"], str(next(iter(c["from"].values())))[:12], str(next(iter(c["to"].values())))[:12],
+             summary(c), str(len(c["delta"]["findings"]["raised"])), str(len(c["delta"]["findings"]["cleared"])),
+             ", ".join(c.get("connections") or [])] for c in review.get("changes") or []))
+    return 0
+
+
+def _accept_change(client: Client, args: argparse.Namespace) -> int:
+    to = args.to
+    if to is None:
+        review = client.get_system_changes(args.system, occurrence=args.occurrence) or {}
+        found = next((c for c in review.get("changes") or [] if c["occurrence"] == args.occurrence), None)
+        if found is None:
+            print(f"{args.occurrence} has no change to accept", file=sys.stderr)
+            return 1
+        to = found["accept"]["to"]
+    elif to.isdigit():
+        to = int(to)
+    result = client.apply_system_ops(
+        args.system, body={"ops": [{"op": "accept-change", "id": args.occurrence, "to": to}], "dryRun": args.dry_run},
+        if_match=_etag(client, args.system, args.revision)) or {}
+    if args.json:
+        _print_json(result)
+        return 0
+    state = "dry run, nothing stored" if result.get("dryRun") else f"revision {result.get('revision')}"
+    print(f"{args.occurrence} → {to}: {state}")
+    return 0
+
+
 def _create(client: Client, args: argparse.Namespace) -> int:
     system = client.create_system(body={"name": args.name, "folderId": args.folder}) or {}
     _print_json(system) if args.json else _summary_table([system])
@@ -155,6 +198,21 @@ def register(commands: Any) -> None:
     view.add_argument("--findings", choices=("error", "warning", "info"), help="findings of this severity or worse")
     view.add_argument("--json", action="store_true", help="print the raw JSON")
     view.set_defaults(handler=_view)
+
+    changes = actions.add_parser("changes", help="Occurrences with a newer source, and what moving would change")
+    changes.add_argument("system", help="system id")
+    changes.add_argument("--occurrence", help="only this occurrence")
+    changes.add_argument("--json", action="store_true", help="print the raw JSON, with the full review")
+    changes.set_defaults(handler=_changes)
+
+    accept = actions.add_parser("accept-change", help="Move an occurrence's pin to its newer source")
+    accept.add_argument("system", help="system id")
+    accept.add_argument("occurrence", help="occurrence id")
+    accept.add_argument("--to", help="the commit, revision or release (default: the one the review offers)")
+    accept.add_argument("--revision", type=int, help="the system revision you reviewed (default: current)")
+    accept.add_argument("--dry-run", action="store_true", help="show the result without storing it")
+    accept.add_argument("--json", action="store_true", help="print the raw JSON")
+    accept.set_defaults(handler=_accept_change)
 
     trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
     trace.add_argument("system", help="system id")

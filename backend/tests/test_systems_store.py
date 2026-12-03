@@ -179,7 +179,7 @@ class SystemRouteTests(_Postgres):
     def test_a_refused_op_is_a_422_with_its_reason(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
         response = self.client.post(f"/api/systems/{created.json()['id']}/ops",
-                                    json={"ops": [{"op": "accept-change"}], "dryRun": True},
+                                    json={"ops": [{"op": "accept-suggestions"}], "dryRun": True},
                                     headers={"If-Match": created.headers["ETag"]})
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["refused"]["reason"], "op-not-available")
@@ -212,6 +212,12 @@ class SystemRouteTests(_Postgres):
         applied = self.client.post(f"/api/systems/{created.json()['id']}/ops", json={"ops": [package]},
                                    headers={"If-Match": created.headers["ETag"]})
         self.assertIsNone(applied.json()["delta"])
+
+    def test_changes_lists_nothing_for_unfollowed_sources(self) -> None:
+        created = self.client.post("/api/systems", json={"name": "S"})
+        response = self.client.get(f"/api/systems/{created.json()['id']}/changes")
+        self.assertEqual((response.status_code, response.json()["changes"]), (200, []))
+        self.assertEqual(response.headers["ETag"], created.headers["ETag"])
 
     def test_delete_needs_the_etag(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})

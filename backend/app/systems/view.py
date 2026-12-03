@@ -21,6 +21,8 @@ from app.systems import board_interface, derive
 BoardReader = Callable[[str, str], tuple[dict[str, Any], dict[str, Any]]]
 CatalogReader = Callable[[list[str], list[tuple[str, str]]], dict[str, Any]]
 ReleaseReader = Callable[[str, int], dict[str, Any] | None]
+TipReader = Callable[[str], str | None]
+LatestReleaseReader = Callable[[str], int | None]
 
 
 def _board_connectors(interface: board_interface.BoardInterface) -> dict[str, dict[str, Any]]:
@@ -66,10 +68,35 @@ def _package_connectors(view: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 class ViewService:
     """Derives views; the three readers are injected so tests can feed sources directly."""
 
-    def __init__(self, *, read_board: BoardReader, read_catalog: CatalogReader, read_release: ReleaseReader) -> None:
+    def __init__(self, *, read_board: BoardReader, read_catalog: CatalogReader, read_release: ReleaseReader,
+                 read_board_tip: TipReader = lambda project_id: None,
+                 read_latest_release: LatestReleaseReader = lambda system_id: None) -> None:
         self._read_board = read_board
         self._read_catalog = read_catalog
         self._read_release = read_release
+        self._read_board_tip = read_board_tip
+        self._read_latest_release = read_latest_release
+
+    def candidates(self, document: Mapping[str, Any], catalog: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        """``occurrence id -> newer source`` (D19, §5.8): a followed board's branch tip, a device's
+        latest released revision, a package's latest release. Only what differs from the pin."""
+        found: dict[str, dict[str, Any]] = {}
+        for occ in document.get("occurrences") or []:
+            source = occ["source"]
+            if occ["kind"] == "board" and source.get("follow"):
+                tip = self._read_board_tip(source["projectId"])
+                if tip and not tip.startswith(source["commit"]):
+                    found[occ["id"]] = {"commit": tip}
+            elif occ["kind"] == "device":
+                key = f"{source['componentId']}|{source['revisionId']}"
+                latest = ((catalog.get("devices") or {}).get(key) or {}).get("latestReleased")
+                if latest and latest != source["revisionId"]:
+                    found[occ["id"]] = {"revisionId": latest}
+            elif occ["kind"] == "package":
+                latest = self._read_latest_release(source["systemId"])
+                if latest and latest > int(source["release"]):
+                    found[occ["id"]] = {"release": latest}
+        return found
 
     def sources(self, document: Mapping[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """``(interfaces, catalog facts)`` for every occurrence of ``document``."""
@@ -120,7 +147,8 @@ class ViewService:
     def view(self, system: Mapping[str, Any]) -> dict[str, Any]:
         """The derived view of a stored system (``store`` shape), with its id, revision and status."""
         interfaces, catalog = self.sources(system["document"])
-        derived = derive.derive(system["document"], interfaces, catalog)
+        derived = derive.derive(system["document"], interfaces, catalog,
+                                changes=self.candidates(system["document"], catalog))
         pending = any(i["status"] == "pending" for i in interfaces.values())
         return {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
                 "status": "pending" if pending else "ready",
@@ -204,11 +232,33 @@ def default_service() -> ViewService:
                                (system_id, number)).fetchone()
         return None if row is None else dict(row["view"] or {})
 
+    def read_latest_release(system_id: str) -> int | None:
+        with connect() as conn:
+            row = conn.execute("SELECT max(number) AS latest FROM ws_system_releases WHERE system_id = %s",
+                               (system_id,)).fetchone()
+        return None if row is None or row["latest"] is None else int(row["latest"])
+
     return ViewService(
         read_board=board_interface.load,
         read_catalog=lambda mpns, devices: catalog_service.part_relations.system_parts(mpns, devices),
         read_release=read_release,
+        read_board_tip=board_tip,
+        read_latest_release=read_latest_release,
     )
+
+
+def board_tip(project_id: str) -> str | None:
+    """The tip of the branch a project imports, or None when it cannot be read (the board is not offered)."""
+    from app.services import project_revision
+    from app.services.workspace_service import workspace
+
+    row = workspace.get_project_by_id(project_id)
+    if not row:
+        return None
+    try:
+        return project_revision.resolve_commit(project_revision.locate(row), project_revision.default_ref(row))
+    except Exception:  # noqa: BLE001 - an unreadable checkout offers no change; the board itself still reads
+        return None
 
 
 __all__ = ["ViewService", "default_service", "delta", "filtered"]

@@ -180,9 +180,12 @@ def derive(
     document: Mapping[str, Any],
     interfaces: Mapping[str, Mapping[str, Any]],
     catalog: Mapping[str, Any],
+    *,
+    changes: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The view of ``document``.
 
+    ``changes``: ``occurrence id -> newer source`` (``ViewService.candidates``), raised as ``change.available``.
     ``interfaces``: ``occurrence id -> {status: ready|pending|failed, detail, connectors: {name: connector}}``;
     a connector is ``{name, owner: board|device|package, mpn, mount?, datum?, pins: [{number, name, type, net,
     device?}], pads: [{pin, x, y}]}``; ``datum`` is a device's or a package port's own, ``device`` marks a
@@ -205,9 +208,16 @@ def derive(
         for error in source.get("deviceErrors") or []:
             findings.add("device.not-ready", ERROR, occ["id"],
                          f"{occ['name']}: {error.get('message', error.get('code', ''))}", [occ["id"]])
+        candidate = (changes or {}).get(occ["id"])
+        if candidate:
+            (field, value), = candidate.items()
+            findings.add("change.available", INFO, f"{occ['id']}:{_token(value)}",
+                         f"{occ['name']}: {field} {str(occ['source'][field])[:12]} → {str(value)[:12]} is ready for review",
+                         [occ["id"]])
         view_occurrences.append({
             "id": occ["id"], "name": occ["name"], "kind": occ["kind"], "source": occ["source"],
             "status": source["status"],
+            "change": candidate or None,
             "connectors": [_public_connector(c, _part(c, parts)) for c in source.get("connectors", {}).values()],
         })
 

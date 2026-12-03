@@ -535,6 +535,27 @@ class SystemsTests(unittest.TestCase):
         self.assertIn("net:obc#/VBUS", stdout)
         self.assertIn("/VBUS meets /VIN", stdout)
 
+    def test_changes_and_accept_change_use_the_reviewed_candidate(self) -> None:
+        review = {"systemId": "sys_1", "revision": 3, "etag": '"system:sys_1:3"', "changes": [{
+            "occurrence": "obc", "from": {"commit": "abc1234"}, "to": {"commit": "def5678"},
+            "interface": {"connectorsAdded": [], "connectorsRemoved": ["J9"], "connectorsChanged": []},
+            "delta": {"findings": {"raised": [{}], "cleared": []}}, "connections": ["m1"],
+            "accept": {"op": "accept-change", "id": "obc", "to": "def5678"}}]}
+        code, stdout, _stderr = run(["systems", "changes", "sys_1"], FakeTransport(review))
+        self.assertEqual(code, 0)
+        self.assertIn("def5678", stdout)
+        self.assertIn("-1", stdout)
+        transport = QueueTransport(review, SYSTEM, {**SYSTEM, "revision": 4, "dryRun": False, "changed": True})
+        code, stdout, _stderr = run(["systems", "accept-change", "sys_1", "obc"], transport)
+        self.assertEqual(code, 0)
+        post = transport.calls[-1]
+        self.assertEqual(json.loads(post["body"])["ops"], [{"op": "accept-change", "id": "obc", "to": "def5678"}])
+        self.assertEqual(post["headers"]["If-Match"], '"system:sys_1:3"')
+        self.assertIn("revision 4", stdout)
+        code, _stdout, stderr = run(["systems", "accept-change", "sys_1", "eps"], FakeTransport(review))
+        self.assertEqual(code, 1)
+        self.assertIn("no change", stderr)
+
     def test_trace_lists_the_joined_pins(self) -> None:
         trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
                                                                                 "label": "VBUS"},

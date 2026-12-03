@@ -38,9 +38,8 @@ MAX_NOTE = 2000
 #: A stored document larger than this is refused, bytes of compact JSON.
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 
-#: Ops whose derivation lands in a later work package (P1-06, P1-14, P1-15).
+#: Ops whose derivation lands in a later work package (P1-14, P1-15).
 LATER_OPS = {
-    "accept-change": "P1-06",
     "accept-suggestions": "P1-14",
     "accept-subport-suggestion": "P1-15",
 }
@@ -211,6 +210,22 @@ def _set_follow(b: _Batch, op: dict) -> None:
     occurrence["source"]["follow"] = _flag(op.get("follow"), "follow")
 
 
+def _accept_change(b: _Batch, op: dict) -> None:
+    """Move the occurrence's pin to the reviewed source (§7): a commit, a catalog revision or a release."""
+    occurrence = b.find("occurrences", op.get("id"), "occurrence")
+    to = op.get("to")
+    if occurrence["kind"] == "board":
+        if not isinstance(to, str) or not _COMMIT.match(to):
+            raise _Refusal("invalid", "to must be a commit: 7-64 lowercase hex characters")
+        occurrence["source"]["commit"] = to
+    elif occurrence["kind"] == "device":
+        occurrence["source"]["revisionId"] = _text(to, "to")
+    else:
+        if isinstance(to, bool) or not isinstance(to, int) or to < 1:
+            raise _Refusal("invalid", "to must be a release number")
+        occurrence["source"]["release"] = to
+
+
 def _connect(b: _Batch, op: dict) -> None:
     kind = op.get("kind")
     if kind not in CONNECTION_KINDS:
@@ -325,6 +340,7 @@ OPS: dict[str, Callable[[_Batch, dict], None]] = {
     "remove-occurrence": _remove_occurrence,
     "rename-occurrence": _rename_occurrence,
     "set-follow": _set_follow,
+    "accept-change": _accept_change,
     "connect": _connect,
     "disconnect": _disconnect,
     "add-subport": _add_subport,

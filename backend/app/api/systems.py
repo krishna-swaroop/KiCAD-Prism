@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import store as system_store, view as system_view
+from app.systems import changes as system_changes, store as system_store, view as system_view
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -85,6 +85,15 @@ class SystemView(BaseModel):
     exports: list[dict[str, Any]]
     findings: list[dict[str, Any]]
     counts: dict[str, int]
+
+
+class SystemChanges(BaseModel):
+    """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
+
+    systemId: str
+    revision: int
+    etag: str
+    changes: list[dict[str, Any]]
 
 
 class SystemTrace(BaseModel):
@@ -165,6 +174,18 @@ def get_system_view(
         response.status_code = 202
         response.headers["Retry-After"] = str(view["retryAfterSeconds"])
     return system_view.filtered(view, occurrence=occurrence, connection=connection, net=net, severity=severity)
+
+
+@router.get("/{system_id}/changes", response_model=SystemChanges, summary="Review a system's available changes")
+def get_system_changes(
+    system_id: str,
+    response: Response,
+    occurrence: str | None = Query(default=None, description="Only this occurrence's change."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _store.read(user.role, system_id)
+    response.headers["ETag"] = system["etag"]
+    return system_changes.review(_view_service(), system, occurrence=occurrence)
 
 
 @router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates")
