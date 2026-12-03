@@ -249,7 +249,8 @@ class DeviceStoreTests(unittest.TestCase):
         self.assertTrue(found["isDevice"])
         self.assertEqual(found["interface"]["connectors"][0]["name"], "P1")
         self.assertIn("device.model-missing", [e["code"] for e in found["errors"]])
-        self.assertEqual(facts["devices"][f"other|{revision}"], {"found": False})
+        self.assertIsNone(found["latestReleased"])
+        self.assertEqual(facts["devices"][f"other|{revision}"], {"found": False, "latestReleased": None})
 
     def test_a_stale_parser_row_is_parsed_again(self) -> None:
         component_id = self._part("STALE", FIELDS)

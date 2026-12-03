@@ -87,6 +87,29 @@ register(
 
 register(
     Tool(
+        name="system_changes",
+        title="Review a system's available changes",
+        description=(
+            "Occurrences whose source has a newer version: a followed board's branch tip, a device's latest "
+            "released catalog revision, a package's latest release. For each, the interface differences "
+            "(connectors added or removed, pins added, removed or renamed, nets changed, MPN changes, datum "
+            "moves), the connections and exports on changed connectors, the findings it would raise and clear, "
+            "and the accept-change op that moves the pin (send it with apply_system_ops). Keeping the pin is "
+            "doing nothing."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "occurrence": {"type": "string", "description": "Only this occurrence's change."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/changes"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]},
+                                {"occurrence": arguments["occurrence"]} if arguments.get("occurrence") else {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="trace_system_net",
         title="Trace a pin through a system",
         description=(
@@ -170,6 +193,7 @@ register(
         description=(
             "Apply a batch of ops to a system at the revision you read, all or nothing. Ops: add-occurrence "
             "(id, name, kind board|device|package, source), remove-occurrence, rename-occurrence, set-follow, "
+            "accept-change (id, to: from system_changes), "
             "connect (id, kind b2b, a {occ, conn}, b {occ, conn}), disconnect, add-subport (id, occ, conn, name, "
             "pins), rename-subport, set-subport-pins, delete-subport, export (id, name, end), rename-export, "
             "unexport, dismiss-suggestion, restore-suggestion, dismiss-subport-suggestion, accept-finding (key, "

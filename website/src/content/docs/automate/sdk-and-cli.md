@@ -166,6 +166,8 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems show <system> [--json]` | shows a system's revision and counts; `--json` prints its document |
 | `prism systems view <system> [--occurrence ID] [--mate ID] [--net NAME] [--findings error\|warning\|info]` | shows connections, their mapping status and the findings; `--mate` adds the pin table |
 | `prism systems trace <system> <occurrence/connector/pin>` | lists every connector pin joined to that pin across mates |
+| `prism systems changes <system> [--occurrence ID]` | lists occurrences with a newer source and what moving would change; `--json` gives the full review |
+| `prism systems accept-change <system> <occurrence> [--to REF] [--dry-run]` | moves an occurrence to the newer source its review offers, or to `--to` |
 | `prism systems create <name> [--folder ID]` | creates an empty system |
 | `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing; `--dry-run --json` includes the findings it would raise and clear |
 | `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |

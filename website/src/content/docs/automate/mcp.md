@@ -87,6 +87,7 @@ These tools change nothing in Prism.
 | `search_catalog_devices` | released parts that are System Builder devices with no interface errors |
 | `list_systems` | the System Builder systems you can see, with their revision |
 | `system_view` | a system's derived view: each B2B connection's pin mapping (from the catalog pair's pin map, or from the connectors' datums and key relation), system nets across boards, exports, and findings with stable keys; narrowed by occurrence, connection, net or severity. While a board is still being prepared the view is partial and says when to ask again. |
+| `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
 | `get_system` | one system's document (its boards, devices and packages with their pinned sources, connections, sub-ports, exports and accepted findings) and its revision |
 | `get_release_status` | a project's Release Studio candidates and their builds |

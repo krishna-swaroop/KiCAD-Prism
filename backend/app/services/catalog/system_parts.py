@@ -9,7 +9,8 @@ returns, as plain JSON-ready data:
   and its datum (or why the datum cannot be read);
 - ``devices``: ``component_id|revision_id -> device`` with the stored interface and its
   release-blocking errors, or ``found: False`` when the revision is not on the
-  component the system names;
+  component the system names; ``latestReleased`` is the component's released
+  revision, the candidate for a change review;
 - ``pairs``: ``"<a>|<b>" -> pair data seen from a`` for every catalog pair
   among those parts, in both directions.
 """
@@ -78,6 +79,11 @@ def _devices(conn: Any, sources: Iterable[tuple[str, str]]) -> dict[str, dict[st
         for row in conn.execute("SELECT id, component_id FROM component_revisions WHERE id = ANY(%s)",
                                 (sorted({r for _c, r in wanted}),)).fetchall()
     }
+    released = {
+        str(row["id"]): str(row["released_revision_id"] or "") or None
+        for row in conn.execute("SELECT id, released_revision_id FROM components WHERE id = ANY(%s)",
+                                (sorted({c for c, _r in wanted}),)).fetchall()
+    }
     real = [r for c, r in wanted if owned.get(r) == c]
     stored = device_store.ensure(conn, real)
     devices: dict[str, dict[str, Any]] = {}
@@ -85,11 +91,12 @@ def _devices(conn: Any, sources: Iterable[tuple[str, str]]) -> dict[str, dict[st
         key = device_key(component_id, revision_id)
         row = stored.get(revision_id) if owned.get(revision_id) == component_id else None
         if row is None:
-            devices[key] = {"found": False}
+            devices[key] = {"found": False, "latestReleased": released.get(component_id)}
             continue
         errors = [f for f in row["findings"] if f["severity"] == di.ERROR] if row["is_device"] else []
         devices[key] = {"found": True, "componentId": component_id, "isDevice": row["is_device"],
-                                "interface": row["interface"], "errors": errors}
+                                "interface": row["interface"], "errors": errors,
+                        "latestReleased": released.get(component_id)}
     return devices
 
 
