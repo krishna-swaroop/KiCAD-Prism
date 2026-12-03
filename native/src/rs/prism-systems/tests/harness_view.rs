@@ -1,0 +1,204 @@
+//! P2-02: the harness derivation (PHASE2-DESIGN §4).
+
+mod common;
+
+use common::{case, document};
+use prism_systems::ops;
+use prism_systems::sources::Sources;
+use serde_json::{Value, json};
+
+/// The `aligned` boards unmated, harnessed BASE J1 → TOP J1 through one breakout.
+fn harnessed(extra: Value) -> (Value, Sources) {
+    let (doc, sources, _) = case("aligned");
+    let mut batch = vec![
+        json!({ "op": "disconnect", "id": "m1" }),
+        json!({ "op": "add-harness", "id": "h1", "name": "BASE to TOP", "defaults": { "awg": 26, "endAllowanceMm": 10 } }),
+        json!({ "op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1" }),
+        json!({ "op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "top", "conn": "J1" }),
+        json!({ "op": "add-harness-node", "harness": "h1", "id": "n1", "kind": "breakout", "name": "B1" }),
+        json!({ "op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "n1", "lengthMm": 100 }),
+        json!({ "op": "add-bundle", "harness": "h1", "id": "b2", "a": "n1", "b": "e2", "lengthMm": 200 }),
+        json!({ "op": "add-wire", "harness": "h1", "id": "w1", "a": { "end": "e1", "cavity": "A01" },
+                "b": { "end": "e2", "cavity": "A01" }, "colour": { "base": "red" } }),
+        json!({ "op": "add-wire", "harness": "h1", "id": "w2", "a": { "end": "e1", "cavity": "A02" },
+                "b": { "end": "e2", "cavity": "A03" }, "colour": { "base": "red" } }),
+    ];
+    batch.extend(extra.as_array().cloned().unwrap_or_default());
+    let doc: prism_systems::document::Document = serde_json::from_value(doc).unwrap();
+    let doc =
+        ops::apply(&doc, &batch, "ana", "2026-12-04T00:00:00Z").unwrap_or_else(|r| panic!("{r:?}"));
+    (json!(doc), sources)
+}
+
+fn view(doc: &Value, sources: &Sources) -> Value {
+    json!(prism_systems::view(&document(doc), sources))
+}
+
+fn finding<'a>(view: &'a Value, key: &str) -> Option<&'a Value> {
+    view["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["key"] == key)
+}
+
+#[test]
+fn wires_carry_their_pins_signal_route_and_length() {
+    let (doc, sources) = harnessed(json!([]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    let w1 = &h["wires"][0];
+    assert_eq!(w1["a"]["pin"]["net"], "/A_A01");
+    assert_eq!(w1["signal"], "A_A01");
+    assert_eq!(w1["route"], json!(["b1", "b2"]));
+    assert_eq!(w1["lengthMm"], 320.0);
+    assert_eq!(w1["segments"][0]["id"], "w1");
+    assert_eq!(h["wires"][1]["signal"], "A_A02 / A_A03");
+    assert_eq!(h["ends"][0]["cavities"][0]["wire"], "w1");
+    assert_eq!(h["ends"][0]["cavities"].as_array().unwrap().len(), 120);
+    assert_eq!(h["assemblies"].as_array().unwrap().len(), 1);
+    assert_eq!(h["bundles"][0]["wires"], json!(["w1", "w2"]));
+    let net = v["nets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| Some(n["id"].as_str().unwrap()) == w1["net"].as_str())
+        .unwrap();
+    assert_eq!(
+        net["nets"],
+        json!([{ "occ": "base", "net": "/A_A01" }, { "occ": "top", "net": "/A_A01" }])
+    );
+}
+
+#[test]
+fn trace_follows_a_net_through_the_harness() {
+    let (doc, sources) = harnessed(json!([]));
+    let found =
+        json!(prism_systems::view::trace(&document(&doc), &sources, "base/J1/A02").unwrap());
+    let members: Vec<String> = found["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            format!(
+                "{}/{}/{}",
+                m["occ"].as_str().unwrap(),
+                m["conn"].as_str().unwrap(),
+                m["number"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert!(members.contains(&"top/J1/A03".to_owned()), "{members:?}");
+}
+
+#[test]
+fn findings_come_once_per_harness_or_end() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "Z1" }, "b": { "end": "e2", "cavity": "Z2" } },
+        { "op": "add-harness-end", "harness": "h1", "id": "e3", "occ": "base", "conn": "J7" },
+        { "op": "set-bundle", "harness": "h1", "bundle": "b2", "lengthMm": null },
+    ]));
+    let v = view(&doc, &sources);
+    let codes: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["key"].as_str().unwrap())
+        .collect();
+    for key in [
+        "harness.end-missing:h1/e3",
+        "harness.cavity-unknown:h1/e1",
+        "harness.cavity-unknown:h1/e2",
+        "harness.net-name-differs:h1",
+        "harness.housing-missing:h1",
+        "harness.length-missing:h1",
+    ] {
+        assert!(codes.contains(&key), "{key} not in {codes:?}");
+    }
+    assert!(
+        finding(&v, "harness.net-name-differs:h1").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .contains("1 wires")
+    );
+    assert!(v["harnesses"][0]["wires"][0]["lengthMm"].is_null());
+    assert!(finding(&v, "harness.route-missing:h1").is_none());
+}
+
+/// [`harnessed`] with a patch in b2, both new bundles measured and every part set.
+fn patched() -> Value {
+    let (doc, sources) = harnessed(json!([
+        { "op": "split-bundle", "harness": "h1", "bundle": "b2",
+          "node": { "id": "pc1", "kind": "patch", "name": "PC1" }, "ids": ["b3", "b4"] },
+        { "op": "set-bundle", "harness": "h1", "bundle": "b3", "lengthMm": 50 },
+        { "op": "set-bundle", "harness": "h1", "bundle": "b4", "lengthMm": 150 },
+        { "op": "set-harness-end-parts", "harness": "h1", "end": "e1", "housing": "H-1", "contact": "C-1" },
+        { "op": "set-harness-node", "harness": "h1", "node": "pc1", "plug": "PLUG-2", "receptacle": "REC-2" },
+    ]));
+    view(&doc, &sources)
+}
+
+#[test]
+fn a_patch_splits_wires_into_segments_in_two_assemblies() {
+    let v = patched();
+    let h = &v["harnesses"][0];
+    let ids: Vec<Value> = h["assemblies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("h1.a1"), json!("h1.a2")]);
+    let w1 = &h["wires"][0];
+    assert_eq!(w1["segments"][0]["id"], "w1.1");
+    assert_eq!(
+        w1["segments"][0]["to"],
+        json!({ "point": "pc1", "cavity": "1" })
+    );
+    assert_eq!(w1["segments"][0]["lengthMm"], 160.0);
+    assert_eq!(w1["segments"][1]["assembly"], "h1.a2");
+    assert_eq!(w1["segments"][1]["lengthMm"], 160.0);
+    assert_eq!(w1["lengthMm"], 320.0);
+    assert_eq!(h["nodes"][1]["assemblies"], json!(["h1.a1", "h1.a2"]));
+    assert!(finding(&v, "harness.patch-unset:h1").is_none());
+    assert!(finding(&v, "harness.via-missing:h1").is_none());
+}
+
+#[test]
+fn the_bom_is_grouped_per_assembly() {
+    let v = patched();
+    let bom = v["harnesses"][0]["bom"].as_array().unwrap().clone();
+    let line = |kind: &str, assembly: &str| {
+        bom.iter()
+            .find(|l| l["kind"] == kind && l["assembly"] == assembly)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(line("contact", "h1.a1")["quantity"], 2.0);
+    assert_eq!(line("patch-plug", "h1.a1")["mpn"], "PLUG-2");
+    assert_eq!(line("patch-receptacle", "h1.a2")["mpn"], "REC-2");
+    let wire = line("wire", "h1.a2");
+    assert_eq!(wire["quantity"], 320.0);
+    assert_eq!(wire["refs"], json!(["w1.2", "w2.2"]));
+    assert_eq!(wire["awg"], 26);
+}
+
+#[test]
+fn a_wire_that_passes_a_patch_without_a_cavity_is_an_error() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "split-bundle", "harness": "h1", "bundle": "b2",
+          "node": { "id": "pc1", "kind": "patch", "name": "PC1" }, "ids": ["b3", "b4"] },
+        { "op": "set-wire", "harness": "h1", "id": "w2", "via": null },
+    ]));
+    let v = view(&doc, &sources);
+    assert_eq!(
+        finding(&v, "harness.via-missing:h1").unwrap()["severity"],
+        "error"
+    );
+}
+
+#[test]
+fn a_system_without_harnesses_shows_none() {
+    let (doc, sources, _) = case("aligned");
+    assert!(view(&doc, &sources).get("harnesses").is_none());
+}

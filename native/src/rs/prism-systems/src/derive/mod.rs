@@ -10,6 +10,7 @@
 mod exports;
 mod findings;
 pub mod geometry;
+mod harness;
 mod mates;
 pub mod nets;
 mod parts;
@@ -107,8 +108,9 @@ pub fn derive(
         .iter()
         .map(|occ| occurrence(&cx, occ, changes, &mut findings))
         .collect();
-    let (mut connections, union) = mates::connections(&cx, &mut findings);
-    let nets = nets::nets(&union, &mut connections);
+    let (mut connections, mut union) = mates::connections(&cx, &mut findings);
+    let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union);
+    let nets = nets::nets(&union, &mut connections, &mut harnesses);
     let exports = exports::exports(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
@@ -123,6 +125,7 @@ pub fn derive(
         exports,
         subport_suggestions,
         suggestions,
+        harnesses,
         findings,
         counts,
     }

@@ -1496,6 +1496,1147 @@ pub struct SystemFindingsDelta {
     ///Keys of findings gone, sorted.
     pub cleared: ::std::vec::Vec<::std::string::String>,
 }
+///A harness as the view shows it (PHASE2-DESIGN §4).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness as the view shows it (PHASE2-DESIGN §4).",
+///  "type": "object",
+///  "required": [
+///    "assemblies",
+///    "bom",
+///    "bundles",
+///    "ends",
+///    "id",
+///    "name",
+///    "nodes",
+///    "wires"
+///  ],
+///  "properties": {
+///    "assemblies": {
+///      "description": "Assemblies: the bundle graph cut at patch connectors, in number order from 1.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessAssembly"
+///      }
+///    },
+///    "bom": {
+///      "description": "Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessBomLine"
+///      }
+///    },
+///    "bundles": {
+///      "description": "Bundles, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessBundle"
+///      }
+///    },
+///    "ends": {
+///      "description": "Ends, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessEnd"
+///      }
+///    },
+///    "id": {
+///      "description": "The harness id.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The harness name.",
+///      "type": "string"
+///    },
+///    "nodes": {
+///      "description": "Breakouts and patch connectors, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessNode"
+///      }
+///    },
+///    "wires": {
+///      "description": "Wires, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessWire"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarness {
+    ///The harness id.
+    pub id: ::std::string::String,
+    ///The harness name.
+    pub name: ::std::string::String,
+    ///Ends, in document order.
+    pub ends: ::std::vec::Vec<SystemHarnessEnd>,
+    ///Breakouts and patch connectors, in document order.
+    pub nodes: ::std::vec::Vec<SystemHarnessNode>,
+    ///Bundles, in document order.
+    pub bundles: ::std::vec::Vec<SystemHarnessBundle>,
+    ///Wires, in document order.
+    pub wires: ::std::vec::Vec<SystemHarnessWire>,
+    ///Assemblies: the bundle graph cut at patch connectors, in number order from 1.
+    pub assemblies: ::std::vec::Vec<SystemHarnessAssembly>,
+    ///Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments.
+    pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
+}
+///An assembly: what is built and tested as one piece.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An assembly: what is built and tested as one piece.",
+///  "type": "object",
+///  "required": [
+///    "ends",
+///    "id",
+///    "name",
+///    "nodes",
+///    "segments"
+///  ],
+///  "properties": {
+///    "ends": {
+///      "description": "End ids, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "id": {
+///      "description": "`<harness>.a<n>`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "`Assembly <n>`.",
+///      "type": "string"
+///    },
+///    "nodes": {
+///      "description": "Breakout ids, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "segments": {
+///      "description": "Segment ids, in wire order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessAssembly {
+    ///`<harness>.a<n>`.
+    pub id: ::std::string::String,
+    ///`Assembly <n>`.
+    pub name: ::std::string::String,
+    ///End ids, in document order.
+    pub ends: ::std::vec::Vec<::std::string::String>,
+    ///Breakout ids, in document order.
+    pub nodes: ::std::vec::Vec<::std::string::String>,
+    ///Segment ids, in wire order.
+    pub segments: ::std::vec::Vec<::std::string::String>,
+}
+///One BOM line per assembly.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One BOM line per assembly.",
+///  "type": "object",
+///  "required": [
+///    "assembly",
+///    "awg",
+///    "colour",
+///    "kind",
+///    "mpn",
+///    "quantity",
+///    "refs",
+///    "unit",
+///    "unknownLength"
+///  ],
+///  "properties": {
+///    "assembly": {
+///      "description": "The assembly; null when unknown.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "awg": {
+///      "description": "A wire line's gauge; null for parts or an unset gauge.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/Count"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "colour": {
+///      "description": "A wire line's colour, `base` or `base/stripe`; null for parts or an unset colour.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "kind": {
+///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.",
+///      "type": "string"
+///    },
+///    "mpn": {
+///      "description": "The part or wire type MPN; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "quantity": {
+///      "description": "Pieces, or millimetres of wire.",
+///      "type": "number"
+///    },
+///    "refs": {
+///      "description": "End, node or segment ids, in order of use.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "unit": {
+///      "description": "`pcs` or `mm`.",
+///      "type": "string"
+///    },
+///    "unknownLength": {
+///      "description": "Wire segments whose length is still unknown.",
+///      "$ref": "#/$defs/Count"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessBomLine {
+    ///The assembly; null when unknown.
+    pub assembly: ::std::option::Option<::std::string::String>,
+    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.
+    pub kind: ::std::string::String,
+    ///The part or wire type MPN; null when unset.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Pieces, or millimetres of wire.
+    pub quantity: f64,
+    ///`pcs` or `mm`.
+    pub unit: ::std::string::String,
+    ///A wire line's gauge; null for parts or an unset gauge.
+    pub awg: ::std::option::Option<Count>,
+    ///A wire line's colour, `base` or `base/stripe`; null for parts or an unset colour.
+    pub colour: ::std::option::Option<::std::string::String>,
+    ///End, node or segment ids, in order of use.
+    pub refs: ::std::vec::Vec<::std::string::String>,
+    ///Wire segments whose length is still unknown.
+    #[serde(rename = "unknownLength")]
+    pub unknown_length: Count,
+}
+///A bundle between two ends or nodes.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle between two ends or nodes.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "assembly",
+///    "b",
+///    "id",
+///    "lengthMm",
+///    "wires"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "One end or node id.",
+///      "type": "string"
+///    },
+///    "assembly": {
+///      "description": "Its assembly; null when a patch connector is on both of its ends.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "b": {
+///      "description": "The other end or node id.",
+///      "type": "string"
+///    },
+///    "id": {
+///      "description": "The bundle id.",
+///      "type": "string"
+///    },
+///    "lengthMm": {
+///      "description": "Its length in mm; null until typed.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "wires": {
+///      "description": "Wires routed through it, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessBundle {
+    ///The bundle id.
+    pub id: ::std::string::String,
+    ///One end or node id.
+    pub a: ::std::string::String,
+    ///The other end or node id.
+    pub b: ::std::string::String,
+    ///Its length in mm; null until typed.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+    ///Its assembly; null when a patch connector is on both of its ends.
+    pub assembly: ::std::option::Option<::std::string::String>,
+    ///Wires routed through it, in document order.
+    pub wires: ::std::vec::Vec<::std::string::String>,
+}
+///A cavity: the pin it mates with, and the wire on it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A cavity: the pin it mates with, and the wire on it.",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "net",
+///    "number",
+///    "type",
+///    "wire"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "The pin name; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The board net; null for a device pin or an unconnected one.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "The pin number.",
+///      "type": "string"
+///    },
+///    "type": {
+///      "description": "The electrical type; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "wire": {
+///      "description": "The wire id; null when the cavity is empty.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessCavity {
+    ///The pin number.
+    pub number: ::std::string::String,
+    ///The pin name; null when the source has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///The electrical type; null when the source has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///The board net; null for a device pin or an unconnected one.
+    pub net: ::std::option::Option<::std::string::String>,
+    ///The wire id; null when the cavity is empty.
+    pub wire: ::std::option::Option<::std::string::String>,
+}
+///A harness end and the connector it mates with.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness end and the connector it mates with.",
+///  "type": "object",
+///  "required": [
+///    "assembly",
+///    "backshell",
+///    "cavities",
+///    "conn",
+///    "contact",
+///    "housing",
+///    "id",
+///    "mount",
+///    "mpn",
+///    "occ",
+///    "occurrence",
+///    "proposals",
+///    "status"
+///  ],
+///  "properties": {
+///    "assembly": {
+///      "description": "The assembly the end belongs to.",
+///      "type": "string"
+///    },
+///    "backshell": {
+///      "description": "The backshell MPN; null when none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "cavities": {
+///      "description": "Every pin of the connector, in connector order, with the wire on its cavity.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessCavity"
+///      }
+///    },
+///    "conn": {
+///      "description": "The connector name.",
+///      "type": "string"
+///    },
+///    "contact": {
+///      "description": "The contact MPN; null until chosen.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "housing": {
+///      "description": "The housing MPN; null until chosen.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "id": {
+///      "description": "The end id, unique in its harness.",
+///      "type": "string"
+///    },
+///    "mount": {
+///      "description": "The connector's mount; null when unknown.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "The connector's MPN; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "occurrence": {
+///      "description": "The occurrence's name.",
+///      "type": "string"
+///    },
+///    "proposals": {
+///      "description": "Parts the catalog proposes, best first.",
+///      "$ref": "#/$defs/SystemHarnessProposals"
+///    },
+///    "status": {
+///      "description": "Whether the connector was found.",
+///      "$ref": "#/$defs/SystemHarnessEndStatus"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessEnd {
+    ///The end id, unique in its harness.
+    pub id: ::std::string::String,
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///The occurrence's name.
+    pub occurrence: ::std::string::String,
+    ///The connector name.
+    pub conn: ::std::string::String,
+    ///Whether the connector was found.
+    pub status: SystemHarnessEndStatus,
+    ///The connector's MPN; null when it has none.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///The connector's mount; null when unknown.
+    pub mount: ::std::option::Option<::std::string::String>,
+    ///The housing MPN; null until chosen.
+    pub housing: ::std::option::Option<::std::string::String>,
+    ///The contact MPN; null until chosen.
+    pub contact: ::std::option::Option<::std::string::String>,
+    ///The backshell MPN; null when none.
+    pub backshell: ::std::option::Option<::std::string::String>,
+    ///Parts the catalog proposes, best first.
+    pub proposals: SystemHarnessProposals,
+    ///The assembly the end belongs to.
+    pub assembly: ::std::string::String,
+    ///Every pin of the connector, in connector order, with the wire on its cavity.
+    pub cavities: ::std::vec::Vec<SystemHarnessCavity>,
+}
+///Whether an end's connector was found.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Whether an end's connector was found.",
+///  "type": "string",
+///  "enum": [
+///    "ok",
+///    "missing",
+///    "unknown"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessEndStatus {
+    #[serde(rename = "ok")]
+    Ok,
+    #[serde(rename = "missing")]
+    Missing,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+impl ::std::fmt::Display for SystemHarnessEndStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ok => f.write_str("ok"),
+            Self::Missing => f.write_str("missing"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessEndStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ok" => Ok(Self::Ok),
+            "missing" => Ok(Self::Missing),
+            "unknown" => Ok(Self::Unknown),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessEndStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessEndStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A breakout or a patch connector.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A breakout or a patch connector.",
+///  "type": "object",
+///  "required": [
+///    "assemblies",
+///    "id",
+///    "kind",
+///    "name",
+///    "plug",
+///    "receptacle",
+///    "used",
+///    "ways"
+///  ],
+///  "properties": {
+///    "assemblies": {
+///      "description": "A patch's two assemblies, in order plug side first; a breakout's one.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "id": {
+///      "description": "The node id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "`breakout` or `patch`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The node name.",
+///      "type": "string"
+///    },
+///    "plug": {
+///      "description": "The patch plug MPN; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "receptacle": {
+///      "description": "The patch receptacle MPN; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "used": {
+///      "description": "Wires through it.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "ways": {
+///      "description": "A patch connector's ways; null otherwise or when unset.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/Count"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessNode {
+    ///The node id.
+    pub id: ::std::string::String,
+    ///`breakout` or `patch`.
+    pub kind: ::std::string::String,
+    ///The node name.
+    pub name: ::std::string::String,
+    ///A patch connector's ways; null otherwise or when unset.
+    pub ways: ::std::option::Option<Count>,
+    ///The patch plug MPN; null when unset.
+    pub plug: ::std::option::Option<::std::string::String>,
+    ///The patch receptacle MPN; null when unset.
+    pub receptacle: ::std::option::Option<::std::string::String>,
+    ///Wires through it.
+    pub used: Count,
+    ///A patch's two assemblies, in order plug side first; a breakout's one.
+    pub assemblies: ::std::vec::Vec<::std::string::String>,
+}
+///Parts the catalog proposes for an end.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Parts the catalog proposes for an end.",
+///  "type": "object",
+///  "required": [
+///    "contact",
+///    "housing"
+///  ],
+///  "properties": {
+///    "contact": {
+///      "description": "Contact MPNs, best first (ordered by preference).",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "housing": {
+///      "description": "Housing MPNs, best first (ordered by preference).",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessProposals {
+    ///Housing MPNs, best first (ordered by preference).
+    pub housing: ::std::vec::Vec<::std::string::String>,
+    ///Contact MPNs, best first (ordered by preference).
+    pub contact: ::std::vec::Vec<::std::string::String>,
+}
+///A wire's piece inside one assembly.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire's piece inside one assembly.",
+///  "type": "object",
+///  "required": [
+///    "assembly",
+///    "bundles",
+///    "from",
+///    "id",
+///    "lengthMm",
+///    "to"
+///  ],
+///  "properties": {
+///    "assembly": {
+///      "description": "Its assembly; null when it runs only between patch connectors.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "bundles": {
+///      "description": "Bundle ids, in route order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "from": {
+///      "description": "Where it starts.",
+///      "$ref": "#/$defs/SystemHarnessSegmentPoint"
+///    },
+///    "id": {
+///      "description": "`w1` when no patch splits the wire, else `w1.1`, `w1.2`, …",
+///      "type": "string"
+///    },
+///    "lengthMm": {
+///      "description": "Its length in mm; null until every bundle on it has one.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "to": {
+///      "description": "Where it ends.",
+///      "$ref": "#/$defs/SystemHarnessSegmentPoint"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessSegment {
+    ///`w1` when no patch splits the wire, else `w1.1`, `w1.2`, …
+    pub id: ::std::string::String,
+    ///Where it starts.
+    pub from: SystemHarnessSegmentPoint,
+    ///Where it ends.
+    pub to: SystemHarnessSegmentPoint,
+    ///Bundle ids, in route order.
+    pub bundles: ::std::vec::Vec<::std::string::String>,
+    ///Its assembly; null when it runs only between patch connectors.
+    pub assembly: ::std::option::Option<::std::string::String>,
+    ///Its length in mm; null until every bundle on it has one.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+}
+///A point of a wire segment: an end or node, and the cavity there.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A point of a wire segment: an end or node, and the cavity there.",
+///  "type": "object",
+///  "required": [
+///    "cavity",
+///    "point"
+///  ],
+///  "properties": {
+///    "cavity": {
+///      "description": "The cavity.",
+///      "type": "string"
+///    },
+///    "point": {
+///      "description": "The end or node id.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessSegmentPoint {
+    ///The end or node id.
+    pub point: ::std::string::String,
+    ///The cavity.
+    pub cavity: ::std::string::String,
+}
+///A wire from cavity to cavity.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire from cavity to cavity.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "awg",
+///    "b",
+///    "colour",
+///    "id",
+///    "lengthMm",
+///    "net",
+///    "route",
+///    "segments",
+///    "signal",
+///    "twist",
+///    "type"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The A end.",
+///      "$ref": "#/$defs/SystemHarnessWireEnd"
+///    },
+///    "awg": {
+///      "description": "The gauge; null when unset.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/Count"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "b": {
+///      "description": "The B end.",
+///      "$ref": "#/$defs/SystemHarnessWireEnd"
+///    },
+///    "colour": {
+///      "description": "The colour; null when unset.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemWireColour"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "id": {
+///      "description": "The wire id.",
+///      "type": "string"
+///    },
+///    "lengthMm": {
+///      "description": "The whole length in mm; null until known.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The system net id; null when a pin is missing.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "route": {
+///      "description": "Bundle ids, in order from A to B; null when the ends are not joined.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "string"
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "segments": {
+///      "description": "Its pieces per assembly, in order from A to B.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessSegment"
+///      }
+///    },
+///    "signal": {
+///      "description": "The nets' shared short name, else both, else the pin names.",
+///      "type": "string"
+///    },
+///    "twist": {
+///      "description": "The twist group; null when untwisted.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "type": {
+///      "description": "The wire type MPN; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessWire {
+    ///The wire id.
+    pub id: ::std::string::String,
+    ///The A end.
+    pub a: SystemHarnessWireEnd,
+    ///The B end.
+    pub b: SystemHarnessWireEnd,
+    ///The nets' shared short name, else both, else the pin names.
+    pub signal: ::std::string::String,
+    ///The system net id; null when a pin is missing.
+    pub net: ::std::option::Option<::std::string::String>,
+    ///The gauge; null when unset.
+    pub awg: ::std::option::Option<Count>,
+    ///The colour; null when unset.
+    pub colour: ::std::option::Option<SystemWireColour>,
+    ///The wire type MPN; null when unset.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///The twist group; null when untwisted.
+    pub twist: ::std::option::Option<::std::string::String>,
+    ///Bundle ids, in order from A to B; null when the ends are not joined.
+    pub route: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///Its pieces per assembly, in order from A to B.
+    pub segments: ::std::vec::Vec<SystemHarnessSegment>,
+    ///The whole length in mm; null until known.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+}
+///One end of a wire with the pin it lands on.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One end of a wire with the pin it lands on.",
+///  "type": "object",
+///  "required": [
+///    "cavity",
+///    "conn",
+///    "end",
+///    "occ",
+///    "pin"
+///  ],
+///  "properties": {
+///    "cavity": {
+///      "description": "The cavity: the mated connector's pin number.",
+///      "type": "string"
+///    },
+///    "conn": {
+///      "description": "The connector name.",
+///      "type": "string"
+///    },
+///    "end": {
+///      "description": "The end id.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "pin": {
+///      "description": "The pin; null when the connector has no such pin.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemPin"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessWireEnd {
+    ///The end id.
+    pub end: ::std::string::String,
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///The connector name.
+    pub conn: ::std::string::String,
+    ///The cavity: the mated connector's pin number.
+    pub cavity: ::std::string::String,
+    ///The pin; null when the connector has no such pin.
+    pub pin: ::std::option::Option<SystemPin>,
+}
 ///Which component a catalog import takes.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3649,6 +4790,13 @@ pub struct SystemUnpairedPin {
 ///        "$ref": "#/$defs/SystemFinding"
 ///      }
 ///    },
+///    "harnesses": {
+///      "description": "Harnesses (phase 2), in document order; absent when the system has none.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarness"
+///      }
+///    },
 ///    "nets": {
 ///      "description": "System nets, ordered by label ignoring case, then id.",
 ///      "type": "array",
@@ -3704,6 +4852,9 @@ pub struct SystemView {
     pub subport_suggestions: ::std::vec::Vec<SystemSubportSuggestion>,
     ///B2B mates the catalog suggests (D28), ordered by key; never stored until accepted.
     pub suggestions: ::std::vec::Vec<SystemMateSuggestion>,
+    ///Harnesses (phase 2), in document order; absent when the system has none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub harnesses: ::std::option::Option<::std::vec::Vec<SystemHarness>>,
     ///Findings, ordered worst first, then by key.
     pub findings: ::std::vec::Vec<SystemFinding>,
     ///Finding counts.
@@ -4019,6 +5170,40 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///Insulation colour.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Insulation colour.",
+///  "type": "object",
+///  "required": [
+///    "base"
+///  ],
+///  "properties": {
+///    "base": {
+///      "description": "The base colour.",
+///      "type": "string"
+///    },
+///    "stripe": {
+///      "description": "The stripe colour, when there is one.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemWireColour {
+    ///The base colour.
+    pub base: ::std::string::String,
+    ///The stripe colour, when there is one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub stripe: ::std::option::Option<::std::string::String>,
 }
 impl<'de> ::serde::Deserialize<'de> for SystemAcceptTo {
     #[allow(

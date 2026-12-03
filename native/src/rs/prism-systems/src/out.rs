@@ -224,6 +224,9 @@ pub struct View {
     pub subport_suggestions: Vec<SubportSuggestion>,
     /// B2B mates the catalog suggests (D28), never stored until accepted.
     pub suggestions: Vec<MateSuggestion>,
+    /// Harnesses (phase 2); absent when the system has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub harnesses: Vec<HarnessOut>,
     pub findings: Vec<Finding>,
     pub counts: Counts,
 }
@@ -257,4 +260,160 @@ pub struct MateSuggestion {
     pub ambiguous: bool,
     /// The pair has a mated gap and key relation, so the mate will map.
     pub complete: bool,
+}
+
+// ------------------------------------------------------------------ harnesses (phase 2)
+
+/// A harness as the view shows it (PHASE2-DESIGN §4).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HarnessOut {
+    pub id: String,
+    pub name: String,
+    pub ends: Vec<HarnessEndOut>,
+    pub nodes: Vec<HarnessNodeOut>,
+    pub bundles: Vec<BundleOut>,
+    pub wires: Vec<WireOut>,
+    pub assemblies: Vec<AssemblyOut>,
+    pub bom: Vec<BomLine>,
+}
+
+/// A harness end with the connector it mates with.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HarnessEndOut {
+    pub id: String,
+    pub occ: String,
+    pub occurrence: String,
+    pub conn: String,
+    /// `ok`, `missing` (no such connector) or `unknown` (the source is not ready).
+    pub status: &'static str,
+    pub mpn: Option<String>,
+    pub mount: Option<String>,
+    pub housing: Option<String>,
+    pub contact: Option<String>,
+    pub backshell: Option<String>,
+    /// Catalog proposals for the parts (D40), best first.
+    pub proposals: PartProposals,
+    pub assembly: String,
+    /// Every pin of the connector, with the wire on its cavity.
+    pub cavities: Vec<CavityOut>,
+}
+
+/// Parts the catalog proposes for an end.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct PartProposals {
+    pub housing: Vec<String>,
+    pub contact: Vec<String>,
+}
+
+/// One cavity: the connector pin it mates with, and the wire on it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct CavityOut {
+    #[serde(flatten)]
+    pub pin: PinOut,
+    pub wire: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HarnessNodeOut {
+    pub id: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub ways: Option<u32>,
+    pub plug: Option<String>,
+    pub receptacle: Option<String>,
+    /// Wires through it (a patch's used cavities).
+    pub used: usize,
+    /// A patch's two assemblies, plug side first; a breakout's one.
+    pub assemblies: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleOut {
+    pub id: String,
+    pub a: String,
+    pub b: String,
+    pub length_mm: Option<f64>,
+    pub assembly: Option<String>,
+    pub wires: Vec<String>,
+}
+
+/// One end of a wire with the pin it lands on.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct WireEndOut {
+    pub end: String,
+    pub occ: String,
+    pub conn: String,
+    pub cavity: String,
+    /// The pin the cavity mates with; null when the connector has no such pin.
+    pub pin: Option<PinOut>,
+}
+
+/// A wire's piece inside one assembly (D39): `w1` when no patch splits it, else `w1.1`, `w1.2`, …
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentOut {
+    pub id: String,
+    /// End or node ids, then the cavity there.
+    pub from: SegmentPoint,
+    pub to: SegmentPoint,
+    pub bundles: Vec<String>,
+    pub assembly: Option<String>,
+    pub length_mm: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct SegmentPoint {
+    pub point: String,
+    pub cavity: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireOut {
+    pub id: String,
+    pub a: WireEndOut,
+    pub b: WireEndOut,
+    /// The signal: the nets' shared short name, else both names, else the pin names.
+    pub signal: String,
+    /// The system net id; null when either pin is missing.
+    pub net: Option<String>,
+    pub awg: Option<u32>,
+    pub colour: Option<crate::harness::Colour>,
+    #[serde(rename = "type")]
+    pub wire_type: Option<String>,
+    pub twist: Option<String>,
+    /// Bundle ids from a to b; null when the ends are not joined.
+    pub route: Option<Vec<String>>,
+    pub segments: Vec<SegmentOut>,
+    /// The whole wire's length; null until every bundle on its route has one.
+    pub length_mm: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AssemblyOut {
+    pub id: String,
+    pub name: String,
+    pub ends: Vec<String>,
+    pub nodes: Vec<String>,
+    pub segments: Vec<String>,
+}
+
+/// One harness BOM line, per assembly (D39).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BomLine {
+    pub assembly: Option<String>,
+    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.
+    pub kind: &'static str,
+    pub mpn: Option<String>,
+    pub quantity: f64,
+    /// `pcs`, or `mm` for wire.
+    pub unit: &'static str,
+    pub awg: Option<u32>,
+    pub colour: Option<String>,
+    /// Where it goes: end ids for parts, segment ids for wire.
+    pub refs: Vec<String>,
+    /// Wire whose length is still unknown is counted here, not in `quantity`.
+    pub unknown_length: usize,
 }

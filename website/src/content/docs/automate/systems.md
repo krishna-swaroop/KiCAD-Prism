@@ -135,6 +135,25 @@ The dry run returns the document it would store, `changed`, and `delta`:
 - Per-pin net findings come once per connection: `mate.net-name-differs:<connection id>` (pins whose nets have different names) and `mate.one-side-unconnected:<connection id>` (pins with a net on one side only). Accepting one covers all of that connection's pins.
 - `status` is `pending` while a board is still being prepared. The view is then partial. Ask again after `retryAfterSeconds`; the API answers 202 with `Retry-After`.
 
+### Harnesses in the view
+
+`harnesses` lists each harness with:
+- its ends, with their cavities and the wire on each;
+- its nodes, bundles and wires;
+- its assemblies;
+- a BOM per assembly.
+
+A wire carries:
+- both pins and its signal;
+- its system net, so `trace` follows a net through a harness;
+- its route (bundle ids) and its length;
+- its segments, one per assembly when a patch connector splits it.
+
+A length stays `null` until every bundle on the route has one. Harness findings come once per harness, or once per end, never once per pin:
+- `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing` (errors);
+- `harness.net-name-differs`, `harness.route-missing`, `harness.housing-missing`, `harness.contact-missing`, `harness.patch-unset` (warnings);
+- `harness.pair-untwisted`, `harness.length-missing` (info).
+
 ## When a write is refused
 
 Nothing is stored when any op is refused. The answer says which op and why:

@@ -816,6 +816,9 @@ model SystemView {
   /** B2B mates the catalog suggests (D28), ordered by key; never stored until accepted. */
   suggestions: SystemMateSuggestion[];
 
+  /** Harnesses (phase 2), in document order; absent when the system has none. */
+  harnesses?: SystemHarness[];
+
   /** Findings, ordered worst first, then by key. */
   findings: SystemFinding[];
 
@@ -1259,4 +1262,296 @@ model SystemEngineResultA0 {
 
   /** The answer. */
   result: SystemResult;
+}
+
+// ------------------------------------------------------------------ harnesses (phase 2)
+
+/** A harness as the view shows it (PHASE2-DESIGN §4). */
+model SystemHarness {
+  /** The harness id. */
+  id: string;
+
+  /** The harness name. */
+  name: string;
+
+  /** Ends, in document order. */
+  ends: SystemHarnessEnd[];
+
+  /** Breakouts and patch connectors, in document order. */
+  nodes: SystemHarnessNode[];
+
+  /** Bundles, in document order. */
+  bundles: SystemHarnessBundle[];
+
+  /** Wires, in document order. */
+  wires: SystemHarnessWire[];
+
+  /** Assemblies: the bundle graph cut at patch connectors, in number order from 1. */
+  assemblies: SystemHarnessAssembly[];
+
+  /** Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments. */
+  bom: SystemHarnessBomLine[];
+}
+
+/** Whether an end's connector was found. */
+enum SystemHarnessEndStatus {
+  /** The connector exists. */
+  ok: "ok",
+
+  /** The occurrence has no such connector. */
+  missing: "missing",
+
+  /** The occurrence's source is not ready. */
+  notRead: "unknown",
+}
+
+/** A harness end and the connector it mates with. */
+model SystemHarnessEnd {
+  /** The end id, unique in its harness. */
+  id: string;
+
+  /** The occurrence id. */
+  occ: string;
+
+  /** The occurrence's name. */
+  occurrence: string;
+
+  /** The connector name. */
+  conn: string;
+
+  /** Whether the connector was found. */
+  status: SystemHarnessEndStatus;
+
+  /** The connector's MPN; null when it has none. */
+  mpn: string | null;
+
+  /** The connector's mount; null when unknown. */
+  mount: string | null;
+
+  /** The housing MPN; null until chosen. */
+  housing: string | null;
+
+  /** The contact MPN; null until chosen. */
+  contact: string | null;
+
+  /** The backshell MPN; null when none. */
+  backshell: string | null;
+
+  /** Parts the catalog proposes, best first. */
+  proposals: SystemHarnessProposals;
+
+  /** The assembly the end belongs to. */
+  assembly: string;
+
+  /** Every pin of the connector, in connector order, with the wire on its cavity. */
+  cavities: SystemHarnessCavity[];
+}
+
+/** Parts the catalog proposes for an end. */
+model SystemHarnessProposals {
+  /** Housing MPNs, best first (ordered by preference). */
+  housing: string[];
+
+  /** Contact MPNs, best first (ordered by preference). */
+  contact: string[];
+}
+
+/** A cavity: the pin it mates with, and the wire on it. */
+model SystemHarnessCavity {
+  ...SystemPin;
+
+  /** The wire id; null when the cavity is empty. */
+  wire: string | null;
+}
+
+/** A breakout or a patch connector. */
+model SystemHarnessNode {
+  /** The node id. */
+  id: string;
+
+  /** `breakout` or `patch`. */
+  kind: string;
+
+  /** The node name. */
+  name: string;
+
+  /** A patch connector's ways; null otherwise or when unset. */
+  ways: Count | null;
+
+  /** The patch plug MPN; null when unset. */
+  plug: string | null;
+
+  /** The patch receptacle MPN; null when unset. */
+  receptacle: string | null;
+
+  /** Wires through it. */
+  used: Count;
+
+  /** A patch's two assemblies, in order plug side first; a breakout's one. */
+  assemblies: string[];
+}
+
+/** A bundle between two ends or nodes. */
+model SystemHarnessBundle {
+  /** The bundle id. */
+  id: string;
+
+  /** One end or node id. */
+  a: string;
+
+  /** The other end or node id. */
+  b: string;
+
+  /** Its length in mm; null until typed. */
+  lengthMm: float64 | null;
+
+  /** Its assembly; null when a patch connector is on both of its ends. */
+  assembly: string | null;
+
+  /** Wires routed through it, in document order. */
+  wires: string[];
+}
+
+/** One end of a wire with the pin it lands on. */
+model SystemHarnessWireEnd {
+  /** The end id. */
+  end: string;
+
+  /** The occurrence id. */
+  occ: string;
+
+  /** The connector name. */
+  conn: string;
+
+  /** The cavity: the mated connector's pin number. */
+  cavity: string;
+
+  /** The pin; null when the connector has no such pin. */
+  pin: SystemPin | null;
+}
+
+/** A point of a wire segment: an end or node, and the cavity there. */
+model SystemHarnessSegmentPoint {
+  /** The end or node id. */
+  point: string;
+
+  /** The cavity. */
+  cavity: string;
+}
+
+/** A wire's piece inside one assembly. */
+model SystemHarnessSegment {
+  /** `w1` when no patch splits the wire, else `w1.1`, `w1.2`, … */
+  id: string;
+
+  /** Where it starts. */
+  `from`: SystemHarnessSegmentPoint;
+
+  /** Where it ends. */
+  to: SystemHarnessSegmentPoint;
+
+  /** Bundle ids, in route order. */
+  bundles: string[];
+
+  /** Its assembly; null when it runs only between patch connectors. */
+  assembly: string | null;
+
+  /** Its length in mm; null until every bundle on it has one. */
+  lengthMm: float64 | null;
+}
+
+/** Insulation colour. */
+model SystemWireColour {
+  /** The base colour. */
+  base: string;
+
+  /** The stripe colour, when there is one. */
+  stripe?: string;
+}
+
+/** A wire from cavity to cavity. */
+model SystemHarnessWire {
+  /** The wire id. */
+  id: string;
+
+  /** The A end. */
+  a: SystemHarnessWireEnd;
+
+  /** The B end. */
+  b: SystemHarnessWireEnd;
+
+  /** The nets' shared short name, else both, else the pin names. */
+  signal: string;
+
+  /** The system net id; null when a pin is missing. */
+  net: string | null;
+
+  /** The gauge; null when unset. */
+  awg: Count | null;
+
+  /** The colour; null when unset. */
+  colour: SystemWireColour | null;
+
+  /** The wire type MPN; null when unset. */
+  type: string | null;
+
+  /** The twist group; null when untwisted. */
+  twist: string | null;
+
+  /** Bundle ids, in order from A to B; null when the ends are not joined. */
+  route: string[] | null;
+
+  /** Its pieces per assembly, in order from A to B. */
+  segments: SystemHarnessSegment[];
+
+  /** The whole length in mm; null until known. */
+  lengthMm: float64 | null;
+}
+
+/** An assembly: what is built and tested as one piece. */
+model SystemHarnessAssembly {
+  /** `<harness>.a<n>`. */
+  id: string;
+
+  /** `Assembly <n>`. */
+  name: string;
+
+  /** End ids, in document order. */
+  ends: string[];
+
+  /** Breakout ids, in document order. */
+  nodes: string[];
+
+  /** Segment ids, in wire order. */
+  segments: string[];
+}
+
+/** One BOM line per assembly. */
+model SystemHarnessBomLine {
+  /** The assembly; null when unknown. */
+  assembly: string | null;
+
+  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`. */
+  kind: string;
+
+  /** The part or wire type MPN; null when unset. */
+  mpn: string | null;
+
+  /** Pieces, or millimetres of wire. */
+  quantity: float64;
+
+  /** `pcs` or `mm`. */
+  unit: string;
+
+  /** A wire line's gauge; null for parts or an unset gauge. */
+  awg: Count | null;
+
+  /** A wire line's colour, `base` or `base/stripe`; null for parts or an unset colour. */
+  colour: string | null;
+
+  /** End, node or segment ids, in order of use. */
+  refs: string[];
+
+  /** Wire segments whose length is still unknown. */
+  unknownLength: Count;
 }

@@ -1,0 +1,873 @@
+//! Harness derivation (PHASE2-DESIGN §4): each wire's pins, nets, signal, route, segments
+//! and length; assemblies cut at patch connectors; the BOM; and the findings, at most one
+//! per harness or per end, never one per pin.
+
+use super::findings::Findings;
+use super::nets::Union;
+use super::{Context, node};
+use crate::connector::{Connector, Pin};
+use crate::harness::{Harness, NodeKind, Wire, WireEnd, route};
+use crate::out::{
+    AssemblyOut, BomLine, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut,
+    PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
+};
+use crate::text::{connected, short};
+use std::collections::{BTreeMap, HashMap};
+
+/// Examples a grouped finding names before counting the rest.
+const EXAMPLES: usize = 3;
+
+/// Every harness of the document; wires join their pins' nodes in `union`.
+pub(crate) fn harnesses(
+    cx: &Context<'_>,
+    findings: &mut Findings<'_>,
+    union: &mut Union,
+) -> Vec<HarnessOut> {
+    cx.document
+        .harnesses
+        .iter()
+        .map(|h| harness(cx, h, findings, union))
+        .collect()
+}
+
+/// The connector behind an end, when its source is ready and has it.
+fn connector<'a>(cx: &Context<'a>, occ: &str, conn: &str) -> (Option<&'a Connector>, &'static str) {
+    if !cx.ready(occ) {
+        return (None, "unknown");
+    }
+    match cx.connector(occ, conn) {
+        Some(c) => (Some(c), "ok"),
+        None => (None, "missing"),
+    }
+}
+
+fn pin<'a>(connector: Option<&'a Connector>, cavity: &str) -> Option<&'a Pin> {
+    connector?.pin(cavity)
+}
+
+fn is_dnc(pin: &Pin) -> bool {
+    pin.kind.as_deref() == Some("no_connect")
+        || pin
+            .name
+            .as_deref()
+            .is_some_and(|n| matches!(n.trim().to_uppercase().as_str(), "DNC" | "NC" | "N/C"))
+}
+
+/// A wire's signal: the nets' shared short name, else both, else the pin names.
+fn signal(pa: Option<&Pin>, pb: Option<&Pin>) -> String {
+    let net = |p: Option<&Pin>| {
+        p.and_then(|p| p.net.as_deref())
+            .filter(|n| connected(Some(n)))
+            .map(|n| short(n).to_owned())
+    };
+    let pin_name = |p: Option<&Pin>| p.and_then(|p| p.name.clone()).filter(|n| !n.is_empty());
+    match (net(pa), net(pb)) {
+        (Some(x), Some(y)) if x == y => x,
+        (Some(x), Some(y)) => format!("{x} / {y}"),
+        (Some(x), None) | (None, Some(x)) => x,
+        (None, None) => match (pin_name(pa), pin_name(pb)) {
+            (Some(x), Some(y)) if x == y => x,
+            (Some(x), Some(y)) => format!("{x} / {y}"),
+            (Some(x), None) | (None, Some(x)) => x,
+            (None, None) => String::new(),
+        },
+    }
+}
+
+/// `n` examples then "k more", joined.
+fn listed(items: &[String]) -> String {
+    let mut shown: Vec<String> = items.iter().take(EXAMPLES).cloned().collect();
+    if items.len() > EXAMPLES {
+        shown.push(format!("{} more", items.len() - EXAMPLES));
+    }
+    shown.join(", ")
+}
+
+struct Assemblies {
+    /// Point (end or node, patches excluded) → assembly id.
+    of_point: HashMap<String, String>,
+    /// Bundle → assembly id.
+    of_bundle: HashMap<String, String>,
+    list: Vec<AssemblyOut>,
+}
+
+/// Components of the bundle graph with patch nodes cut out (D39), numbered from 1 in the
+/// order of their first end or node.
+fn assemblies(h: &Harness) -> Assemblies {
+    let patch = |id: &str| h.node(id).is_some_and(|n| n.kind == NodeKind::Patch);
+    let mut union = Union::default();
+    let points: Vec<&str> = h
+        .ends
+        .iter()
+        .map(|e| e.id.as_str())
+        .chain(
+            h.nodes
+                .iter()
+                .filter(|n| n.kind != NodeKind::Patch)
+                .map(|n| n.id.as_str()),
+        )
+        .collect();
+    for p in &points {
+        union.find(p);
+    }
+    for bundle in &h.bundles {
+        if !patch(&bundle.a) && !patch(&bundle.b) {
+            union.union(&bundle.a, &bundle.b);
+        }
+    }
+    let mut ids: BTreeMap<String, String> = BTreeMap::new();
+    let mut list: Vec<AssemblyOut> = Vec::new();
+    let mut of_point = HashMap::new();
+    for p in &points {
+        let root = union.find(p);
+        let id = ids
+            .entry(root)
+            .or_insert_with(|| {
+                let n = list.len() + 1;
+                list.push(AssemblyOut {
+                    id: format!("{}.a{n}", h.id),
+                    name: format!("Assembly {n}"),
+                    ends: Vec::new(),
+                    nodes: Vec::new(),
+                    segments: Vec::new(),
+                });
+                format!("{}.a{n}", h.id)
+            })
+            .clone();
+        let entry = list.iter_mut().find(|a| a.id == id).expect("listed");
+        if h.end(p).is_some() {
+            entry.ends.push((*p).to_owned());
+        } else {
+            entry.nodes.push((*p).to_owned());
+        }
+        of_point.insert((*p).to_owned(), id);
+    }
+    let of_bundle = h
+        .bundles
+        .iter()
+        .filter_map(|b| {
+            let side = if patch(&b.a) { &b.b } else { &b.a };
+            of_point.get(side).map(|a| (b.id.clone(), a.clone()))
+        })
+        .collect();
+    Assemblies {
+        of_point,
+        of_bundle,
+        list,
+    }
+}
+
+/// The points a route visits, from `from`.
+fn visited(h: &Harness, from: &str, route: &[String]) -> Vec<String> {
+    let mut at = from.to_owned();
+    let mut points = vec![at.clone()];
+    for id in route {
+        if let Some(b) = h.bundles.iter().find(|b| &b.id == id) {
+            at = if b.a == at { b.b.clone() } else { b.a.clone() };
+            points.push(at.clone());
+        }
+    }
+    points
+}
+
+fn sum(h: &Harness, bundles: &[String]) -> Option<f64> {
+    bundles
+        .iter()
+        .map(|id| {
+            h.bundles
+                .iter()
+                .find(|b| &b.id == id)
+                .and_then(|b| b.length_mm)
+        })
+        .sum()
+}
+
+/// The wire cut at the patches it passes through (whose cavities it names).
+fn segments(h: &Harness, wire: &Wire, route: &[String], asm: &Assemblies) -> Vec<SegmentOut> {
+    let points = visited(h, &wire.a.end, route);
+    let allowance = h.defaults.end_allowance_mm.unwrap_or(0.0);
+    let mut cuts: Vec<(usize, String)> = Vec::new();
+    for (i, p) in points
+        .iter()
+        .enumerate()
+        .skip(1)
+        .take(points.len().saturating_sub(2))
+    {
+        if let Some(via) = wire.via.iter().find(|v| &v.node == p) {
+            cuts.push((i, via.cavity.clone()));
+        }
+    }
+    let mut out = Vec::new();
+    let mut start = (0usize, wire.a.cavity.clone());
+    let ends = cuts
+        .into_iter()
+        .chain(std::iter::once((points.len() - 1, wire.b.cavity.clone())));
+    let mut pieces: Vec<((usize, String), (usize, String))> = Vec::new();
+    for end in ends {
+        pieces.push((start.clone(), end.clone()));
+        start = end;
+    }
+    let count = pieces.len();
+    for (n, ((i, ci), (j, cj))) in pieces.into_iter().enumerate() {
+        let bundles: Vec<String> = route[i..j].to_vec();
+        let mut length = sum(h, &bundles);
+        if let Some(l) = length.as_mut() {
+            *l += allowance * f64::from(u8::from(i == 0) + u8::from(j == points.len() - 1));
+        }
+        let assembly = bundles
+            .first()
+            .and_then(|b| asm.of_bundle.get(b))
+            .or_else(|| asm.of_point.get(&points[i]))
+            .cloned();
+        out.push(SegmentOut {
+            id: if count == 1 {
+                wire.id.clone()
+            } else {
+                format!("{}.{}", wire.id, n + 1)
+            },
+            from: SegmentPoint {
+                point: points[i].clone(),
+                cavity: ci,
+            },
+            to: SegmentPoint {
+                point: points[j].clone(),
+                cavity: cj,
+            },
+            bundles,
+            assembly,
+            length_mm: length,
+        });
+    }
+    out
+}
+
+fn wire_end(
+    h: &Harness,
+    end: &WireEnd,
+    connectors: &HashMap<String, Option<&Connector>>,
+) -> WireEndOut {
+    let e = h.end(&end.end);
+    WireEndOut {
+        end: end.end.clone(),
+        occ: e.map(|e| e.occ.clone()).unwrap_or_default(),
+        conn: e.map(|e| e.conn.clone()).unwrap_or_default(),
+        cavity: end.cavity.clone(),
+        pin: pin(connectors.get(&end.end).copied().flatten(), &end.cavity).map(PinOut::from),
+    }
+}
+
+/// What one harness derivation reads and collects.
+struct Pass<'a, 'f, 'u> {
+    cx: &'a Context<'a>,
+    h: &'a Harness,
+    findings: &'a mut Findings<'f>,
+    union: &'u mut Union,
+    connectors: HashMap<String, Option<&'a Connector>>,
+    asm: Assemblies,
+}
+
+impl Pass<'_, '_, '_> {
+    fn add(&mut self, code: &'static str, severity: Severity, subject: &str, message: String) {
+        let hid = self.h.id.as_str();
+        self.findings.add(code, severity, subject, message, [hid]);
+    }
+
+    /// One harness-level finding listing `items`, when there are any.
+    fn listed(
+        &mut self,
+        code: &'static str,
+        severity: Severity,
+        items: &[String],
+        what: impl Fn(&str) -> String,
+    ) {
+        if !items.is_empty() {
+            let message = format!("{}: {}", self.h.name, what(&listed(items)));
+            let hid = self.h.id.clone();
+            self.add(code, severity, &hid, message);
+        }
+    }
+
+    fn ends(&mut self) -> Vec<HarnessEndOut> {
+        let (cx, h) = (self.cx, self.h);
+        let mut out = Vec::new();
+        let (mut no_housing, mut no_contact) = (Vec::new(), Vec::new());
+        for end in &h.ends {
+            let (conn, status) = connector(cx, &end.occ, &end.conn);
+            self.connectors.insert(end.id.clone(), conn);
+            if status == "missing" {
+                let message = format!(
+                    "{}: {} has no connector {}",
+                    h.name,
+                    cx.name(&end.occ),
+                    end.conn
+                );
+                self.add(
+                    "harness.end-missing",
+                    Severity::Error,
+                    &format!("{}/{}", h.id, end.id),
+                    message,
+                );
+            }
+            let label = format!("{} {}", cx.name(&end.occ), end.conn);
+            if end.housing.is_none() {
+                no_housing.push(label);
+            } else if end.contact.is_none() {
+                no_contact.push(label);
+            }
+            out.push(self.end_out(end, conn, status));
+        }
+        self.listed(
+            "harness.housing-missing",
+            Severity::Warning,
+            &no_housing,
+            |l| format!("no housing for {l}"),
+        );
+        self.listed(
+            "harness.contact-missing",
+            Severity::Warning,
+            &no_contact,
+            |l| format!("no contact for {l}"),
+        );
+        out
+    }
+
+    fn end_out(
+        &self,
+        end: &crate::harness::HarnessEnd,
+        conn: Option<&Connector>,
+        status: &'static str,
+    ) -> HarnessEndOut {
+        let part = conn.and_then(|c| self.cx.part(c));
+        let wire_on = |cavity: &str| {
+            self.h
+                .wires
+                .iter()
+                .find(|w| {
+                    [&w.a, &w.b]
+                        .iter()
+                        .any(|x| x.end == end.id && x.cavity == cavity)
+                })
+                .map(|w| w.id.clone())
+        };
+        HarnessEndOut {
+            id: end.id.clone(),
+            occ: end.occ.clone(),
+            occurrence: self.cx.name(&end.occ),
+            conn: end.conn.clone(),
+            status,
+            mpn: conn.and_then(|c| c.mpn.clone()).filter(|m| !m.is_empty()),
+            mount: conn
+                .and_then(|c| c.mount.clone().filter(|m| !m.is_empty()))
+                .or_else(|| part.and_then(|p| p.mount.clone())),
+            housing: end.housing.clone(),
+            contact: end.contact.clone(),
+            backshell: end.backshell.clone(),
+            proposals: PartProposals::default(),
+            assembly: self.asm.of_point.get(&end.id).cloned().unwrap_or_default(),
+            cavities: conn
+                .map(|c| {
+                    c.pins
+                        .iter()
+                        .map(|p| CavityOut {
+                            pin: p.into(),
+                            wire: wire_on(&p.number),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn wires(&mut self) -> Vec<WireOut> {
+        let mut tally = Tally::default();
+        let wires = self
+            .h
+            .wires
+            .iter()
+            .map(|w| self.wire(w, &mut tally))
+            .collect();
+        let hid = self.h.id.clone();
+        for (end, cavities) in &tally.unknown {
+            let message = format!("{}: {end} has no pin {}", self.h.name, listed(cavities));
+            self.add(
+                "harness.cavity-unknown",
+                Severity::Error,
+                &format!("{hid}/{end}"),
+                message,
+            );
+        }
+        for (end, cavities) in &tally.dnc {
+            let message = format!(
+                "{}: {end} pin {} is do-not-connect",
+                self.h.name,
+                listed(cavities)
+            );
+            self.add(
+                "harness.dnc-wired",
+                Severity::Error,
+                &format!("{hid}/{end}"),
+                message,
+            );
+        }
+        let renamed = tally.renamed.len();
+        self.listed(
+            "harness.net-name-differs",
+            Severity::Warning,
+            &tally.renamed,
+            |l| format!("{renamed} wires join nets with different names: {l}"),
+        );
+        self.listed(
+            "harness.route-missing",
+            Severity::Warning,
+            &tally.unrouted,
+            |l| format!("no bundles join the ends of {l}"),
+        );
+        self.listed(
+            "harness.via-missing",
+            Severity::Error,
+            &tally.bypassed,
+            |l| format!("{l} pass a patch connector without a cavity"),
+        );
+        wires
+    }
+
+    fn wire(&mut self, wire: &Wire, tally: &mut Tally) -> WireOut {
+        let h = self.h;
+        let conn = |end: &str| self.connectors.get(end).copied().flatten();
+        let (ca, cb) = (conn(&wire.a.end), conn(&wire.b.end));
+        let (pa, pb) = (pin(ca, &wire.a.cavity), pin(cb, &wire.b.cavity));
+        tally.pins([(&wire.a, ca, pa), (&wire.b, cb, pb)]);
+        let net = self.join(wire, pa, pb, tally);
+        let path = route(&h.bundles, &wire.a.end, &wire.b.end);
+        let segments = match path.as_deref() {
+            Some(r) => {
+                let bypass = visited(h, &wire.a.end, r).iter().any(|p| {
+                    h.node(p).is_some_and(|n| n.kind == NodeKind::Patch)
+                        && !wire.via.iter().any(|v| &v.node == p)
+                });
+                if bypass {
+                    tally.bypassed.push(wire.id.clone());
+                }
+                segments(h, wire, r, &self.asm)
+            }
+            None => {
+                tally.unrouted.push(wire.id.clone());
+                Vec::new()
+            }
+        };
+        let length_mm = if segments.is_empty() {
+            None
+        } else {
+            segments.iter().map(|s| s.length_mm).sum()
+        };
+        WireOut {
+            id: wire.id.clone(),
+            a: wire_end(h, &wire.a, &self.connectors),
+            b: wire_end(h, &wire.b, &self.connectors),
+            signal: signal(pa, pb),
+            net,
+            awg: wire.awg,
+            colour: wire.colour.clone(),
+            wire_type: wire.wire_type.clone(),
+            twist: wire.twist.clone(),
+            route: path,
+            segments,
+            length_mm,
+        }
+    }
+
+    /// Join the wire's two pins in the system nets; its node, when both pins exist.
+    fn join(
+        &mut self,
+        wire: &Wire,
+        pa: Option<&Pin>,
+        pb: Option<&Pin>,
+        tally: &mut Tally,
+    ) -> Option<String> {
+        let (ea, eb) = (self.h.end(&wire.a.end)?, self.h.end(&wire.b.end)?);
+        let (pa, pb) = (pa?, pb?);
+        let (na, nb) = (node(&ea.occ, &ea.conn, pa), node(&eb.occ, &eb.conn, pb));
+        self.union.union(&na, &nb);
+        let (xa, xb) = (pa.net.as_deref(), pb.net.as_deref());
+        if connected(xa) && connected(xb) && short(xa.unwrap_or("")) != short(xb.unwrap_or("")) {
+            tally
+                .renamed
+                .push(format!("{} {}", wire.id, signal(Some(pa), Some(pb))));
+        }
+        Some(na)
+    }
+
+    fn nodes(&mut self) -> Vec<HarnessNodeOut> {
+        let h = self.h;
+        let mut unset = Vec::new();
+        let out = h
+            .nodes
+            .iter()
+            .map(|n| {
+                let patch = n.kind == NodeKind::Patch;
+                if patch && (n.plug.is_none() || n.receptacle.is_none()) {
+                    unset.push(n.name.clone());
+                }
+                let assemblies = if patch {
+                    let mut sides: Vec<String> = h
+                        .bundles
+                        .iter()
+                        .filter(|b| b.a == n.id || b.b == n.id)
+                        .filter_map(|b| self.asm.of_bundle.get(&b.id).cloned())
+                        .collect();
+                    sides.sort();
+                    sides.dedup();
+                    sides
+                } else {
+                    self.asm.of_point.get(&n.id).cloned().into_iter().collect()
+                };
+                HarnessNodeOut {
+                    id: n.id.clone(),
+                    kind: if patch { "patch" } else { "breakout" },
+                    name: n.name.clone(),
+                    ways: n.ways,
+                    plug: n.plug.clone(),
+                    receptacle: n.receptacle.clone(),
+                    used: h
+                        .wires
+                        .iter()
+                        .filter(|w| w.via.iter().any(|v| v.node == n.id))
+                        .count(),
+                    assemblies,
+                }
+            })
+            .collect();
+        self.listed("harness.patch-unset", Severity::Warning, &unset, |l| {
+            format!("no plug or receptacle part for {l}")
+        });
+        out
+    }
+
+    fn bundles(&mut self, wires: &[WireOut]) -> Vec<BundleOut> {
+        let no_length: Vec<String> = self
+            .h
+            .bundles
+            .iter()
+            .filter(|b| b.length_mm.is_none())
+            .map(|b| b.id.clone())
+            .collect();
+        self.listed("harness.length-missing", Severity::Info, &no_length, |l| {
+            format!("no length on {l}")
+        });
+        self.h
+            .bundles
+            .iter()
+            .map(|b| BundleOut {
+                id: b.id.clone(),
+                a: b.a.clone(),
+                b: b.b.clone(),
+                length_mm: b.length_mm,
+                assembly: self.asm.of_bundle.get(&b.id).cloned(),
+                wires: wires
+                    .iter()
+                    .filter(|w| w.route.as_ref().is_some_and(|r| r.contains(&b.id)))
+                    .map(|w| w.id.clone())
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// What the wire pass collects for the grouped findings.
+#[derive(Default)]
+struct Tally {
+    unknown: BTreeMap<String, Vec<String>>,
+    dnc: BTreeMap<String, Vec<String>>,
+    renamed: Vec<String>,
+    unrouted: Vec<String>,
+    bypassed: Vec<String>,
+}
+
+impl Tally {
+    fn pins(&mut self, ends: [(&WireEnd, Option<&Connector>, Option<&Pin>); 2]) {
+        for (end, conn, p) in ends {
+            if conn.is_some() && p.is_none() {
+                self.unknown
+                    .entry(end.end.clone())
+                    .or_default()
+                    .push(end.cavity.clone());
+            }
+            if p.is_some_and(is_dnc) {
+                self.dnc
+                    .entry(end.end.clone())
+                    .or_default()
+                    .push(end.cavity.clone());
+            }
+        }
+    }
+}
+
+fn harness(
+    cx: &Context<'_>,
+    h: &Harness,
+    findings: &mut Findings<'_>,
+    union: &mut Union,
+) -> HarnessOut {
+    let mut pass = Pass {
+        cx,
+        h,
+        findings,
+        union,
+        connectors: HashMap::new(),
+        asm: assemblies(h),
+    };
+    let ends = pass.ends();
+    let wires = pass.wires();
+    untwisted(h, &wires, pass.findings);
+    let nodes = pass.nodes();
+    let bundles = pass.bundles(&wires);
+    let mut assemblies = std::mem::take(&mut pass.asm.list);
+    for s in wires.iter().flat_map(|w| &w.segments) {
+        if let Some(a) = assemblies
+            .iter_mut()
+            .find(|a| Some(&a.id) == s.assembly.as_ref())
+        {
+            a.segments.push(s.id.clone());
+        }
+    }
+    let bom = bom(h, &ends, &nodes, &wires);
+    HarnessOut {
+        id: h.id.clone(),
+        name: h.name.clone(),
+        ends,
+        nodes,
+        bundles,
+        wires,
+        assemblies,
+        bom,
+    }
+}
+
+/// Suffix pairs that mark the two legs of a differential pair (D43), compared without case.
+const PAIR_SUFFIXES: [(&str, &str); 5] = [
+    ("_P", "_N"),
+    ("+", "-"),
+    ("_H", "_L"),
+    ("-H", "-L"),
+    ("_DP", "_DM"),
+];
+
+/// Stem and leg (0 positive, 1 negative) of a pair signal.
+fn leg(signal: &str) -> Option<(String, usize)> {
+    let upper = signal.to_uppercase();
+    PAIR_SUFFIXES.iter().find_map(|(p, n)| {
+        if let Some(stem) = upper.strip_suffix(p) {
+            Some((stem.to_owned(), 0))
+        } else {
+            upper.strip_suffix(n).map(|stem| (stem.to_owned(), 1))
+        }
+    })
+}
+
+fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<'_>) {
+    let mut legs: BTreeMap<(String, String, String), [Option<&WireOut>; 2]> = BTreeMap::new();
+    for w in wires {
+        let Some((stem, side)) = leg(&w.signal) else {
+            continue;
+        };
+        let (x, y) = if w.a.end <= w.b.end {
+            (w.a.end.clone(), w.b.end.clone())
+        } else {
+            (w.b.end.clone(), w.a.end.clone())
+        };
+        legs.entry((stem, x, y)).or_default()[side] = Some(w);
+    }
+    let loose: Vec<String> = legs
+        .into_iter()
+        .filter_map(|((stem, _, _), pair)| match pair {
+            [Some(p), Some(n)] if p.twist.is_none() || p.twist != n.twist => Some(stem),
+            _ => None,
+        })
+        .collect();
+    if !loose.is_empty() {
+        let hid = h.id.as_str();
+        findings.add(
+            "harness.pair-untwisted",
+            Severity::Info,
+            hid,
+            format!(
+                "{}: {} pairs are not twisted: {}",
+                h.name,
+                loose.len(),
+                listed(&loose)
+            ),
+            [hid],
+        );
+    }
+}
+
+/// One BOM line's identity and amount.
+struct Item {
+    assembly: Option<String>,
+    kind: &'static str,
+    mpn: Option<String>,
+    quantity: f64,
+    unit: &'static str,
+    awg: Option<u32>,
+    colour: Option<String>,
+    reference: String,
+    known: bool,
+}
+
+impl Item {
+    fn part(
+        assembly: Option<String>,
+        kind: &'static str,
+        mpn: Option<String>,
+        quantity: f64,
+        reference: &str,
+    ) -> Self {
+        Self {
+            assembly,
+            kind,
+            mpn,
+            quantity,
+            unit: "pcs",
+            awg: None,
+            colour: None,
+            reference: reference.to_owned(),
+            known: true,
+        }
+    }
+}
+
+fn tally(lines: &mut Vec<BomLine>, item: Item) {
+    let same = |l: &&mut BomLine| {
+        l.assembly == item.assembly
+            && l.kind == item.kind
+            && l.mpn == item.mpn
+            && l.awg == item.awg
+            && l.colour == item.colour
+    };
+    let unknown = usize::from(!item.known);
+    if let Some(line) = lines.iter_mut().find(same) {
+        line.quantity += item.quantity;
+        line.refs.push(item.reference);
+        line.unknown_length += unknown;
+        return;
+    }
+    lines.push(BomLine {
+        assembly: item.assembly,
+        kind: item.kind,
+        mpn: item.mpn,
+        quantity: item.quantity,
+        unit: item.unit,
+        awg: item.awg,
+        colour: item.colour,
+        refs: vec![item.reference],
+        unknown_length: unknown,
+    });
+}
+
+/// Parts per assembly: one housing and backshell per end, a contact per wired cavity, patch
+/// halves (the plug on the first side), and wire by type, gauge and colour in millimetres.
+fn bom(
+    h: &Harness,
+    ends: &[HarnessEndOut],
+    nodes: &[HarnessNodeOut],
+    wires: &[WireOut],
+) -> Vec<BomLine> {
+    let mut lines = Vec::new();
+    for end in ends {
+        let Some(source) = h.end(&end.id) else {
+            continue;
+        };
+        let wired = end.cavities.iter().filter(|c| c.wire.is_some()).count();
+        #[allow(clippy::cast_precision_loss, reason = "a cavity count")]
+        let contacts = wired as f64;
+        for (kind, mpn, qty) in [
+            ("housing", &source.housing, 1.0),
+            ("contact", &source.contact, contacts),
+            ("backshell", &source.backshell, 1.0),
+        ] {
+            if mpn.is_some() {
+                tally(
+                    &mut lines,
+                    Item::part(Some(end.assembly.clone()), kind, mpn.clone(), qty, &end.id),
+                );
+            }
+        }
+    }
+    for n in nodes.iter().filter(|n| n.kind == "patch") {
+        let side = |i: usize| n.assemblies.get(i).cloned();
+        tally(
+            &mut lines,
+            Item::part(side(0), "patch-plug", n.plug.clone(), 1.0, &n.id),
+        );
+        tally(
+            &mut lines,
+            Item::part(
+                side(1),
+                "patch-receptacle",
+                n.receptacle.clone(),
+                1.0,
+                &n.id,
+            ),
+        );
+    }
+    for w in wires {
+        let colour = w.colour.as_ref().map(|c| match &c.stripe {
+            Some(s) => format!("{}/{s}", c.base),
+            None => c.base.clone(),
+        });
+        for s in &w.segments {
+            tally(
+                &mut lines,
+                Item {
+                    assembly: s.assembly.clone(),
+                    kind: "wire",
+                    mpn: w.wire_type.clone(),
+                    quantity: s.length_mm.unwrap_or(0.0),
+                    unit: "mm",
+                    awg: w.awg,
+                    colour: colour.clone(),
+                    reference: s.id.clone(),
+                    known: s.length_mm.is_some(),
+                },
+            );
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{leg, signal};
+    use crate::connector::Pin;
+
+    #[test]
+    fn pair_legs() {
+        assert_eq!(leg("ETH_TX_P"), Some(("ETH_TX".to_owned(), 0)));
+        assert_eq!(leg("eth_tx_n"), Some(("ETH_TX".to_owned(), 1)));
+        assert_eq!(leg("RS422 TX+"), Some(("RS422 TX".to_owned(), 0)));
+        assert_eq!(leg("CAN-L"), Some(("CAN".to_owned(), 1)));
+        assert_eq!(leg("CAN_H"), Some(("CAN".to_owned(), 0)));
+        assert_eq!(leg("USB_DM"), Some(("USB".to_owned(), 1)));
+        assert_eq!(leg("GND"), None);
+    }
+
+    #[test]
+    fn signals_prefer_nets_then_pin_names() {
+        let pin = |net: Option<&str>, name: &str| Pin {
+            net: net.map(str::to_owned),
+            name: Some(name.to_owned()),
+            number: "1".to_owned(),
+            kind: None,
+            device: false,
+        };
+        assert_eq!(
+            signal(Some(&pin(Some("/P/CAN_H"), "1")), Some(&pin(None, "CAN-H"))),
+            "CAN_H"
+        );
+        assert_eq!(
+            signal(Some(&pin(None, "CAN-H")), Some(&pin(None, "CAN-H"))),
+            "CAN-H"
+        );
+        assert_eq!(signal(None, None), "");
+    }
+}
