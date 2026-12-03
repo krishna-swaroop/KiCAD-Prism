@@ -173,6 +173,8 @@ class SystemReleaseRouteTests(_Postgres):
         self.assertEqual((made.json()["number"], made.json()["label"], made.json()["exports"]), (1, "r", []))
         listed = self.client.get(url).json()["items"]
         self.assertEqual([r["number"] for r in listed], [1])
+        latest = next(s for s in self.client.get("/api/systems").json()["items"] if s["id"] == created.json()["id"])
+        self.assertEqual((latest["latestRelease"]["number"], latest["latestRelease"]["label"]), (1, "r"))
 
     def test_a_blocked_release_is_a_422_with_its_blockers(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})

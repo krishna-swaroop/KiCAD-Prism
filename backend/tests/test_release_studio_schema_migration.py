@@ -1767,6 +1767,7 @@ class ReleaseStudioPostgresSchemaTests(unittest.TestCase):
                 (146, "sim_run_variants"),
                 (147, "systems"),
                 (148, "system_release_nesting"),
+                (149, "system_counts"),
             ],
         )
 

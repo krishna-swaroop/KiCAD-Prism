@@ -17,7 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import engine as system_engine, icd_job, store as system_store
+from app.core import policy
+from app.systems import addables as system_addables, engine as system_engine, icd_job, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -49,8 +50,20 @@ class SystemOut(SystemSummary):
     document: dict[str, Any]
 
 
+class SystemLatestRelease(BaseModel):
+    number: int
+    label: str
+    releasedAt: str
+
+
+class SystemListed(SystemSummary):
+    #: Finding counts of the last view derived at this revision; null until one is.
+    counts: dict[str, int] | None = None
+    latestRelease: SystemLatestRelease | None = None
+
+
 class SystemPage(BaseModel):
-    items: list[SystemSummary]
+    items: list[SystemListed]
 
 
 class SystemCreate(BaseModel):
@@ -141,6 +154,19 @@ class SystemIcdQueued(BaseModel):
     status: str
 
 
+class SystemAddable(BaseModel):
+    """Something the Add palette places: ``source`` is what ``add-occurrence`` pins (null: cannot be read)."""
+
+    kind: Literal["board", "device", "package"]
+    name: str
+    detail: str | None
+    source: dict[str, Any] | None
+
+
+class SystemAddablePage(BaseModel):
+    items: list[SystemAddable]
+
+
 #: The system's ``etag`` from a read; a write at an older one is refused (412).
 _IF_MATCH = Header(default=None, alias="If-Match", description="The system's etag from the read the change is based on.")
 
@@ -156,7 +182,7 @@ def _expected(if_match: str | None, system_id: str) -> int | None:
 
 @router.get("", response_model=SystemPage, summary="List systems")
 def list_systems(user: AuthenticatedUser = Depends(require_viewer)):
-    return {"items": [{k: v for k, v in s.items() if k != "document"} for s in _store.list(user.role)]}
+    return {"items": _store.list(user.role)}
 
 
 @router.post("", response_model=SystemOut, status_code=201, summary="Create a system")
@@ -164,6 +190,19 @@ def create_system(body: SystemCreate, response: Response, user: AuthenticatedUse
     system = _store.create(user.role, name=body.name, folder_id=body.folderId, actor=user.email,
                            actor_type=user.auth_type)
     return _with_etag(system, response)
+
+
+@router.get("/addables", response_model=SystemAddablePage,
+            summary="Search what a system can place: projects, ready devices, package releases")
+def search_system_addables(
+    q: str = Query(default="", max_length=200, description="Matches names; empty lists everything."),
+    system: str | None = Query(default=None, max_length=200,
+                               description="The system being edited: it and releases containing it are left out."),
+    limit: int = Query(default=20, ge=1, le=100, description="At most this many of each kind."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    return {"items": system_addables.search(user.role, q, system=system, limit=limit,
+                                            devices=policy.role_allows(user.role, "catalog_read"))}
 
 
 @router.get("/{system_id}", response_model=SystemOut, summary="Read a system's document and revision")
@@ -207,6 +246,8 @@ def get_system_view(
     view = _view_service().view(system, filter={"occurrence": occurrence, "connection": connection, "net": net,
                                                 "severity": severity})
     response.headers["ETag"] = system["etag"]
+    if view["status"] == "ready" and not any((occurrence, connection, net, severity)):
+        _store.remember_counts(system_id, system["revision"], view["counts"])
     if view["status"] == "pending":
         response.status_code = 202
         response.headers["Retry-After"] = str(view["retryAfterSeconds"])

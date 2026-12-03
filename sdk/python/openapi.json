@@ -1799,6 +1799,11 @@
             "title": "Supply Enabled",
             "type": "boolean"
           },
+          "systems_enabled": {
+            "default": false,
+            "title": "Systems Enabled",
+            "type": "boolean"
+          },
           "workspace_name": {
             "title": "Workspace Name",
             "type": "string"
@@ -39209,6 +39214,71 @@
         "title": "SyncResult",
         "type": "object"
       },
+      "SystemAddable": {
+        "description": "Something the Add palette places: ``source`` is what ``add-occurrence`` pins (null: cannot be read).",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "device",
+              "package"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "detail",
+          "source"
+        ],
+        "title": "SystemAddable",
+        "type": "object"
+      },
+      "SystemAddablePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemAddable"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemAddablePage",
+        "type": "object"
+      },
       "SystemChanges": {
         "description": "Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it.",
         "properties": {
@@ -39312,6 +39382,114 @@
           }
         },
         "title": "SystemIcdRequest",
+        "type": "object"
+      },
+      "SystemLatestRelease": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "releasedAt": {
+            "title": "Releasedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "label",
+          "releasedAt"
+        ],
+        "title": "SystemLatestRelease",
+        "type": "object"
+      },
+      "SystemListed": {
+        "additionalProperties": true,
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latestRelease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemLatestRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "etag",
+          "id",
+          "name",
+          "folderId",
+          "revision",
+          "createdBy",
+          "createdAt",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "SystemListed",
         "type": "object"
       },
       "SystemOps": {
@@ -39498,7 +39676,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/SystemSummary"
+              "$ref": "#/components/schemas/SystemListed"
             },
             "title": "Items",
             "type": "array"
@@ -39606,67 +39784,6 @@
           "items"
         ],
         "title": "SystemReleasePage",
-        "type": "object"
-      },
-      "SystemSummary": {
-        "additionalProperties": true,
-        "properties": {
-          "createdAt": {
-            "title": "Createdat",
-            "type": "string"
-          },
-          "createdBy": {
-            "title": "Createdby",
-            "type": "string"
-          },
-          "etag": {
-            "title": "Etag",
-            "type": "string"
-          },
-          "folderId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Folderid"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "updatedAt": {
-            "title": "Updatedat",
-            "type": "string"
-          },
-          "updatedBy": {
-            "title": "Updatedby",
-            "type": "string"
-          }
-        },
-        "required": [
-          "etag",
-          "id",
-          "name",
-          "folderId",
-          "revision",
-          "createdBy",
-          "createdAt",
-          "updatedBy",
-          "updatedAt"
-        ],
-        "title": "SystemSummary",
         "type": "object"
       },
       "SystemTrace": {
@@ -70142,6 +70259,85 @@
           }
         },
         "summary": "Create a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/addables": {
+      "get": {
+        "operationId": "search_system_addables",
+        "parameters": [
+          {
+            "description": "Matches names; empty lists everything.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Matches names; empty lists everything.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system being edited: it and releases containing it are left out.",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system being edited: it and releases containing it are left out.",
+              "title": "System"
+            }
+          },
+          {
+            "description": "At most this many of each kind.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "At most this many of each kind.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemAddablePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search what a system can place: projects, ready devices, package releases",
         "tags": [
           "systems"
         ]

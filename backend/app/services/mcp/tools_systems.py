@@ -314,3 +314,24 @@ register(
         action="design",
     )
 )
+
+register(
+    Tool(
+        name="search_system_addables",
+        title="Search what a system can place",
+        description=(
+            "Projects, ready catalog devices and package releases matching q, each with the source an "
+            "add-occurrence op pins: a board at its branch tip, a device at its released revision, a package at "
+            "its system's latest release. Pass system to leave out that system and the releases that contain it. "
+            "Place one with apply_system_ops add-occurrence (id, name, kind, source)."
+        ),
+        input_schema=_object({
+            "q": {"type": "string", "maxLength": 200, "description": "Matches names; empty lists everything."},
+            "system": {"type": "string", "description": "The system you are editing."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many of each kind."},
+        }),
+        route=("get", f"{_SYSTEMS}/addables"),
+        args=lambda arguments: ({}, {k: arguments[k] for k in ("q", "system", "limit") if arguments.get(k)}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)

@@ -26,6 +26,9 @@ const LoginPage = lazy(() =>
 const AuthCallbackPage = lazy(() =>
     import('./components/auth-callback-page').then((module) => ({ default: module.AuthCallbackPage }))
 );
+const SystemPage = lazy(() =>
+    import('./features/systems/system-page').then((module) => ({ default: module.SystemPage }))
+);
 const Workspace = lazy(() =>
     import('./components/workspace').then((module) => ({ default: module.Workspace }))
 );
@@ -377,6 +380,10 @@ function App() {
                 <Route
                     path="/project/:projectId"
                     element={suspended(<ProjectDetailPage user={user} />)}
+                />
+                <Route
+                    path="/system/:systemId"
+                    element={suspended(<SystemPage user={user} />)}
                 />
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

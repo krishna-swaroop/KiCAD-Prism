@@ -34,6 +34,7 @@ CLI = {
     ("get", "/api/v1/systems/{system_id}/releases"): ["systems", "releases", "sys_1"],
     ("post", "/api/v1/systems/{system_id}/releases"): ["systems", "release", "sys_1"],
     ("post", "/api/v1/systems/{system_id}/icd"): ["systems", "icd", "sys_1"],
+    ("get", "/api/v1/systems/addables"): ["systems", "addables", "obc"],
     ("get", "/api/v1/catalog/components/{component_id}/device-interface"): ["catalog", "device", "c1"],
     ("get", "/api/v1/catalog/devices"): ["catalog", "devices"],
 }

@@ -1,4 +1,4 @@
-import { Blocks, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Blocks, Boxes, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 import { SupplyNavIcon } from "@/features/supply/supply-nav-icon";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,8 @@ interface WorkspaceSidebarProps {
   onSectionChange: (section: WorkspaceSection) => void;
   /** Whether the signed-in role may open Supply. The entry is hidden otherwise. */
   canOpenSupply?: boolean;
+  /** Whether System Builder is served. The entry is hidden otherwise. */
+  canOpenSystems?: boolean;
 }
 
 export function WorkspaceSidebar({
@@ -21,6 +23,7 @@ export function WorkspaceSidebar({
   onToggle,
   onSectionChange,
   canOpenSupply = false,
+  canOpenSystems = false,
 }: WorkspaceSidebarProps) {
   return (
     <aside
@@ -52,6 +55,18 @@ export function WorkspaceSidebar({
           <Folder className="h-4 w-4" />
           {!isCollapsed && <span>Projects</span>}
         </Button>
+
+        {canOpenSystems ? (
+          <Button
+            variant={section === "systems" ? "secondary" : "ghost"}
+            className={cn("w-full justify-start gap-2", isCollapsed && "justify-center px-2")}
+            onClick={() => onSectionChange("systems")}
+            aria-label="Systems"
+          >
+            <Boxes className="h-4 w-4" />
+            {!isCollapsed && <span>Systems</span>}
+          </Button>
+        ) : null}
 
         <Button
           variant={section === "library-manager" ? "secondary" : "ghost"}

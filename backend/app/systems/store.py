@@ -72,6 +72,19 @@ def _public(row: Any) -> dict[str, Any]:
     }
 
 
+def _listed(row: Any) -> dict[str, Any]:
+    """A list row: no document; counts only while they describe this revision; the latest release."""
+
+    system = _public(row)
+    del system["document"]
+    current = row["counts_revision"] is not None and int(row["counts_revision"]) == system["revision"]
+    system["counts"] = row["counts"] if current else None
+    system["latestRelease"] = None if row["release_number"] is None else {
+        "number": int(row["release_number"]), "label": row["release_label"],
+        "releasedAt": row["released_at"].isoformat()}
+    return system
+
+
 _RELEASE_COLUMNS = "system_id, number, label, system_revision, contains, view, released_by, released_at"
 
 
@@ -118,13 +131,29 @@ class SystemStore:
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT {_COLUMNS} FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
+                SELECT {_COLUMNS}, s.counts, s.counts_revision, r.number AS release_number,
+                       r.label AS release_label, r.released_at
+                FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
+                LEFT JOIN LATERAL (
+                    SELECT number, label, released_at FROM ws_system_releases
+                    WHERE system_id = s.id ORDER BY number DESC LIMIT 1
+                ) r ON true
                 WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
                 ORDER BY lower(s.name), s.id
                 """,
                 policy.folder_visibility_params(role),
             ).fetchall()
-        return [_public(row) for row in rows]
+        return [_listed(row) for row in rows]
+
+    def remember_counts(self, system_id: str, revision: int, counts: dict[str, int]) -> None:
+        """Keep an unfiltered, ready view's finding counts for the list, unless the system has moved on."""
+
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE ws_systems SET counts = %s, counts_revision = %s WHERE id = %s AND revision = %s",
+                (Jsonb(dict(counts)), revision, system_id, revision),
+            )
+            conn.commit()
 
     def read(self, role: Role, system_id: str) -> dict[str, Any]:
         with self._connect() as conn:

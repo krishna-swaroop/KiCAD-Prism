@@ -201,7 +201,9 @@ System Builder V4 (`PRISM_SYSTEMS_ENABLED`): `backend/app/api/systems.py` →
 `backend/app/systems/engine.py`, which gathers sources and calls
 `prism-kicad system` (`native/src/rs/prism-systems`: ops, derivation, trace,
 change review, releases and the cycle guard; cli-spec.md §5.11). Engine logic
-goes in Rust, not Python.
+goes in Rust, not Python. `backend/app/systems/addables.py` feeds the Add palette.
+UI: `frontend/src/features/systems/` (Systems section, the system page with its
+sheet, properties rail and Add palette).
 
 **Run a simulation (experimental, `PRISM_SIM_STUDIO_ENABLED`)**
 `backend/app/api/sim_studio.py` → `backend/app/sim_studio/service.py` (setups)
