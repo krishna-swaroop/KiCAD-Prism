@@ -6,7 +6,7 @@ describe("system ids and placing", () => {
   it("makes an unused id from the name and never reuses a retired one", () => {
     const used = usedIds({
       occurrences: [{ id: "obc", name: "OBC", kind: "board", source: {} }],
-      connections: [{ id: "obc-2" }],
+      connections: [{ id: "obc-2", kind: "b2b", a: { occ: "obc", conn: "J1" }, b: { occ: "x", conn: "J1" } }],
       retiredIds: ["obc-3"],
     });
     expect(newOccurrenceId("OBC", used)).toBe("obc-4");
