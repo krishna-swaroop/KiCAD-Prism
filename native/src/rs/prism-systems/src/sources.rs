@@ -281,7 +281,9 @@ pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
         .iter()
         .map(|occ| {
             let interface = match occ.kind {
-                Kind::Board => board_interface(occ, sources, &connector_mpns),
+                Kind::Board => {
+                    board_interface(occ, sources, &connector_mpns, &document.named_ends(&occ.id))
+                }
                 Kind::Device => device_interface(occ, sources),
                 Kind::Package => package_interface(occ, sources),
             };
@@ -290,7 +292,12 @@ pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
         .collect()
 }
 
-fn board_interface(occ: &Occurrence, sources: &Sources, connector_mpns: &[String]) -> Interface {
+fn board_interface(
+    occ: &Occurrence,
+    sources: &Sources,
+    connector_mpns: &[String],
+    named: &[String],
+) -> Interface {
     let Some(board) = sources.boards.get(&board_key(&occ.source)) else {
         return Interface::failed("not read");
     };
@@ -311,7 +318,7 @@ fn board_interface(occ: &Occurrence, sources: &Sources, connector_mpns: &[String
     Interface {
         status: Status::Ready,
         detail: None,
-        connectors: board::connectors(si, occurrences, connector_mpns, &[]),
+        connectors: board::connectors(si, occurrences, connector_mpns, named),
         device_errors: Vec::new(),
     }
 }

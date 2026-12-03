@@ -12,6 +12,7 @@ mod findings;
 pub mod geometry;
 mod mates;
 pub mod nets;
+mod parts;
 
 use crate::connector::{Connector, Datum, Owner, Pin};
 use crate::document::{Document, Source};
@@ -107,6 +108,7 @@ pub fn derive(
     let (mut connections, union) = mates::connections(&cx, &mut findings);
     let nets = nets::nets(&union, &mut connections);
     let exports = exports::exports(&cx, &mut findings);
+    parts::unresolved(&cx, &mut findings);
     let (findings, counts) = findings.finish();
     let pending = interfaces.values().any(|i| i.status == Status::Pending);
     View {

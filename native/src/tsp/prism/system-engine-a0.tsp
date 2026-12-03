@@ -92,6 +92,51 @@ enum SystemMappingBasis {
 
   /** The catalog pair's pin map. */
   pinMap: "pin-map",
+
+  /** The mapping the system's author set (`set-mapping`, D35). */
+  system,
+}
+
+/** How an authored mapping joins pins (D35). */
+enum SystemAuthoredMappingKind {
+  /** Each pin meets the pin with the same number. */
+  byNumber: "by-number",
+
+  /** The author's pin map. */
+  pinMap: "pin-map",
+}
+
+/** A pin mapping the system's author decided for a mate (D35). */
+model SystemAuthoredMapping {
+  /** By number or by pin map. */
+  kind: SystemAuthoredMappingKind;
+
+  /** A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`. */
+  pinMap?: Record<string>;
+}
+
+/** Which component a catalog import takes. */
+model SystemImportSelection {
+  /** The board component's reference designator. */
+  reference: string;
+}
+
+/** What resolves a finding when Prism can do it for the user (D35). */
+model SystemFindingAction {
+  /** `catalog-import`: the catalog's project import of one component. */
+  kind: "catalog-import";
+
+  /** The import scope. */
+  scope: "component";
+
+  /** The project to import from. */
+  projectId: string;
+
+  /** The commit the system pins. */
+  sourceRevision: string;
+
+  /** The component to import. */
+  selection: SystemImportSelection;
 }
 
 /** A finding's severity. */
@@ -567,6 +612,9 @@ model SystemViewConnection {
   /** Where the mapping came from; null when unmapped. */
   basis: SystemMappingBasis | null;
 
+  /** The authored mapping; null when the catalog decides. */
+  mapping: SystemAuthoredMapping | null;
+
   /** The catalog pair data; null when the parts are unknown or not paired. */
   pair: SystemPairData | null;
 
@@ -662,6 +710,9 @@ model SystemFinding {
 
   /** The ids it concerns, sorted. */
   items: string[];
+
+  /** What resolves it; null when only the user can. */
+  action: SystemFindingAction | null;
 
   /** Its acceptance; null when open. */
   accepted: SystemAcceptance | null;

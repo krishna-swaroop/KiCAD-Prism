@@ -64,8 +64,10 @@ register(
         title="Derive a system's view",
         description=(
             "A system's derived view: each occurrence's connectors, each B2B connection's pin mapping (from the "
-            "catalog pair's pin map or from the connectors' datums), system nets across boards, exports, and "
-            "findings with stable keys (accept one with apply_system_ops accept-finding). Narrow it with "
+            "catalog pair's pin map or from the connectors' datums, or authored with set-mapping), system nets "
+            "across boards, exports, and findings with stable keys (accept one with apply_system_ops "
+            "accept-finding). conn.part-unresolved names a connector part missing from the catalog, once per "
+            "MPN; its action is the catalog project import that files it. Narrow it with "
             "occurrence, connection, net or severity. status pending means a board is still being prepared: "
             "the view is partial, ask again after retryAfterSeconds."
         ),
@@ -194,7 +196,8 @@ register(
             "Apply a batch of ops to a system at the revision you read, all or nothing. Ops: add-occurrence "
             "(id, name, kind board|device|package, source), remove-occurrence, rename-occurrence, set-follow, "
             "accept-change (id, to: from system_changes), "
-            "connect (id, kind b2b, a {occ, conn}, b {occ, conn}), disconnect, add-subport (id, occ, conn, name, "
+            "connect (id, kind b2b, a {occ, conn}, b {occ, conn}), disconnect, set-mapping (id, mapping: "
+            "'by-number', {a pin: b pin} or null; decides a mate the catalog cannot map), add-subport (id, occ, conn, name, "
             "pins), rename-subport, set-subport-pins, delete-subport, export (id, name, end), rename-export, "
             "unexport, dismiss-suggestion, restore-suggestion, dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). You choose the ids: lowercase, unique in the system, "
