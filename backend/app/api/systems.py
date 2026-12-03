@@ -16,18 +16,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import changes as system_changes, store as system_store, view as system_view
+from app.systems import engine as system_engine, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
-_views: system_view.ViewService | None = None
+_engine: system_engine.Engine | None = None
 
 
-def _view_service() -> system_view.ViewService:
-    global _views
-    if _views is None:
-        _views = system_view.default_service()
-    return _views
+def _view_service() -> system_engine.Engine:
+    global _engine
+    if _engine is None:
+        _engine = system_engine.default_engine()
+    return _engine
 
 
 class SystemSummary(BaseModel):
@@ -150,8 +150,7 @@ def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_mat
                           dry_run=body.dryRun, actor=user.email, actor_type=user.auth_type,
                           now=datetime.now(timezone.utc).isoformat())
     if before is not None:
-        views = _view_service()
-        result["delta"] = system_view.delta(views.view(before), views.view(result))
+        result["delta"] = _view_service().view(result, baseline=before["document"])["delta"]
     return _with_etag(result, response)
 
 
@@ -168,12 +167,13 @@ def get_system_view(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     system = _store.read(user.role, system_id)
-    view = _view_service().view(system)
+    view = _view_service().view(system, filter={"occurrence": occurrence, "connection": connection, "net": net,
+                                                "severity": severity})
     response.headers["ETag"] = system["etag"]
     if view["status"] == "pending":
         response.status_code = 202
         response.headers["Retry-After"] = str(view["retryAfterSeconds"])
-    return system_view.filtered(view, occurrence=occurrence, connection=connection, net=net, severity=severity)
+    return view
 
 
 @router.get("/{system_id}/changes", response_model=SystemChanges, summary="Review a system's available changes")
@@ -185,7 +185,7 @@ def get_system_changes(
 ):
     system = _store.read(user.role, system_id)
     response.headers["ETag"] = system["etag"]
-    return system_changes.review(_view_service(), system, occurrence=occurrence)
+    return _view_service().changes(system, occurrence=occurrence)
 
 
 @router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates")

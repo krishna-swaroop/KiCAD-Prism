@@ -1,0 +1,300 @@
+"""The System Builder engine, in Rust: ``prism-kicad system`` (design note D21, cli-spec.md §5.11).
+
+The engine applies op batches and derives views, traces and change reviews. It
+reads nothing itself: this module gathers every source a request needs (board
+projections from their bundles, catalog facts, package releases, follow tips),
+writes one ``prism.system_engine.request.a0`` and returns the engine's result.
+The engine's logic lives in ``native/src/rs/prism-systems``; this module only
+reads, slims and wires.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from typing import Any, Callable, Iterable, Mapping
+
+from app.core import errors
+from app.services.design_bundle.errors import RETRY_AFTER_SECONDS, DesignDataFailed, DesignDataPending
+
+REQUEST_SCHEMA = "prism.system_engine.request.a0"
+RESULT_SCHEMA = "prism.system_engine.result.a0"
+#: Bound on one engine call. It is CPU work over a handful of boards; never network.
+TIMEOUT_SECONDS = 120.0
+SYSTEM_INTERFACE = "projections/system-interface.json"
+OCCURRENCES = "projections/occurrences.json"
+CONSUMER = "SYSTEMS"
+
+BoardReader = Callable[[str, str], tuple[dict[str, Any], dict[str, Any]]]
+CatalogReader = Callable[[list[str], list[tuple[str, str]]], dict[str, Any]]
+ReleaseReader = Callable[[str, int], dict[str, Any] | None]
+TipReader = Callable[[str], str | None]
+LatestReleaseReader = Callable[[str], int | None]
+Runner = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+class OpRefused(ValueError):
+    """Op ``index`` of the batch cannot be applied, for ``reason``."""
+
+    def __init__(self, index: int, op: str, reason: str, detail: str) -> None:
+        super().__init__(f"{op}: {detail}")
+        self.index, self.op, self.reason, self.detail = index, op, reason, detail
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"index": self.index, "op": self.op, "reason": self.reason, "detail": self.detail}
+
+
+def run_cli(request: dict[str, Any]) -> dict[str, Any]:
+    """One ``prism-kicad system --request`` call; the result's ``result`` member."""
+    from app.services.design_bundle import cli as bundle_cli
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix="prism-system-",
+                                     delete=False) as handle:
+        json.dump(request, handle, ensure_ascii=False, separators=(",", ":"))
+        path = handle.name
+    try:
+        document = bundle_cli.run(["system", "--request", path], timeout_seconds=TIMEOUT_SECONDS,
+                                  expect=RESULT_SCHEMA).document
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if document is None:  # pragma: no cover - the CLI contract guarantees one
+        raise RuntimeError("prism-kicad system printed no document")
+    return document["result"]
+
+
+def _text(document: Mapping[str, Any]) -> str:
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+
+
+def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
+    return {k: values[k] for k in keys if values.get(k) is not None}
+
+
+# ---------------------------------------------------------------- catalog facts in the engine's shape
+
+def _part(part: Mapping[str, Any]) -> dict[str, Any]:
+    return {**_present(part, ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError")),
+            "connector": bool(part.get("connector"))}
+
+
+def _device_connector(connector: Mapping[str, Any]) -> dict[str, Any]:
+    slim = _present(connector, ("name", "datum"))
+    if connector.get("part"):
+        slim["part"] = connector["part"]
+    slim["pins"] = [{"pin": str(p["pin"]), **_present(p, ("name", "type"))} for p in connector.get("pins") or []]
+    slim["pads"] = [{"pin": str(p["pin"]), "x": p["x"], "y": p["y"]} for p in connector.get("pads") or []]
+    return slim
+
+
+def _device(device: Mapping[str, Any]) -> dict[str, Any]:
+    interface = device.get("interface") or None
+    is_device = bool(device.get("found") and device.get("isDevice") and interface)
+    return {
+        "found": bool(device.get("found")),
+        "isDevice": is_device,
+        "connectors": [_device_connector(c) for c in (interface or {}).get("connectors") or []] if is_device else [],
+        "errors": [{"code": str(e.get("code") or ""), "message": str(e.get("message") or "")}
+                   for e in device.get("errors") or []],
+        **_present(device, ("latestReleased",)),
+    }
+
+
+def _pair(pair: Mapping[str, Any]) -> dict[str, Any]:
+    return _present(pair, ("matedGapMm", "matedGapTolMm", "keyRelation", "pinMap"))
+
+
+def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """``system_parts.gather``'s answer as the engine's ``SystemCatalog``."""
+    return {
+        "parts": {key: _part(part) for key, part in (facts.get("parts") or {}).items()},
+        "devices": {key: _device(device) for key, device in (facts.get("devices") or {}).items()},
+        "pairs": {key: _pair(pair) for key, pair in (facts.get("pairs") or {}).items() if pair},
+    }
+
+
+def release_exports(view: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored release view as the engine's ``SystemRelease``: its frozen exports."""
+    return {"exports": [{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}
+                        for export in view.get("exports") or []]}
+
+
+def mpns(system_interface: Mapping[str, Any]) -> list[str]:
+    """Every component MPN on a board, for the catalog lookup."""
+    return sorted({str(c["mpn"]) for c in system_interface.get("components", ()) if c.get("mpn")})
+
+
+def load_board(project_id: str, commit: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A board's two projections at ``commit``; raises ``DesignDataPending`` / ``DesignDataFailed``."""
+    from app.services.design_bundle import consumer
+
+    answer = consumer.bundle_read(CONSUMER, project_id, commit, (SYSTEM_INTERFACE, OCCURRENCES))
+    return answer.json(SYSTEM_INTERFACE), answer.json(OCCURRENCES)
+
+
+# ---------------------------------------------------------------- the engine
+
+
+class Engine:
+    """Gathers a system's sources and asks the engine; the readers are injected so tests feed sources directly."""
+
+    def __init__(self, *, read_board: BoardReader, read_catalog: CatalogReader, read_release: ReleaseReader,
+                 read_board_tip: TipReader = lambda project_id: None,
+                 read_latest_release: LatestReleaseReader = lambda system_id: None,
+                 run: Runner = run_cli) -> None:
+        self._read_board = read_board
+        self._read_catalog = read_catalog
+        self._read_release = read_release
+        self._read_board_tip = read_board_tip
+        self._read_latest_release = read_latest_release
+        self._run = run
+
+    # -- sources
+
+    def _board(self, project_id: str, commit: str) -> dict[str, Any]:
+        try:
+            si, occ = self._read_board(project_id, commit)
+        except DesignDataPending:
+            return {"status": "pending"}
+        except DesignDataFailed as failure:
+            return {"status": "failed", "detail": str(failure.detail)}
+        except errors.DomainError as failure:
+            return {"status": "failed", "detail": str(failure)}
+        return {"status": "ready", "systemInterface": si, "occurrences": occ}
+
+    def sources(self, document: Mapping[str, Any], *, candidates: bool = False) -> dict[str, Any]:
+        """Everything the engine reads for ``document``. With ``candidates``, also each newer source
+        (a followed board's tip, a device's latest released revision, a package's latest release)."""
+        occurrences = document.get("occurrences") or []
+        boards: dict[str, dict[str, Any]] = {}
+        tips: dict[str, str] = {}
+        for occ in (o for o in occurrences if o["kind"] == "board"):
+            source = occ["source"]
+            commits = [source["commit"]]
+            if source.get("follow"):
+                tip = self._read_board_tip(source["projectId"])
+                if tip:
+                    tips[source["projectId"]] = tip
+                    if candidates:
+                        commits.append(tip)
+            for commit in commits:
+                boards.setdefault(f"{source['projectId']}@{commit}", self._board(source["projectId"], commit))
+        releases: dict[str, dict[str, Any]] = {}
+        latest_releases: dict[str, int] = {}
+        for occ in (o for o in occurrences if o["kind"] == "package"):
+            system_id, pinned = occ["source"]["systemId"], int(occ["source"]["release"])
+            numbers = [pinned]
+            latest = self._read_latest_release(system_id)
+            if latest is not None:
+                latest_releases[system_id] = int(latest)
+                if candidates:
+                    numbers.append(int(latest))
+            for number in numbers:
+                release = self._read_release(system_id, number)
+                if release is not None:
+                    releases[f"{system_id}@{number}"] = release_exports(release)
+        return {"boards": boards, "releases": releases,
+                "catalog": catalog_facts(self._catalog(occurrences, boards, candidates)),
+                "tips": tips, "latestReleases": latest_releases}
+
+    def _catalog(self, occurrences: list[dict[str, Any]], boards: Mapping[str, Mapping[str, Any]],
+                 candidates: bool) -> dict[str, Any]:
+        wanted_mpns = sorted({m for b in boards.values() if b["status"] == "ready" for m in mpns(b["systemInterface"])})
+        devices = sorted({(o["source"]["componentId"], o["source"]["revisionId"])
+                          for o in occurrences if o["kind"] == "device"})
+        facts = self._read_catalog(wanted_mpns, devices)
+        if not candidates:
+            return facts
+        newer = sorted({(c, str(d.get("latestReleased"))) for c, r in devices
+                        for d in [(facts.get("devices") or {}).get(f"{c}|{r}") or {}]
+                        if d.get("latestReleased") and d["latestReleased"] != r})
+        return self._read_catalog(wanted_mpns, sorted({*devices, *newer})) if newer else facts
+
+    # -- operations
+
+    def view(self, system: Mapping[str, Any], *, filter: Mapping[str, Any] | None = None,
+             baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The derived view of a stored system (``store`` shape), with its id, revision and status; with
+        ``baseline``, also ``delta``, what changed from the baseline document (D25)."""
+        both = [*(system["document"].get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
+        operation: dict[str, Any] = {"kind": "view", "document": _text(system["document"]),
+                                     "sources": self.sources({"occurrences": both})}
+        if baseline is not None:
+            operation["baseline"] = _text(baseline)
+        wanted = {k: v for k, v in (filter or {}).items() if v}
+        if wanted:
+            operation["filter"] = wanted
+        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
+        view = result["view"]
+        pending = view["status"] == "pending"
+        answer = {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
+                  "retryAfterSeconds": RETRY_AFTER_SECONDS if pending else None, **view}
+        if "delta" in result:
+            answer["delta"] = result["delta"]
+        return answer
+
+    def trace(self, system: Mapping[str, Any], pin: str) -> dict[str, Any]:
+        """Every connector pin joined to ``pin`` (``occ/conn/number``) through local nets and mates."""
+        result = self._run({"schema": REQUEST_SCHEMA, "operation": {
+            "kind": "trace", "document": _text(system["document"]), "sources": self.sources(system["document"]),
+            "pin": pin}})
+        trace = result.get("trace")
+        if trace is None:
+            raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
+        return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
+
+    def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None) -> dict[str, Any]:
+        """Every available change of ``system``, or only ``occurrence``'s (design note §7, D19)."""
+        operation: dict[str, Any] = {"kind": "changes", "document": _text(system["document"]),
+                                     "sources": self.sources(system["document"], candidates=True)}
+        if occurrence:
+            operation["occurrence"] = occurrence
+        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
+        return {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
+                "changes": result["changes"]}
+
+
+def default_engine() -> Engine:
+    """The engine wired to the bundle store, the catalog and the workspace release table."""
+    from app.services.component_catalog_service import catalog_service
+    from app.services.workspace_connection import connect
+
+    def read_release(system_id: str, number: int) -> dict[str, Any] | None:
+        with connect() as conn:
+            row = conn.execute("SELECT view FROM ws_system_releases WHERE system_id = %s AND number = %s",
+                               (system_id, number)).fetchone()
+        return None if row is None else dict(row["view"] or {})
+
+    def read_latest_release(system_id: str) -> int | None:
+        with connect() as conn:
+            row = conn.execute("SELECT max(number) AS latest FROM ws_system_releases WHERE system_id = %s",
+                               (system_id,)).fetchone()
+        return None if row is None or row["latest"] is None else int(row["latest"])
+
+    return Engine(
+        read_board=load_board,
+        read_catalog=lambda wanted, devices: catalog_service.part_relations.system_parts(wanted, devices),
+        read_release=read_release,
+        read_board_tip=board_tip,
+        read_latest_release=read_latest_release,
+    )
+
+
+def board_tip(project_id: str) -> str | None:
+    """The tip of the branch a project imports, or None when it cannot be read (the board is not offered)."""
+    from app.services import project_revision
+    from app.services.workspace_service import workspace
+
+    row = workspace.get_project_by_id(project_id)
+    if not row:
+        return None
+    try:
+        return project_revision.resolve_commit(project_revision.locate(row), project_revision.default_ref(row))
+    except Exception:  # noqa: BLE001 - an unreadable checkout offers no change; the board itself still reads
+        return None
+
+
+__all__ = ["Engine", "OpRefused", "catalog_facts", "default_engine", "release_exports", "run_cli"]

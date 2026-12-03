@@ -20,6 +20,7 @@ from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems import document as system_document
+from app.systems.engine import OpRefused, run_cli
 
 ETAG_KIND = "system"
 EVENT_REVISED = "system.revised"
@@ -61,8 +62,10 @@ def _public(row: Any) -> dict[str, Any]:
 
 
 class SystemStore:
-    def __init__(self, connect: Callable[[], ContextManager[Any]] = workspace_connection) -> None:
+    def __init__(self, connect: Callable[[], ContextManager[Any]] = workspace_connection,
+                 run_engine: Callable[[dict[str, Any]], dict[str, Any]] = run_cli) -> None:
         self._connect = connect
+        self._run_engine = run_engine
 
     def _visible(self, conn: Any, role: Role, system_id: str, *, lock: bool = False) -> Any:
         row = conn.execute(
@@ -146,8 +149,9 @@ class SystemStore:
             if expected_revision is not None and expected_revision != revision:
                 raise StaleSystem(system_id, revision)
             try:
-                updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now)
-            except system_document.OpRefused as refused:
+                updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now,
+                                                    run=self._run_engine)
+            except OpRefused as refused:
                 raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
             changed = updated != row["document"]
             if dry_run or not changed:
