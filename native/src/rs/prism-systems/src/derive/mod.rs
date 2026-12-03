@@ -1,0 +1,171 @@
+//! The derived system view (PHASE1-DESIGN §5, §6). Pure: every input is already read.
+//!
+//! [`derive`] takes the stored document, each occurrence's interface and the
+//! catalog facts, and returns the view: occurrences with their source status and
+//! connectors; connections with each B2B mate's pin mapping (D16), from the
+//! pair's `pinMap` when it has one, else from geometry; system nets, the union
+//! of each occurrence's local nets through the mapped pins; exports with the
+//! pins each exposes; and findings (§6), each with a stable key.
+
+mod exports;
+mod findings;
+pub mod geometry;
+mod mates;
+pub mod nets;
+
+use crate::connector::{Connector, Datum, Owner, Pin};
+use crate::document::{Document, Source};
+use crate::out::{ConnectorOut, OccurrenceOut, PartRef, Severity, View};
+use crate::sources::{Catalog, Interface, Interfaces, Part, Status};
+use crate::text::{connected, prefix, py_str, token};
+use findings::Findings;
+use std::collections::BTreeMap;
+
+/// What every section of the derivation reads.
+pub(crate) struct Context<'a> {
+    pub document: &'a Document,
+    pub interfaces: &'a Interfaces,
+    pub catalog: &'a Catalog,
+}
+
+impl<'a> Context<'a> {
+    pub(crate) fn interface(&self, occ: &str) -> Option<&'a Interface> {
+        self.interfaces.get(occ)
+    }
+
+    pub(crate) fn ready(&self, occ: &str) -> bool {
+        self.interface(occ).is_some_and(|i| i.status == Status::Ready)
+    }
+
+    pub(crate) fn connector(&self, occ: &str, name: &str) -> Option<&'a Connector> {
+        self.interface(occ)?.connector(name)
+    }
+
+    /// The occurrence's display name (its id when the document has no such occurrence).
+    pub(crate) fn name(&self, occ: &str) -> String {
+        self.document.occurrence(occ).map_or_else(|| occ.to_owned(), |o| o.name.clone())
+    }
+
+    pub(crate) fn part(&self, connector: &Connector) -> Option<&'a Part> {
+        part(connector, self.catalog)
+    }
+}
+
+/// The connector's catalog part, by its MPN.
+pub(crate) fn part<'a>(connector: &Connector, catalog: &'a Catalog) -> Option<&'a Part> {
+    let mpn = connector.mpn.as_deref().unwrap_or("").trim().to_lowercase();
+    if mpn.is_empty() { None } else { catalog.parts.get(&mpn) }
+}
+
+/// A board connector's catalog datum; a device's (or a package port's) own (§5.2).
+pub(crate) fn datum<'a>(connector: &'a Connector, part: Option<&'a Part>) -> Option<&'a Datum> {
+    if connector.owner == Owner::Board { part.and_then(|p| p.datum.as_ref()) } else { connector.datum.as_ref() }
+}
+
+/// `occ/conn/pin`.
+pub fn pin_key(occ: &str, conn: &str, pin: &str) -> String {
+    format!("{occ}/{conn}/{pin}")
+}
+
+/// A connected pin's local net (shared by every pin on it), else the pin itself.
+pub fn node(occ: &str, conn: &str, pin: &Pin) -> String {
+    match pin.net.as_deref() {
+        Some(net) if connected(Some(net)) => format!("{occ}#{net}"),
+        _ => pin_key(occ, conn, &pin.number),
+    }
+}
+
+/// The view of `document`. `changes`: occurrence id → newer source, raised as `change.available`.
+pub fn derive(document: &Document, interfaces: &Interfaces, catalog: &Catalog,
+              changes: &BTreeMap<String, Source>) -> View {
+    let cx = Context { document, interfaces, catalog };
+    let mut findings = Findings::new(&document.accepted_findings);
+    let occurrences = document.occurrences.iter().map(|occ| occurrence(&cx, occ, changes, &mut findings)).collect();
+    let (mut connections, union) = mates::connections(&cx, &mut findings);
+    let nets = nets::nets(&union, &mut connections);
+    let exports = exports::exports(&cx, &mut findings);
+    let (findings, counts) = findings.finish();
+    let pending = interfaces.values().any(|i| i.status == Status::Pending);
+    View {
+        status: if pending { "pending" } else { "ready" },
+        occurrences,
+        connections,
+        nets,
+        exports,
+        findings,
+        counts,
+    }
+}
+
+fn not_read() -> Interface {
+    Interface { status: Status::Failed, detail: Some("not read".to_owned()), connectors: Vec::new(), device_errors: Vec::new() }
+}
+
+fn occurrence(cx: &Context<'_>, occ: &crate::document::Occurrence, changes: &BTreeMap<String, Source>,
+              findings: &mut Findings<'_>) -> OccurrenceOut {
+    let fallback = not_read();
+    let source = cx.interface(&occ.id).unwrap_or(&fallback);
+    let id = occ.id.as_str();
+    match source.status {
+        Status::Pending => findings.add("source.pending", Severity::Info, id, format!("{} is still being prepared", occ.name), [id]),
+        Status::Failed => {
+            let detail = source.detail.as_deref().filter(|d| !d.is_empty()).unwrap_or("cannot be read");
+            findings.add("source.failed", Severity::Error, id, format!("{}: {detail}", occ.name), [id]);
+        }
+        Status::Ready => {}
+    }
+    for error in &source.device_errors {
+        let message = error.message.clone().or_else(|| error.code.clone()).unwrap_or_default();
+        findings.add("device.not-ready", Severity::Error, id, format!("{}: {message}", occ.name), [id]);
+    }
+    let change = changes.get(id).cloned();
+    if let Some(candidate) = &change {
+        let (field, from, to) = change_fields(&occ.source, candidate);
+        findings.add(
+            "change.available",
+            Severity::Info,
+            &format!("{id}:{}", token(&to)),
+            format!("{}: {field} {} → {} is ready for review", occ.name, prefix(&from, 12), prefix(&to, 12)),
+            [id],
+        );
+    }
+    OccurrenceOut {
+        id: occ.id.clone(),
+        name: occ.name.clone(),
+        kind: occ.kind.as_str(),
+        source: occ.source.clone(),
+        status: source.status.as_str(),
+        change,
+        connectors: source.connectors.iter().map(|c| public(c, cx.part(c))).collect(),
+    }
+}
+
+/// The field a candidate moves, and its pinned and offered values as text.
+pub(crate) fn change_fields(pinned: &Source, candidate: &Source) -> (&'static str, String, String) {
+    let text = |value: &Option<String>| value.clone().unwrap_or_else(|| "None".to_owned());
+    if candidate.commit.is_some() {
+        ("commit", text(&pinned.commit), text(&candidate.commit))
+    } else if candidate.revision_id.is_some() {
+        ("revisionId", text(&pinned.revision_id), text(&candidate.revision_id))
+    } else {
+        let number = |n: Option<i64>| n.map_or_else(|| "None".to_owned(), |n| py_str(&n.into()));
+        ("release", number(pinned.release), number(candidate.release))
+    }
+}
+
+fn public(connector: &Connector, part: Option<&Part>) -> ConnectorOut {
+    ConnectorOut {
+        name: connector.name.clone(),
+        mpn: connector.mpn.clone().filter(|m| !m.is_empty()),
+        part: part.map(|p| PartRef {
+            component_id: p.component_id.clone(),
+            mpn: p.mpn.clone(),
+            name: p.name.clone(),
+            manufacturer: p.manufacturer.clone(),
+        }),
+        mount: connector.mount.clone().filter(|m| !m.is_empty()).or_else(|| part.and_then(|p| p.mount.clone())),
+        has_datum: datum(connector, part).is_some(),
+        pin_count: connector.pins.len(),
+        pins: connector.pins.iter().map(Into::into).collect(),
+    }
+}

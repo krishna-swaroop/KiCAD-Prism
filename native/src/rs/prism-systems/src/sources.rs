@@ -1,0 +1,402 @@
+//! What the engine is given about each occurrence's source, and each occurrence's
+//! interface built from it (PHASE1-DESIGN §5). The caller reads boards, the
+//! catalog and releases; nothing here does I/O.
+//!
+//! The pool is keyed by source, not by occurrence, so one request can carry both
+//! a pinned source and the newer one a change review derives against.
+
+use crate::board::{self, Occurrences, SystemInterface};
+use crate::connector::{Connector, Datum, Owner, Pad, Pin};
+use crate::document::{Document, Kind, Occurrence, Source};
+use crate::text::py_str;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+/// Every source the request's documents pin or are offered.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sources {
+    /// `projectId@commit` → the board at that commit.
+    #[serde(default)]
+    pub boards: BTreeMap<String, BoardSource>,
+    /// `systemId@release` → the release's frozen exports; an absent key is a release that does not exist.
+    #[serde(default)]
+    pub releases: BTreeMap<String, Release>,
+    #[serde(default)]
+    pub catalog: Catalog,
+    /// `projectId` → the tip of the branch a followed board imports.
+    #[serde(default)]
+    pub tips: BTreeMap<String, String>,
+    /// `systemId` → its latest release number.
+    #[serde(default)]
+    pub latest_releases: BTreeMap<String, i64>,
+}
+
+/// How far a source could be read.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ready,
+    Pending,
+    Failed,
+}
+
+impl Status {
+    /// The status as the view spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Ready => "ready",
+            Status::Pending => "pending",
+            Status::Failed => "failed",
+        }
+    }
+}
+
+/// A board at one commit: its two projections when ready.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardSource {
+    pub status: Status,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub system_interface: Option<SystemInterface>,
+    #[serde(default)]
+    pub occurrences: Option<Occurrences>,
+}
+
+/// A system release as a nesting system reads it: its frozen exports (D31).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Release {
+    #[serde(default)]
+    pub exports: Vec<ReleaseExport>,
+}
+
+/// One frozen export: the package's port.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ReleaseExport {
+    pub name: String,
+    #[serde(default)]
+    pub pins: Vec<ReleasePin>,
+    #[serde(default)]
+    pub connector: Option<Frozen>,
+}
+
+/// A port pin with the inner system's net.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ReleasePin {
+    pub number: Value,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub net: Option<String>,
+}
+
+/// What a release freezes for a port: the connector's part, mount, datum and pads.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Frozen {
+    #[serde(default)]
+    pub mpn: Option<String>,
+    #[serde(default)]
+    pub mount: Option<String>,
+    #[serde(default)]
+    pub datum: Option<Datum>,
+    #[serde(default)]
+    pub pads: Vec<Pad>,
+}
+
+/// The catalog facts a view needs (`catalog.system_parts.gather`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Catalog {
+    /// `lower(mpn)` → the one active part with that MPN.
+    #[serde(default)]
+    pub parts: BTreeMap<String, Part>,
+    /// `componentId|revisionId` → the device revision.
+    #[serde(default)]
+    pub devices: BTreeMap<String, Device>,
+    /// `a|b` → the pair data seen from part `a`.
+    #[serde(default)]
+    pub pairs: BTreeMap<String, Pair>,
+}
+
+/// A catalog part.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub component_id: String,
+    pub mpn: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub manufacturer: Option<String>,
+    #[serde(default)]
+    pub connector: bool,
+    #[serde(default)]
+    pub mount: Option<String>,
+    #[serde(default)]
+    pub datum: Option<Datum>,
+    #[serde(default)]
+    pub datum_error: Option<String>,
+}
+
+/// A device revision.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    #[serde(default)]
+    pub found: bool,
+    #[serde(default)]
+    pub is_device: bool,
+    #[serde(default)]
+    pub interface: Option<DeviceInterface>,
+    #[serde(default)]
+    pub errors: Vec<DeviceError>,
+    #[serde(default)]
+    pub latest_released: Option<String>,
+}
+
+/// A device's stored interface (P1-03).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct DeviceInterface {
+    #[serde(default)]
+    pub connectors: Vec<DeviceConnector>,
+}
+
+/// One device connector.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DeviceConnector {
+    pub name: String,
+    #[serde(default)]
+    pub part: Option<String>,
+    #[serde(default)]
+    pub datum: Option<Datum>,
+    #[serde(default)]
+    pub pins: Vec<DevicePin>,
+    #[serde(default)]
+    pub pads: Vec<DevicePad>,
+}
+
+/// One device connector pin.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DevicePin {
+    pub pin: Value,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+}
+
+/// One device connector pad, in the connector's frame.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DevicePad {
+    pub pin: Value,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A release-blocking device error.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DeviceError {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Pair data seen from one part (D16, D29).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pair {
+    #[serde(default)]
+    pub mated_gap_mm: Option<f64>,
+    #[serde(default)]
+    pub mated_gap_tol_mm: Option<f64>,
+    #[serde(default)]
+    pub key_relation: Option<String>,
+    /// This part's pin → the partner's pin, in the catalog's order.
+    #[serde(default)]
+    pub pin_map: Option<Map<String, Value>>,
+}
+
+/// One occurrence's interface.
+#[derive(Clone, Debug)]
+pub struct Interface {
+    pub status: Status,
+    pub detail: Option<String>,
+    pub connectors: Vec<Connector>,
+    pub device_errors: Vec<DeviceError>,
+}
+
+impl Interface {
+    fn failed(detail: impl Into<String>) -> Self {
+        Self { status: Status::Failed, detail: Some(detail.into()), connectors: Vec::new(), device_errors: Vec::new() }
+    }
+
+    /// The connector with this name.
+    pub fn connector(&self, name: &str) -> Option<&Connector> {
+        self.connectors.iter().find(|c| c.name == name)
+    }
+}
+
+/// `occurrence id` → its interface.
+pub type Interfaces = BTreeMap<String, Interface>;
+
+/// The pool key of a board source.
+pub fn board_key(source: &Source) -> String {
+    format!("{}@{}", source.project_id.as_deref().unwrap_or(""), source.commit.as_deref().unwrap_or(""))
+}
+
+/// The catalog key of a device source.
+pub fn device_key(source: &Source) -> String {
+    format!("{}|{}", source.component_id.as_deref().unwrap_or(""), source.revision_id.as_deref().unwrap_or(""))
+}
+
+/// The pool key of a package source.
+pub fn release_key(source: &Source) -> String {
+    format!("{}@{}", source.system_id.as_deref().unwrap_or(""), source.release.unwrap_or(0))
+}
+
+/// Every occurrence's interface.
+pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
+    let connector_mpns: Vec<String> = sources
+        .catalog
+        .parts
+        .iter()
+        .filter(|(_, part)| part.connector)
+        .map(|(key, _)| crate::text::casefold(key.trim()))
+        .collect();
+    document
+        .occurrences
+        .iter()
+        .map(|occ| {
+            let interface = match occ.kind {
+                Kind::Board => board_interface(occ, sources, &connector_mpns),
+                Kind::Device => device_interface(occ, sources),
+                Kind::Package => package_interface(occ, sources),
+            };
+            (occ.id.clone(), interface)
+        })
+        .collect()
+}
+
+fn board_interface(occ: &Occurrence, sources: &Sources, connector_mpns: &[String]) -> Interface {
+    let Some(board) = sources.boards.get(&board_key(&occ.source)) else {
+        return Interface::failed("not read");
+    };
+    let (Status::Ready, Some(si), Some(occurrences)) = (board.status, &board.system_interface, &board.occurrences) else {
+        let detail = (board.status != Status::Pending).then(|| board.detail.clone().unwrap_or_default());
+        let mut interface = Interface::failed("");
+        interface.status = if board.status == Status::Pending { Status::Pending } else { Status::Failed };
+        interface.detail = detail;
+        return interface;
+    };
+    Interface {
+        status: Status::Ready,
+        detail: None,
+        connectors: board::connectors(si, occurrences, connector_mpns, &[]),
+        device_errors: Vec::new(),
+    }
+}
+
+fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
+    let device = sources.catalog.devices.get(&device_key(&occ.source)).cloned().unwrap_or_default();
+    if !device.found {
+        return Interface::failed("the catalog revision is not on this part");
+    }
+    let Some(interface) = device.interface.filter(|_| device.is_device) else {
+        let mut failed = Interface::failed("the part is not a system device");
+        failed.device_errors = device.errors;
+        return failed;
+    };
+    Interface {
+        status: Status::Ready,
+        detail: None,
+        connectors: interface.connectors.iter().map(device_connector).collect(),
+        device_errors: device.errors,
+    }
+}
+
+fn device_connector(c: &DeviceConnector) -> Connector {
+    Connector {
+        name: c.name.clone(),
+        owner: Owner::Device,
+        mpn: c.part.clone().filter(|p| !p.is_empty()),
+        mount: None,
+        datum: c.datum.clone(),
+        detected: true,
+        pins: c
+            .pins
+            .iter()
+            .map(|p| Pin {
+                number: py_str(&p.pin),
+                name: Some(p.name.clone().unwrap_or_default()),
+                kind: Some(p.kind.clone().unwrap_or_default()),
+                net: None,
+                device: true,
+            })
+            .collect(),
+        pads: c.pads.iter().map(|p| Pad { pin: py_str(&p.pin), x: p.x, y: p.y }).collect(),
+    }
+}
+
+/// A release's exports as the package's ports (D31).
+fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
+    let Some(release) = sources.releases.get(&release_key(&occ.source)) else {
+        return Interface::failed(format!("release {} does not exist", occ.source.release.unwrap_or(0)));
+    };
+    let mut connectors = Vec::new();
+    for export in &release.exports {
+        let frozen = export.connector.clone();
+        let port = Connector {
+            name: export.name.clone(),
+            owner: Owner::Package,
+            mpn: frozen.as_ref().and_then(|f| f.mpn.clone()),
+            mount: frozen.as_ref().and_then(|f| f.mount.clone()),
+            datum: frozen.as_ref().and_then(|f| f.datum.clone()),
+            detected: true,
+            pins: export
+                .pins
+                .iter()
+                .map(|p| Pin { number: py_str(&p.number), name: p.name.clone(), kind: p.kind.clone(), net: p.net.clone(), device: false })
+                .collect(),
+            pads: frozen.map(|f| f.pads).unwrap_or_default(),
+        };
+        crate::connector::put(&mut connectors, port);
+    }
+    Interface { status: Status::Ready, detail: None, connectors, device_errors: Vec::new() }
+}
+
+/// `occurrence id` → newer source (D19): a followed board's branch tip, a device's
+/// latest released revision, a package's latest release. Only what differs from the pin.
+pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, Source> {
+    let mut found = BTreeMap::new();
+    for occ in &document.occurrences {
+        let source = &occ.source;
+        let candidate = match occ.kind {
+            Kind::Board if source.follow == Some(true) => board_candidate(source, sources),
+            Kind::Device => {
+                let device = sources.catalog.devices.get(&device_key(source));
+                let latest = device.and_then(|d| d.latest_released.clone()).filter(|l| !l.is_empty());
+                latest.filter(|l| Some(l) != source.revision_id.as_ref()).map(|l| Source { revision_id: Some(l), ..Source::default() })
+            }
+            Kind::Package => {
+                let latest = source.system_id.as_ref().and_then(|s| sources.latest_releases.get(s)).copied();
+                latest.filter(|l| *l > source.release.unwrap_or(0)).map(|l| Source { release: Some(l), ..Source::default() })
+            }
+            Kind::Board => None,
+        };
+        if let Some(candidate) = candidate {
+            found.insert(occ.id.clone(), candidate);
+        }
+    }
+    found
+}
+
+fn board_candidate(source: &Source, sources: &Sources) -> Option<Source> {
+    let tip = source.project_id.as_ref().and_then(|p| sources.tips.get(p)).filter(|t| !t.is_empty())?;
+    let commit = source.commit.as_deref().unwrap_or("");
+    (!tip.starts_with(commit)).then(|| Source { commit: Some(tip.clone()), ..Source::default() })
+}

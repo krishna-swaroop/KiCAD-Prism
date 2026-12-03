@@ -855,6 +855,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-systems"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "serde",
+ "serde_json",
+ "unicode-casefold",
+]
+
+[[package]]
 name = "prism-vendors"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,521 @@
+//! The ops that edit a system document (PHASE1-DESIGN §4.3), all or nothing.
+//!
+//! A refused op names its index and a reason code, so a client can repair its
+//! plan (§14.2 rule 6). Refusals cover only what cannot be stored: unknown or
+//! reused ids, ends that name nothing, a kind phase 1 cannot create. What the
+//! derivation can judge is left to its findings. Ids are chosen by the client
+//! (D26), lowercase, unique in the system and never reused: every removed id
+//! goes to `retiredIds`.
+
+use crate::document::{AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport};
+use crate::text::py_str;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// Connection kinds a document may hold.
+pub const CONNECTION_KINDS: [&str; 2] = ["b2b", "harness"];
+/// The longest name, in characters.
+pub const MAX_NAME: usize = 120;
+/// The longest acceptance note, in characters.
+pub const MAX_NOTE: usize = 2000;
+/// A stored document larger than this is refused, in characters of ASCII-escaped compact JSON.
+pub const MAX_DOCUMENT_CHARS: usize = 2 * 1024 * 1024;
+/// Ops whose derivation lands in a later work package.
+pub const LATER_OPS: [(&str, &str); 2] = [("accept-suggestions", "P1-14"), ("accept-subport-suggestion", "P1-15")];
+
+/// Op `index` of the batch cannot be applied, for `reason`. `index` is −1 for an empty batch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Refusal {
+    pub index: i64,
+    pub op: String,
+    pub reason: String,
+    pub detail: String,
+}
+
+/// Why one op is refused, before the batch adds the op's index and name.
+#[derive(Debug)]
+pub(crate) struct Reject {
+    reason: &'static str,
+    detail: String,
+}
+
+fn reject(reason: &'static str, detail: impl Into<String>) -> Reject {
+    Reject { reason, detail: detail.into() }
+}
+
+type Step<T = ()> = Result<T, Reject>;
+type Op = Map<String, Value>;
+
+/// The document after every op in `ops`, in order. The first op that cannot be applied refuses the batch.
+pub fn apply(document: &Document, ops: &[Value], actor: &str, now: &str) -> Result<Document, Refusal> {
+    let mut batch = Batch { doc: document.clone(), actor, now };
+    for (index, raw) in ops.iter().enumerate() {
+        let index = i64::try_from(index).unwrap_or(i64::MAX);
+        let refuse = |name: &str, reason: &str, detail: String| Refusal {
+            index,
+            op: name.to_owned(),
+            reason: reason.to_owned(),
+            detail,
+        };
+        let Some((op, name)) = raw.as_object().and_then(|op| op.get("op")?.as_str().map(|n| (op, n))) else {
+            let name = raw.as_object().map_or_else(|| "None".to_owned(), |op| py_str(op.get("op").unwrap_or(&Value::Null)));
+            return Err(refuse(&name, "invalid", "each op is an object with an 'op' name".to_owned()));
+        };
+        if let Some((_, package)) = LATER_OPS.iter().find(|(later, _)| *later == name) {
+            return Err(refuse(name, "op-not-available", format!("{name} arrives with {package}")));
+        }
+        let Some(handler) = handler(name) else {
+            return Err(refuse(name, "unknown-op", format!("unknown op {name}")));
+        };
+        handler(&mut batch, op).map_err(|r| refuse(name, r.reason, r.detail))?;
+    }
+    if document_chars(&batch.doc) > MAX_DOCUMENT_CHARS {
+        let last = i64::try_from(ops.len()).unwrap_or(i64::MAX) - 1;
+        return Err(Refusal {
+            index: last,
+            op: "batch".to_owned(),
+            reason: "too-large".to_owned(),
+            detail: "the system document would exceed 2 MB".to_owned(),
+        });
+    }
+    Ok(batch.doc)
+}
+
+type Handler = fn(&mut Batch<'_>, &Op) -> Step;
+
+fn handler(name: &str) -> Option<Handler> {
+    let found: Handler = match name {
+        "add-occurrence" => add_occurrence,
+        "remove-occurrence" => remove_occurrence,
+        "rename-occurrence" => rename_occurrence,
+        "set-follow" => set_follow,
+        "accept-change" => accept_change,
+        "connect" => connect,
+        "disconnect" => disconnect,
+        "add-subport" => add_subport,
+        "rename-subport" => rename_subport,
+        "set-subport-pins" => set_subport_pins,
+        "delete-subport" => delete_subport,
+        "dismiss-subport-suggestion" => dismiss_subport_suggestion,
+        "export" => export,
+        "rename-export" => rename_export,
+        "unexport" => unexport,
+        "dismiss-suggestion" => dismiss_suggestion,
+        "restore-suggestion" => restore_suggestion,
+        "accept-finding" => accept_finding,
+        "unaccept-finding" => unaccept_finding,
+        "set-layout" => set_layout,
+        _ => return None,
+    };
+    Some(found)
+}
+
+/// Python's `len(json.dumps(doc, separators=(",", ":")))`: non-ASCII characters count as `\uXXXX` escapes.
+fn document_chars(doc: &Document) -> usize {
+    let text = serde_json::to_string(doc).unwrap_or_default();
+    text.chars().map(|c| if c.is_ascii() { 1 } else { 6 * c.len_utf16() }).sum()
+}
+
+// ------------------------------------------------------------------ field checks
+
+fn text(value: Option<&Value>, field: &str, limit: usize) -> Step<String> {
+    let trimmed = value.and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let Some(text) = trimmed else {
+        return Err(reject("invalid", format!("{field} must be non-empty text")));
+    };
+    if text.chars().count() > limit {
+        return Err(reject("invalid", format!("{field} is longer than {limit} characters")));
+    }
+    Ok(text.to_owned())
+}
+
+fn name(op: &Op, field: &str) -> Step<String> {
+    text(op.get(field), field, MAX_NAME)
+}
+
+fn flag(value: Option<&Value>, field: &str) -> Step<bool> {
+    value.and_then(Value::as_bool).ok_or_else(|| reject("invalid", format!("{field} must be true or false")))
+}
+
+/// `^[a-z]+(?:[.-][a-z0-9]+)*:\S{1,400}$`
+fn is_key(value: &str) -> bool {
+    let Some((head, tail)) = value.split_once(':') else { return false };
+    let mut parts = head.split(['.', '-']);
+    let first_ok = parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase()));
+    let rest_ok = parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+    let count = tail.chars().count();
+    first_ok && rest_ok && (1..=400).contains(&count) && !tail.chars().any(char::is_whitespace)
+}
+
+fn key(op: &Op) -> Step<String> {
+    match op.get("key").and_then(Value::as_str) {
+        Some(value) if is_key(value) => Ok(value.to_owned()),
+        _ => Err(reject("invalid", "key must be a finding or suggestion key such as sug:a/J1~b/J2")),
+    }
+}
+
+/// `^[a-z][a-z0-9-]{0,47}$`
+fn is_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 48
+        && bytes[0].is_ascii_lowercase()
+        && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// `^[0-9a-f]{7,64}$`
+pub(crate) fn is_commit(value: &str) -> bool {
+    (7..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A JSON integer of at least 1 (not a float, not a boolean).
+fn release_number(value: Option<&Value>) -> Option<i64> {
+    value.filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64).filter(|n| *n >= 1)
+}
+
+fn source(kind: Kind, value: Option<&Value>) -> Step<Source> {
+    let Some(value) = value.and_then(Value::as_object) else {
+        return Err(reject("invalid", "source must be an object"));
+    };
+    match kind {
+        Kind::Board => {
+            let commit = value.get("commit").and_then(Value::as_str).filter(|c| is_commit(c));
+            let Some(commit) = commit else {
+                return Err(reject("invalid", "a board source pins a commit (D19): 7-64 lowercase hex characters"));
+            };
+            let project = text(value.get("projectId"), "source.projectId", MAX_NAME)?;
+            let follow = flag(Some(value.get("follow").unwrap_or(&Value::Bool(false))), "source.follow")?;
+            Ok(Source { project_id: Some(project), commit: Some(commit.to_owned()), follow: Some(follow), ..Source::default() })
+        }
+        Kind::Device => Ok(Source {
+            component_id: Some(text(value.get("componentId"), "source.componentId", MAX_NAME)?),
+            revision_id: Some(text(value.get("revisionId"), "source.revisionId", MAX_NAME)?),
+            ..Source::default()
+        }),
+        Kind::Package => {
+            let Some(release) = release_number(value.get("release")) else {
+                return Err(reject("invalid", "a package source pins a release number (D19)"));
+            };
+            let system = text(value.get("systemId"), "source.systemId", MAX_NAME)?;
+            Ok(Source { system_id: Some(system), release: Some(release), ..Source::default() })
+        }
+    }
+}
+
+fn pins(value: Option<&Value>) -> Step<Vec<String>> {
+    let invalid = || reject("invalid", "pins must be a non-empty list of pin numbers");
+    let items = value.and_then(Value::as_array).filter(|a| !a.is_empty()).ok_or_else(invalid)?;
+    let mut found: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let pin = item.as_str().map(str::trim).filter(|p| !p.is_empty()).ok_or_else(invalid)?;
+        found.push(pin.to_owned());
+    }
+    let mut unique = found.clone();
+    unique.sort();
+    unique.dedup();
+    if unique.len() != found.len() {
+        return Err(reject("invalid", "a pin is listed twice"));
+    }
+    Ok(found)
+}
+
+// ------------------------------------------------------------------ the batch
+
+trait Item {
+    fn id(&self) -> &str;
+}
+
+macro_rules! item {
+    ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> &str { &self.id } })* };
+}
+item!(Occurrence, Connection, Subport, Export);
+
+fn position<T: Item>(items: &[T], id: Option<&Value>, label: &str) -> Step<usize> {
+    let wanted = id.and_then(Value::as_str);
+    items
+        .iter()
+        .position(|item| Some(item.id()) == wanted)
+        .ok_or_else(|| reject("not-found", format!("no {label} {}", py_str(id.unwrap_or(&Value::Null)))))
+}
+
+struct Batch<'a> {
+    doc: Document,
+    actor: &'a str,
+    now: &'a str,
+}
+
+impl Batch<'_> {
+    fn live_ids(&self) -> Vec<&str> {
+        let d = &self.doc;
+        d.occurrences.iter().map(Item::id)
+            .chain(d.connections.iter().map(Item::id))
+            .chain(d.subports.iter().map(Item::id))
+            .chain(d.exports.iter().map(Item::id))
+            .collect()
+    }
+
+    fn new_id(&self, value: Option<&Value>) -> Step<String> {
+        let Some(id) = value.and_then(Value::as_str).filter(|v| is_id(v)) else {
+            return Err(reject("invalid-id", "ids are lowercase letters, digits and '-', starting with a letter"));
+        };
+        if self.live_ids().contains(&id) {
+            return Err(reject("id-taken", format!("{id} is already used in this system")));
+        }
+        if self.doc.retired_ids.iter().any(|r| r == id) {
+            return Err(reject("id-retired", format!("{id} was used before; ids are never reused")));
+        }
+        Ok(id.to_owned())
+    }
+
+    fn retire(&mut self, id: String) {
+        self.doc.layout.shift_remove(&id);
+        self.doc.retired_ids.push(id);
+    }
+
+    /// `{occ, conn, subport?}`; `whole` refuses a sub-port (a B2B joins whole connectors, D32).
+    fn end(&self, value: Option<&Value>, field: &str, whole: bool) -> Step<End> {
+        let Some(value) = value.and_then(Value::as_object) else {
+            return Err(reject("invalid", format!("{field} must be an object {{occ, conn}}")));
+        };
+        let occ = self.doc.occurrences[position(&self.doc.occurrences, value.get("occ"), "occurrence")?].id.clone();
+        let conn = text(value.get("conn"), &format!("{field}.conn"), MAX_NAME)?;
+        let subport = match value.get("subport") {
+            None | Some(Value::Null) => None,
+            Some(id) => {
+                if whole {
+                    return Err(reject("subport-not-allowed", "a B2B connection joins whole connectors (D32)"));
+                }
+                let subport = &self.doc.subports[position(&self.doc.subports, Some(id), "sub-port")?];
+                if (subport.occ.as_str(), subport.conn.as_str()) != (occ.as_str(), conn.as_str()) {
+                    return Err(reject("subport-mismatch",
+                                      format!("sub-port {} is on {}/{}", subport.id, subport.occ, subport.conn)));
+                }
+                Some(subport.id.clone())
+            }
+        };
+        Ok(End { occ, conn, subport })
+    }
+
+    /// Connections and exports that use the occurrence or the sub-port.
+    fn users(&self, occ: Option<&str>, subport: Option<&str>) -> Vec<String> {
+        let uses = |end: &End| Some(end.occ.as_str()) == occ || (subport.is_some() && end.subport.as_deref() == subport);
+        let connections = self.doc.connections.iter().filter(|c| uses(&c.a) || uses(&c.b)).map(|c| c.id.clone());
+        let exports = self.doc.exports.iter().filter(|e| uses(&e.end)).map(|e| e.id.clone());
+        connections.chain(exports).collect()
+    }
+}
+
+fn in_use(used: &[String]) -> Step {
+    if used.is_empty() { Ok(()) } else { Err(reject("in-use", format!("in use by {}", used.join(", ")))) }
+}
+
+// ------------------------------------------------------------------ ops
+
+fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
+    let kind = match op.get("kind").and_then(Value::as_str) {
+        Some("board") => Kind::Board,
+        Some("device") => Kind::Device,
+        Some("package") => Kind::Package,
+        _ => return Err(reject("invalid", "kind must be one of board, device, package")),
+    };
+    let id = b.new_id(op.get("id"))?;
+    let name = name(op, "name")?;
+    let source = source(kind, op.get("source"))?;
+    b.doc.occurrences.push(Occurrence { id, name, kind, source });
+    Ok(())
+}
+
+fn remove_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
+    let id = b.doc.occurrences[position(&b.doc.occurrences, op.get("id"), "occurrence")?].id.clone();
+    in_use(&b.users(Some(&id), None))?;
+    let subports: Vec<String> = b.doc.subports.iter().filter(|s| s.occ == id).map(|s| s.id.clone()).collect();
+    for subport in subports {
+        b.doc.subports.retain(|s| s.id != subport);
+        b.retire(subport);
+    }
+    b.doc.occurrences.retain(|o| o.id != id);
+    b.retire(id);
+    Ok(())
+}
+
+fn rename_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
+    b.doc.occurrences[at].name = name(op, "name")?;
+    Ok(())
+}
+
+fn set_follow(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
+    if b.doc.occurrences[at].kind != Kind::Board {
+        return Err(reject("not-a-board", "only a board follows a branch"));
+    }
+    b.doc.occurrences[at].source.follow = Some(flag(op.get("follow"), "follow")?);
+    Ok(())
+}
+
+/// Move the occurrence's pin to the reviewed source (§7): a commit, a catalog revision or a release.
+fn accept_change(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
+    let to = op.get("to");
+    let kind = b.doc.occurrences[at].kind;
+    let source = &mut b.doc.occurrences[at].source;
+    match kind {
+        Kind::Board => {
+            let commit = to.and_then(Value::as_str).filter(|c| is_commit(c));
+            let commit = commit.ok_or_else(|| reject("invalid", "to must be a commit: 7-64 lowercase hex characters"))?;
+            source.commit = Some(commit.to_owned());
+        }
+        Kind::Device => source.revision_id = Some(text(to, "to", MAX_NAME)?),
+        Kind::Package => {
+            source.release = Some(release_number(to).ok_or_else(|| reject("invalid", "to must be a release number"))?);
+        }
+    }
+    Ok(())
+}
+
+fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
+    let kind = op.get("kind").and_then(Value::as_str).filter(|k| CONNECTION_KINDS.contains(k));
+    let Some(kind) = kind else {
+        return Err(reject("invalid", "kind must be one of b2b, harness"));
+    };
+    if kind != "b2b" {
+        return Err(reject("kind-not-available", format!("{kind} connections arrive in phase 2")));
+    }
+    let id = b.new_id(op.get("id"))?;
+    let a = b.end(op.get("a"), "a", true)?;
+    let z = b.end(op.get("b"), "b", true)?;
+    if (&a.occ, &a.conn) == (&z.occ, &z.conn) {
+        return Err(reject("same-connector", "a connection joins two different connectors"));
+    }
+    let wanted = pair(&a, &z);
+    let whole = a.subport.is_none() && z.subport.is_none();
+    if let Some(existing) = b.doc.connections.iter().find(|c| whole && pair(&c.a, &c.b) == wanted) {
+        return Err(reject("duplicate", format!("{} already joins these connectors", existing.id)));
+    }
+    b.doc.connections.push(Connection { id, kind: kind.to_owned(), a, b: z });
+    Ok(())
+}
+
+/// The two ends of a connection as an unordered pair.
+fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str); 2] {
+    let mut ends = [(x.occ.as_str(), x.conn.as_str()), (y.occ.as_str(), y.conn.as_str())];
+    ends.sort_unstable();
+    ends
+}
+
+fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.connections, op.get("id"), "connection")?;
+    let id = b.doc.connections.remove(at).id;
+    b.retire(id);
+    Ok(())
+}
+
+fn add_subport(b: &mut Batch<'_>, op: &Op) -> Step {
+    let id = b.new_id(op.get("id"))?;
+    let occ = b.doc.occurrences[position(&b.doc.occurrences, op.get("occ"), "occurrence")?].id.clone();
+    let conn = name(op, "conn")?;
+    let name = name(op, "name")?;
+    let pins = pins(op.get("pins"))?;
+    b.doc.subports.push(Subport { id, occ, conn, name, pins });
+    Ok(())
+}
+
+fn rename_subport(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.subports, op.get("id"), "sub-port")?;
+    b.doc.subports[at].name = name(op, "name")?;
+    Ok(())
+}
+
+fn set_subport_pins(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.subports, op.get("id"), "sub-port")?;
+    b.doc.subports[at].pins = pins(op.get("pins"))?;
+    Ok(())
+}
+
+fn delete_subport(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.subports, op.get("id"), "sub-port")?;
+    let id = b.doc.subports[at].id.clone();
+    in_use(&b.users(None, Some(&id)))?;
+    b.doc.subports.remove(at);
+    b.retire(id);
+    Ok(())
+}
+
+fn export(b: &mut Batch<'_>, op: &Op) -> Step {
+    let id = b.new_id(op.get("id"))?;
+    let name = name(op, "name")?;
+    let end = b.end(op.get("end"), "end", false)?;
+    b.doc.exports.push(Export { id, name, end });
+    Ok(())
+}
+
+fn rename_export(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.exports, op.get("id"), "export")?;
+    b.doc.exports[at].name = name(op, "name")?;
+    Ok(())
+}
+
+fn unexport(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.exports, op.get("id"), "export")?;
+    let id = b.doc.exports.remove(at).id;
+    b.retire(id);
+    Ok(())
+}
+
+fn dismiss(list: &mut Vec<String>, op: &Op) -> Step {
+    let key = key(op)?;
+    if !list.contains(&key) {
+        list.push(key);
+    }
+    Ok(())
+}
+
+fn dismiss_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
+    dismiss(&mut b.doc.dismissed_suggestions, op)
+}
+
+fn dismiss_subport_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
+    dismiss(&mut b.doc.dismissed_subport_suggestions, op)
+}
+
+fn restore_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
+    let key = key(op)?;
+    b.doc.dismissed_suggestions.retain(|k| *k != key);
+    Ok(())
+}
+
+fn accept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
+    let key = key(op)?;
+    let note = text(op.get("note"), "note", MAX_NOTE)?; // D27: accepting needs a note
+    b.doc.accepted_findings.retain(|f| f.key != key);
+    b.doc.accepted_findings.push(AcceptedFinding { key, note, by: b.actor.to_owned(), at: b.now.to_owned() });
+    Ok(())
+}
+
+fn unaccept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
+    let key = key(op)?;
+    b.doc.accepted_findings.retain(|f| f.key != key);
+    Ok(())
+}
+
+/// `items`: id → layout object, or null to drop it. Layout is the sheet, not design data.
+fn set_layout(b: &mut Batch<'_>, op: &Op) -> Step {
+    let items = op.get("items").and_then(Value::as_object).filter(|i| !i.is_empty());
+    let items = items.ok_or_else(|| reject("invalid", "items must map ids to layout objects or null"))?;
+    let live: Vec<String> = b.live_ids().into_iter().map(str::to_owned).collect();
+    for (id, value) in items {
+        if !live.contains(id) {
+            return Err(reject("not-found", format!("no item {id}")));
+        }
+        match value {
+            Value::Null => {
+                b.doc.layout.shift_remove(id);
+            }
+            Value::Object(_) => {
+                b.doc.layout.insert(id.clone(), value.clone());
+            }
+            _ => return Err(reject("invalid", format!("layout of {id} must be an object or null"))),
+        }
+    }
+    Ok(())
+}

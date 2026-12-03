@@ -1,0 +1,67 @@
+//! One connector in the shape every source gives it, whatever its owner.
+
+use serde::{Deserialize, Serialize};
+
+/// Where a connector comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Board,
+    Device,
+    Package,
+}
+
+/// A connector datum (D15): origin, mating normal and key direction, in the connector's own frame, mm.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Datum {
+    pub origin: [f64; 3],
+    pub normal: [f64; 3],
+    pub key: [f64; 3],
+}
+
+/// A connector pin. `device` marks a device pin, which has no net of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub number: String,
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub net: Option<String>,
+    pub device: bool,
+}
+
+/// A pad in the connector's footprint (library) frame, mm.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Pad {
+    pub pin: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A connector of an occurrence. `datum` is a device's or a package port's own;
+/// a board connector's comes from its catalog part. `detected` is false for a
+/// board component that is a connector only because the system names it (D35).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Connector {
+    pub name: String,
+    pub owner: Owner,
+    pub mpn: Option<String>,
+    pub mount: Option<String>,
+    pub datum: Option<Datum>,
+    pub detected: bool,
+    pub pins: Vec<Pin>,
+    pub pads: Vec<Pad>,
+}
+
+impl Connector {
+    /// The pin with this number.
+    pub fn pin(&self, number: &str) -> Option<&Pin> {
+        self.pins.iter().find(|p| p.number == number)
+    }
+}
+
+/// Add `connector`, replacing one of the same name in place (a later component wins, like a dict).
+pub fn put(connectors: &mut Vec<Connector>, connector: Connector) {
+    match connectors.iter_mut().find(|c| c.name == connector.name) {
+        Some(existing) => *existing = connector,
+        None => connectors.push(connector),
+    }
+}
