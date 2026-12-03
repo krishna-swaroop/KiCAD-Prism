@@ -6,7 +6,8 @@ revision of the top whose connectors trade places) go through the design bundle
 job with the real ``prism-kicad``, the systems routes, the catalog and the real
 engine: place, suggestions, accept, mapped mates and system nets, trace, ICD,
 change review on new commits of the followed board (one that only moves footprints, accepted; one that fits
-another part, kept pinned), release.
+another part, kept pinned), release. A second journey runs phase 2: a harness between the boards, autowired
+through the ops route, split by a patch connector, and drawn into the wire list, BOM, ICD and drawing.
 
 KiCad itself is faked (the job's upgrade/refill/GLB steps); the bundles' parse
 stage, which holds the projections systems read, is real.
@@ -154,7 +155,7 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.enterContext(mock.patch("app.services.component_catalog_service.catalog_service", service))
 
     def _routes(self) -> None:
-        from app.api import systems as systems_api
+        from app.api import systems as systems_api, systems_harness as harness_api
         from app.core.security import AuthenticatedUser, require_designer, require_viewer
         from app.services.design_bundle.errors import install_handlers
         from app.systems import engine as system_engine, store as system_store
@@ -163,11 +164,15 @@ class SystemsEndToEndTests(unittest.TestCase):
         errors.install_error_handlers(app)
         install_handlers(app)
         app.include_router(systems_api.router)
+        app.include_router(harness_api.router)
         user = AuthenticatedUser(email=ACTOR, name="E2E", role="designer")
         app.dependency_overrides[require_viewer] = lambda: user
         app.dependency_overrides[require_designer] = lambda: user
         self.enterContext(mock.patch.object(systems_api, "_store", system_store.SystemStore(self.scratch.connection)))
         self.enterContext(mock.patch.object(systems_api, "_engine", system_engine.default_engine()))
+        for name, value in (("_store", systems_api._store), ("_engine", systems_api._engine)):
+            if hasattr(harness_api, name):
+                self.enterContext(mock.patch.object(harness_api, name, value))
         self.client = TestClient(app)
 
     # -- helpers
@@ -286,6 +291,61 @@ class SystemsEndToEndTests(unittest.TestCase):
                                     headers={"If-Match": system.headers["ETag"]})
         self.assertEqual(released.status_code, 201, released.text)
         self.assertEqual(released.json()["number"], 1)
+
+
+    def test_a_harness_between_two_boards_is_wired_from_their_nets(self) -> None:
+        """Phase 2 (PHASE2-DESIGN P2-07): a cable between the boards instead of a mate, wired by autowire through
+        the real ops route, split by a patch connector, and drawn into the wire list, BOM, ICD and drawing."""
+        created = self.client.post("/api/systems", json={"name": "Harnessed"})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.system_id = created.json()["id"]
+        self.ops([
+            {"op": "add-occurrence", "id": "base", "name": "Base", "kind": "board",
+             "source": {"projectId": "p-base", "commit": self.base_commit}},
+            {"op": "add-occurrence", "id": "top", "name": "Top", "kind": "board",
+             "source": {"projectId": "p-top", "commit": self.top_f0}},
+        ])
+        self.ready_view()
+        self.ops([
+            {"op": "add-harness", "id": "h1", "name": "Base to top"},
+            {"op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1"},
+            {"op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "top", "conn": "J1"},
+            {"op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "e2", "lengthMm": 400},
+        ])
+        # Autowire reads both boards through the ops route; a pin meets the pin on the same net.
+        self.ops([{"op": "autowire", "harness": "h1", "from": "e1", "to": "e2"},
+                  {"op": "colour-wires", "harness": "h1", "policy": "function"}])
+        (h,) = self.ready_view()["harnesses"]
+        self.assertEqual(len(h["wires"]), len(PINS))
+        first = next(w for w in h["wires"] if w["a"]["cavity"] == "A01")
+        self.assertEqual((first["b"]["cavity"], first["signal"], first["route"]), ("A01", "A_A01", ["b1"]))
+        self.assertIsNotNone(first["lengthMm"])
+        self.assertTrue(all(w["colour"] for w in h["wires"]))
+
+        # A patch connector splits the cable into two assemblies; every wire gets a patch cavity.
+        self.ops([{"op": "split-bundle", "harness": "h1", "bundle": "b1",
+                   "node": {"id": "pc1", "kind": "patch", "name": "PC1", "ways": len(PINS)}, "ids": ["b2", "b3"]}])
+        (h,) = self.ready_view()["harnesses"]
+        self.assertEqual(len(h["assemblies"]), 2)
+        self.assertTrue(all(len(w["segments"]) == 2 for w in h["wires"]))
+
+        wires = self.client.get(f"/api/systems/{self.system_id}/harnesses/h1/wirelist", params={"format": "csv"})
+        self.assertEqual(wires.status_code, 200, wires.text)
+        self.assertEqual(len(list(csv.DictReader(io.StringIO(wires.text)))), len(PINS))
+        bom = self.client.get(f"/api/systems/{self.system_id}/harnesses/h1/bom")
+        self.assertEqual(bom.status_code, 200, bom.text)
+        self.assertEqual({line["assembly"] for line in bom.json()["items"]}, {a["id"] for a in h["assemblies"]})
+
+        from app.systems import harness_docs, icd, icd_job
+
+        with self.scratch.connection() as conn:
+            revision = conn.execute("SELECT revision FROM ws_systems WHERE id = %s",
+                                    (self.system_id,)).fetchone()["revision"]
+            document = icd_job.of_revision(conn, self.system_id, int(revision))
+        rows = list(csv.DictReader(io.StringIO(icd.render(document, "csv").decode("utf-8"))))
+        self.assertEqual(sum(r["section"] == "harness" for r in rows), len(PINS))
+        context = {"document_name": "Harnessed", "revision": f"Revision {revision}", "release_date": "2026-12-04"}
+        self.assertTrue(harness_docs.drawing(context, h).startswith(b"%PDF"))
 
 
 if __name__ == "__main__":

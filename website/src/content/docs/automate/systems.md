@@ -101,6 +101,23 @@ A harness has ends (an occurrence's connector), nodes (breakouts and patch conne
 | `autowire` | `harness`, `from`, `to` (end ids), optional `prefix` | adds a wire for each pair of free pins with the same net name, or the same pin name when a pin has no net; ids are `prefix` and a number, `w1` … by default |
 | `colour-wires` | `harness`, `policy` (`function`) | colours every wire by its signal: ground black, power red, CAN yellow, other pairs a colour each with the negative leg white striped in it, the rest grey |
 
+A cable from the base board's J1 to the top board's J1, wired pin to pin by net, coloured, then split by a 120-way patch connector into two assemblies:
+
+```json
+[
+  {"op": "add-harness", "id": "h1", "name": "Base to top"},
+  {"op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1"},
+  {"op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "top", "conn": "J1"},
+  {"op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "e2", "lengthMm": 400},
+  {"op": "autowire", "harness": "h1", "from": "e1", "to": "e2"},
+  {"op": "colour-wires", "harness": "h1", "policy": "function"},
+  {"op": "split-bundle", "harness": "h1", "bundle": "b1",
+   "node": {"id": "pc1", "kind": "patch", "name": "PC1", "ways": 120}, "ids": ["b2", "b3"]}
+]
+```
+
+Splitting a bundle drops its length; set `lengthMm` on each new bundle afterwards.
+
 ## Read a dry run
 
 The dry run returns the document it would store, `changed`, and `delta`:
