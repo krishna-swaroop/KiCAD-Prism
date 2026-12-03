@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, GitPullRequestArrow, MousePointer2, Plus, Tag, Unplug } from "lucide-react";
+import {
+  ArrowLeft, ArrowRightFromLine, Brackets, Cable, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical, Unplug,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,8 +15,8 @@ import type { User } from "@/types/auth";
 import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
-  applyOps, listReleases, moveOps, newConnectionId, newOccurrenceId, placeOps, readChanges, readSystem, readView, usedIds,
-  type SystemAddable,
+  applyOps, listReleases, moveOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
+  unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
 import { ReleaseDialog } from "./release-dialog";
 import type { SheetPin } from "./sheet/geometry";
@@ -34,9 +36,13 @@ function Count({ label, value, tone, onClick }: { label: string; value: number |
   );
 }
 
-const TOOLS: { tool: SheetTool; title: string; label: string; icon: typeof Plus; edits: boolean }[] = [
+const TOOLS: { tool: SheetTool | "harness"; title: string; label: string; icon: typeof Plus; edits: boolean }[] = [
   { tool: "select", title: "Select (Esc)", label: "Select", icon: MousePointer2, edits: false },
   { tool: "mate", title: "Mate B2B (M)", label: "Mate", icon: Unplug, edits: true },
+  { tool: "harness", title: "Harness (W)", label: "Harness", icon: Cable, edits: true },
+  { tool: "unfold", title: "Unfold (U)", label: "Unfold", icon: UnfoldVertical, edits: true },
+  { tool: "group", title: "Group (G)", label: "Group", icon: Brackets, edits: true },
+  { tool: "export", title: "Export (H)", label: "Export", icon: ArrowRightFromLine, edits: true },
   { tool: "add", title: "Add (A)", label: "Add", icon: Plus, edits: true },
 ];
 
@@ -100,6 +106,10 @@ export function SystemPage({ user }: { user: User | null }) {
       void apply([{ op: "disconnect", id: selected }]).then((done) => done && setSelected(null));
     } else if ((record.document.occurrences ?? []).some((o) => o.id === selected)) {
       void apply([{ op: "remove-occurrence", id: selected }]).then((done) => done && setSelected(null));
+    } else if ((record.document.subports ?? []).some((sp) => sp.id === selected)) {
+      void apply([{ op: "delete-subport", id: selected }]).then((done) => done && setSelected(null));
+    } else if ((record.document.exports ?? []).some((x) => x.id === selected)) {
+      void apply([{ op: "unexport", id: selected }]).then((done) => done && setSelected(null));
     }
   };
 
@@ -107,6 +117,9 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "escape", handler: () => pick("select") },
     { combo: "m", handler: () => pick("mate") },
     { combo: "a", handler: () => pick("add") },
+    { combo: "u", handler: () => pick("unfold") },
+    { combo: "g", handler: () => pick("group") },
+    { combo: "h", handler: () => pick("export") },
     { combo: "delete", handler: remove },
     { combo: "backspace", handler: remove },
     { combo: "home", handler: () => setFitRequest((n) => n + 1) },
@@ -127,6 +140,22 @@ export function SystemPage({ user }: { user: User | null }) {
     const id = newConnectionId(usedIds(record.document));
     const op = { op: "connect", id, kind: "b2b", a: { occ: a.occ, conn: a.conn }, b: { occ: b.occ, conn: b.conn } };
     if (await apply([op])) setSelected(id);
+  };
+
+  const group = async (occ: string, conn: string, pins: string[], name: string) => {
+    if (!record) return false;
+    const id = nextId("sp", usedIds(record.document));
+    const done = await apply([{ op: "add-subport", id, occ, conn, name, pins }]);
+    if (done) setSelected(id);
+    return done;
+  };
+
+  const exportEnd = async (end: ConnectionEnd, name: string) => {
+    if (!record) return false;
+    const id = nextId("x", usedIds(record.document));
+    const done = await apply([{ op: "export", id, name, end: end.subport ? end : { occ: end.occ, conn: end.conn } }]);
+    if (done) setSelected(id);
+    return done;
   };
 
   const accept = async (change: { accept: Record<string, unknown> }) => {
@@ -177,8 +206,11 @@ export function SystemPage({ user }: { user: User | null }) {
             tool={tool}
             canEdit={canEdit}
             onPlace={placing ? (at) => void place(at) : null}
-            onMove={(id, at) => void apply(moveOps({ [id]: at }))}
+            onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
             onMate={(a, b) => void mate(a, b)}
+            onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
+            onGroup={group}
+            onExport={exportEnd}
             findOpen={findOpen}
             onFindOpenChange={setFindOpen}
             fitRequest={fitRequest}
@@ -186,12 +218,14 @@ export function SystemPage({ user }: { user: User | null }) {
           <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2" aria-label="Tools">
             {TOOLS.map(({ tool: t, title, label, icon: Icon, edits }) => (
               <Button key={t} variant={tool === t ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={label}
-                aria-pressed={tool === t} disabled={edits && !canEdit} onClick={() => pick(t)}>
+                aria-pressed={tool === t} disabled={t === "harness" || (edits && !canEdit)}
+                onClick={() => t !== "harness" && pick(t)}>
                 <Icon className="h-4 w-4" />
               </Button>
             ))}
           </nav>
-          <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}>
+          <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
+            canEdit={canEdit} onApply={apply}>
             <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
               onDownload={(format, release) => void icd.download(format, release)} />
           </SystemProperties>

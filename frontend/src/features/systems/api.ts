@@ -23,12 +23,36 @@ export interface DocumentOccurrence {
   source: Record<string, unknown>;
 }
 
+/** A named, ordered set of one connector's pins (D33). */
+export interface DocumentSubport {
+  id: string;
+  occ: string;
+  conn: string;
+  name: string;
+  pins: string[];
+}
+
+/** One connector or sub-port the system offers as its interface (D31). */
+export interface DocumentExport {
+  id: string;
+  name: string;
+  end: ConnectionEnd;
+}
+
+/** An item's place on the sheet; an occurrence also lists the connectors drawn unfolded. */
+export interface ItemLayout {
+  x?: number;
+  y?: number;
+  unfolded?: string[];
+}
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
   connections?: { id: string; kind: string; a: ConnectionEnd; b: ConnectionEnd }[];
-  subports?: { id: string }[];
-  exports?: { id?: string; name?: string }[];
-  layout?: Record<string, { x?: number; y?: number }>;
+  subports?: DocumentSubport[];
+  exports?: DocumentExport[];
+  layout?: Record<string, ItemLayout>;
+  dismissedSubportSuggestions?: string[];
   retiredIds?: string[];
 }
 
@@ -103,8 +127,31 @@ export interface SystemView {
   retryAfterSeconds: number | null;
   occurrences: ViewOccurrence[];
   connections: ViewConnection[];
+  exports?: ViewExport[];
+  subportSuggestions?: SubportSuggestion[];
   findings: ViewFinding[];
   counts: Record<string, number>;
+}
+
+export interface ViewExport {
+  id: string;
+  name: string;
+  end: ConnectionEnd;
+  /** The pins it exposes: the sub-port's, in its order, or every pin of the connector. */
+  pins: ViewPin[];
+}
+
+/** A group of a board connector's pins the nets suggest as a sub-port (D33). */
+export interface SubportSuggestion {
+  key: string;
+  occ: string;
+  conn: string;
+  name: string;
+  basis: "sheet" | "net-family";
+  pins: string[];
+  nets: string[];
+  /** The op that stores it, once an `id` is added. */
+  accept: Record<string, unknown>;
 }
 
 export interface SystemAddable {
@@ -252,7 +299,7 @@ export function usedIds(document: SystemDocument): Set<string> {
     ...(document.occurrences ?? []).map((o) => o.id),
     ...(document.connections ?? []).map((c) => c.id),
     ...(document.subports ?? []).map((s) => s.id),
-    ...(document.exports ?? []).flatMap((e) => (e.id ? [e.id] : [])),
+    ...(document.exports ?? []).map((e) => e.id),
     ...(document.retiredIds ?? []),
   ]);
 }
@@ -272,16 +319,37 @@ export function snap(value: number): number {
   return Math.round(Math.round(value / 1.27) * 1.27 * 100) / 100;
 }
 
-/** The ops that move occurrences to new top-left corners (millimetres). */
-export function moveOps(moves: Record<string, { x: number; y: number }>): Record<string, unknown>[] {
-  return [{ op: "set-layout", items: Object.fromEntries(Object.entries(moves).map(([id, at]) => [id, { x: snap(at.x), y: snap(at.y) }])) }];
+/** The ops that move items to new top-left corners (millimetres), keeping the rest of each item's layout. */
+export function moveOps(document: SystemDocument, moves: Record<string, { x: number; y: number }>): Record<string, unknown>[] {
+  const items = Object.fromEntries(Object.entries(moves).map(([id, at]) => [
+    id, { ...document.layout?.[id], x: snap(at.x), y: snap(at.y) },
+  ]));
+  return [{ op: "set-layout", items }];
+}
+
+/** The op that draws a connector unfolded, or folds it again. */
+export function unfoldOps(document: SystemDocument, occ: string, conn: string): Record<string, unknown>[] {
+  const layout = document.layout?.[occ] ?? {};
+  const unfolded = layout.unfolded ?? [];
+  const next = unfolded.includes(conn) ? unfolded.filter((c) => c !== conn) : [...unfolded, conn];
+  return [{ op: "set-layout", items: { [occ]: { ...layout, unfolded: next } } }];
+}
+
+/** An unused id with this prefix: m1, m2, … */
+export function nextId(prefix: string, used: Set<string>): string {
+  for (let n = 1; ; n += 1) {
+    if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
+  }
 }
 
 /** An unused connection id: m1, m2, … */
 export function newConnectionId(used: Set<string>): string {
-  for (let n = 1; ; n += 1) {
-    if (!used.has(`m${n}`)) return `m${n}`;
-  }
+  return nextId("m", used);
+}
+
+/** A connector's selection key: `occ/conn` (ids never hold '/'). */
+export function connectorKey(occ: string, conn: string): string {
+  return `${occ}/${conn}`;
 }
 
 /** The ops that place an addable at a point on the sheet (millimetres). */
