@@ -162,6 +162,11 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism catalog device <component> [--revision ID]` | shows a part's system device connectors and its readiness findings |
 | `prism catalog devices [query] [--limit N]` | lists released system devices |
 | `prism catalog pair <component> <partner> [--gap MM] [--tolerance MM] [--key-relation aligned\|opposite\|either] [--pin-map JSON\|@file] [--clear FIELD]` | records how two parts mate, pairing them if needed |
+| `prism systems list` | lists the System Builder systems you can see |
+| `prism systems show <system> [--json]` | shows a system's revision and counts; `--json` prints its document |
+| `prism systems create <name> [--folder ID]` | creates an empty system |
+| `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing |
+| `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |
 
@@ -188,6 +193,7 @@ Behaviour to know:
 - A text argument of `-` reads the text from standard input.
 - `--severity` is one of `info`, `minor`, `major` or `critical`. `--class` is one of `general`, `observation`, `question` or `task`.
 - `prism sync`, `prism release build` and `prism compare` with `--wait` follow the job and exit with status 1 if it fails or is cancelled. `prism job --wait` waits but doesn't change its exit status.
+- `prism systems apply` and `prism systems delete` send the revision given with `--revision`, or the current one. Name the revision a plan was written against, so a change made since is refused rather than overwritten.
 - A refused request exits with status 1 and prints `code: detail` on standard error. A missing `PRISM_URL` exits with status 2.
 
-The write commands need a token with `comments:write` (`comment add`, `comment reply`) or `design:write` (`sync`, `release build`). `compare` only needs `api:read`.
+The write commands need a token with `comments:write` (`comment add`, `comment reply`) or `design:write` (`sync`, `release build`, `systems create`, `systems apply`, `systems delete`). `compare` only needs `api:read`.

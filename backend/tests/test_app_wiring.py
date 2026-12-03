@@ -16,6 +16,9 @@ import app.api
 from app.core.config import settings
 
 APP = Path(__file__).resolve().parents[1] / "app"
+#: Routers mounted only while their feature flag is on (default off). The SDK
+#: export forces each flag on, so test_sdk_drift checks them mounted.
+GATED = {"systems": "PRISM_SYSTEMS_ENABLED"}
 
 
 def _endpoints(routes) -> set:
@@ -41,6 +44,8 @@ class AppWiringTests(unittest.TestCase):
     def test_every_api_router_is_mounted(self) -> None:
         unmounted = []
         for info in pkgutil.iter_modules(app.api.__path__):
+            if info.name in GATED and not getattr(settings, GATED[info.name]):
+                continue
             module = importlib.import_module(f"app.api.{info.name}")
             for name, value in vars(module).items():
                 if isinstance(value, APIRouter):

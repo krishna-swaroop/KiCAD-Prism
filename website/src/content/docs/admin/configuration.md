@@ -548,6 +548,12 @@ credentials are encrypted with `TRACKER_CREDENTIAL_ROOT_KEY`
 | `SUPPLY_FETCH_EXCHANGE_RATES` | `true` | Fetches the European Central Bank's daily reference rates from `www.ecb.europa.eu` once a day, to add up prices in several currencies. Set `false` to stop the daily fetch; rates are then what administrators enter in **Supply settings → Reference data**, or fetch there with **Refresh from the ECB**. |
 | `SUPPLY_ENABLE_SIMULATED_PROVIDER` | `false` | Allows connectors for a simulated distributor. For development, tests and demos only. Its figures carry a **Test data** chip. |
 
+## System Builder
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `PRISM_SYSTEMS_ENABLED` | `false` | System Builder: its pages, its `/api/systems` routes and its MCP tools. Off while it is being built; its database tables are still created, and stay empty. |
+
 ## Remote symbols and KiCad
 
 | Setting | Default | What it does |

@@ -36,6 +36,7 @@ A webhook posts one signed JSON request to your service for each event you choos
 | `comparison.done` | a design comparison finished |
 | `comment.changed` | a comment or reply was added, edited or resolved |
 | `release.candidate_built`, `release.approved` | a Release Studio candidate built, or a person approved it |
+| `system.revised` | a System Builder system was changed; `data` holds `systemId` and the new `revision` |
 
 ## What Prism sends
 

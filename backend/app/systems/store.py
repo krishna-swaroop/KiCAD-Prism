@@ -1,0 +1,179 @@
+"""``ws_systems``: stored system documents with an integer revision (design note §4.1, §4.3).
+
+A system is visible to a caller when its folder admits the caller's role, the
+same rule as projects. Writes are guarded by the revision (``If-Match``); a
+stale one raises :class:`StaleSystem` (412) with the current ETag. Every applied
+batch is audited in ``ws_system_events`` and announced as ``system.revised`` on
+the event log, in the same transaction. A dry run checks the revision and the
+ops and returns the document it would store, writing nothing (D25).
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Callable, ContextManager, Optional
+
+from psycopg.types.json import Jsonb
+
+from app.core import errors, policy, preconditions
+from app.core.roles import Role
+from app.services import event_log
+from app.services.workspace_connection import connect as workspace_connection
+from app.systems import document as system_document
+
+ETAG_KIND = "system"
+EVENT_REVISED = "system.revised"
+MAX_OPS = 500
+
+
+class SystemNotFound(errors.NotFound):
+    code = "system_not_found"
+    default_detail = "System not found"
+
+
+class StaleSystem(errors.StaleVersion):
+    code = "system_stale"
+
+    def __init__(self, system_id: str, revision: int) -> None:
+        super().__init__(
+            "The system changed since you read it; reload it and plan your change again.",
+            headers={"ETag": preconditions.etag(ETAG_KIND, system_id, revision)},
+            currentRevision=revision,
+        )
+
+
+def topic(system_id: str) -> str:
+    return f"system:{system_id}"
+
+
+_COLUMNS = (
+    "s.id, s.name, s.folder_id, s.document, s.revision, s.created_by, s.created_at, s.updated_by, s.updated_at"
+)
+
+
+def _public(row: Any) -> dict[str, Any]:
+    return {
+        "etag": preconditions.etag(ETAG_KIND, row["id"], int(row["revision"])),
+        "id": row["id"], "name": row["name"], "folderId": row["folder_id"], "revision": int(row["revision"]),
+        "document": row["document"], "createdBy": row["created_by"], "createdAt": row["created_at"].isoformat(),
+        "updatedBy": row["updated_by"], "updatedAt": row["updated_at"].isoformat(),
+    }
+
+
+class SystemStore:
+    def __init__(self, connect: Callable[[], ContextManager[Any]] = workspace_connection) -> None:
+        self._connect = connect
+
+    def _visible(self, conn: Any, role: Role, system_id: str, *, lock: bool = False) -> Any:
+        row = conn.execute(
+            f"""
+            SELECT {_COLUMNS} FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
+            WHERE s.id = %(id)s AND s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
+            {"FOR UPDATE OF s" if lock else ""}
+            """,
+            {"id": system_id, **policy.folder_visibility_params(role)},
+        ).fetchone()
+        if row is None:
+            raise SystemNotFound()
+        return row
+
+    def list(self, role: Role) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT {_COLUMNS} FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
+                WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
+                ORDER BY lower(s.name), s.id
+                """,
+                policy.folder_visibility_params(role),
+            ).fetchall()
+        return [_public(row) for row in rows]
+
+    def read(self, role: Role, system_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            return _public(self._visible(conn, role, system_id))
+
+    def create(self, role: Role, *, name: str, folder_id: Optional[str], actor: str, actor_type: str) -> dict[str, Any]:
+        name = name.strip()
+        if not name:
+            raise errors.Invalid("A system needs a name")
+        system_id = f"sys_{uuid.uuid4().hex[:16]}"
+        with self._connect() as conn:
+            if folder_id:
+                folder = conn.execute(
+                    f"SELECT f.id FROM ws_folders f WHERE f.id = %(id)s AND {policy.folder_visible_sql('f')}",
+                    {"id": folder_id, **policy.folder_visibility_params(role)},
+                ).fetchone()
+                if folder is None:
+                    raise errors.NotFound("Folder not found", code="folder_not_found")
+            row = conn.execute(
+                f"""
+                INSERT INTO ws_systems AS s (id, name, folder_id, document, created_by, updated_by)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING {_COLUMNS}
+                """,
+                (system_id, name, folder_id or None, Jsonb(system_document.empty()), actor, actor),
+            ).fetchone()
+            self._audit(conn, system_id, 1, "created", [], actor, actor_type)
+            conn.commit()
+        return _public(row)
+
+    def delete(self, role: Role, system_id: str, *, expected_revision: Optional[int], actor: str,
+               actor_type: str) -> None:
+        """Hide the system; its row and releases stay so nested releases keep resolving."""
+        with self._connect() as conn:
+            row = self._visible(conn, role, system_id, lock=True)
+            if expected_revision is not None and expected_revision != int(row["revision"]):
+                raise StaleSystem(system_id, int(row["revision"]))
+            conn.execute("UPDATE ws_systems SET deleted_at = now(), updated_by = %s, updated_at = now() WHERE id = %s",
+                         (actor, system_id))
+            self._audit(conn, system_id, int(row["revision"]), "deleted", [], actor, actor_type)
+            conn.commit()
+
+    def apply(self, role: Role, system_id: str, ops: list[Any], *, expected_revision: Optional[int], dry_run: bool,
+              actor: str, actor_type: str, now: str) -> dict[str, Any]:
+        """Apply ``ops`` atomically; with ``dry_run``, return the result without storing it.
+
+        A batch that leaves the document unchanged stores nothing and keeps the revision.
+        """
+        if not isinstance(ops, list) or not ops:
+            raise errors.Invalid("ops must be a non-empty list")
+        if len(ops) > MAX_OPS:
+            raise errors.Invalid(f"A batch holds at most {MAX_OPS} ops")
+        with self._connect() as conn:
+            row = self._visible(conn, role, system_id, lock=not dry_run)
+            revision = int(row["revision"])
+            if expected_revision is not None and expected_revision != revision:
+                raise StaleSystem(system_id, revision)
+            try:
+                updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now)
+            except system_document.OpRefused as refused:
+                raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
+            changed = updated != row["document"]
+            if dry_run or not changed:
+                conn.rollback()
+                return {**_public(row), "document": updated, "dryRun": dry_run, "changed": changed}
+            stored = conn.execute(
+                f"""
+                UPDATE ws_systems AS s SET document = %s, revision = revision + 1, updated_by = %s, updated_at = now()
+                WHERE id = %s RETURNING {_COLUMNS}
+                """,
+                (Jsonb(updated), actor, system_id),
+            ).fetchone()
+            self._audit(conn, system_id, int(stored["revision"]), "ops", ops, actor, actor_type)
+            event_log.record(EVENT_REVISED, project_id=None, topic=topic(system_id),
+                             payload={"systemId": system_id, "revision": int(stored["revision"])}, conn=conn)
+            conn.commit()
+        return {**_public(stored), "dryRun": False, "changed": True}
+
+    @staticmethod
+    def _audit(conn: Any, system_id: str, revision: int, kind: str, ops: list[Any], actor: str,
+               actor_type: str) -> None:
+        conn.execute(
+            "INSERT INTO ws_system_events (system_id, revision, kind, ops, actor, actor_type) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (system_id, revision, kind, Jsonb(ops), actor, actor_type),
+        )
+
+
+__all__ = ["ETAG_KIND", "EVENT_REVISED", "StaleSystem", "SystemNotFound", "SystemStore", "topic"]

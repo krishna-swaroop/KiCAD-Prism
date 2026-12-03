@@ -130,8 +130,12 @@ class Client(GeneratedClient):
         path_params: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
         body: Any = None,
+        if_match: str | None = None,
     ) -> Any:
-        """Send one request; generated methods call this and return its JSON."""
+        """Send one request; generated methods call this and return its JSON.
+
+        ``if_match`` is the ETag a guarded write was read at; a stale one is refused (412).
+        """
 
         url = self.base_url + path
         for name, value in (path_params or {}).items():
@@ -161,6 +165,8 @@ class Client(GeneratedClient):
 
         if method.upper() not in ("GET", "HEAD", "OPTIONS"):
             headers["Idempotency-Key"] = str(uuid.uuid4())
+        if if_match:
+            headers["If-Match"] = if_match
 
         status, _response_headers, response_body = self._transport(
             method.upper(), url, headers, payload
