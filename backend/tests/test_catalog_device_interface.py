@@ -85,15 +85,15 @@ class BuildTests(unittest.TestCase):
 class PlacementTests(unittest.TestCase):
     def test_a_model_is_placed_as_kicad_places_it(self) -> None:
         model = {"offset": [1, 2, 3], "rotate": [0, 0, 90], "scale": [1, 1, 1]}
-        self.assertEqual(tuple(round(v, 9) for v in device_store._placed((1, 0, 0), model)), (1.0, -1.0, 3.0))
-        self.assertEqual(device_store._outside([0, 0, 0], ([-1, -1, -1], [1, 1, 1])), 0.0)
-        self.assertAlmostEqual(device_store._outside([3, 0, 0], ([-1, -1, -1], [1, 1, 1])), 2.0)
+        self.assertEqual(tuple(round(v, 9) for v in device_store.placed((1, 0, 0), model)), (1.0, -1.0, 3.0))
+        self.assertEqual(device_store.outside([0, 0, 0], ([-1, -1, -1], [1, 1, 1])), 0.0)
+        self.assertAlmostEqual(device_store.outside([3, 0, 0], ([-1, -1, -1], [1, 1, 1])), 2.0)
 
     def test_the_footprint_model_is_matched_by_file_name(self) -> None:
         models = [{"file": "${KIPRJMOD}/a.step"}, {"file": "C:\\models\\B.STEP"}]
-        self.assertEqual(device_store._footprint_model(models, "b.step"), models[1])
-        self.assertIsNone(device_store._footprint_model(models, "c.step"))
-        self.assertEqual(device_store._footprint_model(models[:1], "c.step"), models[0])
+        self.assertEqual(device_store.footprint_model(models, "b.step"), models[1])
+        self.assertIsNone(device_store.footprint_model(models, "c.step"))
+        self.assertEqual(device_store.footprint_model(models[:1], "c.step"), models[0])
 
 
 SYMBOL = """(kicad_symbol_lib (version 20231120) (generator "test")

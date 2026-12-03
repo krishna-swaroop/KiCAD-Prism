@@ -109,7 +109,7 @@ def _rotation(axis: int, degrees: float) -> list[list[float]]:
     return m
 
 
-def _placed(point: tuple[float, float, float], model: dict[str, Any]) -> tuple[float, float, float]:
+def placed(point: tuple[float, float, float], model: dict[str, Any]) -> tuple[float, float, float]:
     """A STEP point placed as KiCad places a footprint model, ``T·Rz(−z)·Ry(−y)·Rx(−x)·S``, in footprint
     coordinates (KiCad's 3D frame is Y up, the footprint's Y down)."""
     v = [point[i] * float(model["scale"][i]) for i in range(3)]
@@ -120,7 +120,7 @@ def _placed(point: tuple[float, float, float], model: dict[str, Any]) -> tuple[f
     return x, -y, z
 
 
-def _footprint_model(models: list[dict[str, Any]], asset_name: str) -> dict[str, Any] | None:
+def footprint_model(models: list[dict[str, Any]], asset_name: str) -> dict[str, Any] | None:
     """The footprint ``(model)`` that places this STEP: same file name, else the only one."""
     stem = Path(asset_name).stem.lower()
     named = [m for m in models if Path(str(m["file"]).replace("\\", "/")).stem.lower() == stem]
@@ -134,7 +134,7 @@ def _model_box(conn: Any, component_id: str, revision_id: str,
     """The first converted STEP's bounding box in footprint coordinates, placed by its footprint model."""
     converter = catalog_models.converter_id()
     for asset in catalog_models.step_assets(conn, component_id, revision_id):
-        model = _footprint_model(models, str(asset["name"]))
+        model = footprint_model(models, str(asset["name"]))
         glb = catalog_models.cached(conn, [catalog_models.glb_key(str(asset["sha256"]), converter)])
         if model is None or not glb:
             continue
@@ -142,12 +142,12 @@ def _model_box(conn: Any, component_id: str, revision_id: str,
         lo, hi = bounds.get("minMm"), bounds.get("maxMm")
         if not lo or not hi:
             continue
-        points = [_placed((x, y, z), model) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+        points = [placed((x, y, z), model) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
         return [min(p[i] for p in points) for i in range(3)], [max(p[i] for p in points) for i in range(3)]
     return None
 
 
-def _outside(point: list[float], box: tuple[list[float], list[float]]) -> float:
+def outside(point: list[float], box: tuple[list[float], list[float]]) -> float:
     lo, hi = box
     return math.sqrt(sum(max(lo[i] - point[i], 0.0, point[i] - hi[i]) ** 2 for i in range(3)))
 
@@ -186,7 +186,7 @@ def catalog_findings(conn: Any, component_id: str, revision_id: str, interface: 
                     found.append(di.finding("device.pair-incomplete", di.WARNING,
                                             f"{part['mpn']} ↔ {mating['mpn']} has no mated gap or key relation", name))
         if box is not None and conn_doc.get("datum"):
-            distance = _outside(conn_doc["datum"]["origin"], box)
+            distance = outside(conn_doc["datum"]["origin"], box)
             if distance > ORIGIN_BOX_TOLERANCE_MM:
                 found.append(di.finding("device.origin-off-model", di.WARNING,
                                         f"Origin is {distance:.1f} mm outside the 3D model", name))
@@ -238,4 +238,5 @@ def search(conn: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
     return items
 
 
-__all__ = ["catalog_findings", "ensure", "readiness", "refresh", "release_errors", "search"]
+__all__ = ["catalog_findings", "ensure", "footprint_model", "outside", "placed", "readiness", "refresh", "release_errors",
+           "search"]
