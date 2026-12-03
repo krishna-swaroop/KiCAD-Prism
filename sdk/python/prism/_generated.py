@@ -7049,6 +7049,18 @@ class SystemAddablePage(TypedDict, total=True):
     items: list[SystemAddable]
 
 
+class SystemBomRow(TypedDict, total=True):
+    assembly: str | None
+    awg: int | None
+    colour: str | None
+    kind: str
+    mpn: str | None
+    quantity: float
+    refs: list[str]
+    unit: str
+    unknown_length: int
+
+
 class SystemChanges(TypedDict, total=True):
     """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
     changes: list[dict[str, Any]]
@@ -7059,6 +7071,21 @@ class SystemChanges(TypedDict, total=True):
 
 class SystemCreate(TypedDict, total=False):
     folderId: str | None
+    name: str
+
+
+class SystemDrawingQueued(TypedDict, total=True):
+    job_id: str
+    status: str
+
+
+class SystemDrawingRequest(TypedDict, total=False):
+    release: int | None
+
+
+class SystemHarnessBom(TypedDict, total=True):
+    harness: str
+    items: list[SystemBomRow]
     name: str
 
 
@@ -7176,6 +7203,32 @@ suggestions (D28, accepted with ``accept-suggestions``), findings."""
     subportSuggestions: list[dict[str, Any]]
     suggestions: list[dict[str, Any]]
     systemId: str
+
+
+class SystemWireList(TypedDict, total=True):
+    harness: str
+    items: list[SystemWireRow]
+    name: str
+
+
+class SystemWireRow(TypedDict, total=True):
+    awg: int | None
+    colour: str
+    from_cavity: str
+    from_connector: str
+    from_occurrence: str
+    from_pin_name: str
+    length_mm: float | None
+    route: list[str]
+    segments: list[str]
+    signal: str
+    to_cavity: str
+    to_connector: str
+    to_occurrence: str
+    to_pin_name: str
+    twist: str | None
+    type: str | None
+    wire: str
 
 
 class TaskRun(TypedDict, total=True):
@@ -9138,6 +9191,16 @@ class GeneratedClient:
             path_params={"name": name},
         )
 
+    def generate_harness_drawing(self, system_id: str, harness_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemDrawingQueued:
+        """Queue a harness drawing (PDF)"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/drawing",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            body=body,
+            if_match=if_match,
+        )
+
     def generate_missing_previews(self) -> CatalogJobQueued:
         """Generate missing component previews"""
         return self._request(
@@ -9518,6 +9581,24 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/settings/git-access",
+        )
+
+    def get_harness_bom(self, system_id: str, harness_id: str, *, release: int | None = None, format: str = 'json') -> SystemHarnessBom:
+        """A harness's bill of materials, per assembly (JSON or CSV)"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/bom",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            query={"release": release, "format": format},
+        )
+
+    def get_harness_wire_list(self, system_id: str, harness_id: str, *, release: int | None = None, format: str = 'json') -> SystemWireList:
+        """A harness's wire list (JSON or CSV)"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/wirelist",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            query={"release": release, "format": format},
         )
 
     def get_inline_component(self, component_id: str, *, representation: str = '', revision: str = '') -> InlineBundle:

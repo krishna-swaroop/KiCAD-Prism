@@ -215,6 +215,58 @@ def _icd(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _harness_rows(args: argparse.Namespace, read: Any, columns: list[str]) -> int:
+    from .cli import _table
+
+    if args.csv or args.out:
+        text = read(args.system, args.harness, release=args.release, format="csv")
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"wrote {args.out}")
+        else:
+            sys.stdout.write(text)
+        return 0
+    found = read(args.system, args.harness, release=args.release) or {}
+    if args.json:
+        _print_json(found)
+        return 0
+    _table([c.upper() for c in columns],
+           ([" ".join(map(str, v)) if isinstance(v, list) else ("" if v is None else str(v))
+             for v in (row.get(c) for c in columns)] for row in found.get("items") or []))
+    return 0
+
+
+def _wirelist(client: Client, args: argparse.Namespace) -> int:
+    return _harness_rows(args, client.get_harness_wire_list,
+                         ["wire", "signal", "from_occurrence", "from_connector", "from_cavity", "to_occurrence",
+                          "to_connector", "to_cavity", "awg", "colour", "length_mm"])
+
+
+def _bom(client: Client, args: argparse.Namespace) -> int:
+    return _harness_rows(args, client.get_harness_bom,
+                         ["assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs"])
+
+
+def _drawing(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _job_failed, _report_job_failure, _wait_for_job
+
+    if_match = None if args.release else _etag(client, args.system, args.revision)
+    queued = client.generate_harness_drawing(args.system, args.harness, body={"release": args.release},
+                                             if_match=if_match) or {}
+    job_id = str(queued.get("job_id") or "")
+    if not (args.wait or args.out):
+        _print_json(queued) if args.json else print(f"queued drawing job {job_id}")
+        return 0
+    job = _wait_for_job(client, job_id)
+    if _job_failed(job):
+        _report_job_failure(job)
+        return 1
+    out = Path(args.out or f"{args.system}-{args.harness}.pdf")
+    out.write_bytes(client.download_job_artifact(job_id))
+    _print_json({"jobId": job_id, "path": str(out)}) if args.json else print(f"wrote {out}")
+    return 0
+
+
 def _addables(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
@@ -472,6 +524,27 @@ def register(commands: Any) -> None:
     icd.add_argument("--out", help="where to write it (implies --wait; default: <system>-icd.<format>)")
     icd.add_argument("--json", action="store_true", help="print the raw JSON")
     icd.set_defaults(handler=_icd)
+
+    for name, help_text, handler in (("wirelist", "A harness's wire list", _wirelist),
+                                     ("bom", "A harness's bill of materials, per assembly", _bom)):
+        rows = actions.add_parser(name, help=help_text)
+        rows.add_argument("system", help="system id")
+        rows.add_argument("harness", help="harness id")
+        rows.add_argument("--release", type=int, help="a release number (default: the current revision)")
+        rows.add_argument("--csv", action="store_true", help="print CSV")
+        rows.add_argument("--out", help="write the CSV to this file")
+        rows.add_argument("--json", action="store_true", help="print the raw JSON")
+        rows.set_defaults(handler=handler)
+
+    drawing = actions.add_parser("drawing", help="A harness drawing: formboard, connector tables, wire list, BOM")
+    drawing.add_argument("system", help="system id")
+    drawing.add_argument("harness", help="harness id")
+    drawing.add_argument("--release", type=int, help="a release number (default: the current revision)")
+    drawing.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
+    drawing.add_argument("--wait", action="store_true", help="wait for the job and download the PDF")
+    drawing.add_argument("--out", help="where to write it (implies --wait; default: <system>-<harness>.pdf)")
+    drawing.add_argument("--json", action="store_true", help="print the raw JSON")
+    drawing.set_defaults(handler=_drawing)
 
     apply = actions.add_parser("apply", help="Apply a plan of ops, all or nothing")
     apply.add_argument("system", help="system id")

@@ -356,3 +356,74 @@ register(
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
+
+
+_HARNESS_ID = {"type": "string", "minLength": 1, "description": "The harness id, from system_view's harnesses."}
+_RELEASE = {"type": "integer", "minimum": 1, "description": "A release number; absent for the current revision."}
+
+
+def _harness_read(name: str, title: str, suffix: str, description: str) -> Tool:
+    return Tool(
+        name=name,
+        title=title,
+        description=description,
+        input_schema=_object({"system_id": _SYSTEM_ID, "harness_id": _HARNESS_ID, "release": _RELEASE},
+                             ("system_id", "harness_id")),
+        route=("get", f"{_SYSTEM}/harnesses/{{harness_id}}/{suffix}"),
+        args=lambda arguments: ({"system_id": arguments["system_id"], "harness_id": arguments["harness_id"]},
+                                {"release": arguments["release"]} if arguments.get("release") else {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+
+
+register(_harness_read(
+    "system_wire_list", "Read a harness's wire list", "wirelist",
+    "A harness's wire list: one row per wire with both ends (occurrence, connector, cavity, pin name), its "
+    "signal, gauge, colour, type, twist group, route (bundle ids), segments and length (null until every bundle "
+    "on its route has one). Give release for what a release froze.",
+))
+register(_harness_read(
+    "system_harness_bom", "Read a harness's BOM", "bom",
+    "A harness's bill of materials per assembly (a patch connector splits a harness into assemblies): housings, "
+    "contacts, backshells, patch plugs and receptacles in pieces, wire in millimetres per gauge and colour. "
+    "unknown_length counts wires left out of the quantity because a bundle on their route has no length.",
+))
+
+
+async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
+                                    request: RouteRequest) -> dict[str, Any]:
+    system_id = arguments["system_id"]
+    suffix = f"/harnesses/{quote(str(arguments['harness_id']), safe='')}/drawing"
+    revision = arguments.get("revision")
+    status, raw = await request(app, "post", _path(system_id, suffix), "", authorization,
+                                {"release": arguments.get("release")},
+                                if_match=_etag(system_id, revision) if revision is not None else None)
+    if not 200 <= status < 300:
+        return invoke.route_error(status, raw)
+    return invoke.success_result(json.loads(raw.decode("utf-8")))
+
+
+register(
+    Tool(
+        name="generate_harness_drawing",
+        title="Generate a harness drawing",
+        description=(
+            "Queue a harness drawing as a PDF: the formboard (the bundle tree with ends, breakouts, patch "
+            "connectors and bundle lengths), a connector table per end, the wire list and the BOM. Give release "
+            "for a release's drawing, or revision for the current one (refused if the system moved on). Returns "
+            "job_id: poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "harness_id": _HARNESS_ID,
+            "release": _RELEASE,
+            "revision": {"type": "integer", "minimum": 1,
+                         "description": "The revision you read; the drawing is refused if the system has moved on."},
+        }, ("system_id", "harness_id")),
+        route=("post", f"{_SYSTEM}/harnesses/{{harness_id}}/drawing"),
+        args=lambda arguments: ({"system_id": arguments["system_id"], "harness_id": arguments["harness_id"]}, {}),
+        execute=_generate_harness_drawing,
+        annotations=write_annotations(),
+        action="design",
+    )
+)

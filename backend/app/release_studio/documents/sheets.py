@@ -364,6 +364,14 @@ def _shell(
     return builder, body
 
 
+
+def blank_sheet(
+    context: Mapping[str, Any], *, key: str, title: str, size: str = DEFAULT_SIZE
+) -> tuple[SheetBuilder, Rect]:
+    """A sheet with its frame and title block and nothing else; the builder and the body to draw in."""
+
+    return _shell(key, title, context, size)
+
 _TABLE_GAP = 6.0
 _COVER_NOTES_HEIGHT = 26.0
 _COVER_TABLE_WIDTH = 110.0

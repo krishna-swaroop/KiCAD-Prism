@@ -248,6 +248,14 @@ class SystemStore:
             ).fetchall()
         return [_release(row) for row in rows]
 
+    def release_view(self, role: Role, system_id: str, number: int) -> dict[str, Any] | None:
+        """The view release ``number`` froze; None when there is no such release."""
+        with self._connect() as conn:
+            self._visible(conn, role, system_id)
+            row = conn.execute("SELECT view FROM ws_system_releases WHERE system_id = %s AND number = %s",
+                               (system_id, number)).fetchone()
+        return None if row is None else dict(row["view"] or {})
+
     def release(self, role: Role, system_id: str, *, label: str, expected_revision: Optional[int], engine: Engine,
                 actor: str, actor_type: str,
                 resolve_commit: Callable[[str, str], Optional[str]] = full_commit) -> dict[str, Any]:

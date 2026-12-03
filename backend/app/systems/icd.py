@@ -3,7 +3,7 @@
 Both are laid out from a view the engine derived (or a release froze); nothing
 here derives anything. The PDF uses Release Studio's drawing sheets: a cover
 table of the exact sources, one table per mate (A pin, net, type ↔ B pin, net,
-type, status), one per export and the findings with their acceptance notes,
+type, status), one per export, one per harness (its wires) and the findings with their acceptance notes,
 carried across as many A3 sheets as they need. The CSV holds the pin rows of
 the mates and exports, for tools.
 """
@@ -18,9 +18,10 @@ from typing import Any, Iterator, Mapping, Sequence
 from app.release_studio.documents.layout import Table
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import continuation_sheet
+from app.systems import harness_docs
 
 #: Bumped when the layout or columns change, so a cached release ICD is redrawn.
-VERSION = 1
+VERSION = 2
 FORMATS = ("pdf", "csv")
 TITLE = "INTERFACE CONTROL DOCUMENT"
 MEDIA_TYPES = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}
@@ -101,7 +102,7 @@ def _acceptance(finding: Mapping[str, Any]) -> str:
 
 
 def tables(icd: Icd) -> list[Table]:
-    """The ICD's tables in reading order: sources, mates, exports, findings."""
+    """The ICD's tables in reading order: sources, mates, exports, harnesses, findings."""
 
     names = _names(icd)
     out = [Table(columns=_SOURCES, widths=_SOURCES_WIDTHS, title="SOURCES",
@@ -122,6 +123,7 @@ def tables(icd: Icd) -> list[Table]:
         out.append(Table(columns=_EXPORT, widths=_EXPORT_WIDTHS,
                          title=f"EXPORT {export['name']} · {_end(names, export['end'])}",
                          rows=tuple(rows) or (("", "", "", ""),)))
+    out.extend(harness_docs.icd_tables(icd.view))
     findings = [(f["severity"], f["code"], f["message"], _acceptance(f)) for f in icd.view.get("findings") or []]
     out.append(Table(columns=_FINDINGS, widths=_FINDINGS_WIDTHS, title="FINDINGS",
                      rows=tuple(findings) or (("—", "", "No findings", ""),)))
@@ -166,6 +168,12 @@ def csv_text(icd: Icd) -> str:
             n = _pin(pin)
             writer.writerow(("export", export["name"], "exported", names.get(end["occ"], end["occ"]), connector,
                              n[0], n[1], n[2], n[3], "", "", "", "", "", ""))
+    for h in icd.view.get("harnesses") or []:
+        for row in harness_docs.wire_rows(h):
+            writer.writerow(("harness", f"{h['id']}/{row['wire']}", row["signal"],
+                             row["from_occurrence"], row["from_connector"], row["from_cavity"], row["from_pin_name"],
+                             "", "", row["to_occurrence"], row["to_connector"], row["to_cavity"], row["to_pin_name"],
+                             "", ""))
     return out.getvalue()
 
 

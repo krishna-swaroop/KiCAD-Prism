@@ -654,6 +654,39 @@ class SystemsTests(unittest.TestCase):
         self.assertNotIn("If-Match", calls[0]["headers"])
         self.assertIn("wrote", stdout)
 
+    def test_harness_wirelist_prints_a_table_or_csv(self) -> None:
+        calls = []
+
+        def transport(method, url, headers, body):
+            calls.append(url)
+            if "format=csv" in url:
+                return 200, {"content-type": "text/csv"}, b"wire,signal\nw1,CAN_H\n"
+            items = [{"wire": "w1", "signal": "CAN_H", "from_occurrence": "OBC", "route": ["b1", "b2"],
+                      "length_mm": None}]
+            return 200, {"content-type": "application/json"}, json.dumps(
+                {"harness": "h1", "name": "H", "items": items}).encode("utf-8")
+
+        code, stdout, _stderr = run(["systems", "wirelist", "sys_1", "h1", "--release", "2"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("CAN_H", stdout)
+        self.assertIn("/api/v1/systems/sys_1/harnesses/h1/wirelist?release=2", calls[0])
+        code, stdout, _stderr = run(["systems", "bom", "sys_1", "h1", "--csv"], transport)
+        self.assertEqual((code, stdout), (0, "wire,signal\nw1,CAN_H\n"))
+        self.assertIn("/bom?format=csv", calls[1])
+
+    def test_harness_drawing_queues_at_the_revision_read(self) -> None:
+        calls = []
+
+        def transport(method, url, headers, body):
+            calls.append({"url": url, "headers": dict(headers), "body": body})
+            return 200, {"content-type": "application/json"}, json.dumps({"job_id": "j3", "status": "queued"}).encode()
+
+        code, stdout, _stderr = run(["systems", "drawing", "sys_1", "h1", "--revision", "4"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("queued drawing job j3", stdout)
+        self.assertTrue(calls[0]["url"].endswith("/api/v1/systems/sys_1/harnesses/h1/drawing"))
+        self.assertEqual(calls[0]["headers"]["If-Match"], '"system:sys_1:4"')
+
     def test_trace_lists_the_joined_pins(self) -> None:
         trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
                                                                                 "label": "VBUS"},

@@ -87,6 +87,8 @@ These tools change nothing in Prism.
 | `search_catalog_devices` | released parts that are System Builder devices with no interface errors |
 | `list_systems` | the System Builder systems you can see, with their revision |
 | `system_view` | a system's derived view: each B2B connection's pin mapping (from the catalog pair's pin map, or from the connectors' datums and key relation), system nets across boards, exports, suggested sub-ports with the op that stores each, suggested mates between connectors whose parts mate, and findings with stable keys; narrowed by occurrence, connection, net or severity. While a board is still being prepared the view is partial and says when to ask again. |
+| `system_wire_list` | a harness's wire list: both ends of each wire, its signal, gauge, colour, route and length; for the current revision or a release |
+| `system_harness_bom` | a harness's bill of materials per assembly: housings, contacts, patch parts in pieces, wire in millimetres |
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
 | `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |
@@ -127,6 +129,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result and the findings it raises and clears without storing anything. A refused op names its index and reason; a B2B connection to a cable connector is refused; `accept-suggestions` turns suggested mates into connections. | `design:write` |
 | `release_system` | freezes a system at the revision it read as its next numbered release; refused with the blockers while a board is pending, an error is open or a package contains the system |
 | `generate_system_icd` | queues a system's interface control document for the revision it read or a release, as a PDF or CSV; poll `get_job`, then download the job's artifact |
+| `generate_harness_drawing` | queues a harness drawing (formboard, connector tables, wire list, BOM) as a PDF for the revision it read or a release; poll `get_job`, then download the job's artifact | `design:write` |
 | `delete_system` | deletes a system at the revision it read; its releases stay | `design:write` |
 | `add_comment` | comments on a component, a net, a schematic sheet or one comparison change, with an optional class and severity. Prism places the comment from the design at that revision, not from coordinates. | `comments:write` |
 | `reply_to_comment` | replies in an existing thread | `comments:write` |

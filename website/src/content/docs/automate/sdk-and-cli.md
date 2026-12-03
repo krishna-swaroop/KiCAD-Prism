@@ -176,7 +176,10 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems release <system> [--label TEXT] [--revision N]` | freezes the system as its next numbered release, which other systems place as a package; refused while a board is pending, an error is open or a package contains the system |
 | `prism systems releases <system>` | the system's releases, newest first, with what each contains |
 | `prism systems addables [QUERY] [--system ID]` | what a system can place: projects at their branch tip, ready devices, the latest release of each other system |
-| `prism systems icd <system> [--release N] [--format pdf\|csv] [--wait] [--out FILE]` | the interface control document: sources, one pin table per mate and export, findings; `--out` waits and writes the file |
+| `prism systems icd <system> [--release N] [--format pdf\|csv] [--wait] [--out FILE]` | the interface control document: sources, one pin table per mate, export and harness, findings; `--out` waits and writes the file |
+| `prism systems wirelist <system> <harness> [--release N] [--csv] [--out FILE]` | a harness's wire list |
+| `prism systems bom <system> <harness> [--release N] [--csv] [--out FILE]` | a harness's BOM, per assembly |
+| `prism systems drawing <system> <harness> [--release N] [--wait] [--out FILE]` | a harness drawing PDF: formboard, connector tables, wire list, BOM |
 | `prism systems create <name> [--folder ID]` | creates an empty system |
 | `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing; `--dry-run --json` includes the findings it would raise and clear |
 | `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |
