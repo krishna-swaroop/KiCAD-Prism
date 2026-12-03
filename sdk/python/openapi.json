@@ -20187,9 +20187,42 @@
             "title": "Createdby",
             "type": "string"
           },
+          "keyRelation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyrelation"
+          },
           "manufacturer": {
             "title": "Manufacturer",
             "type": "string"
+          },
+          "matedGapMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matedgapmm"
+          },
+          "matedGapTolMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matedgaptolmm"
           },
           "mpn": {
             "title": "Mpn",
@@ -20198,6 +20231,42 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "pinMap": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinmap"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          },
+          "updatedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedby"
           }
         },
         "required": [
@@ -23034,6 +23103,71 @@
           "sku"
         ],
         "title": "PackagingSimilar",
+        "type": "object"
+      },
+      "PairDataRequest": {
+        "additionalProperties": false,
+        "description": "How two parts mate (System Builder V4, scope D15). Omitted fields stay; ``null`` clears one.",
+        "properties": {
+          "keyRelation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "aligned",
+                  "opposite",
+                  "either"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the two keys relate when mated",
+            "title": "Keyrelation"
+          },
+          "matedGapMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed distance between the two datums along the normal when fully mated, mm",
+            "title": "Matedgapmm"
+          },
+          "matedGapTolMm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Allowed deviation of the gap, mm",
+            "title": "Matedgaptolmm"
+          },
+          "pinMap": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the geometric pin mapping: this part's pin to the partner's pin",
+            "title": "Pinmap"
+          }
+        },
+        "title": "PairDataRequest",
         "type": "object"
       },
       "PartAlertRules": {
@@ -46228,6 +46362,66 @@
           }
         },
         "summary": "Remove a mating between two parts",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "patch": {
+        "description": "Set the gap, its tolerance, the key relation and pin map override of a pair, pairing the parts if\nneeded. Fields left out keep their value; ``null`` clears one.",
+        "operationId": "set_pair_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "other_id",
+            "required": true,
+            "schema": {
+              "title": "Other Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set how two parts mate",
         "tags": [
           "catalog"
         ]

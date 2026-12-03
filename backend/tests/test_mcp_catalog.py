@@ -22,7 +22,7 @@ from app.services.mcp import invoke, registry  # noqa: E402
 from app.services.mcp import tools as _tools  # noqa: E402,F401
 from app.services.mcp import tools_catalog_writes  # noqa: E402
 
-READ_TOOLS = ["list_catalog_fields", "search_catalog_assets", "check_catalog_asset"]
+READ_TOOLS = ["list_catalog_fields", "search_catalog_assets", "check_catalog_asset", "list_catalog_mates"]
 WRITE_TOOLS = [
     "update_catalog_component",
     "create_asset_upload",
@@ -33,6 +33,7 @@ WRITE_TOOLS = [
     "remove_catalog_representation",
     "move_catalog_component",
     "request_catalog_approval",
+    "set_catalog_pair",
 ]
 
 
@@ -74,7 +75,7 @@ class CatalogToolDefinitionTests(unittest.TestCase):
         for name in READ_TOOLS + WRITE_TOOLS:
             with self.subTest(tool=name):
                 tool = registry.tool_named(name)
-                expected = None if name in {"list_catalog_fields", "search_catalog_assets"} else "catalog_write"
+                expected = None if name in {"list_catalog_fields", "search_catalog_assets", "list_catalog_mates"} else "catalog_write"
                 self.assertEqual(tool.action, expected)
                 self.assertEqual(tool.write, name in WRITE_TOOLS)
 
@@ -257,6 +258,22 @@ class CheckToolTests(unittest.TestCase):
         self.assertNotIn("previews", result["structuredContent"])
         self.assertEqual(result["structuredContent"]["preview_units"], [1, 2])
         self.assertIn("2 warnings", result["content"][-1]["text"])
+
+
+class PairToolTests(unittest.TestCase):
+    def test_only_the_given_fields_are_sent_and_null_clears_one(self) -> None:
+        app = SequenceApp((200, {"items": []}))
+        result = run(app, "set_catalog_pair",
+                     {"component_id": "plug", "other_id": "socket", "matedGapMm": -0.5, "pinMap": None})
+        self.assertFalse(result["isError"])
+        (seen,) = app.seen
+        self.assertEqual((seen["method"], seen["path"]), ("PATCH", "/api/v1/catalog/components/plug/mates-with/socket"))
+        self.assertEqual(seen["body"], {"matedGapMm": -0.5, "pinMap": None})
+
+    def test_the_mates_read_needs_only_the_component(self) -> None:
+        app = SequenceApp((200, {"items": []}))
+        run(app, "list_catalog_mates", {"component_id": "plug"})
+        self.assertEqual(app.seen[0]["path"], "/api/v1/catalog/components/plug/mates-with")
 
 
 class ApprovalHandoffTests(unittest.TestCase):

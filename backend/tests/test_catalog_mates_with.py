@@ -69,3 +69,39 @@ class MatesWithTest(unittest.TestCase):
         except Exception:
             self.skipTest("the catalog refuses a duplicate MPN outright")
         self.assertEqual(self.service.part_relations.parts_by_mpn([shared]), {})
+
+    def test_pair_data_reads_from_either_side_and_clears_with_null(self) -> None:
+        (plug, _), (socket, _) = self.part(), self.part()
+        listed = self.service.part_relations.set_pair_data(
+            plug, socket, {"matedGapMm": -0.5, "matedGapTolMm": 0.1, "keyRelation": "aligned",
+                           "pinMap": {"1": "2", "2": "1"}}, actor="author@example.com")
+        (mate,) = listed  # the PATCH paired the parts too
+        self.assertEqual(mate["componentId"], socket)
+        self.assertEqual((mate["matedGapMm"], mate["matedGapTolMm"], mate["keyRelation"]), (-0.5, 0.1, "aligned"))
+        self.assertEqual(mate["pinMap"], {"1": "2", "2": "1"})
+        self.assertEqual(mate["updatedBy"], "author@example.com")
+        (reverse,) = self.service.part_relations.list_mates_with(socket)
+        self.assertEqual(reverse["componentId"], plug)
+        self.assertEqual(reverse["pinMap"], {"2": "1", "1": "2"})
+        # From the socket's side a map reads the other way round.
+        self.service.part_relations.set_pair_data(socket, plug, {"pinMap": {"A": "1", "B": "3"}})
+        (mate,) = self.service.part_relations.list_mates_with(plug)
+        self.assertEqual(mate["pinMap"], {"1": "A", "3": "B"})
+        self.assertEqual(mate["matedGapMm"], -0.5)  # omitted fields keep their value
+        self.service.part_relations.set_pair_data(plug, socket, {"matedGapMm": None, "pinMap": None})
+        (mate,) = self.service.part_relations.list_mates_with(plug)
+        self.assertIsNone(mate["matedGapMm"])
+        self.assertIsNone(mate["pinMap"])
+        self.assertEqual(mate["keyRelation"], "aligned")
+        events = [e for e in self.service.list_component_audit_events(plug)
+                  if str(e.get("event_type") or e.get("eventType")).startswith("component.mates_with")]
+        self.assertEqual(len(events), 3)  # added, then two updates
+
+    def test_pair_data_is_checked(self) -> None:
+        (plug, _), (socket, _) = self.part(), self.part()
+        for changes in ({"keyRelation": "sideways"}, {"matedGapTolMm": -1.0}, {"matedGapMm": float("nan")},
+                        {"pinMap": {"1": "2", "3": "2"}}, {"pinMap": {}}, {"colour": "red"}, {"matedGapMm": True}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.service.part_relations.set_pair_data(plug, socket, changes)
+        self.assertEqual(self.service.part_relations.list_mates_with(plug), [])  # nothing was paired
+

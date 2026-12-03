@@ -82,6 +82,7 @@ These tools change nothing in Prism.
 | `list_catalog_fields` | the catalog's metadata fields, including custom ones |
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |
 | `check_catalog_asset` | whether KiCad can read a draft symbol or footprint, its KLC findings and a PNG of each unit, without storing anything. It needs `catalog:write`. |
+| `list_catalog_mates` | the parts a part mates with, and how: the gap between their datums when mated, its tolerance, how their keys relate and any pin map override |
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |
 | `get_changes` | the review rows of a finished comparison, filtered by kind (`added`, `changed`, `removed`), impact or reference, one page at a time |
@@ -112,6 +113,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `remove_catalog_representation` | removes a representation and detaches its assets when nothing else uses them | `catalog:write` |
 | `move_catalog_component` | moves a component to In progress or QA Review, never further | `catalog:write` |
 | `request_catalog_approval` | changes nothing: returns the component's page, where a QA reviewer approves it | `catalog:write` |
+| `set_catalog_pair` | records how two parts mate (gap, tolerance, key relation, pin map), pairing them if needed; values come from datasheets | `catalog:write` |
 | `add_comment` | comments on a component, a net, a schematic sheet or one comparison change, with an optional class and severity. Prism places the comment from the design at that revision, not from coordinates. | `comments:write` |
 | `reply_to_comment` | replies in an existing thread | `comments:write` |
 | `resolve_comment` | changes nothing: returns the Prism page where you resolve the thread yourself | `comments:write` |

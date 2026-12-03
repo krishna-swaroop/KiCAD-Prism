@@ -39,7 +39,7 @@ import type {
   SelectionRequiredResponse,
 } from "@/types/catalog";
 import type { PrismJobState } from "@/lib/jobs";
-import type { MatingPart } from "./library-component-mates";
+import type { MatingPart, PairDataChange } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
 import type { CatalogValidationJobPayload } from "./library-component-validation";
 
@@ -213,6 +213,14 @@ export function addMate(componentId: string, partnerId: string) {
 
 export function removeMate(componentId: string, partnerId: string) {
   return fetchJson<Items<MatingPart>>(`${component(componentId)}/mates-with/${id(partnerId)}`, { method: "DELETE" });
+}
+
+/** How two parts mate (gap, tolerance, key relation, pin map), seen from `componentId`; null clears a field. */
+export function setPairData(componentId: string, partnerId: string, body: PairDataChange) {
+  return fetchJson<Items<MatingPart>>(`${component(componentId)}/mates-with/${id(partnerId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
 }
 
 /** The STEP models of the current revision, or of `revisionId` (a revision a system pins). */

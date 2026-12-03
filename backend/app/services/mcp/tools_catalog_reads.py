@@ -183,3 +183,25 @@ register(
 
 
 __all__ = ["ASSET_TYPES", "CONTENT", "DRAFT_TYPES", "FILE_NAME", "UPLOAD_ID", "draft_source"]
+
+
+register(
+    Tool(
+        name="list_catalog_mates",
+        title="List the parts a part mates with",
+        description=(
+            "List the catalog parts this part mates with, and how: the signed datum-to-datum "
+            "gap when fully mated (matedGapMm, its tolerance matedGapTolMm), how the two keys "
+            "relate (keyRelation) and any pin map override (this part's pin to the partner's). "
+            "A missing value means the pair's data is not known yet; set it with set_catalog_pair."
+        ),
+        input_schema=_object(
+            {"component_id": {"type": "string", "minLength": 1, "description": "The catalog component id."}},
+            ("component_id",),
+        ),
+        route=("get", "/api/v1/catalog/components/{component_id}/mates-with"),
+        args=lambda arguments: ({"component_id": arguments["component_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+

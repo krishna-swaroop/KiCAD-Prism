@@ -6,7 +6,7 @@ Routes under ``/api/catalog`` beside ``catalog_admin``, served by the catalog's
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -30,6 +30,12 @@ class MateOut(BaseModel):
     manufacturer: str
     createdBy: str
     createdAt: str
+    matedGapMm: float | None = None
+    matedGapTolMm: float | None = None
+    keyRelation: str | None = None
+    pinMap: dict[str, str] | None = None
+    updatedBy: str | None = None
+    updatedAt: str | None = None
 
 
 class MatePage(BaseModel):
@@ -107,6 +113,31 @@ def add_mate(component_id: str, body: MateRequest, user: AuthenticatedUser = Dep
                response_model_exclude_unset=True, summary="Remove a mating between two parts")
 def remove_mate(component_id: str, other_id: str, user: AuthenticatedUser = Depends(require_catalog_writer)):
     return _mates_call(lambda: catalog_service.part_relations.set_mate(component_id, other_id, mates=False, actor=user.email))
+
+
+class PairDataRequest(BaseModel):
+    """How two parts mate (System Builder V4, scope D15). Omitted fields stay; ``null`` clears one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    matedGapMm: float | None = Field(
+        default=None, description="Signed distance between the two datums along the normal when fully mated, mm")
+    matedGapTolMm: float | None = Field(default=None, ge=0, description="Allowed deviation of the gap, mm")
+    keyRelation: Literal["aligned", "opposite", "either"] | None = Field(
+        default=None, description="How the two keys relate when mated")
+    pinMap: dict[str, str] | None = Field(
+        default=None, description="Overrides the geometric pin mapping: this part's pin to the partner's pin")
+
+
+@router.patch("/components/{component_id}/mates-with/{other_id}", response_model=MatePage,
+              response_model_exclude_unset=True, summary="Set how two parts mate")
+def set_pair_data(component_id: str, other_id: str, body: PairDataRequest,
+                  user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Set the gap, its tolerance, the key relation and pin map override of a pair, pairing the parts if
+    needed. Fields left out keep their value; ``null`` clears one."""
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    return _mates_call(lambda: catalog_service.part_relations.set_pair_data(
+        component_id, other_id, changes, actor=user.email))
 
 
 class AlignmentRequest(BaseModel):

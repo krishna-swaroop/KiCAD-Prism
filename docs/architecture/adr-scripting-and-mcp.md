@@ -434,3 +434,23 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 | `pi_what_if` | write, `design` | `POST /projects/{id}/sim/a0/runs/{run}/what-if` (D37) |
 
 The tools live in `backend/app/services/mcp/tools_pi.py`.
+
+## 15. System Builder V4
+
+System Builder V4 is scoped in the maintainer's planning notes (scope and phase 1 design, 2026-12-03). Its rule: every interaction is a `/api/v1` route that ships with its SDK method, `prism` CLI command and MCP tool in the same change. Its catalog data comes first: a connector part's mating datum and mount (`board`, `panel` or `cable`), the `connector-datum` metadata fields written with `update_catalog_component`, and how two parts mate.
+
+### 15.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| D39 | **Pair data lives on the "mates with" pair.** The gap between two datums when mated, its tolerance, how the keys relate and a pin map override are columns of `catalog_mates_with` (catalog migration 24), set through `PATCH /catalog/components/{id}/mates-with/{other}`. The route pairs the parts when they are not paired yet. Omitted fields keep their value; `null` clears one. A pin map is read and written from the caller's side. |
+
+### 15.2 Tools
+
+| Tool | Kind | Route |
+| --- | --- | --- |
+| `list_catalog_mates` | read | `GET /catalog/components/{id}/mates-with` |
+| `set_catalog_pair` | write, `catalog_write` | `PATCH /catalog/components/{id}/mates-with/{other}` (D39) |
+
+The tools live in `backend/app/services/mcp/tools_catalog_reads.py` and `tools_catalog_writes.py`. The system tools follow with the system routes.
+
