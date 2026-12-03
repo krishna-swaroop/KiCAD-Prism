@@ -341,7 +341,7 @@ fn rows(
         .chain(unpaired("b", cb, &mapped_b))
         .collect();
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
-    let mut renamed = Vec::new();
+    let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
         union.union(&node_a, &node(&b.occ, &b.conn, pb));
@@ -350,57 +350,84 @@ fn rows(
             b: pb.into(),
             net: node_a,
         });
-        if let Some(pair) = pin_findings(&cid, (a, pa), (b, pb), findings) {
-            renamed.push(pair);
+        match pin_findings(&cid, (a, pa), (b, pb), findings) {
+            Some(Grouped::Renamed) => renamed.push((pa, pb)),
+            Some(Grouped::OneSided) => one_sided.push((pa, pb)),
+            None => {}
         }
     }
-    net_name_finding(&cid, (a, b), &renamed, findings);
+    grouped_finding(&cid, (a, b), &renamed, Grouped::Renamed, findings);
+    grouped_finding(&cid, (a, b), &one_sided, Grouped::OneSided, findings);
 }
 
-/// Pins shown in a net-name finding's message before the rest are counted.
-const NET_NAME_EXAMPLES: usize = 3;
+/// Pin findings raised once per connection, so one acceptance covers every pin (P1-18).
+#[derive(Clone, Copy)]
+enum Grouped {
+    /// Both pins have nets, with different names.
+    Renamed,
+    /// One pin has a net and the other has none.
+    OneSided,
+}
 
-/// One finding per connection for the pins whose nets have different names, so one acceptance covers them all.
-fn net_name_finding(
+/// Pins shown in a grouped finding's message before the rest are counted.
+const EXAMPLES: usize = 3;
+
+/// One finding per connection for the grouped pins, giving the count and a few examples.
+fn grouped_finding(
     cid: &str,
     (a, b): (&End, &End),
-    renamed: &[(&Pin, &Pin)],
+    pins: &[(&Pin, &Pin)],
+    group: Grouped,
     findings: &mut Findings<'_>,
 ) {
-    let Some(count) = std::num::NonZeroUsize::new(renamed.len()) else {
+    let Some(count) = std::num::NonZeroUsize::new(pins.len()) else {
         return;
     };
-    let mut examples: Vec<String> = renamed
+    let net = |p: &Pin| p.net.clone().unwrap_or_else(|| "no net".to_owned());
+    let mut examples: Vec<String> = pins
         .iter()
-        .take(NET_NAME_EXAMPLES)
+        .take(EXAMPLES)
         .map(|(pa, pb)| {
             format!(
                 "{}-{} {} ↔ {}-{} {}",
                 a.conn,
                 pa.number,
-                pa.net.as_deref().unwrap_or(""),
+                net(pa),
                 b.conn,
                 pb.number,
-                pb.net.as_deref().unwrap_or("")
+                net(pb)
             )
         })
         .collect();
-    if count.get() > NET_NAME_EXAMPLES {
-        examples.push(format!("{} more", count.get() - NET_NAME_EXAMPLES));
+    if count.get() > EXAMPLES {
+        examples.push(format!("{} more", count.get() - EXAMPLES));
     }
-    let pins = if count.get() == 1 {
-        "pin joins"
-    } else {
-        "pins join"
+    let one = count.get() == 1;
+    let (code, severity, what) = match group {
+        Grouped::Renamed => (
+            "mate.net-name-differs",
+            Severity::Warning,
+            if one {
+                "pin joins nets with different names"
+            } else {
+                "pins join nets with different names"
+            },
+        ),
+        Grouped::OneSided => (
+            "mate.one-side-unconnected",
+            Severity::Info,
+            if one {
+                "pin has a net on one side only"
+            } else {
+                "pins have a net on one side only"
+            },
+        ),
     };
     findings.add(
-        "mate.net-name-differs",
-        Severity::Warning,
+        code,
+        severity,
         cid,
-        format!(
-            "{cid}: {count} {pins} nets with different names: {}",
-            examples.join("; ")
-        ),
+        format!("{cid}: {count} {what}: {}", examples.join("; ")),
         [cid],
     );
 }
@@ -422,13 +449,13 @@ fn unpaired<'a>(
         })
 }
 
-/// The per-pin findings; returns the pair when its nets have different names, for [`net_name_finding`].
-fn pin_findings<'p>(
+/// The per-pin findings; returns the group of a pin pair whose finding is raised per connection.
+fn pin_findings(
     cid: &str,
-    (a, pa): (&End, &'p Pin),
-    (b, pb): (&End, &'p Pin),
+    (a, pa): (&End, &Pin),
+    (b, pb): (&End, &Pin),
     findings: &mut Findings<'_>,
-) -> Option<(&'p Pin, &'p Pin)> {
+) -> Option<Grouped> {
     let subject = format!("{cid}:{}", token(&pa.number));
     let pair_text = format!("{cid} {}-{} ↔ {}-{}", a.conn, pa.number, b.conn, pb.number);
     let (type_a, type_b) = (
@@ -447,16 +474,7 @@ fn pin_findings<'p>(
     let (net_a, net_b) = (pa.net.as_deref(), pb.net.as_deref());
     let (on_a, on_b) = (connected(net_a), connected(net_b));
     if on_a && on_b && short(net_a.unwrap_or("")) != short(net_b.unwrap_or("")) {
-        return Some((pa, pb));
+        return Some(Grouped::Renamed);
     }
-    if on_a != on_b && !(pa.device || pb.device) {
-        findings.add(
-            "mate.one-side-unconnected",
-            Severity::Info,
-            &subject,
-            format!("{pair_text}: one side has no net"),
-            [cid],
-        );
-    }
-    None
+    (on_a != on_b && !(pa.device || pb.device)).then_some(Grouped::OneSided)
 }

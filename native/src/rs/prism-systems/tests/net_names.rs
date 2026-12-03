@@ -49,3 +49,27 @@ fn accepting_the_mate_finding_covers_every_pin() {
     assert_eq!(counts["warning"], 0);
     assert_eq!(counts["accepted"], 1);
 }
+
+#[test]
+fn no_recorded_case_has_a_per_pin_key_for_a_grouped_finding() {
+    let record = common::record();
+    let boards = record["boards"].as_object().unwrap().clone();
+    let mut seen = 0;
+    for case in record["cases"].as_array().unwrap() {
+        if case["kind"] != "view" {
+            continue;
+        }
+        let sources = common::sources(case, &boards);
+        let view = json!(prism_systems::view(&document(&case["document"]), &sources));
+        for finding in view["findings"].as_array().unwrap() {
+            let key = finding["key"].as_str().unwrap();
+            for code in ["mate.net-name-differs", "mate.one-side-unconnected"] {
+                if let Some(subject) = key.strip_prefix(&format!("{code}:")) {
+                    seen += 1;
+                    assert!(!subject.contains(':'), "{key}");
+                }
+            }
+        }
+    }
+    assert!(seen > 0);
+}

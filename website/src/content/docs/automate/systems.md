@@ -111,7 +111,7 @@ The dry run returns the document it would store, `changed`, and `delta`:
 
 - A connection's status is `mapped` when every pin has a partner, `partial` when some do, and `unmapped` when Prism can't map it yet.
 - A finding's `key` stays the same across revisions, so you can accept it or match it later. Its `action`, when it has one, is what fixes it. `catalog-import` files the part in the catalog from the board it is on.
-- Pins whose nets have different names on the two boards make one finding per connection, `mate.net-name-differs:<connection id>`. Accepting it covers all of that connection's pins.
+- Per-pin net findings come once per connection: `mate.net-name-differs:<connection id>` (pins whose nets have different names) and `mate.one-side-unconnected:<connection id>` (pins with a net on one side only). Accepting one covers all of that connection's pins.
 - `status` is `pending` while a board is still being prepared. The view is then partial. Ask again after `retryAfterSeconds`; the API answers 202 with `Retry-After`.
 
 ## When a write is refused

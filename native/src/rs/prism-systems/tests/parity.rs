@@ -43,10 +43,14 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 
 /// The record predates P1-16 (D35), which added `mapping` to connections and `action` to
 /// findings, and regrouped `conn.part-unresolved` per MPN, and P1-18, which regrouped
-/// `mate.net-name-differs` per mate (`tests/net_names.rs`). The new fields are dropped when
+/// `mate.net-name-differs` and `mate.one-side-unconnected` per mate (`tests/net_names.rs`). The new fields are dropped when
 /// null; where either side has a regrouped finding, those findings and the counts they feed
 /// are left out of both sides. Everything else must still match the record.
-const REGROUPED: [&str; 2] = ["conn.part-unresolved", "mate.net-name-differs"];
+const REGROUPED: [&str; 3] = [
+    "conn.part-unresolved",
+    "mate.net-name-differs",
+    "mate.one-side-unconnected",
+];
 
 fn is_regrouped(text: &str) -> bool {
     REGROUPED.iter().any(|code| text.starts_with(code))
