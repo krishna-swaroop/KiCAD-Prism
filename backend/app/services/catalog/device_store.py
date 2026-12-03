@@ -121,7 +121,7 @@ def placed(point: tuple[float, float, float], model: dict[str, Any]) -> tuple[fl
 
 
 def footprint_model(models: list[dict[str, Any]], asset_name: str) -> dict[str, Any] | None:
-    """The footprint ``(model)`` that places this STEP: same file name, else the only one."""
+    """The footprint ``3D model`` that places this STEP: same file name, else the only one."""
     stem = Path(asset_name).stem.lower()
     named = [m for m in models if Path(str(m["file"]).replace("\\", "/")).stem.lower() == stem]
     if len(named) == 1:

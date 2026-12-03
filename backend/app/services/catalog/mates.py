@@ -216,6 +216,52 @@ def _natural(pin: str) -> tuple:
     return (head, int(tail) if tail else -1, pin)
 
 
+def symbol_record(path: Any, name: str) -> tuple[str, dict[str, str], list[dict[str, str]]]:
+    """The name, properties and pins of ``name`` in a ``.kicad_sym`` (else of its first symbol).
+
+    Each pin is ``{number, name, type}``, once per number. The catalog's one
+    kicad_monkey site reads it (R2); System Builder's device parser uses it.
+    """
+    from pathlib import Path
+
+    from kicad_monkey.kicad_symbol_lib import KiCadSymbolLib
+
+    library = KiCadSymbolLib.from_file(Path(path))
+    symbol = (library.get_symbol(name) if name else None) or library.get_symbol(library.symbol_names()[0])
+    properties = {str(p.key): str(p.value) for p in symbol.properties}
+    pins: dict[str, dict[str, str]] = {}
+    for pin in symbol.get_all_pins():
+        number = str(pin.number or "").strip()
+        if number and number not in pins:
+            kind = getattr(pin.electrical_type, "value", pin.electrical_type)
+            pins[number] = {"number": number, "name": str(pin.name or ""), "type": str(kind or "")}
+    return str(symbol.name), properties, list(pins.values())
+
+
+def footprint_record(path: Any) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """The name, pads and 3D model placements of a ``.kicad_mod``.
+
+    Pads are ``{number, x, y}`` in the footprint's library frame (mm), once per
+    number; models are each 3D model placement ``{file, offset, rotate, scale}``.
+    """
+    from pathlib import Path
+
+    from kicad_monkey import kicad_pcb_footprint, kicad_sexpr
+
+    path = Path(path)
+    footprint = kicad_pcb_footprint.Footprint.from_sexp(kicad_sexpr.parse_sexp(path.read_text(encoding="utf-8")))
+    pads: dict[str, dict[str, Any]] = {}
+    for pad in footprint.pads:
+        number = str(pad.number or "").strip()
+        if number and number not in pads:
+            x, y = float(pad.at_x or 0.0), float(pad.at_y or 0.0)
+            if math.isfinite(x) and math.isfinite(y):
+                pads[number] = {"number": number, "x": round(x, 4), "y": round(y, 4)}
+    models = [{"file": str(model.path), "offset": list(model.offset), "rotate": list(model.rotate),
+               "scale": list(model.scale)} for model in footprint.models]
+    return str(footprint.library_link or path.stem), list(pads.values()), models
+
+
 def part_pins(conn: Any, component_id: str) -> list[str] | None:
     """The part's pin numbers from its symbol (else its footprint pads), natural order; None when it has neither.
 
@@ -239,18 +285,12 @@ def part_pins(conn: Any, component_id: str) -> list[str] | None:
             continue
         try:
             if row["asset_type"] == "symbol":
-                from kicad_monkey.kicad_symbol_lib import KiCadSymbolLib
-
-                library = KiCadSymbolLib.from_file(path)
-                symbol = library.get_symbol(str(row["target_name"])) or library.get_symbol(library.symbol_names()[0])
-                numbers = {str(pin.number) for pin in symbol.get_all_pins() if str(pin.number or "")}
+                items = symbol_record(path, str(row["target_name"]))[2]
             else:
-                from kicad_monkey import kicad_pcb_footprint, kicad_sexpr
-
-                footprint = kicad_pcb_footprint.Footprint.from_sexp(kicad_sexpr.parse_sexp(path.read_text()))
-                numbers = {str(pad.number) for pad in footprint.pads if str(pad.number or "")}
+                items = footprint_record(path)[1]
         except Exception:  # an unreadable asset leaves the pins unknown
             continue
+        numbers = {item["number"] for item in items}
         if numbers:
             return sorted(numbers, key=_natural)
     return None

@@ -16,11 +16,11 @@ rules that look at other catalog parts run when the interface is read
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 from pathlib import Path
 import re
 from typing import Any
 
+from app.services.catalog import mates
 from app.services.catalog.connector_datum import DatumError, datum
 
 SCHEMA = "prism.device_interface.v1"
@@ -97,7 +97,7 @@ def build(
     """The interface and file-only findings from already-read symbol and footprint data.
 
     ``pins`` are ``{number, name, type}``; ``pads`` are ``{number, x, y}`` in footprint mm;
-    ``models`` are the footprint's ``(model)`` placements ``{file, offset, rotate, scale}``.
+    ``models`` are the footprint's 3D model placements ``{file, offset, rotate, scale}``.
     A part with no ``Prism.<conn>.*`` field is not a device.
     """
     fields = device_fields(properties)
@@ -165,46 +165,14 @@ def build(
     return Parsed(True, interface, findings)
 
 
-def _symbol(path: Path, name: str) -> tuple[str, dict[str, str], list[dict[str, str]]]:
-    from kicad_monkey.kicad_symbol_lib import KiCadSymbolLib
-
-    library = KiCadSymbolLib.from_file(path)
-    symbol = library.get_symbol(name) if name else None
-    symbol = symbol or library.get_symbol(library.symbol_names()[0])
-    properties = {str(p.key): str(p.value) for p in symbol.properties}
-    pins: dict[str, dict[str, str]] = {}
-    for pin in symbol.get_all_pins():
-        number = str(pin.number or "").strip()
-        if number and number not in pins:
-            kind = getattr(pin.electrical_type, "value", pin.electrical_type)
-            pins[number] = {"number": number, "name": str(pin.name or ""), "type": str(kind or "")}
-    return str(symbol.name), properties, list(pins.values())
-
-
-def _footprint(path: Path) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
-    from kicad_monkey import kicad_pcb_footprint, kicad_sexpr
-
-    footprint = kicad_pcb_footprint.Footprint.from_sexp(kicad_sexpr.parse_sexp(path.read_text(encoding="utf-8")))
-    pads: dict[str, dict[str, Any]] = {}
-    for pad in footprint.pads:
-        number = str(pad.number or "").strip()
-        if number and number not in pads:
-            x, y = float(pad.at_x or 0.0), float(pad.at_y or 0.0)
-            if math.isfinite(x) and math.isfinite(y):
-                pads[number] = {"number": number, "x": round(x, 4), "y": round(y, 4)}
-    models = [{"file": str(model.path), "offset": list(model.offset), "rotate": list(model.rotate),
-               "scale": list(model.scale)} for model in footprint.models]
-    return str(footprint.library_link or path.stem), list(pads.values()), models
-
-
 def parse(*, symbol_path: Path, symbol_name: str, footprint_path: Path, has_model: bool) -> Parsed:
     """Read the files and :func:`build` the interface. A file KiCad's parser cannot read is a device
     error only when the symbol could be read and declares device fields."""
-    name, properties, pins = _symbol(symbol_path, symbol_name)
+    name, properties, pins = mates.symbol_record(symbol_path, symbol_name)
     if not device_fields(properties):
         return Parsed(False, None, [])
     try:
-        footprint_name, pads, models = _footprint(footprint_path)
+        footprint_name, pads, models = mates.footprint_record(footprint_path)
     except Exception as error:  # noqa: BLE001 - any parser failure is reported, not raised
         return Parsed(True, None, [finding("device.unreadable", ERROR, f"footprint cannot be read: {error}")])
     return build(symbol_name=name, properties=properties, pins=pins, footprint_name=footprint_name, pads=pads,
