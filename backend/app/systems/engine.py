@@ -76,9 +76,16 @@ def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- catalog facts in the engine's shape
 
+#: The harness facts the engine reads (PHASE2-DESIGN §5); the rest of the block stays in the catalog.
+HARNESS_FACTS = ("role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg")
+
+
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
-    return {**_present(part, ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError")),
+    slim = {**_present(part, ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError")),
             "connector": bool(part.get("connector"))}
+    if part.get("harness"):
+        slim["harness"] = _present(part["harness"], HARNESS_FACTS)
+    return slim
 
 
 def _device_connector(connector: Mapping[str, Any]) -> dict[str, Any]:
@@ -115,7 +122,20 @@ def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
         "parts": {key: _part(part) for key, part in (facts.get("parts") or {}).items()},
         "devices": {key: _device(device) for key, device in (facts.get("devices") or {}).items()},
         "pairs": {key: _pair(pair) for key, pair in (facts.get("pairs") or {}).items() if pair},
+        **({"contacts": {k: [str(m) for m in v] for k, v in facts["contacts"].items()}}
+           if facts.get("contacts") else {}),
     }
+
+
+def harness_mpns(document: Mapping[str, Any]) -> list[str]:
+    """The part MPNs a document's harnesses name: end housings, contacts and backshells, patch plugs
+    and receptacles."""
+    found: set[str] = set()
+    for harness in document.get("harnesses") or []:
+        for item in [*(harness.get("ends") or []), *(harness.get("nodes") or [])]:
+            found.update(str(item[k]) for k in ("housing", "contact", "backshell", "plug", "receptacle")
+                         if item.get(k))
+    return sorted(found)
 
 
 def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> dict[str, Any]:
@@ -213,12 +233,13 @@ class Engine:
                 if release is not None:
                     releases[f"{system_id}@{number}"] = release_exports(release["view"], release.get("contains") or ())
         return {"boards": boards, "releases": releases,
-                "catalog": catalog_facts(self._catalog(occurrences, boards, candidates)),
+                "catalog": catalog_facts(self._catalog(occurrences, boards, candidates, harness_mpns(document))),
                 "tips": tips, "latestReleases": latest_releases}
 
     def _catalog(self, occurrences: list[dict[str, Any]], boards: Mapping[str, Mapping[str, Any]],
-                 candidates: bool) -> dict[str, Any]:
-        wanted_mpns = sorted({m for b in boards.values() if b["status"] == "ready" for m in mpns(b["systemInterface"])})
+                 candidates: bool, extra_mpns: Iterable[str] = ()) -> dict[str, Any]:
+        wanted_mpns = sorted({*(m for b in boards.values() if b["status"] == "ready"
+                                for m in mpns(b["systemInterface"])), *extra_mpns})
         devices = sorted({(o["source"]["componentId"], o["source"]["revisionId"])
                           for o in occurrences if o["kind"] == "device"})
         facts = self._read_catalog(wanted_mpns, devices)
@@ -331,5 +352,5 @@ def board_tip(project_id: str) -> str | None:
         return None
 
 
-__all__ = ["Engine", "OpRefused", "catalog_facts", "default_engine", "full_commit", "release_exports",
-           "resolved", "run_cli"]
+__all__ = ["Engine", "HARNESS_FACTS", "OpRefused", "catalog_facts", "default_engine", "full_commit", "harness_mpns",
+           "release_exports", "resolved", "run_cli"]

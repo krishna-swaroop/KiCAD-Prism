@@ -123,6 +123,57 @@ pub struct Catalog {
     /// `a|b` → the pair data seen from part `a`.
     #[serde(default)]
     pub pairs: BTreeMap<String, Pair>,
+    /// `lower(contact family)` → the MPNs of contacts in that family, in MPN order (D40).
+    #[serde(default)]
+    pub contacts: BTreeMap<String, Vec<String>>,
+}
+
+impl Catalog {
+    /// The part with this MPN, ignoring case.
+    pub fn by_mpn(&self, mpn: &str) -> Option<&Part> {
+        self.parts.get(&mpn.trim().to_lowercase())
+    }
+
+    /// Cable-side parts paired with `part` in the catalog (housings, or parts mounted on a
+    /// cable), in MPN order.
+    pub fn cable_partners(&self, part: &Part) -> Vec<&Part> {
+        let prefix = format!("{}|", part.component_id);
+        let mut found: Vec<&Part> = self
+            .pairs
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter_map(|id| self.parts.values().find(|p| p.component_id == id))
+            .filter(|p| p.is_housing() || p.mount.as_deref() == Some("cable"))
+            .collect();
+        found.sort_by(|a, b| a.mpn.cmp(&b.mpn));
+        found.dedup_by(|a, b| a.component_id == b.component_id);
+        found
+    }
+}
+
+/// A part's harness fields (catalog migration 15), as `harness_fields.harness_facts` reads them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessFacts {
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub cavities: Option<u32>,
+    #[serde(default)]
+    pub contact_family: Option<String>,
+    #[serde(default)]
+    pub gauge_min_awg: Option<String>,
+    #[serde(default)]
+    pub gauge_max_awg: Option<String>,
+}
+
+impl HarnessFacts {
+    /// The gauges the part takes, thickest to thinnest, when both ends of the range read.
+    pub fn gauges(&self) -> Option<(u32, u32)> {
+        let read = |v: &Option<String>| v.as_deref()?.trim().parse::<u32>().ok();
+        let (x, y) = (read(&self.gauge_min_awg)?, read(&self.gauge_max_awg)?);
+        Some((x.min(y), x.max(y)))
+    }
 }
 
 /// A catalog part.
@@ -143,6 +194,20 @@ pub struct Part {
     pub datum: Option<Datum>,
     #[serde(default)]
     pub datum_error: Option<String>,
+    /// Harness fields; absent when the part has no harness role.
+    #[serde(default)]
+    pub harness: Option<HarnessFacts>,
+}
+
+impl Part {
+    fn role(&self) -> Option<&str> {
+        self.harness.as_ref()?.role.as_deref()
+    }
+
+    /// Whether the part's harness role is `housing`.
+    pub fn is_housing(&self) -> bool {
+        self.role() == Some("housing")
+    }
 }
 
 /// A device revision: its connectors from its stored interface (P1-03) when it is a device.

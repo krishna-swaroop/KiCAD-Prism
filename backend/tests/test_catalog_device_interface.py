@@ -252,6 +252,28 @@ class DeviceStoreTests(unittest.TestCase):
         self.assertIsNone(found["latestReleased"])
         self.assertEqual(facts["devices"][f"other|{revision}"], {"found": False, "latestReleased": None})
 
+    def test_system_parts_adds_cable_partners_and_contacts_by_family(self) -> None:
+        socket = self._part("HSOCK", {})
+        housing = self._part("HSG", {})
+        contact = self._part("CT", {})
+        family = f"fam-{self.token}"
+        for component_id, extra in (
+            (housing, {"harness_role": "housing", "harness_cavities": "4", "harness_contact_family": family.upper()}),
+            (contact, {"harness_role": "contact", "harness_contact_family": family,
+                       "harness_gauge_min_awg": "22", "harness_gauge_max_awg": "26"}),
+        ):
+            self.service.update_component_metadata(component_id, {"extra_fields": extra}, actor=ACTOR,
+                                                   expected_revision_id=self._revision(component_id))
+        self.service.part_relations.set_pair_data(socket, housing, {"keyRelation": "aligned"})
+
+        facts = self.service.part_relations.system_parts([f"hsock-{self.token}", f"ct-{self.token}"], [])
+        found = facts["parts"][f"hsg-{self.token}"]
+        self.assertEqual(found["harness"], {"role": "housing", "cavities": 4, "contactFamily": family.upper()})
+        self.assertEqual(facts["parts"][f"ct-{self.token}"]["harness"]["gaugeMaxAwg"], "26")
+        self.assertNotIn("harness", facts["parts"][f"hsock-{self.token}"])
+        self.assertIn(f"{socket}|{housing}", facts["pairs"])
+        self.assertEqual(facts["contacts"], {family: [f"CT-{self.token}"]})
+
     def test_a_stale_parser_row_is_parsed_again(self) -> None:
         component_id = self._part("STALE", FIELDS)
         with self.service.connection() as conn:

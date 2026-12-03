@@ -6,12 +6,13 @@ use super::findings::Findings;
 use super::nets::Union;
 use super::{Context, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{Harness, NodeKind, Wire, WireEnd, route};
+use crate::harness::{Harness, HarnessEnd, NodeKind, Wire, WireEnd, route};
 use crate::out::{
-    AssemblyOut, BomLine, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut,
-    PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
+    Action, AssemblyOut, BomLine, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut,
+    OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
 };
-use crate::text::{connected, short};
+use crate::text::{connected, short, token};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
 /// Examples a grouped finding names before counting the rest.
@@ -45,7 +46,7 @@ fn pin<'a>(connector: Option<&'a Connector>, cavity: &str) -> Option<&'a Pin> {
     connector?.pin(cavity)
 }
 
-fn is_dnc(pin: &Pin) -> bool {
+pub(crate) fn is_dnc(pin: &Pin) -> bool {
     pin.kind.as_deref() == Some("no_connect")
         || pin
             .name
@@ -54,7 +55,7 @@ fn is_dnc(pin: &Pin) -> bool {
 }
 
 /// A wire's signal: the nets' shared short name, else both, else the pin names.
-fn signal(pa: Option<&Pin>, pb: Option<&Pin>) -> String {
+pub(crate) fn signal(pa: Option<&Pin>, pb: Option<&Pin>) -> String {
     let net = |p: Option<&Pin>| {
         p.and_then(|p| p.net.as_deref())
             .filter(|n| connected(Some(n)))
@@ -81,6 +82,36 @@ fn listed(items: &[String]) -> String {
         shown.push(format!("{} more", items.len() - EXAMPLES));
     }
     shown.join(", ")
+}
+
+/// Housings the catalog pairs with the end's connector part, then the device's own mating
+/// parts; contacts of the chosen housing's family, else of the first proposed housing's (D40).
+fn proposals(cx: &Context<'_>, end: &HarnessEnd, conn: Option<&Connector>) -> PartProposals {
+    let mut housing: Vec<String> = conn
+        .and_then(|c| cx.part(c))
+        .map(|p| {
+            cx.catalog
+                .cable_partners(p)
+                .into_iter()
+                .map(|q| q.mpn.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for mating in conn.map(|c| c.mating.clone()).unwrap_or_default() {
+        if !housing.iter().any(|h| h.eq_ignore_ascii_case(&mating)) {
+            housing.push(mating);
+        }
+    }
+    let family = end
+        .housing
+        .as_deref()
+        .or(housing.first().map(String::as_str))
+        .and_then(|mpn| cx.catalog.by_mpn(mpn))
+        .and_then(|p| p.harness.as_ref()?.contact_family.clone());
+    let contact = family
+        .and_then(|f| cx.catalog.contacts.get(&f.trim().to_lowercase()).cloned())
+        .unwrap_or_default();
+    PartProposals { housing, contact }
 }
 
 struct Assemblies {
@@ -290,7 +321,6 @@ impl Pass<'_, '_, '_> {
     fn ends(&mut self) -> Vec<HarnessEndOut> {
         let (cx, h) = (self.cx, self.h);
         let mut out = Vec::new();
-        let (mut no_housing, mut no_contact) = (Vec::new(), Vec::new());
         for end in &h.ends {
             let (conn, status) = connector(cx, &end.occ, &end.conn);
             self.connectors.insert(end.id.clone(), conn);
@@ -308,34 +338,88 @@ impl Pass<'_, '_, '_> {
                     message,
                 );
             }
-            let label = format!("{} {}", cx.name(&end.occ), end.conn);
-            if end.housing.is_none() {
-                no_housing.push(label);
-            } else if end.contact.is_none() {
-                no_contact.push(label);
-            }
-            out.push(self.end_out(end, conn, status));
+            let proposals = proposals(cx, end, conn);
+            self.part_findings(end, conn, &proposals);
+            out.push(self.end_out(end, conn, status, proposals));
         }
-        self.listed(
-            "harness.housing-missing",
-            Severity::Warning,
-            &no_housing,
-            |l| format!("no housing for {l}"),
-        );
-        self.listed(
-            "harness.contact-missing",
-            Severity::Warning,
-            &no_contact,
-            |l| format!("no contact for {l}"),
-        );
         out
+    }
+
+    /// Per end: no housing or no contact, each with the catalog's proposal as its fix (D40),
+    /// and a housing with fewer cavities than the connector has pins.
+    fn part_findings(
+        &mut self,
+        end: &HarnessEnd,
+        conn: Option<&Connector>,
+        proposals: &PartProposals,
+    ) {
+        let h = self.h;
+        let label = format!("{} {}", self.cx.name(&end.occ), end.conn);
+        let subject = format!("{}/{}", h.id, end.id);
+        let fix = |housing: Option<&String>, contact: Option<&String>| {
+            let mut op = json!({ "op": "set-harness-end-parts", "harness": h.id, "end": end.id });
+            if let Some(x) = housing {
+                op["housing"] = json!(x);
+            }
+            if let Some(x) = contact {
+                op["contact"] = json!(x);
+            }
+            (housing.is_some() || contact.is_some()).then_some(Action::Op(OpAction {
+                kind: "set-harness-end-parts",
+                op,
+            }))
+        };
+        let Some(housing) = end.housing.as_deref() else {
+            let action = fix(proposals.housing.first(), proposals.contact.first());
+            let message = format!("{}: no housing for {label}", h.name);
+            self.findings.add_with(
+                ("harness.housing-missing", Severity::Warning),
+                &subject,
+                message,
+                [h.id.as_str()],
+                action,
+            );
+            return;
+        };
+        if end.contact.is_none() {
+            let action = fix(None, proposals.contact.first());
+            let message = format!("{}: no contact for {label}", h.name);
+            self.findings.add_with(
+                ("harness.contact-missing", Severity::Warning),
+                &subject,
+                message,
+                [h.id.as_str()],
+                action,
+            );
+        }
+        let cavities = self
+            .cx
+            .catalog
+            .by_mpn(housing)
+            .and_then(|p| p.harness.as_ref()?.cavities);
+        if let (Some(cavities), Some(conn)) = (cavities, conn)
+            && (cavities as usize) < conn.pins.len()
+        {
+            let message = format!(
+                "{}: {housing} has {cavities} cavities and {label} has {} pins",
+                h.name,
+                conn.pins.len()
+            );
+            self.add(
+                "harness.housing-cavities",
+                Severity::Warning,
+                &subject,
+                message,
+            );
+        }
     }
 
     fn end_out(
         &self,
-        end: &crate::harness::HarnessEnd,
+        end: &HarnessEnd,
         conn: Option<&Connector>,
         status: &'static str,
+        proposals: PartProposals,
     ) -> HarnessEndOut {
         let part = conn.and_then(|c| self.cx.part(c));
         let wire_on = |cavity: &str| {
@@ -362,7 +446,7 @@ impl Pass<'_, '_, '_> {
             housing: end.housing.clone(),
             contact: end.contact.clone(),
             backshell: end.backshell.clone(),
-            proposals: PartProposals::default(),
+            proposals,
             assembly: self.asm.of_point.get(&end.id).cloned().unwrap_or_default(),
             cavities: conn
                 .map(|c| {
@@ -619,6 +703,7 @@ fn harness(
     let ends = pass.ends();
     let wires = pass.wires();
     untwisted(h, &wires, pass.findings);
+    gauges(cx, h, &wires, pass.findings);
     let nodes = pass.nodes();
     let bundles = pass.bundles(&wires);
     let mut assemblies = std::mem::take(&mut pass.asm.list);
@@ -653,7 +738,7 @@ const PAIR_SUFFIXES: [(&str, &str); 5] = [
 ];
 
 /// Stem and leg (0 positive, 1 negative) of a pair signal.
-fn leg(signal: &str) -> Option<(String, usize)> {
+pub(crate) fn leg(signal: &str) -> Option<(String, usize)> {
     let upper = signal.to_uppercase();
     PAIR_SUFFIXES.iter().find_map(|(p, n)| {
         if let Some(stem) = upper.strip_suffix(p) {
@@ -677,27 +762,63 @@ fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<'_>) {
         };
         legs.entry((stem, x, y)).or_default()[side] = Some(w);
     }
-    let loose: Vec<String> = legs
-        .into_iter()
-        .filter_map(|((stem, _, _), pair)| match pair {
-            [Some(p), Some(n)] if p.twist.is_none() || p.twist != n.twist => Some(stem),
-            _ => None,
-        })
-        .collect();
-    if !loose.is_empty() {
-        let hid = h.id.as_str();
-        findings.add(
-            "harness.pair-untwisted",
-            Severity::Info,
-            hid,
-            format!(
-                "{}: {} pairs are not twisted: {}",
-                h.name,
-                loose.len(),
-                listed(&loose)
-            ),
+    let hid = h.id.as_str();
+    for ((stem, _, _), pair) in legs {
+        let [Some(p), Some(n)] = pair else {
+            continue;
+        };
+        if p.twist.is_some() && p.twist == n.twist {
+            continue;
+        }
+        let op =
+            json!({ "op": "twist-wires", "harness": hid, "wires": [p.id, n.id], "twist": stem });
+        findings.add_with(
+            ("harness.pair-untwisted", Severity::Info),
+            &format!("{hid}/{}", token(&stem)),
+            format!("{}: {stem} ({}, {}) is not twisted", h.name, p.id, n.id),
             [hid],
+            Some(Action::Op(OpAction {
+                kind: "twist-wires",
+                op,
+            })),
         );
+    }
+}
+
+/// Per end, the wires whose gauge is outside the end's contact's range.
+fn gauges(cx: &Context<'_>, h: &Harness, wires: &[WireOut], findings: &mut Findings<'_>) {
+    for end in &h.ends {
+        let Some((thick, thin)) = end
+            .contact
+            .as_deref()
+            .and_then(|c| cx.catalog.by_mpn(c))
+            .and_then(|p| p.harness.as_ref()?.gauges())
+        else {
+            continue;
+        };
+        let outside: Vec<String> = wires
+            .iter()
+            .filter(|w| w.a.end == end.id || w.b.end == end.id)
+            .filter_map(|w| {
+                w.awg
+                    .filter(|g| !(thick..=thin).contains(g))
+                    .map(|g| format!("{} {g} AWG", w.id))
+            })
+            .collect();
+        if !outside.is_empty() {
+            let contact = end.contact.as_deref().unwrap_or_default();
+            findings.add(
+                "harness.gauge-out-of-range",
+                Severity::Error,
+                &format!("{}/{}", h.id, end.id),
+                format!(
+                    "{}: {contact} takes {thick}–{thin} AWG: {}",
+                    h.name,
+                    listed(&outside)
+                ),
+                [h.id.as_str()],
+            );
+        }
     }
 }
 

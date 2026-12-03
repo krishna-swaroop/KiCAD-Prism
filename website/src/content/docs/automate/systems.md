@@ -98,6 +98,8 @@ A harness has ends (an occurrence's connector), nodes (breakouts and patch conne
 | `add-wire` | `harness`, `id`, `a` `{end, cavity}`, `b`, optional `awg`, `colour` `{base, stripe?}`, `type`, `twist`, `via` `[{node, cavity}]` | adds a wire; a cavity takes one wire |
 | `set-wire`, `remove-wire` | `harness`, `id`, then any `add-wire` field | changes or removes a wire |
 | `twist-wires`, `untwist-wires` | `harness`, `wires`, then `twist` | puts two or more wires in a twist group, or takes them out |
+| `autowire` | `harness`, `from`, `to` (end ids), optional `prefix` | adds a wire for each pair of free pins with the same net name, or the same pin name when a pin has no net; ids are `prefix` and a number, `w1` … by default |
+| `colour-wires` | `harness`, `policy` (`function`) | colours every wire by its signal: ground black, power red, CAN yellow, other pairs a colour each with the negative leg white striped in it, the rest grey |
 
 ## Read a dry run
 
@@ -150,9 +152,11 @@ A wire carries:
 - its segments, one per assembly when a patch connector splits it.
 
 A length stays `null` until every bundle on the route has one. Harness findings come once per harness, or once per end, never once per pin:
-- `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing` (errors);
-- `harness.net-name-differs`, `harness.route-missing`, `harness.housing-missing`, `harness.contact-missing`, `harness.patch-unset` (warnings);
+- `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
+- `harness.net-name-differs`, `harness.route-missing`, `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset` (warnings);
 - `harness.pair-untwisted`, `harness.length-missing` (info).
+
+Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
 
 ## When a write is refused
 
@@ -186,6 +190,9 @@ Nothing is stored when any op is refused. The answer says which op and why:
 | `cavity-taken` | another wire uses that cavity |
 | `not-a-patch` | only a patch connector has ways, parts and cavities |
 | `patch-full` | more wires through a patch connector than it has ways |
+| `needs-sources` | the op reads the boards; send it through the ops endpoint or MCP, not a bare engine call |
+| `unknown-connector` | the end's connector isn't on its board |
+| `nothing-to-wire` | `autowire` found no free pins to join |
 | `unknown-op` | the op name is not one of the ops above |
 
 A write planned against an older revision is refused with `system_stale` (HTTP 412) and the `currentRevision`. Someone changed the system after you read it: read it again and plan again rather than resending. The API answers 428 when a write has no `If-Match`.

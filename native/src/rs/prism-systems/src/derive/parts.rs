@@ -9,7 +9,7 @@ use super::Context;
 use super::findings::Findings;
 use crate::connector::{Connector, Owner};
 use crate::document::{Document, Kind};
-use crate::out::{Action, Selection, Severity};
+use crate::out::{Action, ImportAction, Selection, Severity};
 use crate::sources::Status;
 use crate::text::{natural, token};
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,7 +112,7 @@ fn import(cx: &Context<'_>, members: &[(&str, &Connector)]) -> Option<Action> {
         if conn.owner != Owner::Board || occurrence.kind != Kind::Board {
             return None;
         }
-        Some(Action {
+        Some(Action::Import(ImportAction {
             kind: "catalog-import",
             scope: "component",
             project_id: occurrence.source.project_id.clone()?,
@@ -120,6 +120,6 @@ fn import(cx: &Context<'_>, members: &[(&str, &Connector)]) -> Option<Action> {
             selection: Selection {
                 reference: conn.name.clone(),
             },
-        })
+        }))
     })
 }

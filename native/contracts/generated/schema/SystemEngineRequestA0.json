@@ -335,6 +335,10 @@
                 "pairs": {
                     "$ref": "#/$defs/RecordSystemPair",
                     "description": "Pair data seen from part `a`; the keys are `a|b` component ids."
+                },
+                "contacts": {
+                    "$ref": "#/$defs/RecordArrayString",
+                    "description": "Contact MPNs per contact family, sorted by MPN; the keys are lowercased families. Absent when no end needs contacts."
                 }
             },
             "required": [
@@ -447,6 +451,16 @@
                 "$ref": "#/$defs/SystemPair"
             }
         },
+        "RecordArrayString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                }
+            }
+        },
         "SystemSourceStatus": {
             "type": "string",
             "enum": [
@@ -536,6 +550,10 @@
                 "datumError": {
                     "type": "string",
                     "description": "Why the datum cannot be read; absent when it can or there is none."
+                },
+                "harness": {
+                    "$ref": "#/$defs/SystemPartHarness",
+                    "description": "Its harness fields (catalog migration 15); absent when it has no harness role."
                 }
             },
             "required": [
@@ -786,6 +804,40 @@
                 "not": {}
             },
             "description": "A connector datum (D15): origin, mating normal and key direction, mm."
+        },
+        "SystemPartHarness": {
+            "type": "object",
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "description": "`housing`, `contact`, `cable` or another harness role."
+                },
+                "cavities": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "How many cavities a housing has; absent when unset."
+                },
+                "contactFamily": {
+                    "type": "string",
+                    "description": "The contact family a housing takes or a contact belongs to; absent when unset."
+                },
+                "gaugeMinAwg": {
+                    "type": "string",
+                    "description": "The thickest gauge a contact takes, as filed; absent when unset."
+                },
+                "gaugeMaxAwg": {
+                    "type": "string",
+                    "description": "The thinnest gauge a contact takes, as filed; absent when unset."
+                }
+            },
+            "required": [
+                "role"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A part's harness fields, as `harness_fields.harness_facts` reads them (PHASE2-DESIGN §5)."
         },
         "SystemDeviceConnector": {
             "type": "object",

@@ -2303,41 +2303,20 @@
             "description": "A finding's severity."
         },
         "SystemFindingAction": {
-            "type": "object",
-            "properties": {
-                "kind": {
-                    "type": "string",
-                    "const": "catalog-import",
-                    "description": "`catalog-import`: the catalog's project import of one component."
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/SystemImportAction",
+                    "description": "A catalog import."
                 },
-                "scope": {
-                    "type": "string",
-                    "const": "component",
-                    "description": "The import scope."
+                {
+                    "$ref": "#/$defs/SystemEndPartsAction",
+                    "description": "Set an end's parts."
                 },
-                "projectId": {
-                    "type": "string",
-                    "description": "The project to import from."
-                },
-                "sourceRevision": {
-                    "type": "string",
-                    "description": "The commit the system pins."
-                },
-                "selection": {
-                    "$ref": "#/$defs/SystemImportSelection",
-                    "description": "The component to import."
+                {
+                    "$ref": "#/$defs/SystemTwistAction",
+                    "description": "Twist a pair."
                 }
-            },
-            "required": [
-                "kind",
-                "scope",
-                "projectId",
-                "sourceRevision",
-                "selection"
             ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
             "description": "What resolves a finding when Prism can do it for the user (D35)."
         },
         "SystemAcceptance": {
@@ -2801,21 +2780,87 @@
             },
             "description": "A wire's piece inside one assembly."
         },
-        "SystemImportSelection": {
+        "SystemImportAction": {
             "type": "object",
             "properties": {
-                "reference": {
+                "kind": {
                     "type": "string",
-                    "description": "The board component's reference designator."
+                    "const": "catalog-import",
+                    "description": "`catalog-import`: the catalog's project import of one component."
+                },
+                "scope": {
+                    "type": "string",
+                    "const": "component",
+                    "description": "The import scope."
+                },
+                "projectId": {
+                    "type": "string",
+                    "description": "The project to import from."
+                },
+                "sourceRevision": {
+                    "type": "string",
+                    "description": "The commit the system pins."
+                },
+                "selection": {
+                    "$ref": "#/$defs/SystemImportSelection",
+                    "description": "The component to import."
                 }
             },
             "required": [
-                "reference"
+                "kind",
+                "scope",
+                "projectId",
+                "sourceRevision",
+                "selection"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "Which component a catalog import takes."
+            "description": "A catalog import that resolves a finding (D35)."
+        },
+        "SystemEndPartsAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "set-harness-end-parts",
+                    "description": "`set-harness-end-parts`: apply `op` as it is."
+                },
+                "op": {
+                    "$ref": "#/$defs/SystemEndPartsOp",
+                    "description": "The op to apply."
+                }
+            },
+            "required": [
+                "kind",
+                "op"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Set an end's housing and contact to the catalog's first proposals (PHASE2-DESIGN §5)."
+        },
+        "SystemTwistAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "twist-wires",
+                    "description": "`twist-wires`: apply `op` as it is."
+                },
+                "op": {
+                    "$ref": "#/$defs/SystemTwistOp",
+                    "description": "The op to apply."
+                }
+            },
+            "required": [
+                "kind",
+                "op"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Twist a differential pair's two wires together (PHASE2-DESIGN §5)."
         },
         "SystemPinChange": {
             "type": "object",
@@ -2912,6 +2957,92 @@
                 "not": {}
             },
             "description": "A point of a wire segment: an end or node, and the cavity there."
+        },
+        "SystemImportSelection": {
+            "type": "object",
+            "properties": {
+                "reference": {
+                    "type": "string",
+                    "description": "The board component's reference designator."
+                }
+            },
+            "required": [
+                "reference"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Which component a catalog import takes."
+        },
+        "SystemEndPartsOp": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "const": "set-harness-end-parts",
+                    "description": "The op."
+                },
+                "harness": {
+                    "type": "string",
+                    "description": "The harness."
+                },
+                "end": {
+                    "type": "string",
+                    "description": "The harness end."
+                },
+                "housing": {
+                    "type": "string",
+                    "description": "The proposed housing MPN; absent when the catalog proposes none."
+                },
+                "contact": {
+                    "type": "string",
+                    "description": "The proposed contact MPN; absent when the catalog proposes none."
+                }
+            },
+            "required": [
+                "op",
+                "harness",
+                "end"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The `set-harness-end-parts` op an end-parts action carries."
+        },
+        "SystemTwistOp": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "const": "twist-wires",
+                    "description": "The op."
+                },
+                "harness": {
+                    "type": "string",
+                    "description": "The harness."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The pair's wires, in order: positive leg, then negative."
+                },
+                "twist": {
+                    "type": "string",
+                    "description": "The twist group name, the pair's signal stem."
+                }
+            },
+            "required": [
+                "op",
+                "harness",
+                "wires",
+                "twist"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The `twist-wires` op a twist action carries."
         }
     }
 }

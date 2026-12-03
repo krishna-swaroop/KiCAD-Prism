@@ -183,11 +183,26 @@ pub struct Finding {
     pub accepted: Option<Acceptance>,
 }
 
-/// An action that resolves a finding: the catalog's project import of one
-/// component (`POST /api/catalog/import-sessions/projects`, scope `component`).
+/// What resolves a finding: a catalog import, or one op the client applies as it is.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Action {
+    Import(ImportAction),
+    Op(OpAction),
+}
+
+/// One op that resolves a finding; `kind` names the op (`set-harness-end-parts`, `twist-wires`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OpAction {
+    pub kind: &'static str,
+    pub op: serde_json::Value,
+}
+
+/// The catalog's project import of one component (`POST /api/catalog/import-sessions/projects`,
+/// scope `component`).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Action {
+pub struct ImportAction {
     pub kind: &'static str,
     pub scope: &'static str,
     pub project_id: String,

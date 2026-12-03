@@ -110,7 +110,8 @@ fn findings_come_once_per_harness_or_end() {
         "harness.cavity-unknown:h1/e1",
         "harness.cavity-unknown:h1/e2",
         "harness.net-name-differs:h1",
-        "harness.housing-missing:h1",
+        "harness.housing-missing:h1/e1",
+        "harness.housing-missing:h1/e2",
         "harness.length-missing:h1",
     ] {
         assert!(codes.contains(&key), "{key} not in {codes:?}");
