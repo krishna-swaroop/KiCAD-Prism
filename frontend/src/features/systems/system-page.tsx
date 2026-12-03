@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, MousePointer2, Plus, Unplug } from "lucide-react";
+import { ArrowLeft, GitPullRequestArrow, MousePointer2, Plus, Tag, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,18 @@ import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
 
 import { AddPalette } from "./add-palette";
+import { ChangeReview } from "./change-review";
 import {
-  applyOps, moveOps, newConnectionId, newOccurrenceId, placeOps, readSystem, readView, usedIds, type SystemAddable,
+  applyOps, listReleases, moveOps, newConnectionId, newOccurrenceId, placeOps, readChanges, readSystem, readView, usedIds,
+  type SystemAddable,
 } from "./api";
+import { ReleaseDialog } from "./release-dialog";
 import type { SheetPin } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
+import { SystemReleases } from "./system-releases";
 import { SystemSheet, type SheetTool } from "./system-sheet";
 import { SYSTEMS_KEY } from "./systems-section";
+import { useIcdDownload } from "./use-icd-download";
 
 function Count({ label, value, tone, onClick }: { label: string; value: number | undefined; tone?: string; onClick?: () => void }) {
   return (
@@ -52,6 +57,15 @@ export function SystemPage({ user }: { user: User | null }) {
       onData: (data) => setRetryMs(data.status === "pending" ? (data.retryAfterSeconds ?? 3) * 1000 : null),
     },
   );
+  const changes = useServerState(
+    record ? ["systems", "changes", systemId, record.revision] : null,
+    (signal) => readChanges(systemId, signal),
+    { keepPrevious: true },
+  );
+  const releases = useServerState(["systems", "releases", systemId], (signal) => listReleases(systemId, signal));
+  const icd = useIcdDownload(record ?? { id: systemId, name: "", revision: 0, etag: "" });
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [releaseOpen, setReleaseOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [tool, setTool] = useState<SheetTool>("select");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -115,7 +129,12 @@ export function SystemPage({ user }: { user: User | null }) {
     if (await apply([op])) setSelected(id);
   };
 
+  const accept = async (change: { accept: Record<string, unknown> }) => {
+    await apply([change.accept]);
+  };
+
   const counts = view.data?.counts;
+  const changeCount = changes.data?.changes.length ?? 0;
   return (
     <div className="h-app-viewport flex flex-col bg-background">
       <header className="flex min-h-12 items-center gap-3 border-b px-3 py-1.5 md:px-4">
@@ -132,6 +151,18 @@ export function SystemPage({ user }: { user: User | null }) {
           <Count label="connections" value={view.data?.connections.length} />
           <Count label="errors" value={counts?.error} tone="text-destructive" onClick={() => setSelected(null)} />
           <Count label="warnings" value={counts?.warning} tone="text-warning" onClick={() => setSelected(null)} />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button variant={changeCount ? "secondary" : "ghost"} size="sm" className="gap-1.5" title="Changes"
+            disabled={!changeCount} onClick={() => setReviewOpen(true)}>
+            <GitPullRequestArrow className="h-4 w-4" />
+            <span className="tabular-nums">{changeCount}</span>
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1.5" disabled={!record || !canEdit}
+            onClick={() => setReleaseOpen(true)}>
+            <Tag className="h-4 w-4" />
+            Release
+          </Button>
         </div>
       </header>
       {system.error && !record ? (
@@ -160,7 +191,32 @@ export function SystemPage({ user }: { user: User | null }) {
               </Button>
             ))}
           </nav>
-          <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected} />
+          <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}>
+            <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
+              onDownload={(format, release) => void icd.download(format, release)} />
+          </SystemProperties>
+          <ChangeReview
+            open={reviewOpen}
+            onOpenChange={setReviewOpen}
+            changes={changes.data?.changes ?? []}
+            canEdit={canEdit}
+            onAccept={accept}
+            onSelect={(id) => setSelected(id)}
+          />
+          <ReleaseDialog
+            open={releaseOpen}
+            onOpenChange={setReleaseOpen}
+            system={record}
+            view={view.data}
+            onReleased={(release) => {
+              toast.success(`Released r${release.number}`);
+              void Promise.all([
+                invalidateServerState(["systems", "releases", systemId]),
+                invalidateServerState(["systems", "one", systemId]),
+                invalidateServerState(SYSTEMS_KEY),
+              ]);
+            }}
+          />
           <AddPalette
             open={paletteOpen}
             onOpenChange={(open) => {

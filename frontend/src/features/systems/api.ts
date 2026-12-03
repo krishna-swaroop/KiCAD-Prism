@@ -115,6 +115,63 @@ export interface SystemAddable {
   source: Record<string, unknown> | null;
 }
 
+export interface PinChange {
+  pin: string;
+  from: string | null;
+  to: string | null;
+}
+
+export interface ConnectorChange {
+  name: string;
+  pinsAdded: string[];
+  pinsRemoved: string[];
+  pinsRenamed: PinChange[];
+  netsChanged: PinChange[];
+  mpnChanged: { from: string | null; to: string | null } | null;
+  datumMoved: boolean;
+}
+
+/** One available change (design note §7): the interface diff, what it touches and the op that accepts it. */
+export interface SystemChange {
+  occurrence: string;
+  name: string;
+  kind: OccurrenceKind;
+  from: Record<string, unknown>;
+  to: Record<string, unknown>;
+  /** The candidate source's status: `ready`, `pending` or `failed`. */
+  status: string;
+  detail: string | null;
+  interface: { connectorsAdded: string[]; connectorsRemoved: string[]; connectorsChanged: ConnectorChange[] };
+  connections: string[];
+  exports: string[];
+  delta: {
+    findings: { raised: ViewFinding[]; cleared: string[] };
+    connections: { id: string; before: string | null; after: string | null }[];
+    counts: { before: Record<string, number>; after: Record<string, number> };
+    status: string;
+  };
+  accept: Record<string, unknown>;
+}
+
+export interface SystemRelease {
+  systemId: string;
+  number: number;
+  label: string;
+  revision: number | null;
+  contains: string[];
+  exports: string[];
+  counts: Record<string, number>;
+  releasedBy: string;
+  releasedAt: string;
+}
+
+export interface ReleaseBlocker {
+  reason: "pending" | "errors" | "cycle";
+  detail: string;
+}
+
+export type IcdFormat = "pdf" | "csv";
+
 const BASE = "/api/systems";
 const json = (method: string, body: unknown, headers?: Record<string, string>): RequestInit => ({
   method,
@@ -157,6 +214,31 @@ export async function readView(id: string, signal?: AbortSignal): Promise<System
 export function applyOps(id: string, etag: string, ops: Record<string, unknown>[]): Promise<SystemRecord> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/ops`, json("POST", { ops }, { "If-Match": etag }),
     "Could not change the system");
+}
+
+export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes: SystemChange[]; revision: number }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/changes`, { signal }, "Could not review changes");
+}
+
+export function listReleases(id: string, signal?: AbortSignal): Promise<{ items: SystemRelease[] }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/releases`, { signal }, "Could not load releases");
+}
+
+/** Release the system at the shown revision. A refusal is an `ApiHttpError` whose payload carries `blockers`. */
+export function makeRelease(id: string, etag: string, label: string): Promise<SystemRelease> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/releases`, json("POST", { label }, { "If-Match": etag }),
+    "Could not release the system");
+}
+
+/** Queue the ICD of a release, or of the shown revision (`release` null, at `etag`). */
+export function queueIcd(id: string, format: IcdFormat, release: number | null, etag?: string): Promise<{ job_id: string }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/icd`,
+    json("POST", { format, release }, release === null && etag ? { "If-Match": etag } : undefined),
+    "Could not queue the ICD");
+}
+
+export function jobArtifactUrl(jobId: string): string {
+  return `/api/jobs/${encodeURIComponent(jobId)}/artifact`;
 }
 
 export function searchAddables(query: string, system: string, signal?: AbortSignal): Promise<{ items: SystemAddable[] }> {

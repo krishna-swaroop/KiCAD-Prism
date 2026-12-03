@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+
+
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 
@@ -144,10 +147,12 @@ interface SystemPropertiesProps {
   view: SystemView | undefined;
   selected: string | null;
   onSelect: (id: string | null) => void;
+  /** Shown under the system's findings when nothing is selected. */
+  children?: ReactNode;
 }
 
 /** The properties rail: the selection, or the system and all its findings when nothing is selected. */
-export function SystemProperties({ system, view, selected, onSelect }: SystemPropertiesProps) {
+export function SystemProperties({ system, view, selected, onSelect, children }: SystemPropertiesProps) {
   const occurrence = view?.occurrences.find((o) => o.id === selected);
   const connection = view?.connections.find((c) => c.id === selected);
   const findings = (view?.findings ?? []).filter((f) => (selected ? f.items.includes(selected) : true));
@@ -173,6 +178,7 @@ export function SystemProperties({ system, view, selected, onSelect }: SystemPro
               { label: "Connections", value: view ? String(view.connections.length) : "—" },
             ]} />
             <Findings findings={findings} onSelect={onSelect} />
+            {children}
           </div>
         )}
       </div>
