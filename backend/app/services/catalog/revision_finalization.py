@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.catalog import device_store
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.preview_pipeline import CatalogPreviewPipeline
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
@@ -36,8 +37,9 @@ class CatalogRevisionFinalizer:
         actor: str = "",
         details: dict[str, Any] | None = None,
     ) -> str:
-        """Refresh previews, persist the manifest hash, and audit; return the hash."""
+        """Refresh previews and the device interface, persist the manifest hash, and audit; return the hash."""
         self._preview_pipeline.refresh_revision_preview_outputs(conn, runtime, revision_id)
+        device_store.refresh(conn, revision_id)
         manifest_hash = self._revision_kernel.revision_manifest_hash(conn, revision_id)
         conn.execute(
             "UPDATE component_revisions SET manifest_hash = %s, updated_at = %s WHERE id = %s",

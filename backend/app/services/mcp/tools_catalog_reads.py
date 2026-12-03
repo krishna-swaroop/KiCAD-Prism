@@ -205,3 +205,48 @@ register(
     )
 )
 
+
+register(
+    Tool(
+        name="get_device_interface",
+        title="Read a part's system device interface",
+        description=(
+            "Read the System Builder device interface of a catalog part: its connectors (from the symbol's "
+            "Prism.<conn>.Part, MatingPart, Origin, Normal and Key fields), each connector's pins and pads "
+            "(numbered <conn>-<pin>), and the 'System device' readiness findings. Errors block the part's "
+            "release; warnings do not. isDevice is false for a part with no Prism.<conn>.* fields."
+        ),
+        input_schema=_object(
+            {
+                "component_id": {"type": "string", "minLength": 1, "description": "The catalog component id."},
+                "revision_id": {"type": "string", "description": "A revision of the part; default the current one."},
+            },
+            ("component_id",),
+        ),
+        route=("get", "/api/v1/catalog/components/{component_id}/device-interface"),
+        args=lambda arguments: ({"component_id": arguments["component_id"]},
+                                {"revision_id": arguments.get("revision_id")}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="search_catalog_devices",
+        title="Search released system devices",
+        description=(
+            "Find released catalog parts that are System Builder devices with no interface errors, by "
+            "name, MPN, manufacturer or description, with their connector names. These are the parts a "
+            "system can place."
+        ),
+        input_schema=_object(
+            {
+                "query": {"type": "string", "description": "Text to match, e.g. an MPN or board name."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            }
+        ),
+        route=("get", "/api/v1/catalog/devices"),
+        args=lambda arguments: ({}, {"q": arguments.get("query"), "limit": arguments.get("limit")}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)

@@ -39,6 +39,7 @@ import type {
   SelectionRequiredResponse,
 } from "@/types/catalog";
 import type { PrismJobState } from "@/lib/jobs";
+import type { DeviceInterface } from "./library-component-device-readiness";
 import type { MatingPart, PairDataChange } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
 import type { CatalogValidationJobPayload } from "./library-component-validation";
@@ -205,6 +206,11 @@ export function deleteRepresentation(componentId: string, representationId: stri
 
 export function listMates(componentId: string, signal?: AbortSignal) {
   return fetchJson<Items<MatingPart>>(`${component(componentId)}/mates-with`, withSignal(signal));
+}
+
+export function getDeviceInterface(componentId: string, revisionId?: string, signal?: AbortSignal) {
+  const query = revisionId ? `?revision_id=${id(revisionId)}` : "";
+  return fetchJson<DeviceInterface>(`${component(componentId)}/device-interface${query}`, withSignal(signal));
 }
 
 export function addMate(componentId: string, partnerId: string) {

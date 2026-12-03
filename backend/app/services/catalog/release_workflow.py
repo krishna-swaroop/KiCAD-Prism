@@ -11,6 +11,7 @@ import json
 from typing import Any
 import uuid
 
+from app.services.catalog import device_store
 from app.services.catalog.conflicts import manifest_conflict, revision_conflict
 from app.services.catalog.component_read_models import (
     VALIDATION_STATUS_FAILED,
@@ -383,6 +384,10 @@ class CatalogReleaseWorkflow:
             raise ValueError("Cannot release component without one complete default representation")
         if self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
             raise ValueError("Cannot release component until required symbol and footprint assets pass KLC validation")
+        device_errors = device_store.release_errors(conn, revision_id)
+        if device_errors:
+            codes = ", ".join(sorted({str(f["code"]) for f in device_errors}))
+            raise ValueError(f"Cannot release a system device with interface errors: {codes}")
 
     def deactivate_component(
         self,

@@ -1,4 +1,4 @@
-"""``prism catalog``: catalog commands System Builder needs (mating pairs).
+"""``prism catalog``: catalog commands System Builder needs (mating pairs, system devices).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``:
 a table by default, the raw JSON body with ``--json``.
@@ -78,6 +78,42 @@ def _pair(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _device(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    result = client.get_device_interface(args.component, revision_id=args.revision) or {}
+    if args.json:
+        _print_json(result)
+        return 0
+    if not result.get("isDevice"):
+        print("not a system device")
+        return 0
+    connectors = (result.get("interface") or {}).get("connectors") or []
+    _table(["CONNECTOR", "PART", "MATES WITH", "PINS"],
+           ([c.get("name", ""), c.get("part") or "-", ", ".join(c.get("matingParts") or []) or "-",
+             str(len(c.get("pins") or []))] for c in connectors))
+    findings = result.get("findings") or []
+    if findings:
+        print()
+        _table(["SEVERITY", "CODE", "CONNECTOR", "MESSAGE"],
+               ([f.get("severity", ""), f.get("code", ""), f.get("connector") or "-", f.get("message", "")]
+                for f in findings))
+    return 0
+
+
+def _devices(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    page = client.search_devices(q=args.query, limit=args.limit) or {}
+    if args.json:
+        _print_json(page)
+    else:
+        _table(["COMPONENT", "MPN", "NAME", "CONNECTORS"],
+               ([item.get("componentId", ""), item.get("mpn", ""), item.get("name", ""),
+                 ", ".join(item.get("connectors") or [])] for item in page.get("items") or []))
+    return 0
+
+
 def register(commands: Any) -> None:
     catalog = commands.add_parser("catalog", help="Catalog parts System Builder uses")
     actions = catalog.add_subparsers(dest="action", required=True)
@@ -97,3 +133,15 @@ def register(commands: Any) -> None:
     pair.add_argument("--clear", action="append", choices=sorted(_CLEARABLE), help="clear a field (repeatable)")
     pair.add_argument("--json", action="store_true", help="print the raw JSON")
     pair.set_defaults(handler=_pair)
+
+    device = actions.add_parser("device", help="A part's system device interface and readiness findings")
+    device.add_argument("component", help="catalog component id")
+    device.add_argument("--revision", help="a revision of the part (default: the current one)")
+    device.add_argument("--json", action="store_true", help="print the raw JSON")
+    device.set_defaults(handler=_device)
+
+    devices = actions.add_parser("devices", help="Released system devices a system can place")
+    devices.add_argument("query", nargs="?", default="", help="text to match in name, MPN or manufacturer")
+    devices.add_argument("--limit", type=int, default=20)
+    devices.add_argument("--json", action="store_true", help="print the raw JSON")
+    devices.set_defaults(handler=_devices)

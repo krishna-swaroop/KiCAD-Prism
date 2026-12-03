@@ -55,6 +55,7 @@ import {
   shortHash,
 } from "./library-component-chrome";
 import type { EvidenceLoadState } from "./library-component-evidence";
+import { SystemDeviceEvidence } from "./library-component-device-readiness";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
 
 const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
@@ -627,6 +628,7 @@ export function ReleaseReviewPanel({
                 </div>
               )
             ))}
+            <SystemDeviceEvidence componentId={component.id} revisionId={component.revision_id} />
           </div>
         </PanelCard>
 

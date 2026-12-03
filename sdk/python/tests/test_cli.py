@@ -461,5 +461,35 @@ class CatalogPairTests(unittest.TestCase):
         self.assertIn("JSON object", stderr)
 
 
+DEVICE = {
+    "componentId": "fpa", "revisionId": "r1", "isDevice": True, "errorCount": 0, "warningCount": 1,
+    "parsedAt": "t",
+    "interface": {"connectors": [{"name": "P1", "part": "DF40-80", "matingParts": ["DF40-80R"],
+                                  "pins": [{"number": "P1-1"}, {"number": "P1-2"}]}]},
+    "findings": [{"code": "device.part-unresolved", "severity": "warning", "connector": "P1",
+                  "message": "DF40-80 is not in the catalog"}],
+}
+
+
+class CatalogDeviceTests(unittest.TestCase):
+    def test_device_lists_connectors_and_findings(self) -> None:
+        transport = FakeTransport(DEVICE)
+        code, stdout, _stderr = run(["catalog", "device", "fpa", "--revision", "r1"], transport)
+        self.assertEqual(code, 0)
+        (call,) = transport.calls
+        self.assertIn("/api/v1/catalog/components/fpa/device-interface?revision_id=r1", call["url"])
+        self.assertIn("DF40-80R", stdout)
+        self.assertIn("device.part-unresolved", stdout)
+
+    def test_devices_searches_released_devices(self) -> None:
+        page = {"items": [{"componentId": "fpa", "revisionId": "r1", "name": "FPA", "mpn": "FPA-1",
+                           "manufacturer": "M", "connectors": ["P1", "P2"]}]}
+        transport = FakeTransport(page)
+        code, stdout, _stderr = run(["catalog", "devices", "FPA", "--limit", "5"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("q=FPA", transport.calls[0]["url"])
+        self.assertIn("P1, P2", stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

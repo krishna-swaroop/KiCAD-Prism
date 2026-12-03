@@ -22,7 +22,10 @@ from app.services.mcp import invoke, registry  # noqa: E402
 from app.services.mcp import tools as _tools  # noqa: E402,F401
 from app.services.mcp import tools_catalog_writes  # noqa: E402
 
-READ_TOOLS = ["list_catalog_fields", "search_catalog_assets", "check_catalog_asset", "list_catalog_mates"]
+READ_TOOLS = [
+    "list_catalog_fields", "search_catalog_assets", "check_catalog_asset", "list_catalog_mates",
+    "get_device_interface", "search_catalog_devices",
+]
 WRITE_TOOLS = [
     "update_catalog_component",
     "create_asset_upload",
@@ -75,7 +78,9 @@ class CatalogToolDefinitionTests(unittest.TestCase):
         for name in READ_TOOLS + WRITE_TOOLS:
             with self.subTest(tool=name):
                 tool = registry.tool_named(name)
-                expected = None if name in {"list_catalog_fields", "search_catalog_assets", "list_catalog_mates"} else "catalog_write"
+                reads = {"list_catalog_fields", "search_catalog_assets", "list_catalog_mates", "get_device_interface",
+                         "search_catalog_devices"}
+                expected = None if name in reads else "catalog_write"
                 self.assertEqual(tool.action, expected)
                 self.assertEqual(tool.write, name in WRITE_TOOLS)
 
@@ -274,6 +279,22 @@ class PairToolTests(unittest.TestCase):
         app = SequenceApp((200, {"items": []}))
         run(app, "list_catalog_mates", {"component_id": "plug"})
         self.assertEqual(app.seen[0]["path"], "/api/v1/catalog/components/plug/mates-with")
+
+
+class DeviceToolTests(unittest.TestCase):
+    def test_the_interface_read_passes_the_revision_as_a_query(self) -> None:
+        app = SequenceApp((200, {"isDevice": False}))
+        run(app, "get_device_interface", {"component_id": "fpa", "revision_id": "r2"})
+        (seen,) = app.seen
+        self.assertEqual(seen["path"], "/api/v1/catalog/components/fpa/device-interface")
+        self.assertEqual(seen["query"], "revision_id=r2")
+
+    def test_the_device_search_maps_query_to_q(self) -> None:
+        app = SequenceApp((200, {"items": []}))
+        run(app, "search_catalog_devices", {"query": "EPS", "limit": 5})
+        (seen,) = app.seen
+        self.assertEqual(seen["path"], "/api/v1/catalog/devices")
+        self.assertEqual(sorted(seen["query"].split("&")), ["limit=5", "q=EPS"])
 
 
 class ApprovalHandoffTests(unittest.TestCase):

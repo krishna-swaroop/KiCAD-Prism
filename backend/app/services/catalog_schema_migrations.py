@@ -692,6 +692,27 @@ def _mates_with_pair_data(conn: Any) -> None:
         conn.execute(statement)
 
 
+def _device_interfaces(conn: Any) -> None:
+    """System Builder V4 (scope §9): a revision's device interface, parsed from its symbol and footprint.
+
+    One row per parsed revision, devices or not, so a non-device is not parsed again on every read.
+    ``findings`` holds only the rules that need nothing but the files; ``parser_version`` lets a newer
+    parser replace older rows on read.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS catalog_device_interfaces (
+            revision_id TEXT PRIMARY KEY REFERENCES component_revisions(id) ON DELETE CASCADE,
+            is_device BOOLEAN NOT NULL,
+            interface JSONB,
+            findings JSONB NOT NULL DEFAULT '[]'::jsonb,
+            parser_version INTEGER NOT NULL,
+            parsed_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -718,6 +739,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (22, "supply_catalogue_failure", _supply_catalogue_failure),
     (23, "connector_datum_fields", _connector_datum_fields),
     (24, "mates_with_pair_data", _mates_with_pair_data),
+    (25, "device_interfaces", _device_interfaces),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

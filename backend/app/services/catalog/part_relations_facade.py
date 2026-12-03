@@ -1,4 +1,4 @@
-"""Part-to-part relations in the catalog: "mates with" and 3D model alignment.
+"""Part-to-part relations in the catalog: "mates with", 3D model alignment and system devices.
 
 A facade beside the compatibility facade (``component_catalog_domain``), which
 exposes it as ``catalog_service.part_relations``. It owns its transactions, like
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import mates as catalog_mates, models as catalog_models
+from app.services.catalog import device_store, mates as catalog_mates, models as catalog_models
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -84,6 +84,30 @@ class CatalogPartRelationsFacade:
         self._initialize()
         with self._connect() as conn:
             return catalog_mates.pairs_among(conn, component_ids)
+
+    # System devices ---------------------------------------------------------------------
+
+    def device_interface(self, component_id: str, revision_id: str | None = None) -> dict[str, Any]:
+        """The part's device interface and §9.3 findings at ``revision_id`` (default: the current revision)."""
+        self._initialize()
+        with self._connect() as conn:
+            part = catalog_mates.require_part(conn, component_id, "only parts are system devices")
+            revision = revision_id or str(part["current_revision_id"] or "")
+            owned = conn.execute("SELECT 1 FROM component_revisions WHERE id = %s AND component_id = %s",
+                                 (revision, component_id)).fetchone()
+            if not owned:
+                raise LookupError("Revision not found on this part")
+            result = device_store.readiness(conn, component_id, revision)
+            conn.commit()
+            return result
+
+    def search_devices(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+        """Released parts that are system devices with no interface errors."""
+        self._initialize()
+        with self._connect() as conn:
+            items = device_store.search(conn, query, limit=limit)
+            conn.commit()
+            return items
 
     # Models and alignment -------------------------------------------------------------
 
