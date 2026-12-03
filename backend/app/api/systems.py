@@ -85,7 +85,8 @@ class SystemOpsResult(SystemOut):
 
 class SystemView(BaseModel):
     """The derived view (design note §5): occurrences, connections, system nets, exports, sub-port suggestions
-    (D33, each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``), findings."""
+    (D33, each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``), mate
+    suggestions (D28, accepted with ``accept-suggestions``), findings."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -99,6 +100,7 @@ class SystemView(BaseModel):
     nets: list[dict[str, Any]]
     exports: list[dict[str, Any]]
     subportSuggestions: list[dict[str, Any]] = []
+    suggestions: list[dict[str, Any]] = []
     findings: list[dict[str, Any]]
     counts: dict[str, int]
 

@@ -47,6 +47,8 @@ pub struct Connector {
     pub mount: Option<String>,
     pub datum: Option<Datum>,
     pub detected: bool,
+    /// MPNs this connector names as its mating parts (a device's `Prism.<conn>.MatingPart`).
+    pub mating: Vec<String>,
     pub pins: Vec<Pin>,
     pub pads: Vec<Pad>,
 }

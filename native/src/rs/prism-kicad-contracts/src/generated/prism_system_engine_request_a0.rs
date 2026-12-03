@@ -2172,6 +2172,13 @@ pub struct SystemDevice {
 ///      "description": "Its datum in the device frame; absent when it has none.",
 ///      "$ref": "#/$defs/SystemDatum"
 ///    },
+///    "matingParts": {
+///      "description": "MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "name": {
 ///      "description": "The connector name.",
 ///      "type": "string"
@@ -2207,6 +2214,13 @@ pub struct SystemDeviceConnector {
     ///The connector's catalog MPN; absent when it names none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
+    ///MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none.
+    #[serde(
+        rename = "matingParts",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub mating_parts: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     ///Its datum in the device frame; absent when it has none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub datum: ::std::option::Option<SystemDatum>,

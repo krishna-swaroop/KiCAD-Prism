@@ -798,6 +798,13 @@
                     "type": "string",
                     "description": "The connector's catalog MPN; absent when it names none."
                 },
+                "matingParts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none."
+                },
                 "datum": {
                     "$ref": "#/$defs/SystemDatum",
                     "description": "Its datum in the device frame; absent when it has none."

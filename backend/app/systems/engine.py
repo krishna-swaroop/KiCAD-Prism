@@ -85,6 +85,8 @@ def _device_connector(connector: Mapping[str, Any]) -> dict[str, Any]:
     slim = _present(connector, ("name", "datum"))
     if connector.get("part"):
         slim["part"] = connector["part"]
+    if connector.get("matingParts"):
+        slim["matingParts"] = [str(m) for m in connector["matingParts"]]
     slim["pins"] = [{"pin": str(p["pin"]), **_present(p, ("name", "type"))} for p in connector.get("pins") or []]
     slim["pads"] = [{"pin": str(p["pin"]), "x": p["x"], "y": p["y"]} for p in connector.get("pads") or []]
     return slim

@@ -1766,6 +1766,150 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemMappingBasis {
         value.parse()
     }
 }
+///Why two connectors are suggested as a mate.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Why two connectors are suggested as a mate.",
+///  "type": "string",
+///  "enum": [
+///    "catalog-pair",
+///    "mating-part"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemMateBasis {
+    #[serde(rename = "catalog-pair")]
+    CatalogPair,
+    #[serde(rename = "mating-part")]
+    MatingPart,
+}
+impl ::std::fmt::Display for SystemMateBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::CatalogPair => f.write_str("catalog-pair"),
+            Self::MatingPart => f.write_str("mating-part"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemMateBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "catalog-pair" => Ok(Self::CatalogPair),
+            "mating-part" => Ok(Self::MatingPart),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A suggested B2B mate (D28) between two free rigid connectors.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A suggested B2B mate (D28) between two free rigid connectors.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "ambiguous",
+///    "b",
+///    "basis",
+///    "complete",
+///    "group",
+///    "key"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The first end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "ambiguous": {
+///      "description": "Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones.",
+///      "type": "boolean"
+///    },
+///    "b": {
+///      "description": "The second end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "basis": {
+///      "description": "Why they are suggested.",
+///      "$ref": "#/$defs/SystemMateBasis"
+///    },
+///    "complete": {
+///      "description": "Whether the pair has a mated gap and key relation, so the mate will map.",
+///      "type": "boolean"
+///    },
+///    "group": {
+///      "description": "Its group of competing candidates, numbered from 1 in key order.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    },
+///    "key": {
+///      "description": "`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMateSuggestion {
+    ///`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.
+    pub key: ::std::string::String,
+    ///The first end.
+    pub a: SystemEnd,
+    ///The second end.
+    pub b: SystemEnd,
+    ///Why they are suggested.
+    pub basis: SystemMateBasis,
+    ///Its group of competing candidates, numbered from 1 in key order.
+    pub group: i32,
+    ///Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones.
+    pub ambiguous: bool,
+    ///Whether the pair has a mated gap and key relation, so the mate will map.
+    pub complete: bool,
+}
 ///A connector's MPN changed.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3476,7 +3620,8 @@ pub struct SystemUnpairedPin {
 ///    "nets",
 ///    "occurrences",
 ///    "status",
-///    "subportSuggestions"
+///    "subportSuggestions",
+///    "suggestions"
 ///  ],
 ///  "properties": {
 ///    "connections": {
@@ -3528,6 +3673,13 @@ pub struct SystemUnpairedPin {
 ///      "items": {
 ///        "$ref": "#/$defs/SystemSubportSuggestion"
 ///      }
+///    },
+///    "suggestions": {
+///      "description": "B2B mates the catalog suggests (D28), ordered by key; never stored until accepted.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemMateSuggestion"
+///      }
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3550,6 +3702,8 @@ pub struct SystemView {
     ///Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted.
     #[serde(rename = "subportSuggestions")]
     pub subport_suggestions: ::std::vec::Vec<SystemSubportSuggestion>,
+    ///B2B mates the catalog suggests (D28), ordered by key; never stored until accepted.
+    pub suggestions: ::std::vec::Vec<SystemMateSuggestion>,
     ///Findings, ordered worst first, then by key.
     pub findings: ::std::vec::Vec<SystemFinding>,
     ///Finding counts.
