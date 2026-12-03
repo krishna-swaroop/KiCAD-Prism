@@ -214,6 +214,19 @@ def _icd(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _addables(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    page = client.search_system_addables(q=args.query, system=args.system, limit=args.limit) or {}
+    if args.json:
+        _print_json(page)
+        return 0
+    _table(["KIND", "NAME", "DETAIL", "SOURCE"],
+           ([i.get("kind", ""), i.get("name", ""), i.get("detail") or "",
+             json.dumps(i.get("source"), sort_keys=True) if i.get("source") else "—"] for i in page.get("items") or []))
+    return 0
+
+
 def _plan(text: str) -> list[dict[str, Any]]:
     """A plan file (or ``-`` for stdin): a JSON list of ops, or ``{"ops": [...]}``."""
 
@@ -315,6 +328,13 @@ def register(commands: Any) -> None:
     release.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
     release.add_argument("--json", action="store_true", help="print the raw JSON")
     release.set_defaults(handler=_release)
+
+    addables = actions.add_parser("addables", help="Projects, devices and package releases a system can place")
+    addables.add_argument("query", nargs="?", default="", help="matches names")
+    addables.add_argument("--system", help="the system you are editing (leaves out cycles)")
+    addables.add_argument("--limit", type=int, default=20, help="at most this many of each kind")
+    addables.add_argument("--json", action="store_true", help="print the raw JSON")
+    addables.set_defaults(handler=_addables)
 
     icd = actions.add_parser("icd", help="The interface control document: PDF, or CSV pin rows")
     icd.add_argument("system", help="system id")

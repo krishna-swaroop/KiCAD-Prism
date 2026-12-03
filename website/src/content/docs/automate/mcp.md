@@ -90,6 +90,7 @@ These tools change nothing in Prism.
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
 | `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |
+| `search_system_addables` | projects, ready devices and package releases matching a query, each with the `source` an `add-occurrence` op pins |
 | `get_system` | one system's document (its boards, devices and packages with their pinned sources, connections, sub-ports, exports and accepted findings) and its revision |
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |

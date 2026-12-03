@@ -108,6 +108,8 @@ class AuthConfig(BaseModel):
     # Off, the live socket refuses every connection; the frontend polls instead.
     comment_live_enabled: bool = True
     supply_enabled: bool = True
+    # Off, the Systems section and the system page are hidden and their routes 404.
+    systems_enabled: bool = False
 
 
 class ActiveSession(BaseModel):
@@ -238,6 +240,7 @@ async def get_auth_config():
         sim_studio_enabled=settings.PRISM_SIM_STUDIO_ENABLED,
         comment_live_enabled=settings.PRISM_COMMENT_LIVE_ENABLED,
         supply_enabled=settings.PRISM_SUPPLY_ENABLED,
+        systems_enabled=settings.PRISM_SYSTEMS_ENABLED,
     )
 
 

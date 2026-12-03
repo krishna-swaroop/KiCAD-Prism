@@ -210,6 +210,23 @@ class SystemRouteTests(_Postgres):
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(self.engine.operations("trace")[-1]["pin"], "obc/J1/1")
 
+    def test_the_list_shows_counts_of_a_view_at_this_revision(self) -> None:
+        created = self.client.post("/api/systems", json={"name": "S"})
+        system_id, etag = created.json()["id"], created.headers["ETag"]
+
+        def listed() -> dict:
+            return next(s for s in self.client.get("/api/systems").json()["items"] if s["id"] == system_id)
+
+        self.assertEqual((listed()["counts"], listed()["latestRelease"]), (None, None))
+        self.client.get(f"/api/systems/{system_id}/view", params={"severity": "error"})
+        self.assertIsNone(listed()["counts"])
+        self.client.get(f"/api/systems/{system_id}/view")
+        self.assertEqual(listed()["counts"]["error"], 0)
+        self.client.post(f"/api/systems/{system_id}/ops", json={"ops": [ADD_BOARD]}, headers={"If-Match": etag})
+        self.assertIsNone(listed()["counts"])
+        self.client.get(f"/api/systems/{system_id}/view")
+        self.assertIsNone(listed()["counts"])
+
     def test_a_dry_run_returns_the_view_delta(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})
         package = {"op": "add-occurrence", "id": "pkg", "name": "PKG", "kind": "package",

@@ -305,6 +305,7 @@ class AuthConfig(TypedDict, total=False):
     password_auth_enabled: bool
     sim_studio_enabled: bool
     supply_enabled: bool
+    systems_enabled: bool
     workspace_name: str
 
 
@@ -7036,6 +7037,18 @@ class SyncResult(TypedDict, total=True):
     unmatched: int
 
 
+class SystemAddable(TypedDict, total=True):
+    """Something the Add palette places: ``source`` is what ``add-occurrence`` pins (null: cannot be read)."""
+    detail: str | None
+    kind: str
+    name: str
+    source: dict[str, Any] | None
+
+
+class SystemAddablePage(TypedDict, total=True):
+    items: list[SystemAddable]
+
+
 class SystemChanges(TypedDict, total=True):
     """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
     changes: list[dict[str, Any]]
@@ -7057,6 +7070,26 @@ class SystemIcdQueued(TypedDict, total=True):
 class SystemIcdRequest(TypedDict, total=False):
     format: str
     release: int | None
+
+
+class SystemLatestRelease(TypedDict, total=True):
+    label: str
+    number: int
+    releasedAt: str
+
+
+class SystemListed(TypedDict, total=False):
+    counts: dict[str, int] | None
+    createdAt: str
+    createdBy: str
+    etag: str
+    folderId: str | None
+    id: str
+    latestRelease: SystemLatestRelease | None
+    name: str
+    revision: int
+    updatedAt: str
+    updatedBy: str
 
 
 class SystemOps(TypedDict, total=False):
@@ -7094,7 +7127,7 @@ class SystemOut(TypedDict, total=True):
 
 
 class SystemPage(TypedDict, total=True):
-    items: list[SystemSummary]
+    items: list[SystemListed]
 
 
 class SystemRelease(TypedDict, total=True):
@@ -7116,18 +7149,6 @@ class SystemReleaseCreate(TypedDict, total=False):
 
 class SystemReleasePage(TypedDict, total=True):
     items: list[SystemRelease]
-
-
-class SystemSummary(TypedDict, total=True):
-    createdAt: str
-    createdBy: str
-    etag: str
-    folderId: str | None
-    id: str
-    name: str
-    revision: int
-    updatedAt: str
-    updatedBy: str
 
 
 class SystemTrace(TypedDict, total=True):
@@ -11798,6 +11819,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/projects/search",
             query={"q": q, "limit": limit},
+        )
+
+    def search_system_addables(self, *, q: str = '', system: str | None = None, limit: int = 20) -> SystemAddablePage:
+        """Search what a system can place: projects, ready devices, package releases"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/addables",
+            query={"q": q, "system": system, "limit": limit},
         )
 
     def set_connector_credentials(self, connector_id: str, *, body: dict[str, Any] | None = None) -> SupplyConnector:
