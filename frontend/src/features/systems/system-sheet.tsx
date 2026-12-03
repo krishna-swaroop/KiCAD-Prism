@@ -9,7 +9,7 @@ import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type 
 import { SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 
-export type SheetTool = "select" | "mate" | "unfold" | "group" | "export" | "add";
+export type SheetTool = "select" | "mate" | "harness" | "unfold" | "group" | "export" | "add";
 
 interface Camera {
   cx: number;
@@ -46,6 +46,8 @@ interface SystemSheetProps {
   onPlace: ((at: Point) => void) | null;
   onMove: (id: string, at: Point) => void;
   onMate: (a: SheetPin, b: SheetPin) => void;
+  /** A new harness between two connectors (cable connectors too). */
+  onHarness: (a: SheetPin, b: SheetPin) => void;
   /** Unfold a connector into a bus, or fold it again. */
   onUnfold: (occ: string, conn: string) => void;
   /** Store picked entries as a sub-port; true when it was stored. */
@@ -73,7 +75,8 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onMate, onUnfold, onGroup, onExport, findOpen, onFindOpenChange, fitRequest } = props;
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onMate, onHarness, onUnfold, onGroup, onExport, findOpen,
+    onFindOpenChange, fitRequest } = props;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // The camera the user moved to, for this fit request; until then (and after Home) the sheet is fitted.
@@ -81,8 +84,8 @@ export function SystemSheet(props: SystemSheetProps) {
   const gesture = useRef<Gesture | null>(null);
   const [drag, setDrag] = useState<{ id: string; at: Point; revision: number } | null>(null);
   const [heldPin, setMateFrom] = useState<SheetPin | null>(null);
-  // A wire in progress belongs to the Mate tool; switching tools drops it.
-  const mateFrom = tool === "mate" ? heldPin : null;
+  // A wire in progress belongs to the Mate or Harness tool; switching tools drops it.
+  const mateFrom = tool === "mate" || tool === "harness" ? heldPin : null;
   const [cursor, setCursor] = useState<Point | null>(null);
   // Entries picked with Group, and the end the Export tool is naming; each belongs to its tool.
   const [heldPick, setPicked] = useState<{ occ: string; conn: string; pins: string[]; last: string } | null>(null);
@@ -205,6 +208,18 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
     }
+    if (tool === "harness") {
+      const pin = pinAt(geometry, at);
+      if (mateFrom) {
+        if (pin && !(pin.occ === mateFrom.occ && pin.conn === mateFrom.conn)) onHarness(mateFrom, pin);
+        setMateFrom(null);
+        return;
+      }
+      if (pin && canEdit) {
+        setMateFrom(pin);
+        return;
+      }
+    }
     if (tool === "mate") {
       const pin = pinAt(geometry, at);
       if (mateFrom) {
@@ -259,9 +274,14 @@ export function SystemSheet(props: SystemSheetProps) {
     // Mate by dragging from one pin to another, as well as click, click.
     const at = world(event);
     const target = mateFrom && at ? pinAt(geometry, at) : null;
-    if (target && mateFrom && !(target.occ === mateFrom.occ && target.conn === mateFrom.conn) && target.mount !== "cable") {
-      onMate(mateFrom, target);
-      setMateFrom(null);
+    if (target && mateFrom && !(target.occ === mateFrom.occ && target.conn === mateFrom.conn)) {
+      if (tool === "harness") {
+        onHarness(mateFrom, target);
+        setMateFrom(null);
+      } else if (target.mount !== "cable") {
+        onMate(mateFrom, target);
+        setMateFrom(null);
+      }
     }
     const g = gesture.current;
     gesture.current = null;
@@ -270,7 +290,7 @@ export function SystemSheet(props: SystemSheetProps) {
     if (g.kind === "move" && g.moved && drag) onMove(g.id, drag.at);
   };
 
-  const hotPin = (tool === "mate" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
+  const hotPin = (tool === "mate" || tool === "harness" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
   const drawing = mateFrom && cursor
     ? route(mateFrom, { end: hotPin?.end ?? cursor, side: hotPin?.side ?? (cursor.x >= mateFrom.end.x ? "left" : "right") })
     : null;

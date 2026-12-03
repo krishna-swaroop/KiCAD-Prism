@@ -307,5 +307,15 @@ class CatalogFactsTests(unittest.TestCase):
         self.assertEqual(harness_mpns({}), [])
 
 
+class PlacedTests(unittest.TestCase):
+    def test_harness_wiring_ops_read_the_boards(self) -> None:
+        from app.systems.document import placed
+
+        document = {"occurrences": [{"id": "a", "kind": "board", "source": {"projectId": "p", "commit": "c"}}]}
+        for op in ("autowire", "colour-wires", "connect"):
+            self.assertEqual(placed(document, [{"op": op}]), {"occurrences": document["occurrences"]}, op)
+        self.assertIsNone(placed(document, [{"op": "add-harness", "id": "h1", "name": "H"}]))
+
+
 if __name__ == "__main__":
     unittest.main()

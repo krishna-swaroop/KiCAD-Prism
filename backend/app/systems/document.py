@@ -63,14 +63,16 @@ def _readable(op: dict[str, Any]) -> bool:
     return needed is not None and all(source.get(k) is not None for k in needed)
 
 
-_CONNECTING = ("connect", "accept-suggestions")
+#: Ops the engine checks against the boards: connecting ops read connector mounts (D32), the harness wiring
+#: ops read each end's pins (PHASE2-DESIGN §5).
+_READING = ("connect", "accept-suggestions", "autowire", "colour-wires")
 
 
 def placed(document: dict[str, Any], ops: list[Any]) -> dict[str, Any] | None:
-    """The occurrences whose connectors a batch's ``connect`` or ``accept-suggestions`` ops may name: the
-    document's and every readable one the batch adds. None when the batch connects nothing, so no source is
-    read."""
-    if not any(isinstance(op, dict) and op.get("op") in _CONNECTING for op in ops):
+    """The occurrences whose connectors a batch's ``connect``, ``accept-suggestions``, ``autowire`` or
+    ``colour-wires`` ops may name: the document's and every readable one the batch adds. None when the batch
+    has none of those ops, so no source is read."""
+    if not any(isinstance(op, dict) and op.get("op") in _READING for op in ops):
         return None
     occurrences = list(document.get("occurrences") or [])
     occurrences += [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in ops

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRightFromLine, Brackets, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
-  Unplug,
+  Unplug, X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -19,6 +19,8 @@ import {
   applyOps, listReleases, moveOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
   unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
+import { HarnessEditor } from "./harness/harness-editor";
+import { newHarnessOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
 import type { SheetPin } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
@@ -37,7 +39,7 @@ function Count({ label, value, tone, onClick }: { label: string; value: number |
   );
 }
 
-const TOOLS: { tool: SheetTool | "harness"; title: string; label: string; icon: typeof Plus; edits: boolean }[] = [
+const TOOLS: { tool: SheetTool; title: string; label: string; icon: typeof Plus; edits: boolean }[] = [
   { tool: "select", title: "Select (Esc)", label: "Select", icon: MousePointer2, edits: false },
   { tool: "mate", title: "Mate B2B (M)", label: "Mate", icon: Unplug, edits: true },
   { tool: "harness", title: "Harness (W)", label: "Harness", icon: Cable, edits: true },
@@ -82,6 +84,21 @@ export function SystemPage({ user }: { user: User | null }) {
   const [fitRequest, setFitRequest] = useState(0);
   const [drawn, setDrawn] = useState<string | null>(null);
   const clearDrawn = useCallback(() => setDrawn(null), []);
+  // Harness tabs beside the sheet (PHASE2-DESIGN §6); `tab` null is the sheet.
+  const [tabs, setTabs] = useState<string[]>([]);
+  const [tab, setTab] = useState<string | null>(null);
+  const harnesses = record?.document.harnesses ?? [];
+  const openTabs = tabs.filter((id) => harnesses.some((h) => h.id === id));
+  const activeTab = tab && openTabs.includes(tab) ? tab : null;
+  const openHarness = (id: string) => {
+    setTabs((current) => (current.includes(id) ? current : [...current, id]));
+    setTab(id);
+    setSelected(id);
+  };
+  const closeTab = (id: string) => {
+    setTabs((current) => current.filter((t) => t !== id));
+    if (tab === id) setTab(null);
+  };
 
   const pick = (next: SheetTool) => {
     if (next !== "select" && !canEdit) return;
@@ -106,6 +123,10 @@ export function SystemPage({ user }: { user: User | null }) {
 
   const remove = () => {
     if (!record || !selected || !canEdit) return;
+    if (harnesses.some((h) => h.id === selected)) {
+      void apply([{ op: "remove-harness", harness: selected }]).then((done) => done && setSelected(null));
+      return;
+    }
     if ((record.document.connections ?? []).some((c) => c.id === selected)) {
       void apply([{ op: "disconnect", id: selected }]).then((done) => done && setSelected(null));
     } else if ((record.document.occurrences ?? []).some((o) => o.id === selected)) {
@@ -120,6 +141,7 @@ export function SystemPage({ user }: { user: User | null }) {
   useHotkeys([
     { combo: "escape", handler: () => pick("select") },
     { combo: "m", handler: () => pick("mate") },
+    { combo: "w", handler: () => pick("harness") },
     { combo: "a", handler: () => pick("add") },
     { combo: "u", handler: () => pick("unfold") },
     { combo: "g", handler: () => pick("group") },
@@ -128,7 +150,7 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "backspace", handler: remove },
     { combo: "home", handler: () => setFitRequest((n) => n + 1) },
     { combo: "mod+f", handler: () => setFindOpen(true) },
-  ], { enabled: Boolean(record) });
+  ], { enabled: Boolean(record) && activeTab === null });
 
   const place = async (at: { x: number; y: number }) => {
     if (!record || !placing) return;
@@ -146,6 +168,15 @@ export function SystemPage({ user }: { user: User | null }) {
     if (await apply([op])) {
       setSelected(id);
       setDrawn(id);
+    }
+  };
+
+  const harness = async (a: SheetPin, b: SheetPin) => {
+    if (!record) return;
+    const made = newHarnessOps(record.document, a, b, `${a.conn} to ${b.conn}`);
+    if (await apply(made.ops)) {
+      pick("select");
+      openHarness(made.id);
     }
   };
 
@@ -217,33 +248,61 @@ export function SystemPage({ user }: { user: User | null }) {
         <p className="p-6 text-sm text-destructive">{system.error.message}</p>
       ) : record ? (
         <div className="flex min-h-0 flex-1">
-          <SystemSheet
-            record={record}
-            view={view.data}
-            selected={selected}
-            onSelect={setSelected}
-            tool={tool}
-            canEdit={canEdit}
-            onPlace={placing ? (at) => void place(at) : null}
-            onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
-            onMate={(a, b) => void mate(a, b)}
-            onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
-            onGroup={group}
-            onExport={exportEnd}
-            findOpen={findOpen}
-            onFindOpenChange={setFindOpen}
-            fitRequest={fitRequest}
-          />
-          <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2" aria-label="Tools">
-            {TOOLS.map(({ tool: t, title, label, icon: Icon, edits }) => (
-              <Button key={t} variant={tool === t ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={label}
-                aria-pressed={tool === t} disabled={t === "harness" || (edits && !canEdit)}
-                onClick={() => t !== "harness" && pick(t)}>
-                <Icon className="h-4 w-4" />
-              </Button>
-            ))}
-          </nav>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {openTabs.length > 0 ? (
+              <div className="flex h-9 shrink-0 items-center gap-1 border-b bg-card px-2" role="tablist" aria-label="Pages">
+                <Button variant={activeTab === null ? "secondary" : "ghost"} size="sm" role="tab" aria-selected={activeTab === null}
+                  onClick={() => setTab(null)}>Sheet</Button>
+                {openTabs.map((id) => (
+                  <div key={id} className="flex items-center">
+                    <Button variant={activeTab === id ? "secondary" : "ghost"} size="sm" role="tab" aria-selected={activeTab === id}
+                      className="gap-1.5 pr-1" onClick={() => setTab(id)}>
+                      <Cable className="h-3.5 w-3.5" />
+                      {harnesses.find((h) => h.id === id)?.name ?? id}
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" onClick={() => closeTab(id)}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {activeTab ? (
+              <HarnessEditor record={record} view={view.data} harnessId={activeTab} canEdit={canEdit} selected={selected}
+                onSelect={setSelected} onApply={apply} />
+            ) : (
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <SystemSheet
+                  record={record}
+                  view={view.data}
+                  selected={selected}
+                  onSelect={setSelected}
+                  tool={tool}
+                  canEdit={canEdit}
+                  onPlace={placing ? (at) => void place(at) : null}
+                  onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
+                  onMate={(a, b) => void mate(a, b)}
+                  onHarness={(a, b) => void harness(a, b)}
+                  onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
+                  onGroup={group}
+                  onExport={exportEnd}
+                  findOpen={findOpen}
+                  onFindOpenChange={setFindOpen}
+                  fitRequest={fitRequest}
+                />
+                <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2" aria-label="Tools">
+                  {TOOLS.map(({ tool: t, title, label, icon: Icon, edits }) => (
+                    <Button key={t} variant={tool === t ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={label}
+                      aria-pressed={tool === t} disabled={edits && !canEdit} onClick={() => pick(t)}>
+                      <Icon className="h-4 w-4" />
+                    </Button>
+                  ))}
+                </nav>
+              </div>
+            )}
+          </div>
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
+            onOpenHarness={openHarness}
             canEdit={canEdit} onApply={apply} canPair={canPair} offerPair={drawn}
             onPairOffered={clearDrawn}
             onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
