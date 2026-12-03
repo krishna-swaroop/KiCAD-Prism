@@ -76,7 +76,28 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 | `rename-export`, `unexport` | `id`, then `name` | changes or removes an export |
 | `accept-finding` | `key`, `note` | accepts a finding; the note is required |
 | `unaccept-finding` | `key` | reopens it |
-| `set-layout` | `items` | places items on the system sheet: `{"carrier": {"x": 50.8, "y": 50.8}}`, in millimetres; `null` forgets an item's place |
+| `set-layout` | `items` | places items on the system sheet: `{"carrier": {"x": 50.8, "y": 50.8}}`, in millimetres; `null` forgets an item's place. A harness item's key is `harness/item`, for example `h1/e1` |
+
+### Harness ops
+
+A harness has ends (an occurrence's connector), nodes (breakouts and patch connectors), bundles between them, and wires between end cavities. A cavity is the pin number of the connector the housing mates with. Ids inside a harness belong to that harness and are never reused there.
+
+| Op | Fields | What it does |
+|---|---|---|
+| `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm}` | adds a harness; new wires take the defaults |
+| `set-harness`, `remove-harness` | `harness`, then `name` or `defaults` | changes or removes a harness |
+| `add-harness-end` | `harness`, `id`, `occ`, `conn` | ends the harness on a connector; a connector ends one harness and isn't also mated |
+| `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one |
+| `remove-harness-end` | `harness`, `end` | refused while a wire or bundle uses it |
+| `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`), `name`, `ways` (patch only) | adds a node |
+| `set-harness-node` | `harness`, `node`, any of `name`, `ways`, `plug`, `receptacle` | changes a node; plug and receptacle are patch MPNs |
+| `remove-harness-node` | `harness`, `node` | a breakout on two bundles joins them into one, summing their lengths; any other node must be unused |
+| `add-bundle` | `harness`, `id`, `a`, `b` (end or node ids), optional `lengthMm` | joins two points; bundles form a tree |
+| `set-bundle`, `remove-bundle` | `harness`, `bundle`, then `lengthMm` | sets a length (`null` clears it) or removes the bundle |
+| `split-bundle` | `harness`, `bundle`, `node` `{id, kind, name, ways?}`, `ids` (the two new bundles) | inserts a node in a bundle; a patch gives each wire crossing it a cavity from 1 |
+| `add-wire` | `harness`, `id`, `a` `{end, cavity}`, `b`, optional `awg`, `colour` `{base, stripe?}`, `type`, `twist`, `via` `[{node, cavity}]` | adds a wire; a cavity takes one wire |
+| `set-wire`, `remove-wire` | `harness`, `id`, then any `add-wire` field | changes or removes a wire |
+| `twist-wires`, `untwist-wires` | `harness`, `wires`, then `twist` | puts two or more wires in a twist group, or takes them out |
 
 ## Read a dry run
 
@@ -137,9 +158,14 @@ Nothing is stored when any op is refused. The answer says which op and why:
 | `same-connector` | both ends are the same connector |
 | `cable-connector` | a B2B connection can't end on a connector whose mount is `cable` |
 | `subport-not-allowed`, `subport-mismatch` | a B2B connection joins whole connectors; the sub-port is on another connector |
-| `cycle` | the package would make the system contain itself |
+| `cycle` | the package would make the system contain itself, or the bundle would close a loop |
 | `not-a-board` | only a board follows a branch |
 | `kind-not-available` | harness connections aren't available yet |
+| `unknown-harness`, `unknown-end`, `unknown-node`, `unknown-bundle`, `unknown-wire`, `unknown-point` | the harness or the item inside it doesn't exist |
+| `conn-used` | the connector already ends a harness, or is mated |
+| `cavity-taken` | another wire uses that cavity |
+| `not-a-patch` | only a patch connector has ways, parts and cavities |
+| `patch-full` | more wires through a patch connector than it has ways |
 | `unknown-op` | the op name is not one of the ops above |
 
 A write planned against an older revision is refused with `system_stale` (HTTP 412) and the `currentRevision`. Someone changed the system after you read it: read it again and plan again rather than resending. The API answers 428 when a write has no `If-Match`.

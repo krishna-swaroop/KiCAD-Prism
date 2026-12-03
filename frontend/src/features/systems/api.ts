@@ -46,6 +46,37 @@ export interface ItemLayout {
   unfolded?: string[];
 }
 
+export interface WireColour {
+  base: string;
+  stripe?: string;
+}
+
+export interface HarnessWireEnd {
+  end: string;
+  cavity: string;
+}
+
+/** A harness (PHASE2-DESIGN §2): its ids are its own and never reused. */
+export interface DocumentHarness {
+  id: string;
+  name: string;
+  defaults?: { awg?: number; type?: string; endAllowanceMm?: number };
+  ends: { id: string; occ: string; conn: string; housing?: string; contact?: string; backshell?: string }[];
+  nodes: { id: string; kind: "breakout" | "patch"; name: string; ways?: number; plug?: string; receptacle?: string }[];
+  bundles: { id: string; a: string; b: string; lengthMm?: number }[];
+  wires: {
+    id: string;
+    a: HarnessWireEnd;
+    b: HarnessWireEnd;
+    awg?: number;
+    colour?: WireColour;
+    type?: string;
+    twist?: string;
+    via?: { node: string; cavity: string }[];
+  }[];
+  retiredIds?: string[];
+}
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
   connections?: { id: string; kind: string; a: ConnectionEnd; b: ConnectionEnd }[];
@@ -53,6 +84,7 @@ export interface SystemDocument {
   exports?: DocumentExport[];
   layout?: Record<string, ItemLayout>;
   dismissedSubportSuggestions?: string[];
+  harnesses?: DocumentHarness[];
   retiredIds?: string[];
 }
 
@@ -318,6 +350,7 @@ export function usedIds(document: SystemDocument): Set<string> {
     ...(document.connections ?? []).map((c) => c.id),
     ...(document.subports ?? []).map((s) => s.id),
     ...(document.exports ?? []).map((e) => e.id),
+    ...(document.harnesses ?? []).map((h) => h.id),
     ...(document.retiredIds ?? []),
   ]);
 }
