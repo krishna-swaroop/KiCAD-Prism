@@ -1137,6 +1137,97 @@ pub struct SystemEnd {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub subport: ::std::option::Option<::std::string::String>,
 }
+///Set an end's housing and contact to the catalog's first proposals (PHASE2-DESIGN §5).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Set an end's housing and contact to the catalog's first proposals (PHASE2-DESIGN §5).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "op"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`set-harness-end-parts`: apply `op` as it is.",
+///      "type": "string",
+///      "const": "set-harness-end-parts"
+///    },
+///    "op": {
+///      "description": "The op to apply.",
+///      "$ref": "#/$defs/SystemEndPartsOp"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemEndPartsAction {
+    ///`set-harness-end-parts`: apply `op` as it is.
+    pub kind: ::std::string::String,
+    ///The op to apply.
+    pub op: SystemEndPartsOp,
+}
+///The `set-harness-end-parts` op an end-parts action carries.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The `set-harness-end-parts` op an end-parts action carries.",
+///  "type": "object",
+///  "required": [
+///    "end",
+///    "harness",
+///    "op"
+///  ],
+///  "properties": {
+///    "contact": {
+///      "description": "The proposed contact MPN; absent when the catalog proposes none.",
+///      "type": "string"
+///    },
+///    "end": {
+///      "description": "The harness end.",
+///      "type": "string"
+///    },
+///    "harness": {
+///      "description": "The harness.",
+///      "type": "string"
+///    },
+///    "housing": {
+///      "description": "The proposed housing MPN; absent when the catalog proposes none.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "The op.",
+///      "type": "string",
+///      "const": "set-harness-end-parts"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemEndPartsOp {
+    ///The op.
+    pub op: ::std::string::String,
+    ///The harness.
+    pub harness: ::std::string::String,
+    ///The harness end.
+    pub end: ::std::string::String,
+    ///The proposed housing MPN; absent when the catalog proposes none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub housing: ::std::option::Option<::std::string::String>,
+    ///The proposed contact MPN; absent when the catalog proposes none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub contact: ::std::option::Option<::std::string::String>,
+}
 ///What `prism-kicad system` prints on stdout.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1404,57 +1495,48 @@ pub struct SystemFinding {
 /// ```json
 ///{
 ///  "description": "What resolves a finding when Prism can do it for the user (D35).",
-///  "type": "object",
-///  "required": [
-///    "kind",
-///    "projectId",
-///    "scope",
-///    "selection",
-///    "sourceRevision"
-///  ],
-///  "properties": {
-///    "kind": {
-///      "description": "`catalog-import`: the catalog's project import of one component.",
-///      "type": "string",
-///      "const": "catalog-import"
+///  "oneOf": [
+///    {
+///      "description": "A catalog import.",
+///      "$ref": "#/$defs/SystemImportAction"
 ///    },
-///    "projectId": {
-///      "description": "The project to import from.",
-///      "type": "string"
+///    {
+///      "description": "Set an end's parts.",
+///      "$ref": "#/$defs/SystemEndPartsAction"
 ///    },
-///    "scope": {
-///      "description": "The import scope.",
-///      "type": "string",
-///      "const": "component"
-///    },
-///    "selection": {
-///      "description": "The component to import.",
-///      "$ref": "#/$defs/SystemImportSelection"
-///    },
-///    "sourceRevision": {
-///      "description": "The commit the system pins.",
-///      "type": "string"
+///    {
+///      "description": "Twist a pair.",
+///      "$ref": "#/$defs/SystemTwistAction"
 ///    }
-///  },
-///  "additionalProperties": false
+///  ]
 ///}
 /// ```
 /// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct SystemFindingAction {
-    ///`catalog-import`: the catalog's project import of one component.
-    pub kind: ::std::string::String,
-    ///The import scope.
-    pub scope: ::std::string::String,
-    ///The project to import from.
-    #[serde(rename = "projectId")]
-    pub project_id: ::std::string::String,
-    ///The commit the system pins.
-    #[serde(rename = "sourceRevision")]
-    pub source_revision: ::std::string::String,
-    ///The component to import.
-    pub selection: SystemImportSelection,
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
+pub enum SystemFindingAction {
+    ImportAction(SystemImportAction),
+    EndPartsAction(SystemEndPartsAction),
+    TwistAction(SystemTwistAction),
+}
+impl ::std::convert::From<SystemImportAction> for SystemFindingAction {
+    fn from(value: SystemImportAction) -> Self {
+        Self::ImportAction(value)
+    }
+}
+impl ::std::convert::From<SystemEndPartsAction> for SystemFindingAction {
+    fn from(value: SystemEndPartsAction) -> Self {
+        Self::EndPartsAction(value)
+    }
+}
+impl ::std::convert::From<SystemTwistAction> for SystemFindingAction {
+    fn from(value: SystemTwistAction) -> Self {
+        Self::TwistAction(value)
+    }
 }
 ///Findings raised and cleared.
 ///
@@ -2636,6 +2718,65 @@ pub struct SystemHarnessWireEnd {
     pub cavity: ::std::string::String,
     ///The pin; null when the connector has no such pin.
     pub pin: ::std::option::Option<SystemPin>,
+}
+///A catalog import that resolves a finding (D35).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A catalog import that resolves a finding (D35).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "projectId",
+///    "scope",
+///    "selection",
+///    "sourceRevision"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`catalog-import`: the catalog's project import of one component.",
+///      "type": "string",
+///      "const": "catalog-import"
+///    },
+///    "projectId": {
+///      "description": "The project to import from.",
+///      "type": "string"
+///    },
+///    "scope": {
+///      "description": "The import scope.",
+///      "type": "string",
+///      "const": "component"
+///    },
+///    "selection": {
+///      "description": "The component to import.",
+///      "$ref": "#/$defs/SystemImportSelection"
+///    },
+///    "sourceRevision": {
+///      "description": "The commit the system pins.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemImportAction {
+    ///`catalog-import`: the catalog's project import of one component.
+    pub kind: ::std::string::String,
+    ///The import scope.
+    pub scope: ::std::string::String,
+    ///The project to import from.
+    #[serde(rename = "projectId")]
+    pub project_id: ::std::string::String,
+    ///The commit the system pins.
+    #[serde(rename = "sourceRevision")]
+    pub source_revision: ::std::string::String,
+    ///The component to import.
+    pub selection: SystemImportSelection,
 }
 ///Which component a catalog import takes.
 ///
@@ -4711,6 +4852,93 @@ pub struct SystemTraceResult {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub trace: ::std::option::Option<SystemTrace>,
 }
+///Twist a differential pair's two wires together (PHASE2-DESIGN §5).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Twist a differential pair's two wires together (PHASE2-DESIGN §5).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "op"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`twist-wires`: apply `op` as it is.",
+///      "type": "string",
+///      "const": "twist-wires"
+///    },
+///    "op": {
+///      "description": "The op to apply.",
+///      "$ref": "#/$defs/SystemTwistOp"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTwistAction {
+    ///`twist-wires`: apply `op` as it is.
+    pub kind: ::std::string::String,
+    ///The op to apply.
+    pub op: SystemTwistOp,
+}
+///The `twist-wires` op a twist action carries.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The `twist-wires` op a twist action carries.",
+///  "type": "object",
+///  "required": [
+///    "harness",
+///    "op",
+///    "twist",
+///    "wires"
+///  ],
+///  "properties": {
+///    "harness": {
+///      "description": "The harness.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "The op.",
+///      "type": "string",
+///      "const": "twist-wires"
+///    },
+///    "twist": {
+///      "description": "The twist group name, the pair's signal stem.",
+///      "type": "string"
+///    },
+///    "wires": {
+///      "description": "The pair's wires, in order: positive leg, then negative.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTwistOp {
+    ///The op.
+    pub op: ::std::string::String,
+    ///The harness.
+    pub harness: ::std::string::String,
+    ///The pair's wires, in order: positive leg, then negative.
+    pub wires: ::std::vec::Vec<::std::string::String>,
+    ///The twist group name, the pair's signal stem.
+    pub twist: ::std::string::String,
+}
 ///A pin the mapping gives no partner.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5222,6 +5450,36 @@ impl<'de> ::serde::Deserialize<'de> for SystemAcceptTo {
         }
         Err(<D::Error as ::serde::de::Error>::custom(
             "data did not match any variant of untagged enum SystemAcceptTo",
+        ))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SystemFindingAction {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "generated: one dispatch arm per union variant"
+    )]
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> ::std::result::Result<Self, D::Error> {
+        let value = <::serde_json::Value as ::serde::Deserialize>::deserialize(deserializer)?;
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("catalog-import") {
+            return ::serde_json::from_value::<SystemImportAction>(value)
+                .map(Self::ImportAction)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("set-harness-end-parts")
+        {
+            return ::serde_json::from_value::<SystemEndPartsAction>(value)
+                .map(Self::EndPartsAction)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("twist-wires") {
+            return ::serde_json::from_value::<SystemTwistAction>(value)
+                .map(Self::TwistAction)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        Err(<D::Error as ::serde::de::Error>::custom(
+            "data did not match any variant of untagged enum SystemFindingAction",
         ))
     }
 }

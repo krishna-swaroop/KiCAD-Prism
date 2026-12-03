@@ -276,9 +276,6 @@ class SystemRouteTests(_Postgres):
         self.assertEqual(self.client.get(url).status_code, 404)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CatalogFactsTests(unittest.TestCase):
     def test_a_device_connector_keeps_its_mating_parts(self) -> None:
@@ -290,3 +287,25 @@ class CatalogFactsTests(unittest.TestCase):
         connectors = catalog_facts({"devices": {"c|r": device}})["devices"]["c|r"]["connectors"]
         self.assertEqual(connectors[0]["matingParts"], ["DF40-80R", "DF40-80S"])
         self.assertNotIn("matingParts", connectors[1])
+
+    def test_a_part_keeps_the_harness_facts_the_engine_reads(self) -> None:
+        from app.systems.engine import catalog_facts
+
+        part = {"componentId": "h", "mpn": "HSG-1", "harness": {"role": "housing", "cavities": 4, "odMm": 3.0,
+                                                                  "contactFamily": "F"}}
+        facts = catalog_facts({"parts": {"hsg-1": part}, "contacts": {"f": ["CT-1"]}})
+        self.assertEqual(facts["parts"]["hsg-1"]["harness"], {"role": "housing", "cavities": 4, "contactFamily": "F"})
+        self.assertEqual(facts["contacts"], {"f": ["CT-1"]})
+        self.assertNotIn("contacts", catalog_facts({}))
+
+    def test_harness_mpns_are_the_parts_ends_and_patches_name(self) -> None:
+        from app.systems.engine import harness_mpns
+
+        document = {"harnesses": [{"ends": [{"housing": "HSG-1", "contact": "CT-1"}, {}],
+                                   "nodes": [{"plug": "P-1", "receptacle": "R-1"}, {"kind": "breakout"}]}]}
+        self.assertEqual(harness_mpns(document), ["CT-1", "HSG-1", "P-1", "R-1"])
+        self.assertEqual(harness_mpns({}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

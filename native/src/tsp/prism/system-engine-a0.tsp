@@ -121,8 +121,8 @@ model SystemImportSelection {
   reference: string;
 }
 
-/** What resolves a finding when Prism can do it for the user (D35). */
-model SystemFindingAction {
+/** A catalog import that resolves a finding (D35). */
+model SystemImportAction {
   /** `catalog-import`: the catalog's project import of one component. */
   kind: "catalog-import";
 
@@ -137,6 +137,70 @@ model SystemFindingAction {
 
   /** The component to import. */
   selection: SystemImportSelection;
+}
+
+/** The `set-harness-end-parts` op an end-parts action carries. */
+model SystemEndPartsOp {
+  /** The op. */
+  `op`: "set-harness-end-parts";
+
+  /** The harness. */
+  harness: string;
+
+  /** The harness end. */
+  end: string;
+
+  /** The proposed housing MPN; absent when the catalog proposes none. */
+  housing?: string;
+
+  /** The proposed contact MPN; absent when the catalog proposes none. */
+  contact?: string;
+}
+
+/** Set an end's housing and contact to the catalog's first proposals (PHASE2-DESIGN §5). */
+model SystemEndPartsAction {
+  /** `set-harness-end-parts`: apply `op` as it is. */
+  kind: "set-harness-end-parts";
+
+  /** The op to apply. */
+  `op`: SystemEndPartsOp;
+}
+
+/** The `twist-wires` op a twist action carries. */
+model SystemTwistOp {
+  /** The op. */
+  `op`: "twist-wires";
+
+  /** The harness. */
+  harness: string;
+
+  /** The pair's wires, in order: positive leg, then negative. */
+  wires: string[];
+
+  /** The twist group name, the pair's signal stem. */
+  twist: string;
+}
+
+/** Twist a differential pair's two wires together (PHASE2-DESIGN §5). */
+model SystemTwistAction {
+  /** `twist-wires`: apply `op` as it is. */
+  kind: "twist-wires";
+
+  /** The op to apply. */
+  `op`: SystemTwistOp;
+}
+
+/** What resolves a finding when Prism can do it for the user (D35). */
+@oneOf
+union SystemFindingAction {
+  /** A catalog import. */
+  catalogImport: SystemImportAction,
+
+  /** Set an end's parts. */
+  endParts: SystemEndPartsAction,
+
+  /** Twist a pair. */
+  twist: SystemTwistAction,
 }
 
 /** A finding's severity. */
@@ -290,6 +354,27 @@ model SystemPart {
 
   /** Why the datum cannot be read; absent when it can or there is none. */
   datumError?: string;
+
+  /** Its harness fields (catalog migration 15); absent when it has no harness role. */
+  harness?: SystemPartHarness;
+}
+
+/** A part's harness fields, as `harness_fields.harness_facts` reads them (PHASE2-DESIGN §5). */
+model SystemPartHarness {
+  /** `housing`, `contact`, `cable` or another harness role. */
+  role: string;
+
+  /** How many cavities a housing has; absent when unset. */
+  cavities?: int32;
+
+  /** The contact family a housing takes or a contact belongs to; absent when unset. */
+  contactFamily?: string;
+
+  /** The thickest gauge a contact takes, as filed; absent when unset. */
+  gaugeMinAwg?: string;
+
+  /** The thinnest gauge a contact takes, as filed; absent when unset. */
+  gaugeMaxAwg?: string;
 }
 
 /** One device connector pin. */
@@ -377,6 +462,9 @@ model SystemCatalog {
 
   /** Pair data seen from part `a`; the keys are `a|b` component ids. */
   pairs: Record<SystemPair>;
+
+  /** Contact MPNs per contact family, sorted by MPN; the keys are lowercased families. Absent when no end needs contacts. */
+  contacts?: Record<string[]>;
 }
 
 /** Every source a request's documents pin or are offered. */

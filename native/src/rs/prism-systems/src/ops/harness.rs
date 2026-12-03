@@ -5,6 +5,9 @@ use crate::harness::{
     Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Via, Wire, WireEnd, route,
 };
 use serde_json::Value;
+use wiring::{autowire, colour_wires};
+
+mod wiring;
 
 /// The most ways a patch connector may have.
 const MAX_WAYS: u64 = 1000;
@@ -13,7 +16,7 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 18] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 20] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
@@ -32,6 +35,8 @@ pub(super) const HANDLERS: [(&str, super::Handler); 18] = [
     ("remove-wire", remove_wire),
     ("twist-wires", twist_wires),
     ("untwist-wires", untwist_wires),
+    ("autowire", autowire),
+    ("colour-wires", colour_wires),
 ];
 
 // ------------------------------------------------------------------ fields

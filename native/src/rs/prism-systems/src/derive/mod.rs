@@ -10,7 +10,7 @@
 mod exports;
 mod findings;
 pub mod geometry;
-mod harness;
+pub(crate) mod harness;
 mod mates;
 pub mod nets;
 mod parts;

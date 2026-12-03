@@ -1435,6 +1435,58 @@ impl ::std::fmt::Display for PadNumber {
         self.0.fmt(f)
     }
 }
+///`RecordArrayString`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "type": "array",
+///    "items": {
+///      "type": "string"
+///    }
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordArrayString(
+    pub ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<::std::string::String>>,
+);
+impl ::std::ops::Deref for RecordArrayString {
+    type Target =
+        ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<::std::string::String>>;
+    fn deref(
+        &self,
+    ) -> &::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<::std::string::String>>
+    {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordArrayString>
+    for ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<::std::string::String>>
+{
+    fn from(value: RecordArrayString) -> Self {
+        value.0
+    }
+}
+impl
+    ::std::convert::From<
+        ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<::std::string::String>>,
+    > for RecordArrayString
+{
+    fn from(
+        value: ::std::collections::BTreeMap<
+            ::std::string::String,
+            ::std::vec::Vec<::std::string::String>,
+        >,
+    ) -> Self {
+        Self(value)
+    }
+}
 ///`RecordInt32`
 ///
 /// <details><summary>JSON schema</summary>
@@ -1956,6 +2008,10 @@ pub struct SystemBoardSource {
 ///    "parts"
 ///  ],
 ///  "properties": {
+///    "contacts": {
+///      "description": "Contact MPNs per contact family, sorted by MPN; the keys are lowercased families. Absent when no end needs contacts.",
+///      "$ref": "#/$defs/RecordArrayString"
+///    },
 ///    "devices": {
 ///      "description": "Device revisions; the keys are `componentId|revisionId`.",
 ///      "$ref": "#/$defs/RecordSystemDevice"
@@ -1982,6 +2038,9 @@ pub struct SystemCatalog {
     pub devices: RecordSystemDevice,
     ///Pair data seen from part `a`; the keys are `a|b` component ids.
     pub pairs: RecordSystemPair,
+    ///Contact MPNs per contact family, sorted by MPN; the keys are lowercased families. Absent when no end needs contacts.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub contacts: ::std::option::Option<RecordArrayString>,
 }
 ///Review the available changes.
 ///
@@ -4998,6 +5057,10 @@ impl ::std::default::Default for SystemPair {
 ///      "description": "Why the datum cannot be read; absent when it can or there is none.",
 ///      "type": "string"
 ///    },
+///    "harness": {
+///      "description": "Its harness fields (catalog migration 15); absent when it has no harness role.",
+///      "$ref": "#/$defs/SystemPartHarness"
+///    },
 ///    "manufacturer": {
 ///      "description": "The manufacturer; absent when it has none.",
 ///      "type": "string"
@@ -5048,6 +5111,78 @@ pub struct SystemPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub datum_error: ::std::option::Option<::std::string::String>,
+    ///Its harness fields (catalog migration 15); absent when it has no harness role.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub harness: ::std::option::Option<SystemPartHarness>,
+}
+///A part's harness fields, as `harness_fields.harness_facts` reads them (PHASE2-DESIGN §5).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A part's harness fields, as `harness_fields.harness_facts` reads them (PHASE2-DESIGN §5).",
+///  "type": "object",
+///  "required": [
+///    "role"
+///  ],
+///  "properties": {
+///    "cavities": {
+///      "description": "How many cavities a housing has; absent when unset.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    },
+///    "contactFamily": {
+///      "description": "The contact family a housing takes or a contact belongs to; absent when unset.",
+///      "type": "string"
+///    },
+///    "gaugeMaxAwg": {
+///      "description": "The thinnest gauge a contact takes, as filed; absent when unset.",
+///      "type": "string"
+///    },
+///    "gaugeMinAwg": {
+///      "description": "The thickest gauge a contact takes, as filed; absent when unset.",
+///      "type": "string"
+///    },
+///    "role": {
+///      "description": "`housing`, `contact`, `cable` or another harness role.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPartHarness {
+    ///`housing`, `contact`, `cable` or another harness role.
+    pub role: ::std::string::String,
+    ///How many cavities a housing has; absent when unset.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub cavities: ::std::option::Option<i32>,
+    ///The contact family a housing takes or a contact belongs to; absent when unset.
+    #[serde(
+        rename = "contactFamily",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub contact_family: ::std::option::Option<::std::string::String>,
+    ///The thickest gauge a contact takes, as filed; absent when unset.
+    #[serde(
+        rename = "gaugeMinAwg",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub gauge_min_awg: ::std::option::Option<::std::string::String>,
+    ///The thinnest gauge a contact takes, as filed; absent when unset.
+    #[serde(
+        rename = "gaugeMaxAwg",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub gauge_max_awg: ::std::option::Option<::std::string::String>,
 }
 ///A pin as the view shows it.
 ///
