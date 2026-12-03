@@ -106,16 +106,24 @@ pub enum Reason {
 }
 
 fn fold(name: &str) -> String {
-    casefold(name).chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect()
+    casefold(name)
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .collect()
 }
 
 fn library(identifier: &str) -> &str {
-    identifier.split_once(':').map_or("", |(library, _)| library)
+    identifier
+        .split_once(':')
+        .map_or("", |(library, _)| library)
 }
 
 /// The raw `Prism.Connector` value, or None when the symbol has no such field.
 pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
-    fields.iter().find(|(name, _)| fold(name) == CONNECTOR_FIELD).map(|(_, value)| py_str(value))
+    fields
+        .iter()
+        .find(|(name, _)| fold(name) == CONNECTOR_FIELD)
+        .map(|(_, value)| py_str(value))
 }
 
 /// Whether a component is a system connector, and why (D6, D18).
@@ -123,8 +131,13 @@ pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
 /// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
 /// footprint library named `Connector…`; an MPN the catalog files as a connector
 /// (`connector_mpns`, casefolded). The reference designator plays no part.
-pub fn classify(lib_id: &str, footprint: &str, fields: &Map<String, Value>, mpn: Option<&str>,
-                connector_mpns: &[String]) -> (bool, Reason) {
+pub fn classify(
+    lib_id: &str,
+    footprint: &str,
+    fields: &Map<String, Value>,
+    mpn: Option<&str>,
+    connector_mpns: &[String],
+) -> (bool, Reason) {
     let explicit = casefold(connector_field(fields).unwrap_or_default().trim());
     if YES.contains(&explicit.as_str()) {
         return (true, Reason::Field);
@@ -135,7 +148,10 @@ pub fn classify(lib_id: &str, footprint: &str, fields: &Map<String, Value>, mpn:
     if casefold(lib_id.rsplit(':').next().unwrap_or(lib_id)).starts_with("testpoint") {
         return (false, Reason::None);
     }
-    if [lib_id, footprint].iter().any(|id| casefold(library(id)).starts_with("connector")) {
+    if [lib_id, footprint]
+        .iter()
+        .any(|id| casefold(library(id)).starts_with("connector"))
+    {
         return (true, Reason::Library);
     }
     let folded = mpn.map(|m| casefold(m.trim())).filter(|m| !m.is_empty());
@@ -150,7 +166,12 @@ pub fn classify(lib_id: &str, footprint: &str, fields: &Map<String, Value>, mpn:
 /// v1 writes `x = fx + lx·c + ly·s` and `y = −(fy − lx·s + ly·c)`; this inverts it.
 /// A footprint on the back is stored with its library Y negated, so the back
 /// side negates `ly` once more. Rounded to 1e-4 mm like v1's board frame.
-pub fn footprint_frame(board: [f64; 2], anchor: [f64; 2], rotation_deg: f64, side: &str) -> [f64; 2] {
+pub fn footprint_frame(
+    board: [f64; 2],
+    anchor: [f64; 2],
+    rotation_deg: f64,
+    side: &str,
+) -> [f64; 2] {
     let angle = rotation_deg.to_radians();
     let (s, c) = angle.sin_cos();
     let dx = board[0] - anchor[0];
@@ -178,7 +199,10 @@ fn fields_by_key(occurrences: &Occurrences) -> HashMap<&str, &Map<String, Value>
 }
 
 /// The component's symbol fields: its port unit's, else the first unit found.
-fn fields_for(component: &Component, by_key: &HashMap<&str, &Map<String, Value>>) -> Map<String, Value> {
+fn fields_for(
+    component: &Component,
+    by_key: &HashMap<&str, &Map<String, Value>>,
+) -> Map<String, Value> {
     std::iter::once(&component.port_key)
         .chain(&component.member_keys)
         .find_map(|key| by_key.get(key.as_str()))
@@ -201,7 +225,12 @@ fn pads(geometry: Option<&Geometry>) -> Vec<Pad> {
     let Some(g) = geometry else { return Vec::new() };
     g.pads
         .iter()
-        .map(|pad| (py_str(&pad.pad), footprint_frame(pad.position_mm, g.position_mm, g.rotation_deg, &g.side)))
+        .map(|pad| {
+            (
+                py_str(&pad.pad),
+                footprint_frame(pad.position_mm, g.position_mm, g.rotation_deg, &g.side),
+            )
+        })
         .filter(|(number, _)| !number.is_empty())
         .map(|(pin, [x, y])| Pad { pin, x, y })
         .collect()
@@ -209,15 +238,25 @@ fn pads(geometry: Option<&Geometry>) -> Vec<Pad> {
 
 /// The board's connectors: every component that classifies as one, and any
 /// component in `named` (D35), in component order. `connector_mpns` are casefolded.
-pub fn connectors(si: &SystemInterface, occurrences: &Occurrences, connector_mpns: &[String],
-                  named: &[String]) -> Vec<Connector> {
+pub fn connectors(
+    si: &SystemInterface,
+    occurrences: &Occurrences,
+    connector_mpns: &[String],
+    named: &[String],
+) -> Vec<Connector> {
     let by_key = fields_by_key(occurrences);
     let mut found: Vec<Connector> = Vec::new();
     for component in &si.components {
         let reference = py_str(&component.reference);
         let fields = fields_for(component, &by_key);
         let footprint = component.footprint.as_deref().unwrap_or("");
-        let (is_connector, _) = classify(&component.lib_id, footprint, &fields, component.mpn.as_deref(), connector_mpns);
+        let (is_connector, _) = classify(
+            &component.lib_id,
+            footprint,
+            &fields,
+            component.mpn.as_deref(),
+            connector_mpns,
+        );
         if !is_connector && !named.contains(&reference) {
             continue;
         }
@@ -238,7 +277,12 @@ pub fn connectors(si: &SystemInterface, occurrences: &Occurrences, connector_mpn
 
 /// Every component MPN, for the catalog lookup of rule 4.
 pub fn mpns(si: &SystemInterface) -> Vec<String> {
-    let mut found: Vec<String> = si.components.iter().filter_map(|c| c.mpn.clone()).filter(|m| !m.is_empty()).collect();
+    let mut found: Vec<String> = si
+        .components
+        .iter()
+        .filter_map(|c| c.mpn.clone())
+        .filter(|m| !m.is_empty())
+        .collect();
     found.sort();
     found.dedup();
     found
@@ -250,18 +294,39 @@ mod tests {
 
     #[test]
     fn the_back_side_negates_library_y() {
-        assert_eq!(footprint_frame([11.0, -2.0], [10.0, 0.0], 0.0, "top"), [1.0, 2.0]);
-        assert_eq!(footprint_frame([11.0, -2.0], [10.0, 0.0], 0.0, "bottom"), [1.0, -2.0]);
-        assert_eq!(footprint_frame([10.0, 1.0], [10.0, 0.0], 90.0, "top"), [1.0, 0.0]);
+        assert_eq!(
+            footprint_frame([11.0, -2.0], [10.0, 0.0], 0.0, "top"),
+            [1.0, 2.0]
+        );
+        assert_eq!(
+            footprint_frame([11.0, -2.0], [10.0, 0.0], 0.0, "bottom"),
+            [1.0, -2.0]
+        );
+        assert_eq!(
+            footprint_frame([10.0, 1.0], [10.0, 0.0], 90.0, "top"),
+            [1.0, 0.0]
+        );
     }
 
     #[test]
     fn the_field_wins_and_test_points_never_connect() {
         let mut fields = Map::new();
-        assert_eq!(classify("Connector:X", "", &fields, None, &[]), (true, Reason::Library));
-        assert_eq!(classify("TestPoint:TestPoint", "Connector:x", &fields, None, &[]), (false, Reason::None));
-        assert_eq!(classify("Lib:X", "", &fields, Some(" ADM6-30 "), &["adm6-30".into()]), (true, Reason::Catalog));
+        assert_eq!(
+            classify("Connector:X", "", &fields, None, &[]),
+            (true, Reason::Library)
+        );
+        assert_eq!(
+            classify("TestPoint:TestPoint", "Connector:x", &fields, None, &[]),
+            (false, Reason::None)
+        );
+        assert_eq!(
+            classify("Lib:X", "", &fields, Some(" ADM6-30 "), &["adm6-30".into()]),
+            (true, Reason::Catalog)
+        );
         fields.insert("Prism Connector".into(), Value::from(" No "));
-        assert_eq!(classify("Connector:X", "", &fields, None, &[]), (false, Reason::Field));
+        assert_eq!(
+            classify("Connector:X", "", &fields, None, &[]),
+            (false, Reason::Field)
+        );
     }
 }

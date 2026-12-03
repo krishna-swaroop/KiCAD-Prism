@@ -14,7 +14,11 @@ pub const PAIR_TOLERANCE_MM: f64 = 0.1;
 type Vector = [f64; 3];
 
 fn cross(a: Vector, b: Vector) -> Vector {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn dot(a: Vector, b: Vector) -> f64 {
@@ -45,10 +49,16 @@ fn local(pads: &[Pad], (origin, key, third): (Vector, Vector, Vector)) -> Vec<(&
 /// (`turn`·u, −`turn`·w) in A's. None when either datum's pads are not in its
 /// mating face. A pin whose pads land on two different partners is left out.
 /// The pairs come in A's pad order.
-pub fn geometry_map(a: (&Datum, &[Pad]), b: (&Datum, &[Pad]), turn: f64) -> Option<Vec<(String, String)>> {
+pub fn geometry_map(
+    a: (&Datum, &[Pad]),
+    b: (&Datum, &[Pad]),
+    turn: f64,
+) -> Option<Vec<(String, String)>> {
     let (frame_a, frame_b) = (frame(a.0)?, frame(b.0)?);
-    let b_pads: Vec<(&str, f64, f64)> =
-        local(b.1, frame_b).into_iter().map(|(pin, u, w)| (pin, turn * u, -turn * w)).collect();
+    let b_pads: Vec<(&str, f64, f64)> = local(b.1, frame_b)
+        .into_iter()
+        .map(|(pin, u, w)| (pin, turn * u, -turn * w))
+        .collect();
     let mut partners: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut reverse: Vec<(&str, Vec<&str>)> = Vec::new();
     for (pin_a, ua, wa) in local(a.1, frame_a) {
@@ -59,7 +69,12 @@ pub fn geometry_map(a: (&Datum, &[Pad]), b: (&Datum, &[Pad]), turn: f64) -> Opti
             }
         }
     }
-    let single = |pin: &str| reverse.iter().find(|(b, _)| *b == pin).is_some_and(|(_, found)| found.len() == 1);
+    let single = |pin: &str| {
+        reverse
+            .iter()
+            .find(|(b, _)| *b == pin)
+            .is_some_and(|(_, found)| found.len() == 1)
+    };
     Some(
         partners
             .iter()

@@ -142,7 +142,7 @@ pub struct Part {
     pub datum_error: Option<String>,
 }
 
-/// A device revision.
+/// A device revision: its connectors from its stored interface (P1-03) when it is a device.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -151,18 +151,11 @@ pub struct Device {
     #[serde(default)]
     pub is_device: bool,
     #[serde(default)]
-    pub interface: Option<DeviceInterface>,
+    pub connectors: Vec<DeviceConnector>,
     #[serde(default)]
     pub errors: Vec<DeviceError>,
     #[serde(default)]
     pub latest_released: Option<String>,
-}
-
-/// A device's stored interface (P1-03).
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct DeviceInterface {
-    #[serde(default)]
-    pub connectors: Vec<DeviceConnector>,
 }
 
 /// One device connector.
@@ -200,10 +193,8 @@ pub struct DevicePad {
 /// A release-blocking device error.
 #[derive(Clone, Debug, Deserialize)]
 pub struct DeviceError {
-    #[serde(default)]
-    pub code: Option<String>,
-    #[serde(default)]
-    pub message: Option<String>,
+    pub code: String,
+    pub message: String,
 }
 
 /// Pair data seen from one part (D16, D29).
@@ -232,7 +223,12 @@ pub struct Interface {
 
 impl Interface {
     fn failed(detail: impl Into<String>) -> Self {
-        Self { status: Status::Failed, detail: Some(detail.into()), connectors: Vec::new(), device_errors: Vec::new() }
+        Self {
+            status: Status::Failed,
+            detail: Some(detail.into()),
+            connectors: Vec::new(),
+            device_errors: Vec::new(),
+        }
     }
 
     /// The connector with this name.
@@ -246,17 +242,29 @@ pub type Interfaces = BTreeMap<String, Interface>;
 
 /// The pool key of a board source.
 pub fn board_key(source: &Source) -> String {
-    format!("{}@{}", source.project_id.as_deref().unwrap_or(""), source.commit.as_deref().unwrap_or(""))
+    format!(
+        "{}@{}",
+        source.project_id.as_deref().unwrap_or(""),
+        source.commit.as_deref().unwrap_or("")
+    )
 }
 
 /// The catalog key of a device source.
 pub fn device_key(source: &Source) -> String {
-    format!("{}|{}", source.component_id.as_deref().unwrap_or(""), source.revision_id.as_deref().unwrap_or(""))
+    format!(
+        "{}|{}",
+        source.component_id.as_deref().unwrap_or(""),
+        source.revision_id.as_deref().unwrap_or("")
+    )
 }
 
 /// The pool key of a package source.
 pub fn release_key(source: &Source) -> String {
-    format!("{}@{}", source.system_id.as_deref().unwrap_or(""), source.release.unwrap_or(0))
+    format!(
+        "{}@{}",
+        source.system_id.as_deref().unwrap_or(""),
+        source.release.unwrap_or(0)
+    )
 }
 
 /// Every occurrence's interface.
@@ -286,10 +294,17 @@ fn board_interface(occ: &Occurrence, sources: &Sources, connector_mpns: &[String
     let Some(board) = sources.boards.get(&board_key(&occ.source)) else {
         return Interface::failed("not read");
     };
-    let (Status::Ready, Some(si), Some(occurrences)) = (board.status, &board.system_interface, &board.occurrences) else {
-        let detail = (board.status != Status::Pending).then(|| board.detail.clone().unwrap_or_default());
+    let (Status::Ready, Some(si), Some(occurrences)) =
+        (board.status, &board.system_interface, &board.occurrences)
+    else {
+        let detail =
+            (board.status != Status::Pending).then(|| board.detail.clone().unwrap_or_default());
         let mut interface = Interface::failed("");
-        interface.status = if board.status == Status::Pending { Status::Pending } else { Status::Failed };
+        interface.status = if board.status == Status::Pending {
+            Status::Pending
+        } else {
+            Status::Failed
+        };
         interface.detail = detail;
         return interface;
     };
@@ -302,19 +317,24 @@ fn board_interface(occ: &Occurrence, sources: &Sources, connector_mpns: &[String
 }
 
 fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
-    let device = sources.catalog.devices.get(&device_key(&occ.source)).cloned().unwrap_or_default();
+    let device = sources
+        .catalog
+        .devices
+        .get(&device_key(&occ.source))
+        .cloned()
+        .unwrap_or_default();
     if !device.found {
         return Interface::failed("the catalog revision is not on this part");
     }
-    let Some(interface) = device.interface.filter(|_| device.is_device) else {
+    if !device.is_device {
         let mut failed = Interface::failed("the part is not a system device");
         failed.device_errors = device.errors;
         return failed;
-    };
+    }
     Interface {
         status: Status::Ready,
         detail: None,
-        connectors: interface.connectors.iter().map(device_connector).collect(),
+        connectors: device.connectors.iter().map(device_connector).collect(),
         device_errors: device.errors,
     }
 }
@@ -338,14 +358,25 @@ fn device_connector(c: &DeviceConnector) -> Connector {
                 device: true,
             })
             .collect(),
-        pads: c.pads.iter().map(|p| Pad { pin: py_str(&p.pin), x: p.x, y: p.y }).collect(),
+        pads: c
+            .pads
+            .iter()
+            .map(|p| Pad {
+                pin: py_str(&p.pin),
+                x: p.x,
+                y: p.y,
+            })
+            .collect(),
     }
 }
 
 /// A release's exports as the package's ports (D31).
 fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
     let Some(release) = sources.releases.get(&release_key(&occ.source)) else {
-        return Interface::failed(format!("release {} does not exist", occ.source.release.unwrap_or(0)));
+        return Interface::failed(format!(
+            "release {} does not exist",
+            occ.source.release.unwrap_or(0)
+        ));
     };
     let mut connectors = Vec::new();
     for export in &release.exports {
@@ -360,13 +391,24 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
             pins: export
                 .pins
                 .iter()
-                .map(|p| Pin { number: py_str(&p.number), name: p.name.clone(), kind: p.kind.clone(), net: p.net.clone(), device: false })
+                .map(|p| Pin {
+                    number: py_str(&p.number),
+                    name: p.name.clone(),
+                    kind: p.kind.clone(),
+                    net: p.net.clone(),
+                    device: false,
+                })
                 .collect(),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
         };
         crate::connector::put(&mut connectors, port);
     }
-    Interface { status: Status::Ready, detail: None, connectors, device_errors: Vec::new() }
+    Interface {
+        status: Status::Ready,
+        detail: None,
+        connectors,
+        device_errors: Vec::new(),
+    }
 }
 
 /// `occurrence id` → newer source (D19): a followed board's branch tip, a device's
@@ -379,12 +421,28 @@ pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, So
             Kind::Board if source.follow == Some(true) => board_candidate(source, sources),
             Kind::Device => {
                 let device = sources.catalog.devices.get(&device_key(source));
-                let latest = device.and_then(|d| d.latest_released.clone()).filter(|l| !l.is_empty());
-                latest.filter(|l| Some(l) != source.revision_id.as_ref()).map(|l| Source { revision_id: Some(l), ..Source::default() })
+                let latest = device
+                    .and_then(|d| d.latest_released.clone())
+                    .filter(|l| !l.is_empty());
+                latest
+                    .filter(|l| Some(l) != source.revision_id.as_ref())
+                    .map(|l| Source {
+                        revision_id: Some(l),
+                        ..Source::default()
+                    })
             }
             Kind::Package => {
-                let latest = source.system_id.as_ref().and_then(|s| sources.latest_releases.get(s)).copied();
-                latest.filter(|l| *l > source.release.unwrap_or(0)).map(|l| Source { release: Some(l), ..Source::default() })
+                let latest = source
+                    .system_id
+                    .as_ref()
+                    .and_then(|s| sources.latest_releases.get(s))
+                    .copied();
+                latest
+                    .filter(|l| *l > source.release.unwrap_or(0))
+                    .map(|l| Source {
+                        release: Some(l),
+                        ..Source::default()
+                    })
             }
             Kind::Board => None,
         };
@@ -396,7 +454,14 @@ pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, So
 }
 
 fn board_candidate(source: &Source, sources: &Sources) -> Option<Source> {
-    let tip = source.project_id.as_ref().and_then(|p| sources.tips.get(p)).filter(|t| !t.is_empty())?;
+    let tip = source
+        .project_id
+        .as_ref()
+        .and_then(|p| sources.tips.get(p))
+        .filter(|t| !t.is_empty())?;
     let commit = source.commit.as_deref().unwrap_or("");
-    (!tip.starts_with(commit)).then(|| Source { commit: Some(tip.clone()), ..Source::default() })
+    (!tip.starts_with(commit)).then(|| Source {
+        commit: Some(tip.clone()),
+        ..Source::default()
+    })
 }

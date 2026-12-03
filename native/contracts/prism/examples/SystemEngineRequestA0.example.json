@@ -1,0 +1,785 @@
+{
+  "schema": "prism.system_engine.request.a0",
+  "operation": {
+    "kind": "view",
+    "document": "{\"schema\":\"prism.system.v4\",\"version\":3,\"occurrences\":[{\"id\":\"power\",\"name\":\"POWER\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\"}},{\"id\":\"payload\",\"name\":\"PAYLOAD\",\"kind\":\"board\",\"source\":{\"projectId\":\"power\",\"commit\":\"4f2c1d0\",\"follow\":true}}],\"connections\":[{\"id\":\"c1\",\"kind\":\"cable\",\"a\":{\"occ\":\"power\",\"conn\":\"J1\"},\"b\":{\"occ\":\"payload\",\"conn\":\"J1\"}}],\"subports\":[],\"exports\":[{\"id\":\"e1\",\"name\":\"USB\",\"end\":{\"occ\":\"power\",\"conn\":\"J1\"}}],\"dismissedSubportSuggestions\":[],\"dismissedSuggestions\":[],\"acceptedFindings\":[],\"layout\":{},\"retiredIds\":[]}",
+    "sources": {
+      "boards": {
+        "power@4f2c1d0": {
+          "status": "ready",
+          "systemInterface": {
+            "schema": "prism.system_interface.v1",
+            "projectId": "prj_3f9a1c0b2d4e",
+            "commit": "0e2346c771d4cf8312c2d5725f991544517502fa",
+            "extractor": {
+              "version": "8",
+              "kicadMonkeyVersion": "2026.9.7"
+            },
+            "hasPcb": true,
+            "boardThicknessMm": 1.6,
+            "boardOutlineMm": {
+              "minMm": [
+                108.6,
+                -125.5
+              ],
+              "maxMm": [
+                146.6,
+                -95.6
+              ],
+              "source": "edge_cuts"
+            },
+            "components": [
+              {
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/f5ea4711-90c5-43d7-976b-58c72edb2cca",
+                "memberKeys": [
+                  "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/f5ea4711-90c5-43d7-976b-58c72edb2cca"
+                ],
+                "reference": "J1",
+                "libId": "Pixxel_Connectors:USB4056-03-A",
+                "footprint": "Pixxel_Connectors:USB4056-03-A",
+                "value": "USB4056-03-A_REVA2",
+                "mpn": "USB4056-03-A",
+                "dnp": false,
+                "candidate": true,
+                "candidateReason": "refdes",
+                "pins": [
+                  {
+                    "pad": "A4",
+                    "nets": [
+                      "Net-(J1-CC1)",
+                      "VCC_USB_PD_IN"
+                    ],
+                    "pcbNets": [
+                      "VCC_USB_PD_IN"
+                    ],
+                    "pinNames": [
+                      "CC1",
+                      "VBUS_A"
+                    ],
+                    "pinTypes": [
+                      "passive"
+                    ],
+                    "powerNet": true
+                  },
+                  {
+                    "pad": "B8",
+                    "nets": [],
+                    "pcbNets": [],
+                    "pinNames": [
+                      "SBU2"
+                    ],
+                    "pinTypes": [
+                      "passive"
+                    ],
+                    "powerNet": false
+                  }
+                ],
+                "geometry": {
+                  "side": "top",
+                  "positionMm": [
+                    110.1025,
+                    -114.81
+                  ],
+                  "rotationDeg": -90,
+                  "footprintName": "USB4056-03-A",
+                  "pads": [
+                    {
+                      "pad": "",
+                      "positionMm": [
+                        115.7425,
+                        -111.21
+                      ],
+                      "sizeMm": [
+                        0.65,
+                        0.65
+                      ],
+                      "shape": "circle",
+                      "tht": true
+                    }
+                  ],
+                  "courtyard": {
+                    "minMm": [
+                      -5.175,
+                      -2.78
+                    ],
+                    "maxMm": [
+                      5.175,
+                      7.59
+                    ]
+                  },
+                  "model": {
+                    "path": "${KIPRJMOD}/packages3D/USB4056-03-A_REVA2.step",
+                    "offsetMm": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "rotationDeg": [
+                      -90,
+                      0,
+                      0
+                    ],
+                    "scale": [
+                      1,
+                      1,
+                      1
+                    ]
+                  }
+                }
+              },
+              {
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/5eb27ce9-6d8e-40a9-9f6d-8f14c5f68638/b15171d3-0df1-46fc-8e4c-94f37f448240",
+                "memberKeys": [
+                  "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/5eb27ce9-6d8e-40a9-9f6d-8f14c5f68638/b15171d3-0df1-46fc-8e4c-94f37f448240"
+                ],
+                "reference": "J?",
+                "libId": "Pixxel_Connectors:796638-2",
+                "footprint": "Pixxel_Connectors:796638-2",
+                "value": "796638-2",
+                "mpn": null,
+                "dnp": false,
+                "candidate": true,
+                "candidateReason": "refdes",
+                "pins": [
+                  {
+                    "pad": "1",
+                    "nets": [
+                      "VCC_USB_PD_OUT"
+                    ],
+                    "pcbNets": null,
+                    "pinNames": [
+                      "1"
+                    ],
+                    "pinTypes": [
+                      "passive"
+                    ],
+                    "powerNet": true
+                  }
+                ],
+                "geometry": null
+              },
+              {
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/e0bf6507-9d4b-4254-ac7a-4a57bf425153",
+                "memberKeys": [
+                  "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/4efeecca-612f-4509-8f45-9e4161e1b425",
+                  "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/e0bf6507-9d4b-4254-ac7a-4a57bf425153"
+                ],
+                "reference": "Q1",
+                "libId": "Pixxel_MOSFETs:IRF9358TRPBF",
+                "footprint": "Pixxel_MOSFETs:IRF9358TRPBFSOIC127P600X175-8N",
+                "value": "IRF9358TRPBF",
+                "mpn": "IRF9358TRPBF",
+                "dnp": false,
+                "candidate": false,
+                "candidateReason": "none",
+                "pins": [
+                  {
+                    "pad": "1",
+                    "nets": [
+                      "Net-(D1-K)"
+                    ],
+                    "pcbNets": [
+                      "Net-(D1-K)"
+                    ],
+                    "pinNames": [
+                      "S2"
+                    ],
+                    "pinTypes": [
+                      "passive"
+                    ],
+                    "powerNet": false
+                  }
+                ],
+                "geometry": {
+                  "side": "top",
+                  "positionMm": [
+                    130.7,
+                    -111.3
+                  ],
+                  "rotationDeg": -90,
+                  "footprintName": "IRF9358TRPBFSOIC127P600X175-8N",
+                  "pads": [
+                    {
+                      "pad": "1",
+                      "positionMm": [
+                        132.605,
+                        -108.588
+                      ],
+                      "sizeMm": [
+                        0.7,
+                        1.525
+                      ],
+                      "shape": "rect",
+                      "tht": false
+                    }
+                  ],
+                  "courtyard": {
+                    "minMm": [
+                      -3.725,
+                      -2.75
+                    ],
+                    "maxMm": [
+                      3.725,
+                      2.75
+                    ]
+                  },
+                  "model": {
+                    "path": "kicad-embed://IRF9358TRPBF.stp",
+                    "offsetMm": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "rotationDeg": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "scale": [
+                      1,
+                      1,
+                      1
+                    ]
+                  }
+                }
+              },
+              {
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/dc6aebde-96a0-4a44-8cf4-0ad17b59b68d",
+                "memberKeys": [
+                  "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/dc6aebde-96a0-4a44-8cf4-0ad17b59b68d"
+                ],
+                "reference": "R?",
+                "libId": "Device:R_Small_US",
+                "footprint": "Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder",
+                "value": "5.1k_0.1W_0603",
+                "mpn": "RC0603FR-075K1L",
+                "dnp": false,
+                "candidate": false,
+                "candidateReason": "none",
+                "pins": [
+                  {
+                    "pad": "1",
+                    "nets": [
+                      "GND"
+                    ],
+                    "pcbNets": null,
+                    "pinNames": [
+                      "~"
+                    ],
+                    "pinTypes": [
+                      "passive"
+                    ],
+                    "powerNet": true
+                  }
+                ],
+                "geometry": null
+              }
+            ],
+            "diagnostics": [
+              {
+                "code": "pin_net_ambiguous",
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/f5ea4711-90c5-43d7-976b-58c72edb2cca",
+                "pad": "A4",
+                "detail": "J1.A4 carries 2 schematic nets"
+              },
+              {
+                "code": "unannotated_component",
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/dc6aebde-96a0-4a44-8cf4-0ad17b59b68d",
+                "pad": null,
+                "detail": "R? is not annotated"
+              },
+              {
+                "code": "unannotated_connector",
+                "portKey": "/6c5f5d69-1c0b-4294-8a58-8db0ec7d5cdf/5eb27ce9-6d8e-40a9-9f6d-8f14c5f68638/b15171d3-0df1-46fc-8e4c-94f37f448240",
+                "pad": null,
+                "detail": "J? is not annotated"
+              }
+            ],
+            "digest": "sha256:3b411eff27b093ee2cd850daef99c275ae7ab65e5c652aa6165051078705fcb7"
+          },
+          "occurrences": {
+            "schema": "prism.occurrences.a0",
+            "sheets": [
+              {
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "variants": []
+              },
+              {
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/2b37a7b5-50d3-5e47-8b5a-0eb89cbfd3a1",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "variants": []
+              },
+              {
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a3f95ab9-d212-5d48-93ad-8aff8aef4abf",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": true,
+                    "fields": {}
+                  }
+                ]
+              }
+            ],
+            "symbols": [
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/caa639b3-c965-5f5f-8579-1b1030520a32",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "symbolUuid": "caa639b3-c965-5f5f-8579-1b1030520a32",
+                "documentPath": "variants_oracle.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R1",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "MPN": "R1-BASE",
+                  "Reference": "R1",
+                  "Value": "10k"
+                },
+                "bomFields": {
+                  "value": "10k",
+                  "manufacturerPartNumber": "R1-BASE",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": true,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/bdaa41e8-4b3e-516d-b481-b6b06f958325",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "symbolUuid": "bdaa41e8-4b3e-516d-b481-b6b06f958325",
+                "documentPath": "variants_oracle.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R2",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": true,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "Reference": "R2",
+                  "Value": "22k"
+                },
+                "bomFields": {
+                  "value": "22k",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": false,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/4ef94c69-7653-5842-9ae5-ff8865862183",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "symbolUuid": "4ef94c69-7653-5842-9ae5-ff8865862183",
+                "documentPath": "variants_oracle.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R3",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "Reference": "R3",
+                  "Value": "33k"
+                },
+                "bomFields": {
+                  "value": "33k",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "excludeFromBom": true,
+                    "excludeFromPosFiles": true,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a902666b-3af7-54fc-b81f-3efbe0ea2470",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "symbolUuid": "a902666b-3af7-54fc-b81f-3efbe0ea2470",
+                "documentPath": "variants_oracle.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R9",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "Reference": "R9",
+                  "Value": "1k"
+                },
+                "bomFields": {
+                  "value": "1k",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "excludeFromSim": true,
+                    "fields": {}
+                  },
+                  {
+                    "name": "Pro",
+                    "excludeFromBoard": true,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/896ca249-e76b-518e-840f-dcb7cbbd7750",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3",
+                "symbolUuid": "896ca249-e76b-518e-840f-dcb7cbbd7750",
+                "documentPath": "variants_oracle.kicad_sch",
+                "libId": "power:GND",
+                "reference": "#PWR01",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "",
+                  "Reference": "#PWR01",
+                  "Value": "GND"
+                },
+                "bomFields": {
+                  "value": "GND"
+                },
+                "variants": []
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/2b37a7b5-50d3-5e47-8b5a-0eb89cbfd3a1/900d8d20-7de0-547f-a978-fd9a5c67007c",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/2b37a7b5-50d3-5e47-8b5a-0eb89cbfd3a1",
+                "symbolUuid": "900d8d20-7de0-547f-a978-fd9a5c67007c",
+                "documentPath": "channel.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R7",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "MPN": "CH-BASE",
+                  "Reference": "R7",
+                  "Value": "100R"
+                },
+                "bomFields": {
+                  "value": "100R",
+                  "manufacturerPartNumber": "CH-BASE",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "fields": {
+                      "MPN": "A-LITE"
+                    }
+                  }
+                ]
+              },
+              {
+                "kiidPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a3f95ab9-d212-5d48-93ad-8aff8aef4abf/900d8d20-7de0-547f-a978-fd9a5c67007c",
+                "sheetPath": "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a3f95ab9-d212-5d48-93ad-8aff8aef4abf",
+                "symbolUuid": "900d8d20-7de0-547f-a978-fd9a5c67007c",
+                "documentPath": "channel.kicad_sch",
+                "libId": "Device:R",
+                "reference": "R8",
+                "instanceMatched": true,
+                "unit": 1,
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromBoard": false,
+                "excludeFromSim": false,
+                "excludeFromPosFiles": false,
+                "properties": {
+                  "Datasheet": "",
+                  "Description": "",
+                  "Footprint": "Resistor_SMD:R_0603_1608Metric",
+                  "MPN": "CH-BASE",
+                  "Reference": "R7",
+                  "Value": "100R"
+                },
+                "bomFields": {
+                  "value": "100R",
+                  "manufacturerPartNumber": "CH-BASE",
+                  "footprint": "Resistor_SMD:R_0603_1608Metric"
+                },
+                "variants": []
+              }
+            ],
+            "footprints": [
+              {
+                "uuid": "ec3880bf-62c2-5c41-a50f-6381596c30ef",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "R1",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": true,
+                    "fields": {}
+                  },
+                  {
+                    "name": "Pro",
+                    "dnp": false,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "uuid": "4b298f09-2eff-5fd1-982c-b1eb072ccbe8",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "R2",
+                "dnp": true,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": false,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "uuid": "2073849d-13a1-5c6f-b6f4-5f6b0e7f001f",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "R3",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "excludeFromBom": true,
+                    "excludeFromPosFiles": true,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "uuid": "5332fc15-1d56-5263-98d2-33033b43605e",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "R7",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "fields": {
+                      "MPN": "A-LITE"
+                    }
+                  }
+                ]
+              },
+              {
+                "uuid": "705904d1-297c-5955-ae0e-d36895ea5be4",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "R8",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "Lite",
+                    "dnp": true,
+                    "fields": {}
+                  }
+                ]
+              },
+              {
+                "uuid": "72e28d8a-fadf-5e02-8a20-c37d1e474754",
+                "documentPath": "variants_oracle.kicad_pcb",
+                "reference": "J9",
+                "dnp": false,
+                "excludeFromBom": false,
+                "excludeFromPosFiles": false,
+                "variants": [
+                  {
+                    "name": "PcbOnly",
+                    "dnp": true,
+                    "fields": {}
+                  }
+                ]
+              }
+            ],
+            "references": [
+              {
+                "reference": "#PWR01",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/896ca249-e76b-518e-840f-dcb7cbbd7750"
+                ],
+                "footprints": []
+              },
+              {
+                "reference": "J9",
+                "symbols": [],
+                "footprints": [
+                  "72e28d8a-fadf-5e02-8a20-c37d1e474754"
+                ]
+              },
+              {
+                "reference": "R1",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/caa639b3-c965-5f5f-8579-1b1030520a32"
+                ],
+                "footprints": [
+                  "ec3880bf-62c2-5c41-a50f-6381596c30ef"
+                ]
+              },
+              {
+                "reference": "R2",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/bdaa41e8-4b3e-516d-b481-b6b06f958325"
+                ],
+                "footprints": [
+                  "4b298f09-2eff-5fd1-982c-b1eb072ccbe8"
+                ]
+              },
+              {
+                "reference": "R3",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/4ef94c69-7653-5842-9ae5-ff8865862183"
+                ],
+                "footprints": [
+                  "2073849d-13a1-5c6f-b6f4-5f6b0e7f001f"
+                ]
+              },
+              {
+                "reference": "R7",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/2b37a7b5-50d3-5e47-8b5a-0eb89cbfd3a1/900d8d20-7de0-547f-a978-fd9a5c67007c"
+                ],
+                "footprints": [
+                  "5332fc15-1d56-5263-98d2-33033b43605e"
+                ]
+              },
+              {
+                "reference": "R8",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a3f95ab9-d212-5d48-93ad-8aff8aef4abf/900d8d20-7de0-547f-a978-fd9a5c67007c"
+                ],
+                "footprints": [
+                  "705904d1-297c-5955-ae0e-d36895ea5be4"
+                ]
+              },
+              {
+                "reference": "R9",
+                "symbols": [
+                  "/df45a56d-eafa-53fe-96d8-7823ed0c0fa3/a902666b-3af7-54fc-b81f-3efbe0ea2470"
+                ],
+                "footprints": []
+              }
+            ],
+            "variantDeclarations": [
+              {
+                "source": "project",
+                "name": "Lite",
+                "description": "Cost-reduced build"
+              },
+              {
+                "source": "project",
+                "name": "Pro"
+              },
+              {
+                "source": "project",
+                "name": "Édition-µ",
+                "description": "Ünïcode ✓"
+              },
+              {
+                "source": "pcb",
+                "name": "Lite",
+                "description": "Cost-reduced build"
+              },
+              {
+                "source": "pcb",
+                "name": "BoardOnly"
+              }
+            ]
+          }
+        }
+      },
+      "releases": {},
+      "catalog": {
+        "parts": {
+          "usb4056-03-a": {
+            "componentId": "usb4056",
+            "mpn": "USB4056-03-A",
+            "manufacturer": "GCT",
+            "connector": true,
+            "mount": "board"
+          }
+        },
+        "devices": {},
+        "pairs": {}
+      },
+      "tips": {
+        "power": "9a81e77"
+      },
+      "latestReleases": {}
+    },
+    "filter": {
+      "severity": "info"
+    }
+  }
+}

@@ -206,6 +206,10 @@ impl ::std::convert::TryFrom<::std::string::String> for CliDrawingSheetHAlign {
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum CliDrawingSheetOp {
     Poly(CliDrawingSheetPoly),
     Rect(CliDrawingSheetRect),

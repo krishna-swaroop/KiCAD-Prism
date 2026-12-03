@@ -99,6 +99,18 @@ fn parses_the_sheet_commands() {
 }
 
 #[test]
+fn parses_the_system_command() {
+    let system = args("system --request engine.json").unwrap();
+    assert_eq!(system.command, Command::System);
+    assert_eq!(system.option("request"), Some("engine.json"));
+    let code = |line: &str| args(line).unwrap_err().finding.code;
+    assert_eq!(code("system"), "usage");
+    assert_eq!(code("system engine.json"), "usage");
+    assert_eq!(code("system --request a.json --metrics"), "usage");
+    assert_eq!(code("system --request a.json -o out"), "usage");
+}
+
+#[test]
 fn parses_artwork_paper_scale() {
     let artwork =
         args("artwork --in a.prism --config c.json --view top -o d --paper-scale 2.5").unwrap();

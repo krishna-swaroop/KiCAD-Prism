@@ -10,7 +10,7 @@ use crate::connector::{Connector, Datum};
 use crate::derive::{change_fields, derive};
 use crate::document::{Document, Source};
 use crate::sources::{self, Sources, Status};
-use crate::view::{delta, Delta};
+use crate::view::{Delta, delta};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,10 +89,14 @@ fn pins(connector: &Connector) -> BTreeMap<&str, &crate::connector::Pin> {
 }
 
 fn datum_moved(a: Option<&Datum>, b: Option<&Datum>) -> bool {
-    let dist = |x: [f64; 3], y: [f64; 3]| ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt();
+    let dist = |x: [f64; 3], y: [f64; 3]| {
+        ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
+    };
     match (a, b) {
         (Some(a), Some(b)) => {
-            dist(a.origin, b.origin) > MOVE_TOLERANCE_MM || dist(a.normal, b.normal) > 1e-6 || dist(a.key, b.key) > 1e-6
+            dist(a.origin, b.origin) > MOVE_TOLERANCE_MM
+                || dist(a.normal, b.normal) > 1e-6
+                || dist(a.key, b.key) > 1e-6
         }
         (a, b) => a.is_some() != b.is_some(),
     }
@@ -100,45 +104,77 @@ fn datum_moved(a: Option<&Datum>, b: Option<&Datum>) -> bool {
 
 fn pads_moved(a: &Connector, b: &Connector) -> bool {
     let sorted = |c: &Connector| {
-        let mut pads: Vec<(String, f64, f64)> = c.pads.iter().map(|p| (p.pin.clone(), p.x, p.y)).collect();
-        pads.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then(p.2.total_cmp(&q.2)));
+        let mut pads: Vec<(String, f64, f64)> =
+            c.pads.iter().map(|p| (p.pin.clone(), p.x, p.y)).collect();
+        pads.sort_by(|p, q| {
+            p.0.cmp(&q.0)
+                .then(p.1.total_cmp(&q.1))
+                .then(p.2.total_cmp(&q.2))
+        });
         pads
     };
     let (pa, pb) = (sorted(a), sorted(b));
     if pa.iter().map(|p| &p.0).ne(pb.iter().map(|p| &p.0)) {
         return true;
     }
-    pa.iter().zip(&pb).any(|(p, q)| (p.1 - q.1).hypot(p.2 - q.2) > MOVE_TOLERANCE_MM)
+    pa.iter()
+        .zip(&pb)
+        .any(|(p, q)| (p.1 - q.1).hypot(p.2 - q.2) > MOVE_TOLERANCE_MM)
 }
 
 fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
     let (pins_a, pins_b) = (pins(a), pins(b));
-    let common: Vec<&str> = pins_a.keys().filter(|n| pins_b.contains_key(*n)).copied().collect();
+    let common: Vec<&str> = pins_a
+        .keys()
+        .filter(|n| pins_b.contains_key(*n))
+        .copied()
+        .collect();
     let changed = |get: fn(&crate::connector::Pin) -> &Option<String>| -> Vec<PinChange> {
         common
             .iter()
             .filter(|n| get(pins_a[*n]) != get(pins_b[*n]))
-            .map(|n| PinChange { pin: (*n).to_owned(), from: get(pins_a[*n]).clone(), to: get(pins_b[*n]).clone() })
+            .map(|n| PinChange {
+                pin: (*n).to_owned(),
+                from: get(pins_a[*n]).clone(),
+                to: get(pins_b[*n]).clone(),
+            })
             .collect()
     };
     let mpn = |c: &Connector| c.mpn.clone().filter(|m| !m.is_empty());
     let entry = ConnectorChange {
         name: a.name.clone(),
-        pins_added: pins_b.keys().filter(|n| !pins_a.contains_key(*n)).map(|n| (*n).to_owned()).collect(),
-        pins_removed: pins_a.keys().filter(|n| !pins_b.contains_key(*n)).map(|n| (*n).to_owned()).collect(),
+        pins_added: pins_b
+            .keys()
+            .filter(|n| !pins_a.contains_key(*n))
+            .map(|n| (*n).to_owned())
+            .collect(),
+        pins_removed: pins_a
+            .keys()
+            .filter(|n| !pins_b.contains_key(*n))
+            .map(|n| (*n).to_owned())
+            .collect(),
         pins_renamed: changed(|p| &p.name),
         nets_changed: changed(|p| &p.net),
-        mpn_changed: (mpn(a) != mpn(b)).then(|| MpnChange { from: a.mpn.clone(), to: b.mpn.clone() }),
+        mpn_changed: (mpn(a) != mpn(b)).then(|| MpnChange {
+            from: a.mpn.clone(),
+            to: b.mpn.clone(),
+        }),
         datum_moved: datum_moved(a.datum.as_ref(), b.datum.as_ref()) || pads_moved(a, b),
     };
-    let any = !(entry.pins_added.is_empty() && entry.pins_removed.is_empty() && entry.pins_renamed.is_empty()
+    let any = !(entry.pins_added.is_empty()
+        && entry.pins_removed.is_empty()
+        && entry.pins_renamed.is_empty()
         && entry.nets_changed.is_empty());
     (any || entry.mpn_changed.is_some() || entry.datum_moved).then_some(entry)
 }
 
 /// The connector differences between two interfaces of one occurrence.
 pub fn interface_diff(before: &[Connector], after: &[Connector]) -> InterfaceDiff {
-    let names = |list: &[Connector]| list.iter().map(|c| c.name.clone()).collect::<BTreeSet<String>>();
+    let names = |list: &[Connector]| {
+        list.iter()
+            .map(|c| c.name.clone())
+            .collect::<BTreeSet<String>>()
+    };
     let (old, new) = (names(before), names(after));
     let last = |list: &[Connector], name: &str| list.iter().rev().find(|c| c.name == name).cloned();
     InterfaceDiff {
@@ -173,25 +209,55 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
         if occurrence.is_some_and(|o| o != occ_id) {
             continue;
         }
-        let Some(occ) = document.occurrence(occ_id) else { continue };
+        let Some(occ) = document.occurrence(occ_id) else {
+            continue;
+        };
         let candidate_doc = moved(document, occ_id, candidate);
         let after_interfaces = sources::interfaces(&candidate_doc, sources);
-        let after = derive(&candidate_doc, &after_interfaces, &sources.catalog, &sources::candidates(&candidate_doc, sources));
+        let after = derive(
+            &candidate_doc,
+            &after_interfaces,
+            &sources.catalog,
+            &sources::candidates(&candidate_doc, sources),
+        );
         let source = after_interfaces.get(occ_id.as_str());
         let empty = Vec::new();
-        let old = interfaces.get(occ_id.as_str()).map_or(&empty, |i| &i.connectors);
+        let old = interfaces
+            .get(occ_id.as_str())
+            .map_or(&empty, |i| &i.connectors);
         let diff = interface_diff(old, source.map_or(&empty, |i| &i.connectors));
-        let touched: BTreeSet<&str> = diff.connectors_removed.iter().map(String::as_str)
-            .chain(diff.connectors_changed.iter().map(|c| c.name.as_str())).collect();
-        let on = |end: &crate::document::End| end.occ == *occ_id && touched.contains(end.conn.as_str());
-        let connections: BTreeSet<String> = document.connections.iter().filter(|c| on(&c.a) || on(&c.b)).map(|c| c.id.clone()).collect();
-        let exports: BTreeSet<String> = document.exports.iter().filter(|e| on(&e.end)).map(|e| e.id.clone()).collect();
+        let touched: BTreeSet<&str> = diff
+            .connectors_removed
+            .iter()
+            .map(String::as_str)
+            .chain(diff.connectors_changed.iter().map(|c| c.name.as_str()))
+            .collect();
+        let on =
+            |end: &crate::document::End| end.occ == *occ_id && touched.contains(end.conn.as_str());
+        let connections: BTreeSet<String> = document
+            .connections
+            .iter()
+            .filter(|c| on(&c.a) || on(&c.b))
+            .map(|c| c.id.clone())
+            .collect();
+        let exports: BTreeSet<String> = document
+            .exports
+            .iter()
+            .filter(|e| on(&e.end))
+            .map(|e| e.id.clone())
+            .collect();
         let status = source.map_or(Status::Failed, |s| s.status);
         let (field, from, _) = change_fields(&occ.source, candidate);
         let (pinned, to) = match field {
             "commit" => (Value::from(from), Value::from(candidate.commit.clone())),
-            "revisionId" => (Value::from(from), Value::from(candidate.revision_id.clone())),
-            _ => (Value::from(occ.source.release), Value::from(candidate.release)),
+            "revisionId" => (
+                Value::from(from),
+                Value::from(candidate.revision_id.clone()),
+            ),
+            _ => (
+                Value::from(occ.source.release),
+                Value::from(candidate.release),
+            ),
         };
         items.push(Change {
             occurrence: occ_id.clone(),
@@ -205,7 +271,11 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             connections: connections.into_iter().collect(),
             exports: exports.into_iter().collect(),
             delta: delta(&before, &after, status.as_str()),
-            accept: Accept { op: "accept-change", id: occ_id.clone(), to },
+            accept: Accept {
+                op: "accept-change",
+                id: occ_id.clone(),
+                to,
+            },
         });
     }
     items

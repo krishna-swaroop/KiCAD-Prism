@@ -83,7 +83,11 @@ fn chunks(text: &str) -> Vec<Chunk<'_>> {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index].is_ascii_digit() {
-            let end = index + bytes[index..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let end = index
+                + bytes[index..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
             found.push(Chunk::Text(&text[start..index]));
             found.push(Chunk::Number(&text[index..end]));
             start = end;

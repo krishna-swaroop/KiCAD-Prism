@@ -18,7 +18,12 @@ pub struct PinOut {
 
 impl From<&Pin> for PinOut {
     fn from(pin: &Pin) -> Self {
-        Self { number: pin.number.clone(), name: pin.name.clone(), kind: pin.kind.clone(), net: pin.net.clone() }
+        Self {
+            number: pin.number.clone(),
+            name: pin.name.clone(),
+            kind: pin.kind.clone(),
+            net: pin.net.clone(),
+        }
     }
 }
 

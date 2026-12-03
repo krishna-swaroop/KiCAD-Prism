@@ -19,6 +19,7 @@ mod cmd_build;
 mod cmd_bundle;
 mod cmd_compare;
 mod cmd_revision_key;
+mod cmd_system;
 mod cmd_vendor;
 mod git;
 mod inputs;
@@ -165,11 +166,25 @@ fn dispatch(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
             cmd_revision_key::KeyOutcome::Record(record) => Ok((record, 0)),
             cmd_revision_key::KeyOutcome::Absent(document) => Ok((document, 10)),
         },
-        Command::VendorList | Command::VendorRun => cmd_vendor::run(args, stderr),
-        Command::Artwork | Command::StrokeText | Command::DrawingSheet => cmd_artwork::any(args),
+        Command::VendorList
+        | Command::VendorRun
+        | Command::Artwork
+        | Command::StrokeText
+        | Command::DrawingSheet
+        | Command::System => request_command(args, stderr),
         Command::Version | Command::Help | Command::Compare => {
             Err(Failure::internal("not a dispatched command"))
         }
+    }
+}
+
+/// The commands added after the bundle commands: vendor, artwork, stroke
+/// text, drawing sheet and the System Builder engine.
+fn request_command(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
+    match args.command {
+        Command::VendorList | Command::VendorRun => cmd_vendor::run(args, stderr),
+        Command::System => cmd_system::run(args),
+        _ => cmd_artwork::any(args),
     }
 }
 

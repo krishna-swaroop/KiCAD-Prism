@@ -748,6 +748,7 @@ dependencies = [
  "prism-kicad-contracts",
  "prism-kicad-core",
  "prism-kicad-materialization-pack",
+ "prism-systems",
  "prism-vendors",
  "serde",
  "serde_json",

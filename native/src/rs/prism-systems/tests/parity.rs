@@ -9,7 +9,7 @@ use prism_systems::document::Document;
 use prism_systems::sources::Sources;
 use prism_systems::view::{self, Filter};
 use prism_systems::{changes, ops};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 fn record() -> Value {
     let packed = include_bytes!("parity/python-engine.json.zz");
@@ -20,12 +20,30 @@ fn record() -> Value {
 /// The case's sources, with each ready board's two projections filled in from the record.
 fn sources(case: &Value, boards: &Map<String, Value>) -> Sources {
     let mut pool = case["sources"].clone();
-    for entry in pool["boards"].as_object_mut().into_iter().flat_map(|b| b.values_mut()) {
-        if let Some(digest) = entry.get("board").and_then(Value::as_str).map(str::to_owned) {
+    for entry in pool["boards"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|b| b.values_mut())
+    {
+        if let Some(digest) = entry
+            .get("board")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        {
             let board = &boards[&digest];
             entry["systemInterface"] = board[0].clone();
             entry["occurrences"] = board[1].clone();
         }
+    }
+    for device in pool["catalog"]["devices"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|d| d.values_mut())
+    {
+        let connectors = device.pointer("/interface/connectors").cloned();
+        let is_device = device["isDevice"].as_bool().unwrap_or(false) && connectors.is_some();
+        device["connectors"] = connectors.unwrap_or_else(|| json!([]));
+        device["isDevice"] = json!(is_device);
     }
     serde_json::from_value(pool).expect("the sources read")
 }
@@ -45,7 +63,10 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
             if a.len() != e.len() {
                 return Some(format!("{path}: {} items != {}", a.len(), e.len()));
             }
-            a.iter().zip(e).enumerate().find_map(|(i, (x, y))| diff(&format!("{path}[{i}]"), x, y))
+            a.iter()
+                .zip(e)
+                .enumerate()
+                .find_map(|(i, (x, y))| diff(&format!("{path}[{i}]"), x, y))
         }
         (Value::Object(a), Value::Object(e)) => {
             let mut keys: Vec<&String> = a.keys().chain(e.keys()).collect();
@@ -75,13 +96,28 @@ fn run_view(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String
         let delta = view::delta(&before, &after, after.status);
         check(name, &json!(delta), &case["expectedDelta"], failures);
     }
-    let filter: Filter = serde_json::from_value(case.get("filter").cloned().unwrap_or(Value::Null)).unwrap_or_default();
-    check(name, &json!(view::filtered(after, &filter)), &case["expected"], failures);
+    let filter: Filter = serde_json::from_value(case.get("filter").cloned().unwrap_or(Value::Null))
+        .unwrap_or_default();
+    check(
+        name,
+        &json!(view::filtered(after, &filter)),
+        &case["expected"],
+        failures,
+    );
 }
 
 fn run_trace(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String>) {
-    let found = view::trace(&document(&case["document"]), &sources(case, boards), case["pin"].as_str().unwrap_or(""));
-    check(case["name"].as_str().unwrap_or("?"), &json!(found), &case["expected"], failures);
+    let found = view::trace(
+        &document(&case["document"]),
+        &sources(case, boards),
+        case["pin"].as_str().unwrap_or(""),
+    );
+    check(
+        case["name"].as_str().unwrap_or("?"),
+        &json!(found),
+        &case["expected"],
+        failures,
+    );
 }
 
 fn run_changes(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String>) {
@@ -89,13 +125,22 @@ fn run_changes(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<Str
     let (doc, sources) = (document(&case["document"]), sources(case, boards));
     let review = changes::review(&doc, &sources, case["occurrence"].as_str());
     check(name, &json!(review), &case["expected"], failures);
-    check(&format!("{name} view"), &json!(prism_systems::view(&doc, &sources)), &case["expectedView"], failures);
+    check(
+        &format!("{name} view"),
+        &json!(prism_systems::view(&doc, &sources)),
+        &case["expectedView"],
+        failures,
+    );
 }
 
 fn run_apply(case: &Value, failures: &mut Vec<String>) {
     let ops: Vec<Value> = case["ops"].as_array().cloned().unwrap_or_default();
-    let result = ops::apply(&document(&case["document"]), &ops, case["actor"].as_str().unwrap_or(""),
-                            case["now"].as_str().unwrap_or(""));
+    let result = ops::apply(
+        &document(&case["document"]),
+        &ops,
+        case["actor"].as_str().unwrap_or(""),
+        case["now"].as_str().unwrap_or(""),
+    );
     let actual = match result {
         Ok(doc) => json!({ "document": doc }),
         Err(refusal) => json!({ "refusal": refusal }),
@@ -120,5 +165,11 @@ fn every_python_case_gives_the_same_answer() {
         }
     }
     assert!(cases.len() >= 80, "the record holds {} cases", cases.len());
-    assert!(failures.is_empty(), "{} of {} cases differ:\n{}", failures.len(), cases.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases differ:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
 }

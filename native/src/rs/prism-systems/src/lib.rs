@@ -14,6 +14,7 @@ pub mod derive;
 pub mod document;
 pub mod ops;
 pub mod out;
+pub mod request;
 pub mod sources;
 pub mod text;
 pub mod view;

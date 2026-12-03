@@ -818,6 +818,10 @@ pub struct BundleManifestListing {
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum BundleManifestListingDirectory {
     RepoPath(RepoPath),
     String(::std::string::String),

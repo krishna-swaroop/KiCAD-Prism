@@ -12,12 +12,22 @@ pub(crate) struct Findings<'a> {
 
 impl<'a> Findings<'a> {
     pub(crate) fn new(accepted: &'a [AcceptedFinding]) -> Self {
-        Self { items: Vec::new(), keys: HashSet::new(), accepted: accepted.iter().map(|f| (f.key.as_str(), f)).collect() }
+        Self {
+            items: Vec::new(),
+            keys: HashSet::new(),
+            accepted: accepted.iter().map(|f| (f.key.as_str(), f)).collect(),
+        }
     }
 
     /// Add a finding unless one with the same key is already there.
-    pub(crate) fn add<I, S>(&mut self, code: &'static str, severity: Severity, subject: &str, message: String, items: I)
-    where
+    pub(crate) fn add<I, S>(
+        &mut self,
+        code: &'static str,
+        severity: Severity,
+        subject: &str,
+        message: String,
+        items: I,
+    ) where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
@@ -33,12 +43,20 @@ impl<'a> Findings<'a> {
             by: f.by.clone(),
             at: f.at.clone(),
         });
-        self.items.push(Finding { key, code, severity, message, items, accepted });
+        self.items.push(Finding {
+            key,
+            code,
+            severity,
+            message,
+            items,
+            accepted,
+        });
     }
 
     /// The findings, worst first then by key, and their counts.
     pub(crate) fn finish(mut self) -> (Vec<Finding>, Counts) {
-        self.items.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.key.cmp(&b.key)));
+        self.items
+            .sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.key.cmp(&b.key)));
         let mut counts = Counts::default();
         for finding in &self.items {
             match (&finding.accepted, finding.severity) {

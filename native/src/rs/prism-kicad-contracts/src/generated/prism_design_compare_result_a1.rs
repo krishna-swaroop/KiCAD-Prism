@@ -50,6 +50,10 @@ pub mod error {
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum BoardObjectsReviewScalar {
     String(::std::string::String),
     Number(f64),
@@ -175,6 +179,10 @@ map).*/
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum BoardObjectsReviewValue {
     Variant0(::std::string::String),
     Variant1(f64),
@@ -3057,6 +3065,10 @@ pub struct KiCadProjectDiffProperty {
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum KiCadProjectDiffScalar {
     String(::std::string::String),
     Number(f64),

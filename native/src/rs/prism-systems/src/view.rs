@@ -1,6 +1,6 @@
 //! Narrowing a view, comparing two views (D25), and tracing one pin through a system.
 
-use crate::derive::{derive, node, nets::net_nodes};
+use crate::derive::{derive, nets::net_nodes, node};
 use crate::document::Document;
 use crate::out::{Counts, Finding, Severity, View};
 use crate::sources::{self, Sources};
@@ -29,21 +29,31 @@ pub struct Filter {
 pub fn filtered(mut view: View, filter: &Filter) -> View {
     if let Some(occ) = filter.occurrence.as_deref().filter(|o| !o.is_empty()) {
         view.occurrences.retain(|o| o.id == occ);
-        view.connections.retain(|c| c.a.occ == occ || c.b.occ == occ);
-        view.nets.retain(|n| n.nets.iter().any(|x| x.occ == occ) || n.pins.iter().any(|p| p.split('/').next() == Some(occ)));
+        view.connections
+            .retain(|c| c.a.occ == occ || c.b.occ == occ);
+        view.nets.retain(|n| {
+            n.nets.iter().any(|x| x.occ == occ)
+                || n.pins.iter().any(|p| p.split('/').next() == Some(occ))
+        });
         view.exports.retain(|e| e.end.occ == occ);
         view.findings.retain(|f| f.items.iter().any(|i| i == occ));
     }
     if let Some(cid) = filter.connection.as_deref().filter(|c| !c.is_empty()) {
         view.connections.retain(|c| c.id == cid);
-        let ids: HashSet<String> = view.connections.iter().flat_map(|c| c.pins.iter().map(|r| r.net.clone())).collect();
+        let ids: HashSet<String> = view
+            .connections
+            .iter()
+            .flat_map(|c| c.pins.iter().map(|r| r.net.clone()))
+            .collect();
         view.nets.retain(|n| ids.contains(&n.id));
         view.findings.retain(|f| f.items.iter().any(|i| i == cid));
     }
     if let Some(net) = filter.net.as_deref().filter(|n| !n.is_empty()) {
         let wanted = casefold(net);
         view.nets.retain(|n| {
-            n.id == net || n.name.as_deref().is_some_and(|x| casefold(x) == wanted) || casefold(&n.label) == wanted
+            n.id == net
+                || n.name.as_deref().is_some_and(|x| casefold(x) == wanted)
+                || casefold(&n.label) == wanted
         });
     }
     if let Some(worst) = filter.severity.as_deref().and_then(Severity::parse) {
@@ -86,23 +96,54 @@ pub struct Delta {
 
 /// `after` compared with `before`; `status` is the after side's.
 pub fn delta(before: &View, after: &View, status: &'static str) -> Delta {
-    let old: BTreeMap<&str, &Finding> = before.findings.iter().map(|f| (f.key.as_str(), f)).collect();
-    let new: BTreeMap<&str, &Finding> = after.findings.iter().map(|f| (f.key.as_str(), f)).collect();
-    let was: BTreeMap<&str, &'static str> = before.connections.iter().map(|c| (c.id.as_str(), c.status)).collect();
-    let now: BTreeMap<&str, &'static str> = after.connections.iter().map(|c| (c.id.as_str(), c.status)).collect();
+    let old: BTreeMap<&str, &Finding> = before
+        .findings
+        .iter()
+        .map(|f| (f.key.as_str(), f))
+        .collect();
+    let new: BTreeMap<&str, &Finding> =
+        after.findings.iter().map(|f| (f.key.as_str(), f)).collect();
+    let was: BTreeMap<&str, &'static str> = before
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c.status))
+        .collect();
+    let now: BTreeMap<&str, &'static str> = after
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c.status))
+        .collect();
     let ids: BTreeSet<&str> = was.keys().chain(now.keys()).copied().collect();
     Delta {
         findings: FindingsDelta {
-            raised: new.iter().filter(|(k, _)| !old.contains_key(*k)).map(|(_, f)| (*f).clone()).collect(),
-            cleared: old.keys().filter(|k| !new.contains_key(*k)).map(|k| (*k).to_owned()).collect(),
+            raised: new
+                .iter()
+                .filter(|(k, _)| !old.contains_key(*k))
+                .map(|(_, f)| (*f).clone())
+                .collect(),
+            cleared: old
+                .keys()
+                .filter(|k| !new.contains_key(*k))
+                .map(|k| (*k).to_owned())
+                .collect(),
         },
         connections: ids
             .into_iter()
             .filter(|id| was.get(id) != now.get(id))
-            .map(|id| StatusChange { id: id.to_owned(), before: was.get(id).copied(), after: now.get(id).copied() })
+            .map(|id| StatusChange {
+                id: id.to_owned(),
+                before: was.get(id).copied(),
+                after: now.get(id).copied(),
+            })
             .collect(),
-        nets: Pair { before: before.nets.len(), after: after.nets.len() },
-        counts: Pair { before: before.counts, after: after.counts },
+        nets: Pair {
+            before: before.nets.len(),
+            after: after.nets.len(),
+        },
+        counts: Pair {
+            before: before.counts,
+            after: after.counts,
+        },
         status,
     }
 }
@@ -148,12 +189,21 @@ pub fn trace(document: &Document, sources: &Sources, pin: &str) -> Option<Trace>
     let view = derive(document, &interfaces, &sources.catalog, &BTreeMap::new());
     let start = node(occ_id, conn_name, start);
     let net = view.nets.iter().find(|n| net_nodes(n).contains(&start));
-    let nodes: HashSet<String> = net.map_or_else(|| HashSet::from([start.clone()]), |n| net_nodes(n).into_iter().collect());
+    let nodes: HashSet<String> = net.map_or_else(
+        || HashSet::from([start.clone()]),
+        |n| net_nodes(n).into_iter().collect(),
+    );
     let mut members = Vec::new();
     for (oid, interface) in &interfaces {
-        let name = document.occurrence(oid).map_or(oid.as_str(), |o| o.name.as_str());
+        let name = document
+            .occurrence(oid)
+            .map_or(oid.as_str(), |o| o.name.as_str());
         for c in &interface.connectors {
-            for p in c.pins.iter().filter(|p| nodes.contains(&node(oid, &c.name, p))) {
+            for p in c
+                .pins
+                .iter()
+                .filter(|p| nodes.contains(&node(oid, &c.name, p)))
+            {
                 members.push(Member {
                     occ: oid.clone(),
                     occurrence: name.to_owned(),
@@ -166,6 +216,10 @@ pub fn trace(document: &Document, sources: &Sources, pin: &str) -> Option<Trace>
             }
         }
     }
-    let net = net.map(|n| TraceNet { id: n.id.clone(), name: n.name.clone(), label: n.label.clone() });
+    let net = net.map(|n| TraceNet {
+        id: n.id.clone(),
+        name: n.name.clone(),
+        label: n.label.clone(),
+    });
     Some(Trace { net, members })
 }

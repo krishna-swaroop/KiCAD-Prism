@@ -33,6 +33,7 @@ usage:
               [--paper-scale <ratio>] [COMMON]
   prism-kicad stroke-text (--request <runs.json> | --metrics) [COMMON]
   prism-kicad drawing-sheet --request <sheet.json> [COMMON]
+  prism-kicad system --request <engine.json> [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 

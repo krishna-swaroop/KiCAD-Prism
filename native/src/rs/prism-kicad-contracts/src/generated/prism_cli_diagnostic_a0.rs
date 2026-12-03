@@ -815,6 +815,10 @@ variant follows the limit name's unit suffix.*/
 /// </details>
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "generated: a union holds its variants inline, as the contract does"
+)]
 pub enum CliLimitHit {
     ByteLimitHit(CliByteLimitHit),
     TimeLimitHit(CliTimeLimitHit),

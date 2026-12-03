@@ -34,7 +34,8 @@ impl<'a> Context<'a> {
     }
 
     pub(crate) fn ready(&self, occ: &str) -> bool {
-        self.interface(occ).is_some_and(|i| i.status == Status::Ready)
+        self.interface(occ)
+            .is_some_and(|i| i.status == Status::Ready)
     }
 
     pub(crate) fn connector(&self, occ: &str, name: &str) -> Option<&'a Connector> {
@@ -43,7 +44,9 @@ impl<'a> Context<'a> {
 
     /// The occurrence's display name (its id when the document has no such occurrence).
     pub(crate) fn name(&self, occ: &str) -> String {
-        self.document.occurrence(occ).map_or_else(|| occ.to_owned(), |o| o.name.clone())
+        self.document
+            .occurrence(occ)
+            .map_or_else(|| occ.to_owned(), |o| o.name.clone())
     }
 
     pub(crate) fn part(&self, connector: &Connector) -> Option<&'a Part> {
@@ -54,12 +57,20 @@ impl<'a> Context<'a> {
 /// The connector's catalog part, by its MPN.
 pub(crate) fn part<'a>(connector: &Connector, catalog: &'a Catalog) -> Option<&'a Part> {
     let mpn = connector.mpn.as_deref().unwrap_or("").trim().to_lowercase();
-    if mpn.is_empty() { None } else { catalog.parts.get(&mpn) }
+    if mpn.is_empty() {
+        None
+    } else {
+        catalog.parts.get(&mpn)
+    }
 }
 
 /// A board connector's catalog datum; a device's (or a package port's) own (§5.2).
 pub(crate) fn datum<'a>(connector: &'a Connector, part: Option<&'a Part>) -> Option<&'a Datum> {
-    if connector.owner == Owner::Board { part.and_then(|p| p.datum.as_ref()) } else { connector.datum.as_ref() }
+    if connector.owner == Owner::Board {
+        part.and_then(|p| p.datum.as_ref())
+    } else {
+        connector.datum.as_ref()
+    }
 }
 
 /// `occ/conn/pin`.
@@ -76,11 +87,23 @@ pub fn node(occ: &str, conn: &str, pin: &Pin) -> String {
 }
 
 /// The view of `document`. `changes`: occurrence id → newer source, raised as `change.available`.
-pub fn derive(document: &Document, interfaces: &Interfaces, catalog: &Catalog,
-              changes: &BTreeMap<String, Source>) -> View {
-    let cx = Context { document, interfaces, catalog };
+pub fn derive(
+    document: &Document,
+    interfaces: &Interfaces,
+    catalog: &Catalog,
+    changes: &BTreeMap<String, Source>,
+) -> View {
+    let cx = Context {
+        document,
+        interfaces,
+        catalog,
+    };
     let mut findings = Findings::new(&document.accepted_findings);
-    let occurrences = document.occurrences.iter().map(|occ| occurrence(&cx, occ, changes, &mut findings)).collect();
+    let occurrences = document
+        .occurrences
+        .iter()
+        .map(|occ| occurrence(&cx, occ, changes, &mut findings))
+        .collect();
     let (mut connections, union) = mates::connections(&cx, &mut findings);
     let nets = nets::nets(&union, &mut connections);
     let exports = exports::exports(&cx, &mut findings);
@@ -98,25 +121,55 @@ pub fn derive(document: &Document, interfaces: &Interfaces, catalog: &Catalog,
 }
 
 fn not_read() -> Interface {
-    Interface { status: Status::Failed, detail: Some("not read".to_owned()), connectors: Vec::new(), device_errors: Vec::new() }
+    Interface {
+        status: Status::Failed,
+        detail: Some("not read".to_owned()),
+        connectors: Vec::new(),
+        device_errors: Vec::new(),
+    }
 }
 
-fn occurrence(cx: &Context<'_>, occ: &crate::document::Occurrence, changes: &BTreeMap<String, Source>,
-              findings: &mut Findings<'_>) -> OccurrenceOut {
+fn occurrence(
+    cx: &Context<'_>,
+    occ: &crate::document::Occurrence,
+    changes: &BTreeMap<String, Source>,
+    findings: &mut Findings<'_>,
+) -> OccurrenceOut {
     let fallback = not_read();
     let source = cx.interface(&occ.id).unwrap_or(&fallback);
     let id = occ.id.as_str();
     match source.status {
-        Status::Pending => findings.add("source.pending", Severity::Info, id, format!("{} is still being prepared", occ.name), [id]),
+        Status::Pending => findings.add(
+            "source.pending",
+            Severity::Info,
+            id,
+            format!("{} is still being prepared", occ.name),
+            [id],
+        ),
         Status::Failed => {
-            let detail = source.detail.as_deref().filter(|d| !d.is_empty()).unwrap_or("cannot be read");
-            findings.add("source.failed", Severity::Error, id, format!("{}: {detail}", occ.name), [id]);
+            let detail = source
+                .detail
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .unwrap_or("cannot be read");
+            findings.add(
+                "source.failed",
+                Severity::Error,
+                id,
+                format!("{}: {detail}", occ.name),
+                [id],
+            );
         }
         Status::Ready => {}
     }
     for error in &source.device_errors {
-        let message = error.message.clone().or_else(|| error.code.clone()).unwrap_or_default();
-        findings.add("device.not-ready", Severity::Error, id, format!("{}: {message}", occ.name), [id]);
+        findings.add(
+            "device.not-ready",
+            Severity::Error,
+            id,
+            format!("{}: {}", occ.name, error.message),
+            [id],
+        );
     }
     let change = changes.get(id).cloned();
     if let Some(candidate) = &change {
@@ -125,7 +178,12 @@ fn occurrence(cx: &Context<'_>, occ: &crate::document::Occurrence, changes: &BTr
             "change.available",
             Severity::Info,
             &format!("{id}:{}", token(&to)),
-            format!("{}: {field} {} → {} is ready for review", occ.name, prefix(&from, 12), prefix(&to, 12)),
+            format!(
+                "{}: {field} {} → {} is ready for review",
+                occ.name,
+                prefix(&from, 12),
+                prefix(&to, 12)
+            ),
             [id],
         );
     }
@@ -136,7 +194,11 @@ fn occurrence(cx: &Context<'_>, occ: &crate::document::Occurrence, changes: &BTr
         source: occ.source.clone(),
         status: source.status.as_str(),
         change,
-        connectors: source.connectors.iter().map(|c| public(c, cx.part(c))).collect(),
+        connectors: source
+            .connectors
+            .iter()
+            .map(|c| public(c, cx.part(c)))
+            .collect(),
     }
 }
 
@@ -146,7 +208,11 @@ pub(crate) fn change_fields(pinned: &Source, candidate: &Source) -> (&'static st
     if candidate.commit.is_some() {
         ("commit", text(&pinned.commit), text(&candidate.commit))
     } else if candidate.revision_id.is_some() {
-        ("revisionId", text(&pinned.revision_id), text(&candidate.revision_id))
+        (
+            "revisionId",
+            text(&pinned.revision_id),
+            text(&candidate.revision_id),
+        )
     } else {
         let number = |n: Option<i64>| n.map_or_else(|| "None".to_owned(), |n| py_str(&n.into()));
         ("release", number(pinned.release), number(candidate.release))
@@ -163,7 +229,11 @@ fn public(connector: &Connector, part: Option<&Part>) -> ConnectorOut {
             name: p.name.clone(),
             manufacturer: p.manufacturer.clone(),
         }),
-        mount: connector.mount.clone().filter(|m| !m.is_empty()).or_else(|| part.and_then(|p| p.mount.clone())),
+        mount: connector
+            .mount
+            .clone()
+            .filter(|m| !m.is_empty())
+            .or_else(|| part.and_then(|p| p.mount.clone())),
         has_datum: datum(connector, part).is_some(),
         pin_count: connector.pins.len(),
         pins: connector.pins.iter().map(Into::into).collect(),

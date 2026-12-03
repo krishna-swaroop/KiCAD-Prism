@@ -48,7 +48,11 @@ fn version() -> u32 {
 impl Document {
     /// A new, empty system.
     pub fn empty() -> Self {
-        Self { schema: schema(), version: VERSION, ..Self::default() }
+        Self {
+            schema: schema(),
+            version: VERSION,
+            ..Self::default()
+        }
     }
 
     /// The occurrence with this id.
