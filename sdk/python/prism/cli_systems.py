@@ -170,6 +170,30 @@ def _delete(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _releases(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    page = client.list_system_releases(args.system) or {}
+    if args.json:
+        _print_json(page)
+        return 0
+    _table(["RELEASE", "LABEL", "REVISION", "EXPORTS", "CONTAINS", "BY", "AT"],
+           ([str(r.get("number", "")), r.get("label", ""), str(r.get("revision") or ""),
+             str(len(r.get("exports") or [])), ", ".join(r.get("contains") or []), r.get("releasedBy", ""),
+             r.get("releasedAt", "")] for r in page.get("items") or []))
+    return 0
+
+
+def _release(client: Client, args: argparse.Namespace) -> int:
+    made = client.release_system(args.system, body={"label": args.label},
+                                 if_match=_etag(client, args.system, args.revision)) or {}
+    if args.json:
+        _print_json(made)
+    else:
+        print(f"released {args.system} as release {made.get('number')} (revision {made.get('revision')})")
+    return 0
+
+
 def _plan(text: str) -> list[dict[str, Any]]:
     """A plan file (or ``-`` for stdin): a JSON list of ops, or ``{"ops": [...]}``."""
 
@@ -259,6 +283,18 @@ def register(commands: Any) -> None:
     delete.add_argument("system", help="system id")
     delete.add_argument("--revision", type=int, help="the revision you read (default: the current one)")
     delete.set_defaults(handler=_delete)
+
+    releases = actions.add_parser("releases", help="A system's releases, newest first")
+    releases.add_argument("system", help="system id")
+    releases.add_argument("--json", action="store_true", help="print the raw JSON")
+    releases.set_defaults(handler=_releases)
+
+    release = actions.add_parser("release", help="Freeze the system as its next numbered release")
+    release.add_argument("system", help="system id")
+    release.add_argument("--label", default="", help="a short label, such as qualification")
+    release.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
+    release.add_argument("--json", action="store_true", help="print the raw JSON")
+    release.set_defaults(handler=_release)
 
     apply = actions.add_parser("apply", help="Apply a plan of ops, all or nothing")
     apply.add_argument("system", help="system id")

@@ -12,7 +12,7 @@ use crate::document::{
     Subport,
 };
 use crate::text::py_str;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Connection kinds a document may hold.
@@ -55,6 +55,15 @@ fn reject(reason: &'static str, detail: impl Into<String>) -> Reject {
 type Step<T = ()> = Result<T, Reject>;
 type Op = Map<String, Value>;
 
+/// Where the edited system sits among releases (P1-07): its id, and every release
+/// (`systemId@number`) that contains it at any depth. A package of either is a cycle.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Nesting {
+    pub system: String,
+    #[serde(default)]
+    pub containing: Vec<String>,
+}
+
 /// The document after every op in `ops`, in order. The first op that cannot be applied refuses the batch.
 pub fn apply(
     document: &Document,
@@ -62,10 +71,22 @@ pub fn apply(
     actor: &str,
     now: &str,
 ) -> Result<Document, Refusal> {
+    apply_nested(document, ops, actor, now, None)
+}
+
+/// [`apply`], refusing a package that would make the system contain itself.
+pub fn apply_nested(
+    document: &Document,
+    ops: &[Value],
+    actor: &str,
+    now: &str,
+    nesting: Option<&Nesting>,
+) -> Result<Document, Refusal> {
     let mut batch = Batch {
         doc: document.clone(),
         actor,
         now,
+        nesting,
     };
     for (index, raw) in ops.iter().enumerate() {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
@@ -349,9 +370,28 @@ struct Batch<'a> {
     doc: Document,
     actor: &'a str,
     now: &'a str,
+    nesting: Option<&'a Nesting>,
 }
 
 impl Batch<'_> {
+    /// Refuse a package of `system` at `release` that contains, at any depth, this system.
+    fn nest(&self, system: &str, release: i64) -> Step {
+        let Some(nesting) = self.nesting else {
+            return Ok(());
+        };
+        if system == nesting.system {
+            return Err(reject("cycle", "a system cannot contain itself"));
+        }
+        let key = format!("{system}@{release}");
+        if nesting.containing.contains(&key) {
+            return Err(reject(
+                "cycle",
+                format!("release {release} of {system} contains this system"),
+            ));
+        }
+        Ok(())
+    }
+
     fn live_ids(&self) -> Vec<&str> {
         let d = &self.doc;
         d.occurrences
@@ -476,6 +516,9 @@ fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.new_id(op.get("id"))?;
     let name = name(op, "name")?;
     let source = source(kind, op.get("source"))?;
+    if let (Some(system), Some(release)) = (&source.system_id, source.release) {
+        b.nest(system, release)?;
+    }
     b.doc.occurrences.push(Occurrence {
         id,
         name,
@@ -540,10 +583,11 @@ fn accept_change(b: &mut Batch<'_>, op: &Op) -> Step {
         }
         Kind::Device => source.revision_id = Some(text(to, "to", MAX_NAME)?),
         Kind::Package => {
-            source.release = Some(
-                release_number(to)
-                    .ok_or_else(|| reject("invalid", "to must be a release number"))?,
-            );
+            let release = release_number(to)
+                .ok_or_else(|| reject("invalid", "to must be a release number"))?;
+            let system = source.system_id.clone().unwrap_or_default();
+            b.nest(&system, release)?;
+            b.doc.occurrences[at].source.release = Some(release);
         }
     }
     Ok(())

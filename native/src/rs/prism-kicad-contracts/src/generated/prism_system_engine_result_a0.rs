@@ -2356,6 +2356,173 @@ pub struct SystemRefusedResult {
     ///The first refused op.
     pub refusal: SystemRefusal,
 }
+///Why a release cannot be made.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Why a release cannot be made.",
+///  "type": "object",
+///  "required": [
+///    "detail",
+///    "reason"
+///  ],
+///  "properties": {
+///    "detail": {
+///      "description": "What, in words.",
+///      "type": "string"
+///    },
+///    "reason": {
+///      "description": "Why.",
+///      "$ref": "#/$defs/SystemReleaseBlockerReason"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemReleaseBlocker {
+    ///Why.
+    pub reason: SystemReleaseBlockerReason,
+    ///What, in words.
+    pub detail: ::std::string::String,
+}
+///What stops a release.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What stops a release.",
+///  "type": "string",
+///  "enum": [
+///    "pending",
+///    "errors",
+///    "cycle"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemReleaseBlockerReason {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "errors")]
+    Errors,
+    #[serde(rename = "cycle")]
+    Cycle,
+}
+impl ::std::fmt::Display for SystemReleaseBlockerReason {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pending => f.write_str("pending"),
+            Self::Errors => f.write_str("errors"),
+            Self::Cycle => f.write_str("cycle"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemReleaseBlockerReason {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "errors" => Ok(Self::Errors),
+            "cycle" => Ok(Self::Cycle),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemReleaseBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemReleaseBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemReleaseBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A release as the system would make it now.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A release as the system would make it now.",
+///  "type": "object",
+///  "required": [
+///    "blockers",
+///    "contains",
+///    "kind",
+///    "view"
+///  ],
+///  "properties": {
+///    "blockers": {
+///      "description": "Empty when the release can be made; pending, errors, cycle, in that order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemReleaseBlocker"
+///      }
+///    },
+///    "contains": {
+///      "description": "Every system its packages contain, at any depth, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "release"
+///    },
+///    "view": {
+///      "description": "The whole view the release freezes.",
+///      "$ref": "#/$defs/SystemView"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemReleaseResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The whole view the release freezes.
+    pub view: SystemView,
+    ///Every system its packages contain, at any depth, sorted.
+    pub contains: ::std::vec::Vec<::std::string::String>,
+    ///Empty when the release can be made; pending, errors, cycle, in that order.
+    pub blockers: ::std::vec::Vec<SystemReleaseBlocker>,
+}
 ///One engine answer.
 ///
 /// <details><summary>JSON schema</summary>
@@ -2383,6 +2550,10 @@ pub struct SystemRefusedResult {
 ///    {
 ///      "description": "A review.",
 ///      "$ref": "#/$defs/SystemChangesResult"
+///    },
+///    {
+///      "description": "A release.",
+///      "$ref": "#/$defs/SystemReleaseResult"
 ///    }
 ///  ]
 ///}
@@ -2400,6 +2571,7 @@ pub enum SystemResult {
     ViewResult(SystemViewResult),
     TraceResult(SystemTraceResult),
     ChangesResult(SystemChangesResult),
+    ReleaseResult(SystemReleaseResult),
 }
 impl ::std::convert::From<SystemAppliedResult> for SystemResult {
     fn from(value: SystemAppliedResult) -> Self {
@@ -2424,6 +2596,11 @@ impl ::std::convert::From<SystemTraceResult> for SystemResult {
 impl ::std::convert::From<SystemChangesResult> for SystemResult {
     fn from(value: SystemChangesResult) -> Self {
         Self::ChangesResult(value)
+    }
+}
+impl ::std::convert::From<SystemReleaseResult> for SystemResult {
+    fn from(value: SystemReleaseResult) -> Self {
+        Self::ReleaseResult(value)
     }
 }
 ///A finding's severity.
@@ -3392,6 +3569,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemResult {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("changes") {
             return ::serde_json::from_value::<SystemChangesResult>(value)
                 .map(Self::ChangesResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("release") {
+            return ::serde_json::from_value::<SystemReleaseResult>(value)
+                .map(Self::ReleaseResult)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

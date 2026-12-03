@@ -89,6 +89,7 @@ These tools change nothing in Prism.
 | `system_view` | a system's derived view: each B2B connection's pin mapping (from the catalog pair's pin map, or from the connectors' datums and key relation), system nets across boards, exports, and findings with stable keys; narrowed by occurrence, connection, net or severity. While a board is still being prepared the view is partial and says when to ask again. |
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
+| `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |
 | `get_system` | one system's document (its boards, devices and packages with their pinned sources, connections, sub-ports, exports and accepted findings) and its revision |
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |
@@ -123,6 +124,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `set_catalog_pair` | records how two parts mate (gap, tolerance, key relation, pin map), pairing them if needed; values come from datasheets | `catalog:write` |
 | `create_system` | creates an empty System Builder system, optionally in a project folder | `design:write` |
 | `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result and the findings it raises and clears without storing anything. A refused op names its index and reason. | `design:write` |
+| `release_system` | freezes a system at the revision it read as its next numbered release; refused with the blockers while a board is pending, an error is open or a package contains the system |
 | `delete_system` | deletes a system at the revision it read; its releases stay | `design:write` |
 | `add_comment` | comments on a component, a net, a schematic sheet or one comparison change, with an optional class and severity. Prism places the comment from the design at that revision, not from coordinates. | `comments:write` |
 | `reply_to_comment` | replies in an existing thread | `comments:write` |

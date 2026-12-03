@@ -25,7 +25,7 @@ _SEVERITIES = ("error", "warning", "info")
 
 
 class FakeEngine:
-    """Records every request; answers ``apply``, ``view``, ``trace`` and ``changes``."""
+    """Records every request; answers ``apply``, ``view``, ``trace``, ``changes`` and ``release``."""
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
@@ -45,9 +45,16 @@ class FakeEngine:
     @staticmethod
     def _apply(operation: dict[str, Any]) -> dict[str, Any]:
         document = json.loads(operation["document"])
+        nesting = operation.get("nesting") or {}
+        cycle = {nesting.get("system"), *(nesting.get("containing") or [])}
         for index, op in enumerate(json.loads(operation["ops"])):
             name = op.get("op")
             ids = {o["id"] for o in document["occurrences"]}
+            source = op.get("source") or {}
+            if nesting and op.get("kind") == "package" and \
+                    cycle & {source.get("systemId"), f"{source.get('systemId')}@{source.get('release')}"}:
+                return {"kind": "refused", "refusal": {"index": index, "op": name, "reason": "cycle",
+                                                       "detail": "refused by the fake engine"}}
             if name == "add-occurrence" and op["id"] not in ids:
                 document["occurrences"].append({k: op[k] for k in ("id", "name", "kind", "source")})
             elif name == "rename-occurrence" and op["id"] in ids:
@@ -105,3 +112,20 @@ class FakeEngine:
     @staticmethod
     def _changes(operation: dict[str, Any]) -> dict[str, Any]:
         return {"kind": "changes", "changes": []}
+
+    def _release(self, operation: dict[str, Any]) -> dict[str, Any]:
+        document, sources = json.loads(operation["document"]), operation["sources"]
+        view = self._derive(document, sources)
+        contains: set[str] = set()
+        for occ in (o for o in document["occurrences"] if o["kind"] == "package"):
+            source = occ["source"]
+            contains.add(source["systemId"])
+            contains.update(sources["releases"].get(f"{source['systemId']}@{source['release']}", {}).get("contains", []))
+        blockers = []
+        if view["status"] == "pending":
+            blockers.append({"reason": "pending", "detail": "a source is still being prepared"})
+        if view["counts"]["error"]:
+            blockers.append({"reason": "errors", "detail": f"{view['counts']['error']} unaccepted error(s)"})
+        if operation["systemId"] in contains:
+            blockers.append({"reason": "cycle", "detail": "a package contains this system"})
+        return {"kind": "release", "view": view, "contains": sorted(contains), "blockers": blockers}

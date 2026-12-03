@@ -39465,6 +39465,104 @@
         "title": "SystemPage",
         "type": "object"
       },
+      "SystemRelease": {
+        "description": "A frozen, numbered snapshot of a system (design note \u00a78).",
+        "properties": {
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contains",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "exports": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "releasedAt": {
+            "title": "Releasedat",
+            "type": "string"
+          },
+          "releasedBy": {
+            "title": "Releasedby",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "number",
+          "label",
+          "revision",
+          "contains",
+          "exports",
+          "counts",
+          "releasedBy",
+          "releasedAt"
+        ],
+        "title": "SystemRelease",
+        "type": "object"
+      },
+      "SystemReleaseCreate": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "title": "SystemReleaseCreate",
+        "type": "object"
+      },
+      "SystemReleasePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemRelease"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemReleasePage",
+        "type": "object"
+      },
       "SystemSummary": {
         "additionalProperties": true,
         "properties": {
@@ -70222,6 +70320,109 @@
           }
         },
         "summary": "Apply a batch of ops to a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/releases": {
+      "get": {
+        "operationId": "list_system_releases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemReleasePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a system's releases",
+        "tags": [
+          "systems"
+        ]
+      },
+      "post": {
+        "operationId": "release_system",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system's etag from the read the change is based on.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system's etag from the read the change is based on.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemReleaseCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemRelease"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Blocked: a source is pending, an error is open, or a package contains the system (`system_release_blocked`, with `blockers`)."
+          }
+        },
+        "summary": "Release a system",
         "tags": [
           "systems"
         ]

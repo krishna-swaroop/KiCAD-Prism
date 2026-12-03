@@ -201,7 +201,8 @@ register(
             "pins), rename-subport, set-subport-pins, delete-subport, export (id, name, end), rename-export, "
             "unexport, dismiss-suggestion, restore-suggestion, dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). You choose the ids: lowercase, unique in the system, "
-            "never reused. Send dry_run true first: the result is the document it would store and the view's "
+            "never reused. A package (a release of another system) that would make this system contain itself, at "
+            "any depth, is refused with reason cycle. Send dry_run true first: the result is the document it would store and the view's "
             "delta (findings raised and cleared, connection status changes), and nothing is stored. A refused "
             "op names its index and a reason; a stale revision means read again with get_system and re-plan."
         ),
@@ -218,6 +219,58 @@ register(
         route=("post", f"{_SYSTEM}/ops"),
         args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
         execute=_apply_system_ops,
+        annotations=write_annotations(),
+        action="design",
+    )
+)
+
+
+register(
+    Tool(
+        name="list_system_releases",
+        title="List a system's releases",
+        description=(
+            "A system's releases, newest first: number, label, the revision it froze, the systems it contains at "
+            "any depth, its exports (the ports a package of it shows) and its finding counts. Place one in "
+            "another system with apply_system_ops add-occurrence kind package, source {systemId, release}."
+        ),
+        input_schema=_object({"system_id": _SYSTEM_ID}, ("system_id",)),
+        route=("get", f"{_SYSTEM}/releases"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+
+async def _release_system(app: Any, arguments: dict[str, Any], authorization: str,
+                          request: RouteRequest) -> dict[str, Any]:
+    system_id = arguments["system_id"]
+    status, raw = await request(app, "post", _path(system_id, "/releases"), "", authorization,
+                                {"label": arguments.get("label") or ""},
+                                if_match=_etag(system_id, arguments["revision"]))
+    if not 200 <= status < 300:
+        return invoke.route_error(status, raw)
+    return invoke.success_result(json.loads(raw.decode("utf-8")))
+
+
+register(
+    Tool(
+        name="release_system",
+        title="Release a system",
+        description=(
+            "Freeze a system at the revision you read as its next numbered, immutable release: the document, "
+            "the exact sources, the view and its exports. Other systems nest a release as a package. Refused "
+            "(system_release_blocked, with blockers) while a board is pending, an error is open (fix it or "
+            "accept it with a note), or a package contains this system. The release records you as its author."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "revision": _REVISION,
+            "label": {"type": "string", "maxLength": 200, "description": "A short label, such as qualification."},
+        }, ("system_id", "revision")),
+        route=("post", f"{_SYSTEM}/releases"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        execute=_release_system,
         annotations=write_annotations(),
         action="design",
     )

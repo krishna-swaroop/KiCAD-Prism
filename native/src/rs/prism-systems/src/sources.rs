@@ -71,6 +71,9 @@ pub struct BoardSource {
 pub struct Release {
     #[serde(default)]
     pub exports: Vec<ReleaseExport>,
+    /// Every system the release contains, at any depth (P1-07).
+    #[serde(default)]
+    pub contains: Vec<String>,
 }
 
 /// One frozen export: the package's port.

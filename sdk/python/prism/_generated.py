@@ -7087,6 +7087,27 @@ class SystemPage(TypedDict, total=True):
     items: list[SystemSummary]
 
 
+class SystemRelease(TypedDict, total=True):
+    """A frozen, numbered snapshot of a system (design note §8)."""
+    contains: list[str]
+    counts: dict[str, int]
+    exports: list[str]
+    label: str
+    number: int
+    releasedAt: str
+    releasedBy: str
+    revision: int | None
+    systemId: str
+
+
+class SystemReleaseCreate(TypedDict, total=False):
+    label: str
+
+
+class SystemReleasePage(TypedDict, total=True):
+    items: list[SystemRelease]
+
+
 class SystemSummary(TypedDict, total=True):
     createdAt: str
     createdBy: str
@@ -10566,6 +10587,14 @@ class GeneratedClient:
             "/api/v1/supply/connectors",
         )
 
+    def list_system_releases(self, system_id: str) -> SystemReleasePage:
+        """List a system's releases"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/releases",
+            path_params={"system_id": system_id},
+        )
+
     def list_systems(self) -> SystemPage:
         """List systems"""
         return self._request(
@@ -11406,6 +11435,16 @@ class GeneratedClient:
             "GET",
             "/api/v1/supply/projects/{project_id}/releases/{build_id}/supply-status",
             path_params={"project_id": project_id, "build_id": build_id},
+        )
+
+    def release_system(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemRelease:
+        """Release a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/releases",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
         )
 
     def remove_alternate(self, component_id: str, part_id: str) -> None:

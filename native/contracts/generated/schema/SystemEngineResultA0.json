@@ -44,6 +44,10 @@
                 {
                     "$ref": "#/$defs/SystemChangesResult",
                     "description": "A review."
+                },
+                {
+                    "$ref": "#/$defs/SystemReleaseResult",
+                    "description": "A release."
                 }
             ],
             "description": "One engine answer."
@@ -163,6 +167,44 @@
                 "not": {}
             },
             "description": "A change review."
+        },
+        "SystemReleaseResult": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "release",
+                    "description": "The answer."
+                },
+                "view": {
+                    "$ref": "#/$defs/SystemView",
+                    "description": "The whole view the release freezes."
+                },
+                "contains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Every system its packages contain, at any depth, sorted."
+                },
+                "blockers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemReleaseBlocker"
+                    },
+                    "description": "Empty when the release can be made; pending, errors, cycle, in that order."
+                }
+            },
+            "required": [
+                "kind",
+                "view",
+                "contains",
+                "blockers"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A release as the system would make it now."
         },
         "SystemRefusal": {
             "type": "object",
@@ -411,6 +453,27 @@
                 "not": {}
             },
             "description": "One available change."
+        },
+        "SystemReleaseBlocker": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "$ref": "#/$defs/SystemReleaseBlockerReason",
+                    "description": "Why."
+                },
+                "detail": {
+                    "type": "string",
+                    "description": "What, in words."
+                }
+            },
+            "required": [
+                "reason",
+                "detail"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Why a release cannot be made."
         },
         "SystemViewStatus": {
             "type": "string",
@@ -1081,6 +1144,15 @@
                 "not": {}
             },
             "description": "The op that accepts a change."
+        },
+        "SystemReleaseBlockerReason": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "errors",
+                "cycle"
+            ],
+            "description": "What stops a release."
         },
         "SystemConnector": {
             "type": "object",

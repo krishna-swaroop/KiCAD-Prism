@@ -260,6 +260,9 @@ model SystemBoardSource {
 model SystemRelease {
   /** Its frozen exports, the package's ports, in the release's order. */
   exports: SystemExport[];
+
+  /** Every system it contains, at any depth, sorted; absent is none. */
+  contains?: string[];
 }
 
 /** A catalog part. */
@@ -422,6 +425,18 @@ model SystemApplyOperation {
 
   /** When, recorded on accepted findings. */
   now: string;
+
+  /** Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`). */
+  nesting?: SystemNesting;
+}
+
+/** The edited system and the releases that contain it. */
+model SystemNesting {
+  /** The system's id. */
+  system: string;
+
+  /** Every release (`systemId@number`) that contains the system at any depth, in any order. */
+  containing?: string[];
 }
 
 /** Derive a document's view. */
@@ -472,6 +487,21 @@ model SystemChangesOperation {
   occurrence?: string;
 }
 
+/** What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8). */
+model SystemReleaseOperation {
+  /** The operation. */
+  kind: "release";
+
+  /** The `prism.system.v4` document as JSON text. */
+  document: string;
+
+  /** The document's sources. */
+  sources: SystemSources;
+
+  /** The system's id, to find a package that contains it. */
+  systemId: string;
+}
+
 /** One engine operation. */
 @oneOf
 union SystemOperation {
@@ -486,6 +516,9 @@ union SystemOperation {
 
   /** Review changes. */
   changes: SystemChangesOperation,
+
+  /** Check and freeze a release. */
+  release: SystemReleaseOperation,
 }
 
 /** The input of `prism-kicad system --request`. */
@@ -1035,6 +1068,42 @@ model SystemChangesResult {
   changes: SystemChange[];
 }
 
+/** What stops a release. */
+enum SystemReleaseBlockerReason {
+  /** A source is still being prepared. */
+  pending,
+
+  /** The view has unaccepted errors. */
+  errors,
+
+  /** A package contains the system itself. */
+  cycle,
+}
+
+/** Why a release cannot be made. */
+model SystemReleaseBlocker {
+  /** Why. */
+  reason: SystemReleaseBlockerReason;
+
+  /** What, in words. */
+  detail: string;
+}
+
+/** A release as the system would make it now. */
+model SystemReleaseResult {
+  /** The answer. */
+  kind: "release";
+
+  /** The whole view the release freezes. */
+  view: SystemView;
+
+  /** Every system its packages contain, at any depth, sorted. */
+  contains: string[];
+
+  /** Empty when the release can be made; pending, errors, cycle, in that order. */
+  blockers: SystemReleaseBlocker[];
+}
+
 /** One engine answer. */
 @oneOf
 union SystemResult {
@@ -1052,6 +1121,9 @@ union SystemResult {
 
   /** A review. */
   changes: SystemChangesResult,
+
+  /** A release. */
+  release: SystemReleaseResult,
 }
 
 /** What `prism-kicad system` prints on stdout. */

@@ -3,7 +3,8 @@
 Mounted only while ``PRISM_SYSTEMS_ENABLED`` is on. Reads follow folder
 visibility; writes need the ``design`` action and ``If-Match`` with the
 system's ETag. Every edit is a batch of ops on ``POST /systems/{id}/ops``,
-with ``dryRun`` to see the result without storing it (D25).
+with ``dryRun`` to see the result without storing it (D25). A release freezes
+the system as the next numbered, immutable snapshot that other systems nest (§8).
 """
 
 from __future__ import annotations
@@ -104,6 +105,31 @@ class SystemTrace(BaseModel):
     members: list[dict[str, Any]]
 
 
+class SystemReleaseCreate(BaseModel):
+    label: str = Field(default="", max_length=system_store.MAX_LABEL)
+
+
+class SystemRelease(BaseModel):
+    """A frozen, numbered snapshot of a system (design note §8)."""
+
+    systemId: str
+    number: int
+    label: str
+    #: The system revision it froze.
+    revision: int | None
+    #: Every system its packages contain, at any depth.
+    contains: list[str]
+    #: Its exports' names: the ports a package of it shows.
+    exports: list[str]
+    counts: dict[str, int]
+    releasedBy: str
+    releasedAt: str
+
+
+class SystemReleasePage(BaseModel):
+    items: list[SystemRelease]
+
+
 #: The system's ``etag`` from a read; a write at an older one is refused (412).
 _IF_MATCH = Header(default=None, alias="If-Match", description="The system's etag from the read the change is based on.")
 
@@ -195,3 +221,17 @@ def trace_system_net(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     return _view_service().trace(_store.read(user.role, system_id), pin)
+
+
+@router.get("/{system_id}/releases", response_model=SystemReleasePage, summary="List a system's releases")
+def list_system_releases(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    return {"items": _store.releases(user.role, system_id)}
+
+
+@router.post("/{system_id}/releases", response_model=SystemRelease, status_code=201, summary="Release a system",
+             responses={422: {"description": "Blocked: a source is pending, an error is open, or a package "
+                                             "contains the system (`system_release_blocked`, with `blockers`)."}})
+def release_system(system_id: str, body: SystemReleaseCreate, if_match: str | None = _IF_MATCH,
+                   user: AuthenticatedUser = Depends(require_designer)):
+    return _store.release(user.role, system_id, label=body.label, expected_revision=_expected(if_match, system_id),
+                          engine=_view_service(), actor=user.email, actor_type=user.auth_type)
