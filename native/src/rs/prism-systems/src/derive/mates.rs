@@ -341,6 +341,7 @@ fn rows(
         .chain(unpaired("b", cb, &mapped_b))
         .collect();
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
+    let mut renamed = Vec::new();
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
         union.union(&node_a, &node(&b.occ, &b.conn, pb));
@@ -349,8 +350,59 @@ fn rows(
             b: pb.into(),
             net: node_a,
         });
-        pin_findings(&cid, (a, pa), (b, pb), findings);
+        if let Some(pair) = pin_findings(&cid, (a, pa), (b, pb), findings) {
+            renamed.push(pair);
+        }
     }
+    net_name_finding(&cid, (a, b), &renamed, findings);
+}
+
+/// Pins shown in a net-name finding's message before the rest are counted.
+const NET_NAME_EXAMPLES: usize = 3;
+
+/// One finding per connection for the pins whose nets have different names, so one acceptance covers them all.
+fn net_name_finding(
+    cid: &str,
+    (a, b): (&End, &End),
+    renamed: &[(&Pin, &Pin)],
+    findings: &mut Findings<'_>,
+) {
+    let Some(count) = std::num::NonZeroUsize::new(renamed.len()) else {
+        return;
+    };
+    let mut examples: Vec<String> = renamed
+        .iter()
+        .take(NET_NAME_EXAMPLES)
+        .map(|(pa, pb)| {
+            format!(
+                "{}-{} {} ↔ {}-{} {}",
+                a.conn,
+                pa.number,
+                pa.net.as_deref().unwrap_or(""),
+                b.conn,
+                pb.number,
+                pb.net.as_deref().unwrap_or("")
+            )
+        })
+        .collect();
+    if count.get() > NET_NAME_EXAMPLES {
+        examples.push(format!("{} more", count.get() - NET_NAME_EXAMPLES));
+    }
+    let pins = if count.get() == 1 {
+        "pin joins"
+    } else {
+        "pins join"
+    };
+    findings.add(
+        "mate.net-name-differs",
+        Severity::Warning,
+        cid,
+        format!(
+            "{cid}: {count} {pins} nets with different names: {}",
+            examples.join("; ")
+        ),
+        [cid],
+    );
 }
 
 /// The connector's pins not in `mapped`, once per number, in connector order.
@@ -370,12 +422,13 @@ fn unpaired<'a>(
         })
 }
 
-fn pin_findings(
+/// The per-pin findings; returns the pair when its nets have different names, for [`net_name_finding`].
+fn pin_findings<'p>(
     cid: &str,
-    (a, pa): (&End, &Pin),
-    (b, pb): (&End, &Pin),
+    (a, pa): (&End, &'p Pin),
+    (b, pb): (&End, &'p Pin),
     findings: &mut Findings<'_>,
-) {
+) -> Option<(&'p Pin, &'p Pin)> {
     let subject = format!("{cid}:{}", token(&pa.number));
     let pair_text = format!("{cid} {}-{} ↔ {}-{}", a.conn, pa.number, b.conn, pb.number);
     let (type_a, type_b) = (
@@ -394,19 +447,9 @@ fn pin_findings(
     let (net_a, net_b) = (pa.net.as_deref(), pb.net.as_deref());
     let (on_a, on_b) = (connected(net_a), connected(net_b));
     if on_a && on_b && short(net_a.unwrap_or("")) != short(net_b.unwrap_or("")) {
-        let message = format!(
-            "{pair_text}: {} meets {}",
-            net_a.unwrap_or(""),
-            net_b.unwrap_or("")
-        );
-        findings.add(
-            "mate.net-name-differs",
-            Severity::Warning,
-            &subject,
-            message,
-            [cid],
-        );
-    } else if on_a != on_b && !(pa.device || pb.device) {
+        return Some((pa, pb));
+    }
+    if on_a != on_b && !(pa.device || pb.device) {
         findings.add(
             "mate.one-side-unconnected",
             Severity::Info,
@@ -415,4 +458,5 @@ fn pin_findings(
             [cid],
         );
     }
+    None
 }

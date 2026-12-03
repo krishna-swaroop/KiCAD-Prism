@@ -42,10 +42,15 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 }
 
 /// The record predates P1-16 (D35), which added `mapping` to connections and `action` to
-/// findings, and regrouped `conn.part-unresolved` per MPN. The new fields are dropped when
-/// null; where either side has a part-unresolved finding, those findings and the counts
-/// they feed are left out of both sides. Everything else must still match the record.
-const UNRESOLVED: &str = "conn.part-unresolved";
+/// findings, and regrouped `conn.part-unresolved` per MPN, and P1-18, which regrouped
+/// `mate.net-name-differs` per mate (`tests/net_names.rs`). The new fields are dropped when
+/// null; where either side has a regrouped finding, those findings and the counts they feed
+/// are left out of both sides. Everything else must still match the record.
+const REGROUPED: [&str; 2] = ["conn.part-unresolved", "mate.net-name-differs"];
+
+fn is_regrouped(text: &str) -> bool {
+    REGROUPED.iter().any(|code| text.starts_with(code))
+}
 
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
 /// `subportSuggestions` (P1-15) or `suggestions` (P1-14), and,
@@ -60,11 +65,14 @@ fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     !new_null && !(regrouped && counts)
 }
 
-/// Whether an item stays: when regrouped, not a part-unresolved finding or key.
+/// Whether an item stays: when regrouped, not a regrouped finding or key.
 fn kept_item(value: &Value, regrouped: bool) -> bool {
-    let unresolved = value.get("code").and_then(Value::as_str) == Some(UNRESOLVED)
-        || value.as_str().is_some_and(|k| k.starts_with(UNRESOLVED));
-    !(regrouped && unresolved)
+    let found = value
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| value.as_str())
+        .is_some_and(is_regrouped);
+    !(regrouped && found)
 }
 
 fn before_p1_16(value: &Value, regrouped: bool) -> Value {
@@ -86,10 +94,24 @@ fn before_p1_16(value: &Value, regrouped: bool) -> Value {
     }
 }
 
+fn has_regrouped(value: &Value) -> bool {
+    let text = value.to_string();
+    REGROUPED.iter().any(|code| text.contains(code))
+}
+
 fn check(name: &str, actual: &Value, expected: &Value, failures: &mut Vec<String>) {
-    let regrouped = [actual, expected]
-        .iter()
-        .any(|v| v.to_string().contains(UNRESOLVED));
+    check_with(name, actual, expected, false, failures);
+}
+
+/// [`check`]; `regrouped` also holds when a filter hid the regrouped findings that the counts include.
+fn check_with(
+    name: &str,
+    actual: &Value,
+    expected: &Value,
+    regrouped: bool,
+    failures: &mut Vec<String>,
+) {
+    let regrouped = regrouped || has_regrouped(actual) || has_regrouped(expected);
     let (actual, expected) = (
         &before_p1_16(actual, regrouped),
         &before_p1_16(expected, regrouped),
@@ -110,10 +132,12 @@ fn run_view(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String
     }
     let filter: Filter = serde_json::from_value(case.get("filter").cloned().unwrap_or(Value::Null))
         .unwrap_or_default();
-    check(
+    let unfiltered = has_regrouped(&json!(after));
+    check_with(
         name,
         &json!(view::filtered(after, &filter)),
         &case["expected"],
+        unfiltered,
         failures,
     );
 }
