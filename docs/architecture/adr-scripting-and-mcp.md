@@ -444,6 +444,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | # | Decision |
 | --- | --- |
 | D39 | **Pair data lives on the "mates with" pair.** The gap between two datums when mated, its tolerance, how the keys relate and a pin map override are columns of `catalog_mates_with` (catalog migration 24), set through `PATCH /catalog/components/{id}/mates-with/{other}`. The route pairs the parts when they are not paired yet. Omitted fields keep their value; `null` clears one. A pin map is read and written from the caller's side. |
+| D40 | **A device's interface is parsed on save and stored per revision.** `catalog_device_interfaces` (catalog migration 25) holds whether the symbol declares `Prism.<conn>.*` fields, the parsed connectors and the findings that need only the files. Stored errors block the release. Findings that depend on other parts (the connector part, its datum, the mating part, the pair data, the model bounds) are computed on read. |
 
 ### 15.2 Tools
 
@@ -451,6 +452,8 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | --- | --- | --- |
 | `list_catalog_mates` | read | `GET /catalog/components/{id}/mates-with` |
 | `set_catalog_pair` | write, `catalog_write` | `PATCH /catalog/components/{id}/mates-with/{other}` (D39) |
+| `get_device_interface` | read | `GET /catalog/components/{id}/device-interface` (D40) |
+| `search_catalog_devices` | read | `GET /catalog/devices` |
 
 The tools live in `backend/app/services/mcp/tools_catalog_reads.py` and `tools_catalog_writes.py`. The system tools follow with the system routes.
 

@@ -62,6 +62,8 @@ TOOL_ORDER = [
     "search_catalog_assets",
     "check_catalog_asset",
     "list_catalog_mates",
+    "get_device_interface",
+    "search_catalog_devices",
     "get_project_supply",
     "get_component_supply",
     "find_part_alternatives",

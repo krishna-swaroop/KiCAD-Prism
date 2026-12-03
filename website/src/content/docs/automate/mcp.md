@@ -83,6 +83,8 @@ These tools change nothing in Prism.
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |
 | `check_catalog_asset` | whether KiCad can read a draft symbol or footprint, its KLC findings and a PNG of each unit, without storing anything. It needs `catalog:write`. |
 | `list_catalog_mates` | the parts a part mates with, and how: the gap between their datums when mated, its tolerance, how their keys relate and any pin map override |
+| `get_device_interface` | a part's System Builder device interface: its connectors, pins and pads, and the "System device" readiness findings |
+| `search_catalog_devices` | released parts that are System Builder devices with no interface errors |
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |
 | `get_changes` | the review rows of a finished comparison, filtered by kind (`added`, `changed`, `removed`), impact or reference, one page at a time |

@@ -2114,6 +2114,37 @@ class DetectedPaths(TypedDict, total=True):
     validation: PathConfigValidation
 
 
+class DeviceFinding(TypedDict, total=False):
+    code: str
+    connector: str | None
+    message: str
+    severity: str
+
+
+class DeviceInterfaceOut(TypedDict, total=True):
+    componentId: str
+    errorCount: int
+    findings: list[DeviceFinding]
+    interface: dict[str, Any] | None
+    isDevice: bool
+    parsedAt: str
+    revisionId: str
+    warningCount: int
+
+
+class DevicePage(TypedDict, total=True):
+    items: list[DeviceSummary]
+
+
+class DeviceSummary(TypedDict, total=True):
+    componentId: str
+    connectors: list[str]
+    manufacturer: str
+    mpn: str
+    name: str
+    revisionId: str
+
+
 class DismissIn(TypedDict, total=True):
     reasons: list[str]
 
@@ -9245,6 +9276,15 @@ class GeneratedClient:
             query={"revision": revision},
         )
 
+    def get_device_interface(self, component_id: str, *, revision_id: str | None = None) -> DeviceInterfaceOut:
+        """Read a part's system device interface and readiness findings"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/device-interface",
+            path_params={"component_id": component_id},
+            query={"revision_id": revision_id},
+        )
+
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:
         """Read one documentation file"""
         return self._request(
@@ -11529,6 +11569,14 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/search",
             path_params={"project_id": project_id},
             query={"q": q, "kind": kind, "revision": revision, "limit": limit},
+        )
+
+    def search_devices(self, *, q: str = '', limit: int = 20) -> DevicePage:
+        """Search released system devices"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/devices",
+            query={"q": q, "limit": limit},
         )
 
     def search_parts(self, *, q: str = '', limit: int = 8) -> dict[str, Any]:
