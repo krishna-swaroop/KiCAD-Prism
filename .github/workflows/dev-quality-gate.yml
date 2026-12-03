@@ -850,6 +850,98 @@ jobs:
       # The projections' own parity (bundles built by prism-kicad) runs in native-workspace,
       # on its debug build: "Projection parity on the committed fixtures".
 
+  systems-e2e:
+    name: Systems end to end
+    # System Builder on real bundles (backend/tests/test_systems_e2e.py): public fixture boards in Git
+    # repositories, the design bundle job with this debug prism-kicad, the catalog, the systems routes and
+    # the real engine. The backend shards run the engine fake; this job runs the real one.
+    needs: [changes, catalog-architecture, native-hygiene]
+    if: >-
+      !cancelled() && needs.catalog-architecture.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
+      && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.native == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: kicad_prism_test
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kicad_prism_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      AUTH_ENABLED: "false"
+      DEV_GUEST_ROLE: admin
+      KICAD_PROJECTS_ROOT: ${{ github.workspace }}/.ci-data/projects
+      PRISM_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_test
+      TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_catalog_test
+      LEGACY_SURVIVOR_TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_survivor_test
+      PRISM_TEST_SYSTEMS_E2E: "1"
+      PRISM_DESIGN_BUNDLE_CLI_PATH: ${{ github.workspace }}/native/target/debug/prism-kicad
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install the pinned toolchain
+        working-directory: native
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal
+          cargo --version
+
+      - name: Cache crates and dependency builds
+        # Pushes save; PRs only restore (from their base branch), so they skip the upload.
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: native -> target
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build prism-kicad
+        working-directory: native
+        run: cargo build --locked -p prism-kicad-cli
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: .python-version
+
+      - name: Cache uv downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('.python-version', 'requirements/runtime.lock', 'requirements/test.txt') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile | head -n 1)"
+          test -n "$version"
+          python -m pip install --disable-pip-version-check "uv==${version}"
+          uv pip install --system -r requirements.txt -r ../requirements/test.txt
+
+      - name: Create the isolated catalog test database
+        run: |
+          psql "$PRISM_DATABASE_URL" -c 'CREATE DATABASE kicad_prism_catalog_test'
+          psql "$PRISM_DATABASE_URL" -c 'CREATE DATABASE kicad_prism_survivor_test'
+
+      - name: Run the end-to-end suite
+        # -rs lists skips; with PRISM_TEST_SYSTEMS_E2E set the suite fails rather than skips without the binary.
+        working-directory: backend
+        run: python -m pytest tests/test_systems_e2e.py -q -rs
+
   deployment-config:
     name: Deployment configuration
     needs: changes
@@ -1095,6 +1187,7 @@ jobs:
       - native-wasm32
       - native-hygiene
       - native-parity
+      - systems-e2e
       - deployment-config
       - dependency-identity
       - image
