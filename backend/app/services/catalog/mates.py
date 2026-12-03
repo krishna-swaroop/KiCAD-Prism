@@ -7,7 +7,14 @@ MPN, case-insensitively, against each part's current revision.
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+import json
+import math
+from typing import Any, Iterable, Mapping
+
+#: How two keys relate when the pair is mated (scope D15). Symmetric.
+KEY_RELATIONS = ("aligned", "opposite", "either")
+#: Pair data a caller may set; ``None`` clears one.
+PAIR_FIELDS = ("matedGapMm", "matedGapTolMm", "keyRelation", "pinMap")
 
 MPN_FIELDS = ("mpn", "manufacturer_part_number", "mfr_pn", "mfr. no.", "mfr no", "manufacturer part number")
 
@@ -47,10 +54,33 @@ def require_part(conn: Any, component_id: str, refusal: str = "only parts mate w
     return row
 
 
+def _pin_map_from(stored: Any, *, reversed_: bool) -> dict[str, str] | None:
+    """The stored ``{part_a pin: part_b pin}`` seen from one side of the pair."""
+    if stored is None:
+        return None
+    mapping = stored if isinstance(stored, dict) else json.loads(stored)
+    if reversed_:
+        return {str(b): str(a) for a, b in mapping.items()}
+    return {str(a): str(b) for a, b in mapping.items()}
+
+
+def _pair_doc(row: Mapping[str, Any], component_id: str) -> dict[str, Any]:
+    """The pair data as seen from ``component_id``: ``pinMap`` maps this part's pins to the partner's."""
+    return {
+        "matedGapMm": row.get("mated_gap_mm"),
+        "matedGapTolMm": row.get("mated_gap_tol_mm"),
+        "keyRelation": row.get("key_relation"),
+        "pinMap": _pin_map_from(row.get("pin_map"), reversed_=str(row["part_b"]) == component_id),
+        "updatedBy": row.get("updated_by"),
+        "updatedAt": row.get("updated_at"),
+    }
+
+
 def list_mates(conn: Any, component_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT c.id, r.name, r.mpn, r.manufacturer, m.created_by, m.created_at
+        SELECT c.id, r.name, r.mpn, r.manufacturer, m.created_by, m.created_at, m.part_a, m.part_b,
+               m.mated_gap_mm, m.mated_gap_tol_mm, m.key_relation, m.pin_map, m.updated_by, m.updated_at
         FROM catalog_mates_with m
         JOIN components c ON c.id = CASE WHEN m.part_a = %s THEN m.part_b ELSE m.part_a END
         LEFT JOIN component_revisions r ON r.id = c.current_revision_id
@@ -59,8 +89,76 @@ def list_mates(conn: Any, component_id: str) -> list[dict[str, Any]]:
         """,
         (component_id, component_id, component_id),
     ).fetchall()
-    return [{**summary(dict(row)), "createdBy": str(row["created_by"]), "createdAt": str(row["created_at"])}
+    return [{**summary(dict(row)), "createdBy": str(row["created_by"]), "createdAt": str(row["created_at"]),
+             **_pair_doc(dict(row), component_id)}
             for row in rows]
+
+
+def pair_data(conn: Any, a: str, b: str) -> dict[str, Any] | None:
+    """The pair data seen from ``a``, or None when the two parts are not paired."""
+    part_a, part_b = ordered(a, b)
+    row = conn.execute(
+        "SELECT * FROM catalog_mates_with WHERE part_a = %s AND part_b = %s", (part_a, part_b)
+    ).fetchone()
+    return None if row is None else _pair_doc(dict(row), a)
+
+
+def validate_pair_data(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """The changes, checked; raises ValueError naming the field. ``None`` clears a field."""
+    unknown = sorted(set(changes) - set(PAIR_FIELDS))
+    if unknown:
+        raise ValueError(f"unknown pair field: {', '.join(unknown)}")
+    checked: dict[str, Any] = {}
+    for name, value in changes.items():
+        if value is None:
+            checked[name] = None
+        elif name in ("matedGapMm", "matedGapTolMm"):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number in mm")
+            if name == "matedGapTolMm" and value < 0:
+                raise ValueError("matedGapTolMm must not be negative")
+            checked[name] = float(value)
+        elif name == "keyRelation":
+            if value not in KEY_RELATIONS:
+                raise ValueError(f"keyRelation must be one of {', '.join(KEY_RELATIONS)}")
+            checked[name] = value
+        else:
+            if not isinstance(value, dict) or not value:
+                raise ValueError("pinMap must map this part's pins to the partner's pins")
+            if not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in value.items()):
+                raise ValueError("pinMap pins must be non-empty strings")
+            if len(set(value.values())) != len(value):
+                raise ValueError("pinMap maps two pins to the same partner pin")
+            checked[name] = dict(value)
+    return checked
+
+
+_COLUMNS = {"matedGapMm": "mated_gap_mm", "matedGapTolMm": "mated_gap_tol_mm", "keyRelation": "key_relation",
+            "pinMap": "pin_map"}
+
+
+def set_pair_data(conn: Any, a: str, b: str, changes: Mapping[str, Any], *, actor: str, now: str) -> bool:
+    """Apply checked ``changes`` (seen from ``a``) to the pair, pairing the parts first if needed.
+
+    Returns True when the pair did not exist and was created.
+    """
+    if a == b:
+        raise ValueError("a part cannot mate with itself")
+    created = add(conn, a, b, actor=actor, now=now)
+    part_a, _part_b = ordered(a, b)
+    assignments, values = [], []
+    for name, value in changes.items():
+        if name == "pinMap" and value is not None:
+            stored = value if a == part_a else {partner: own for own, partner in value.items()}
+            value = json.dumps(stored, sort_keys=True)
+        assignments.append(f"{_COLUMNS[name]} = %s")
+        values.append(value)
+    conn.execute(
+        f"UPDATE catalog_mates_with SET {', '.join([*assignments, 'updated_by = %s', 'updated_at = %s'])}"
+        " WHERE part_a = %s AND part_b = %s",
+        (*values, actor, now, *ordered(a, b)),
+    )
+    return created
 
 
 def add(conn: Any, a: str, b: str, *, actor: str, now: str) -> bool:

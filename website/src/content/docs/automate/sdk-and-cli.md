@@ -158,6 +158,8 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism compare <project> <base> <head> [--wait]` | compares two revisions; with `--wait`, prints the schematic and PCB review groups |
 | `prism supply push-offers <connector> <file> [--replace]` | pushes offers from a JSON file (or `-` for stdin) to a CSV, LCSC or JLCPCB connector; see [Push offers and stock](/KiCAD-Prism/automate/supply-push/) |
 | `prism supply push-levels <source> <file>` | pushes the whole stock of a push inventory source from a JSON file |
+| `prism catalog mates <component>` | lists the parts a part mates with, with the gap, tolerance, key relation and pin map |
+| `prism catalog pair <component> <partner> [--gap MM] [--tolerance MM] [--key-relation aligned\|opposite\|either] [--pin-map JSON\|@file] [--clear FIELD]` | records how two parts mate, pairing them if needed |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |
 

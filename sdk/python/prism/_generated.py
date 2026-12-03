@@ -3672,13 +3672,19 @@ class MatchedAccepted(TypedDict, total=True):
     accepted: int
 
 
-class MateOut(TypedDict, total=True):
+class MateOut(TypedDict, total=False):
     componentId: str
     createdAt: str
     createdBy: str
+    keyRelation: str | None
     manufacturer: str
+    matedGapMm: float | None
+    matedGapTolMm: float | None
     mpn: str
     name: str
+    pinMap: dict[str, str] | None
+    updatedAt: str | None
+    updatedBy: str | None
 
 
 class MatePage(TypedDict, total=True):
@@ -4221,6 +4227,14 @@ class PackagingSimilar(TypedDict, total=True):
     part_id: str
     saves_calls_a_day: int | float
     sku: str
+
+
+class PairDataRequest(TypedDict, total=False):
+    """How two parts mate (System Builder V4, scope D15). Omitted fields stay; ``null`` clears one."""
+    keyRelation: str | None
+    matedGapMm: float | None
+    matedGapTolMm: float | None
+    pinMap: dict[str, str] | None
 
 
 class PartAlertRules(TypedDict, total=True):
@@ -11548,6 +11562,15 @@ class GeneratedClient:
             "PUT",
             "/api/v1/catalog/components/{component_id}/models/{asset_id}/alignment",
             path_params={"component_id": component_id, "asset_id": asset_id},
+            body=body,
+        )
+
+    def set_pair_data(self, component_id: str, other_id: str, *, body: dict[str, Any] | None = None) -> MatePage:
+        """Set how two parts mate"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/mates-with/{other_id}",
+            path_params={"component_id": component_id, "other_id": other_id},
             body=body,
         )
 

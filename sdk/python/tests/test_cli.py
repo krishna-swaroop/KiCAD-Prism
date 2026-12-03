@@ -422,5 +422,44 @@ class ExitCodeTests(unittest.TestCase):
         self.assertIn("PRISM_URL", stderr.getvalue())
 
 
+PAIR_PAGE = {
+    "items": [
+        {"componentId": "socket", "name": "Socket", "mpn": "S-1", "manufacturer": "M", "createdBy": "a",
+         "createdAt": "t", "matedGapMm": -0.5, "matedGapTolMm": 0.1, "keyRelation": "aligned",
+         "pinMap": {"1": "2"}},
+    ]
+}
+
+
+class CatalogPairTests(unittest.TestCase):
+    def test_pair_sends_only_the_fields_given_and_nulls_for_cleared_ones(self) -> None:
+        transport = FakeTransport(PAIR_PAGE)
+        code, stdout, _stderr = run(
+            ["catalog", "pair", "plug", "socket", "--gap", "-0.5", "--key-relation", "aligned",
+             "--pin-map", '{"1": "2"}', "--clear", "tolerance"],
+            transport,
+        )
+        self.assertEqual(code, 0)
+        (call,) = transport.calls
+        self.assertEqual(call["method"], "PATCH")
+        self.assertTrue(call["url"].endswith("/api/v1/catalog/components/plug/mates-with/socket"))
+        self.assertEqual(
+            json.loads(call["body"]),
+            {"matedGapMm": -0.5, "keyRelation": "aligned", "pinMap": {"1": "2"}, "matedGapTolMm": None},
+        )
+        self.assertIn("socket", stdout)
+        self.assertIn("1 pins", stdout)
+
+    def test_mates_lists_pair_data(self) -> None:
+        code, stdout, _stderr = run(["catalog", "mates", "plug", "--json"], FakeTransport(PAIR_PAGE))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout), PAIR_PAGE)
+
+    def test_a_pin_map_that_is_not_an_object_is_refused(self) -> None:
+        code, _stdout, stderr = run(["catalog", "pair", "a", "b", "--pin-map", "[1, 2]"], FakeTransport({}))
+        self.assertEqual(code, 2)
+        self.assertIn("JSON object", stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

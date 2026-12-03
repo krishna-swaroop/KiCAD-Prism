@@ -53,6 +53,28 @@ class CatalogPartRelationsFacade:
             conn.commit()
             return catalog_mates.list_mates(conn, component_id)
 
+    def set_pair_data(self, component_id: str, other_id: str, changes: dict[str, Any], *,
+                      actor: str = "") -> list[dict[str, Any]]:
+        """Set how the two parts mate (gap, tolerance, key relation, pin map), pairing them if needed.
+
+        ``changes`` is seen from ``component_id``; a ``None`` value clears a field. Audited on both parts.
+        """
+        checked = catalog_mates.validate_pair_data(changes)
+        self._initialize()
+        with self._connect() as conn:
+            for part in (component_id, other_id):
+                catalog_mates.require_part(conn, part)
+            created = catalog_mates.set_pair_data(conn, component_id, other_id, checked, actor=actor,
+                                                  now=utc_now_iso())
+            for part, partner in ((component_id, other_id), (other_id, component_id)):
+                _component, revision = self._revision_kernel.active_revision_row(conn, part)
+                self._revision_kernel.append_audit_event(
+                    conn, component_id=part, revision_id=str((revision or {}).get("id") or ""),
+                    event_type="component.mates_with_added" if created else "component.mates_with_updated",
+                    actor=actor, details={"partner": partner, "fields": sorted(checked)})
+            conn.commit()
+            return catalog_mates.list_mates(conn, component_id)
+
     def parts_by_mpn(self, mpns: list[str]) -> dict[str, dict[str, Any]]:
         self._initialize()
         with self._connect() as conn:

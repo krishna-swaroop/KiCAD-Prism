@@ -14,6 +14,7 @@ import sys
 import time
 from typing import Any, Iterable, Sequence
 
+from . import cli_catalog
 from .client import Client, PrismError
 
 __all__ = ["main"]
@@ -572,6 +573,8 @@ def build_parser() -> argparse.ArgumentParser:
     push_levels.add_argument("file", help="JSON file of stock rows, or - for stdin")
     push_levels.add_argument("--json", action="store_true", help="print the raw JSON")
     push_levels.set_defaults(handler=_supply_push_levels)
+
+    cli_catalog.register(commands)
 
     return parser
 

@@ -600,3 +600,53 @@ register(
 
 
 __all__ = ["AGENT_STAGES"]
+
+
+def _pair_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Only the pair fields the agent gave, with an explicit null clearing one."""
+
+    body = {key: arguments[key] for key in ("matedGapMm", "matedGapTolMm", "keyRelation", "pinMap") if key in arguments}
+    return {"component_id": arguments["component_id"], "other_id": arguments["other_id"]}, {}, body
+
+
+def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
+    return {**schema, "type": [schema["type"], "null"]}
+
+
+register(
+    Tool(
+        name="set_catalog_pair",
+        title="Set how two parts mate",
+        description=(
+            "Record how two catalog parts mate, pairing them if they are not paired yet: the "
+            "signed gap between their datums when fully mated, its tolerance, how their keys "
+            "relate, and a pin map override. Only the fields you give change; null clears one. "
+            "Values come from the parts' datasheets; never estimate them. System Builder maps "
+            "B2B pins from this data. Read the result back with list_catalog_mates."
+        ),
+        input_schema=_object(
+            {
+                "component_id": _COMPONENT_ID,
+                "other_id": {"type": "string", "minLength": 1, "description": "The mating part's component id."},
+                "matedGapMm": _nullable({"type": "number", "description": "Signed datum-to-datum gap when fully mated, mm."}),
+                "matedGapTolMm": _nullable({"type": "number", "minimum": 0, "description": "Allowed deviation of the gap, mm."}),
+                "keyRelation": {
+                    "type": ["string", "null"],
+                    "enum": ["aligned", "opposite", "either", None],
+                    "description": "How the two keys relate when mated: aligned (pin 1 to pin 1), opposite, or either.",
+                },
+                "pinMap": {
+                    "type": ["object", "null"],
+                    "additionalProperties": {"type": "string", "minLength": 1},
+                    "description": "Overrides the geometric pin mapping: this part's pin number to the partner's.",
+                },
+            },
+            ("component_id", "other_id"),
+        ),
+        route=("patch", "/api/v1/catalog/components/{component_id}/mates-with/{other_id}"),
+        args=_pair_args,
+        annotations=write_annotations(idempotent=True),
+        action="catalog_write",
+    )
+)
+
