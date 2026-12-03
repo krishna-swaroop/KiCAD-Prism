@@ -179,6 +179,19 @@ class Client(GeneratedClient):
 
     # -- helpers ---------------------------------------------------------
 
+    def download_job_artifact(self, job_id: str) -> bytes:
+        """A completed job's artifact as bytes (a PDF, a CSV, an archive)."""
+
+        url = self.base_url + "/api/v1/jobs/" + quote(str(job_id), safe="") + "/artifact"
+        headers = {"Accept": "*/*"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        status, _headers, body = self._transport("GET", url, headers, None)
+        if status >= 400:
+            detail, code = _error_parts(_decode(body), status)
+            raise PrismError(status, code, detail)
+        return body if isinstance(body, bytes) else str(body or "").encode("utf-8")
+
     def iter_events(self, after: int = 0) -> Iterator[dict[str, Any]]:
         """Yield the event log from ``after``, following ``next`` until it ends."""
 

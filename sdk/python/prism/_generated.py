@@ -7049,6 +7049,16 @@ class SystemCreate(TypedDict, total=False):
     name: str
 
 
+class SystemIcdQueued(TypedDict, total=True):
+    job_id: str
+    status: str
+
+
+class SystemIcdRequest(TypedDict, total=False):
+    format: str
+    release: int | None
+
+
 class SystemOps(TypedDict, total=False):
     dryRun: bool
     ops: list[dict[str, Any]]
@@ -9125,6 +9135,16 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/ssh-key/generate",
             body=body,
+        )
+
+    def generate_system_icd(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemIcdQueued:
+        """Queue a system's interface control document (PDF or CSV)"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/icd",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
         )
 
     def generate_webgpu_3d(self, project_id: str, *, body: dict[str, Any] | None = None) -> WebGpu3dGenerated:

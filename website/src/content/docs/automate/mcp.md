@@ -125,6 +125,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `create_system` | creates an empty System Builder system, optionally in a project folder | `design:write` |
 | `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result and the findings it raises and clears without storing anything. A refused op names its index and reason. | `design:write` |
 | `release_system` | freezes a system at the revision it read as its next numbered release; refused with the blockers while a board is pending, an error is open or a package contains the system |
+| `generate_system_icd` | queues a system's interface control document for the revision it read or a release, as a PDF or CSV; poll `get_job`, then download the job's artifact |
 | `delete_system` | deletes a system at the revision it read; its releases stay | `design:write` |
 | `add_comment` | comments on a component, a net, a schematic sheet or one comparison change, with an optional class and severity. Prism places the comment from the design at that revision, not from coordinates. | `comments:write` |
 | `reply_to_comment` | replies in an existing thread | `comments:write` |

@@ -38,6 +38,7 @@ A webhook posts one signed JSON request to your service for each event you choos
 | `release.candidate_built`, `release.approved` | a Release Studio candidate built, or a person approved it |
 | `system.revised` | a System Builder system was changed; `data` holds `systemId` and the new `revision` |
 | `system.released` | a System Builder system was released; `data` holds `systemId`, the release `number` and the `revision` it froze |
+| `system.icd-ready` | a system's ICD finished; `data` holds `systemId`, `jobId`, `format` and the `release` or `revision` it describes |
 
 ## What Prism sends
 

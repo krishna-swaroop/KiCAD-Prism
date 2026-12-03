@@ -194,6 +194,26 @@ def _release(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _icd(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _job_failed, _report_job_failure, _wait_for_job
+
+    if_match = None if args.release else _etag(client, args.system, args.revision)
+    queued = client.generate_system_icd(args.system, body={"format": args.format, "release": args.release},
+                                        if_match=if_match) or {}
+    job_id = str(queued.get("job_id") or "")
+    if not (args.wait or args.out):
+        _print_json(queued) if args.json else print(f"queued ICD job {job_id}")
+        return 0
+    job = _wait_for_job(client, job_id)
+    if _job_failed(job):
+        _report_job_failure(job)
+        return 1
+    out = Path(args.out or f"{args.system}-icd.{args.format}")
+    out.write_bytes(client.download_job_artifact(job_id))
+    _print_json({"jobId": job_id, "path": str(out)}) if args.json else print(f"wrote {out}")
+    return 0
+
+
 def _plan(text: str) -> list[dict[str, Any]]:
     """A plan file (or ``-`` for stdin): a JSON list of ops, or ``{"ops": [...]}``."""
 
@@ -295,6 +315,16 @@ def register(commands: Any) -> None:
     release.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
     release.add_argument("--json", action="store_true", help="print the raw JSON")
     release.set_defaults(handler=_release)
+
+    icd = actions.add_parser("icd", help="The interface control document: PDF, or CSV pin rows")
+    icd.add_argument("system", help="system id")
+    icd.add_argument("--release", type=int, help="a release number (default: the current revision)")
+    icd.add_argument("--format", choices=("pdf", "csv"), default="pdf")
+    icd.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
+    icd.add_argument("--wait", action="store_true", help="wait for the job and download the file")
+    icd.add_argument("--out", help="where to write it (implies --wait; default: <system>-icd.<format>)")
+    icd.add_argument("--json", action="store_true", help="print the raw JSON")
+    icd.set_defaults(handler=_icd)
 
     apply = actions.add_parser("apply", help="Apply a plan of ops, all or nothing")
     apply.add_argument("system", help="system id")

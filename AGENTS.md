@@ -196,7 +196,8 @@ resolution) →
 
 **Connect boards into a system**
 System Builder V4 (`PRISM_SYSTEMS_ENABLED`): `backend/app/api/systems.py` →
-`backend/app/systems/store.py` (documents, ETags, audit, releases) and
+`backend/app/systems/store.py` (documents, ETags, audit, releases),
+`backend/app/systems/icd.py` + `backend/app/systems/icd_job.py` (the ICD job) and
 `backend/app/systems/engine.py`, which gathers sources and calls
 `prism-kicad system` (`native/src/rs/prism-systems`: ops, derivation, trace,
 change review, releases and the cycle guard; cli-spec.md §5.11). Engine logic
