@@ -1,0 +1,42 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import type { SystemRecord, SystemView } from "./api";
+import { SystemProperties } from "./system-properties";
+
+const system: SystemRecord = { id: "sys_1", name: "Openswitch", folderId: null, revision: 4, etag: "", document: {} };
+const pin = (number: string, net: string) => ({ number, name: null, type: null, net });
+const view: SystemView = {
+  systemId: "sys_1", revision: 4, status: "ready", retryAfterSeconds: null, counts: { error: 0, warning: 1 },
+  occurrences: [
+    { id: "car", name: "Carrier", kind: "board", status: "ready", source: { projectId: "p", commit: "c" }, connectors: [] },
+    { id: "som", name: "SoM", kind: "board", status: "ready", source: { projectId: "q", commit: "d" }, connectors: [] },
+  ],
+  connections: [{
+    id: "m1", kind: "b2b", a: { occ: "car", conn: "J202" }, b: { occ: "som", conn: "J1" }, status: "partial", basis: "catalog-pair",
+    pair: { matedGapMm: 1.5, matedGapTolMm: 0.1, keyRelation: "opposite" },
+    pins: [{ a: pin("1", "GND"), b: pin("1", "GND"), net: "n1" }],
+    unpaired: [{ side: "b", pin: pin("2", "SPARE") }],
+  }],
+  findings: [{ key: "k", code: "mate.partial", severity: "warning", message: "m1 is partly mapped", items: ["m1"], accepted: null }],
+};
+
+describe("SystemProperties", () => {
+  it("shows a b2b connection's ends, pair data and pin rows with their status", () => {
+    render(<SystemProperties system={system} view={view} selected="m1" onSelect={() => undefined} />);
+    expect(screen.getByText("Carrier / J202")).toBeTruthy();
+    expect(screen.getByText("SoM / J1")).toBeTruthy();
+    expect(screen.getByText("1.5 mm ± 0.1")).toBeTruthy();
+    expect(screen.getByText("opposite")).toBeTruthy();
+    expect(screen.getByText("Pins · 1 mapped")).toBeTruthy();
+    expect(screen.getByText("SPARE")).toBeTruthy();
+    expect(screen.getByText("unpaired")).toBeTruthy();
+  });
+
+  it("lists every finding when nothing is selected and selects its item on click", () => {
+    const onSelect = vi.fn();
+    render(<SystemProperties system={system} view={view} selected={null} onSelect={onSelect} />);
+    fireEvent.click(screen.getByText("m1 is partly mapped"));
+    expect(onSelect).toHaveBeenCalledWith("m1");
+  });
+});

@@ -25,7 +25,7 @@ export interface DocumentOccurrence {
 
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
-  connections?: { id: string }[];
+  connections?: { id: string; kind: string; a: ConnectionEnd; b: ConnectionEnd }[];
   subports?: { id: string }[];
   exports?: { id?: string; name?: string }[];
   layout?: Record<string, { x?: number; y?: number }>;
@@ -62,6 +62,31 @@ export interface ViewOccurrence extends DocumentOccurrence {
   connectors: ViewConnector[];
 }
 
+export interface ConnectionEnd {
+  occ: string;
+  conn: string;
+  subport?: string | null;
+}
+
+export interface ViewPinRow {
+  a: ViewPin;
+  b: ViewPin;
+  net: string;
+}
+
+export interface ViewConnection {
+  id: string;
+  kind: string;
+  a: ConnectionEnd;
+  b: ConnectionEnd;
+  /** `mapped`, `partial` or `unmapped`. */
+  status: string;
+  basis: string | null;
+  pair: { matedGapMm: number | null; matedGapTolMm: number | null; keyRelation: string | null } | null;
+  pins: ViewPinRow[];
+  unpaired: { side: "a" | "b"; pin: ViewPin }[];
+}
+
 export interface ViewFinding {
   key: string;
   code: string;
@@ -77,7 +102,7 @@ export interface SystemView {
   status: "ready" | "pending";
   retryAfterSeconds: number | null;
   occurrences: ViewOccurrence[];
-  connections: { id: string }[];
+  connections: ViewConnection[];
   findings: ViewFinding[];
   counts: Record<string, number>;
 }
@@ -161,10 +186,20 @@ export function newOccurrenceId(name: string, used: Set<string>): string {
 }
 
 /** KiCad's schematic grid (50 mil): layout positions are sheet millimetres on it. */
-export const SHEET_GRID_MM = 1.27;
-
 export function snap(value: number): number {
-  return Math.round(Math.round(value / SHEET_GRID_MM) * SHEET_GRID_MM * 100) / 100;
+  return Math.round(Math.round(value / 1.27) * 1.27 * 100) / 100;
+}
+
+/** The ops that move occurrences to new top-left corners (millimetres). */
+export function moveOps(moves: Record<string, { x: number; y: number }>): Record<string, unknown>[] {
+  return [{ op: "set-layout", items: Object.fromEntries(Object.entries(moves).map(([id, at]) => [id, { x: snap(at.x), y: snap(at.y) }])) }];
+}
+
+/** An unused connection id: m1, m2, … */
+export function newConnectionId(used: Set<string>): string {
+  for (let n = 1; ; n += 1) {
+    if (!used.has(`m${n}`)) return `m${n}`;
+  }
 }
 
 /** The ops that place an addable at a point on the sheet (millimetres). */
