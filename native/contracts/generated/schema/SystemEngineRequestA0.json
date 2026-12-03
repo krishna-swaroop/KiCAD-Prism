@@ -75,6 +75,10 @@
                 "nesting": {
                     "$ref": "#/$defs/SystemNesting",
                     "description": "Where the system sits among releases; present, a package that would contain the system itself is refused (`cycle`)."
+                },
+                "sources": {
+                    "$ref": "#/$defs/SystemSources",
+                    "description": "The document's sources; present, a B2B connection to a connector whose mount is `cable` is refused (`cable-connector`, D32)."
                 }
             },
             "required": [

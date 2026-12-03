@@ -274,6 +274,13 @@
                     },
                     "description": "Exports, in document order."
                 },
+                "subportSuggestions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemSubportSuggestion"
+                    },
+                    "description": "Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted."
+                },
                 "findings": {
                     "type": "array",
                     "items": {
@@ -292,6 +299,7 @@
                 "connections",
                 "nets",
                 "exports",
+                "subportSuggestions",
                 "findings",
                 "counts"
             ],
@@ -721,6 +729,63 @@
                 "not": {}
             },
             "description": "An export with the pins it exposes."
+        },
+        "SystemSubportSuggestion": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "description": "`sps:<occ>/<conn>/<source>`."
+                },
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "The connector."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The suggested name."
+                },
+                "basis": {
+                    "$ref": "#/$defs/SystemSubportBasis",
+                    "description": "Where it comes from."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Pin numbers, in connector order."
+                },
+                "nets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The pins' nets, in the same order."
+                },
+                "accept": {
+                    "$ref": "#/$defs/SystemSubportAccept",
+                    "description": "The op that stores it."
+                }
+            },
+            "required": [
+                "key",
+                "occ",
+                "conn",
+                "name",
+                "basis",
+                "pins",
+                "nets",
+                "accept"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A suggested sub-port (D33)."
         },
         "SystemFinding": {
             "type": "object",
@@ -1529,6 +1594,59 @@
                 "not": {}
             },
             "description": "What a release freezes for a package port."
+        },
+        "SystemSubportBasis": {
+            "type": "string",
+            "enum": [
+                "sheet",
+                "net-family"
+            ],
+            "description": "Where a suggested sub-port comes from."
+        },
+        "SystemSubportAccept": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "const": "accept-subport-suggestion",
+                    "description": "Always `accept-subport-suggestion`."
+                },
+                "key": {
+                    "type": "string",
+                    "description": "The suggestion's key."
+                },
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "The connector."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The sub-port's name."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Its pin numbers, in connector order."
+                }
+            },
+            "required": [
+                "op",
+                "key",
+                "occ",
+                "conn",
+                "name",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`."
         },
         "SystemSeverity": {
             "type": "string",

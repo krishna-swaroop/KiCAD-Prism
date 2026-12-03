@@ -1,4 +1,5 @@
-"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, map, create, delete, apply a plan).
+"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, map, sub-ports, exports,
+create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
 table by default, the raw JSON body with ``--json``. A write is sent at the
@@ -251,6 +252,62 @@ def _apply(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _subports(client: Client, args: argparse.Namespace) -> int:
+    """The stored sub-ports and the suggested ones (D33); ``--accept KEY --id ID`` stores a suggestion."""
+    from .cli import _table
+
+    if args.accept and not args.id:
+        print("--accept needs --id, the new sub-port's id", file=sys.stderr)
+        return 2
+    system = client.get_system(args.system) or {}
+    view = client.get_system_view(args.system, occurrence=args.occurrence) or {}
+    suggestions = view.get("subportSuggestions") or []
+    if args.accept:
+        found = next((s for s in suggestions if s["key"] == args.accept), None)
+        if found is None:
+            print(f"no sub-port suggestion {args.accept}", file=sys.stderr)
+            return 1
+        op = {**found["accept"], "id": args.id, **({"name": args.name} if args.name else {})}
+        result = client.apply_system_ops(args.system, body={"ops": [op], "dryRun": args.dry_run},
+                                         if_match=_etag(client, args.system, args.revision)) or {}
+        if args.json:
+            _print_json(result)
+            return 0
+        state = "dry run, nothing stored" if result.get("dryRun") else f"revision {result.get('revision')}"
+        print(f"{args.id} {op['name']} on {op['occ']}/{op['conn']}: {state}")
+        return 0
+    stored = [s for s in (system.get("document") or {}).get("subports") or []
+              if not args.occurrence or s["occ"] == args.occurrence]
+    if args.json:
+        _print_json({"subports": stored, "suggestions": suggestions})
+        return 0
+    _table(["ID", "NAME", "CONNECTOR", "PINS"],
+           ([s["id"], s["name"], f"{s['occ']}/{s['conn']}", " ".join(s["pins"])] for s in stored))
+    print()
+    _table(["SUGGESTION", "NAME", "BASIS", "PINS"],
+           ([s["key"], s["name"], s["basis"], " ".join(s["pins"])] for s in suggestions))
+    return 0
+
+
+def _exports(client: Client, args: argparse.Namespace) -> int:
+    """The system's interface (D31): each export, its end and the pins it exposes."""
+    from .cli import _table
+
+    view = client.get_system_view(args.system) or {}
+    exports = view.get("exports") or []
+    if args.json:
+        _print_json(exports)
+        return 0
+
+    def end(e: dict[str, Any]) -> str:
+        text = f"{e['occ']}/{e['conn']}"
+        return f"{text}/{e['subport']}" if e.get("subport") else text
+
+    _table(["ID", "NAME", "END", "PINS"],
+           ([x["id"], x["name"], end(x["end"]), str(len(x.get("pins") or []))] for x in exports))
+    return 0
+
+
 def register(commands: Any) -> None:
     systems = commands.add_parser("systems", help="System Builder systems")
     actions = systems.add_subparsers(dest="action", required=True)
@@ -305,6 +362,22 @@ def register(commands: Any) -> None:
     trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")
     trace.add_argument("--json", action="store_true", help="print the raw JSON")
     trace.set_defaults(handler=_trace)
+
+    subports = actions.add_parser("subports", help="Sub-ports and the ones the boards' nets suggest")
+    subports.add_argument("system", help="system id")
+    subports.add_argument("--occurrence", help="only this occurrence")
+    subports.add_argument("--accept", metavar="KEY", help="store this suggestion (needs --id)")
+    subports.add_argument("--id", help="the new sub-port's id, such as sp1")
+    subports.add_argument("--name", help="its name (default: the suggested one)")
+    subports.add_argument("--revision", type=int, help="the system revision you read (default: current)")
+    subports.add_argument("--dry-run", action="store_true", help="show the result without storing it")
+    subports.add_argument("--json", action="store_true", help="print the raw JSON")
+    subports.set_defaults(handler=_subports)
+
+    exports = actions.add_parser("exports", help="The system's interface: its exports and their pins")
+    exports.add_argument("system", help="system id")
+    exports.add_argument("--json", action="store_true", help="print the raw JSON")
+    exports.set_defaults(handler=_exports)
 
     create = actions.add_parser("create", help="Create an empty system")
     create.add_argument("name")

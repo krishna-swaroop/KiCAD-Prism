@@ -197,10 +197,12 @@ class SystemStore:
             conn.commit()
 
     def apply(self, role: Role, system_id: str, ops: list[Any], *, expected_revision: Optional[int], dry_run: bool,
-              actor: str, actor_type: str, now: str) -> dict[str, Any]:
+              actor: str, actor_type: str, now: str,
+              read_sources: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None) -> dict[str, Any]:
         """Apply ``ops`` atomically; with ``dry_run``, return the result without storing it.
 
-        A batch that leaves the document unchanged stores nothing and keeps the revision.
+        A batch that leaves the document unchanged stores nothing and keeps the revision. With
+        ``read_sources`` (``Engine.sources``), a batch that connects reads its connectors' mounts (D32).
         """
         if not isinstance(ops, list) or not ops:
             raise errors.Invalid("ops must be a non-empty list")
@@ -211,9 +213,12 @@ class SystemStore:
             revision = int(row["revision"])
             if expected_revision is not None and expected_revision != revision:
                 raise StaleSystem(system_id, revision)
+            occurrences = system_document.placed(row["document"], ops) if read_sources else None
+            sources = read_sources(occurrences) if read_sources and occurrences else None
             try:
                 updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now,
-                                                    run=self._run_engine, nesting=_nesting(conn, system_id))
+                                                    run=self._run_engine, nesting=_nesting(conn, system_id),
+                                                    sources=sources)
             except OpRefused as refused:
                 raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
             changed = updated != row["document"]

@@ -20,7 +20,7 @@ from typing import Any
 from app.systems.engine import run_cli
 
 REAL = os.environ.get("PRISM_TEST_REAL_SYSTEM_ENGINE") == "1"
-_LATER = {"accept-suggestions", "accept-subport-suggestion"}
+_LATER = {"accept-suggestions"}
 _SEVERITIES = ("error", "warning", "info")
 
 
@@ -86,7 +86,7 @@ class FakeEngine:
                                  "message": occ["name"], "items": [occ["id"]], "accepted": None})
         counts = {s: sum(f["severity"] == s for f in findings) for s in _SEVERITIES}
         return {"status": "pending" if pending else "ready", "occurrences": [], "connections": [], "nets": [],
-                "exports": [], "findings": findings, "counts": {**counts, "accepted": 0}}
+                "exports": [], "subportSuggestions": [], "findings": findings, "counts": {**counts, "accepted": 0}}
 
     def _view(self, operation: dict[str, Any]) -> dict[str, Any]:
         after = self._derive(json.loads(operation["document"]), operation["sources"])

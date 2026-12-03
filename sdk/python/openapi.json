@@ -39833,7 +39833,7 @@
       },
       "SystemView": {
         "additionalProperties": true,
-        "description": "The derived view (design note \u00a75): occurrences, connections, system nets, exports, findings.",
+        "description": "The derived view (design note \u00a75): occurrences, connections, system nets, exports, sub-port suggestions\n(D33, each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``), findings.",
         "properties": {
           "connections": {
             "items": {
@@ -39908,6 +39908,15 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "subportSuggestions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Subportsuggestions",
+            "type": "array"
           },
           "systemId": {
             "title": "Systemid",

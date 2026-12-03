@@ -2987,6 +2987,227 @@ pub struct SystemStatusChange {
     ///Its status after; null when it no longer exists.
     pub after: ::std::option::Option<SystemConnectionStatus>,
 }
+///The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "key",
+///    "name",
+///    "occ",
+///    "op",
+///    "pins"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "key": {
+///      "description": "The suggestion's key.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The sub-port's name.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "Always `accept-subport-suggestion`.",
+///      "type": "string",
+///      "const": "accept-subport-suggestion"
+///    },
+///    "pins": {
+///      "description": "Its pin numbers, in connector order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSubportAccept {
+    ///Always `accept-subport-suggestion`.
+    pub op: ::std::string::String,
+    ///The suggestion's key.
+    pub key: ::std::string::String,
+    ///The occurrence.
+    pub occ: ::std::string::String,
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The sub-port's name.
+    pub name: ::std::string::String,
+    ///Its pin numbers, in connector order.
+    pub pins: ::std::vec::Vec<::std::string::String>,
+}
+///Where a suggested sub-port comes from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a suggested sub-port comes from.",
+///  "type": "string",
+///  "enum": [
+///    "sheet",
+///    "net-family"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemSubportBasis {
+    #[serde(rename = "sheet")]
+    Sheet,
+    #[serde(rename = "net-family")]
+    NetFamily,
+}
+impl ::std::fmt::Display for SystemSubportBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sheet => f.write_str("sheet"),
+            Self::NetFamily => f.write_str("net-family"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemSubportBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sheet" => Ok(Self::Sheet),
+            "net-family" => Ok(Self::NetFamily),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A suggested sub-port (D33).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A suggested sub-port (D33).",
+///  "type": "object",
+///  "required": [
+///    "accept",
+///    "basis",
+///    "conn",
+///    "key",
+///    "name",
+///    "nets",
+///    "occ",
+///    "pins"
+///  ],
+///  "properties": {
+///    "accept": {
+///      "description": "The op that stores it.",
+///      "$ref": "#/$defs/SystemSubportAccept"
+///    },
+///    "basis": {
+///      "description": "Where it comes from.",
+///      "$ref": "#/$defs/SystemSubportBasis"
+///    },
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "key": {
+///      "description": "`sps:<occ>/<conn>/<source>`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The suggested name.",
+///      "type": "string"
+///    },
+///    "nets": {
+///      "description": "The pins' nets, in the same order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "occ": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "pins": {
+///      "description": "Pin numbers, in connector order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSubportSuggestion {
+    ///`sps:<occ>/<conn>/<source>`.
+    pub key: ::std::string::String,
+    ///The occurrence.
+    pub occ: ::std::string::String,
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The suggested name.
+    pub name: ::std::string::String,
+    ///Where it comes from.
+    pub basis: SystemSubportBasis,
+    ///Pin numbers, in connector order.
+    pub pins: ::std::vec::Vec<::std::string::String>,
+    ///The pins' nets, in the same order.
+    pub nets: ::std::vec::Vec<::std::string::String>,
+    ///The op that stores it.
+    pub accept: SystemSubportAccept,
+}
 ///Every pin joined to one pin.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3254,7 +3475,8 @@ pub struct SystemUnpairedPin {
 ///    "findings",
 ///    "nets",
 ///    "occurrences",
-///    "status"
+///    "status",
+///    "subportSuggestions"
 ///  ],
 ///  "properties": {
 ///    "connections": {
@@ -3299,6 +3521,13 @@ pub struct SystemUnpairedPin {
 ///    "status": {
 ///      "description": "Whether every source was read.",
 ///      "$ref": "#/$defs/SystemViewStatus"
+///    },
+///    "subportSuggestions": {
+///      "description": "Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemSubportSuggestion"
+///      }
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3318,6 +3547,9 @@ pub struct SystemView {
     pub nets: ::std::vec::Vec<SystemNet>,
     ///Exports, in document order.
     pub exports: ::std::vec::Vec<SystemExport>,
+    ///Sub-ports the boards' nets suggest (D33), by occurrence and connector order; never stored until accepted.
+    #[serde(rename = "subportSuggestions")]
+    pub subport_suggestions: ::std::vec::Vec<SystemSubportSuggestion>,
     ///Findings, ordered worst first, then by key.
     pub findings: ::std::vec::Vec<SystemFinding>,
     ///Finding counts.
