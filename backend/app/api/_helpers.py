@@ -61,7 +61,7 @@ _REMOTE_REPOSITORY_KINDS = frozenset({"project_import", "project_analyze"})
 def authorize_job_read(job: dict, user: AuthenticatedUser) -> None:
     """Who may see a job: whoever may see its subject (D6). Project jobs follow
     the project, imports whoever may import, catalog
-    jobs the catalog roles, a system's ICD whoever may see the system; a job with none of these its requester or an admin.
+    jobs the catalog roles, a system's ICD or harness drawing whoever may see the system; a job with none of these its requester or an admin.
 
     Never the requester alone where enqueue deduplicates: a second reader gets
     the first requester's job id."""
@@ -73,8 +73,8 @@ def authorize_job_read(job: dict, user: AuthenticatedUser) -> None:
         if not policy.role_allows(user.role, "catalog_read"):
             raise HTTPException(status_code=403, detail="Catalog read access required")
         return
-    if job.get("kind") == "system_icd":
-        # Whoever may see the system: a release's ICD is shared by everyone who asks for it.
+    if job.get("kind") in ("system_icd", "system_harness_drawing"):
+        # Whoever may see the system: a release's ICD or drawing is shared by everyone who asks for it.
         from app.systems.store import SystemStore
 
         SystemStore().read(user.role, str((job.get("payload") or {}).get("system_id") or ""))

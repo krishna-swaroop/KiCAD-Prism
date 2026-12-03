@@ -452,6 +452,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | D45 | **A release is a frozen, numbered snapshot that other systems nest.** `POST /systems/{id}/releases` (`If-Match`, optional `label`) stores the document, each occurrence's exact source (full commits), the view and `contains`, every system its packages contain at any depth (workspace migration 148), as the next number; `ws_system_releases` refuses updates. It is refused, 422 `system_release_blocked` with `blockers`, while a board is pending, an error is open or a package contains the system. Ops that would place or move a package containing the system itself are refused with reason `cycle`. Each release is audited and announced as `system.released`. MCP `list_system_releases`, `release_system`; CLI `prism systems releases`, `release`. |
 | D46 | **A system's ICD is a job per format.** `POST /systems/{id}/icd` (`format` pdf or csv, optional `release`; `If-Match` pins the revision) queues `system_icd` and returns `job_id`; the file is the job's artifact (`GET /jobs/{id}/artifact`), visible to whoever may see the system. A release's ICD is laid out from what the release froze and reused per release and format; the current revision's is derived when the job runs and fails if the system moved on. The view lists each connection's `unpaired` pins so the ICD shows them; layout is Release Studio's drawing sheets. Completion is announced as `system.icd-ready`. MCP `generate_system_icd`; CLI `prism systems icd`. |
 | D47 | **The Add palette is one search.** `GET /systems/addables?q=&system=` lists visible projects (each with its branch tip), released devices that pass the device check (when the caller may read the catalog) and the latest release of each visible system, every item with the `source` an `add-occurrence` op pins. With `system`, that system and every release containing it are left out, so the palette offers no cycle. MCP `search_system_addables`; CLI `prism systems addables`. |
+| D48 | **Harness outputs are read routes and one job.** `GET /systems/{id}/harnesses/{hid}/wirelist` and `/bom` (`format` json or csv, optional `release`) lay out the view's harness; `POST /systems/{id}/harnesses/{hid}/drawing` queues `system_harness_drawing`, a PDF laid out like the ICD (a release's is reused per release and harness) and announced as `system.harness-drawing-ready`. The ICD gains one wire table per harness. MCP `system_wire_list`, `system_harness_bom`, `generate_harness_drawing`; CLI `prism systems wirelist`, `bom`, `drawing`. |
 
 ### 15.2 Tools
 
@@ -464,6 +465,9 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | `list_systems` | read | `GET /systems` (D41) |
 | `get_system` | read | `GET /systems/{id}` |
 | `system_view` | read | `GET /systems/{id}/view` (D42) |
+| `system_wire_list` | read | `GET /systems/{id}/harnesses/{hid}/wirelist` (D48) |
+| `system_harness_bom` | read | `GET /systems/{id}/harnesses/{hid}/bom` |
+| `generate_harness_drawing` | write, `design_write` | `POST /systems/{id}/harnesses/{hid}/drawing` with `If-Match` |
 | `trace_system_net` | read | `GET /systems/{id}/trace` |
 | `system_changes` | read | `GET /systems/{id}/changes` (D43); accepting is the `accept-change` op |
 | `create_system` | write, `design_write` | `POST /systems` |

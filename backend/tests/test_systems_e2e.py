@@ -250,7 +250,7 @@ class SystemsEndToEndTests(unittest.TestCase):
         with self.scratch.connection() as conn:
             revision = conn.execute("SELECT revision FROM ws_systems WHERE id = %s",
                                     (self.system_id,)).fetchone()["revision"]
-            document = icd_job._of_revision(conn, self.system_id, int(revision))
+            document = icd_job.of_revision(conn, self.system_id, int(revision))
         table = list(csv.DictReader(io.StringIO(icd.render(document, "csv").decode("utf-8"))))
         self.assertEqual(len(table), 240)
         self.assertTrue(icd.render(document, "pdf").startswith(b"%PDF"))

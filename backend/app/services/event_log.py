@@ -41,6 +41,7 @@ EVENT_KINDS: tuple[str, ...] = (
     "system.revised",
     "system.released",
     "system.icd-ready",
+    "system.harness-drawing-ready",
 )
 
 #: The channel the live socket listens on. Payload: the event id as text.

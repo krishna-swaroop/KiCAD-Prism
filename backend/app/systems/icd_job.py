@@ -62,7 +62,7 @@ def queue(system: Mapping[str, Any], *, fmt: str, release: int | None, requested
     return {"job_id": str(job["job_id"]), "status": str(job.get("status") or "queued")}
 
 
-def _of_release(conn: Any, system_id: str, number: int) -> icd.Icd:
+def of_release(conn: Any, system_id: str, number: int) -> icd.Icd:
     row = conn.execute(
         """
         SELECT r.number, r.label, r.resolved, r.view, r.released_at, s.name
@@ -78,7 +78,7 @@ def _of_release(conn: Any, system_id: str, number: int) -> icd.Icd:
                    date=row["released_at"].date().isoformat(), sources=row["resolved"] or [], view=row["view"] or {})
 
 
-def _of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
+def of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
     from app.services.job_runtime import RetryableJobError
 
     row = conn.execute("SELECT id, name, document, revision, updated_at FROM ws_systems WHERE id = %s",
@@ -119,8 +119,8 @@ def run_job(context: Any) -> Any:
     system_id, fmt = str(payload["system_id"]), str(payload["format"])
     release = payload.get("release")
     with _connect() as conn:
-        document = (_of_release(conn, system_id, int(release)) if release is not None
-                    else _of_revision(conn, system_id, int(payload["revision"])))
+        document = (of_release(conn, system_id, int(release)) if release is not None
+                    else of_revision(conn, system_id, int(payload["revision"])))
     context.check_cancelled()
     path = context.staging_dir / f"icd.{fmt}"
     path.write_bytes(icd.render(document, fmt))
@@ -137,5 +137,5 @@ def run_job(context: Any) -> Any:
 SYSTEM_ICD = JobKind(JOB_KIND, run_job, priority=PRIORITY, max_attempts=5)
 JOB_KINDS = (SYSTEM_ICD,)
 
-__all__ = ["EVENT_ICD_READY", "JOB_KIND", "JOB_KINDS", "ReleaseNotFound", "SYSTEM_ICD", "artifact_key", "queue",
-           "run_job"]
+__all__ = ["EVENT_ICD_READY", "JOB_KIND", "JOB_KINDS", "ReleaseNotFound", "SYSTEM_ICD", "artifact_key", "of_release",
+           "of_revision", "queue", "run_job"]

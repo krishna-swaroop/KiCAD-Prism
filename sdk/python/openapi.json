@@ -39279,6 +39279,90 @@
         "title": "SystemAddablePage",
         "type": "object"
       },
+      "SystemBomRow": {
+        "properties": {
+          "assembly": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assembly"
+          },
+          "awg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awg"
+          },
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Colour"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mpn"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "unknown_length": {
+            "title": "Unknown Length",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assembly",
+          "kind",
+          "mpn",
+          "quantity",
+          "unit",
+          "awg",
+          "colour",
+          "refs",
+          "unknown_length"
+        ],
+        "title": "SystemBomRow",
+        "type": "object"
+      },
       "SystemChanges": {
         "description": "Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it.",
         "properties": {
@@ -39337,6 +39421,68 @@
           "name"
         ],
         "title": "SystemCreate",
+        "type": "object"
+      },
+      "SystemDrawingQueued": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "SystemDrawingQueued",
+        "type": "object"
+      },
+      "SystemDrawingRequest": {
+        "properties": {
+          "release": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          }
+        },
+        "title": "SystemDrawingRequest",
+        "type": "object"
+      },
+      "SystemHarnessBom": {
+        "properties": {
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemBomRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "name",
+          "items"
+        ],
+        "title": "SystemHarnessBom",
         "type": "object"
       },
       "SystemIcdQueued": {
@@ -39945,6 +40091,159 @@
           "counts"
         ],
         "title": "SystemView",
+        "type": "object"
+      },
+      "SystemWireList": {
+        "properties": {
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemWireRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "name",
+          "items"
+        ],
+        "title": "SystemWireList",
+        "type": "object"
+      },
+      "SystemWireRow": {
+        "properties": {
+          "awg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awg"
+          },
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "from_cavity": {
+            "title": "From Cavity",
+            "type": "string"
+          },
+          "from_connector": {
+            "title": "From Connector",
+            "type": "string"
+          },
+          "from_occurrence": {
+            "title": "From Occurrence",
+            "type": "string"
+          },
+          "from_pin_name": {
+            "title": "From Pin Name",
+            "type": "string"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "route": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Route",
+            "type": "array"
+          },
+          "segments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          },
+          "to_cavity": {
+            "title": "To Cavity",
+            "type": "string"
+          },
+          "to_connector": {
+            "title": "To Connector",
+            "type": "string"
+          },
+          "to_occurrence": {
+            "title": "To Occurrence",
+            "type": "string"
+          },
+          "to_pin_name": {
+            "title": "To Pin Name",
+            "type": "string"
+          },
+          "twist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twist"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "wire": {
+            "title": "Wire",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wire",
+          "signal",
+          "from_occurrence",
+          "from_connector",
+          "from_cavity",
+          "from_pin_name",
+          "to_occurrence",
+          "to_connector",
+          "to_cavity",
+          "to_pin_name",
+          "awg",
+          "colour",
+          "type",
+          "twist",
+          "length_mm",
+          "route",
+          "segments"
+        ],
+        "title": "SystemWireRow",
         "type": "object"
       },
       "TaskRun": {
@@ -70509,6 +70808,269 @@
           }
         },
         "summary": "Review a system's available changes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/bom": {
+      "get": {
+        "operationId": "get_harness_bom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A release number; absent for the current revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A release number; absent for the current revision.",
+              "title": "Release"
+            }
+          },
+          {
+            "description": "json, or csv for a spreadsheet.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "json, or csv for a spreadsheet.",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHarnessBom"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system, release or harness."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A harness's bill of materials, per assembly (JSON or CSV)",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/drawing": {
+      "post": {
+        "operationId": "generate_harness_drawing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system's etag; the drawing is refused if the system moved on.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system's etag; the drawing is refused if the system moved on.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemDrawingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemDrawingQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system, release or harness."
+          },
+          "412": {
+            "description": "If-Match names an older revision."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Queue a harness drawing (PDF)",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/wirelist": {
+      "get": {
+        "operationId": "get_harness_wire_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A release number; absent for the current revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A release number; absent for the current revision.",
+              "title": "Release"
+            }
+          },
+          {
+            "description": "json, or csv for a spreadsheet.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "json, or csv for a spreadsheet.",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemWireList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system, release or harness."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A harness's wire list (JSON or CSV)",
         "tags": [
           "systems"
         ]

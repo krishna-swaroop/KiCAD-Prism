@@ -1,0 +1,148 @@
+"""A system harness's outputs (PHASE2-DESIGN §5): the wire list and BOM, as JSON or CSV, and the drawing job.
+
+Each reads the view: the current revision's, derived now, or what a release
+froze (``release``). A view whose boards are still being prepared answers 202
+with ``Retry-After``, as ``GET /view`` does.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Response
+from pydantic import BaseModel, Field
+
+from app.core.security import AuthenticatedUser, require_designer, require_viewer
+from app.systems import harness_docs, harness_job, icd_job, store as system_store
+from app.api.systems import _expected, _store, _view_service
+
+router = APIRouter(prefix="/api/systems", tags=["systems"])
+_RELEASE = Query(default=None, ge=1, description="A release number; absent for the current revision.")
+_FORMAT = Query(default="json", description="json, or csv for a spreadsheet.")
+
+
+class SystemWireRow(BaseModel):
+    wire: str
+    signal: str
+    from_occurrence: str
+    from_connector: str
+    from_cavity: str
+    from_pin_name: str
+    to_occurrence: str
+    to_connector: str
+    to_cavity: str
+    to_pin_name: str
+    awg: int | None
+    colour: str
+    type: str | None
+    twist: str | None
+    #: Null until every bundle on the wire's route has a length.
+    length_mm: float | None
+    #: Bundle ids from the wire's first end to its second.
+    route: list[str]
+    #: One per assembly the wire runs through: ``w1``, or ``w1.1`` and ``w1.2`` across a patch.
+    segments: list[str]
+
+
+class SystemWireList(BaseModel):
+    harness: str
+    name: str
+    items: list[SystemWireRow]
+
+
+class SystemBomRow(BaseModel):
+    assembly: str | None
+    #: ``housing``, ``contact``, ``backshell``, ``patch-plug``, ``patch-receptacle`` or ``wire``.
+    kind: str
+    mpn: str | None
+    quantity: float
+    #: ``pcs``, or ``mm`` for wire.
+    unit: str
+    awg: int | None
+    colour: str | None
+    refs: list[str]
+    #: Wires of this line whose length is still unknown, left out of ``quantity``.
+    unknown_length: int
+
+
+class SystemHarnessBom(BaseModel):
+    harness: str
+    name: str
+    items: list[SystemBomRow]
+
+
+class SystemDrawingRequest(BaseModel):
+    #: A release number; absent for the revision read.
+    release: int | None = Field(default=None, ge=1)
+
+
+class SystemDrawingQueued(BaseModel):
+    job_id: str
+    status: str
+
+
+def _view(user: AuthenticatedUser, system_id: str, release: int | None, response: Response) -> dict[str, Any]:
+    if release is not None:
+        view = _store.release_view(user.role, system_id, release)
+        if view is None:
+            raise icd_job.ReleaseNotFound()
+        return view
+    system = _store.read(user.role, system_id)
+    view = _view_service().view(system)
+    response.headers["ETag"] = system["etag"]
+    if view["status"] == "pending":
+        response.status_code = 202
+        response.headers["Retry-After"] = str(view["retryAfterSeconds"])
+    return view
+
+
+def _rows(user: AuthenticatedUser, system_id: str, harness_id: str, release: int | None, fmt: str,
+          response: Response, rows: Callable[[Any], list[dict[str, Any]]], columns: tuple[str, ...],
+          suffix: str) -> Any:
+    h = harness_docs.harness(_view(user, system_id, release, response), harness_id)
+    items = rows(h)
+    if fmt == "csv":
+        name = f"{system_id}-{harness_id}-{suffix}.csv"
+        headers = {k: v for k, v in response.headers.items() if k.lower() in ("etag", "retry-after")}
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+        return Response(content=harness_docs.csv_text(columns, items), media_type="text/csv; charset=utf-8",
+                        status_code=response.status_code or 200, headers=headers)
+    return {"harness": h["id"], "name": h["name"], "items": items}
+
+
+_NOT_FOUND = {404: {"description": "No such system, release or harness."}}
+
+
+@router.get("/{system_id}/harnesses/{harness_id}/wirelist", response_model=SystemWireList, responses=_NOT_FOUND,
+            summary="A harness's wire list (JSON or CSV)")
+def get_harness_wire_list(system_id: str, harness_id: str, response: Response, release: int | None = _RELEASE,
+                          format: Literal["json", "csv"] = _FORMAT,
+                          user: AuthenticatedUser = Depends(require_viewer)):
+    return _rows(user, system_id, harness_id, release, format, response, harness_docs.wire_rows,
+                 harness_docs.WIRE_COLUMNS, "wires")
+
+
+@router.get("/{system_id}/harnesses/{harness_id}/bom", response_model=SystemHarnessBom, responses=_NOT_FOUND,
+            summary="A harness's bill of materials, per assembly (JSON or CSV)")
+def get_harness_bom(system_id: str, harness_id: str, response: Response, release: int | None = _RELEASE,
+                    format: Literal["json", "csv"] = _FORMAT, user: AuthenticatedUser = Depends(require_viewer)):
+    return _rows(user, system_id, harness_id, release, format, response, harness_docs.bom_rows,
+                 harness_docs.BOM_COLUMNS, "bom")
+
+
+@router.post("/{system_id}/harnesses/{harness_id}/drawing", response_model=SystemDrawingQueued, status_code=202,
+             summary="Queue a harness drawing (PDF)",
+             responses={**_NOT_FOUND, 412: {"description": "If-Match names an older revision."}})
+def generate_harness_drawing(system_id: str, harness_id: str, body: SystemDrawingRequest,
+                             if_match: str | None = Header(
+                                 default=None, alias="If-Match",
+                                 description="The system's etag; the drawing is refused if the system moved on."),
+                             user: AuthenticatedUser = Depends(require_designer)):
+    system = _store.read(user.role, system_id)
+    expected = _expected(if_match, system_id) if if_match else None
+    if expected is not None and expected != system["revision"]:
+        raise system_store.StaleSystem(system_id, system["revision"])
+    return harness_job.queue(system, harness_id=harness_id, release=body.release, requested_by=user.email)
+
+
+__all__ = ["router"]

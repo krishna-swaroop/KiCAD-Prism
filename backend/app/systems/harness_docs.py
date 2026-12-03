@@ -1,0 +1,316 @@
+"""A system harness's outputs (PHASE2-DESIGN §5, D45, D46): the wire list, the BOM and the drawing.
+
+Everything here is laid out from a view the engine derived (or a release
+froze); nothing is derived. The wire list and the BOM are rows for JSON or CSV.
+The drawing is a PDF of Release Studio A3 sheets: the formboard (the bundle tree
+with its ends, nodes and lengths), then one connector table per end, the wire
+list and the BOM. The ICD takes :func:`icd_tables`, one table per harness.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+from typing import Any, Iterable, Mapping, Sequence
+
+from app.core import errors
+from app.release_studio.documents.layout import Polyline, Rect, Table
+from app.release_studio.documents.pdf import render_pdf_pages
+from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
+
+#: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
+VERSION = 1
+FORMATS = ("json", "csv")
+TITLE = "HARNESS DRAWING"
+
+WIRE_COLUMNS = (
+    "wire", "signal", "from_occurrence", "from_connector", "from_cavity", "from_pin_name",
+    "to_occurrence", "to_connector", "to_cavity", "to_pin_name", "awg", "colour", "type", "twist",
+    "length_mm", "route", "segments",
+)
+BOM_COLUMNS = ("assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs", "unknown_length")
+
+_CONNECTOR = ("CAVITY", "SIGNAL", "WIRE", "COLOUR", "AWG")
+_CONNECTOR_WIDTHS = (16.0, 50.0, 16.0, 28.0, 12.0)
+_WIRES = ("WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOUR", "LENGTH")
+_WIRES_WIDTHS = (14.0, 40.0, 40.0, 40.0, 10.0, 24.0, 16.0)
+_BOM = ("ASSY", "KIND", "MPN", "QTY", "UNIT", "AWG", "COLOUR", "REFS")
+_BOM_WIDTHS = (12.0, 22.0, 36.0, 14.0, 10.0, 10.0, 20.0, 60.0)
+_MAX_SHEETS = 200
+
+
+class HarnessNotFound(errors.NotFound):
+    code = "system_harness_not_found"
+    default_detail = "Harness not found"
+
+
+def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
+    """The view's harness with this id."""
+
+    for found in view.get("harnesses") or []:
+        if found.get("id") == harness_id:
+            return found
+    raise HarnessNotFound()
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _number(value: Any) -> str:
+    if value is None:
+        return ""
+    number = float(value)
+    return str(int(number)) if number.is_integer() else f"{number:g}"
+
+
+def colour_name(colour: Mapping[str, Any] | None) -> str:
+    """``white/orange`` for a striped wire, ``red`` for a plain one."""
+
+    if not colour:
+        return ""
+    return f"{colour['base']}/{colour['stripe']}" if colour.get("stripe") else str(colour["base"])
+
+
+def _pin_name(end: Mapping[str, Any]) -> str:
+    return _text((end.get("pin") or {}).get("name"))
+
+
+def _occurrences(h: Mapping[str, Any]) -> dict[str, str]:
+    return {end["occ"]: end.get("occurrence") or end["occ"] for end in h.get("ends") or []}
+
+
+def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """One row per wire, in the harness's order, with both ends' pins and its derived length."""
+
+    names = _occurrences(h)
+    rows = []
+    for wire in h.get("wires") or []:
+        a, b = wire["a"], wire["b"]
+        rows.append({
+            "wire": wire["id"], "signal": wire.get("signal") or "",
+            "from_occurrence": names.get(a["occ"], a["occ"]), "from_connector": a["conn"],
+            "from_cavity": a["cavity"], "from_pin_name": _pin_name(a),
+            "to_occurrence": names.get(b["occ"], b["occ"]), "to_connector": b["conn"],
+            "to_cavity": b["cavity"], "to_pin_name": _pin_name(b),
+            "awg": wire.get("awg"), "colour": colour_name(wire.get("colour")), "type": wire.get("type"),
+            "twist": wire.get("twist"), "length_mm": wire.get("lengthMm"),
+            "route": list(wire.get("route") or []), "segments": [s["id"] for s in wire.get("segments") or []],
+        })
+    return rows
+
+
+def bom_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The harness BOM, per assembly, as the engine counted it."""
+
+    return [{
+        "assembly": line.get("assembly"), "kind": line["kind"], "mpn": line.get("mpn"),
+        "quantity": line["quantity"], "unit": line["unit"], "awg": line.get("awg"),
+        "colour": line.get("colour"), "refs": list(line.get("refs") or []),
+        "unknown_length": int(line.get("unknownLength") or 0),
+    } for line in h.get("bom") or []]
+
+
+def _cell(value: Any) -> str:
+    if isinstance(value, list):
+        return " ".join(str(v) for v in value)
+    if isinstance(value, float):
+        return _number(value)
+    return _text(value)
+
+
+def csv_text(columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> str:
+    """Rows as CSV, lists joined with spaces."""
+
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([_cell(row.get(column)) for column in columns])
+    return out.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------- tables
+
+
+def _end_label(h: Mapping[str, Any], end_id: str) -> str:
+    for end in h.get("ends") or []:
+        if end["id"] == end_id:
+            return f"{end.get('occurrence') or end['occ']} {end['conn']}"
+    return end_id
+
+
+def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
+    return f"{names.get(end['occ'], end['occ'])} {end['conn']}.{end['cavity']}"
+
+
+def _wire_table_rows(h: Mapping[str, Any]) -> tuple[tuple[str, ...], ...]:
+    names = _occurrences(h)
+    return tuple(
+        (w["id"], _wire_end(names, w["a"]), _wire_end(names, w["b"]), w.get("signal") or "",
+         _text(w.get("awg")), colour_name(w.get("colour")),
+         _number(w.get("lengthMm")) + (" mm" if w.get("lengthMm") is not None else ""))
+        for w in h.get("wires") or []
+    )
+
+
+def icd_tables(view: Mapping[str, Any]) -> list[Table]:
+    """One table per harness for the ICD (D46): from, to, signal, wire, gauge, colour, length."""
+
+    out = []
+    for h in view.get("harnesses") or []:
+        ends = " ↔ ".join(_end_label(h, e["id"]) for e in h.get("ends") or [])
+        out.append(Table(columns=_WIRES, widths=_WIRES_WIDTHS, title=f"HARNESS {h['name']} · {ends}",
+                         rows=_wire_table_rows(h) or (("—", "", "", "No wires", "", "", ""),)))
+    return out
+
+
+def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
+    wires = {w["id"]: w for w in h.get("wires") or []}
+    out = []
+    for end in h.get("ends") or []:
+        rows = []
+        for cavity in end.get("cavities") or []:
+            wire = wires.get(cavity.get("wire") or "")
+            if wire is None:
+                continue
+            rows.append((_text(cavity.get("number")), wire.get("signal") or "", wire["id"],
+                         colour_name(wire.get("colour")), _text(wire.get("awg"))))
+        parts = " · ".join(p for p in (end.get("housing"), end.get("contact")) if p)
+        title = f"{end['id'].upper()} · {_end_label(h, end['id'])}" + (f" · {parts}" if parts else "")
+        out.append(Table(columns=_CONNECTOR, widths=_CONNECTOR_WIDTHS, title=title,
+                         rows=tuple(rows) or (("—", "No wires", "", "", ""),)))
+    return out
+
+
+def _bom_table(h: Mapping[str, Any]) -> Table:
+    rows = tuple(
+        (_text(r["assembly"]), r["kind"], _text(r["mpn"]) or "—", _number(r["quantity"]), r["unit"],
+         _text(r["awg"]), _text(r["colour"]), " ".join(r["refs"]))
+        for r in bom_rows(h)
+    )
+    return Table(columns=_BOM, widths=_BOM_WIDTHS, title="BILL OF MATERIALS",
+                 rows=rows or (("—", "", "", "", "", "", "", ""),))
+
+
+# ---------------------------------------------------------------------------------------------- formboard
+
+
+def _tree(h: Mapping[str, Any]) -> tuple[dict[str, tuple[int, int]], list[str]]:
+    """Each point's (depth, row) in the bundle tree, from the first end; points outside it come last."""
+
+    points = [e["id"] for e in h.get("ends") or []] + [n["id"] for n in h.get("nodes") or []]
+    near: dict[str, list[str]] = {p: [] for p in points}
+    for bundle in h.get("bundles") or []:
+        if bundle["a"] in near and bundle["b"] in near:
+            near[bundle["a"]].append(bundle["b"])
+            near[bundle["b"]].append(bundle["a"])
+    placed: dict[str, tuple[int, int]] = {}
+    row = 0
+
+    def visit(point: str, depth: int) -> None:
+        nonlocal row
+        placed[point] = (depth, row)
+        children = [c for c in near[point] if c not in placed]
+        if not children:
+            row += 1
+        for child in children:
+            visit(child, depth + 1)
+
+    for start in points:
+        if start not in placed:
+            visit(start, 0)
+    return placed, points
+
+
+def _box_width(label: str, sub: str) -> float:
+    return max(30.0, 1.6 * max(len(label), len(sub)) + 4.0)
+
+
+def _box(builder: Any, x: float, y: float, label: str, sub: str) -> None:
+    width = _box_width(label, sub)
+    builder.rect(Rect(x - width / 2, y - 5.0, width, 10.0), width=0.35, fill="#ffffff")
+    builder.text(x, y - 0.6, label, size=2.5, anchor="middle", bold=True)
+    if sub:
+        builder.text(x, y + 3.4, sub, size=2.0, anchor="middle")
+
+
+def _dot(builder: Any, x: float, y: float, r: float) -> None:
+    steps = 16
+    builder.add(Polyline(tuple((x + r * math.cos(2 * math.pi * i / steps), y + r * math.sin(2 * math.pi * i / steps))
+                               for i in range(steps)), width=0.35, close=True, fill="#000000"))
+
+
+def _label(end: Mapping[str, Any] | None, node: Mapping[str, Any] | None, point: str) -> tuple[str, str]:
+    """A boxed point's two lines: an end's connector and parts, a patch's name and its pair."""
+
+    if end is not None:
+        return (f"{point.upper()} {end.get('occurrence') or end['occ']} {end['conn']}",
+                " · ".join(p for p in (end.get("housing"), end.get("contact")) if p))
+    if node is not None and node["kind"] == "patch":
+        return f"{node['name']} (PATCH)", " / ".join(p for p in (node.get("plug"), node.get("receptacle")) if p)
+    return "", ""
+
+
+def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str) -> Any:
+    """Sheet 1: the bundle tree laid out left to right, ends as labelled boxes, breakouts as dots,
+    patches as boxes, every bundle with its id and length."""
+
+    builder, body = blank_sheet(context, key=key, title=TITLE)
+    placed, points = _tree(h)
+    ends = {e["id"]: e for e in h.get("ends") or []}
+    nodes = {n["id"]: n for n in h.get("nodes") or []}
+    labels = {p: _label(ends.get(p), nodes.get(p), p) for p in points}
+    half = max((_box_width(*labels[p]) for p in points), default=30.0) / 2
+    area = Rect(body.x + half + 6.0, body.y + 14.0, max(body.width - 2 * half - 12.0, 1.0), body.height - 28.0)
+    depth = max((d for d, _ in placed.values()), default=0)
+    rows = max((r for _, r in placed.values()), default=0)
+    step_x = area.width / max(depth, 1)
+    step_y = min(area.height / max(rows, 1), 40.0)
+    x0 = area.x if depth else area.x + area.width / 2
+    y0 = area.y + (area.height - step_y * rows) / 2
+
+    def at(point: str) -> tuple[float, float]:
+        d, r = placed[point]
+        return x0 + d * step_x, y0 + r * step_y
+
+    for bundle in h.get("bundles") or []:
+        if bundle["a"] not in placed or bundle["b"] not in placed:
+            continue
+        (xa, ya), (xb, yb) = at(bundle["a"]), at(bundle["b"])
+        builder.line(xa, ya, xb, yb, width=0.9)
+        length = f"{_number(bundle['lengthMm'])} mm" if bundle.get("lengthMm") is not None else "length?"
+        builder.text((xa + xb) / 2, (ya + yb) / 2 - 1.6, f"{bundle['id']} · {length}", size=2.2, anchor="middle")
+    for point in points:
+        x, y = at(point)
+        if point in ends or nodes[point]["kind"] == "patch":
+            _box(builder, x, y, *labels[point])
+        else:
+            _dot(builder, x, y, 1.4)
+            builder.text(x, y + 5.0, nodes[point]["name"], size=2.2, anchor="middle")
+    return builder.build()
+
+
+def drawing(context: Mapping[str, Any], h: Mapping[str, Any]) -> bytes:
+    """The harness drawing as one PDF: the formboard, the connector tables, the wire list, the BOM."""
+
+    sheets = [formboard(context, h, key="harness-1")]
+    carried: list[Table] = [*_connector_tables(h),
+                            Table(columns=_WIRES, widths=_WIRES_WIDTHS, title="WIRE LIST",
+                                  rows=_wire_table_rows(h) or (("—", "", "", "No wires", "", "", ""),)),
+                            _bom_table(h)]
+    while carried:
+        if len(sheets) >= _MAX_SHEETS:
+            raise ValueError(f"the drawing needs more than {_MAX_SHEETS} sheets")
+        sheet, rest = continuation_sheet(context, carried, key=f"harness-{len(sheets) + 1}", title=TITLE,
+                                         deal=False)
+        if rest == carried:
+            raise ValueError(f"the table {carried[0].title!r} does not fit on a sheet")
+        sheets.append(sheet)
+        carried = list(rest)
+    return render_pdf_pages(sheets)
+
+
+__all__ = ["BOM_COLUMNS", "FORMATS", "HarnessNotFound", "VERSION", "WIRE_COLUMNS", "bom_rows", "colour_name",
+           "csv_text", "drawing", "formboard", "harness", "icd_tables", "wire_rows"]

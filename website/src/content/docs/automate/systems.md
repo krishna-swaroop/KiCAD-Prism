@@ -158,6 +158,16 @@ A length stays `null` until every bundle on the route has one. Harness findings 
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
 
+### Harness outputs
+
+| Route | Gives |
+| --- | --- |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, twist, route, segments and length |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it |
+| `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard, a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
+
+Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
+
 ## When a write is refused
 
 Nothing is stored when any op is refused. The answer says which op and why:
