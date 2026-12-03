@@ -14,7 +14,7 @@ import sys
 import time
 from typing import Any, Iterable, Sequence
 
-from . import cli_catalog
+from . import cli_catalog, cli_systems
 from .client import Client, PrismError
 
 __all__ = ["main"]
@@ -575,6 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
     push_levels.set_defaults(handler=_supply_push_levels)
 
     cli_catalog.register(commands)
+    cli_systems.register(commands)
 
     return parser
 

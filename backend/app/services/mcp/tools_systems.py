@@ -1,0 +1,150 @@
+"""System Builder V4 tools (design note §14.1). Listed only while ``PRISM_SYSTEMS_ENABLED`` is on.
+
+An agent reads a system, plans a batch of ops, sends it with ``dryRun`` to see
+the result, then applies it at the revision it read (D25, D26). A stale
+revision is refused, so the agent reads again and re-plans.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from urllib.parse import quote
+
+from app.services.mcp import invoke
+from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, register, write_annotations
+from app.services.mcp.schema import object_schema as _object
+from app.systems.store import ETAG_KIND
+
+_SYSTEMS = "/api/v1/systems"
+_SYSTEM = "/api/v1/systems/{system_id}"
+_SYSTEM_ID = {"type": "string", "minLength": 1, "description": "The system id (sys_…), from list_systems."}
+_REVISION = {"type": "integer", "minimum": 1, "description": "The revision you read with get_system."}
+
+
+def _path(system_id: Any, suffix: str = "") -> str:
+    return f"{_SYSTEMS}/{quote(str(system_id), safe='')}{suffix}"
+
+
+def _etag(system_id: Any, revision: Any) -> str:
+    return f'"{ETAG_KIND}:{system_id}:{int(revision)}"'
+
+
+register(
+    Tool(
+        name="list_systems",
+        title="List systems",
+        description="List the System Builder systems you can see, with their revision. Read one with get_system.",
+        input_schema=_object({}),
+        route=("get", _SYSTEMS),
+        args=lambda arguments: ({}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_system",
+        title="Read a system",
+        description=(
+            "Read a system's document (prism.system.v4: occurrences with their pinned sources, connections, "
+            "sub-ports, exports, dismissed suggestions, accepted findings, layout) and its revision. Plan "
+            "changes against this revision with apply_system_ops."
+        ),
+        input_schema=_object({"system_id": _SYSTEM_ID}, ("system_id",)),
+        route=("get", _SYSTEM),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="create_system",
+        title="Create a system",
+        description="Create an empty system, optionally in a project folder. Returns its id and revision 1.",
+        input_schema=_object(
+            {
+                "name": {"type": "string", "minLength": 1, "maxLength": 120},
+                "folder_id": {"type": "string", "description": "A project folder; it decides who can see the system."},
+            },
+            ("name",),
+        ),
+        route=("post", _SYSTEMS),
+        args=lambda arguments: ({}, {}, {"name": arguments["name"], "folderId": arguments.get("folder_id")}),
+        annotations=write_annotations(),
+        action="design",
+    )
+)
+
+
+async def _delete_system(app: Any, arguments: dict[str, Any], authorization: str,
+                         request: RouteRequest) -> dict[str, Any]:
+    system_id = arguments["system_id"]
+    status, raw = await request(app, "delete", _path(system_id), "", authorization, None,
+                                if_match=_etag(system_id, arguments["revision"]))
+    if not 200 <= status < 300:
+        return invoke.route_error(status, raw)
+    return invoke.success_result({"system_id": system_id, "deleted": True})
+
+
+register(
+    Tool(
+        name="delete_system",
+        title="Delete a system",
+        description=(
+            "Delete a system at the revision you read. Its releases stay, so systems that nest them keep "
+            "working. Refused when someone changed the system since."
+        ),
+        input_schema=_object({"system_id": _SYSTEM_ID, "revision": _REVISION}, ("system_id", "revision")),
+        route=("delete", _SYSTEM),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        execute=_delete_system,
+        annotations=write_annotations(destructive=True),
+        action="design",
+    )
+)
+
+
+async def _apply_system_ops(app: Any, arguments: dict[str, Any], authorization: str,
+                            request: RouteRequest) -> dict[str, Any]:
+    system_id = arguments["system_id"]
+    body = {"ops": arguments["ops"], "dryRun": bool(arguments.get("dry_run", False))}
+    status, raw = await request(app, "post", _path(system_id, "/ops"), "", authorization, body,
+                                if_match=_etag(system_id, arguments["revision"]))
+    if not 200 <= status < 300:
+        return invoke.route_error(status, raw)
+    return invoke.success_result(json.loads(raw.decode("utf-8")))
+
+
+register(
+    Tool(
+        name="apply_system_ops",
+        title="Edit a system with a batch of ops",
+        description=(
+            "Apply a batch of ops to a system at the revision you read, all or nothing. Ops: add-occurrence "
+            "(id, name, kind board|device|package, source), remove-occurrence, rename-occurrence, set-follow, "
+            "connect (id, kind b2b, a {occ, conn}, b {occ, conn}), disconnect, add-subport (id, occ, conn, name, "
+            "pins), rename-subport, set-subport-pins, delete-subport, export (id, name, end), rename-export, "
+            "unexport, dismiss-suggestion, restore-suggestion, dismiss-subport-suggestion, accept-finding (key, "
+            "note), unaccept-finding, set-layout (items). You choose the ids: lowercase, unique in the system, "
+            "never reused. Send dry_run true first to see the resulting document without storing it. A refused "
+            "op names its index and a reason; a stale revision means read again with get_system and re-plan."
+        ),
+        input_schema=_object(
+            {
+                "system_id": _SYSTEM_ID,
+                "revision": _REVISION,
+                "ops": {"type": "array", "minItems": 1, "maxItems": 500,
+                        "items": {"type": "object", "required": ["op"], "properties": {"op": {"type": "string"}}}},
+                "dry_run": {"type": "boolean", "description": "Return the result without storing it."},
+            },
+            ("system_id", "revision", "ops"),
+        ),
+        route=("post", f"{_SYSTEM}/ops"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        execute=_apply_system_ops,
+        annotations=write_annotations(),
+        action="design",
+    )
+)

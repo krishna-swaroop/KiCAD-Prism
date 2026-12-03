@@ -9,6 +9,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -489,6 +490,49 @@ class CatalogDeviceTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("q=FPA", transport.calls[0]["url"])
         self.assertIn("P1, P2", stdout)
+
+
+SYSTEM = {"etag": '"system:sys_1:3"', "id": "sys_1", "name": "Openswitch", "folderId": None, "revision": 3,
+          "createdBy": "a", "createdAt": "t", "updatedBy": "a", "updatedAt": "t",
+          "document": {"occurrences": [{"id": "obc1"}], "connections": [], "subports": [], "exports": []}}
+
+
+class SystemsTests(unittest.TestCase):
+    def test_apply_reads_the_current_etag_then_sends_the_plan_guarded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.json"
+            plan.write_text(json.dumps({"ops": [{"op": "rename-occurrence", "id": "obc1", "name": "OBC"}]}))
+            transport = QueueTransport(SYSTEM, {**SYSTEM, "revision": 3, "dryRun": True, "changed": True})
+            code, stdout, _stderr = run(["systems", "apply", "sys_1", str(plan), "--dry-run"], transport)
+        self.assertEqual(code, 0)
+        read, write = transport.calls
+        self.assertEqual((read["method"], write["method"]), ("GET", "POST"))
+        self.assertTrue(write["url"].endswith("/api/v1/systems/sys_1/ops"))
+        self.assertEqual(write["headers"]["If-Match"], '"system:sys_1:3"')
+        self.assertEqual(json.loads(write["body"])["dryRun"], True)
+        self.assertIn("dry run, nothing stored", stdout)
+
+    def test_a_named_revision_is_sent_without_reading(self) -> None:
+        transport = FakeTransport(None, status=204)
+        code, _stdout, _stderr = run(["systems", "delete", "sys_1", "--revision", "2"], transport)
+        self.assertEqual(code, 0)
+        (call,) = transport.calls
+        self.assertEqual((call["method"], call["headers"]["If-Match"]), ("DELETE", '"system:sys_1:2"'))
+
+    def test_list_and_show(self) -> None:
+        code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [SYSTEM]}))
+        self.assertEqual(code, 0)
+        self.assertIn("Openswitch", stdout)
+        code, stdout, _stderr = run(["systems", "show", "sys_1"], FakeTransport(SYSTEM))
+        self.assertIn("OCCURRENCES", stdout)
+
+    def test_a_plan_that_is_not_a_list_of_ops_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.json"
+            plan.write_text('{"ops": []}')
+            code, _stdout, stderr = run(["systems", "apply", "sys_1", str(plan)], FakeTransport(SYSTEM))
+        self.assertEqual(code, 2)
+        self.assertIn("list of ops", stderr)
 
 
 if __name__ == "__main__":

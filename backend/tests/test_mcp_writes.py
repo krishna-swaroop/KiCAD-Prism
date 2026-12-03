@@ -108,7 +108,10 @@ class RegistryContractTests(unittest.TestCase):
     """What every tool gets from the registry, whichever module declares it."""
 
     def listed(self) -> list[registry.Tool]:
-        with mock.patch.object(settings, "PRISM_MCP_OPS_ENABLED", True):
+        with (
+            mock.patch.object(settings, "PRISM_MCP_OPS_ENABLED", True),
+            mock.patch.object(settings, "PRISM_SYSTEMS_ENABLED", True),
+        ):
             return list(registry.tools())
 
     def test_supply_tools_are_listed_only_while_supply_is_on(self) -> None:

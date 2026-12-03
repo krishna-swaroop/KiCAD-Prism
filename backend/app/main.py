@@ -453,6 +453,11 @@ app.include_router(remote_provider_router, tags=["remote-provider"])
 app.include_router(provider_oauth_router, tags=["provider-oauth"])
 app.include_router(tracker_connectors_router)
 app.include_router(search_parts_router)
+# System Builder's routes exist only while it is on (PRISM_SYSTEMS_ENABLED); off, they 404.
+if settings.PRISM_SYSTEMS_ENABLED:
+    from app.api.systems import router as systems_router
+
+    app.include_router(systems_router)
 # Supply's routes exist only while it is on (PRISM_SUPPLY_ENABLED); off, they 404 like any unknown path.
 if settings.PRISM_SUPPLY_ENABLED:
     app.include_router(supply_connectors_router)

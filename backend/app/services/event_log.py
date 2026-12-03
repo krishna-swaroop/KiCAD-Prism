@@ -38,6 +38,7 @@ EVENT_KINDS: tuple[str, ...] = (
     "comment.changed",
     "release.candidate_built",
     "release.approved",
+    "system.revised",
 )
 
 #: The channel the live socket listens on. Payload: the event id as text.
@@ -134,8 +135,9 @@ def list_after(
     """Events with ``id > after``, oldest first, and the cursor to read next.
 
     Visibility follows folder visibility: an event that names a project is
-    returned only when that project exists and its folder admits ``role``. An
-    event with no project is admin-only. ``topics`` filters to exact matches
+    returned only when that project exists and its folder admits ``role``; a
+    System Builder event (topic ``system:<id>``) when that system's folder does.
+    Any other event with no project is admin-only. ``topics`` filters to exact matches
     when it is not ``None``.
     """
 
@@ -158,9 +160,12 @@ def list_after(
             FROM ws_events e
             LEFT JOIN ws_projects p ON p.id = e.project_id
             LEFT JOIN ws_folders f ON f.id = p.folder_id
+            LEFT JOIN ws_systems s ON e.project_id IS NULL AND e.topic = 'system:' || s.id
+            LEFT JOIN ws_folders sf ON sf.id = s.folder_id
             WHERE e.id > %(after)s
               AND (
                   (e.project_id IS NULL AND %(is_admin)s)
+                  OR (e.project_id IS NULL AND s.id IS NOT NULL AND {policy.folder_visible_sql("sf")})
                   OR (
                       e.project_id IS NOT NULL
                       AND p.id IS NOT NULL

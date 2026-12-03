@@ -7036,6 +7036,60 @@ class SyncResult(TypedDict, total=True):
     unmatched: int
 
 
+class SystemCreate(TypedDict, total=False):
+    folderId: str | None
+    name: str
+
+
+class SystemOps(TypedDict, total=False):
+    dryRun: bool
+    ops: list[dict[str, Any]]
+
+
+class SystemOpsResult(TypedDict, total=True):
+    changed: bool
+    createdAt: str
+    createdBy: str
+    document: dict[str, Any]
+    dryRun: bool
+    etag: str
+    folderId: str | None
+    id: str
+    name: str
+    revision: int
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemOut(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    document: dict[str, Any]
+    etag: str
+    folderId: str | None
+    id: str
+    name: str
+    revision: int
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemPage(TypedDict, total=True):
+    items: list[SystemSummary]
+
+
+class SystemSummary(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    etag: str
+    folderId: str | None
+    id: str
+    name: str
+    revision: int
+    updatedAt: str
+    updatedBy: str
+
+
 class TaskRun(TypedDict, total=True):
     every_seconds: int
     last_error: str
@@ -7984,6 +8038,16 @@ class GeneratedClient:
             body=body,
         )
 
+    def apply_system_ops(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemOpsResult:
+        """Apply a batch of ops to a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/ops",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
+        )
+
     def approve_build(self, project_id: str, build_id: str, *, body: dict[str, Any] | None = None) -> ApprovalDecision:
         """Record a designer or QA approval on a build"""
         return self._request(
@@ -8484,6 +8548,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_system(self, *, body: dict[str, Any] | None = None) -> SystemOut:
+        """Create a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems",
+            body=body,
+        )
+
     def create_webhook(self, *, body: dict[str, Any] | None = None) -> CreatedWebhook:
         """Create an outbound webhook"""
         return self._request(
@@ -8691,6 +8763,15 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/connectors/{connector_id}",
             path_params={"connector_id": connector_id},
+        )
+
+    def delete_system(self, system_id: str, *, if_match: str | None = None) -> None:
+        """Delete a system"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+            if_match=if_match,
         )
 
     def delete_user_password(self, email: str) -> UserPasswordDeletedResponse:
@@ -9860,6 +9941,14 @@ class GeneratedClient:
             "/api/v1/settings/ssh-key",
         )
 
+    def get_system(self, system_id: str) -> SystemOut:
+        """Read a system's document and revision"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+        )
+
     def get_validation_job(self, job_id: str) -> CatalogJob:
         """Read a validation job"""
         return self._request(
@@ -10425,6 +10514,13 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/connectors",
+        )
+
+    def list_systems(self) -> SystemPage:
+        """List systems"""
+        return self._request(
+            "GET",
+            "/api/v1/systems",
         )
 
     def list_tokens(self, *, all_users: bool = False) -> list[AgentTokenView]:
