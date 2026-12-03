@@ -67,6 +67,7 @@ from app.services.workspace_migrations import m144_kicad_library_failed_commit
 from app.services.workspace_migrations import m145_project_import_branch
 from app.services.workspace_migrations import m146_sim_run_variants
 from app.services.workspace_migrations import m147_systems
+from app.services.workspace_migrations import m148_system_release_nesting
 
 
 Migration = Callable[[Any], None]
@@ -130,6 +131,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (145, "project_import_branch", m145_project_import_branch.migrate),
     (146, "sim_run_variants", m146_sim_run_variants.migrate),
     (147, "systems", m147_systems.migrate),
+    (148, "system_release_nesting", m148_system_release_nesting.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

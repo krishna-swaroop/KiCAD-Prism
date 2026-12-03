@@ -169,6 +169,8 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems changes <system> [--occurrence ID]` | lists occurrences with a newer source and what moving would change; `--json` gives the full review |
 | `prism systems accept-change <system> <occurrence> [--to REF] [--dry-run]` | moves an occurrence to the newer source its review offers, or to `--to` |
 | `prism systems map <system> <connection> (--by-number \| --pin-map JSON\|@file \| --clear) [--dry-run]` | decides how a mate's pins meet when the catalog cannot map it; `--clear` lets the catalog decide again |
+| `prism systems release <system> [--label TEXT] [--revision N]` | freezes the system as its next numbered release, which other systems place as a package; refused while a board is pending, an error is open or a package contains the system |
+| `prism systems releases <system>` | the system's releases, newest first, with what each contains |
 | `prism systems create <name> [--folder ID]` | creates an empty system |
 | `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing; `--dry-run --json` includes the findings it would raise and clear |
 | `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |

@@ -116,10 +116,24 @@ def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def release_exports(view: Mapping[str, Any]) -> dict[str, Any]:
-    """A stored release view as the engine's ``SystemRelease``: its frozen exports."""
+def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> dict[str, Any]:
+    """A stored release as the engine's ``SystemRelease``: its frozen exports and what it contains."""
     return {"exports": [{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}
-                        for export in view.get("exports") or []]}
+                        for export in view.get("exports") or []],
+            "contains": sorted(set(contains))}
+
+
+def resolved(document: Mapping[str, Any], resolve_commit: Callable[[str, str], str | None]) -> list[dict[str, Any]]:
+    """Each occurrence's exact source for a release: a board's full commit, a device's revision, a package's
+    release. ``resolve_commit`` gives the full id of a pinned commit, or None to keep it as pinned."""
+    exact = []
+    for occ in document.get("occurrences") or []:
+        source = dict(occ["source"])
+        if occ["kind"] == "board":
+            source["commit"] = resolve_commit(source["projectId"], source["commit"]) or source["commit"]
+            source.pop("follow", None)
+        exact.append({"id": occ["id"], "kind": occ["kind"], "source": source})
+    return exact
 
 
 def mpns(system_interface: Mapping[str, Any]) -> list[str]:
@@ -195,7 +209,7 @@ class Engine:
             for number in numbers:
                 release = self._read_release(system_id, number)
                 if release is not None:
-                    releases[f"{system_id}@{number}"] = release_exports(release)
+                    releases[f"{system_id}@{number}"] = release_exports(release["view"], release.get("contains") or ())
         return {"boards": boards, "releases": releases,
                 "catalog": catalog_facts(self._catalog(occurrences, boards, candidates)),
                 "tips": tips, "latestReleases": latest_releases}
@@ -246,6 +260,14 @@ class Engine:
             raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
         return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
 
+    def release(self, system: Mapping[str, Any]) -> dict[str, Any]:
+        """What a release of ``system`` would freeze now: the whole view, every system its packages contain
+        at any depth, and the blockers (``pending``, ``errors``, ``cycle``); none means it can be made."""
+        result = self._run({"schema": REQUEST_SCHEMA, "operation": {
+            "kind": "release", "document": _text(system["document"]), "sources": self.sources(system["document"]),
+            "systemId": system["id"]}})
+        return {"view": result["view"], "contains": result["contains"], "blockers": result["blockers"]}
+
     def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None) -> dict[str, Any]:
         """Every available change of ``system``, or only ``occurrence``'s (design note §7, D19)."""
         operation: dict[str, Any] = {"kind": "changes", "document": _text(system["document"]),
@@ -264,9 +286,9 @@ def default_engine() -> Engine:
 
     def read_release(system_id: str, number: int) -> dict[str, Any] | None:
         with connect() as conn:
-            row = conn.execute("SELECT view FROM ws_system_releases WHERE system_id = %s AND number = %s",
+            row = conn.execute("SELECT view, contains FROM ws_system_releases WHERE system_id = %s AND number = %s",
                                (system_id, number)).fetchone()
-        return None if row is None else dict(row["view"] or {})
+        return None if row is None else {"view": dict(row["view"] or {}), "contains": list(row["contains"] or [])}
 
     def read_latest_release(system_id: str) -> int | None:
         with connect() as conn:
@@ -283,6 +305,16 @@ def default_engine() -> Engine:
     )
 
 
+def full_commit(project_id: str, commit: str) -> str | None:
+    """The full id of ``commit`` in the project's repository, or None when it cannot be read."""
+    from app.services import project_revision
+
+    try:
+        return project_revision.resolve_commit(project_revision.locate_id(project_id), commit)
+    except Exception:  # noqa: BLE001 - an unreadable checkout keeps the commit as pinned
+        return None
+
+
 def board_tip(project_id: str) -> str | None:
     """The tip of the branch a project imports, or None when it cannot be read (the board is not offered)."""
     from app.services import project_revision
@@ -297,4 +329,5 @@ def board_tip(project_id: str) -> str | None:
         return None
 
 
-__all__ = ["Engine", "OpRefused", "catalog_facts", "default_engine", "release_exports", "run_cli"]
+__all__ = ["Engine", "OpRefused", "catalog_facts", "default_engine", "full_commit", "release_exports",
+           "resolved", "run_cli"]

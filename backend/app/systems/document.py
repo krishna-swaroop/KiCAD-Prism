@@ -30,14 +30,20 @@ def empty() -> dict[str, Any]:
 
 
 def apply_ops(document: dict[str, Any], ops: list[Any], *, actor: str, now: str,
-              run: Callable[[dict[str, Any]], dict[str, Any]] = run_cli) -> dict[str, Any]:
+              run: Callable[[dict[str, Any]], dict[str, Any]] = run_cli,
+              nesting: dict[str, Any] | None = None) -> dict[str, Any]:
     """The document after every op in ``ops``, in order; ``document`` is not changed.
 
+    ``nesting`` (``{"system", "containing"}``: the system's id and every release that contains it)
+    refuses a package that would make the system contain itself, reason ``cycle`` (§8).
     Raises :class:`OpRefused` for the first op that cannot be applied, and nothing is applied.
     """
-    result = run({"schema": REQUEST_SCHEMA, "operation": {
+    operation: dict[str, Any] = {
         "kind": "apply", "document": json.dumps(document, ensure_ascii=False, separators=(",", ":")),
-        "ops": json.dumps(ops, ensure_ascii=False), "actor": actor, "now": now}})
+        "ops": json.dumps(ops, ensure_ascii=False), "actor": actor, "now": now}
+    if nesting is not None:
+        operation["nesting"] = nesting
+    result = run({"schema": REQUEST_SCHEMA, "operation": operation})
     if result["kind"] == "refused":
         refusal = result["refusal"]
         raise OpRefused(refusal["index"], refusal["op"], refusal["reason"], refusal["detail"])

@@ -6,6 +6,11 @@ stale one raises :class:`StaleSystem` (412) with the current ETag. Every applied
 batch is audited in ``ws_system_events`` and announced as ``system.revised`` on
 the event log, in the same transaction. A dry run checks the revision and the
 ops and returns the document it would store, writing nothing (D25).
+
+A release (§8) freezes the document, its exact sources, the view and the
+systems it contains at any depth. It needs a ready view with no open errors.
+Ops that would make a system contain itself are refused (``cycle``): the engine
+is given the releases whose ``contains`` names the system.
 """
 
 from __future__ import annotations
@@ -20,11 +25,13 @@ from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems import document as system_document
-from app.systems.engine import OpRefused, run_cli
+from app.systems.engine import Engine, OpRefused, full_commit, resolved, run_cli
 
 ETAG_KIND = "system"
 EVENT_REVISED = "system.revised"
+EVENT_RELEASED = "system.released"
 MAX_OPS = 500
+MAX_LABEL = 200
 
 
 class SystemNotFound(errors.NotFound):
@@ -43,6 +50,10 @@ class StaleSystem(errors.StaleVersion):
         )
 
 
+class ReleaseBlocked(errors.Invalid):
+    code = "system_release_blocked"
+
+
 def topic(system_id: str) -> str:
     return f"system:{system_id}"
 
@@ -59,6 +70,29 @@ def _public(row: Any) -> dict[str, Any]:
         "document": row["document"], "createdBy": row["created_by"], "createdAt": row["created_at"].isoformat(),
         "updatedBy": row["updated_by"], "updatedAt": row["updated_at"].isoformat(),
     }
+
+
+_RELEASE_COLUMNS = "system_id, number, label, system_revision, contains, view, released_by, released_at"
+
+
+def _release(row: Any) -> dict[str, Any]:
+    view = row["view"] or {}
+    return {
+        "systemId": row["system_id"], "number": int(row["number"]), "label": row["label"],
+        "revision": None if row["system_revision"] is None else int(row["system_revision"]),
+        "contains": list(row["contains"] or []), "exports": [e.get("name") for e in view.get("exports") or []],
+        "counts": view.get("counts") or {}, "releasedBy": row["released_by"],
+        "releasedAt": row["released_at"].isoformat(),
+    }
+
+
+def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
+    """The system and every release that contains it at any depth (§8)."""
+    rows = conn.execute(
+        "SELECT system_id, number FROM ws_system_releases WHERE %s = ANY(contains) ORDER BY system_id, number",
+        (system_id,),
+    ).fetchall()
+    return {"system": system_id, "containing": [f"{r['system_id']}@{int(r['number'])}" for r in rows]}
 
 
 class SystemStore:
@@ -150,7 +184,7 @@ class SystemStore:
                 raise StaleSystem(system_id, revision)
             try:
                 updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now,
-                                                    run=self._run_engine)
+                                                    run=self._run_engine, nesting=_nesting(conn, system_id))
             except OpRefused as refused:
                 raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
             changed = updated != row["document"]
@@ -170,6 +204,56 @@ class SystemStore:
             conn.commit()
         return {**_public(stored), "dryRun": False, "changed": True}
 
+    def releases(self, role: Role, system_id: str) -> list[dict[str, Any]]:
+        """The system's releases, newest first."""
+        with self._connect() as conn:
+            self._visible(conn, role, system_id)
+            rows = conn.execute(
+                f"SELECT {_RELEASE_COLUMNS} FROM ws_system_releases WHERE system_id = %s ORDER BY number DESC",
+                (system_id,),
+            ).fetchall()
+        return [_release(row) for row in rows]
+
+    def release(self, role: Role, system_id: str, *, label: str, expected_revision: Optional[int], engine: Engine,
+                actor: str, actor_type: str,
+                resolve_commit: Callable[[str, str], Optional[str]] = full_commit) -> dict[str, Any]:
+        """Freeze the system at its current revision as the next release number.
+
+        Refused (``system_release_blocked``, with the blockers) while a source is pending, an error is
+        open, or a package contains the system itself.
+        """
+        label = label.strip()
+        if len(label) > MAX_LABEL:
+            raise errors.Invalid(f"A release label holds at most {MAX_LABEL} characters")
+        with self._connect() as conn:
+            row = self._visible(conn, role, system_id, lock=True)
+            revision = int(row["revision"])
+            if expected_revision is not None and expected_revision != revision:
+                raise StaleSystem(system_id, revision)
+            made = engine.release(_public(row))
+            if made["blockers"]:
+                reasons = "; ".join(b["detail"] for b in made["blockers"])
+                raise ReleaseBlocked(f"The system cannot be released yet: {reasons}", blockers=made["blockers"])
+            number = int(conn.execute(
+                "SELECT coalesce(max(number), 0) + 1 AS next FROM ws_system_releases WHERE system_id = %s",
+                (system_id,),
+            ).fetchone()["next"])
+            stored = conn.execute(
+                f"""
+                INSERT INTO ws_system_releases
+                    (system_id, number, label, document, resolved, view, contains, system_revision, released_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING {_RELEASE_COLUMNS}
+                """,
+                (system_id, number, label, Jsonb(row["document"]), Jsonb(resolved(row["document"], resolve_commit)),
+                 Jsonb(made["view"]), made["contains"], revision, actor),
+            ).fetchone()
+            self._audit(conn, system_id, revision, "released", [], actor, actor_type)
+            event_log.record(EVENT_RELEASED, project_id=None, topic=topic(system_id),
+                             payload={"systemId": system_id, "number": number, "revision": revision}, conn=conn)
+            conn.commit()
+        return _release(stored)
+
     @staticmethod
     def _audit(conn: Any, system_id: str, revision: int, kind: str, ops: list[Any], actor: str,
                actor_type: str) -> None:
@@ -180,4 +264,5 @@ class SystemStore:
         )
 
 
-__all__ = ["ETAG_KIND", "EVENT_REVISED", "StaleSystem", "SystemNotFound", "SystemStore", "topic"]
+__all__ = ["ETAG_KIND", "EVENT_RELEASED", "EVENT_REVISED", "ReleaseBlocked", "StaleSystem", "SystemNotFound",
+           "SystemStore", "topic"]

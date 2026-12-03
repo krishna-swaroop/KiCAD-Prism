@@ -196,10 +196,11 @@ resolution) →
 
 **Connect boards into a system**
 System Builder V4 (`PRISM_SYSTEMS_ENABLED`): `backend/app/api/systems.py` →
-`backend/app/systems/store.py` (documents, ETags, audit) and
+`backend/app/systems/store.py` (documents, ETags, audit, releases) and
 `backend/app/systems/engine.py`, which gathers sources and calls
 `prism-kicad system` (`native/src/rs/prism-systems`: ops, derivation, trace,
-change review; cli-spec.md §5.11). Engine logic goes in Rust, not Python.
+change review, releases and the cycle guard; cli-spec.md §5.11). Engine logic
+goes in Rust, not Python.
 
 **Run a simulation (experimental, `PRISM_SIM_STUDIO_ENABLED`)**
 `backend/app/api/sim_studio.py` → `backend/app/sim_studio/service.py` (setups)

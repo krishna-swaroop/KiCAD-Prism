@@ -571,6 +571,21 @@ class SystemsTests(unittest.TestCase):
         run(["systems", "map", "sys_1", "m1", "--clear"], transport)
         self.assertIsNone(json.loads(transport.calls[-1]["body"])["ops"][0]["mapping"])
 
+    def test_release_and_releases(self) -> None:
+        made = {"systemId": "sys_1", "number": 2, "label": "qual", "revision": 3, "contains": [], "exports": ["USB"],
+                "counts": {}, "releasedBy": "a", "releasedAt": "2026-12-03T00:00:00+00:00"}
+        transport = QueueTransport(made)
+        code, stdout, _stderr = run(["systems", "release", "sys_1", "--label", "qual", "--revision", "3"], transport)
+        self.assertEqual(code, 0)
+        post = transport.calls[-1]
+        self.assertTrue(post["url"].endswith("/systems/sys_1/releases"))
+        self.assertEqual(json.loads(post["body"]), {"label": "qual"})
+        self.assertEqual(post["headers"]["If-Match"], '"system:sys_1:3"')
+        self.assertIn("release 2", stdout)
+        code, stdout, _stderr = run(["systems", "releases", "sys_1"], FakeTransport({"items": [made]}))
+        self.assertEqual(code, 0)
+        self.assertIn("qual", stdout)
+
     def test_trace_lists_the_joined_pins(self) -> None:
         trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
                                                                                 "label": "VBUS"},
