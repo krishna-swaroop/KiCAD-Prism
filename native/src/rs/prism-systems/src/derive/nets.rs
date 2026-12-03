@@ -1,6 +1,6 @@
 //! System nets: each occurrence's local nets joined through mapped mate pins.
 
-use crate::out::{ConnectionOut, LocalNet, Net};
+use crate::out::{ConnectionOut, HarnessOut, LocalNet, Net};
 use crate::text::{casefold, short};
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,8 +37,13 @@ impl Union {
     }
 }
 
-/// The system nets, sorted by label then id; each connection row's node becomes its net's id.
-pub(crate) fn nets(union: &Union, connections: &mut [ConnectionOut]) -> Vec<Net> {
+/// The system nets, sorted by label then id; each connection row's and harness wire's node
+/// becomes its net's id.
+pub(crate) fn nets(
+    union: &Union,
+    connections: &mut [ConnectionOut],
+    harnesses: &mut [HarnessOut],
+) -> Vec<Net> {
     let mut union = Union {
         parent: union.parent.clone(),
     };
@@ -60,6 +65,12 @@ pub(crate) fn nets(union: &Union, connections: &mut [ConnectionOut]) -> Vec<Net>
         for row in &mut entry.pins {
             let root = union.find(&row.net);
             row.net = ids[&root].clone();
+        }
+    }
+    for wire in harnesses.iter_mut().flat_map(|h| h.wires.iter_mut()) {
+        if let Some(node) = wire.net.as_mut() {
+            let root = union.find(node);
+            *node = ids[&root].clone();
         }
     }
     nets.sort_by(|a, b| {
