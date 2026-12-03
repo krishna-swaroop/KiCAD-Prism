@@ -586,6 +586,28 @@ class SystemsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("qual", stdout)
 
+    def test_icd_waits_and_writes_the_artifact(self) -> None:
+        import tempfile
+
+        answers = [{"job_id": "j9", "status": "queued"}, {"job_id": "j9", "status": "completed"}]
+        calls = []
+
+        def transport(method, url, headers, body):
+            calls.append({"method": method, "url": url, "headers": dict(headers), "body": body})
+            if url.endswith("/artifact"):
+                return 200, {"content-type": "text/csv"}, b"section,table\n"
+            return 200, {"content-type": "application/json"}, json.dumps(answers.pop(0)).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "icd.csv"
+            code, stdout, _stderr = run(["systems", "icd", "sys_1", "--release", "2", "--format", "csv",
+                                         "--out", str(out)], transport)
+            self.assertEqual(code, 0)
+            self.assertEqual(out.read_bytes(), b"section,table\n")
+        self.assertEqual(json.loads(calls[0]["body"]), {"format": "csv", "release": 2})
+        self.assertNotIn("If-Match", calls[0]["headers"])
+        self.assertIn("wrote", stdout)
+
     def test_trace_lists_the_joined_pins(self) -> None:
         trace = {"systemId": "sys_1", "revision": 3, "pin": "obc/J1/1", "net": {"id": "n", "name": "VBUS",
                                                                                 "label": "VBUS"},

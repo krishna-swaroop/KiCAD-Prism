@@ -33,6 +33,7 @@ KIND_MODULES = (
     "app.services.supply.jobs",
     "app.services.supply.release_snapshot",
     "app.sim_studio.runs",
+    "app.systems.icd_job",
 )
 
 _KINDS: dict[str, JobKind] = {}

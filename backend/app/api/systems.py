@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import engine as system_engine, store as system_store
+from app.systems import engine as system_engine, icd_job, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -130,6 +130,17 @@ class SystemReleasePage(BaseModel):
     items: list[SystemRelease]
 
 
+class SystemIcdRequest(BaseModel):
+    format: Literal["pdf", "csv"] = "pdf"
+    #: A release number; absent for the revision read.
+    release: int | None = Field(default=None, ge=1)
+
+
+class SystemIcdQueued(BaseModel):
+    job_id: str
+    status: str
+
+
 #: The system's ``etag`` from a read; a write at an older one is refused (412).
 _IF_MATCH = Header(default=None, alias="If-Match", description="The system's etag from the read the change is based on.")
 
@@ -235,3 +246,18 @@ def release_system(system_id: str, body: SystemReleaseCreate, if_match: str | No
                    user: AuthenticatedUser = Depends(require_designer)):
     return _store.release(user.role, system_id, label=body.label, expected_revision=_expected(if_match, system_id),
                           engine=_view_service(), actor=user.email, actor_type=user.auth_type)
+
+
+@router.post("/{system_id}/icd", response_model=SystemIcdQueued, status_code=202,
+             summary="Queue a system's interface control document (PDF or CSV)",
+             responses={404: {"description": "No such system or release."},
+                        412: {"description": "If-Match names an older revision."}})
+def generate_system_icd(system_id: str, body: SystemIcdRequest, if_match: str | None = Header(
+                            default=None, alias="If-Match",
+                            description="The system's etag; the ICD is refused if the system moved on."),
+                        user: AuthenticatedUser = Depends(require_designer)):
+    system = _store.read(user.role, system_id)
+    expected = _expected(if_match, system_id) if if_match else None
+    if expected is not None and expected != system["revision"]:
+        raise system_store.StaleSystem(system_id, system["revision"])
+    return icd_job.queue(system, fmt=body.format, release=body.release, requested_by=user.email)

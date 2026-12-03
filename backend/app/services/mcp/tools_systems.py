@@ -275,3 +275,42 @@ register(
         action="design",
     )
 )
+
+
+async def _generate_system_icd(app: Any, arguments: dict[str, Any], authorization: str,
+                               request: RouteRequest) -> dict[str, Any]:
+    system_id = arguments["system_id"]
+    body = {"format": arguments.get("format") or "pdf", "release": arguments.get("release")}
+    revision = arguments.get("revision")
+    status, raw = await request(app, "post", _path(system_id, "/icd"), "", authorization, body,
+                                if_match=_etag(system_id, revision) if revision is not None else None)
+    if not 200 <= status < 300:
+        return invoke.route_error(status, raw)
+    return invoke.success_result(json.loads(raw.decode("utf-8")))
+
+
+register(
+    Tool(
+        name="generate_system_icd",
+        title="Generate a system's ICD",
+        description=(
+            "Queue a system's interface control document: a cover of its exact sources, one pin table per mate "
+            "(A pin, net, type, B pin, net, type, mapped or unpaired), one per export, and the findings with "
+            "their acceptance notes. format pdf (default) or csv (the pin rows, for tools). Give release for a "
+            "release's ICD, or revision for the current one (refused if the system moved on). Returns job_id: "
+            "poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "format": {"type": "string", "enum": ["pdf", "csv"]},
+            "release": {"type": "integer", "minimum": 1, "description": "A release number, from list_system_releases."},
+            "revision": {"type": "integer", "minimum": 1,
+                         "description": "The revision you read; the ICD is refused if the system has moved on."},
+        }, ("system_id",)),
+        route=("post", f"{_SYSTEM}/icd"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        execute=_generate_system_icd,
+        annotations=write_annotations(),
+        action="design",
+    )
+)

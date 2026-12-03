@@ -681,8 +681,12 @@ def continuation_sheet(
     fields: Sequence[TitleBlockField] = (),
     typography: str = DEFAULT_TYPOGRAPHY,
     sheet_style: str = DEFAULT_SHEET_STYLE,
+    deal: bool = True,
 ) -> tuple[Sheet, list]:
     """Continue tables that did not fit on the sheet they belong to.
+
+    With ``deal`` false the tables flow in order down one column and on into
+    the next, for a document that is read table after table (a system ICD).
 
     A drawing sheet gives its schedule one narrow column beside the artwork.
     This sheet has no artwork, so the same tables get the whole body across
@@ -712,7 +716,7 @@ def continuation_sheet(
     # spans two columns still reads top-to-bottom, left-to-right.
     lanes: list[list] = [[] for _ in range(_CONTINUATION_COLUMNS)]
     for position, table in enumerate(carried):
-        lanes[position % _CONTINUATION_COLUMNS].append(table)
+        lanes[position % _CONTINUATION_COLUMNS if deal else 0].append(table)
 
     columns, overflow, _factor = split_columns(
         lanes,
