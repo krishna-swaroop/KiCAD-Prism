@@ -227,13 +227,40 @@ function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>, un
 }
 
 /** An orthogonal route out of each pin's side and across at the middle. */
-export function route(a: SheetPin | { end: Point; side: Side }, b: { end: Point; side: Side }): Point[] {
-  const out = (pin: { end: Point; side: Side }) => ({ x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y });
-  const p1 = out(a);
-  const p2 = out(b);
-  const mx = snap((p1.x + p2.x) / 2);
+export function route(a: SheetPin | { end: Point; side: Side }, b: { end: Point; side: Side }, turnX?: number): Point[] {
+  const p1 = stubOf(a);
+  const p2 = stubOf(b);
+  const mx = turnX ?? snap((p1.x + p2.x) / 2);
   const points = [a.end, p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2, b.end];
   return points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+}
+
+function stubOf(pin: { end: Point; side: Side }): Point {
+  return { x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y };
+}
+
+/**
+ * Routes for many pin pairs where no two vertical runs share a line: a turn that
+ * would overlap or touch another's vertical moves one pitch at a time, nearest
+ * first, so every wire stays traceable from end to end.
+ */
+export function laneRoutes(pairs: [{ end: Point; side: Side }, { end: Point; side: Side }][]): Point[][] {
+  const taken: { x: number; lo: number; hi: number }[] = [];
+  const order = pairs.map((pair, index) => {
+    const [p1, p2] = pair.map(stubOf);
+    return { index, mid: snap((p1.x + p2.x) / 2), lo: Math.min(p1.y, p2.y), hi: Math.max(p1.y, p2.y) };
+  }).sort((u, v) => u.mid - v.mid || u.lo - v.lo || u.index - v.index);
+  const turns = new Array<number>(pairs.length);
+  for (const { index, mid, lo, hi } of order) {
+    const clashes = (x: number) => taken.some((t) => Math.abs(t.x - x) < GRID && t.lo <= hi + GRID && lo <= t.hi + GRID);
+    let x = mid;
+    for (let step = 1; lo !== hi && clashes(x); step += 1) {
+      x = snap(mid + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * PITCH);
+    }
+    if (lo !== hi) taken.push({ x, lo, hi });
+    turns[index] = x;
+  }
+  return pairs.map(([a, b], index) => route(a, b, turns[index]));
 }
 
 /** The middle of the longest horizontal run: where the mate mark and the id go. */
@@ -329,14 +356,20 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const branches = groups(document, buses);
   const hierLabels = labels(document, pins, branches);
 
+  // Mates and suggestions share the lanes: neither may run along another's line.
+  const placed = [
+    ...connections.map((c) => ({ kind: "wire" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
+    ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
+  ].filter((p): p is typeof p & { a: SheetPin; b: SheetPin } => p.a != null && p.b != null);
+  const routes = laneRoutes(placed.map((p) => [p.a, p.b]));
+
   const wires: SheetWire[] = [];
-  for (const connection of connections) {
-    const a = pins.get(`${connection.a.occ}/${connection.a.conn}`);
-    const b = pins.get(`${connection.b.occ}/${connection.b.conn}`);
-    if (!a || !b) continue;
-    const points = route(a, b);
-    wires.push({ id: connection.id, points, mark: markOf(points), status: connection.status });
-  }
+  const ghosts: SheetGhost[] = [];
+  placed.forEach((p, i) => {
+    const points = routes[i];
+    if (p.kind === "wire") wires.push({ id: p.c.id, points, mark: markOf(points), status: p.c.status });
+    else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
+  });
 
   const cables: SheetCable[] = [];
   for (const harness of document.harnesses ?? []) {
@@ -348,15 +381,6 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     };
     const legs = ends.map((p) => route(p, { end: mark, side: mark.x >= p.end.x ? "left" : "right" }));
     cables.push({ id: harness.id, name: harness.name, legs, mark });
-  }
-
-  const ghosts: SheetGhost[] = [];
-  for (const suggestion of view?.suggestions ?? []) {
-    const a = pins.get(connectorKey(suggestion.a.occ, suggestion.a.conn));
-    const b = pins.get(connectorKey(suggestion.b.occ, suggestion.b.conn));
-    if (!a || !b) continue;
-    const points = route(a, b);
-    ghosts.push({ key: suggestion.key, points, mark: markOf(points), ambiguous: suggestion.ambiguous });
   }
 
   const worst = new Map<string, "error" | "warning">();
