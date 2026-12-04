@@ -210,7 +210,7 @@ register(
             "accept-subport-suggestion (the suggestion's accept op from "
             "system_view plus a new id), dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). 3D (phase 3): set-root (id or null), set-pose (id, pose {x, y, z, "
-            "rx, ry, rz}: mm, degrees), clear-pose (id). Harnesses (phase 2): add-harness (id, name, defaults {awg, type, "
+            "rx, ry, rz}: mm, degrees; omitted fields kept), clear-pose (id). Harnesses (phase 2): add-harness (id, name, defaults {awg, type, "
             "endAllowanceMm}), set-harness, remove-harness; add-harness-end (harness, id, occ, conn), "
             "set-harness-end-parts (harness, end, housing, contact, backshell), remove-harness-end; add-harness-node "
             "(harness, id, kind breakout|patch, name, ways), set-harness-node (name, ways, plug, receptacle), "
