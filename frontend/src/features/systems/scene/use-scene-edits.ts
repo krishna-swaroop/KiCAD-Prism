@@ -6,7 +6,7 @@ import type { PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSys
 import type { SystemRecord, SystemScene, SystemView } from "../api";
 import { quatToFree } from "./pose";
 import { insertWaypointOps, moveNodeOps, moveWaypointOps, removeWaypointOps } from "./route-edit";
-import { bodyId, parseWaypoint, sheetOccurrence } from "./scene-descriptor";
+import { parseWaypoint, sheetOccurrence } from "./scene-descriptor";
 
 type Op = Record<string, unknown>;
 type Vec = [number, number, number];
@@ -48,7 +48,7 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect 
       const state = event.detail;
       if (state.phase !== "commit" || !state.target) return;
       const now = latest.current;
-      const body = now.scene?.bodies.find((b) => b.id === bodyId(state.target!.occurrence));
+      const body = now.scene?.bodies.find((b) => b.id === state.target!.occurrence);
       if (!body) return;
       void now.onApply([{ op: "set-pose", id: sheetOccurrence(body), pose: quatToFree(state.target.pose) }])
         .then((saved) => { if (!saved) element.cancelMove(); });
