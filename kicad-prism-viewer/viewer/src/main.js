@@ -61,7 +61,7 @@ import { meshPortMembers } from "./mesh-view.js";
 import { barrelsAtCopperFaces } from "./barrel-records.js";
 import {
   assetLoadable, assetOccurrenceMatrix, boardTransition, bundleToBoardFromBounds, childWorldMatrix, drawnOccurrences,
-  explodedWorldMatrix, STAND_INS, standInKind, standInMatrix,
+  explodedWorldMatrix, modelOccurrenceMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
 import {
   DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
@@ -889,9 +889,9 @@ const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
 // after it failed), and the GLB's own STEP frame once it is in.
 const MODEL_PROXY_ID = "model-proxy";
 const HOUSING_PROXY_RGBA = [0.42, 0.45, 0.5, 1];
-// Geometer's GLBs keep the STEP's axes (z up) in metres; the loader reads glTF's
-// y-up as z-up ((x, y, z) → (x, −z, y)). This undoes both: loader space → STEP mm.
-const GLB_TO_STEP_MM = Object.freeze([1000, 0, 0, 0, 0, 0, -1000, 0, 0, 1000, 0, 0, 0, 0, 0, 1]);
+// A model's triangles carry this feature id: a selected model occurrence lights
+// as the 3D tab lights a selected part (only that copy: `selectedOccurrence`).
+const MODEL_FEATURE_ID = 1;
 
 /** Loaded boards of the system scene; empty in the one-board view. */
 function systemBoards() {
@@ -1266,9 +1266,9 @@ function ownGeometry(occurrence, world) {
   if (!model?.glbKey) return null;
   const placed = mat4Multiply(world, model.matrixMm || IDENTITY);
   const entry = system.models.get(model.glbKey);
-  if (!entry) void loadModel(model.glbKey);
+  if (!entry) void loadModel(model.glbKey, model.url);
   if (entry?.state === "ready") {
-    const matrix = assetOccurrenceMatrix(placed, GLB_TO_STEP_MM);
+    const matrix = modelOccurrenceMatrix(world, model);
     return {
       rendererId: `model:${model.glbKey}`,
       matrix,
@@ -1290,13 +1290,14 @@ function ownGeometry(occurrence, world) {
 }
 
 /** Fetch a catalog GLB once; the scene is placed again when it is in (or failed). */
-async function loadModel(glbKey) {
+async function loadModel(glbKey, url = null) {
   system.models.set(glbKey, { state: "loading" });
   const token = activeViewerToken;
   try {
+    // A host model comes from its own URL under the HTTP cache's rules; a catalog GLB is immutable.
     const loaded = await loadGltf(
-      new URL(`/api/catalog/models/${encodeURIComponent(glbKey)}.glb`, location.href).toString(),
-      { fetchCache: "force-cache" },
+      new URL(url || `/api/catalog/models/${encodeURIComponent(glbKey)}.glb`, location.href).toString(),
+      { fetchCache: url ? "default" : "force-cache", defaultFeatureId: MODEL_FEATURE_ID },
     );
     if (!viewerSessionActive(token) || !system) return;
     if (!loaded.primitives.length) throw new Error("no primitives");
@@ -1420,7 +1421,9 @@ function frameSystem(now, token) {
     });
   }
   system.inputs = inputs;
-  system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1);
+  system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection()
+    ? board.renderer.occurrenceBase + state.selectedOccurrence
+    : selectedModelOccurrence());
   // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
   if (systemFrameNeedsRender(now, inputs, emphasis)) {
     system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now));
@@ -1450,14 +1453,26 @@ function standInInputs(now) {
   };
 }
 
-/** A catalog model's triangles draw as components; the board's body and layers do not. */
-function modelInputs(now) {
-  return { ...standInInputs(now), showBoard: false, showComponents: true };
+/**
+ * A model's triangles draw as components; the board's body and layers do not.
+ * The copy holding the selection lights as the 3D tab's selected part.
+ */
+function modelInputs(now, selected) {
+  return { ...standInInputs(now), showBoard: false, showComponents: true, selectedFeatureId: selected ? MODEL_FEATURE_ID : 0 };
 }
 
-/** Inputs for a renderer the boards' frame inputs don't cover: a catalog model, or a stand-in box. */
+/** Inputs for a renderer the boards' frame inputs don't cover: a model, or a stand-in box. */
 function extraInputs(renderer, now) {
-  return renderer.model ? modelInputs(now) : standInInputs(now);
+  return renderer.model ? modelInputs(now, renderer.selectedOccurrence >= 0) : standInInputs(now);
+}
+
+/** The scene-wide number of the selected body's model occurrence, or -1. */
+function selectedModelOccurrence() {
+  const item = system.bodyKey != null ? system.placements.get(system.bodyKey) : null;
+  const renderer = item?.rendererId ? system.scene.assets.get(item.rendererId) : null;
+  if (!renderer?.model) return -1;
+  const local = renderer.occurrenceKeys.indexOf(item.occurrence.path);
+  return local >= 0 ? renderer.occurrenceBase + local : -1;
 }
 
 // ----- picking and selection ----------------------------------------------------
@@ -2607,7 +2622,7 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
     );
   }
   const key = parts.join("|");
-  const animating = Boolean(emphasis || state.activeNetId || state.selectedFeatureId);
+  const animating = Boolean(emphasis || state.activeNetId || state.selectedFeatureId || selectedModelOccurrence() >= 0);
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;

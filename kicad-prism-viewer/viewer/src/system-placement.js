@@ -51,6 +51,24 @@ export function assetOccurrenceMatrix(worldMatrix, bundleToBoard) {
   return mat4Multiply(SCALE_MM, mat4Multiply(worldMatrix, bundleToBoard));
 }
 
+// A catalog GLB keeps the STEP's axes (z up) in metres; the loader reads glTF's
+// y-up as z-up ((x, y, z) → (x, −z, y)). This undoes both: loader space → STEP mm.
+export const GLB_TO_STEP_MM = Object.freeze([1000, 0, 0, 0, 0, 0, -1000, 0, 0, 1000, 0, 0, 0, 0, 0, 1]);
+// A host model (`model.url`) is placed by the host's own `toBody` (`matrixMm`),
+// which reads the file's glTF coordinates: this only undoes the loader's turn,
+// loader (x, y, z) → glTF (x, z, −y).
+export const LOADER_TO_GLTF = Object.freeze([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+
+/**
+ * A model occurrence's matrix in renderer metres, from loader space:
+ * S(1/1000) · world · matrixMm · (the loader's frame undone). A host model
+ * (`url`) takes the file's glTF frame; a catalog model the STEP's mm.
+ */
+export function modelOccurrenceMatrix(worldMatrix, model) {
+  const placed = mat4Multiply(worldMatrix, model.matrixMm || IDENTITY);
+  return assetOccurrenceMatrix(placed, model.url ? LOADER_TO_GLTF : GLB_TO_STEP_MM);
+}
+
 /**
  * A child part's world matrix: its parent's current world matrix (after the
  * assembly explode and any move preview) times its local matrix, both in mm.
