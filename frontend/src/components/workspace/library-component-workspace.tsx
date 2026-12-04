@@ -102,6 +102,7 @@ import {
   WhereUsedPanel,
 } from "./library-component-evidence-panels";
 import { AssetsPanel, ProvisionalNotice, isProvisionalPart } from "./library-component-assets";
+import { FootprintDatumsPanel } from "./library-component-footprint-datums";
 import { MatesWithPanel } from "./library-component-mates";
 import { ModelsPanel } from "./library-component-models";
 import { LibraryPreviewPair } from "./library-preview-inspector";
@@ -265,6 +266,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
       ) : null}
 
       <MatesWithPanel componentId={component.id} canMutate={canMutate} />
+      <FootprintDatumsPanel componentId={component.id} canMutate={canMutate} />
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
     </div>
   );

@@ -24,7 +24,7 @@ from app.services.mcp import tools_catalog_writes  # noqa: E402
 
 READ_TOOLS = [
     "list_catalog_fields", "search_catalog_assets", "check_catalog_asset", "list_catalog_mates",
-    "get_device_interface", "search_catalog_devices",
+    "get_device_interface", "search_catalog_devices", "list_catalog_footprint_datums",
 ]
 WRITE_TOOLS = [
     "update_catalog_component",
@@ -37,6 +37,7 @@ WRITE_TOOLS = [
     "move_catalog_component",
     "request_catalog_approval",
     "set_catalog_pair",
+    "set_catalog_footprint_datums",
 ]
 
 
@@ -79,7 +80,7 @@ class CatalogToolDefinitionTests(unittest.TestCase):
             with self.subTest(tool=name):
                 tool = registry.tool_named(name)
                 reads = {"list_catalog_fields", "search_catalog_assets", "list_catalog_mates", "get_device_interface",
-                         "search_catalog_devices"}
+                         "search_catalog_devices", "list_catalog_footprint_datums"}
                 expected = None if name in reads else "catalog_write"
                 self.assertEqual(tool.action, expected)
                 self.assertEqual(tool.write, name in WRITE_TOOLS)
@@ -279,6 +280,22 @@ class PairToolTests(unittest.TestCase):
         app = SequenceApp((200, {"items": []}))
         run(app, "list_catalog_mates", {"component_id": "plug"})
         self.assertEqual(app.seen[0]["path"], "/api/v1/catalog/components/plug/mates-with")
+
+
+class FootprintDatumToolTests(unittest.TestCase):
+    def test_the_datums_are_sent_as_given_and_null_removes_one(self) -> None:
+        app = SequenceApp((200, {"items": []}))
+        datums = {"Conn:M83_A": {"origin": "1 2 0", "normal": "+Z", "key": "+X"}, "M83_B": None}
+        result = run(app, "set_catalog_footprint_datums", {"component_id": "m83", "datums": datums})
+        self.assertFalse(result["isError"])
+        (seen,) = app.seen
+        self.assertEqual((seen["method"], seen["path"]), ("PATCH", "/api/v1/catalog/components/m83/footprint-datums"))
+        self.assertEqual(seen["body"], {"datums": datums})
+
+    def test_the_read_needs_only_the_component(self) -> None:
+        app = SequenceApp((200, {"items": []}))
+        run(app, "list_catalog_footprint_datums", {"component_id": "m83"})
+        self.assertEqual(app.seen[0]["path"], "/api/v1/catalog/components/m83/footprint-datums")
 
 
 class DeviceToolTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""``prism catalog``: catalog commands System Builder needs (mating pairs, system devices).
+"""``prism catalog``: catalog commands System Builder needs (mating pairs, footprint datums, system devices).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``:
 a table by default, the raw JSON body with ``--json``.
@@ -78,6 +78,41 @@ def _pair(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _footprint_table(items: list[dict[str, Any]]) -> None:
+    from .cli import _table
+
+    _table(["FOOTPRINT", "ORIGIN", "NORMAL", "KEY"],
+           ([item.get("footprint", ""), item.get("origin", ""), item.get("normal", ""), item.get("key", "")]
+            for item in items))
+
+
+def _footprint_datums(client: Client, args: argparse.Namespace) -> int:
+    page = client.list_footprint_datums(args.component) or {}
+    if args.json:
+        _print_json(page)
+    else:
+        _footprint_table(page.get("items") or [])
+    return 0
+
+
+def _footprint_datum(client: Client, args: argparse.Namespace) -> int:
+    if args.remove:
+        if any(value is not None for value in (args.origin, args.normal, args.key)):
+            raise ValueError("--remove takes no --origin, --normal or --key")
+        datum: dict[str, str] | None = None
+    else:
+        missing = [name for name in ("origin", "normal", "key") if getattr(args, name) is None]
+        if missing:
+            raise ValueError(f"give --{', --'.join(missing)}, or --remove")
+        datum = {"origin": args.origin, "normal": args.normal, "key": args.key}
+    page = client.set_footprint_datums(args.component, body={"datums": {args.footprint: datum}}) or {}
+    if args.json:
+        _print_json(page)
+    else:
+        _footprint_table(page.get("items") or [])
+    return 0
+
+
 def _device(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
@@ -133,6 +168,22 @@ def register(commands: Any) -> None:
     pair.add_argument("--clear", action="append", choices=sorted(_CLEARABLE), help="clear a field (repeatable)")
     pair.add_argument("--json", action="store_true", help="print the raw JSON")
     pair.set_defaults(handler=_pair)
+
+    datums = actions.add_parser("footprint-datums", help="A connector part's datums per footprint")
+    datums.add_argument("component", help="catalog component id")
+    datums.add_argument("--json", action="store_true", help="print the raw JSON")
+    datums.set_defaults(handler=_footprint_datums)
+
+    datum = actions.add_parser("footprint-datum",
+                               help="Set or remove a part's datum for one footprint (wins over the part datum)")
+    datum.add_argument("component", help="catalog component id")
+    datum.add_argument("footprint", help="footprint id as the board names it (Lib:Name), or the name alone")
+    datum.add_argument("--origin", help="origin 'x y z' in mm, in the footprint's library frame (Y down)")
+    datum.add_argument("--normal", help="mating direction: an axis such as +Z, or '(nx, ny, nz)'")
+    datum.add_argument("--key", help="long axis towards pin 1, perpendicular to the normal")
+    datum.add_argument("--remove", action="store_true", help="remove this footprint's datum")
+    datum.add_argument("--json", action="store_true", help="print the raw JSON")
+    datum.set_defaults(handler=_footprint_datum)
 
     device = actions.add_parser("device", help="A part's system device interface and readiness findings")
     device.add_argument("component", help="catalog component id")

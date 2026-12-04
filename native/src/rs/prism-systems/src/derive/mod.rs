@@ -70,12 +70,30 @@ pub(crate) fn part<'a>(connector: &Connector, catalog: &'a Catalog) -> Option<&'
     }
 }
 
-/// A board connector's catalog datum; a device's (or a package port's) own (§5.2).
+/// A board connector's catalog datum: the part's datum for its footprint when it has one
+/// (D61), else the part datum; a device's (or a package port's) own (§5.2).
 pub(crate) fn datum<'a>(connector: &'a Connector, part: Option<&'a Part>) -> Option<&'a Datum> {
     if connector.owner == Owner::Board {
-        part.and_then(|p| p.datum.as_ref())
+        let part = part?;
+        match part.footprint_datum(connector.footprint.as_deref()) {
+            Some(found) => found.datum.as_ref(),
+            None => part.datum.as_ref(),
+        }
     } else {
         connector.datum.as_ref()
+    }
+}
+
+/// Why a board connector's catalog datum cannot be read, from the same source [`datum`] reads.
+pub(crate) fn datum_error(connector: &Connector, part: &Part) -> Option<String> {
+    let footprint = connector.footprint.as_deref();
+    match part.footprint_datum(footprint) {
+        Some(found) => found
+            .datum_error
+            .as_deref()
+            .filter(|e| !e.is_empty())
+            .map(|e| format!("footprint {}: {e}", footprint.unwrap_or(""))),
+        None => part.datum_error.clone().filter(|e| !e.is_empty()),
     }
 }
 

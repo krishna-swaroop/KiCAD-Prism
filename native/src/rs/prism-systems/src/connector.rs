@@ -53,6 +53,9 @@ pub struct Connector {
     pub name: String,
     pub owner: Owner,
     pub mpn: Option<String>,
+    /// A board connector's footprint id as the board names it (`Lib:Name`); None for devices and
+    /// package ports. It picks the catalog part's footprint datum (D61).
+    pub footprint: Option<String>,
     pub mount: Option<String>,
     pub datum: Option<Datum>,
     pub detected: bool,

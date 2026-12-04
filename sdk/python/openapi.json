@@ -14737,6 +14737,122 @@
         "title": "FollowNumberIn",
         "type": "object"
       },
+      "FootprintDatumIn": {
+        "additionalProperties": false,
+        "description": "A connector datum in the footprint's library frame, in the part datum's grammar.",
+        "properties": {
+          "key": {
+            "description": "Long axis towards pin 1, perpendicular to the normal",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "normal": {
+            "description": "Mating direction: an axis such as +Z or (nx, ny, nz)",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Normal",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Origin `x y z` in mm, KiCad's Y down",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "normal",
+          "key"
+        ],
+        "title": "FootprintDatumIn",
+        "type": "object"
+      },
+      "FootprintDatumOut": {
+        "additionalProperties": true,
+        "properties": {
+          "footprint": {
+            "title": "Footprint",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "normal": {
+            "title": "Normal",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "footprint",
+          "origin",
+          "normal",
+          "key",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "FootprintDatumOut",
+        "type": "object"
+      },
+      "FootprintDatumPage": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FootprintDatumOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FootprintDatumPage",
+        "type": "object"
+      },
+      "FootprintDatumsRequest": {
+        "additionalProperties": false,
+        "description": "Footprint datums to set or, with ``null``, remove (System Builder V4, D61). Others stay.",
+        "properties": {
+          "datums": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FootprintDatumIn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Footprint id (`Lib:Name` as the board names it, or the name alone) to its datum; null removes it",
+            "title": "Datums",
+            "type": "object"
+          }
+        },
+        "required": [
+          "datums"
+        ],
+        "title": "FootprintDatumsRequest",
+        "type": "object"
+      },
       "FootprintImportResult": {
         "additionalProperties": true,
         "properties": {
@@ -47568,6 +47684,100 @@
           }
         },
         "summary": "Read a part's system device interface and readiness findings",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/components/{component_id}/footprint-datums": {
+      "get": {
+        "description": "The connector datums this part has per footprint; each wins over the part datum for that footprint.",
+        "operationId": "list_footprint_datums",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FootprintDatumPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a part's datums per footprint",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "patch": {
+        "description": "Set or remove (``null``) the part's datum for each footprint given; footprints left out stay. A\nboard connector placed with a footprint uses its datum (full id first, then the name), else the part\ndatum.",
+        "operationId": "set_footprint_datums",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FootprintDatumsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FootprintDatumPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set a part's datums per footprint",
         "tags": [
           "catalog"
         ]

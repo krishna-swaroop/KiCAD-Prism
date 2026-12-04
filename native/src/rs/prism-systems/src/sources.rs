@@ -207,12 +207,54 @@ pub struct Part {
     pub datum: Option<Datum>,
     #[serde(default)]
     pub datum_error: Option<String>,
+    /// Footprint id → the datum for connectors placed with that footprint (D61); it wins over
+    /// [`Part::datum`]. See [`Part::footprint_datum`] for how a board's footprint finds its key.
+    #[serde(default)]
+    pub footprint_datums: BTreeMap<String, FootprintDatum>,
     /// Harness fields; absent when the part has no harness role.
     #[serde(default)]
     pub harness: Option<HarnessFacts>,
 }
 
+/// A part's datum for one footprint: the datum, or why it cannot be read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FootprintDatum {
+    #[serde(default)]
+    pub datum: Option<Datum>,
+    #[serde(default)]
+    pub datum_error: Option<String>,
+}
+
+/// The name after a footprint id's library (`Lib:Name` → `Name`); the id itself without one.
+fn footprint_name(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(_, name)| name)
+}
+
 impl Part {
+    /// The footprint datum for a connector placed with `footprint` (D61), or None when the part
+    /// has none for it. A key matches the full id first; then a key that is only the name; then
+    /// the one key whose name after the colon is the footprint's name, so a board that renamed
+    /// its library still matches. Several such keys are ambiguous and match none.
+    pub fn footprint_datum(&self, footprint: Option<&str>) -> Option<&FootprintDatum> {
+        let id = footprint.map(str::trim).filter(|f| !f.is_empty())?;
+        if let Some(found) = self.footprint_datums.get(id) {
+            return Some(found);
+        }
+        let name = footprint_name(id);
+        if let Some(found) = self.footprint_datums.get(name) {
+            return Some(found);
+        }
+        let mut hits = self
+            .footprint_datums
+            .iter()
+            .filter(|(key, _)| footprint_name(key) == name);
+        match (hits.next(), hits.next()) {
+            (Some((_, found)), None) => Some(found),
+            _ => None,
+        }
+    }
+
     fn role(&self) -> Option<&str> {
         self.harness.as_ref()?.role.as_deref()
     }
@@ -440,6 +482,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
         name: c.name.clone(),
         owner: Owner::Device,
         mpn: c.part.clone().filter(|p| !p.is_empty()),
+        footprint: None,
         mount: None,
         datum: c.datum.clone(),
         detected: true,
@@ -484,6 +527,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
             name: export.name.clone(),
             owner: Owner::Package,
             mpn: frozen.as_ref().and_then(|f| f.mpn.clone()),
+            footprint: None,
             mount: frozen.as_ref().and_then(|f| f.mount.clone()),
             datum: frozen.as_ref().and_then(|f| f.datum.clone()),
             detected: true,

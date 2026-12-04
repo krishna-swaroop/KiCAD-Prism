@@ -271,9 +271,11 @@ Prism maps a B2B connection's pins from the catalog: the pair's pin map, or the 
 2. Record the pair with `set_catalog_pair` (`prism catalog pair`): the mated gap, its tolerance and the key relation, taken from the parts' datasheets. Never estimate them.
 3. Read the view again. The connection maps, and its pin table lists each pin with its net on both boards.
 
+When one part is drawn with different footprints on different boards, their origins differ, and one part datum can't fit them all. Give the part a datum per footprint with `set_catalog_footprint_datums` (`prism catalog footprint-datum`), keyed by the footprint id as the board names it (`Lib:Name`, or the name alone). A board connector uses its footprint's datum, full id first, then the name, and the part datum otherwise.
+
 When the catalog can't map a pair, a person decides the mapping, and you store it with `set-mapping`.
 
-Once both parts are filed in the catalog as connectors and paired, two free connectors of those parts show up in the view's `suggestions`. Accept one with `accept-suggestions` instead of writing the `connect` op yourself. A suggestion's `nets` counts the pin pairs whose nets agree (`agree` of `compared`, through the pair's pin map, else pin n to pin n); when a connector has rivals, the one whose nets agree is usually the right mate.
+Once both parts are filed in the catalog as connectors and paired, two free connectors of those parts show up in the view's `suggestions`. Accept one with `accept-suggestions` instead of writing the `connect` op yourself. A suggestion's `nets` counts the pin pairs whose nets agree (`agree` of `compared`, through the mapping the mate would use; KiCad's auto-named `Net-(…)` nets are not compared); when a connector has rivals, the one whose nets agree is usually the right mate.
 
 ## Example: the OpenSwitch carrier and its SoM
 

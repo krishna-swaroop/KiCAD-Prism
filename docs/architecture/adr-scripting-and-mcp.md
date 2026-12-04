@@ -460,6 +460,8 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | --- | --- | --- |
 | `list_catalog_mates` | read | `GET /catalog/components/{id}/mates-with` |
 | `set_catalog_pair` | write, `catalog_write` | `PATCH /catalog/components/{id}/mates-with/{other}` (D39) |
+| `list_catalog_footprint_datums` | read | `GET /catalog/components/{id}/footprint-datums` |
+| `set_catalog_footprint_datums` | write, `catalog_write` | `PATCH /catalog/components/{id}/footprint-datums` (D61) |
 | `get_device_interface` | read | `GET /catalog/components/{id}/device-interface` (D40) |
 | `search_catalog_devices` | read | `GET /catalog/devices` |
 | `list_systems` | read | `GET /systems` (D41) |

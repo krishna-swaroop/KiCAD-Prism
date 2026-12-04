@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import device_store, mates as catalog_mates, models as catalog_models, system_parts
+from app.services.catalog import device_store, footprint_datums, mates as catalog_mates, models as catalog_models, system_parts
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -74,6 +74,31 @@ class CatalogPartRelationsFacade:
                     actor=actor, details={"partner": partner, "fields": sorted(checked)})
             conn.commit()
             return catalog_mates.list_mates(conn, component_id)
+
+    # Footprint datums (D61) ------------------------------------------------------------
+
+    def list_footprint_datums(self, component_id: str) -> list[dict[str, Any]]:
+        self._initialize()
+        with self._connect() as conn:
+            catalog_mates.require_part(conn, component_id, "only parts carry connector datums")
+            return footprint_datums.list_datums(conn, component_id)
+
+    def set_footprint_datums(self, component_id: str, changes: dict[str, Any], *,
+                             actor: str = "") -> list[dict[str, Any]]:
+        """Set or remove (``None``) the part's datum per footprint; audited when something changed."""
+        checked = footprint_datums.validate_changes(changes)
+        self._initialize()
+        with self._connect() as conn:
+            catalog_mates.require_part(conn, component_id, "only parts carry connector datums")
+            changed = footprint_datums.apply(conn, component_id, checked, actor=actor, now=utc_now_iso())
+            if changed:
+                _component, revision = self._revision_kernel.active_revision_row(conn, component_id)
+                self._revision_kernel.append_audit_event(
+                    conn, component_id=component_id, revision_id=str((revision or {}).get("id") or ""),
+                    event_type="component.footprint_datums_updated", actor=actor,
+                    details={"footprints": changed})
+            conn.commit()
+            return footprint_datums.list_datums(conn, component_id)
 
     def parts_by_mpn(self, mpns: list[str]) -> dict[str, dict[str, Any]]:
         self._initialize()

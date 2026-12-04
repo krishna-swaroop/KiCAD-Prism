@@ -162,6 +162,8 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism catalog device <component> [--revision ID]` | shows a part's system device connectors and its readiness findings |
 | `prism catalog devices [query] [--limit N]` | lists released system devices |
 | `prism catalog pair <component> <partner> [--gap MM] [--tolerance MM] [--key-relation aligned\|opposite\|either] [--pin-map JSON\|@file] [--clear FIELD]` | records how two parts mate, pairing them if needed |
+| `prism catalog footprint-datums <component>` | lists a connector part's datums per footprint |
+| `prism catalog footprint-datum <component> <footprint> (--origin XYZ --normal DIR --key DIR \| --remove)` | sets or removes the part's datum for one footprint (`Lib:Name` or the name alone) |
 | `prism systems list` | lists the System Builder systems you can see |
 | `prism systems show <system> [--json]` | shows a system's revision and counts; `--json` prints its document |
 | `prism systems view <system> [--occurrence ID] [--mate ID] [--net NAME] [--findings error\|warning\|info]` | shows connections, their mapping status and the findings; `--mate` adds the pin table |

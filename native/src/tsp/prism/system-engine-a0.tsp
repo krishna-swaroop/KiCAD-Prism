@@ -355,8 +355,24 @@ model SystemPart {
   /** Why the datum cannot be read; absent when it can or there is none. */
   datumError?: string;
 
+  /**
+   * Footprint id → its datum for connectors placed with that footprint (D61); it wins over
+   * `datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is
+   * only the name, then the one key whose name after the colon is the same. Absent when none.
+   */
+  footprintDatums?: Record<SystemFootprintDatum>;
+
   /** Its harness fields (catalog migration 15); absent when it has no harness role. */
   harness?: SystemPartHarness;
+}
+
+/** A part's datum for one footprint (D61). */
+model SystemFootprintDatum {
+  /** The datum; absent when it cannot be read. */
+  datum?: SystemDatum;
+
+  /** Why the datum cannot be read; absent when it can. */
+  datumError?: string;
 }
 
 /** A part's harness fields, as `harness_fields.harness_facts` reads them (PHASE2-DESIGN §5). */

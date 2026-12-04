@@ -247,3 +247,125 @@ fn a_skewed_key_within_the_catalog_tolerance_is_squared_up() {
     assert_eq!(placed(&v, "top")["source"], "unplaced");
     assert!(codes(&v).contains(&"place.datum-skew".to_owned()));
 }
+
+// Footprint datums (D61): one MPN drawn with different footprint origins on different boards.
+
+const BASE_FOOTPRINT: &str = "PrismFixture:Samtec_ADM6-30-03.5-L-4-0-A";
+
+/// The `aligned` case with BASE J1's footprint id replaced and ADM6-30's footprint datums set;
+/// the part datum moves to a far origin, so a view that uses it shows.
+fn footprint_case(footprint: &str, datums: Value) -> (Value, Sources) {
+    let record = common::record();
+    let mut boards = record["boards"].as_object().unwrap().clone();
+    let mut case = record["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "aligned")
+        .unwrap()
+        .clone();
+    let digest = case["sources"]["boards"]["base@abcdef0"]["board"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let board = boards.get_mut(&digest).unwrap();
+    for component in board[0]["components"].as_array_mut().unwrap() {
+        if component["reference"] == "J1" {
+            component["footprint"] = json!(footprint);
+        }
+    }
+    let part = &mut case["sources"]["catalog"]["parts"]["adm6-30"];
+    part["datum"]["origin"] = json!([40.0, 0.0, 0.0]);
+    part["footprintDatums"] = datums;
+    let pool = common::sources(&case, &boards);
+    (case["document"].clone(), pool)
+}
+
+fn at(x: f64) -> Value {
+    json!({ "datum": { "origin": [x, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "key": [1.0, 0.0, 0.0] } })
+}
+
+#[test]
+fn one_mpn_with_two_footprints_places_by_each_footprints_datum() {
+    let datums = json!({ BASE_FOOTPRINT: at(0.0), "PrismAlt:Samtec_ADM6-30_Shifted": at(3.0) });
+    let (doc, sources) = footprint_case(BASE_FOOTPRINT, datums.clone());
+    let v = view(&doc, &sources);
+    assert_eq!(pose(&v, "top"), [0.0, 0.0, 6.6, 0.0, 0.0, 0.0]);
+    assert!(codes(&v).is_empty());
+    // The same part on a board whose footprint origin sits 3 mm off: its own datum puts the
+    // partner board 3 mm along +X.
+    let (doc, sources) = footprint_case("PrismAlt:Samtec_ADM6-30_Shifted", datums);
+    let v = view(&doc, &sources);
+    assert_eq!(pose(&v, "top"), [3.0, 0.0, 6.6, 0.0, 0.0, 0.0]);
+    assert!(codes(&v).is_empty());
+}
+
+#[test]
+fn a_footprint_key_matches_the_full_id_first_then_the_name() {
+    // A board that renamed its library still matches on the name after the colon.
+    let (doc, sources) = footprint_case(
+        "Renamed:Samtec_ADM6-30-03.5-L-4-0-A",
+        json!({ BASE_FOOTPRINT: at(2.0) }),
+    );
+    assert_eq!(pose(&view(&doc, &sources), "top")[0], 2.0);
+    // The full id wins over a key that only shares the name.
+    let (doc, sources) = footprint_case(
+        BASE_FOOTPRINT,
+        json!({ "Other:Samtec_ADM6-30-03.5-L-4-0-A": at(2.0), BASE_FOOTPRINT: at(1.0) }),
+    );
+    assert_eq!(pose(&view(&doc, &sources), "top")[0], 1.0);
+    // A key written as the name alone matches any library.
+    let (doc, sources) = footprint_case(
+        "Renamed:Samtec_ADM6-30-03.5-L-4-0-A",
+        json!({ "Samtec_ADM6-30-03.5-L-4-0-A": at(4.0), "Other:Samtec_ADM6-30-03.5-L-4-0-A": at(2.0) }),
+    );
+    assert_eq!(pose(&view(&doc, &sources), "top")[0], 4.0);
+    // Two library keys share the board's name and neither is its full id: ambiguous, so the
+    // part datum is used.
+    let (doc, sources) = footprint_case(
+        "Renamed:Samtec_ADM6-30-03.5-L-4-0-A",
+        json!({ "A:Samtec_ADM6-30-03.5-L-4-0-A": at(2.0), "B:Samtec_ADM6-30-03.5-L-4-0-A": at(4.0) }),
+    );
+    assert_eq!(pose(&view(&doc, &sources), "top")[0], 40.0);
+}
+
+#[test]
+fn a_footprint_without_a_datum_falls_back_to_the_part_datum() {
+    let (doc, sources) = footprint_case(BASE_FOOTPRINT, json!({ "Other:Elsewhere": at(1.0) }));
+    let v = view(&doc, &sources);
+    assert_eq!(pose(&v, "top"), [40.0, 0.0, 6.6, 0.0, 0.0, 0.0]);
+    let (doc, sources) = footprint_case(BASE_FOOTPRINT, json!({}));
+    assert_eq!(pose(&view(&doc, &sources), "top")[0], 40.0);
+}
+
+#[test]
+fn an_unreadable_footprint_datum_is_reported_for_that_footprint_and_not_replaced() {
+    let (doc, sources) = footprint_case(
+        BASE_FOOTPRINT,
+        json!({ BASE_FOOTPRINT: { "datumError": "Normal and Key must be perpendicular" } }),
+    );
+    let v = view(&doc, &sources);
+    assert_eq!(placed(&v, "top")["source"], "unplaced");
+    let messages: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "place.datum-missing")
+        .filter_map(|f| f["message"].as_str())
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert!(
+        messages[0].contains(&format!(
+            "footprint {BASE_FOOTPRINT}: Normal and Key must be perpendicular"
+        )),
+        "{}",
+        messages[0]
+    );
+    let base = v["occurrences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "base")
+        .unwrap();
+    assert_eq!(base["connectors"][0]["hasDatum"], false);
+}

@@ -1642,6 +1642,46 @@ impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, Sy
         Self(value)
     }
 }
+///`RecordSystemFootprintDatum`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "$ref": "#/$defs/SystemFootprintDatum"
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordSystemFootprintDatum(
+    pub ::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum>,
+);
+impl ::std::ops::Deref for RecordSystemFootprintDatum {
+    type Target = ::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordSystemFootprintDatum>
+    for ::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum>
+{
+    fn from(value: RecordSystemFootprintDatum) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum>>
+    for RecordSystemFootprintDatum
+{
+    fn from(
+        value: ::std::collections::BTreeMap<::std::string::String, SystemFootprintDatum>,
+    ) -> Self {
+        Self(value)
+    }
+}
 ///`RecordSystemPair`
 ///
 /// <details><summary>JSON schema</summary>
@@ -2597,6 +2637,50 @@ pub struct SystemExported {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub body_datum: ::std::option::Option<SystemDatum>,
+}
+///A part's datum for one footprint (D61).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A part's datum for one footprint (D61).",
+///  "type": "object",
+///  "properties": {
+///    "datum": {
+///      "description": "The datum; absent when it cannot be read.",
+///      "$ref": "#/$defs/SystemDatum"
+///    },
+///    "datumError": {
+///      "description": "Why the datum cannot be read; absent when it can.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFootprintDatum {
+    ///The datum; absent when it cannot be read.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub datum: ::std::option::Option<SystemDatum>,
+    ///Why the datum cannot be read; absent when it can.
+    #[serde(
+        rename = "datumError",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub datum_error: ::std::option::Option<::std::string::String>,
+}
+impl ::std::default::Default for SystemFootprintDatum {
+    fn default() -> Self {
+        Self {
+            datum: Default::default(),
+            datum_error: Default::default(),
+        }
+    }
 }
 /**Bounds of the board outline (extractor v8, `interface_extractor.py:304-321`;
 `CONTRACTS_P2.md` §14.6): line centres, not stroke edges; arcs by their
@@ -5073,6 +5157,10 @@ impl ::std::default::Default for SystemPair {
 ///      "description": "Why the datum cannot be read; absent when it can or there is none.",
 ///      "type": "string"
 ///    },
+///    "footprintDatums": {
+///      "description": "Footprint id → its datum for connectors placed with that footprint (D61); it wins over\n`datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is\nonly the name, then the one key whose name after the colon is the same. Absent when none.",
+///      "$ref": "#/$defs/RecordSystemFootprintDatum"
+///    },
 ///    "harness": {
 ///      "description": "Its harness fields (catalog migration 15); absent when it has no harness role.",
 ///      "$ref": "#/$defs/SystemPartHarness"
@@ -5127,6 +5215,15 @@ pub struct SystemPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub datum_error: ::std::option::Option<::std::string::String>,
+    /**Footprint id → its datum for connectors placed with that footprint (D61); it wins over
+    `datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is
+    only the name, then the one key whose name after the colon is the same. Absent when none.*/
+    #[serde(
+        rename = "footprintDatums",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub footprint_datums: ::std::option::Option<RecordSystemFootprintDatum>,
     ///Its harness fields (catalog migration 15); absent when it has no harness role.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub harness: ::std::option::Option<SystemPartHarness>,

@@ -210,11 +210,7 @@ fn datum_findings<'a>(
 ) -> Option<&'a Part> {
     let part = cx.part(conn)?;
     if check && conn.owner == crate::connector::Owner::Board && datum(conn, Some(part)).is_none() {
-        let detail = part
-            .datum_error
-            .clone()
-            .filter(|d| !d.is_empty())
-            .unwrap_or_else(|| "no datum".to_owned());
+        let detail = super::datum_error(conn, part).unwrap_or_else(|| "no datum".to_owned());
         findings.add(
             "conn.datum-missing",
             Severity::Warning,
