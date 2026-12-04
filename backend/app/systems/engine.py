@@ -294,6 +294,24 @@ class Engine:
             raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
         return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
 
+    def parts(self, system: Mapping[str, Any], occ_id: str) -> dict[str, Any]:
+        """Every component with pins on a board occurrence's pinned commit, in the board's order. Naming one
+        in a connection, sub-port or export makes it a connector of the system (D35), whatever detection says."""
+        occ = next((o for o in system["document"].get("occurrences") or [] if o["id"] == occ_id), None)
+        if occ is None or occ["kind"] != "board":
+            raise errors.NotFound(f"No board occurrence {occ_id} in this system", code="system_occurrence_not_found")
+        board = self._board(occ["source"]["projectId"], occ["source"]["commit"])
+        items = []
+        for component in (board.get("systemInterface") or {}).get("components") or []:
+            reference, pins = component.get("reference"), component.get("pins") or []
+            if not isinstance(reference, str) or not reference or reference.startswith("#") or not pins:
+                continue
+            items.append({"reference": reference, "value": component.get("value") or "", "mpn": component.get("mpn"),
+                          "libId": component.get("libId") or "", "footprint": component.get("footprint"),
+                          "pins": len(pins)})
+        return {"systemId": system["id"], "revision": system["revision"], "occurrence": occ_id,
+                "status": board["status"], "items": items}
+
     def release(self, system: Mapping[str, Any]) -> dict[str, Any]:
         """What a release of ``system`` would freeze now: the whole view, every system its packages contain
         at any depth, and the blockers (``pending``, ``errors``, ``cycle``); none means it can be made."""

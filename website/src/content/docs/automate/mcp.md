@@ -91,6 +91,7 @@ These tools change nothing in Prism.
 | `system_wire_list` | a harness's wire list: both ends of each wire, its signal, gauge, colour, route and length; for the current revision or a release |
 | `system_harness_bom` | a harness's bill of materials per assembly: housings, contacts, patch parts in pieces, wire in millimetres |
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
+| `list_system_parts` | every part with pins on a board occurrence; naming one in an op makes it a connector of the system |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
 | `system_scene` | a system's 3D scene: each board commit's and device revision's GLB once, with the matrix into its body frame, and every body's pose in the root's frame (packages flattened) |
 | `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |

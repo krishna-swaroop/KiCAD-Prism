@@ -136,6 +136,26 @@ register(
 
 register(
     Tool(
+        name="list_system_parts",
+        title="List a board occurrence's parts",
+        description=(
+            "Every part with pins on a board occurrence's pinned commit: reference, value, MPN, library id, "
+            "footprint and pin count. Naming one in a connect, add-subport or export op makes it a connector of "
+            "the system, so a connector the catalog does not know can still be exported or mated."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "occurrence": {"type": "string", "minLength": 1, "maxLength": 100,
+                           "description": "The board occurrence id, from the system's view."},
+        }, ("system_id", "occurrence")),
+        route=("get", f"{_SYSTEM}/occurrences/{{occ_id}}/parts"),
+        args=lambda arguments: ({"system_id": arguments["system_id"], "occ_id": arguments["occurrence"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="system_scene",
         title="Read a system's 3D scene",
         description=(

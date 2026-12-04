@@ -32,6 +32,7 @@ Each step with each tool:
 | Find what you can place | `search_system_addables` | `prism systems addables QUERY` | `GET /systems/addables?q=` |
 | Dry run | `apply_system_ops` with `dry_run` | `prism systems apply SYSTEM PLAN --dry-run --json` | `POST /systems/{id}/ops` with `"dryRun": true` |
 | Apply | `apply_system_ops` | `prism systems apply SYSTEM PLAN --revision N` | `POST /systems/{id}/ops` |
+| List a board's parts | `list_system_parts` | `prism systems parts SYSTEM OCC` | `GET /systems/{id}/occurrences/{occ}/parts` |
 | Trace a pin | `trace_system_net` | `prism systems trace SYSTEM occ/conn/pin` | `GET /systems/{id}/trace?pin=` |
 | Read the 3D scene | `system_scene` | `prism systems scene SYSTEM` | `GET /systems/{id}/scene` |
 

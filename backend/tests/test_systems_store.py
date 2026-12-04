@@ -227,6 +227,12 @@ class SystemRouteTests(_Postgres):
         missing = self.client.get(f"/api/systems/{system_id}/trace", params={"pin": "obc/J1/1"})
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(self.engine.operations("trace")[-1]["pin"], "obc/J1/1")
+        parts = self.client.get(f"/api/systems/{system_id}/occurrences/obc/parts")
+        self.assertEqual(parts.status_code, 200, parts.text)
+        self.assertEqual({k: parts.json()[k] for k in ("occurrence", "status", "items")},
+                         {"occurrence": "obc", "status": "pending", "items": []})
+        unknown = self.client.get(f"/api/systems/{system_id}/occurrences/nope/parts")
+        self.assertEqual((unknown.status_code, unknown.json()["code"]), (404, "system_occurrence_not_found"))
 
     def test_the_list_shows_counts_of_a_view_at_this_revision(self) -> None:
         created = self.client.post("/api/systems", json={"name": "S"})

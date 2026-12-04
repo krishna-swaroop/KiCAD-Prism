@@ -277,6 +277,13 @@ class SystemsEndToEndTests(unittest.TestCase):
         traced = self.client.get(f"/api/systems/{self.system_id}/trace", params={"pin": "base/J1/A01"}).json()
         self.assertIn(("top", "J1", "A01"), {(m["occ"], m["conn"], m["number"]) for m in traced["members"]})
 
+        # Every part of a board, connector or not: what the export picker offers (D35).
+        parts = self.client.get(f"/api/systems/{self.system_id}/occurrences/base/parts").json()
+        self.assertEqual(parts["status"], "ready")
+        by_ref = {p["reference"]: p for p in parts["items"]}
+        self.assertEqual(by_ref["J1"]["pins"], 120)
+        self.assertTrue(all(not r.startswith("#") for r in by_ref))
+
         # The 3D scene (P3-04): each board commit's parts GLB once, from its design bundle, and the bodies as the
         # view's placement puts them. The fixture parts have no datums, so the top is left unplaced.
         self.assert_scene(view)
