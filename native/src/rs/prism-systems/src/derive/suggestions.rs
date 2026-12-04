@@ -13,8 +13,8 @@
 use super::Context;
 use crate::connector::Connector;
 use crate::document::End;
-use crate::out::MateSuggestion;
-use crate::text::casefold;
+use crate::out::{MateSuggestion, NetAgreement};
+use crate::text::{casefold, connected, py_str, short};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The suggestion key of two connectors, sides sorted.
@@ -90,6 +90,7 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                     group: 0,
                     ambiguous: false,
                     complete,
+                    nets: agreement(cx, x.conn, y.conn),
                 },
             );
         }
@@ -141,6 +142,45 @@ fn mates(cx: &Context<'_>, x: &Connector, y: &Connector) -> Option<(&'static str
         c.mating.iter().any(|m| casefold(m.trim()) == mpn)
     };
     (names(x, y) || names(y, x)).then_some(("mating-part", false))
+}
+
+/// Net agreement across the two connectors: through the catalog pair's pin map
+/// (`x`'s pin → `y`'s pin), else pin n to pin n.
+fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
+    let net = |c: &Connector, number: &str| {
+        c.pins
+            .iter()
+            .find(|p| p.number == number)
+            .and_then(|p| p.net.as_deref())
+            .filter(|n| connected(Some(n)))
+            .map(str::to_owned)
+    };
+    let map = cx
+        .part(x)
+        .zip(cx.part(y))
+        .and_then(|(px, py)| {
+            cx.catalog
+                .pairs
+                .get(&format!("{}|{}", px.component_id, py.component_id))
+        })
+        .and_then(|pair| pair.pin_map.as_ref())
+        .filter(|m| !m.is_empty());
+    let pairs: Vec<(String, String)> = match map {
+        Some(map) => map.iter().map(|(a, b)| (a.clone(), py_str(b))).collect(),
+        None => x
+            .pins
+            .iter()
+            .map(|p| (p.number.clone(), p.number.clone()))
+            .collect(),
+    };
+    let mut out = NetAgreement::default();
+    for (a, b) in pairs {
+        if let (Some(na), Some(nb)) = (net(x, &a), net(y, &b)) {
+            out.compared += 1;
+            out.agree += usize::from(short(&na) == short(&nb));
+        }
+    }
+    out
 }
 
 /// Number each connected group of candidates from 1 in key order, and mark the

@@ -3,14 +3,16 @@ import type { ReactNode } from "react";
 
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 
 import type {
   DocumentHarness, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
-import { MateSuggestionProperties } from "./mate-suggestion-properties";
+import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties";
 import { ExportProperties } from "./export-properties";
+import { NameField } from "./port-parts";
 import { SubportProperties } from "./subport-properties";
 
 function sourceText(occurrence: ViewOccurrence): string {
@@ -50,14 +52,23 @@ function Findings({ findings, onSelect }: { findings: ViewFinding[]; onSelect?: 
   );
 }
 
-function OccurrenceProperties({ occurrence, findings }: { occurrence: ViewOccurrence; findings: ViewFinding[] }) {
+function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
+  occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean;
+  onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+}) {
+  const follow = occurrence.kind === "board" && (occurrence.source as { follow?: boolean }).follow === true;
   return (
     <div className="space-y-4">
+      <NameField key={occurrence.name} value={occurrence.name} disabled={!canEdit}
+        onSave={(name) => void onApply([{ op: "rename-occurrence", id: occurrence.id, name }])} />
       <DefinitionRows rows={[
-        { label: "Name", value: occurrence.name },
         { label: "Id", value: <span className="font-mono">{occurrence.id}</span> },
         { label: "Kind", value: occurrence.kind },
         { label: "Source", value: <span className="font-mono">{sourceText(occurrence)}</span> },
+        ...(occurrence.kind === "board" ? [{ label: "Follow", value: (
+          <Switch aria-label="Follow branch" checked={follow} disabled={!canEdit}
+            onCheckedChange={(checked) => void onApply([{ op: "set-follow", id: occurrence.id, follow: checked }])} />
+        ) }] : []),
         { label: "Status", value: occurrence.status },
       ]} />
       {occurrence.connectors.length > 0 ? (
@@ -230,7 +241,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {occurrence ? (
-          <OccurrenceProperties occurrence={occurrence} findings={findings} />
+          <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings}
             pair={<MatePair key={connection.id} connection={connection} a={portOf(connection.a.occ, connection.a.conn)?.part ?? null}
@@ -249,7 +260,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
             document={document}
             canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
         ) : exported ? (
-          <ExportProperties exported={exported} pins={view?.exports?.find((x) => x.id === exported.id)?.pins ?? []}
+          <ExportProperties exported={exported} pins={view?.exports?.find((x) => x.id === exported.id)?.pins}
             names={new Map([...names, ...(document.subports ?? []).map((s) => [s.id, s.name] as const)])}
             canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
         ) : (
@@ -272,6 +283,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
                         <span className="min-w-0 flex-1 truncate">
                           {`${names.get(x.a.occ) ?? x.a.occ} / ${x.a.conn} ↔ ${names.get(x.b.occ) ?? x.b.occ} / ${x.b.conn}`}
                         </span>
+                        {x.ambiguous ? <span className="tabular-nums text-muted-foreground">{netsText(x)}</span> : null}
                         {x.ambiguous ? <Badge variant="warning">{`group ${x.group}`}</Badge> : null}
                       </button>
                     </li>

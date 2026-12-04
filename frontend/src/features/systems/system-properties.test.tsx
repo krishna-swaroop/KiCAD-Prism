@@ -87,11 +87,31 @@ describe("SystemProperties ports", () => {
   });
 });
 
+describe("SystemProperties occurrence", () => {
+  it("renames an occurrence on Enter and switches a board's follow", async () => {
+    const onApply = vi.fn(async () => true);
+    render(<SystemProperties system={system} view={view} selected="car" onSelect={vi.fn()} canEdit onApply={onApply} />);
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Carrier B" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    fireEvent.blur(name);
+    expect(onApply).toHaveBeenCalledWith([{ op: "rename-occurrence", id: "car", name: "Carrier B" }]);
+    fireEvent.click(screen.getByRole("switch", { name: "Follow branch" }));
+    expect(onApply).toHaveBeenLastCalledWith([{ op: "set-follow", id: "car", follow: true }]);
+  });
+
+  it("shows the name as text to a reader", () => {
+    render(<SystemProperties system={system} view={view} selected="car" onSelect={vi.fn()} />);
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Follow branch" })).toBeDisabled();
+  });
+});
+
 describe("SystemProperties mates", () => {
   const part = (componentId: string, mpn: string) => ({ componentId, mpn, name: mpn, manufacturer: null });
   const j = (name: string, p: ReturnType<typeof part>) => ({ name, mpn: p.mpn, mount: "board", pinCount: 2, part: p, pins: [] });
   const suggestion = (key: string, b: string) => ({ key, a: { occ: "car", conn: "J1" }, b: { occ: b, conn: "J1" },
-    basis: "catalog-pair" as const, group: 1, ambiguous: true, complete: false });
+    basis: "catalog-pair" as const, group: 1, ambiguous: true, complete: false, nets: { agree: 3, compared: 4 } });
   const mated: SystemView = {
     ...view, findings: [],
     occurrences: [

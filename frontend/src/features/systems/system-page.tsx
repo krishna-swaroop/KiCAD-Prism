@@ -128,7 +128,7 @@ export function SystemPage({ user }: { user: User | null }) {
   };
 
   useHotkeys([
-    { combo: "escape", handler: () => pick("select") },
+    { combo: "escape", handler: () => (tool === "select" ? setSelected(null) : pick("select")) },
     { combo: "m", handler: () => pick("mate") },
     { combo: "w", handler: () => pick("harness") },
     { combo: "a", handler: () => pick("add") },
@@ -144,7 +144,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const place = async (at: { x: number; y: number }) => {
     if (!record || !placing) return;
     const id = newOccurrenceId(placing.name, usedIds(record.document));
-    if (await apply(placeOps(placing, id, at))) {
+    if (await apply(placeOps(placing, id, at, (record.document.occurrences ?? []).map((o) => o.name)))) {
       setSelected(id);
       pick("select");
     }

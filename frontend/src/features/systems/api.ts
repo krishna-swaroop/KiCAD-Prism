@@ -262,6 +262,8 @@ export interface MateSuggestion {
   ambiguous: boolean;
   /** The pair has a mated gap and key relation, so the mate will map. */
   complete: boolean;
+  /** Pin pairs whose nets agree, of those with a net on both sides. */
+  nets?: { agree: number; compared: number };
 }
 
 /** A group of a board connector's pins the nets suggest as a sub-port (D33). */
@@ -488,10 +490,20 @@ export function connectorKey(occ: string, conn: string): string {
   return `${occ}/${conn}`;
 }
 
-/** The ops that place an addable at a point on the sheet (millimetres). */
-export function placeOps(item: SystemAddable, id: string, at: { x: number; y: number }): Record<string, unknown>[] {
+/** `name`, or `name 2`, `name 3`, … when another occurrence already shows it. */
+export function freeName(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  if (!used.has(name)) return name;
+  for (let n = 2; ; n += 1) {
+    if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
+  }
+}
+
+/** The ops that place an addable at a point on the sheet (millimetres); a copy gets a numbered name. */
+export function placeOps(item: SystemAddable, id: string, at: { x: number; y: number },
+  taken: Iterable<string> = []): Record<string, unknown>[] {
   return [
-    { op: "add-occurrence", id, name: item.name, kind: item.kind, source: item.source },
+    { op: "add-occurrence", id, name: freeName(item.name, taken), kind: item.kind, source: item.source },
     { op: "set-layout", items: { [id]: { x: snap(at.x), y: snap(at.y) } } },
   ];
 }

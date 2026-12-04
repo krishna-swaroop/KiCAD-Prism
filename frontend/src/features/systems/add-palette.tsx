@@ -40,7 +40,7 @@ export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteP
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0 sm:max-w-lg" aria-describedby={undefined}>
+      <DialogContent className="top-[12vh] translate-y-0 gap-0 p-0 sm:max-w-lg" aria-describedby={undefined}>
         <DialogTitle className="sr-only">Add</DialogTitle>
         <div className="border-b p-3">
           <Input
