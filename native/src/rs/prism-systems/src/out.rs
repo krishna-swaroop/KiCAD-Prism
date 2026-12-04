@@ -410,7 +410,14 @@ pub struct BundleOut {
     pub id: String,
     pub a: String,
     pub b: String,
+    /// The typed length; null when none is typed.
     pub length_mm: Option<f64>,
+    /// The route's polyline length (phase 3, D55); null without a route or a known anchor.
+    pub routed_mm: Option<f64>,
+    /// The route's tightest turn radius (D56); null when it has no bend or is not routed.
+    pub min_bend_mm: Option<f64>,
+    /// Which length wires use: `typed`, `routed` or `none`.
+    pub length_source: &'static str,
     pub assembly: Option<String>,
     pub wires: Vec<String>,
 }
@@ -465,6 +472,9 @@ pub struct WireOut {
     pub segments: Vec<SegmentOut>,
     /// The whole wire's length; null until every bundle on its route has one.
     pub length_mm: Option<f64>,
+    /// `typed` when every bundle's length is typed, `routed` when any is routed, `none`
+    /// while unknown (D55).
+    pub length_source: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

@@ -5,6 +5,10 @@ froze); nothing is derived. The wire list and the BOM are rows for JSON or CSV.
 The drawing is a PDF of Release Studio A3 sheets: the formboard (the bundle tree
 with its ends, nodes and lengths), then one connector table per end, the wire
 list and the BOM. The ICD takes :func:`icd_tables`, one table per harness.
+
+Lengths (PHASE3-DESIGN D55): a typed length wins over the 3D routed one; the wire
+list and the drawing name the source used (``typed``, ``routed`` or ``none``).
+A view frozen before phase 3 has no source: its lengths were typed.
 """
 
 from __future__ import annotations
@@ -20,14 +24,14 @@ from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
 
 #: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
-VERSION = 1
+VERSION = 2
 FORMATS = ("json", "csv")
 TITLE = "HARNESS DRAWING"
 
 WIRE_COLUMNS = (
     "wire", "signal", "from_occurrence", "from_connector", "from_cavity", "from_pin_name",
     "to_occurrence", "to_connector", "to_cavity", "to_pin_name", "awg", "colour", "type", "twist",
-    "length_mm", "route", "segments",
+    "length_mm", "length_source", "route", "segments",
 )
 BOM_COLUMNS = ("assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs", "unknown_length")
 
@@ -35,6 +39,8 @@ _CONNECTOR = ("CAVITY", "SIGNAL", "WIRE", "COLOUR", "AWG")
 _CONNECTOR_WIDTHS = (16.0, 50.0, 16.0, 28.0, 12.0)
 _WIRES = ("WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOUR", "LENGTH")
 _WIRES_WIDTHS = (14.0, 40.0, 40.0, 40.0, 10.0, 24.0, 16.0)
+_DRAWN_WIRES = (*_WIRES, "SOURCE")
+_DRAWN_WIRES_WIDTHS = (14.0, 36.0, 36.0, 36.0, 10.0, 22.0, 16.0, 14.0)
 _BOM = ("ASSY", "KIND", "MPN", "QTY", "UNIT", "AWG", "COLOUR", "REFS")
 _BOM_WIDTHS = (12.0, 22.0, 36.0, 14.0, 10.0, 10.0, 20.0, 60.0)
 _MAX_SHEETS = 200
@@ -81,6 +87,22 @@ def _occurrences(h: Mapping[str, Any]) -> dict[str, str]:
     return {end["occ"]: end.get("occurrence") or end["occ"] for end in h.get("ends") or []}
 
 
+def length_source(item: Mapping[str, Any]) -> str:
+    """Where a wire's or bundle's length comes from; a pre-phase-3 view's lengths were typed."""
+
+    found = item.get("lengthSource")
+    if found:
+        return str(found)
+    return "typed" if item.get("lengthMm") is not None else "none"
+
+
+def bundle_length(bundle: Mapping[str, Any]) -> float | None:
+    """The length a bundle's wires use: typed, else routed (D55)."""
+
+    typed = bundle.get("lengthMm")
+    return typed if typed is not None else bundle.get("routedMm")
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     """One row per wire, in the harness's order, with both ends' pins and its derived length."""
 
@@ -96,6 +118,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
             "to_cavity": b["cavity"], "to_pin_name": _pin_name(b),
             "awg": wire.get("awg"), "colour": colour_name(wire.get("colour")), "type": wire.get("type"),
             "twist": wire.get("twist"), "length_mm": wire.get("lengthMm"),
+            "length_source": length_source(wire),
             "route": list(wire.get("route") or []), "segments": [s["id"] for s in wire.get("segments") or []],
         })
     return rows
@@ -145,12 +168,13 @@ def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
     return f"{names.get(end['occ'], end['occ'])} {end['conn']}.{end['cavity']}"
 
 
-def _wire_table_rows(h: Mapping[str, Any]) -> tuple[tuple[str, ...], ...]:
+def _wire_table_rows(h: Mapping[str, Any], *, sourced: bool = False) -> tuple[tuple[str, ...], ...]:
     names = _occurrences(h)
     return tuple(
         (w["id"], _wire_end(names, w["a"]), _wire_end(names, w["b"]), w.get("signal") or "",
          _text(w.get("awg")), colour_name(w.get("colour")),
          _number(w.get("lengthMm")) + (" mm" if w.get("lengthMm") is not None else ""))
+        + ((length_source(w),) if sourced else ())
         for w in h.get("wires") or []
     )
 
@@ -280,7 +304,8 @@ def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str) -> 
             continue
         (xa, ya), (xb, yb) = at(bundle["a"]), at(bundle["b"])
         builder.line(xa, ya, xb, yb, width=0.9)
-        length = f"{_number(bundle['lengthMm'])} mm" if bundle.get("lengthMm") is not None else "length?"
+        used = bundle_length(bundle)
+        length = f"{_number(used)} mm ({length_source(bundle)})" if used is not None else "length?"
         builder.text((xa + xb) / 2, (ya + yb) / 2 - 1.6, f"{bundle['id']} · {length}", size=2.2, anchor="middle")
     for point in points:
         x, y = at(point)
@@ -297,8 +322,9 @@ def drawing(context: Mapping[str, Any], h: Mapping[str, Any]) -> bytes:
 
     sheets = [formboard(context, h, key="harness-1")]
     carried: list[Table] = [*_connector_tables(h),
-                            Table(columns=_WIRES, widths=_WIRES_WIDTHS, title="WIRE LIST",
-                                  rows=_wire_table_rows(h) or (("—", "", "", "No wires", "", "", ""),)),
+                            Table(columns=_DRAWN_WIRES, widths=_DRAWN_WIRES_WIDTHS, title="WIRE LIST",
+                                  rows=_wire_table_rows(h, sourced=True)
+                                  or (("—", "", "", "No wires", "", "", "", ""),)),
                             _bom_table(h)]
     while carried:
         if len(sheets) >= _MAX_SHEETS:
@@ -313,4 +339,5 @@ def drawing(context: Mapping[str, Any], h: Mapping[str, Any]) -> bytes:
 
 
 __all__ = ["BOM_COLUMNS", "FORMATS", "HarnessNotFound", "VERSION", "WIRE_COLUMNS", "bom_rows", "colour_name",
-           "csv_text", "drawing", "formboard", "harness", "icd_tables", "wire_rows"]
+           "bundle_length", "csv_text", "drawing", "formboard", "harness", "icd_tables", "length_source",
+           "wire_rows"]

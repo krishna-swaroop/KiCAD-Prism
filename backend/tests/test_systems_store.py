@@ -292,9 +292,10 @@ class CatalogFactsTests(unittest.TestCase):
         from app.systems.engine import catalog_facts
 
         part = {"componentId": "h", "mpn": "HSG-1", "harness": {"role": "housing", "cavities": 4, "odMm": 3.0,
-                                                                  "contactFamily": "F"}}
+                                                                  "contactFamily": "F", "shielded": True}}
         facts = catalog_facts({"parts": {"hsg-1": part}, "contacts": {"f": ["CT-1"]}})
-        self.assertEqual(facts["parts"]["hsg-1"]["harness"], {"role": "housing", "cavities": 4, "contactFamily": "F"})
+        self.assertEqual(facts["parts"]["hsg-1"]["harness"],
+                         {"role": "housing", "cavities": 4, "contactFamily": "F", "odMm": 3.0})
         self.assertEqual(facts["contacts"], {"f": ["CT-1"]})
         self.assertNotIn("contacts", catalog_facts({}))
 
@@ -302,8 +303,9 @@ class CatalogFactsTests(unittest.TestCase):
         from app.systems.engine import harness_mpns
 
         document = {"harnesses": [{"ends": [{"housing": "HSG-1", "contact": "CT-1"}, {}],
-                                   "nodes": [{"plug": "P-1", "receptacle": "R-1"}, {"kind": "breakout"}]}]}
-        self.assertEqual(harness_mpns(document), ["CT-1", "HSG-1", "P-1", "R-1"])
+                                   "nodes": [{"plug": "P-1", "receptacle": "R-1"}, {"kind": "breakout"}],
+                                   "wires": [{"type": "W-26"}, {"type": None}, {}]}]}
+        self.assertEqual(harness_mpns(document), ["CT-1", "HSG-1", "P-1", "R-1", "W-26"])
         self.assertEqual(harness_mpns({}), [])
 
 

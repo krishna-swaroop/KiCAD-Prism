@@ -1,0 +1,312 @@
+//! P3-03: harness routes in 3D (PHASE3-DESIGN D54–D56): routed length, length source,
+//! length mismatch and the bend check.
+//!
+//! The `aligned` boards, unmated: BASE is the root, TOP is free at z = 50. BASE J1's datum
+//! origin is its footprint origin (125, −105, 0); TOP J1 is on TOP's back, 1.6 mm thick, so
+//! its datum origin sits at (125, −105, 48.4) in the root frame.
+
+mod common;
+
+use common::{case, document};
+use prism_systems::ops;
+use prism_systems::sources::Sources;
+use serde_json::{Value, json};
+
+/// Four waypoints from BASE J1 to TOP J1: legs 10, 20, 30, 20 and 8.4 mm (88.4 in all), right
+/// angles everywhere, the tightest turn 8.4 / 2 = 4.2 mm at the last waypoint.
+fn detour() -> Value {
+    json!([
+        { "x": 125, "y": -105, "z": 10 },
+        { "x": 125, "y": -85, "z": 10 },
+        { "x": 125, "y": -85, "z": 40 },
+        { "x": 125, "y": -105, "z": 40 }
+    ])
+}
+
+fn apply(doc: &Value, batch: Value) -> Result<Value, ops::Refusal> {
+    let batch = batch.as_array().unwrap().clone();
+    ops::apply(&document(doc), &batch, "ana", "2026-12-04T00:00:00Z").map(|d| json!(d))
+}
+
+/// One harness BASE J1 → TOP J1, bundle b1 straight between them, two wires.
+fn routed(extra: Value) -> (Value, Sources) {
+    let (doc, sources, _) = case("aligned");
+    let mut batch = vec![
+        json!({ "op": "disconnect", "id": "m1" }),
+        json!({ "op": "set-pose", "id": "top", "pose": { "z": 50 } }),
+        json!({ "op": "add-harness", "id": "h1", "name": "BASE to TOP", "defaults": { "endAllowanceMm": 10 } }),
+        json!({ "op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1" }),
+        json!({ "op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "top", "conn": "J1" }),
+        json!({ "op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "e2" }),
+        json!({ "op": "add-wire", "harness": "h1", "id": "w1", "a": { "end": "e1", "cavity": "A01" },
+                "b": { "end": "e2", "cavity": "A01" }, "type": "W26" }),
+        json!({ "op": "add-wire", "harness": "h1", "id": "w2", "a": { "end": "e1", "cavity": "A02" },
+                "b": { "end": "e2", "cavity": "A02" }, "type": "W26" }),
+    ];
+    batch.extend(extra.as_array().cloned().unwrap_or_default());
+    (
+        apply(&doc, json!(batch)).unwrap_or_else(|r| panic!("{r:?}")),
+        sources,
+    )
+}
+
+/// `sources` with a wire part `W26` of this role, OD and conductor count.
+fn with_wire(mut sources: Sources, harness: Value) -> Sources {
+    let part = serde_json::from_value(json!({
+        "componentId": "c-w26", "mpn": "W26", "harness": harness
+    }))
+    .unwrap();
+    sources.catalog.parts.insert("w26".to_owned(), part);
+    sources
+}
+
+fn view(doc: &Value, sources: &Sources) -> Value {
+    json!(prism_systems::view(&document(doc), sources))
+}
+
+fn codes(view: &Value) -> Vec<String> {
+    let mut found: Vec<String> = view["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["code"].as_str())
+        .filter(|c| {
+            ["harness.length-", "harness.tight-bend", "harness.od-"]
+                .iter()
+                .any(|p| c.starts_with(p))
+        })
+        .map(str::to_owned)
+        .collect();
+    found.sort();
+    found
+}
+
+fn close(value: &Value, expected: f64) {
+    let got = value
+        .as_f64()
+        .unwrap_or_else(|| panic!("{value} is not a number"));
+    assert!((got - expected).abs() < 1e-6, "{got} != {expected}");
+}
+
+#[test]
+fn an_empty_route_runs_straight_between_the_connector_datums() {
+    let (doc, sources) = routed(json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] }
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    close(&h["bundles"][0]["routedMm"], 48.4);
+    assert_eq!(h["bundles"][0]["minBendMm"], Value::Null);
+    assert_eq!(h["bundles"][0]["lengthSource"], "routed");
+    assert_eq!(h["bundles"][0]["lengthMm"], Value::Null);
+    // The wire takes the routed length plus the end allowance at both ends.
+    close(&h["wires"][0]["lengthMm"], 68.4);
+    assert_eq!(h["wires"][0]["lengthSource"], "routed");
+    assert!(codes(&v).is_empty(), "{:?}", codes(&v));
+}
+
+#[test]
+fn waypoints_give_the_polyline_length_and_its_tightest_turn() {
+    let (doc, sources) = routed(json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": detour() }
+    ]));
+    assert_eq!(doc["harnesses"][0]["bundles"][0]["route"][1]["y"], -85.0);
+    let b = &view(&doc, &sources)["harnesses"][0]["bundles"][0];
+    close(&b["routedMm"], 88.4);
+    close(&b["minBendMm"], 4.2);
+}
+
+#[test]
+fn a_typed_length_wins_and_a_far_one_is_a_mismatch() {
+    let (doc, sources) = routed(json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": detour() },
+        { "op": "set-bundle", "harness": "h1", "bundle": "b1", "lengthMm": 100 }
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    assert_eq!(h["bundles"][0]["lengthSource"], "typed");
+    close(&h["wires"][0]["lengthMm"], 120.0);
+    assert_eq!(h["wires"][0]["lengthSource"], "typed");
+    assert_eq!(codes(&v), ["harness.length-mismatch"]);
+    let finding = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "harness.length-mismatch")
+        .unwrap();
+    assert_eq!(finding["key"], "harness.length-mismatch:h1/b1");
+    // Within 5 %: no finding.
+    let near = apply(
+        &doc,
+        json!([{ "op": "set-bundle", "harness": "h1", "bundle": "b1", "lengthMm": 90 }]),
+    )
+    .unwrap();
+    assert!(codes(&view(&near, &sources)).is_empty());
+}
+
+#[test]
+fn an_unplaced_occurrence_anchors_nothing() {
+    let (doc, sources) = routed(json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] },
+        { "op": "clear-pose", "id": "top" }
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    assert_eq!(h["bundles"][0]["routedMm"], Value::Null);
+    assert_eq!(h["bundles"][0]["lengthSource"], "none");
+    assert_eq!(h["wires"][0]["lengthMm"], Value::Null);
+    assert_eq!(h["wires"][0]["lengthSource"], "none");
+    assert_eq!(codes(&v), ["harness.length-missing"]);
+}
+
+#[test]
+fn the_bend_check_needs_a_ratio_and_an_od() {
+    let route = json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": detour() }
+    ]);
+    // No ratio: no check, whatever the OD.
+    let (doc, sources) = routed(route.clone());
+    assert!(codes(&view(&doc, &sources)).is_empty());
+    // A ratio and no OD in the catalog: od-missing, once for the harness.
+    let ratio = |r: f64| {
+        let mut batch = route.as_array().unwrap().clone();
+        batch.push(json!({ "op": "set-harness", "harness": "h1", "defaults": { "endAllowanceMm": 10, "bendRatio": r } }));
+        routed(json!(batch))
+    };
+    let (doc, sources) = ratio(2.0);
+    assert_eq!(doc["harnesses"][0]["defaults"]["bendRatio"], 2.0);
+    assert_eq!(codes(&view(&doc, &sources)), ["harness.od-missing"]);
+    // Two 1.5 mm wires: OD √2 × 1.5 ≈ 2.12 mm. Ratio 2 → 4.24 mm > 4.2 mm: tight.
+    let wire = json!({ "role": "wire", "odMm": 1.5 });
+    let v = view(&doc, &with_wire(sources.clone(), wire.clone()));
+    assert_eq!(codes(&v), ["harness.tight-bend"]);
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["key"] == "harness.tight-bend:h1/b1" && f["severity"] == "warning")
+    );
+    let (loose, sources) = ratio(1.9);
+    assert!(codes(&view(&loose, &with_wire(sources, wire))).is_empty());
+    // Both wires in one two-conductor 3 mm cable: OD 3 mm. Ratio 1.5 → 4.5 mm: tight; 1.3 → 3.9 mm: fine.
+    let cable = json!({ "role": "cable", "odMm": 3.0, "conductors": 2 });
+    let (doc, sources) = ratio(1.5);
+    assert_eq!(
+        codes(&view(&doc, &with_wire(sources, cable.clone()))),
+        ["harness.tight-bend"]
+    );
+    let (doc, sources) = ratio(1.3);
+    assert!(codes(&view(&doc, &with_wire(sources, cable))).is_empty());
+}
+
+#[test]
+fn nodes_anchor_at_their_pose_and_dissolving_one_joins_the_routes() {
+    let (doc, sources) = routed(json!([
+        { "op": "split-bundle", "harness": "h1", "bundle": "b1", "ids": ["b2", "b3"],
+          "node": { "id": "n1", "kind": "breakout", "name": "B1" } },
+        { "op": "set-node-pose", "harness": "h1", "node": "n1", "pose": { "x": 125, "y": -85, "z": 10 } },
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b2", "route": [{ "x": 125, "y": -105, "z": 10 }] },
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b3",
+          "route": [{ "x": 125, "y": -85, "z": 40 }, { "x": 125, "y": -105, "z": 40 }] }
+    ]));
+    let v = view(&doc, &sources);
+    let bundles = &v["harnesses"][0]["bundles"];
+    close(&bundles[0]["routedMm"], 30.0);
+    close(&bundles[1]["routedMm"], 58.4);
+    close(&v["harnesses"][0]["wires"][0]["lengthMm"], 108.4);
+    // Without the node's pose neither bundle is anchored.
+    let unposed = apply(
+        &doc,
+        json!([{ "op": "set-node-pose", "harness": "h1", "node": "n1", "pose": null }]),
+    )
+    .unwrap();
+    assert!(unposed["harnesses"][0]["nodes"][0].get("pose").is_none());
+    let u = view(&unposed, &sources);
+    assert_eq!(u["harnesses"][0]["bundles"][0]["routedMm"], Value::Null);
+    // Removing the breakout joins the two routes through its pose.
+    let joined = apply(
+        &doc,
+        json!([{ "op": "remove-harness-node", "harness": "h1", "node": "n1" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        joined["harnesses"][0]["bundles"][0]["route"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    close(
+        &view(&joined, &sources)["harnesses"][0]["bundles"][0]["routedMm"],
+        88.4,
+    );
+}
+
+#[test]
+fn routes_and_poses_are_refused_out_of_bounds() {
+    let (doc, _) = routed(json!([]));
+    for (op, reason) in [
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b1" }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": 3 }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [{ "x": 1, "y": 2 }] }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [{ "x": 1, "y": 2, "z": "3" }] }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [{ "x": 1e9, "y": 0, "z": 0 }] }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h1", "bundle": "b9", "route": [] }),
+            "unknown-bundle",
+        ),
+        (
+            json!({ "op": "set-bundle-route", "harness": "h9", "bundle": "b1", "route": [] }),
+            "unknown-harness",
+        ),
+        (
+            json!({ "op": "set-node-pose", "harness": "h1", "node": "e1", "pose": {} }),
+            "unknown-node",
+        ),
+        (
+            json!({ "op": "set-harness", "harness": "h1", "defaults": { "bendRatio": 0 } }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-harness", "harness": "h1", "defaults": { "bendRatio": -2 } }),
+            "invalid",
+        ),
+    ] {
+        let refused = apply(&doc, json!([op.clone()])).unwrap_err();
+        assert_eq!(refused.reason, reason, "{op}");
+    }
+    let many: Vec<Value> = (0..1001)
+        .map(|_| json!({ "x": 0, "y": 0, "z": 0 }))
+        .collect();
+    let refused = apply(
+        &doc,
+        json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": many }]),
+    )
+    .unwrap_err();
+    assert_eq!(refused.reason, "invalid");
+    let cleared = apply(
+        &doc,
+        json!([
+            { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] },
+            { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": null }
+        ]),
+    )
+    .unwrap();
+    assert!(cleared["harnesses"][0]["bundles"][0].get("route").is_none());
+}

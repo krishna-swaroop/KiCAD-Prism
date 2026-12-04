@@ -15,6 +15,7 @@ mod mates;
 pub mod nets;
 mod parts;
 pub(crate) mod place;
+mod route;
 mod subports;
 pub mod suggestions;
 
@@ -110,13 +111,15 @@ pub fn derive(
         .map(|occ| occurrence(&cx, occ, changes, &mut findings))
         .collect();
     let (mut connections, mut union) = mates::connections(&cx, &mut findings);
-    let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union);
+    let placed = place::placement(&cx, &mut findings);
+    let bodies = route::Bodies::new(placed.as_ref().map(|(view, _)| view));
+    let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union, &bodies);
     let nets = nets::nets(&union, &mut connections, &mut harnesses);
     let mut exports = exports::exports(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);
-    let placement = place::placement(&cx, &mut findings).map(|(view, poses)| {
+    let placement = placed.map(|(view, poses)| {
         exports::freeze_frames(&cx, &mut exports, &poses);
         view
     });

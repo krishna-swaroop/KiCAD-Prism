@@ -4,9 +4,11 @@ use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
     Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Via, Wire, WireEnd, route,
 };
+use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
 use wiring::{autowire, colour_wires};
 
+mod route;
 mod wiring;
 
 /// The most ways a patch connector may have.
@@ -16,7 +18,7 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 20] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 22] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
@@ -30,6 +32,8 @@ pub(super) const HANDLERS: [(&str, super::Handler); 20] = [
     ("set-bundle", set_bundle),
     ("remove-bundle", remove_bundle),
     ("split-bundle", split_bundle),
+    ("set-bundle-route", set_bundle_route),
+    ("set-node-pose", set_node_pose),
     ("add-wire", add_wire),
     ("set-wire", set_wire),
     ("remove-wire", remove_wire),
@@ -153,9 +157,12 @@ fn colour(value: &Value) -> Step<Colour> {
 }
 
 fn defaults(value: &Value) -> Step<Defaults> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| reject("invalid", "defaults must be {awg?, type?, endAllowanceMm?}"))?;
+    let object = value.as_object().ok_or_else(|| {
+        reject(
+            "invalid",
+            "defaults must be {awg?, type?, endAllowanceMm?, bendRatio?}",
+        )
+    })?;
     let mut found = Defaults::default();
     if let Some(v) = object.get("awg").filter(|v| !v.is_null()) {
         found.awg = Some(awg(v)?);
@@ -170,6 +177,9 @@ fn defaults(value: &Value) -> Step<Defaults> {
                 "endAllowanceMm must be a number of millimetres, 0 or more",
             )
         })?);
+    }
+    if let Some(v) = object.get("bendRatio").filter(|v| !v.is_null()) {
+        found.bend_ratio = Some(route::bend_ratio(v)?);
     }
     Ok(found)
 }
@@ -472,6 +482,7 @@ fn new_node(harness: &Harness, op: &Op) -> Step<Node> {
         ways,
         plug: None,
         receptacle: None,
+        pose: None,
     })
 }
 
@@ -552,6 +563,7 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
     if !dissolve {
         in_use(&point_users(harness, &id))?;
     }
+    let harness_pose = harness.nodes[node].pose;
     let mut retired = vec![id.clone()];
     if dissolve {
         let (keep, gone) = (touching[0], touching[1]);
@@ -569,9 +581,11 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
             .length_mm
             .zip(bundles[gone].length_mm)
             .map(|(x, y)| x + y);
+        let joined = route::joined(&bundles[keep], &bundles[gone], &id, harness_pose);
         bundles[keep].a = near;
         bundles[keep].b = far;
         bundles[keep].length_mm = length;
+        bundles[keep].route = joined;
         retired.push(bundles.remove(gone).id);
     }
     b.doc.harnesses[at].nodes.retain(|n| n.id != id);
@@ -624,6 +638,7 @@ fn add_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
         a: pa,
         b: pb,
         length_mm,
+        route: None,
     });
     Ok(())
 }
@@ -723,12 +738,14 @@ fn split_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
         a: old.a.clone(),
         b: node_id.clone(),
         length_mm: None,
+        route: None,
     });
     target.bundles.push(Bundle {
         id: second,
         a: node_id.clone(),
         b: old.b.clone(),
         length_mm: None,
+        route: None,
     });
     if patch {
         for (n, wire) in crossing.into_iter().enumerate() {

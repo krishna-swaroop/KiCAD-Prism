@@ -4,6 +4,7 @@
 
 use super::findings::Findings;
 use super::nets::Union;
+use super::route::{self, Bodies, Lengths, Routed, lengths, source};
 use super::{Context, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{Harness, HarnessEnd, NodeKind, Wire, WireEnd, route};
@@ -23,11 +24,12 @@ pub(crate) fn harnesses(
     cx: &Context<'_>,
     findings: &mut Findings<'_>,
     union: &mut Union,
+    bodies: &Bodies,
 ) -> Vec<HarnessOut> {
     cx.document
         .harnesses
         .iter()
-        .map(|h| harness(cx, h, findings, union))
+        .map(|h| harness(cx, h, findings, union, bodies))
         .collect()
 }
 
@@ -76,7 +78,7 @@ pub(crate) fn signal(pa: Option<&Pin>, pb: Option<&Pin>) -> String {
 }
 
 /// `n` examples then "k more", joined.
-fn listed(items: &[String]) -> String {
+pub(crate) fn listed(items: &[String]) -> String {
     let mut shown: Vec<String> = items.iter().take(EXAMPLES).cloned().collect();
     if items.len() > EXAMPLES {
         shown.push(format!("{} more", items.len() - EXAMPLES));
@@ -201,20 +203,9 @@ fn visited(h: &Harness, from: &str, route: &[String]) -> Vec<String> {
     points
 }
 
-fn sum(h: &Harness, bundles: &[String]) -> Option<f64> {
-    bundles
-        .iter()
-        .map(|id| {
-            h.bundles
-                .iter()
-                .find(|b| &b.id == id)
-                .and_then(|b| b.length_mm)
-        })
-        .sum()
-}
-
 /// The wire cut at the patches it passes through (whose cavities it names).
-fn segments(h: &Harness, wire: &Wire, route: &[String], asm: &Assemblies) -> Vec<SegmentOut> {
+fn segments(pass: &Pass<'_, '_, '_>, wire: &Wire, route: &[String]) -> Vec<SegmentOut> {
+    let (h, asm, lengths) = (pass.h, &pass.asm, &pass.lengths);
     let points = visited(h, &wire.a.end, route);
     let allowance = h.defaults.end_allowance_mm.unwrap_or(0.0);
     let mut cuts: Vec<(usize, String)> = Vec::new();
@@ -241,7 +232,7 @@ fn segments(h: &Harness, wire: &Wire, route: &[String], asm: &Assemblies) -> Vec
     let count = pieces.len();
     for (n, ((i, ci), (j, cj))) in pieces.into_iter().enumerate() {
         let bundles: Vec<String> = route[i..j].to_vec();
-        let mut length = sum(h, &bundles);
+        let mut length = route::sum(lengths, &bundles);
         if let Some(l) = length.as_mut() {
             *l += allowance * f64::from(u8::from(i == 0) + u8::from(j == points.len() - 1));
         }
@@ -295,6 +286,8 @@ struct Pass<'a, 'f, 'u> {
     union: &'u mut Union,
     connectors: HashMap<String, Option<&'a Connector>>,
     asm: Assemblies,
+    routed: HashMap<String, Routed>,
+    lengths: Lengths,
 }
 
 impl Pass<'_, '_, '_> {
@@ -532,7 +525,7 @@ impl Pass<'_, '_, '_> {
                 if bypass {
                     tally.bypassed.push(wire.id.clone());
                 }
-                segments(h, wire, r, &self.asm)
+                segments(self, wire, r)
             }
             None => {
                 tally.unrouted.push(wire.id.clone());
@@ -554,6 +547,7 @@ impl Pass<'_, '_, '_> {
             colour: wire.colour.clone(),
             wire_type: wire.wire_type.clone(),
             twist: wire.twist.clone(),
+            length_source: source(&self.lengths, path.as_deref()),
             route: path,
             segments,
             length_mm,
@@ -632,7 +626,7 @@ impl Pass<'_, '_, '_> {
             .h
             .bundles
             .iter()
-            .filter(|b| b.length_mm.is_none())
+            .filter(|b| !self.lengths.contains_key(&b.id))
             .map(|b| b.id.clone())
             .collect();
         self.listed("harness.length-missing", Severity::Info, &no_length, |l| {
@@ -646,6 +640,9 @@ impl Pass<'_, '_, '_> {
                 a: b.a.clone(),
                 b: b.b.clone(),
                 length_mm: b.length_mm,
+                routed_mm: self.routed.get(&b.id).and_then(|r| r.routed_mm),
+                min_bend_mm: self.routed.get(&b.id).and_then(|r| r.min_bend_mm),
+                length_source: self.lengths.get(&b.id).map_or("none", |l| l.1),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
                 wires: wires
                     .iter()
@@ -691,7 +688,10 @@ fn harness(
     h: &Harness,
     findings: &mut Findings<'_>,
     union: &mut Union,
+    bodies: &Bodies,
 ) -> HarnessOut {
+    let routed = route::routed(cx, bodies, h);
+    let lengths = lengths(h, &routed);
     let mut pass = Pass {
         cx,
         h,
@@ -699,6 +699,8 @@ fn harness(
         union,
         connectors: HashMap::new(),
         asm: assemblies(h),
+        routed,
+        lengths,
     };
     let ends = pass.ends();
     let wires = pass.wires();
@@ -706,6 +708,7 @@ fn harness(
     gauges(cx, h, &wires, pass.findings);
     let nodes = pass.nodes();
     let bundles = pass.bundles(&wires);
+    route::checks(cx, h, &pass.routed, &wires, pass.findings);
     let mut assemblies = std::mem::take(&mut pass.asm.list);
     for s in wires.iter().flat_map(|w| &w.segments) {
         if let Some(a) = assemblies
