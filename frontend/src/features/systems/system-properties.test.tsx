@@ -39,6 +39,32 @@ describe("SystemProperties", () => {
     fireEvent.click(screen.getByText("m1 is partly mapped"));
     expect(onSelect).toHaveBeenCalledWith("m1");
   });
+
+  it("accepts a finding with a note and reopens an accepted one", async () => {
+    const onApply = vi.fn(async () => true);
+    const { rerender } = render(<SystemProperties system={system} view={view} selected={null} onSelect={() => undefined}
+      canEdit onApply={onApply} />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    const note = screen.getByLabelText("Note");
+    expect(screen.getByRole("button", { name: "Accept" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(note, { target: { value: "Real pitch, kept" } });
+    fireEvent.keyDown(note, { key: "Enter" });
+    expect(onApply).toHaveBeenCalledWith([{ op: "accept-finding", key: "k", note: "Real pitch, kept" }]);
+    await screen.findByRole("button", { name: "Accept" });
+
+    const accepted = { ...view, findings: [{ ...view.findings[0], accepted: { note: "Real pitch, kept", by: "u" } }] };
+    rerender(<SystemProperties system={system} view={accepted} selected={null} onSelect={() => undefined}
+      canEdit onApply={onApply} />);
+    expect(screen.getByText("accepted").getAttribute("title")).toBe("Real pitch, kept");
+    expect(screen.queryByText("warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    expect(onApply).toHaveBeenLastCalledWith([{ op: "unaccept-finding", key: "k" }]);
+  });
+
+  it("shows no finding controls to a reader", () => {
+    render(<SystemProperties system={system} view={view} selected={null} onSelect={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
 });
 
 describe("SystemProperties ports", () => {
