@@ -179,6 +179,30 @@ fn an_unplaced_occurrence_anchors_nothing() {
     assert_eq!(h["wires"][0]["lengthMm"], Value::Null);
     assert_eq!(h["wires"][0]["lengthSource"], "none");
     assert_eq!(codes(&v), ["harness.length-missing"]);
+    let unplaced: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "harness.unplaced")
+        .filter_map(|f| f["message"].as_str())
+        .collect();
+    assert_eq!(unplaced.len(), 1);
+    assert!(unplaced[0].contains("no 3D position for"), "{unplaced:?}");
+}
+
+#[test]
+fn a_placed_harness_has_no_unplaced_finding() {
+    let (doc, sources) = routed(json!([]));
+    let v = view(&doc, &sources);
+    assert!(
+        !v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "harness.unplaced"),
+        "{}",
+        v["findings"]
+    );
 }
 
 #[test]
