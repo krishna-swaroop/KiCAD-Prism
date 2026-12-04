@@ -2,7 +2,9 @@
 //!
 //! A free pose of an occurrence that a mate chain places is kept but not used:
 //! the view raises `place.pose-ignored` for it, so a mate added later never
-//! fights a stored pose.
+//! fights a stored pose. `set-pose` patches: fields left out keep their stored
+//! value (0 for a new pose). The first pose pins the root, because poses are
+//! stored in the root's frame and an implicit root moves when occurrences do.
 
 use super::{Batch, Op, Step, position, reject};
 use crate::document::FreePose;
@@ -35,9 +37,14 @@ fn set_root(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-fn coordinate(pose: &serde_json::Map<String, Value>, field: &str, limit: f64) -> Step<f64> {
+fn coordinate(
+    pose: &serde_json::Map<String, Value>,
+    field: &str,
+    stored: f64,
+    limit: f64,
+) -> Step<f64> {
     let value = match pose.get(field) {
-        None => 0.0,
+        None => stored,
         Some(v) => v
             .as_f64()
             .filter(|n| n.is_finite())
@@ -66,15 +73,19 @@ fn set_pose(b: &mut Batch<'_>, op: &Op) -> Step {
     {
         return Err(reject("invalid", format!("pose has no field {unknown}")));
     }
-    let free = FreePose {
-        x: coordinate(pose, "x", MAX_OFFSET_MM)?,
-        y: coordinate(pose, "y", MAX_OFFSET_MM)?,
-        z: coordinate(pose, "z", MAX_OFFSET_MM)?,
-        rx: coordinate(pose, "rx", 360.0)?,
-        ry: coordinate(pose, "ry", 360.0)?,
-        rz: coordinate(pose, "rz", 360.0)?,
-    };
     let id = b.doc.occurrences[at].id.clone();
+    let was = b.doc.layout3d.get(&id).copied().unwrap_or_default();
+    let free = FreePose {
+        x: coordinate(pose, "x", was.x, MAX_OFFSET_MM)?,
+        y: coordinate(pose, "y", was.y, MAX_OFFSET_MM)?,
+        z: coordinate(pose, "z", was.z, MAX_OFFSET_MM)?,
+        rx: coordinate(pose, "rx", was.rx, 360.0)?,
+        ry: coordinate(pose, "ry", was.ry, 360.0)?,
+        rz: coordinate(pose, "rz", was.rz, 360.0)?,
+    };
+    if b.doc.root_occurrence.is_none() {
+        b.doc.root_occurrence = b.doc.occurrences.first().map(|o| o.id.clone());
+    }
     b.doc.layout3d.insert(id, free);
     Ok(())
 }

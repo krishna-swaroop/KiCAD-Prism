@@ -78,7 +78,7 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 | `unaccept-finding` | `key` | reopens it |
 | `set-layout` | `items` | places items on the system sheet: `{"carrier": {"x": 50.8, "y": 50.8}}`, in millimetres; `null` forgets an item's place. A harness item's key is `harness/item`, for example `h1/e1` |
 | `set-root` | `id`, or `null` | the occurrence the 3D frame is rooted at; unset, the first occurrence |
-| `set-pose` | `id`, `pose` `{x, y, z, rx, ry, rz}` | a free 3D pose, mm and degrees about fixed X, then Y, then Z; used only where no mate places the occurrence |
+| `set-pose` | `id`, `pose` `{x, y, z, rx, ry, rz}` | a free 3D pose, mm and degrees about fixed X, then Y, then Z; fields left out keep their value; used only where no mate places the occurrence; the first pose pins the root |
 | `clear-pose` | `id` | forgets a free pose |
 
 ### Harness ops
