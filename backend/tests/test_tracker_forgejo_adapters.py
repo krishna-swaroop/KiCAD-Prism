@@ -285,7 +285,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual(draft.assignees, ["ana"])
 
         self.forge.on("GET", f"{REPO}/labels", 200, [{"id": 10, "name": "prism"}])
-        self.forge.on("POST", f"{REPO}/labels", 201, {"id": 11, "name": "severity:major"})
+        self.forge.on("GET", f"{API}/orgs/hw/labels", 200, [{"id": 11, "name": "severity:major"}])
         self.forge.on("POST", f"{REPO}/labels", 201, {"id": 12, "name": "class:task"})
         self.forge.on("POST", f"{REPO}/labels", 201, {"id": 13, "name": "board:openswitch"})
         self.forge.on("POST", f"{REPO}/issues", 201, _issue(5))

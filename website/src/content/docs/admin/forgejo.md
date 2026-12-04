@@ -138,7 +138,7 @@ acknowledgement. Internal repositories are visible across the instance and requi
 
 - **Labels:** Forgejo's issue API identifies labels by numeric ID. Prism
   creates missing `prism`, `severity:*`, `class:*`, and `board:*` labels in the
-  repository and preserves any other labels humans add to the issue.
+  repository after checking accessible organization labels (token scope `read:organization`), and preserves any other labels humans add to the issue.
 - **Attachments:** Forgejo's attachment endpoint requires an existing issue and
   does not provide a standalone pre-creation upload URL. Prism links
   attachments using signed, expiring URLs (the same path as GitHub), requiring

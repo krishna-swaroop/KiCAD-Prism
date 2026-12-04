@@ -336,19 +336,17 @@ class ForgejoIssueAdapter:
         if not wanted:
             return []
         owner, repo = _owner_repo(dest)
-        existing_by_name: dict[str, int] = {}
-        url: Optional[str] = self.auth.url(f"/repos/{owner}/{repo}/labels")
-        params: dict[str, Any] | None = {"limit": FORGEJO_PAGE_LIMIT}
-        while url:
-            response = self.client.request("GET", url, params=params)
-            params = None
-            for item in self.client.json_list(response):
-                if not isinstance(item, dict) or item.get("id") is None:
-                    continue
-                name = str(item.get("name") or "").strip()
-                if name:
-                    existing_by_name[name.casefold()] = int(item["id"])
-            url = response.next_page()
+        existing_by_name = self._label_ids(f"/repos/{owner}/{repo}/labels")
+        if any(label.casefold() not in existing_by_name for label in wanted):
+            try:
+                org_labels = self._label_ids(f"/orgs/{owner}/labels")
+            except ProviderError as exc:
+                # Personal owners have no organization labels; minimally scoped
+                # tokens may have access only to the repository label list.
+                if exc.class_ not in {"not_found_uncertain", "forbidden"}:
+                    raise
+            else:
+                existing_by_name = org_labels | existing_by_name
 
         resolved: list[int] = []
         for label in wanted:
@@ -368,6 +366,22 @@ class ForgejoIssueAdapter:
             if label_id is not None and label_id not in resolved:
                 resolved.append(label_id)
         return resolved
+
+    def _label_ids(self, path: str) -> dict[str, int]:
+        existing_by_name: dict[str, int] = {}
+        url: Optional[str] = self.auth.url(path)
+        params: dict[str, Any] | None = {"limit": FORGEJO_PAGE_LIMIT}
+        while url:
+            response = self.client.request("GET", url, params=params)
+            params = None
+            for item in self.client.json_list(response):
+                if not isinstance(item, dict) or item.get("id") is None:
+                    continue
+                name = str(item.get("name") or "").strip()
+                if name:
+                    existing_by_name[name.casefold()] = int(item["id"])
+            url = response.next_page()
+        return existing_by_name
 
     def _try_assign(self, dest: Destination, issue: RemoteIssue, logins: Sequence[str]) -> Optional[RemoteIssue]:
         owner, repo = _owner_repo(dest)
