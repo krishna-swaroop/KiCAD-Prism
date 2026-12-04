@@ -4,7 +4,7 @@ import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord } from "../api";
-import { bodyForSelection, buildSceneDescriptor, sheetOccurrence } from "./scene-descriptor";
+import { bodyForSelection, bodyId, buildSceneDescriptor, sheetOccurrence } from "./scene-descriptor";
 
 const PENDING_RETRY_MS = 3000;
 
@@ -58,7 +58,7 @@ export function System3d({ record, selected, onSelect }: {
     const onSelection = (event: CustomEvent<{ selection: unknown }>) => {
       const selection = event.detail.selection as PrismSystemViewerSelection | null;
       const key = selection && "occurrence" in selection ? selection.occurrence : undefined;
-      const hit = key ? latest.current.scene?.bodies.find((b) => b.id === key) : undefined;
+      const hit = key ? latest.current.scene?.bodies.find((b) => b.id === bodyId(key)) : undefined;
       clicked.current = hit?.id ?? null;
       latest.current.onSelect(hit ? sheetOccurrence(hit) : null);
     };

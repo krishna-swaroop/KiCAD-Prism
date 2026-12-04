@@ -390,6 +390,8 @@ export type Matrix4 = number[];
 export interface SceneModel {
   url: string;
   toBody: Matrix4;
+  /** A board's design bundle: the viewer draws the board itself from it (the parts GLB has no board body). */
+  bundleUrl?: string;
 }
 
 /** A body of the scene (PHASE3-DESIGN §8): drawn at `matrix × models[model].toBody`, nothing when `model` is null. */

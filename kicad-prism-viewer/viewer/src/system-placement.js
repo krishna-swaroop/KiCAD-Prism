@@ -86,18 +86,18 @@ export function standInMatrix(worldMatrix, boundsMm) {
 
 /**
  * The bundle frame's transform into the board frame when the host does not
- * send one: an analytic bundle's runtime frame is metres, the board's own
- * frame is millimetres with its mid-plane at z 0. `bounds` is the board's
- * runtime bounds `[minX, minY, minZ, maxX, maxY, maxZ]`, in metres.
+ * send one: an analytic bundle's runtime frame is metres in KiCad's 3D axes
+ * (x right, y up), and the board's body frame (System Builder V4 §8) is
+ * millimetres with its top surface at z 0. `bounds` is the board's runtime
+ * bounds `[minX, minY, minZ, maxX, maxY, maxZ]`, in metres.
  */
 export function bundleToBoardFromBounds(bounds) {
-  const minZ = Number(bounds?.[2]) || 0;
   const maxZ = Number(bounds?.[5]) || 0;
   return [
     1000, 0, 0, 0,
     0, 1000, 0, 0,
     0, 0, 1000, 0,
-    0, 0, -1000 * (minZ + maxZ) / 2 + 0, 1,
+    0, 0, -1000 * maxZ + 0, 1,
   ];
 }
 
