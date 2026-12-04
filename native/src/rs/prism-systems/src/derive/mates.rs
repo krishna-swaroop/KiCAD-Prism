@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 const DRIVERS: [&str; 2] = ["output", "power_out"];
 
 /// `a pin → b pin`, in the order the mapping gives them.
-type Mapping = Vec<(String, String)>;
+pub(super) type Mapping = Vec<(String, String)>;
 
 /// Every connection of the document, and the union of the nodes their mapped pins join.
 /// Each row's `net` holds its node until [`super::nets::nets`] names the system net.
@@ -106,7 +106,7 @@ fn connection(
 
 /// What the catalog says: a mapping and its basis, or the finding that says why there is
 /// none (`None` when the parts or datums are missing, which other findings report).
-type CatalogAnswer = Result<(Mapping, &'static str), Option<(&'static str, String)>>;
+pub(super) type CatalogAnswer = Result<(Mapping, &'static str), Option<(&'static str, String)>>;
 
 /// The mapping the connection uses: the authored one when there is one (basis `system`,
 /// with `mate.mapping-differs` if the catalog maps otherwise), else the catalog's (D35).
@@ -236,7 +236,6 @@ fn catalog_mapping(
     let (Some(part_a), Some(part_b)) = (part_a, part_b) else {
         return Err(None);
     };
-    let cid = entry.id.clone();
     let pair = cx
         .catalog
         .pairs
@@ -247,6 +246,21 @@ fn catalog_mapping(
         key_relation: p.key_relation.clone(),
         pin_map: p.pin_map.clone(),
     });
+    pair_mapping(cx, (ca, part_a), (cb, part_b), &entry.id)
+}
+
+/// The mapping the catalog gives two connectors with parts: the pair's pin map,
+/// else geometry from the two datums. `cid` names the connection in findings.
+pub(super) fn pair_mapping(
+    cx: &Context<'_>,
+    (ca, part_a): (&Connector, &Part),
+    (cb, part_b): (&Connector, &Part),
+    cid: &str,
+) -> CatalogAnswer {
+    let pair = cx
+        .catalog
+        .pairs
+        .get(&format!("{}|{}", part_a.component_id, part_b.component_id));
     let complete = pair.filter(|p| {
         p.mated_gap_mm.is_some() && p.key_relation.as_deref().is_some_and(|k| !k.is_empty())
     });

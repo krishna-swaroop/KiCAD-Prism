@@ -56,7 +56,7 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
   occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean;
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
 }) {
-  const follow = occurrence.kind === "board" && (occurrence.source as { follow?: boolean }).follow === true;
+  const follow = occurrence.kind === "board" && occurrence.source.follow === true;
   return (
     <div className="space-y-4">
       <NameField key={occurrence.name} value={occurrence.name} disabled={!canEdit}
