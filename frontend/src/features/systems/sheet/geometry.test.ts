@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemView, ViewConnection, ViewOccurrence } from "../api";
-import { annotationAt, entryAt, itemAt, laneRoutes, pinAt, route, sheetGeometry } from "./geometry";
+import { annotationAt, entryAt, itemAt, laneRoutes, pinAt, route, sheetGeometry, wireHandleAt } from "./geometry";
 
 function occurrence(id: string, connectors: string[], kind: ViewOccurrence["kind"] = "board"): ViewOccurrence {
   return {
@@ -53,6 +53,28 @@ describe("sheetGeometry", () => {
     expect([wire.points[0].y, wire.points.at(-1)!.y]).toContain(wire.mark.y);
   });
 
+  it("keeps a mate's turn and mark where the author dragged them, and finds both handles", () => {
+    const shaped = { ...layout, m1: { turnX: 101.6, mark: { x: 40, y: 0 } } };
+    const g = sheetGeometry({ layout: shaped }, view([occurrence("obc", ["J1"]), occurrence("eps", ["J1"])], [mate("m1", ["obc", "J1"], ["eps", "J1"])]));
+    const wire = g.wires[0];
+    expect(wire.turnX).toBe(101.6);
+    expect(wire.points.filter((p) => p.x === 101.6)).toHaveLength(2);
+    // The mark snaps onto the wire nearest where it was dropped.
+    expect(wire.points[1].y).toBe(wire.mark.y);
+    expect(wireHandleAt(g, wire.mark)).toEqual({ id: "m1", part: "mark" });
+    const [p, q] = wire.points.filter((pt) => pt.x === 101.6);
+    expect(wireHandleAt(g, { x: 101.6, y: (p.y + q.y) / 2 })).toEqual({ id: "m1", part: "turn" });
+  });
+
+  it("routes other mates clear of a turn the author placed", () => {
+    const pair = (y1: number, y2: number) => [
+      { end: { x: 0, y: y1 }, side: "right" as const }, { end: { x: 100, y: y2 }, side: "left" as const },
+    ] as [{ end: { x: number; y: number }; side: "right" }, { end: { x: number; y: number }; side: "left" }];
+    const [placed, other] = laneRoutes([pair(80, 20), pair(82.54, 22.54)], [53.34, undefined]);
+    expect(placed.turnX).toBe(53.34);
+    expect(Math.abs(other.turnX - 53.34)).toBeGreaterThanOrEqual(2.54 - 1e-9);
+  });
+
   it("marks the worst unaccepted error or warning per item, never info", () => {
     const finding = (key: string, severity: "error" | "warning" | "info", items: string[], accepted: unknown = null) =>
       ({ key, code: key, severity, message: key, items, accepted });
@@ -99,7 +121,7 @@ describe("hit tests", () => {
     const pair = (y1: number, y2: number) => [
       { end: { x: 0, y: y1 }, side: "right" as const }, { end: { x: 100, y: y2 }, side: "left" as const },
     ] as [{ end: { x: number; y: number }; side: "right" }, { end: { x: number; y: number }; side: "left" }];
-    const routes = laneRoutes([pair(80, 20), pair(82.54, 22.54), pair(85.08, 25.08)]);
+    const routes = laneRoutes([pair(80, 20), pair(82.54, 22.54), pair(85.08, 25.08)]).map((r) => r.points);
     const verticals = routes.map((points) => {
       const i = points.findIndex((p, k) => k > 0 && p.x === points[k - 1].x && p.y !== points[k - 1].y);
       return { x: points[i].x, lo: Math.min(points[i].y, points[i - 1].y), hi: Math.max(points[i].y, points[i - 1].y) };

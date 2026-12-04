@@ -44,6 +44,14 @@ export interface ItemLayout {
   x?: number;
   y?: number;
   unfolded?: string[];
+  /** A mate's drawn shape: where it turns across, and where its mark sits (cosmetic). */
+  turnX?: number;
+  mark?: { x: number; y: number };
+}
+
+/** The op that stores a mate's drawn shape, or with null drops it so the sheet draws the default. */
+export function reshapeOps(document: SystemDocument, id: string, shape: Omit<ItemLayout, "x" | "y" | "unfolded"> | null): Record<string, unknown>[] {
+  return [{ op: "set-layout", items: { [id]: shape ? { ...document.layout?.[id], ...shape } : null } }];
 }
 
 export interface WireColour {
