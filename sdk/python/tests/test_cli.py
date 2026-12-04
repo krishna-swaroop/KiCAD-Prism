@@ -698,6 +698,20 @@ class SystemsTests(unittest.TestCase):
         self.assertIn("trace?pin=obc%2FJ1%2F1", transport.calls[0]["url"])
         self.assertIn("J202", stdout)
 
+    def test_scene_lists_each_body_and_its_position(self) -> None:
+        moved = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 12.5, -3.0, 5.0, 1.0]
+        scene = {"systemId": "sys_1", "revision": 7, "status": "ready", "root": "carrier",
+                 "models": {"board:p1@c1": {"url": "/api/v1/x.glb", "toBody": [0.0] * 16}},
+                 "bodies": [{"id": "som", "path": ["som"], "name": "SoM", "kind": "board", "source": "mate",
+                             "model": "board:p1@c1", "matrix": moved}]}
+        transport = FakeTransport(scene)
+        code, stdout, _stderr = run(["systems", "scene", "sys_1", "--revision", "7"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("/api/v1/systems/sys_1/scene?revision=7", transport.calls[0]["url"])
+        self.assertIn("board:p1@c1", stdout)
+        self.assertIn("12.500", stdout)
+        self.assertIn("-3.000", stdout)
+
     def test_list_and_show(self) -> None:
         code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [SYSTEM]}))
         self.assertEqual(code, 0)

@@ -136,6 +136,30 @@ register(
 
 register(
     Tool(
+        name="system_scene",
+        title="Read a system's 3D scene",
+        description=(
+            "A system's 3D scene: models (each distinct board commit or device revision once, with its GLB url and "
+            "toBody, the column-major 4x4 from the GLB's own coordinates into the body frame, mm) and bodies (each "
+            "board and device, packages flattened with path [package, inner, ...], with how it is placed: root, "
+            "mate, free or unplaced, its model key, and matrix, column-major 4x4 from its body frame into the "
+            "root's, mm). Body frame: X right, Y up, Z out of the top copper, z 0 on a board's top. Poses come "
+            "from the view's placement; change free ones with apply_system_ops set-pose. status pending means a "
+            "board or model is still being prepared: ask again shortly."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "revision": {**_REVISION, "description": "The revision you read with get_system; refused if it moved on."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/scene"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]},
+                                {"revision": arguments["revision"]} if arguments.get("revision") else {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="create_system",
         title="Create a system",
         description="Create an empty system, optionally in a project folder. Returns its id and revision 1.",

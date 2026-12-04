@@ -39932,6 +39932,158 @@
         "title": "SystemReleasePage",
         "type": "object"
       },
+      "SystemScene": {
+        "description": "A system's 3D scene (PHASE3-DESIGN \u00a78): each distinct model once, keyed so equal sources share it, and\nevery body's pose in the root's body frame.",
+        "properties": {
+          "bodies": {
+            "items": {
+              "$ref": "#/components/schemas/SystemSceneBody"
+            },
+            "title": "Bodies",
+            "type": "array"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SystemSceneModel"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "revision",
+          "status",
+          "root",
+          "models",
+          "bodies"
+        ],
+        "title": "SystemScene",
+        "type": "object"
+      },
+      "SystemSceneBody": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "device"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matrix": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 16,
+            "minItems": 16,
+            "title": "Matrix",
+            "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "name",
+          "kind",
+          "source",
+          "model",
+          "matrix"
+        ],
+        "title": "SystemSceneBody",
+        "type": "object"
+      },
+      "SystemSceneModel": {
+        "properties": {
+          "bundleUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundleurl"
+          },
+          "toBody": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 16,
+            "minItems": 16,
+            "title": "Tobody",
+            "type": "array"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "toBody"
+        ],
+        "title": "SystemSceneModel",
+        "type": "object"
+      },
       "SystemTrace": {
         "properties": {
           "members": {
@@ -71320,6 +71472,73 @@
           }
         },
         "summary": "Release a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/scene": {
+      "get": {
+        "operationId": "get_system_scene",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The revision you read; refused (412) if it moved on.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision you read; refused (412) if it moved on.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemScene"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board or model is still being prepared; the scene is partial. Retry."
+          },
+          "412": {
+            "description": "`revision` names an older revision."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A system's 3D scene: models and body poses",
         "tags": [
           "systems"
         ]

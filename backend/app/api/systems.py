@@ -18,11 +18,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.core import policy
-from app.systems import addables as system_addables, engine as system_engine, icd_job, store as system_store
+from app.systems import addables as system_addables, engine as system_engine, icd_job, scene as system_scene, \
+    store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
 _engine: system_engine.Engine | None = None
+#: Makes the scene's model readers for one request (the caller queues what is missing); tests feed their own.
+_scene_builder = system_scene.default_builder
 
 
 def _view_service() -> system_engine.Engine:
@@ -103,6 +106,43 @@ class SystemView(BaseModel):
     suggestions: list[dict[str, Any]] = []
     findings: list[dict[str, Any]]
     counts: dict[str, int]
+
+
+class SystemSceneModel(BaseModel):
+    #: The GLB: a board's parts (KiCad's export) or a device's converted STEP.
+    url: str
+    #: Column-major 4×4: the GLB's own coordinates (as the file stores them) into the body frame, mm.
+    toBody: list[float] = Field(min_length=16, max_length=16)
+    #: Boards only: the board 3D tab's analytic bundle document (board body, stackup, parts).
+    bundleUrl: str | None = None
+
+
+class SystemSceneBody(BaseModel):
+    #: The path joined with ``/``: the occurrence id at the top level.
+    id: str
+    #: Occurrence ids from the top: ``[package, inner, …]`` inside packages.
+    path: list[str]
+    name: str
+    kind: Literal["board", "device"]
+    #: How the placement placed it: ``root``, ``mate``, ``free`` or ``unplaced``.
+    source: str
+    #: A key of ``models``; null while its model is pending or when it has none.
+    model: str | None
+    #: Column-major 4×4: the body frame into the root's body frame, mm.
+    matrix: list[float] = Field(min_length=16, max_length=16)
+
+
+class SystemScene(BaseModel):
+    """A system's 3D scene (PHASE3-DESIGN §8): each distinct model once, keyed so equal sources share it, and
+    every body's pose in the root's body frame."""
+
+    systemId: str
+    revision: int
+    status: Literal["ready", "pending"]
+    #: The root occurrence; null when the system has none.
+    root: str | None
+    models: dict[str, SystemSceneModel]
+    bodies: list[SystemSceneBody]
 
 
 class SystemChanges(BaseModel):
@@ -256,6 +296,26 @@ def get_system_view(
         response.status_code = 202
         response.headers["Retry-After"] = str(view["retryAfterSeconds"])
     return view
+
+
+@router.get("/{system_id}/scene", response_model=SystemScene, summary="A system's 3D scene: models and body poses",
+            responses={202: {"description": "A board or model is still being prepared; the scene is partial. Retry."},
+                       412: {"description": "`revision` names an older revision."}})
+def get_system_scene(
+    system_id: str,
+    response: Response,
+    revision: int | None = Query(default=None, ge=1, description="The revision you read; refused (412) if it moved on."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _store.read(user.role, system_id)
+    if revision is not None and revision != system["revision"]:
+        raise system_store.StaleSystem(system_id, system["revision"])
+    scene = system_scene.build(system, _view_service().view(system), _scene_builder(user.email))
+    response.headers["ETag"] = system["etag"]
+    if scene["status"] == "pending":
+        response.status_code = 202
+        response.headers["Retry-After"] = str(system_engine.RETRY_AFTER_SECONDS)
+    return scene
 
 
 @router.get("/{system_id}/changes", response_model=SystemChanges, summary="Review a system's available changes")

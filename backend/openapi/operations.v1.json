@@ -889,6 +889,11 @@
     "path": "/api/v1/projects/{project_id}/design/nets/{name}",
     "typed": true
   },
+  "get_device_interface": {
+    "method": "GET",
+    "path": "/api/v1/catalog/components/{component_id}/device-interface",
+    "typed": true
+  },
   "get_doc_file_content": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/docs/content",
@@ -1954,6 +1959,11 @@
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
     "typed": true
   },
+  "read_model_file": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
+    "typed": true
+  },
   "read_part_now": {
     "method": "POST",
     "path": "/api/v1/supply/parts/{part_id}/refresh",
@@ -2299,6 +2309,11 @@
     "path": "/api/v1/projects/{project_id}/design/search",
     "typed": true
   },
+  "search_devices": {
+    "method": "GET",
+    "path": "/api/v1/catalog/devices",
+    "typed": true
+  },
   "search_parts": {
     "method": "GET",
     "path": "/api/v1/search/parts",
@@ -2317,6 +2332,11 @@
   "set_model_alignment": {
     "method": "PUT",
     "path": "/api/v1/catalog/components/{component_id}/models/{asset_id}/alignment",
+    "typed": true
+  },
+  "set_pair_data": {
+    "method": "PATCH",
+    "path": "/api/v1/catalog/components/{component_id}/mates-with/{other_id}",
     "typed": true
   },
   "set_preferred": {
@@ -2627,6 +2647,11 @@
   "upload_folder_snapshot_file": {
     "method": "POST",
     "path": "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/files",
+    "typed": true
+  },
+  "upload_model_file": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files",
     "typed": true
   },
   "upload_offers_csv": {

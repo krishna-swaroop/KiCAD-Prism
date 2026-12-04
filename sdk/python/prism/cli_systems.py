@@ -1,4 +1,4 @@
-"""``prism systems``: System Builder systems (list, show, view, trace, changes, accept-change, map, sub-ports, exports,
+"""``prism systems``: System Builder systems (list, show, view, trace, scene, changes, accept-change, map, sub-ports, exports,
 create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
@@ -96,6 +96,23 @@ def _trace(client: Client, args: argparse.Namespace) -> int:
     _table(["OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET"],
            ([m["occurrence"], m["conn"], m["number"], m.get("name") or "", m.get("net") or ""]
             for m in trace.get("members") or []))
+    return 0
+
+
+def _scene(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    scene = client.get_system_scene(args.system, revision=args.revision) or {}
+    if args.json:
+        _print_json(scene)
+        return 0
+    print(f"{scene.get('status', '')}  revision {scene.get('revision', '')}  root {scene.get('root') or '—'}  "
+          f"{len(scene.get('models') or {})} models")
+    print()
+    # The translation column of the column-major matrix: where the body's origin sits in the root frame, mm.
+    _table(["BODY", "KIND", "PLACED", "MODEL", "X", "Y", "Z"],
+           ([b["id"], b["kind"], b["source"], b.get("model") or "—",
+             *(f"{v:.3f}" for v in (b.get("matrix") or [0.0] * 16)[12:15])] for b in scene.get("bodies") or []))
     return 0
 
 
@@ -452,6 +469,12 @@ def register(commands: Any) -> None:
     trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")
     trace.add_argument("--json", action="store_true", help="print the raw JSON")
     trace.set_defaults(handler=_trace)
+
+    scene = actions.add_parser("scene", help="The 3D scene: each body's placement and model")
+    scene.add_argument("system", help="system id")
+    scene.add_argument("--revision", type=int, help="the revision you read; refused if the system moved on")
+    scene.add_argument("--json", action="store_true", help="print the raw JSON (models with toBody, matrices)")
+    scene.set_defaults(handler=_scene)
 
     subports = actions.add_parser("subports", help="Sub-ports and the ones the boards' nets suggest")
     subports.add_argument("system", help="system id")
