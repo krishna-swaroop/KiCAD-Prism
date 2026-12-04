@@ -101,11 +101,33 @@ def _acceptance(finding: Mapping[str, Any]) -> str:
     return f"{accepted.get('note')} ({accepted.get('by')}, {_text(accepted.get('at'))[:10]})"
 
 
-def _fit_title(title: str) -> str:
-    """A mate title that fits its table even when marked CONTINUED, so it never runs into the next column."""
+#: A table heading's size and family, as ``layout`` draws it.
+_HEADING = {"size": 3.0, "family": "display"}
 
-    room = sum(_MATE_WIDTHS) - text_width(" (CONTINUED)", 3.0, family="display")
-    return fit_text(title, room, 3.0, family="display")
+
+def _mate_title(cid: str, a: str, b: str, status: str) -> str:
+    """``MATE id · A ↔ B · status``, fitted to its table even when marked CONTINUED.
+
+    The id and status always show; the two end names share what is left and are
+    shortened first, so a long name never hides the status or runs into the next
+    column.
+    """
+
+    head, middle, tail = f"MATE {cid} · ", " ↔ ", f" · {status}"
+    room = sum(_MATE_WIDTHS) - text_width(" (CONTINUED)", **_HEADING)
+    fixed = sum(text_width(part, **_HEADING) for part in (head, middle, tail))
+    each = max(room - fixed, 0) / 2
+    width_a, width_b = text_width(a, **_HEADING), text_width(b, **_HEADING)
+    if width_a + width_b > 2 * each:
+        # A short name gives its unused share to the other.
+        if width_a < each:
+            a_room, b_room = width_a, 2 * each - width_a
+        elif width_b < each:
+            a_room, b_room = 2 * each - width_b, width_b
+        else:
+            a_room = b_room = each
+        a, b = fit_text(a, a_room, **_HEADING), fit_text(b, b_room, **_HEADING)
+    return f"{head}{a}{middle}{b}{tail}"
 
 
 def tables(icd: Icd) -> list[Table]:
@@ -122,9 +144,9 @@ def tables(icd: Icd) -> list[Table]:
             rows.append((pa[0], pa[2], pa[3], pb[0], pb[2], pb[3], status))
         if not rows:
             rows.append(("", "", "", "", "", "", connection.get("status") or ""))
-        title = (f"MATE {connection['id']} · {_end(names, connection['a'])} ↔ {_end(names, connection['b'])}"
-                 f" · {connection.get('status')}")
-        out.append(Table(columns=_MATE, widths=_MATE_WIDTHS, title=_fit_title(title), rows=tuple(rows)))
+        title = _mate_title(connection["id"], _end(names, connection["a"]), _end(names, connection["b"]),
+                            _text(connection.get("status")))
+        out.append(Table(columns=_MATE, widths=_MATE_WIDTHS, title=title, rows=tuple(rows)))
     for export in icd.view.get("exports") or []:
         rows = [(n, name, net, kind) for n, name, net, kind in map(_pin, export.get("pins") or [])]
         out.append(Table(columns=_EXPORT, widths=_EXPORT_WIDTHS,

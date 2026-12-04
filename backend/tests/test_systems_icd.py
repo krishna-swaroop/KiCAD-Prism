@@ -90,7 +90,9 @@ class IcdLayoutTests(unittest.TestCase):
         long["occurrences"] = [{"id": "obc", "name": "openswitch-10x10g-carrier"},
                                {"id": "som", "name": "openswitch-lan969x"}]
         mate = icd.tables(document(long))[1]
-        self.assertTrue(mate.title.endswith("…"))
+        self.assertTrue(mate.title.startswith("MATE m1 · "))
+        self.assertTrue(mate.title.endswith(" · partial"))
+        self.assertIn("…", mate.title)
         _head, tail = mate.split(mate.header_height() + mate.row_height * 1.5)
         self.assertLessEqual(text_width(tail.heading, 3.0, family="display"), sum(mate.widths))
 

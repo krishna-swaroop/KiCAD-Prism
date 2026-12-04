@@ -27,6 +27,7 @@ describe("system ids and placing", () => {
   it("numbers a copy's name", () => {
     expect(freeName("OBC", [])).toBe("OBC");
     expect(freeName("OBC", ["OBC", "OBC 2"])).toBe("OBC 3");
+    expect(freeName("OBC 2", ["OBC", "OBC 2"])).toBe("OBC 3");
     const [add] = placeOps({ kind: "package", name: "P", detail: null, source: { systemId: "s", release: 1 } }, "p-2",
       { x: 0, y: 0 }, ["P"]);
     expect(add.name).toBe("P 2");

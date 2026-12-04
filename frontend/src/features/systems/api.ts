@@ -531,8 +531,11 @@ export function connectorKey(occ: string, conn: string): string {
 export function freeName(name: string, taken: Iterable<string>): string {
   const used = new Set(taken);
   if (!used.has(name)) return name;
-  for (let n = 2; ; n += 1) {
-    if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
+  // A name that already ends in a number counts on from it: "OBC 2" → "OBC 3".
+  const numbered = /^(.*\S) (\d+)$/.exec(name);
+  const base = numbered ? numbered[1] : name;
+  for (let n = numbered ? Number(numbered[2]) + 1 : 2; ; n += 1) {
+    if (!used.has(`${base} ${n}`)) return `${base} ${n}`;
   }
 }
 

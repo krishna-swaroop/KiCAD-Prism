@@ -159,3 +159,22 @@ fn cables_and_unpaired_parts_are_not_suggested() {
     }
     assert!(suggestions(&doc, &sources).is_empty());
 }
+
+#[test]
+fn kicad_auto_named_nets_are_not_compared() {
+    let (doc, mut sources) = free();
+    for board in sources.boards.values_mut() {
+        let Some(interface) = board.system_interface.as_mut() else {
+            continue;
+        };
+        for pin in interface
+            .components
+            .iter_mut()
+            .flat_map(|c| c.pins.iter_mut())
+        {
+            pin.nets = Some(vec![format!("Net-(J1-Pad{})", pin.pad)]);
+        }
+    }
+    let found = suggestions(&doc, &sources);
+    assert_eq!(found[0]["nets"], json!({ "agree": 0, "compared": 0 }));
+}
