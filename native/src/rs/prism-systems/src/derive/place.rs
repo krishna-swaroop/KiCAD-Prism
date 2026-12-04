@@ -14,7 +14,7 @@ use super::{Context, datum};
 use crate::connector::{Connector, Owner};
 use crate::document::{Connection, End, FreePose};
 use crate::out::{LoopOut, PlacementOut, PlacementView, PoseOut, Severity};
-use crate::pose::{Pose, datum_frame, footprint, mate};
+use crate::pose::{Pose, body_frame, datum_frame, footprint, mate};
 use std::collections::{BTreeMap, VecDeque};
 
 /// The loop tolerance when the pair gives none, mm.
@@ -38,7 +38,11 @@ struct Edge<'a> {
     tol_mm: f64,
 }
 
-pub(crate) fn placement(cx: &Context<'_>, findings: &mut Findings<'_>) -> Option<PlacementView> {
+/// The placement view, and each occurrence's pose for the exports to freeze (P3-02b).
+pub(crate) fn placement<'a>(
+    cx: &Context<'a>,
+    findings: &mut Findings<'_>,
+) -> Option<(PlacementView, Poses<'a>)> {
     let doc = cx.document;
     let root = doc
         .root_occurrence
@@ -67,15 +71,23 @@ pub(crate) fn placement(cx: &Context<'_>, findings: &mut Findings<'_>) -> Option
             })
         })
         .collect();
-    Some(PlacementView {
+    let view = PlacementView {
         root: root.to_owned(),
         occurrences,
         loops,
-    })
+    };
+    let poses = placed
+        .into_iter()
+        .map(|(occ, (pose, source, _))| (occ, (pose, source)))
+        .collect();
+    Some((view, poses))
 }
 
 /// Where each occurrence is: `(pose, source, via)`.
 type Placed<'a> = BTreeMap<&'a str, (Pose, &'static str, Option<&'a str>)>;
+
+/// Each occurrence's pose in the root body frame and its source (`root`, `mate`, `free`, `unplaced`).
+pub(crate) type Poses<'a> = BTreeMap<&'a str, (Pose, &'static str)>;
 
 /// Breadth-first from the root, then from each unreached cluster's first occurrence
 /// with a free pose, then from the first of each cluster still left.
@@ -212,9 +224,33 @@ fn pose_out(p: &Pose, stored: Option<&FreePose>) -> PoseOut {
 }
 
 /// The connector's datum frame in its occurrence's body, or the finding that says why not.
-fn frame(cx: &Context<'_>, end: &End, conn: &Connector) -> Result<Pose, (&'static str, String)> {
+///
+/// A package port's frame is the one its release froze in the package's root body
+/// frame (P3-02b): already right-handed, so `P = I` and no library mirror. A release
+/// made before P3-02b froze none, and the port is `place.datum-missing`: its library
+/// datum says nothing about where the connector sits in the package.
+pub(crate) fn frame(
+    cx: &Context<'_>,
+    end: &End,
+    conn: &Connector,
+) -> Result<Pose, (&'static str, String)> {
     let part = cx.part(conn);
     let label = || format!("{} {}", cx.name(&end.occ), conn.name);
+    if conn.owner == Owner::Package {
+        return conn
+            .body_datum
+            .as_ref()
+            .and_then(body_frame)
+            .ok_or_else(|| {
+                (
+                    "place.datum-missing",
+                    format!(
+                        "{}: its release froze no datum in the package's frame",
+                        label()
+                    ),
+                )
+            });
+    }
     let Some(d) = datum(conn, part) else {
         let what = part.map_or_else(
             || conn.mpn.clone().unwrap_or_else(|| conn.name.clone()),
@@ -234,19 +270,8 @@ fn frame(cx: &Context<'_>, end: &End, conn: &Connector) -> Result<Pose, (&'stati
             ),
         ));
     };
-    match conn.owner {
-        Owner::Device => return Ok(d),
-        // A package port's datum is still the inner connector's own (P3-02b).
-        Owner::Package => {
-            return Err((
-                "place.package-frame",
-                format!(
-                    "{}: a package port has no frame in its package yet",
-                    label()
-                ),
-            ));
-        }
-        Owner::Board => {}
+    if conn.owner == Owner::Device {
+        return Ok(d);
     }
     let Some(placement) = conn.placement else {
         return Err((

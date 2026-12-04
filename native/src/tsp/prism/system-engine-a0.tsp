@@ -805,11 +805,21 @@ model SystemExported {
   /** Its mount; null when unknown. */
   mount: string | null;
 
-  /** Its datum; null when none is known. */
+  /** Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known. */
   datum: SystemDatum | null;
 
   /** The exported pins' pads, in the connector's order. */
   pads: SystemPad[];
+
+  /**
+   * The connector frame in this system's root body frame (P3-02b, D53): `origin`,
+   * `normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting
+   * system places the package by it as it is, without the library mirror `datum`
+   * needs. Absent when the connector has no datum, when nothing places its
+   * occurrence, and in releases made before P3-02b; a mate on such a port places
+   * nothing (`place.datum-missing`).
+   */
+  bodyDatum?: SystemDatum;
 }
 
 /** An export with the pins it exposes. */
@@ -1400,6 +1410,38 @@ model SystemReleaseBlocker {
   detail: string;
 }
 
+/**
+ * A release's frozen scene (P3-02b, D53): every occurrence's pose in the system's
+ * root body frame. A package occurrence names the release whose own scene goes
+ * inside it, so a reader flattens nesting one release at a time:
+ * `pose(inner) = pose(package) ∘ pose(inner in the package's root)`.
+ */
+model SystemReleaseScene {
+  /** The root occurrence: its body frame is the package's body frame. */
+  root: string;
+
+  /** Every occurrence, in document order. */
+  occurrences: SystemSceneOccurrence[];
+}
+
+/** One occurrence of a frozen scene. */
+model SystemSceneOccurrence {
+  /** The occurrence id. */
+  occ: string;
+
+  /** What it is. */
+  kind: SystemOccurrenceKind;
+
+  /** The pinned source, without `follow`. */
+  source: SystemSource;
+
+  /** How the release placed it; `unplaced` is at the root's origin with no data to place it. */
+  placedBy: SystemPlacementSource;
+
+  /** The pose in the root's body frame. */
+  pose: SystemPose;
+}
+
 /** A release as the system would make it now. */
 model SystemReleaseResult {
   /** The answer. */
@@ -1410,6 +1452,9 @@ model SystemReleaseResult {
 
   /** Every system its packages contain, at any depth, sorted. */
   contains: string[];
+
+  /** The scene the release freezes (P3-02b, D53); null when the system has no occurrences. */
+  scene: SystemReleaseScene | null;
 
   /** Empty when the release can be made; pending, errors, cycle, in that order. */
   blockers: SystemReleaseBlocker[];

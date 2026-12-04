@@ -154,7 +154,8 @@ pub fn run(request: Value) -> Result<Value, InputError> {
             system_id,
         } => {
             let made = release::release(&document(&doc, "document")?, &sources, &system_id);
-            json!({ "kind": "release", "view": made.view, "contains": made.contains, "blockers": made.blockers })
+            json!({ "kind": "release", "view": made.view, "contains": made.contains,
+                    "scene": made.scene, "blockers": made.blockers })
         }
     };
     Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))

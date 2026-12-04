@@ -145,6 +145,16 @@ def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> di
             "contains": sorted(set(contains))}
 
 
+def pinned_scene(scene: Mapping[str, Any] | None, exact: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The engine's release scene (P3-02b) with each occurrence's exact source from :func:`resolved`, so a
+    stored scene names full commits, as the release's ``resolved`` column does."""
+    if scene is None:
+        return None
+    sources = {occ["id"]: occ["source"] for occ in exact}
+    return {**scene, "occurrences": [{**occ, "source": sources.get(occ["occ"], occ["source"])}
+                                     for occ in scene.get("occurrences") or []]}
+
+
 def resolved(document: Mapping[str, Any], resolve_commit: Callable[[str, str], str | None]) -> list[dict[str, Any]]:
     """Each occurrence's exact source for a release: a board's full commit, a device's revision, a package's
     release. ``resolve_commit`` gives the full id of a pinned commit, or None to keep it as pinned."""
@@ -289,7 +299,8 @@ class Engine:
         result = self._run({"schema": REQUEST_SCHEMA, "operation": {
             "kind": "release", "document": _text(system["document"]), "sources": self.sources(system["document"]),
             "systemId": system["id"]}})
-        return {"view": result["view"], "contains": result["contains"], "blockers": result["blockers"]}
+        return {"view": result["view"], "contains": result["contains"], "scene": result.get("scene"),
+                "blockers": result["blockers"]}
 
     def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None) -> dict[str, Any]:
         """Every available change of ``system``, or only ``occurrence``'s (design note §7, D19)."""
@@ -353,4 +364,4 @@ def board_tip(project_id: str) -> str | None:
 
 
 __all__ = ["Engine", "HARNESS_FACTS", "OpRefused", "catalog_facts", "default_engine", "full_commit", "harness_mpns",
-           "release_exports", "resolved", "run_cli"]
+           "pinned_scene", "release_exports", "resolved", "run_cli"]

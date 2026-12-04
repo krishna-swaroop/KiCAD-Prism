@@ -62,6 +62,11 @@ pub struct Connector {
     pub pads: Vec<Pad>,
     /// A board connector's footprint placement (phase 3); None for devices and package ports.
     pub placement: Option<Placement>,
+    /// A package port's datum in the package's root body frame, as its release froze it
+    /// (P3-02b). Right-handed, unlike `datum`, which stays in the inner connector's
+    /// library frame for pin geometry. None for boards and devices, and for a port of a
+    /// release made before P3-02b or whose connector the inner system did not place.
+    pub body_datum: Option<Datum>,
 }
 
 impl Connector {

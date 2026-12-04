@@ -69,6 +69,7 @@ from app.services.workspace_migrations import m146_sim_run_variants
 from app.services.workspace_migrations import m147_systems
 from app.services.workspace_migrations import m148_system_release_nesting
 from app.services.workspace_migrations import m149_system_counts
+from app.services.workspace_migrations import m150_system_release_scene
 
 
 Migration = Callable[[Any], None]
@@ -134,6 +135,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (147, "systems", m147_systems.migrate),
     (148, "system_release_nesting", m148_system_release_nesting.migrate),
     (149, "system_counts", m149_system_counts.migrate),
+    (150, "system_release_scene", m150_system_release_scene.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

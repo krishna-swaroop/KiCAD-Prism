@@ -98,17 +98,24 @@ pub struct ReleasePin {
     pub net: Option<String>,
 }
 
-/// What a release freezes for a port: the connector's part, mount, datum and pads.
+/// What a release freezes for a port: the connector's part, mount, datum and pads, and
+/// (P3-02b) its datum in the package's root body frame.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Frozen {
     #[serde(default)]
     pub mpn: Option<String>,
     #[serde(default)]
     pub mount: Option<String>,
+    /// The inner connector's datum in its own library frame (KiCad's, left-handed).
     #[serde(default)]
     pub datum: Option<Datum>,
     #[serde(default)]
     pub pads: Vec<Pad>,
+    /// The connector frame in the package's root body frame (right-handed, never
+    /// mirrored again); absent in releases made before P3-02b, whose ports a mate
+    /// then cannot place (`place.datum-missing`).
+    #[serde(default, rename = "bodyDatum")]
+    pub body_datum: Option<Datum>,
 }
 
 /// The catalog facts a view needs (`catalog.system_parts.gather`).
@@ -452,6 +459,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
             })
             .collect(),
         placement: None,
+        body_datum: None,
     }
 }
 
@@ -485,6 +493,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                     device: false,
                 })
                 .collect(),
+            body_datum: frozen.as_ref().and_then(|f| f.body_datum.clone()),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
             placement: None,
         };

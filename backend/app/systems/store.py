@@ -25,7 +25,7 @@ from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems import document as system_document
-from app.systems.engine import Engine, OpRefused, full_commit, resolved, run_cli
+from app.systems.engine import Engine, OpRefused, full_commit, pinned_scene, resolved, run_cli
 
 ETAG_KIND = "system"
 EVENT_REVISED = "system.revised"
@@ -256,6 +256,17 @@ class SystemStore:
                                (system_id, number)).fetchone()
         return None if row is None else dict(row["view"] or {})
 
+    def release_scene(self, role: Role, system_id: str, number: int) -> dict[str, Any] | None:
+        """Release ``number``'s frozen scene (P3-02b): ``{"systemId", "number", "scene"}``, where ``scene`` is
+        None for a release made before scenes were frozen; None when there is no such release."""
+        with self._connect() as conn:
+            self._visible(conn, role, system_id)
+            row = conn.execute("SELECT scene FROM ws_system_releases WHERE system_id = %s AND number = %s",
+                               (system_id, number)).fetchone()
+        if row is None:
+            return None
+        return {"systemId": system_id, "number": number, "scene": None if row["scene"] is None else dict(row["scene"])}
+
     def release(self, role: Role, system_id: str, *, label: str, expected_revision: Optional[int], engine: Engine,
                 actor: str, actor_type: str,
                 resolve_commit: Callable[[str, str], Optional[str]] = full_commit) -> dict[str, Any]:
@@ -280,15 +291,18 @@ class SystemStore:
                 "SELECT coalesce(max(number), 0) + 1 AS next FROM ws_system_releases WHERE system_id = %s",
                 (system_id,),
             ).fetchone()["next"])
+            exact = resolved(row["document"], resolve_commit)
+            scene = pinned_scene(made.get("scene"), exact)
             stored = conn.execute(
                 f"""
                 INSERT INTO ws_system_releases
-                    (system_id, number, label, document, resolved, view, contains, system_revision, released_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (system_id, number, label, document, resolved, view, contains, scene, system_revision,
+                     released_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING {_RELEASE_COLUMNS}
                 """,
-                (system_id, number, label, Jsonb(row["document"]), Jsonb(resolved(row["document"], resolve_commit)),
-                 Jsonb(made["view"]), made["contains"], revision, actor),
+                (system_id, number, label, Jsonb(row["document"]), Jsonb(exact), Jsonb(made["view"]),
+                 made["contains"], None if scene is None else Jsonb(scene), revision, actor),
             ).fetchone()
             self._audit(conn, system_id, revision, "released", [], actor, actor_type)
             event_log.record(EVENT_RELEASED, project_id=None, topic=topic(system_id),

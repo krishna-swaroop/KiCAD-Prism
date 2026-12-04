@@ -743,7 +743,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Its datum; null when none is known."
+                    "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known."
                 },
                 "pads": {
                     "type": "array",
@@ -751,6 +751,10 @@
                         "$ref": "#/$defs/SystemPad"
                     },
                     "description": "The exported pins' pads, in the connector's order."
+                },
+                "bodyDatum": {
+                    "$ref": "#/$defs/SystemDatum",
+                    "description": "The connector frame in this system's root body frame (P3-02b, D53): `origin`,\n`normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting\nsystem places the package by it as it is, without the library mirror `datum`\nneeds. Absent when the connector has no datum, when nothing places its\noccurrence, and in releases made before P3-02b; a mate on such a port places\nnothing (`place.datum-missing`)."
                 }
             },
             "required": [
