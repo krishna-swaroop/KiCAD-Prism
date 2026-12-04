@@ -301,7 +301,7 @@ class ForgejoBotAuth:
                     {
                         "id": repo_id,
                         "fullName": str(item.get("full_name") or ""),
-                        "private": bool(item.get("private") or item.get("internal")),
+                        "private": repo_visibility(item) == "private",
                         "archived": bool(item.get("archived")),
                         "htmlUrl": str(item.get("html_url") or ""),
                     }
@@ -379,7 +379,7 @@ def repo_visibility(payload: Mapping[str, Any]) -> str:
     """Map Forgejo repository visibility onto ``public | private | unknown``."""
 
     if payload.get("internal") is True:
-        return "private"
+        return "public"
     if "private" in payload and payload["private"] is not None:
         return "private" if bool(payload["private"]) else "public"
     return "unknown"

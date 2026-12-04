@@ -233,7 +233,7 @@ class ForgejoAuthTests(unittest.TestCase):
         )
         repos = self._auth().list_repositories()
         self.assertEqual([r["fullName"] for r in repos], ["hw/board-a", "hw/internal-board", "hw/public-board"])
-        self.assertEqual([r["private"] for r in repos], [True, True, False])
+        self.assertEqual([r["private"] for r in repos], [True, False, False])
 
 
 class ForgejoAdapterTests(unittest.TestCase):
@@ -248,7 +248,7 @@ class ForgejoAdapterTests(unittest.TestCase):
     def test_get_container_resolves_numeric_and_pending_destinations_with_visibility(self) -> None:
         self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "private": False, "internal": True})
         internal = self.issues.get_container(DEST)
-        self.assertEqual((internal.remoteContainerId, internal.path, internal.visibility), ("77", "hw/openswitch", "private"))
+        self.assertEqual((internal.remoteContainerId, internal.path, internal.visibility), ("77", "hw/openswitch", "public"))
 
         pending = DEST.model_copy(update={"remoteContainerId": "pending:hw/openswitch"})
         self.forge.on("GET", f"{API}/repos/hw/openswitch", 200, {"id": 77, "full_name": "hw/openswitch", "private": False})

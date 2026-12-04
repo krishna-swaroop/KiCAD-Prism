@@ -132,7 +132,7 @@ Account linking reads only the user's Forgejo username so mentions become
 
 A public Forgejo repository stays paused until an administrator clicks
 **Allow public issues**. Switching to another public repository requires a new
-acknowledgement. Prism treats Forgejo internal repositories as private.
+acknowledgement. Internal repositories are visible across the instance and require the same acknowledgement.
 
 ## How Forgejo differs from GitHub and GitLab
 
