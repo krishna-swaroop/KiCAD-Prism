@@ -177,6 +177,8 @@ A wire carries:
 
 A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's length from one anchor through the waypoints to the other. An end is anchored at its connector's datum, where the occurrence is placed; a node at its pose. `lengthSource` on bundles and wires says which one is used: `typed`, `routed` or `none`. A length stays `null` until every bundle on the route has one.
 
+`pointsMm` is the bundle's polyline in the root frame: its `a` anchor, each waypoint, then its `b` anchor, as `[x, y, z]` in mm. A bundle with no route runs straight between its anchors. It is `null` while either anchor isn't placed. The 3D tab draws bundles from it.
+
 `minBendMm` is the route's tightest turn. At each waypoint it is the largest arc that touches both legs within half of each, `min(a, b) / 2 / tan(θ / 2)` for legs `a`, `b` and turn `θ`. With `defaults.bendRatio` set, a turn under `bendRatio ×` the bundle OD raises `harness.tight-bend`. The OD comes from the catalog `harness_od_mm` of each wire's type. Wires of one `cable` part share it, up to its conductor count. Several wires or cables count as one circle of the same total area.
 
 Harness findings come once per harness, or once per end, never once per pin:

@@ -1663,6 +1663,9 @@ model SystemHarnessBundle {
   /** Its route's tightest turn radius in mm (D56); null when the route does not bend. */
   minBendMm: float64 | null;
 
+  /** The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed. */
+  pointsMm: float64[][] | null;
+
   /** Which length its wires use: typed wins over routed (D55). */
   lengthSource: SystemLengthSource;
 

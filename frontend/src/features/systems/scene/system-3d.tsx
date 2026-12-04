@@ -1,10 +1,13 @@
+import { Move3d, Spline } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
-import { readScene, type SystemRecord } from "../api";
-import { bodyForSelection, bodyId, buildSceneDescriptor, sheetOccurrence } from "./scene-descriptor";
+import { readScene, type SystemRecord, type SystemView } from "../api";
+import { bodyForSelection, bodyId, buildSceneDescriptor, harnessDescriptors, sheetOccurrence } from "./scene-descriptor";
+import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
 
@@ -19,8 +22,9 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
  * WebGPU viewer, one instanced model per distinct model key. A click selects
  * the body's occurrence on the page; the page's selection lights its body.
  */
-export function System3d({ record, selected, onSelect }: {
-  record: SystemRecord; selected: string | null; onSelect: (id: string | null) => void;
+export function System3d({ record, view, selected, onSelect, canEdit = false, onApply }: {
+  record: SystemRecord; view?: SystemView; selected: string | null; onSelect: (id: string | null) => void;
+  canEdit?: boolean; onApply?: (ops: Record<string, unknown>[]) => Promise<boolean>;
 }) {
   const [pending, setPending] = useState(false);
   const scene = useServerState(
@@ -33,7 +37,17 @@ export function System3d({ record, selected, onSelect }: {
     },
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
-  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data) : null), [scene.data]);
+  const harnesses = useMemo(
+    () => harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected),
+    [view?.harnesses, record.document.harnesses, selected],
+  );
+  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses) : null), [scene.data, harnesses]);
+  const [mode, setMode] = useState<"move" | "route" | null>(null);
+  useSceneEdits({ element, record, view, scene: scene.data, onApply: onApply ?? (async () => false), onSelect });
+  useEffect(() => whenReady(element, (viewer) => {
+    viewer.setMoveMode(mode === "move");
+    viewer.setRouteMode(mode === "route");
+  }), [element, mode]);
   const body = scene.data ? bodyForSelection(scene.data, selected) : null;
   // The body a click in the view selected: the page's selection names its occurrence, which must not move it.
   const clicked = useRef<string | null>(null);
@@ -89,9 +103,21 @@ export function System3d({ record, selected, onSelect }: {
         mode="system"
         hide-panel="true"
         active="true"
-        move-allowed="false"
+        move-allowed={canEdit && onApply ? "true" : "false"}
         className="block h-full min-h-0 w-full"
       />
+      {canEdit && onApply ? (
+        <div className="absolute left-2 top-2 flex gap-1 rounded-md border bg-card p-1" role="toolbar" aria-label="3D tools">
+          <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move" aria-label="Move"
+            aria-pressed={mode === "move"} onClick={() => setMode(mode === "move" ? null : "move")}>
+            <Move3d className="h-4 w-4" />
+          </Button>
+          <Button variant={mode === "route" ? "secondary" : "ghost"} size="icon-sm" title="Route" aria-label="Route"
+            aria-pressed={mode === "route"} onClick={() => setMode(mode === "route" ? null : "route")}>
+            <Spline className="h-4 w-4" />
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

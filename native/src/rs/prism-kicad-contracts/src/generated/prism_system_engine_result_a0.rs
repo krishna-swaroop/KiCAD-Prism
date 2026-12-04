@@ -1939,6 +1939,7 @@ pub struct SystemHarnessBomLine {
 ///    "lengthMm",
 ///    "lengthSource",
 ///    "minBendMm",
+///    "pointsMm",
 ///    "routedMm",
 ///    "wires"
 ///  ],
@@ -1992,6 +1993,23 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "pointsMm": {
+///      "description": "The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "array",
+///            "items": {
+///              "type": "number"
+///            }
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "routedMm": {
 ///      "description": "Its route's polyline length in mm (D55); null without a route or with an end not placed.",
 ///      "oneOf": [
@@ -2033,6 +2051,9 @@ pub struct SystemHarnessBundle {
     ///Its route's tightest turn radius in mm (D56); null when the route does not bend.
     #[serde(rename = "minBendMm")]
     pub min_bend_mm: ::std::option::Option<f64>,
+    ///The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.
+    #[serde(rename = "pointsMm")]
+    pub points_mm: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
     ///Which length its wires use: typed wins over routed (D55).
     #[serde(rename = "lengthSource")]
     pub length_source: SystemLengthSource,

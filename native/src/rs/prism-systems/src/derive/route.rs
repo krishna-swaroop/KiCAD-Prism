@@ -71,10 +71,13 @@ fn from_matrix(m: &[f64]) -> Option<Pose> {
 }
 
 /// What the route of one bundle gives.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Routed {
     pub routed_mm: Option<f64>,
     pub min_bend_mm: Option<f64>,
+    /// The polyline from `a` through the waypoints to `b`, root frame, mm; set whenever both
+    /// anchors are placed, so an unrouted bundle draws as a straight run.
+    pub points: Option<Vec<Vec3>>,
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -134,13 +137,10 @@ fn anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option
     h.node(point)?.pose.map(|p| [p.x, p.y, p.z])
 }
 
-/// Each routed bundle's polyline length and minimum bend.
+/// Each bundle's polyline when both anchors are placed; a routed one's length and minimum bend.
 pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<String, Routed> {
     let mut out = HashMap::new();
     for bundle in &h.bundles {
-        let Some(route) = &bundle.route else {
-            continue;
-        };
         let (Some(a), Some(b)) = (
             anchor(cx, bodies, h, &bundle.a),
             anchor(cx, bodies, h, &bundle.b),
@@ -148,13 +148,15 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
             continue;
         };
         let mut points = vec![a];
-        points.extend(route.iter().map(|p| p.xyz()));
+        points.extend(bundle.route.iter().flatten().map(|p| p.xyz()));
         points.push(b);
+        let routed = bundle.route.is_some();
         out.insert(
             bundle.id.clone(),
             Routed {
-                routed_mm: Some(round(length(&points))),
-                min_bend_mm: min_bend(&points).map(round),
+                routed_mm: routed.then(|| round(length(&points))),
+                min_bend_mm: if routed { min_bend(&points).map(round) } else { None },
+                points: Some(points.iter().map(|p| p.map(round)).collect()),
             },
         );
     }

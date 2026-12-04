@@ -61,6 +61,23 @@ describe("SystemProperties", () => {
     expect(onApply).toHaveBeenLastCalledWith([{ op: "unaccept-finding", key: "k" }]);
   });
 
+  it("edits a free occurrence's pose and clears it; a mated one shows none", () => {
+    const onApply = vi.fn(async () => true);
+    const pose = { x: 1, y: 2, z: 3, rx: 0, ry: 0, rz: 90, matrix: [] };
+    const placed = { ...view, placement: { root: "car", occurrences: [
+      { occ: "car", source: "root" as const, pose }, { occ: "som", source: "free" as const, pose }] } };
+    const { rerender } = render(<SystemProperties system={system} view={placed} selected="som" onSelect={() => undefined}
+      canEdit onApply={onApply} />);
+    const z = screen.getByLabelText("Z");
+    fireEvent.change(z, { target: { value: "12.5" } });
+    fireEvent.keyDown(z, { key: "Enter" });
+    expect(onApply).toHaveBeenCalledWith([{ op: "set-pose", id: "som", pose: { z: 12.5 } }]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onApply).toHaveBeenLastCalledWith([{ op: "clear-pose", id: "som" }]);
+    rerender(<SystemProperties system={system} view={placed} selected="car" onSelect={() => undefined} canEdit onApply={onApply} />);
+    expect(screen.queryByLabelText("Z")).toBeNull();
+  });
+
   it("shows no finding controls to a reader", () => {
     render(<SystemProperties system={system} view={view} selected={null} onSelect={() => undefined} />);
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
