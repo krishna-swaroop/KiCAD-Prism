@@ -253,7 +253,17 @@ class ConnectorService:
                 or kind != str(current["instance_kind"])
                 or url != str(current.get("base_url") or "")
             )
-            if installation_changed:
+            if (
+                not is_issue_provider(str(current["provider"]), instance_kind=kind)
+                and current.get("paused_reason") == "revoked"
+                and oauth_client_configured(conn, connector_id)
+            ):
+                # Revocation erased the OAuth sidecar. A newly saved app restores linking.
+                conn.execute(
+                    "UPDATE tracker_connectors SET paused = FALSE, paused_reason = NULL WHERE id = %s",
+                    (connector_id,),
+                )
+            elif installation_changed:
                 # The old probe says nothing about new credentials or an API
                 # endpoint. Require a new test before allowing writes.
                 conn.execute(

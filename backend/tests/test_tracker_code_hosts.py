@@ -205,6 +205,19 @@ class CodeHostPostgresTests(unittest.TestCase):
         )
         self.assertTrue(all(isinstance(app, GitLabOAuthApp) for app in self.oauth_apps))
 
+    def test_revoked_linking_only_host_can_register_a_new_oauth_app(self) -> None:
+        host = self.connectors.create(actor_user_id="admin", provider="gitea",
+                                      instance_kind="self-hosted", base_url=CODEBERG)
+        self.connectors.revoke(host["id"], actor_user_id="admin")
+        self.assertEqual(run(identity_api.list_linkable_connectors(user=session("viewer"))), [])
+        restored = self.connectors.update(host["id"], actor_user_id="admin", credentials={
+            "oauthClientId": "new_app", "oauthClientSecret": "new_secret",
+        })
+        self.assertEqual(restored["status"], "linking-only")
+        self.assertFalse(restored["writesEnabled"])
+        listed = run(identity_api.list_linkable_connectors(user=session("viewer")))
+        self.assertEqual([item["id"] for item in listed], [host["id"]])
+
     def test_upgrading_gitea_to_forgejo_preserves_connector_and_linked_identities(self) -> None:
         gitea = self.connectors.create(
             actor_user_id="u_admin",
