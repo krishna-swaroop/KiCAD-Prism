@@ -373,10 +373,10 @@ class ForgejoIssueAdapter:
         owner, repo = _owner_repo(dest)
         number = issue.number if issue.number is not None else issue.externalId
         max_assignees = self.capabilities().maxAssignees or 10
-        allowed = [login for login in logins if self.can_assign(dest, login)][:max_assignees]
-        if not allowed:
-            return None
         try:
+            allowed = [login for login in logins if self.can_assign(dest, login)][:max_assignees]
+            if not allowed:
+                return None
             response = self.client.request(
                 "PATCH",
                 self.auth.url(f"/repos/{owner}/{repo}/issues/{number}"),

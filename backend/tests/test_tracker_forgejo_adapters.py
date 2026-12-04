@@ -309,6 +309,13 @@ class ForgejoAdapterTests(unittest.TestCase):
         issue = self.issues.create_issue(DEST, draft, "op_2")
         self.assertEqual(issue.number, 6)
 
+    def test_rate_limited_assignee_lookup_preserves_created_issue(self) -> None:
+        self.forge.on("POST", f"{REPO}/issues", 201, _issue(6))
+        self.forge.on("GET", f"{REPO}/assignees", 429, {})
+        draft = IssueDraft(title="R1", proseBlock="Body", contextBlock=IssueContextBlock(board="b"),
+                           marker="marker", assignees=["ana"])
+        self.assertEqual(self.issues.create_issue(DEST, draft, "op_2").number, 6)
+
     def test_update_issue_preserves_non_prism_labels_and_respects_title_and_diverged_body(self) -> None:
         existing_labels = [
             {"id": 10, "name": "prism"},
