@@ -175,12 +175,14 @@ class SceneBuilder:
                 continue
             path = [*prefix, str(occ["id"])]
             matrix = multiply(frame, (placed.get("pose") or {}).get("matrix") or IDENTITY)
+            parent = "/".join(prefix) or None
+            model = None if occ["kind"] == "package" else self._model(occ["kind"], occ.get("source") or {})
+            # A package is listed too, with no model: it moves its contents as one (V2's group entry).
+            found.append({"id": "/".join(path), "path": path, "name": str(occ.get("name") or occ["id"]),
+                          "kind": occ["kind"], "source": _placed_by(placed), "parent": parent,
+                          "model": model, "matrix": _clean(matrix)})
             if occ["kind"] == "package":
                 found.extend(self._package(occ, path, matrix, depth))
-                continue
-            found.append({"id": "/".join(path), "path": path, "name": str(occ.get("name") or occ["id"]),
-                          "kind": occ["kind"], "source": _placed_by(placed),
-                          "model": self._model(occ["kind"], occ.get("source") or {}), "matrix": _clean(matrix)})
         return found
 
     def _package(self, occ: Mapping[str, Any], path: list[str], matrix: list[float],

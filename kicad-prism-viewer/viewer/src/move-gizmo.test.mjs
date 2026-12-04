@@ -129,3 +129,17 @@ test("a flat system scene moves the occurrence the selection names", () => {
   assert.deepEqual(moved.occurrences[0].worldMatrix.slice(12, 15), [5, 6, 7]);
   assert.equal(moved.occurrences[1], flat.occurrences[1]);
 });
+
+test("moving a mated group's anchor moves the occurrences that move with it, and nothing else", () => {
+  const at = (x) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  const descriptor = { occurrences: [
+    { path: "eps", worldMatrix: at(0), movable: true },
+    { path: "eps/pcu", worldMatrix: at(5) },
+    { path: "bat", worldMatrix: at(10), moveWith: "eps" },
+    { path: "bat/cell", worldMatrix: at(12) },
+    { path: "srs", worldMatrix: at(50), movable: true },
+  ] };
+  const moved = moveDescriptor(descriptor, "eps", { translationMm: [100, 0, 0], rotation: [0, 0, 0, 1] });
+  const x = (path) => moved.occurrences.find((item) => item.path === path).worldMatrix[12];
+  assert.deepEqual(["eps", "eps/pcu", "bat", "bat/cell", "srs"].map(x), [100, 105, 110, 112, 50]);
+});

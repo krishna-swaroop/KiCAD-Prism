@@ -194,7 +194,8 @@ export interface FreePose extends Point3 { rx: number; ry: number; rz: number }
 /** Where every occurrence sits (PHASE3-DESIGN §8): `source` says what placed it. */
 export interface Placement {
   root: string | null;
-  occurrences: { occ: string; source: "root" | "mate" | "free" | "unplaced"; pose: FreePose & { matrix: number[] } }[];
+  /** `via`: the mate that placed it (source `mate`). */
+  occurrences: { occ: string; source: "root" | "mate" | "free" | "unplaced"; via?: string | null; pose: FreePose & { matrix: number[] } }[];
 }
 
 export interface HarnessCavity extends ViewPin {
@@ -428,8 +429,11 @@ export interface SceneBody {
   id: string;
   path: string[];
   name: string;
-  kind: "board" | "device";
+  /** A package draws nothing itself: its contents follow it (their `parent`). */
+  kind: "board" | "device" | "package";
   source: "root" | "mate" | "free" | "unplaced";
+  /** The package it lies in; null at the top level. */
+  parent?: string | null;
   model: string | null;
   /** Body → root frame. */
   matrix: Matrix4;

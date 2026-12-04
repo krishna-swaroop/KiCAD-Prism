@@ -7231,12 +7231,13 @@ every body's pose in the root's body frame."""
     systemId: str
 
 
-class SystemSceneBody(TypedDict, total=True):
+class SystemSceneBody(TypedDict, total=False):
     id: str
     kind: str
     matrix: list[float]
     model: str | None
     name: str
+    parent: str | None
     path: list[str]
     source: str
 

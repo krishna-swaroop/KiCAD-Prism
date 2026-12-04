@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, modelInstances,
+  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
   parseWaypoint, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -71,16 +71,19 @@ describe("system scene descriptor", () => {
   });
 
   it("draws a board body from its bundle alone, at the body's path, movable like any body", () => {
-    const withBundle = scene([{ ...bodies[0], source: "free" as const }, ...bodies.slice(1)]);
+    const withBundle = scene([{ ...bodies[0], source: "free" as const }, ...bodies.slice(1),
+      body("carrier-2", "carrier", translate(0, 0, -20))]);
     withBundle.models.carrier.bundleUrl = "/api/v1/projects/p1/bundle";
     const descriptor = buildSceneDescriptor(withBundle);
+    // One asset per occurrence (V2): an analytic board draws one placement of its asset.
     expect(descriptor.assets).toEqual([
-      { assetId: "carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
+      { assetId: "occurrence:carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
+      { assetId: "occurrence:carrier-2", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
     ]);
     // Its parts come with the bundle (instanced, loaded on approach): no parts model drawn beside it.
     const carrier = descriptor.occurrences.filter((o) => o.path === "carrier");
     expect(carrier.map((o) => [o.kind, o.assetId, o.worldMatrix, o.movable, "model" in o]))
-      .toEqual([["board", "carrier", translate(0, 0, 0), true, false]]);
+      .toEqual([["board", "occurrence:carrier", translate(0, 0, 0), true, false]]);
     expect(carrier[0].pose).toMatchObject({ translationMm: [0, 0, 0] });
     expect(descriptor.occurrences.find((o) => o.path === "som-1")).toMatchObject({ kind: "body", model: { glbKey: "som" } });
   });
@@ -108,6 +111,43 @@ describe("system scene descriptor", () => {
     expect(dev?.pose?.translationMm).toEqual([5, 6, 7]);
     expect(dev?.pose?.rotation).toEqual([0, 0, 0, 1]);
     expect(occurrences.find((o) => o.path === "pkg/inner")?.movable).toBe(false);
+  });
+});
+
+describe("packages (V2 group entries)", () => {
+  const pkg: SceneBody = { id: "eps", path: ["eps"], name: "EPS", kind: "package", source: "free", model: null,
+    matrix: translate(100, 0, 0) };
+  const inner: SceneBody = { ...body("eps/pcu", "som", translate(100, 20, 0), ["eps", "pcu"]), parent: "eps", source: "root" };
+
+  it("draws a free package as a movable group entry whose contents follow it", () => {
+    const descriptor = buildSceneDescriptor(scene([pkg, inner]));
+    const entry = descriptor.occurrences.find((o) => o.path === "eps");
+    expect(entry).toMatchObject({ kind: "entry", group: true, movable: true, assetId: null });
+    const child = descriptor.occurrences.find((o) => o.path === "eps/pcu");
+    expect(child).toMatchObject({ parent: "eps", movable: false, localMatrix: translate(0, 20, 0) });
+  });
+
+  it("keeps a mated package in place, and selects a package as itself", () => {
+    const descriptor = buildSceneDescriptor(scene([{ ...pkg, source: "mate" }, inner]));
+    expect(descriptor.occurrences.find((o) => o.path === "eps")?.movable).toBe(false);
+    expect(bodyForSelection(scene([pkg, inner]), "eps")).toBe("eps");
+  });
+});
+
+describe("mated groups (V2 group roots)", () => {
+  const place = (occ: string, source: "root" | "mate" | "free" | "unplaced", via: string | null = null) =>
+    ({ occ, source, via, pose: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, matrix: translate(0, 0, 0) } });
+  const end = (occ: string) => ({ occ, conn: "J1" });
+  const connections = [{ id: "m1", kind: "mate", a: end("eps"), b: end("bat") },
+    { id: "m2", kind: "mate", a: end("bat"), b: end("cell") }, { id: "m3", kind: "mate", a: end("obc"), b: end("cmbd") }];
+  const view = { placement: { root: "cmbd", loops: [], occurrences: [
+    place("cmbd", "root"), place("obc", "mate", "m3"), place("eps", "free"), place("bat", "mate", "m1"), place("cell", "mate", "m2")] } };
+
+  it("anchors a mated occurrence at its group's free one, and the root's group at nothing", () => {
+    const anchors = mateAnchors(view as unknown as Parameters<typeof mateAnchors>[0], connections);
+    expect([...anchors]).toEqual([["bat", "eps"], ["cell", "eps"]]);
+    const descriptor = buildSceneDescriptor(scene([body("bat", "carrier", translate(0, 0, 0))]), [], anchors);
+    expect(descriptor.occurrences[0]).toMatchObject({ path: "bat", movable: false, moveWith: "eps" });
   });
 });
 

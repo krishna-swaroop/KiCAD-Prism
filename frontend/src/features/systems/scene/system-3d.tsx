@@ -6,7 +6,7 @@ import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
-import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, sheetOccurrence } from "./scene-descriptor";
+import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, sheetOccurrence } from "./scene-descriptor";
 import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
@@ -22,9 +22,11 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
  * WebGPU viewer, one instanced model per distinct model key. A click selects
  * the body's occurrence on the page; the page's selection lights its body.
  */
-export function System3d({ record, view, selected, onSelect, canEdit = false, onApply }: {
+export function System3d({ record, view, selected, onSelect, canEdit = false, onApply, hidden = false }: {
   record: SystemRecord; view?: SystemView; selected: string | null; onSelect: (id: string | null) => void;
   canEdit?: boolean; onApply?: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  /** Kept mounted behind another tab: drawn nothing, loaded boards kept. */
+  hidden?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const scene = useServerState(
@@ -41,7 +43,9 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     () => harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected),
     [view?.harnesses, record.document.harnesses, selected],
   );
-  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses) : null), [scene.data, harnesses]);
+  const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
+  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
+    [scene.data, harnesses, anchors]);
   const [mode, setMode] = useState<"move" | "route" | null>(null);
   useSceneEdits({ element, record, view, scene: scene.data, onApply: onApply ?? (async () => false), onSelect });
   useEffect(() => whenReady(element, (viewer) => {
@@ -49,8 +53,8 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     viewer.setRouteMode(mode === "route");
   }), [element, mode]);
   const body = scene.data ? bodyForSelection(scene.data, selected) : null;
-  // The body a click in the view selected: the page's selection names its occurrence, which must not move it.
-  const clicked = useRef<string | null>(null);
+  // The page's selection a click in the view made: the viewer already shows it (a net, a feature), so it is not sent back.
+  const fromView = useRef<string | null | undefined>(undefined);
   const latest = useRef({ scene: scene.data, onSelect });
   useEffect(() => {
     latest.current = { scene: scene.data, onSelect };
@@ -61,11 +65,10 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     if (descriptor) whenReady(element, (viewer) => viewer.setSystemScene(descriptor));
   }, [element, descriptor]);
   useEffect(() => {
-    const own = clicked.current;
-    const shown = own && scene.data?.bodies.some((b) => b.id === own && sheetOccurrence(b) === selected) ? own : body;
-    clicked.current = shown;
-    whenReady(element, (viewer) => viewer.setSelection(shown ? { occurrence: shown } : null));
-  }, [element, body, selected, scene.data]);
+    if (fromView.current !== undefined && fromView.current === selected) return;
+    fromView.current = undefined;
+    whenReady(element, (viewer) => viewer.setSelection(body ? { occurrence: body } : null));
+  }, [element, body, selected]);
 
   useEffect(() => {
     if (!element) return undefined;
@@ -73,8 +76,9 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       const selection = event.detail.selection as PrismSystemViewerSelection | null;
       const key = selection && "occurrence" in selection ? selection.occurrence : undefined;
       const hit = key ? latest.current.scene?.bodies.find((b) => b.id === key) : undefined;
-      clicked.current = hit?.id ?? null;
-      latest.current.onSelect(hit ? sheetOccurrence(hit) : null);
+      const occurrence = hit ? sheetOccurrence(hit) : null;
+      fromView.current = occurrence;
+      latest.current.onSelect(occurrence);
     };
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
     return () => element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
@@ -84,7 +88,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   return (
     // The theme bridge sits on a wrapper, as on the board 3D tab (webgpu-3d-tab.tsx).
     <div
-      className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/20"
+      className={hidden ? "hidden" : "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/20"}
       style={{
         "--prism-shell": "hsl(var(--background))",
         "--prism-panel": "hsl(var(--card))",

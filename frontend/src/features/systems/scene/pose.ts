@@ -83,3 +83,22 @@ export function matrixToQuat(m: readonly number[]): QuatPose {
 export function quatToFree(pose: QuatPose): FreePose {
   return matrixToFree(quatToMatrix(pose));
 }
+
+/** `child` in `parent`'s frame: parent⁻¹ × child, both rigid column-major 4×4. */
+export function relativeMatrix(parent: readonly number[], child: readonly number[]): number[] {
+  const inv = new Array<number>(16).fill(0);
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 3; c += 1) inv[c * 4 + r] = parent[r * 4 + c];
+    inv[12 + r] = -(parent[r * 4] * parent[12] + parent[r * 4 + 1] * parent[13] + parent[r * 4 + 2] * parent[14]);
+  }
+  inv[15] = 1;
+  const out = new Array<number>(16).fill(0);
+  for (let c = 0; c < 4; c += 1) {
+    for (let r = 0; r < 4; r += 1) {
+      let sum = 0;
+      for (let k = 0; k < 4; k += 1) sum += inv[k * 4 + r] * child[c * 4 + k];
+      out[c * 4 + r] = sum;
+    }
+  }
+  return out;
+}

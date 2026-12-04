@@ -1163,7 +1163,16 @@ function placeSystem({ relabel = true } = {}) {
     // and it is placed by its box, drawing nothing itself; a box while its
     // contents load.
     if (occurrence.kind === "entry" && !occurrence.restricted) {
-      if (!occurrence.boundsMm) continue;
+      if (!occurrence.boundsMm) {
+        // A group placed without a box (a system package) takes its contents' (groupBounds).
+        if (occurrence.group) {
+          placed.push({
+            occurrence, world, rendererId: null, board: null, matrix: world, worldBounds: null,
+            standIn: null, child: occurrence.parent != null, parent: occurrence.parent ?? null, group: true,
+          });
+        }
+        continue;
+      }
       const matrix = standInMatrix(world, occurrence.boundsMm);
       const standIn = occurrence.group ? null : "loading";
       const rendererId = standIn ? `stand-in:${standIn}` : null;
@@ -1223,6 +1232,7 @@ function placeSystem({ relabel = true } = {}) {
       child: occurrence.parent != null, parent: occurrence.parent ?? null,
     });
   }
+  groupBounds(placed);
   // Renderers no longer used draw nothing.
   for (const id of system.scene.assets.keys()) if (!groups.has(id)) groups.set(id, []);
   system.scene.setOccurrences(groups);
@@ -1490,9 +1500,9 @@ function pickSystem(x, y) {
 function selectSystemHit(hit) {
   const hitItem = hit.occurrenceKey != null ? system.placements.get(hit.occurrenceKey) : null;
   if (!hitItem) return clearSelection();
-  const part = hitItem.parent != null ? hitItem.occurrence.path : null;
   const item = placementItem(hit.occurrenceKey);
   if (!item) return clearSelection();
+  const part = item !== hitItem ? hitItem.occurrence.path : null;
   if (item.standIn) return selectStandIn(item);
   if (!item.board) {
     selectBody(item);
@@ -1509,14 +1519,34 @@ function selectSystemHit(hit) {
   else selectBoardContext(part);
 }
 
+/** A group placed without a box takes the union of its contents' boxes, nested groups' included. */
+function groupBounds(placed) {
+  const byPath = new Map(placed.map((item) => [item.occurrence.path, item]));
+  const boxes = new Map(placed.filter((item) => item.group && !item.worldBounds).map((item) => [item, []]));
+  if (!boxes.size) return;
+  for (const item of placed) {
+    if (!item.worldBounds) continue;
+    const seen = new Set();
+    let parent = item.parent != null ? byPath.get(item.parent) : null;
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      boxes.get(parent)?.push(item.worldBounds);
+      parent = parent.parent != null ? byPath.get(parent.parent) : null;
+    }
+  }
+  for (const [item, list] of boxes) item.worldBounds = mergeBounds(list);
+}
+
 /**
  * The placed item a path selects: a child part resolves to its occurrence (its
- * parent), following the chain when that parent is itself a child.
+ * parent), following the chain when that parent is itself a child. A board
+ * inside a group selects as itself, so its nets stay pickable; Move takes
+ * the group (moveOccurrence).
  */
 function placementItem(key) {
   let item = key != null ? system?.placements.get(String(key)) ?? null : null;
   const seen = new Set();
-  while (item?.parent && !seen.has(item.parent)) {
+  while (item?.parent && !item.board && !seen.has(item.parent)) {
     seen.add(item.parent);
     item = system.placements.get(item.parent) ?? null;
   }
@@ -1865,7 +1895,7 @@ function frameAll() {
 /** Frame one placement's board; false when it is not placed. */
 function frameBoard(key) {
   const item = system?.placements.get(String(key));
-  if (item) camera.frame(item.worldBounds);
+  if (item?.worldBounds) camera.frame(item.worldBounds);
   return Boolean(item);
 }
 
@@ -1999,11 +2029,27 @@ function selectionKey() {
   return system.bodyKey ?? system.standInKey ?? selectedPlacementKey();
 }
 
+/**
+ * The occurrence Move takes for `key`: itself; for a board inside a group, the
+ * group; for a mated occurrence, its mated group's anchor (`moveWith`, V2's group root).
+ */
+function moveOccurrence(descriptor, key) {
+  let occurrence = moveTarget(descriptor, key);
+  const seen = new Set();
+  while (occurrence && !occurrence.movable) {
+    const next = occurrence.moveWith ?? (occurrence.kind === "board" ? occurrence.parent : null);
+    if (next == null || seen.has(next)) break;
+    seen.add(next);
+    occurrence = descriptor.occurrences.find((item) => item.path === next) ?? null;
+  }
+  return occurrence;
+}
+
 /** Follow the selection: the moving instance is the selection's movable occurrence. */
 function retargetMove({ quiet = false } = {}) {
   if (!system) return;
   const key = selectionKey();
-  const occurrence = system.move.enabled && key != null ? moveTarget(system.baseDescriptor, key) : null;
+  const occurrence = system.move.enabled && key != null ? moveOccurrence(system.baseDescriptor, key) : null;
   // A child part follows its parent and is never a move target of its own.
   const target = occurrence?.movable === true && occurrence.parent == null ? occurrence.path : null;
   if (target === system.move.target) return;
@@ -2556,7 +2602,7 @@ function updateSystemLabels() {
   const sx = rect.width / Math.max(1, canvas.width);
   const sy = rect.height / Math.max(1, canvas.height);
   for (const item of system.placed) {
-    if (!item.label) continue;
+    if (!item.label || !item.worldBounds) continue;
     const [x0, y0, , x1, y1, z1] = item.worldBounds;
     const pixel = projectToViewport(panel.matrix, [(x0 + x1) / 2, (y0 + y1) / 2, z1], panel.viewport);
     const visible = pixel && pixel.x >= 0 && pixel.y >= 0 && pixel.x <= canvas.width && pixel.y <= canvas.height;

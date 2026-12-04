@@ -40201,7 +40201,8 @@
           "kind": {
             "enum": [
               "board",
-              "device"
+              "device",
+              "package"
             ],
             "title": "Kind",
             "type": "string"
@@ -40229,6 +40230,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
           },
           "path": {
             "items": {
