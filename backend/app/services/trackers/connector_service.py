@@ -222,6 +222,11 @@ class ConnectorService:
             kind = instance_kind if instance_kind is not None else str(current["instance_kind"])
             url = base_url if base_url is not None else str(current.get("base_url") or "")
             self._validate_identity(str(current["provider"]), kind, url)
+            if current["provider"] == "gitea" and current["instance_kind"] == "forgejo" and kind != "forgejo":
+                raise ProviderError(
+                    "invalid_request",
+                    "A Forgejo connection cannot be downgraded. Remove the unused connection to start over.",
+                )
             envelope = None
             if credentials:
                 self._reject_disallowed_bot_credentials(str(current["provider"]), kind, credentials)

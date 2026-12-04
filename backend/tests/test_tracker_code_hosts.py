@@ -248,6 +248,9 @@ class CodeHostPostgresTests(unittest.TestCase):
             upgraded["webhookUrl"],
             f"{self.settings.PUBLIC_BASE_URL}/api/trackers/webhooks/forgejo/{gitea['id']}",
         )
+        with self.assertRaises(ProviderError) as downgrade:
+            self.connectors.update(upgraded["id"], actor_user_id="u_admin", instance_kind="self-hosted")
+        self.assertEqual(downgrade.exception.class_, "invalid_request")
         after_identities = run(identity_api.list_identities(user=user))
         self.assertEqual(after_identities, before_identities)
 
