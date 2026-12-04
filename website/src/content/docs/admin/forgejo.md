@@ -61,7 +61,9 @@ Copy the token; Forgejo displays it once.
 
 The connection test verifies the bot identity. Saving the project destination
 checks issue-write access on that repository. Until a destination is selected,
-the connection reports repository permissions as unknown.
+the connection reports repository permissions as unknown. The target check sends
+a label request with the required name omitted to verify the token scope. It
+also verifies the bot's repository role or its team's Issues write permission.
 
 The server must expose the Forgejo-specific `/api/forgejo/v1/version` endpoint.
 A passing test displays the bot username the connection publishes as. When

@@ -158,7 +158,7 @@ class ForgejoAuthTests(unittest.TestCase):
     def test_connection_probe_verifies_bot_version_scopes_and_visibility(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue, read:repository, read:user"})
         self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "9.0.3+gitea-1.22.0"})
-        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "private": True, "has_issues": True})
+        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "private": True, "has_issues": True, "permissions": {"admin": True}})
         self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         result = self._auth().test_connection(remote_container_id="77")
         self.assertTrue(result["ok"])
@@ -205,18 +205,40 @@ class ForgejoAuthTests(unittest.TestCase):
     def test_missing_scopes_require_repository_write_evidence(self) -> None:
         for status, message, ready in (
             (403, "insufficient scope", False),
-            (422, "unexpected validation error", False),
+            (422, "Name is required (localized)", True),
             (422, "[Name]: Required", True),
         ):
             with self.subTest(status=status, message=message):
                 self.forge.on("GET", f"{API}/user", 200, BOT)
                 self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
-                self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True})
+                self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "permissions": {"admin": True}})
                 self.forge.on("POST", f"{REPO}/labels", status, {"message": message})
                 result = self._auth().test_connection(container_path="hw/openswitch")
                 self.assertEqual(result["writesEnabled"], ready)
                 self.assertEqual(result["permissions"]["issues"], "write" if ready else "unknown")
                 self.assertNotIn("name", self.forge.calls[-1]["json_body"])
+
+    def test_label_permission_only_counts_with_an_issue_writer_grant(self) -> None:
+        repo = {"full_name": "hw/openswitch", "has_issues": True}
+        for unit, expected in (("repo.pulls", False), ("repo.issues", True)):
+            with self.subTest(unit=unit):
+                self.forge.on("POST", f"{REPO}/labels", 422, {})
+                self.forge.on("GET", f"{REPO}/collaborators/prism-bot", 404, {})
+                self.forge.on("GET", f"{REPO}/teams", 200, [{"id": 7, "units_map": {unit: "write"}}])
+                self.forge.on("GET", f"{API}/user/teams", 200, [{"id": 7}])
+                self.assertEqual(self._auth().repository_writable(repo, "prism-bot"), expected)
+
+    def test_external_issue_tracker_cannot_receive_native_issues(self) -> None:
+        repo = {"full_name": "hw/openswitch", "has_issues": True, "external_tracker": {}}
+        self.assertFalse(self._auth().repository_writable(repo, "prism-bot"))
+        self.assertEqual(self.forge.calls, [])
+
+    def test_direct_collaborator_can_write_without_team_membership(self) -> None:
+        repo = {"full_name": "hw/openswitch", "has_issues": True}
+        self.forge.on("POST", f"{REPO}/labels", 422, {})
+        self.forge.on("GET", f"{REPO}/collaborators/prism-bot", 204, {})
+        self.forge.on("GET", f"{REPO}/collaborators/prism-bot/permission", 200, {"permission": "write"})
+        self.assertTrue(self._auth().repository_writable(repo, "prism-bot"))
 
     def test_token_write_scope_does_not_grant_target_repository_access(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue"})
@@ -264,13 +286,13 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.comments = ForgejoCommentAdapter(self.auth, http=http, bot_user_id="900", bot_login="prism-bot")
 
     def test_get_container_resolves_numeric_and_pending_destinations_with_visibility(self) -> None:
-        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "private": False, "internal": True})
+        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "permissions": {"admin": True}, "private": False, "internal": True})
         self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         internal = self.issues.get_container(DEST)
         self.assertEqual((internal.remoteContainerId, internal.path, internal.visibility), ("77", "hw/openswitch", "public"))
 
         pending = DEST.model_copy(update={"remoteContainerId": "pending:hw/openswitch"})
-        self.forge.on("GET", f"{API}/repos/hw/openswitch", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "private": False})
+        self.forge.on("GET", f"{API}/repos/hw/openswitch", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "permissions": {"admin": True}, "private": False})
         self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         public = self.issues.get_container(pending)
         self.assertEqual((public.remoteContainerId, public.visibility), ("77", "public"))

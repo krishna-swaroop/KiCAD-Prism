@@ -12,7 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from app.services.trackers.capabilities import ProviderCapabilities
 from app.services.trackers.contracts import Container
@@ -241,26 +241,51 @@ class ForgejoBotAuth:
 
     def repository_writable(self, repo: Mapping[str, Any], bot_login: str) -> bool:
         path = str(repo.get("full_name") or "")
-        if not path or repo.get("archived") or repo.get("has_issues") is not True:
+        if not path or repo.get("archived") or repo.get("has_issues") is not True or repo.get("external_tracker") is not None:
             return False
-        return self._verify_issue_write(path, self.bot_headers())
-
-    def _verify_issue_write(self, path: str, headers: Mapping[str, str]) -> bool:
-        # Stock Forgejo does not advertise PAT scopes on GET /user. Its label
-        # route checks issue-write access before validating the required name.
-        # Omitting the name exercises both checks without creating a label.
+        headers = self.bot_headers()
+        # The label route checks the token's write:issue scope before binding.
+        # Omitting its required name cannot create a label. The repository
+        # guard also accepts PR writers, so verify the issue unit separately.
         response = self.http.request(
             "POST", self.url(f"/repos/{path}/labels"), headers=headers, json_body={"color": "#ededed"},
         )
-        if response.status == 422:
-            try:
-                payload = response.json()
-            except ValueError:
-                return False
-            return isinstance(payload, dict) and payload.get("message") == "[Name]: Required"
-        if response.status in (403, 404):
+        if response.status != 422:
+            if response.status not in (403, 404):
+                self.http.outcome(response)
             return False
-        self.http.outcome(response)
+
+        if (repo.get("permissions") or {}).get("admin") is True:
+            return True
+        if not bot_login:
+            return False
+        # A direct collaborator's repository role covers the Issues unit.
+        collaborator = self.url(f"/repos/{path}/collaborators/{quote(bot_login, safe='')}")
+        membership = self.http.request("GET", collaborator, headers=headers)
+        if membership.status == 204:
+            role = self._get_response(
+                f"/repos/{path}/collaborators/{quote(bot_login, safe='')}/permission", headers=headers,
+            ).json()
+            if role.get("permission") in {"write", "admin", "owner"}:
+                return True
+        elif membership.status != 404:
+            self.http.outcome(membership)
+
+        # For team grants, intersect this repository's issue-writing teams
+        # with the authenticated bot's memberships. IDs are instance-wide.
+        teams = self.http.request("GET", self.url(f"/repos/{path}/teams"), headers=headers)
+        if teams.status == 405:  # personal repository
+            return False
+        writers = {
+            team["id"] for team in self.http.outcome(teams).json()
+            if (team.get("units_map") or {}).get("repo.issues") in {"write", "admin", "owner"}
+        }
+        page = self.url("/user/teams")
+        while writers and page:
+            response = self.http.outcome(self.http.request("GET", page, headers=headers))
+            if any(team.get("id") in writers for team in response.json()):
+                return True
+            page = response.next_page()
         return False
 
     def list_repositories(self) -> list[dict[str, Any]]:
@@ -280,7 +305,7 @@ class ForgejoBotAuth:
                     continue
                 if item.get("archived") is True:
                     continue
-                if item.get("has_issues") is False:
+                if item.get("has_issues") is False or item.get("external_tracker") is not None:
                     continue
                 repo_id = str(item["id"])
                 if repo_id in seen_ids:
