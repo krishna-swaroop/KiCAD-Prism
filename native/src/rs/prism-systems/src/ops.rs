@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Connection kinds a document may hold.
-pub const CONNECTION_KINDS: [&str; 2] = ["b2b", "harness"];
+pub const CONNECTION_KINDS: [&str; 1] = ["b2b"];
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 120;
 /// The longest acceptance note, in characters.
@@ -545,7 +545,13 @@ impl Batch<'_> {
             .iter()
             .filter(|e| uses(&e.end))
             .map(|e| e.id.clone());
-        connections.chain(exports).collect()
+        let ends = self.doc.harnesses.iter().flat_map(|h| {
+            h.ends
+                .iter()
+                .filter(|e| subport.is_some() && e.subport.as_deref() == subport)
+                .map(move |e| format!("{}/{}", h.id, e.id))
+        });
+        connections.chain(exports).chain(ends).collect()
     }
 }
 
@@ -659,14 +665,11 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         .and_then(Value::as_str)
         .filter(|k| CONNECTION_KINDS.contains(k));
     let Some(kind) = kind else {
-        return Err(reject("invalid", "kind must be one of b2b, harness"));
-    };
-    if kind != "b2b" {
         return Err(reject(
-            "kind-not-available",
-            format!("{kind} connections arrive in phase 2"),
+            "invalid",
+            "kind must be b2b; a harness is a block whose ends bind connectors (D-H2)",
         ));
-    }
+    };
     let id = b.new_id(op.get("id"))?;
     let a = b.end(op.get("a"), "a", true)?;
     let z = b.end(op.get("b"), "b", true)?;

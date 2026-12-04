@@ -45,6 +45,14 @@ impl Harness {
         self.nodes.iter().find(|n| n.id == id)
     }
 
+    /// The side of the end at `index`: its own, else left for the first end and right after.
+    #[must_use]
+    pub fn side(&self, index: usize) -> Side {
+        self.ends[index]
+            .side
+            .unwrap_or(if index == 0 { Side::Left } else { Side::Right })
+    }
+
     /// Whether `id` is an end or a node, the things a bundle joins.
     pub fn is_point(&self, id: &str) -> bool {
         self.end(id).is_some() || self.node(id).is_some()
@@ -67,18 +75,54 @@ pub struct Defaults {
     pub bend_ratio: Option<f64>,
 }
 
-/// A harness end: an occurrence's connector and the parts that mate with it (D37, D40).
+/// A harness end: a port of the harness block (D-H1). Bound, it is the cable side of an
+/// occurrence's connector, or of one sub-port of it; several harnesses may share a
+/// connector through distinct sub-ports (D-H11). Unbound, it is a port nothing is wired to.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct HarnessEnd {
     pub id: String,
-    pub occ: String,
-    pub conn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occ: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subport: Option<String>,
+    /// The block side the port sits on; unset, the first end is left and the rest right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub housing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backshell: Option<String>,
+}
+
+impl HarnessEnd {
+    /// The occurrence and connector the end is bound to.
+    #[must_use]
+    pub fn bound(&self) -> Option<(&str, &str)> {
+        Some((self.occ.as_deref()?, self.conn.as_deref()?))
+    }
+}
+
+/// A side of the harness block.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// As the view names it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
 }
 
 /// What a node is.

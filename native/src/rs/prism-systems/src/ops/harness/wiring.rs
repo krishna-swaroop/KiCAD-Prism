@@ -6,7 +6,8 @@ use crate::harness::{Colour, Harness, Wire, WireEnd};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The connector behind each named end, from the sources the batch was given.
+/// The connector behind each named end, from the sources the batch was given; for an end
+/// bound to a sub-port, only the sub-port's pins (D-H11).
 fn end_connector(b: &Batch<'_>, at: usize, end: &str) -> Step<crate::connector::Connector> {
     let Some(sources) = b.sources else {
         return Err(reject(
@@ -18,16 +19,28 @@ fn end_connector(b: &Batch<'_>, at: usize, end: &str) -> Step<crate::connector::
     let e = harness
         .end(end)
         .ok_or_else(|| reject("unknown-end", format!("{} has no end {end:?}", harness.id)))?;
-    crate::sources::interfaces(&b.doc, sources)
-        .get(&e.occ)
-        .and_then(|i| i.connector(&e.conn))
+    let (occ, conn) = e
+        .bound()
+        .ok_or_else(|| reject("not-bound", format!("{end} is not bound to a connector")))?;
+    let mut found = crate::sources::interfaces(&b.doc, sources)
+        .get(occ)
+        .and_then(|i| i.connector(conn))
         .cloned()
         .ok_or_else(|| {
             reject(
                 "unknown-connector",
-                format!("{}/{} is not read or has no such connector", e.occ, e.conn),
+                format!("{occ}/{conn} is not read or has no such connector"),
             )
-        })
+        })?;
+    if let Some(pins) = e
+        .subport
+        .as_deref()
+        .and_then(|id| b.doc.subports.iter().find(|s| s.id == id))
+        .map(|s| s.pins.clone())
+    {
+        found.pins.retain(|p| pins.contains(&p.number));
+    }
+    Ok(found)
 }
 
 /// What a pin is matched by: its net's short name on a board, its name on a device;

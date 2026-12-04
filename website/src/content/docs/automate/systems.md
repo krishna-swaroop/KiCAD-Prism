@@ -85,13 +85,16 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 
 ### Harness ops
 
-A harness has ends (an occurrence's connector), nodes (breakouts and patch connectors), bundles between them, and wires between end cavities. A cavity is the pin number of the connector the housing mates with. Ids inside a harness belong to that harness and are never reused there.
+A harness is a block on the system sheet. Its ends are the block's ports: each one binds an occurrence's connector, or one sub-port of it, and can start unbound. Several harnesses can share a connector when each binds its own sub-port. A harness also has nodes (breakouts and patch connectors), bundles between them, and wires between end cavities. A cavity is the pin number of the connector the housing mates with. Ids inside a harness belong to that harness and are never reused there.
 
 | Op | Fields | What it does |
 |---|---|---|
 | `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check |
 | `set-harness`, `remove-harness` | `harness`, then `name` or `defaults` | changes or removes a harness |
-| `add-harness-end` | `harness`, `id`, `occ`, `conn` | ends the harness on a connector; a connector ends one harness and isn't also mated |
+| `add-harness-end` | `harness`, `id`, optional `occ`, `conn`, `subport`, `side` (`left`, `right`) | adds a port, bound when `occ` and `conn` are given; a connector ends one harness unless every end on it binds a different sub-port, and it isn't also mated |
+| `bind-harness-end` | `harness`, `end`, `occ`, `conn`, optional `subport` | binds a port to a connector or sub-port; its wires keep their cavities |
+| `unbind-harness-end` | `harness`, `end` | leaves the port unbound; its wires stay |
+| `set-harness-end` | `harness`, `end`, `side` (`left`, `right` or `null`) | moves the port to a side of the block; unset, the first end is left and the rest right |
 | `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one |
 | `remove-harness-end` | `harness`, `end` | refused while a wire or bundle uses it |
 | `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`), `name`, `ways` (patch only) | adds a node |
@@ -164,7 +167,7 @@ The dry run returns the document it would store, `changed`, and `delta`:
 ### Harnesses in the view
 
 `harnesses` lists each harness with:
-- its ends, with their cavities and the wire on each;
+- its ends, with their `side` (`left` or `right`), `subport`, and cavities with the wire on each. An end bound to a sub-port lists only the sub-port's pins; an unbound end has `status` `unbound` and no cavities;
 - its nodes, bundles and wires;
 - its assemblies;
 - a BOM per assembly.
@@ -182,8 +185,8 @@ A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's l
 `minBendMm` is the route's tightest turn. At each waypoint it is the largest arc that touches both legs within half of each, `min(a, b) / 2 / tan(θ / 2)` for legs `a`, `b` and turn `θ`. With `defaults.bendRatio` set, a turn under `bendRatio ×` the bundle OD raises `harness.tight-bend`. The OD comes from the catalog `harness_od_mm` of each wire's type. Wires of one `cable` part share it, up to its conductor count. Several wires or cables count as one circle of the same total area.
 
 Harness findings come once per harness, or once per end, never once per pin:
-- `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
-- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset` (warnings);
+- `harness.end-missing`, `harness.cavity-unknown`, `harness.cavity-outside-subport`, `harness.subport-overlap` (two ends on one connector share a pin), `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
+- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset`, `harness.end-unbound` (warnings);
 - `harness.pair-untwisted`, `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info), `harness.unplaced` (info: the ends and breakouts with no 3D position, so their bundles don't draw).
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
@@ -255,7 +258,6 @@ Nothing is stored when any op is refused. The answer says which op and why:
 | `subport-not-allowed`, `subport-mismatch` | a B2B connection joins whole connectors; the sub-port is on another connector |
 | `cycle` | the package would make the system contain itself, or the bundle would close a loop |
 | `not-a-board` | only a board follows a branch |
-| `kind-not-available` | harness connections aren't available yet |
 | `unknown-harness`, `unknown-end`, `unknown-node`, `unknown-bundle`, `unknown-wire`, `unknown-point` | the harness or the item inside it doesn't exist |
 | `conn-used` | the connector already ends a harness, or is mated |
 | `cavity-taken` | another wire uses that cavity |

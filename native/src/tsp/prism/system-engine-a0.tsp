@@ -764,7 +764,7 @@ model SystemViewConnection {
   /** Its id. */
   id: string;
 
-  /** `b2b` or `harness`. */
+  /** `b2b`; a harness is a block whose ends bind connectors (D-H2). */
   kind: string;
 
   /** The A end. */
@@ -1545,6 +1545,15 @@ model SystemHarness {
   bom: SystemHarnessBomLine[];
 }
 
+/** A side of the harness block. */
+enum SystemHarnessEndSide {
+  /** The left side. */
+  left: "left",
+
+  /** The right side. */
+  right: "right",
+}
+
 /** Whether an end's connector was found. */
 enum SystemHarnessEndStatus {
   /** The connector exists. */
@@ -1555,21 +1564,30 @@ enum SystemHarnessEndStatus {
 
   /** The occurrence's source is not ready. */
   notRead: "unknown",
+
+  /** A port bound to no connector yet (D-H1). */
+  unbound: "unbound",
 }
 
 /** A harness end and the connector it mates with. */
 model SystemHarnessEnd {
-  /** The end id, unique in its harness. */
+  /** The end id, unique in its harness: a port of the harness block. */
   id: string;
 
-  /** The occurrence id. */
+  /** The occurrence id; empty while the end is unbound. */
   occ: string;
 
-  /** The occurrence's name. */
+  /** The occurrence's name; empty while the end is unbound. */
   occurrence: string;
 
-  /** The connector name. */
+  /** The connector name; empty while the end is unbound. */
   conn: string;
+
+  /** The sub-port the end binds (D-H11); null when it binds the whole connector or nothing. */
+  subport: string | null;
+
+  /** The block side the port sits on. */
+  side: SystemHarnessEndSide;
 
   /** Whether the connector was found. */
   status: SystemHarnessEndStatus;
@@ -1595,7 +1613,7 @@ model SystemHarnessEnd {
   /** The assembly the end belongs to. */
   assembly: string;
 
-  /** Every pin of the connector, in connector order, with the wire on its cavity. */
+  /** Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity. */
   cavities: SystemHarnessCavity[];
 }
 

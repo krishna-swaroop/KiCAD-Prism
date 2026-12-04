@@ -2167,7 +2167,9 @@ pub struct SystemHarnessCavity {
 ///    "occ",
 ///    "occurrence",
 ///    "proposals",
-///    "status"
+///    "side",
+///    "status",
+///    "subport"
 ///  ],
 ///  "properties": {
 ///    "assembly": {
@@ -2186,14 +2188,14 @@ pub struct SystemHarnessCavity {
 ///      ]
 ///    },
 ///    "cavities": {
-///      "description": "Every pin of the connector, in connector order, with the wire on its cavity.",
+///      "description": "Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemHarnessCavity"
 ///      }
 ///    },
 ///    "conn": {
-///      "description": "The connector name.",
+///      "description": "The connector name; empty while the end is unbound.",
 ///      "type": "string"
 ///    },
 ///    "contact": {
@@ -2219,7 +2221,7 @@ pub struct SystemHarnessCavity {
 ///      ]
 ///    },
 ///    "id": {
-///      "description": "The end id, unique in its harness.",
+///      "description": "The end id, unique in its harness: a port of the harness block.",
 ///      "type": "string"
 ///    },
 ///    "mount": {
@@ -2245,20 +2247,35 @@ pub struct SystemHarnessCavity {
 ///      ]
 ///    },
 ///    "occ": {
-///      "description": "The occurrence id.",
+///      "description": "The occurrence id; empty while the end is unbound.",
 ///      "type": "string"
 ///    },
 ///    "occurrence": {
-///      "description": "The occurrence's name.",
+///      "description": "The occurrence's name; empty while the end is unbound.",
 ///      "type": "string"
 ///    },
 ///    "proposals": {
 ///      "description": "Parts the catalog proposes, best first.",
 ///      "$ref": "#/$defs/SystemHarnessProposals"
 ///    },
+///    "side": {
+///      "description": "The block side the port sits on.",
+///      "$ref": "#/$defs/SystemHarnessEndSide"
+///    },
 ///    "status": {
 ///      "description": "Whether the connector was found.",
 ///      "$ref": "#/$defs/SystemHarnessEndStatus"
+///    },
+///    "subport": {
+///      "description": "The sub-port the end binds (D-H11); null when it binds the whole connector or nothing.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -2268,14 +2285,18 @@ pub struct SystemHarnessCavity {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemHarnessEnd {
-    ///The end id, unique in its harness.
+    ///The end id, unique in its harness: a port of the harness block.
     pub id: ::std::string::String,
-    ///The occurrence id.
+    ///The occurrence id; empty while the end is unbound.
     pub occ: ::std::string::String,
-    ///The occurrence's name.
+    ///The occurrence's name; empty while the end is unbound.
     pub occurrence: ::std::string::String,
-    ///The connector name.
+    ///The connector name; empty while the end is unbound.
     pub conn: ::std::string::String,
+    ///The sub-port the end binds (D-H11); null when it binds the whole connector or nothing.
+    pub subport: ::std::option::Option<::std::string::String>,
+    ///The block side the port sits on.
+    pub side: SystemHarnessEndSide,
     ///Whether the connector was found.
     pub status: SystemHarnessEndStatus,
     ///The connector's MPN; null when it has none.
@@ -2292,8 +2313,81 @@ pub struct SystemHarnessEnd {
     pub proposals: SystemHarnessProposals,
     ///The assembly the end belongs to.
     pub assembly: ::std::string::String,
-    ///Every pin of the connector, in connector order, with the wire on its cavity.
+    ///Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity.
     pub cavities: ::std::vec::Vec<SystemHarnessCavity>,
+}
+///A side of the harness block.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A side of the harness block.",
+///  "type": "string",
+///  "enum": [
+///    "left",
+///    "right"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessEndSide {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "right")]
+    Right,
+}
+impl ::std::fmt::Display for SystemHarnessEndSide {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Left => f.write_str("left"),
+            Self::Right => f.write_str("right"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessEndSide {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "left" => Ok(Self::Left),
+            "right" => Ok(Self::Right),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessEndSide {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessEndSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///Whether an end's connector was found.
 ///
@@ -2306,7 +2400,8 @@ pub struct SystemHarnessEnd {
 ///  "enum": [
 ///    "ok",
 ///    "missing",
-///    "unknown"
+///    "unknown",
+///    "unbound"
 ///  ]
 ///}
 /// ```
@@ -2330,6 +2425,8 @@ pub enum SystemHarnessEndStatus {
     Missing,
     #[serde(rename = "unknown")]
     Unknown,
+    #[serde(rename = "unbound")]
+    Unbound,
 }
 impl ::std::fmt::Display for SystemHarnessEndStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -2337,6 +2434,7 @@ impl ::std::fmt::Display for SystemHarnessEndStatus {
             Self::Ok => f.write_str("ok"),
             Self::Missing => f.write_str("missing"),
             Self::Unknown => f.write_str("unknown"),
+            Self::Unbound => f.write_str("unbound"),
         }
     }
 }
@@ -2347,6 +2445,7 @@ impl ::std::str::FromStr for SystemHarnessEndStatus {
             "ok" => Ok(Self::Ok),
             "missing" => Ok(Self::Missing),
             "unknown" => Ok(Self::Unknown),
+            "unbound" => Ok(Self::Unbound),
             _ => Err("invalid value".into()),
         }
     }
@@ -5807,7 +5906,7 @@ pub struct SystemView {
 ///      "type": "string"
 ///    },
 ///    "kind": {
-///      "description": "`b2b` or `harness`.",
+///      "description": "`b2b`; a harness is a block whose ends bind connectors (D-H2).",
 ///      "type": "string"
 ///    },
 ///    "mapping": {
@@ -5860,7 +5959,7 @@ pub struct SystemView {
 pub struct SystemViewConnection {
     ///Its id.
     pub id: ::std::string::String,
-    ///`b2b` or `harness`.
+    ///`b2b`; a harness is a block whose ends bind connectors (D-H2).
     pub kind: ::std::string::String,
     ///The A end.
     pub a: SystemEnd,

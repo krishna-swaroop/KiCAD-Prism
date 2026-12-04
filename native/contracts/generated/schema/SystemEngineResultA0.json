@@ -611,7 +611,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`b2b` or `harness`."
+                    "description": "`b2b`; a harness is a block whose ends bind connectors (D-H2)."
                 },
                 "a": {
                     "$ref": "#/$defs/SystemEnd",
@@ -1935,19 +1935,34 @@
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The end id, unique in its harness."
+                    "description": "The end id, unique in its harness: a port of the harness block."
                 },
                 "occ": {
                     "type": "string",
-                    "description": "The occurrence id."
+                    "description": "The occurrence id; empty while the end is unbound."
                 },
                 "occurrence": {
                     "type": "string",
-                    "description": "The occurrence's name."
+                    "description": "The occurrence's name; empty while the end is unbound."
                 },
                 "conn": {
                     "type": "string",
-                    "description": "The connector name."
+                    "description": "The connector name; empty while the end is unbound."
+                },
+                "subport": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The sub-port the end binds (D-H11); null when it binds the whole connector or nothing."
+                },
+                "side": {
+                    "$ref": "#/$defs/SystemHarnessEndSide",
+                    "description": "The block side the port sits on."
                 },
                 "status": {
                     "$ref": "#/$defs/SystemHarnessEndStatus",
@@ -2021,7 +2036,7 @@
                     "items": {
                         "$ref": "#/$defs/SystemHarnessCavity"
                     },
-                    "description": "Every pin of the connector, in connector order, with the wire on its cavity."
+                    "description": "Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity."
                 }
             },
             "required": [
@@ -2029,6 +2044,8 @@
                 "occ",
                 "occurrence",
                 "conn",
+                "subport",
+                "side",
                 "status",
                 "mpn",
                 "mount",
@@ -2870,12 +2887,21 @@
             },
             "description": "A pad in its connector's frame, mm."
         },
+        "SystemHarnessEndSide": {
+            "type": "string",
+            "enum": [
+                "left",
+                "right"
+            ],
+            "description": "A side of the harness block."
+        },
         "SystemHarnessEndStatus": {
             "type": "string",
             "enum": [
                 "ok",
                 "missing",
-                "unknown"
+                "unknown",
+                "unbound"
             ],
             "description": "Whether an end's connector was found."
         },

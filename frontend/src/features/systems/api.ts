@@ -69,7 +69,11 @@ export interface DocumentHarness {
   id: string;
   name: string;
   defaults?: { awg?: number; type?: string; endAllowanceMm?: number };
-  ends: { id: string; occ: string; conn: string; housing?: string; contact?: string; backshell?: string }[];
+  /** The block's ports (D-H1): unbound until `occ` and `conn` are set; `subport` shares a connector (D-H11). */
+  ends: {
+    id: string; occ?: string; conn?: string; subport?: string; side?: "left" | "right";
+    housing?: string; contact?: string; backshell?: string;
+  }[];
   nodes: {
     id: string; kind: "breakout" | "patch"; name: string; ways?: number; plug?: string; receptacle?: string; pose?: FreePose;
   }[];
@@ -208,7 +212,9 @@ export interface ViewHarnessEnd {
   occ: string;
   occurrence: string;
   conn: string;
-  status: "ok" | "missing" | "unknown";
+  subport: string | null;
+  side: "left" | "right";
+  status: "ok" | "missing" | "unknown" | "unbound";
   mpn: string | null;
   mount: string | null;
   housing: string | null;
