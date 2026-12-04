@@ -1479,6 +1479,11 @@
     "path": "/api/v1/catalog/import-sources/folder-roots",
     "typed": true
   },
+  "list_footprint_datums": {
+    "method": "GET",
+    "path": "/api/v1/catalog/components/{component_id}/footprint-datums",
+    "typed": true
+  },
   "list_identities": {
     "method": "GET",
     "path": "/api/v1/trackers/identities",
@@ -2327,6 +2332,11 @@
   "set_connector_credentials": {
     "method": "PUT",
     "path": "/api/v1/supply/connectors/{connector_id}/credentials",
+    "typed": true
+  },
+  "set_footprint_datums": {
+    "method": "PATCH",
+    "path": "/api/v1/catalog/components/{component_id}/footprint-datums",
     "typed": true
   },
   "set_model_alignment": {

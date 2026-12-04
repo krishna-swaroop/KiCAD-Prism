@@ -140,6 +140,61 @@ def set_pair_data(component_id: str, other_id: str, body: PairDataRequest,
         component_id, other_id, changes, actor=user.email))
 
 
+class FootprintDatumOut(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    footprint: str
+    origin: str
+    normal: str
+    key: str
+    updatedBy: str
+    updatedAt: str
+
+
+class FootprintDatumPage(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    items: list[FootprintDatumOut]
+
+
+class FootprintDatumIn(BaseModel):
+    """A connector datum in the footprint's library frame, in the part datum's grammar."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origin: str = Field(min_length=1, max_length=200, description="Origin `x y z` in mm, KiCad's Y down")
+    normal: str = Field(min_length=1, max_length=200, description="Mating direction: an axis such as +Z or (nx, ny, nz)")
+    key: str = Field(min_length=1, max_length=200, description="Long axis towards pin 1, perpendicular to the normal")
+
+
+class FootprintDatumsRequest(BaseModel):
+    """Footprint datums to set or, with ``null``, remove (System Builder V4, D61). Others stay."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datums: dict[str, FootprintDatumIn | None] = Field(
+        description="Footprint id (`Lib:Name` as the board names it, or the name alone) to its datum; null removes it")
+
+
+@router.get("/components/{component_id}/footprint-datums", response_model=FootprintDatumPage,
+            response_model_exclude_unset=True, summary="List a part's datums per footprint")
+def list_footprint_datums(component_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+    """The connector datums this part has per footprint; each wins over the part datum for that footprint."""
+    return _mates_call(lambda: catalog_service.part_relations.list_footprint_datums(component_id))
+
+
+@router.patch("/components/{component_id}/footprint-datums", response_model=FootprintDatumPage,
+              response_model_exclude_unset=True, summary="Set a part's datums per footprint")
+def set_footprint_datums(component_id: str, body: FootprintDatumsRequest,
+                         user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Set or remove (``null``) the part's datum for each footprint given; footprints left out stay. A
+    board connector placed with a footprint uses its datum (full id first, then the name), else the part
+    datum."""
+    changes = {name: (value.model_dump() if value is not None else None) for name, value in body.datums.items()}
+    return _mates_call(lambda: catalog_service.part_relations.set_footprint_datums(
+        component_id, changes, actor=user.email))
+
+
 class AlignmentRequest(BaseModel):
     offsetMm: list[float] = Field(min_length=3, max_length=3)
     rotationDeg: list[float] = Field(min_length=3, max_length=3)

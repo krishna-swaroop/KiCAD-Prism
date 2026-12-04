@@ -40,6 +40,7 @@ import type {
 } from "@/types/catalog";
 import type { PrismJobState } from "@/lib/jobs";
 import type { DeviceInterface } from "./library-component-device-readiness";
+import type { FootprintDatum, FootprintDatumText } from "./library-component-footprint-datums";
 import type { MatingPart, PairDataChange } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
 import type { CatalogValidationJobPayload } from "./library-component-validation";
@@ -226,6 +227,19 @@ export function setPairData(componentId: string, partnerId: string, body: PairDa
   return fetchJson<Items<MatingPart>>(`${component(componentId)}/mates-with/${id(partnerId)}`, {
     method: "PATCH",
     body: JSON.stringify(body),
+  });
+}
+
+/** A connector part's datums per footprint (D61). */
+export function listFootprintDatums(componentId: string, signal?: AbortSignal) {
+  return fetchJson<Items<FootprintDatum>>(`${component(componentId)}/footprint-datums`, withSignal(signal));
+}
+
+/** Set or, with `null`, remove the part's datum for each footprint given; others stay. */
+export function setFootprintDatums(componentId: string, datums: Record<string, FootprintDatumText | null>) {
+  return fetchJson<Items<FootprintDatum>>(`${component(componentId)}/footprint-datums`, {
+    method: "PATCH",
+    body: JSON.stringify({ datums }),
   });
 }
 

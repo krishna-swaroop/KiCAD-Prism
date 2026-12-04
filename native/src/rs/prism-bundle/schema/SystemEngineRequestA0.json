@@ -551,6 +551,10 @@
                     "type": "string",
                     "description": "Why the datum cannot be read; absent when it can or there is none."
                 },
+                "footprintDatums": {
+                    "$ref": "#/$defs/RecordSystemFootprintDatum",
+                    "description": "Footprint id → its datum for connectors placed with that footprint (D61); it wins over\n`datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is\nonly the name, then the one key whose name after the colon is the same. Absent when none."
+                },
                 "harness": {
                     "$ref": "#/$defs/SystemPartHarness",
                     "description": "Its harness fields (catalog migration 15); absent when it has no harness role."
@@ -809,6 +813,13 @@
             },
             "description": "A connector datum (D15): origin, mating normal and key direction, mm."
         },
+        "RecordSystemFootprintDatum": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "$ref": "#/$defs/SystemFootprintDatum"
+            }
+        },
         "SystemPartHarness": {
             "type": "object",
             "properties": {
@@ -945,6 +956,23 @@
                 "not": {}
             },
             "description": "A pad in its connector's frame, mm."
+        },
+        "SystemFootprintDatum": {
+            "type": "object",
+            "properties": {
+                "datum": {
+                    "$ref": "#/$defs/SystemDatum",
+                    "description": "The datum; absent when it cannot be read."
+                },
+                "datumError": {
+                    "type": "string",
+                    "description": "Why the datum cannot be read; absent when it can."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A part's datum for one footprint (D61)."
         },
         "SystemDevicePin": {
             "type": "object",

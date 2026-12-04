@@ -267,6 +267,7 @@ pub fn connectors(
             name: reference,
             owner: Owner::Board,
             mpn: component.mpn.clone(),
+            footprint: Some(footprint.to_owned()).filter(|f| !f.trim().is_empty()),
             mount: None,
             datum: None,
             detected: is_connector,

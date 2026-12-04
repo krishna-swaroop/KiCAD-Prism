@@ -462,6 +462,49 @@ class CatalogPairTests(unittest.TestCase):
         self.assertIn("JSON object", stderr)
 
 
+FOOTPRINT_PAGE = {
+    "items": [
+        {"footprint": "Conn:M83_A", "origin": "0 1.5 0", "normal": "+Z", "key": "+X", "updatedBy": "a",
+         "updatedAt": "t"},
+    ]
+}
+
+
+class CatalogFootprintDatumTests(unittest.TestCase):
+    def test_footprint_datum_sets_one_footprint(self) -> None:
+        transport = FakeTransport(FOOTPRINT_PAGE)
+        code, stdout, _stderr = run(
+            ["catalog", "footprint-datum", "plug", "Conn:M83_A", "--origin", "0 1.5 0", "--normal", "+Z",
+             "--key", "+X"],
+            transport,
+        )
+        self.assertEqual(code, 0)
+        (call,) = transport.calls
+        self.assertEqual(call["method"], "PATCH")
+        self.assertTrue(call["url"].endswith("/api/v1/catalog/components/plug/footprint-datums"))
+        self.assertEqual(json.loads(call["body"]),
+                         {"datums": {"Conn:M83_A": {"origin": "0 1.5 0", "normal": "+Z", "key": "+X"}}})
+        self.assertIn("Conn:M83_A", stdout)
+
+    def test_remove_sends_null(self) -> None:
+        transport = FakeTransport({"items": []})
+        code, _stdout, _stderr = run(["catalog", "footprint-datum", "plug", "M83_A", "--remove"], transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(transport.calls[0]["body"]), {"datums": {"M83_A": None}})
+
+    def test_a_partial_datum_is_refused_before_any_request(self) -> None:
+        transport = FakeTransport({})
+        code, _stdout, stderr = run(["catalog", "footprint-datum", "plug", "M83_A", "--origin", "0 0 0"], transport)
+        self.assertEqual(code, 2)
+        self.assertIn("--normal", stderr)
+        self.assertEqual(transport.calls, [])
+
+    def test_footprint_datums_lists_them(self) -> None:
+        code, stdout, _stderr = run(["catalog", "footprint-datums", "plug", "--json"], FakeTransport(FOOTPRINT_PAGE))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout), FOOTPRINT_PAGE)
+
+
 DEVICE = {
     "componentId": "fpa", "revisionId": "r1", "isDevice": True, "errorCount": 0, "warningCount": 1,
     "parsedAt": "t",

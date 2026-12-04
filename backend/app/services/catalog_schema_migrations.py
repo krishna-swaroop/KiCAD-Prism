@@ -713,6 +713,29 @@ def _device_interfaces(conn: Any) -> None:
     )
 
 
+def _footprint_datums(conn: Any) -> None:
+    """System Builder V4 (D61): a connector part's datum per footprint, which wins over the part datum.
+
+    One row per part and footprint id (``Lib:Name`` or the name alone), beside the part like its pair
+    data: the footprint, not the revision, decides which datum applies. The three texts use the part
+    datum's grammar (``catalog.connector_datum``) and are checked on write.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS catalog_footprint_datums (
+            component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+            footprint    TEXT NOT NULL,
+            origin       TEXT NOT NULL,
+            normal       TEXT NOT NULL,
+            datum_key    TEXT NOT NULL,
+            updated_by   TEXT NOT NULL DEFAULT '',
+            updated_at   TEXT NOT NULL,
+            PRIMARY KEY (component_id, footprint)
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -740,6 +763,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (23, "connector_datum_fields", _connector_datum_fields),
     (24, "mates_with_pair_data", _mates_with_pair_data),
     (25, "device_interfaces", _device_interfaces),
+    (26, "footprint_datums", _footprint_datums),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

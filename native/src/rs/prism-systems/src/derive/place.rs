@@ -256,9 +256,13 @@ pub(crate) fn frame(
             || conn.mpn.clone().unwrap_or_else(|| conn.name.clone()),
             |p| p.mpn.clone(),
         );
+        let detail = part
+            .filter(|_| conn.owner == Owner::Board)
+            .and_then(|p| super::datum_error(conn, p))
+            .unwrap_or_else(|| "no datum".to_owned());
         return Err((
             "place.datum-missing",
-            format!("{}: {what} has no datum", label()),
+            format!("{}: {what} has {detail}", label()),
         ));
     };
     let Some(d) = datum_frame(d) else {

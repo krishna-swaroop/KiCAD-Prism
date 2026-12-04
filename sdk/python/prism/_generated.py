@@ -2675,6 +2675,31 @@ class FollowNumberIn(TypedDict, total=False):
     tier: int | None
 
 
+class FootprintDatumIn(TypedDict, total=True):
+    """A connector datum in the footprint's library frame, in the part datum's grammar."""
+    key: str
+    normal: str
+    origin: str
+
+
+class FootprintDatumOut(TypedDict, total=True):
+    footprint: str
+    key: str
+    normal: str
+    origin: str
+    updatedAt: str
+    updatedBy: str
+
+
+class FootprintDatumPage(TypedDict, total=True):
+    items: list[FootprintDatumOut]
+
+
+class FootprintDatumsRequest(TypedDict, total=True):
+    """Footprint datums to set or, with ``null``, remove (System Builder V4, D61). Others stay."""
+    datums: dict[str, FootprintDatumIn | None]
+
+
 class FootprintImportResult(TypedDict, total=False):
     component: CatalogComponent | None
     discovered_footprints: list[str] | None
@@ -10562,6 +10587,14 @@ class GeneratedClient:
             "/api/v1/catalog/import-sources/folder-roots",
         )
 
+    def list_footprint_datums(self, component_id: str) -> FootprintDatumPage:
+        """List a part's datums per footprint"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
+        )
+
     def list_identities(self) -> list[dict[str, Any]]:
         """List Identities"""
         return self._request(
@@ -11956,6 +11989,15 @@ class GeneratedClient:
             "PUT",
             "/api/v1/supply/connectors/{connector_id}/credentials",
             path_params={"connector_id": connector_id},
+            body=body,
+        )
+
+    def set_footprint_datums(self, component_id: str, *, body: dict[str, Any] | None = None) -> FootprintDatumPage:
+        """Set a part's datums per footprint"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
             body=body,
         )
 

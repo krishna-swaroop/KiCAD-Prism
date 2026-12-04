@@ -83,6 +83,7 @@ These tools change nothing in Prism.
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |
 | `check_catalog_asset` | whether KiCad can read a draft symbol or footprint, its KLC findings and a PNG of each unit, without storing anything. It needs `catalog:write`. |
 | `list_catalog_mates` | the parts a part mates with, and how: the gap between their datums when mated, its tolerance, how their keys relate and any pin map override |
+| `list_catalog_footprint_datums` | a connector part's datums per footprint, which win over the part datum for that footprint |
 | `get_device_interface` | a part's System Builder device interface: its connectors, pins and pads, and the "System device" readiness findings |
 | `search_catalog_devices` | released parts that are System Builder devices with no interface errors |
 | `list_systems` | the System Builder systems you can see, with their revision |
@@ -126,6 +127,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `move_catalog_component` | moves a component to In progress or QA Review, never further | `catalog:write` |
 | `request_catalog_approval` | changes nothing: returns the component's page, where a QA reviewer approves it | `catalog:write` |
 | `set_catalog_pair` | records how two parts mate (gap, tolerance, key relation, pin map), pairing them if needed; values come from datasheets | `catalog:write` |
+| `set_catalog_footprint_datums` | sets or removes (`null`) a connector part's datum per footprint; values come from the footprint and datasheet | `catalog:write` |
 | `create_system` | creates an empty System Builder system, optionally in a project folder | `design:write` |
 | `apply_system_ops` | applies a batch of ops to a system at the revision it read, all or nothing; with `dry_run`, returns the result and the findings it raises and clears without storing anything. A refused op names its index and reason; a B2B connection to a cable connector is refused; `accept-suggestions` turns suggested mates into connections. | `design:write` |
 | `release_system` | freezes a system at the revision it read as its next numbered release; refused with the blockers while a board is pending, an error is open or a package contains the system |

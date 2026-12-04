@@ -5,8 +5,9 @@ returns, as plain JSON-ready data:
 
 - ``parts``: ``lower(mpn) -> part`` for every MPN that names exactly one active
   part (board connectors and the ``Prism.<conn>.Part`` of each device
-  connector), with its category, whether it files as a connector, its mount
-  and its datum (or why the datum cannot be read);
+  connector), with its category, whether it files as a connector, its mount,
+  its datum (or why the datum cannot be read) and, when it has any, its
+  datums per footprint (``footprintDatums``, D61, :mod:`footprint_datums`);
 - ``devices``: ``component_id|revision_id -> device`` with the stored interface and its
   release-blocking errors, or ``found: False`` when the revision is not on the
   component the system names; ``latestReleased`` is the component's released
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from app.services.catalog import connector_datum, device_interface as di, device_store, harness_fields, mates
+from app.services.catalog import connector_datum, device_interface as di, device_store, footprint_datums, harness_fields, mates
 from app.services.catalog.normalization import json_loads
 
 #: A part whose category starts with this (casefolded) files as a connector (design note §3.1 rule 4).
@@ -147,6 +148,10 @@ def gather(conn: Any, *, mpns: Iterable[str], device_sources: Iterable[tuple[str
     parts = _parts(conn, [*mpns, *device_parts])
     found = _partners(conn, parts)
     ids = {p["componentId"] for p in parts.values()}
+    by_footprint = footprint_datums.engine_datums(conn, ids)
+    for part in parts.values():
+        if part["componentId"] in by_footprint:
+            part["footprintDatums"] = by_footprint[part["componentId"]]
     pairs: dict[str, dict[str, Any]] = {}
     for a, b in found:
         if a in ids and b in ids:

@@ -208,6 +208,27 @@ register(
 
 register(
     Tool(
+        name="list_catalog_footprint_datums",
+        title="List a part's datums per footprint",
+        description=(
+            "List the connector datums this part has per footprint (origin, normal, key, in the "
+            "footprint's library frame). A board connector placed with one of these footprints uses "
+            "its datum (full Lib:Name first, then the name) instead of the part datum. Set them "
+            "with set_catalog_footprint_datums."
+        ),
+        input_schema=_object(
+            {"component_id": {"type": "string", "minLength": 1, "description": "The catalog component id."}},
+            ("component_id",),
+        ),
+        route=("get", "/api/v1/catalog/components/{component_id}/footprint-datums"),
+        args=lambda arguments: ({"component_id": arguments["component_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+
+register(
+    Tool(
         name="get_device_interface",
         title="Read a part's system device interface",
         description=(

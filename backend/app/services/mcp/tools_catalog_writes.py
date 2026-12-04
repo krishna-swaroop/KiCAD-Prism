@@ -650,3 +650,44 @@ register(
     )
 )
 
+
+_DATUM_TEXT = {"type": "string", "minLength": 1, "maxLength": 200}
+
+register(
+    Tool(
+        name="set_catalog_footprint_datums",
+        title="Set a part's datums per footprint",
+        description=(
+            "Set or remove (null) a connector part's datum for each footprint given; footprints left "
+            "out stay. Use when one part is drawn with footprints whose origins differ: the datum is "
+            "in the footprint's library frame (KiCad's Y down), in the part datum's grammar. Keys are "
+            "the footprint id as the board names it (Lib:Name) or the name alone. Values come from "
+            "the footprint and datasheet; never estimate them."
+        ),
+        input_schema=_object(
+            {
+                "component_id": _COMPONENT_ID,
+                "datums": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "origin": {**_DATUM_TEXT, "description": "Origin `x y z`, mm."},
+                            "normal": {**_DATUM_TEXT, "description": "Mating direction: an axis such as +Z or (nx, ny, nz)."},
+                            "key": {**_DATUM_TEXT, "description": "Long axis towards pin 1, perpendicular to the normal."},
+                        },
+                        "required": ["origin", "normal", "key"],
+                        "additionalProperties": False,
+                    },
+                    "description": "Footprint id to its datum; null removes it.",
+                },
+            },
+            ("component_id", "datums"),
+        ),
+        route=("patch", "/api/v1/catalog/components/{component_id}/footprint-datums"),
+        args=lambda arguments: ({"component_id": arguments["component_id"]}, {}, {"datums": arguments["datums"]}),
+        annotations=write_annotations(idempotent=True),
+        action="catalog_write",
+    )
+)
