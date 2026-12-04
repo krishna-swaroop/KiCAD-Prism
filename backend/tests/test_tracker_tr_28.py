@@ -228,6 +228,19 @@ class InboundPostgresTests(unittest.TestCase):
     def _audit(self, action: str, detail: dict) -> None:
         self.audit_events.append((action, detail))
 
+    def test_unrelated_github_issue_leaves_pending_thread_open(self) -> None:
+        self._seed_project(project_id="waiting", comment_id="cp", thread_id="ttp",
+                           external_id="pending", external_number=None)
+        hint = self._enqueue_hint(objectKind="issue", event="closed")
+        result = fetch_then_apply_hint(
+            self.conn, hint,
+            fetcher=CallableFetcher(issue=lambda *_: _remote_issue(body="Unrelated", state="closed")),
+        )
+        self.assertEqual(result.outcome, "ignored_marker")
+        self.assertEqual(result.detail["threadCount"], 0)
+        row = self.conn.execute("SELECT status FROM comments WHERE id = 'cp'").fetchone()
+        self.assertEqual(row["status"], "OPEN")
+
     def test_forgejo_issue_and_reply_use_distinct_id_and_number(self) -> None:
         self._seed_project(project_id="first", comment_id="c1", thread_id="tt1",
                            external_id="17", external_number="1")
