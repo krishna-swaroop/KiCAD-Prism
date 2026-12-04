@@ -38,6 +38,23 @@ pub struct Document {
     pub layout: Map<String, Value>,
     #[serde(default)]
     pub retired_ids: Vec<String>,
+    /// 3D free poses (phase 3, D50): occurrence id → pose in the root's body frame.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub layout3d: std::collections::BTreeMap<String, FreePose>,
+    /// The occurrence the 3D frame is rooted at (D49); unset means the first occurrence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_occurrence: Option<String>,
+}
+
+/// A free 3D pose (D50): mm, and degrees about fixed X, then Y, then Z.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct FreePose {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub rz: f64,
 }
 
 fn schema() -> String {

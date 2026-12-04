@@ -18,6 +18,15 @@ pub struct Datum {
     pub key: [f64; 3],
 }
 
+/// Where a board connector's footprint sits: its board-frame position (+y up), mm,
+/// its rotation, degrees, and whether it is on the back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub position: [f64; 2],
+    pub rotation_deg: f64,
+    pub bottom: bool,
+}
+
 /// A connector pin. `device` marks a device pin, which has no net of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin {
@@ -51,6 +60,8 @@ pub struct Connector {
     pub mating: Vec<String>,
     pub pins: Vec<Pin>,
     pub pads: Vec<Pad>,
+    /// A board connector's footprint placement (phase 3); None for devices and package ports.
+    pub placement: Option<Placement>,
 }
 
 impl Connector {

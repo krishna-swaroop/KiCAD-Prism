@@ -125,12 +125,65 @@ fn check_with(
     }
 }
 
+/// The view without what phase 3 added after the record was made: the `placement`
+/// block and the `place.*` findings, taken out of the counts too.
+fn before_phase3(mut view: Value) -> Value {
+    let Some(object) = view.as_object_mut() else {
+        return view;
+    };
+    object.remove("placement");
+    let mut removed: Vec<(String, bool)> = Vec::new();
+    if let Some(findings) = object.get_mut("findings").and_then(Value::as_array_mut) {
+        findings.retain(|f| {
+            let place = f["code"].as_str().is_some_and(|c| c.starts_with("place."));
+            if place {
+                let severity = f["severity"].as_str().unwrap_or("").to_owned();
+                removed.push((severity, !f["accepted"].is_null()));
+            }
+            !place
+        });
+    }
+    if let Some(counts) = object.get_mut("counts").and_then(Value::as_object_mut) {
+        for (severity, accepted) in removed {
+            let key = if accepted {
+                "accepted".to_owned()
+            } else {
+                severity
+            };
+            if let Some(n) = counts.get(&key).and_then(Value::as_i64) {
+                counts.insert(key, json!(n - 1));
+            }
+        }
+    }
+    view
+}
+
+/// [`before_phase3`] on the engine's own view, for deltas.
+fn strip_phase3(mut view: prism_systems::out::View) -> prism_systems::out::View {
+    use prism_systems::out::Severity;
+    view.placement = None;
+    for f in view
+        .findings
+        .iter()
+        .filter(|f| f.code.starts_with("place."))
+    {
+        match (f.accepted.is_some(), f.severity) {
+            (true, _) => view.counts.accepted -= 1,
+            (false, Severity::Error) => view.counts.error -= 1,
+            (false, Severity::Warning) => view.counts.warning -= 1,
+            (false, Severity::Info) => view.counts.info -= 1,
+        }
+    }
+    view.findings.retain(|f| !f.code.starts_with("place."));
+    view
+}
+
 fn run_view(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String>) {
     let name = case["name"].as_str().unwrap_or("?");
     let sources = sources(case, boards);
-    let after = prism_systems::view(&document(&case["document"]), &sources);
+    let after = strip_phase3(prism_systems::view(&document(&case["document"]), &sources));
     if let Some(baseline) = case.get("baseline") {
-        let before = prism_systems::view(&document(baseline), &sources);
+        let before = strip_phase3(prism_systems::view(&document(baseline), &sources));
         let delta = view::delta(&before, &after, after.status);
         check(name, &json!(delta), &case["expectedDelta"], failures);
     }
@@ -139,7 +192,7 @@ fn run_view(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String
     let unfiltered = has_regrouped(&json!(after));
     check_with(
         name,
-        &json!(view::filtered(after, &filter)),
+        &before_phase3(json!(view::filtered(after, &filter))),
         &case["expected"],
         unfiltered,
         failures,
@@ -167,7 +220,7 @@ fn run_changes(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<Str
     check(name, &json!(review), &case["expected"], failures);
     check(
         &format!("{name} view"),
-        &json!(prism_systems::view(&doc, &sources)),
+        &before_phase3(json!(prism_systems::view(&doc, &sources))),
         &case["expectedView"],
         failures,
     );

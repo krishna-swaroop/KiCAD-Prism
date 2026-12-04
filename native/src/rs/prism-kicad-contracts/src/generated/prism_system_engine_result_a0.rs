@@ -78,6 +78,62 @@ impl ::std::fmt::Display for Count {
         self.0.fmt(f)
     }
 }
+/**Angle in degrees. In new documents it is as written in the KiCad file:
+not normalized, not rounded. A parity document may round it as today's
+output does, and its field says so. A positive angle is a counter-clockwise rotation as KiCad shows
+it on the front side. Each field states the frame its angle is in.*/
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Angle in degrees. In new documents it is as written in the KiCad file:\nnot normalized, not rounded. A parity document may round it as today's\noutput does, and its field says so. A positive angle is a counter-clockwise rotation as KiCad shows\nit on the front side. Each field states the frame its angle is in.",
+///  "type": "number"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct Degrees(pub f64);
+impl ::std::ops::Deref for Degrees {
+    type Target = f64;
+    fn deref(&self) -> &f64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<Degrees> for f64 {
+    fn from(value: Degrees) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<f64> for Degrees {
+    fn from(value: f64) -> Self {
+        Self(value)
+    }
+}
+impl ::std::str::FromStr for Degrees {
+    type Err = <f64 as ::std::str::FromStr>::Err;
+    fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+        Ok(Self(value.parse()?))
+    }
+}
+impl ::std::convert::TryFrom<&str> for Degrees {
+    type Error = <f64 as ::std::str::FromStr>::Err;
+    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<String> for Degrees {
+    type Error = <f64 as ::std::str::FromStr>::Err;
+    fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for Degrees {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 ///`RecordString`
 ///
 /// <details><summary>JSON schema</summary>
@@ -3815,6 +3871,301 @@ pub struct SystemPinRow {
     ///The system net id it joins.
     pub net: ::std::string::String,
 }
+///3D placement (PHASE3-DESIGN §8, D49–D52).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "3D placement (PHASE3-DESIGN §8, D49–D52).",
+///  "type": "object",
+///  "required": [
+///    "loops",
+///    "occurrences",
+///    "root"
+///  ],
+///  "properties": {
+///    "loops": {
+///      "description": "Mates outside the placement tree, with how far each closes its loop, in connection-id order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPlacementLoop"
+///      }
+///    },
+///    "occurrences": {
+///      "description": "Each occurrence's pose, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPlacementOccurrence"
+///      }
+///    },
+///    "root": {
+///      "description": "The root occurrence: the document's `rootOccurrence`, else its first occurrence.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPlacement {
+    ///The root occurrence: the document's `rootOccurrence`, else its first occurrence.
+    pub root: ::std::string::String,
+    ///Each occurrence's pose, in document order.
+    pub occurrences: ::std::vec::Vec<SystemPlacementOccurrence>,
+    ///Mates outside the placement tree, with how far each closes its loop, in connection-id order.
+    pub loops: ::std::vec::Vec<SystemPlacementLoop>,
+}
+///A mate that closes a loop: where it would put its child against where the placement tree did.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A mate that closes a loop: where it would put its child against where the placement tree did.",
+///  "type": "object",
+///  "required": [
+///    "angleDeg",
+///    "connection",
+///    "offsetMm"
+///  ],
+///  "properties": {
+///    "angleDeg": {
+///      "description": "Rotation between the two poses, degrees, in the root's body frame.",
+///      "$ref": "#/$defs/Degrees"
+///    },
+///    "connection": {
+///      "description": "The connection id.",
+///      "type": "string"
+///    },
+///    "offsetMm": {
+///      "description": "Translation between the two poses, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPlacementLoop {
+    ///The connection id.
+    pub connection: ::std::string::String,
+    ///Translation between the two poses, mm.
+    #[serde(rename = "offsetMm")]
+    pub offset_mm: f64,
+    ///Rotation between the two poses, degrees, in the root's body frame.
+    #[serde(rename = "angleDeg")]
+    pub angle_deg: Degrees,
+}
+///One occurrence's pose.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One occurrence's pose.",
+///  "type": "object",
+///  "required": [
+///    "occ",
+///    "pose",
+///    "source"
+///  ],
+///  "properties": {
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "pose": {
+///      "description": "The pose in the root's body frame.",
+///      "$ref": "#/$defs/SystemPose"
+///    },
+///    "source": {
+///      "description": "`root`, `mate` (through `via`), `free` (its stored pose) or `unplaced` (at the root's origin, no data to place it).",
+///      "$ref": "#/$defs/SystemPlacementSource"
+///    },
+///    "via": {
+///      "description": "The mate that places it, when `source` is `mate`.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPlacementOccurrence {
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///`root`, `mate` (through `via`), `free` (its stored pose) or `unplaced` (at the root's origin, no data to place it).
+    pub source: SystemPlacementSource,
+    ///The mate that places it, when `source` is `mate`.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub via: ::std::option::Option<::std::string::String>,
+    ///The pose in the root's body frame.
+    pub pose: SystemPose,
+}
+///How an occurrence is placed.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How an occurrence is placed.",
+///  "type": "string",
+///  "enum": [
+///    "root",
+///    "mate",
+///    "free",
+///    "unplaced"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemPlacementSource {
+    #[serde(rename = "root")]
+    Root,
+    #[serde(rename = "mate")]
+    Mate,
+    #[serde(rename = "free")]
+    Free,
+    #[serde(rename = "unplaced")]
+    Unplaced,
+}
+impl ::std::fmt::Display for SystemPlacementSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Root => f.write_str("root"),
+            Self::Mate => f.write_str("mate"),
+            Self::Free => f.write_str("free"),
+            Self::Unplaced => f.write_str("unplaced"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemPlacementSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "root" => Ok(Self::Root),
+            "mate" => Ok(Self::Mate),
+            "free" => Ok(Self::Free),
+            "unplaced" => Ok(Self::Unplaced),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemPlacementSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemPlacementSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemPlacementSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix.",
+///  "type": "object",
+///  "required": [
+///    "matrix",
+///    "rx",
+///    "ry",
+///    "rz",
+///    "x",
+///    "y",
+///    "z"
+///  ],
+///  "properties": {
+///    "matrix": {
+///      "description": "The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 16,
+///      "minItems": 16
+///    },
+///    "rx": {
+///      "description": "Rotation about X, degrees.",
+///      "type": "number"
+///    },
+///    "ry": {
+///      "description": "Rotation about Y, degrees.",
+///      "type": "number"
+///    },
+///    "rz": {
+///      "description": "Rotation about Z, degrees.",
+///      "type": "number"
+///    },
+///    "x": {
+///      "description": "Position x, mm.",
+///      "type": "number"
+///    },
+///    "y": {
+///      "description": "Position y, mm.",
+///      "type": "number"
+///    },
+///    "z": {
+///      "description": "Position z, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPose {
+    ///Position x, mm.
+    pub x: f64,
+    ///Position y, mm.
+    pub y: f64,
+    ///Position z, mm.
+    pub z: f64,
+    ///Rotation about X, degrees.
+    pub rx: f64,
+    ///Rotation about Y, degrees.
+    pub ry: f64,
+    ///Rotation about Z, degrees.
+    pub rz: f64,
+    ///The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column.
+    pub matrix: [f64; 16usize],
+}
 ///An op could not be applied, so nothing was.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5084,6 +5435,10 @@ pub struct SystemUnpairedPin {
 ///        "$ref": "#/$defs/SystemViewOccurrence"
 ///      }
 ///    },
+///    "placement": {
+///      "description": "3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences.",
+///      "$ref": "#/$defs/SystemPlacement"
+///    },
 ///    "status": {
 ///      "description": "Whether every source was read.",
 ///      "$ref": "#/$defs/SystemViewStatus"
@@ -5128,6 +5483,9 @@ pub struct SystemView {
     ///Harnesses (phase 2), in document order; absent when the system has none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub harnesses: ::std::option::Option<::std::vec::Vec<SystemHarness>>,
+    ///3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub placement: ::std::option::Option<SystemPlacement>,
     ///Findings, ordered worst first, then by key.
     pub findings: ::std::vec::Vec<SystemFinding>,
     ///Finding counts.

@@ -11,7 +11,7 @@
 //! connector datum is written in (D15). v1's own `candidate` field follows the
 //! removed V1 rules and is ignored.
 
-use crate::connector::{Connector, Owner, Pad, Pin};
+use crate::connector::{Connector, Owner, Pad, Pin, Placement};
 use crate::text::{casefold, py_str};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -22,6 +22,9 @@ use std::collections::HashMap;
 pub struct SystemInterface {
     #[serde(default)]
     pub components: Vec<Component>,
+    /// Null when the board has no thickness (or no board).
+    #[serde(default, rename = "boardThicknessMm")]
+    pub board_thickness_mm: Option<f64>,
 }
 
 /// One component of the system-interface projection.
@@ -270,6 +273,11 @@ pub fn connectors(
             mating: Vec::new(),
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),
+            placement: component.geometry.as_ref().map(|g| Placement {
+                position: g.position_mm,
+                rotation_deg: g.rotation_deg,
+                bottom: g.side == "bottom",
+            }),
         };
         crate::connector::put(&mut found, connector);
     }
