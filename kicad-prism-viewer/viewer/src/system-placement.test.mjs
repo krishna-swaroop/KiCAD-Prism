@@ -41,10 +41,10 @@ test("a stand-in is the unit box mapped onto the occurrence box, then placed", (
 test("an analytic bundle's frame is metres, lowered by its runtime mid-plane", () => {
   // Runtime z runs from −1.6 mm to +0.8 mm: the board's middle sits at −0.4 mm.
   const bundleToBoard = bundleToBoardFromBounds([-0.05, -0.03, -0.0016, 0.05, 0.03, 0.0008]);
-  assert.deepEqual(bundleToBoard, [1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0.4, 1]);
-  // A point on the board's mid-plane lands on the occurrence's plane.
+  assert.deepEqual(bundleToBoard, [1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1000, 0, 0, 0, -0.8, 1]);
+  // A point on the board's top surface lands on the occurrence's plane.
   const model = assetOccurrenceMatrix(translate(10, 20, 0), bundleToBoard);
-  const point = transformPoint(model, [0.01, 0, -0.0004]);
+  const point = transformPoint(model, [0.01, 0, 0.0008]);
   [0.02, 0.02, 0].forEach((value, index) => assert.ok(Math.abs(point[index] - value) < 1e-12, `${point}`));
   // No bounds: the board's own plane, unscaled height.
   assert.deepEqual(bundleToBoardFromBounds(null), [1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1]);

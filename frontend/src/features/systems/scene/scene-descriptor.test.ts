@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { Matrix4, SceneBody, SystemScene } from "../api";
-import { bodyForSelection, buildSceneDescriptor, modelInstances, SYSTEM_SCENE_SCHEMA } from "./scene-descriptor";
+import {
+  bodyForSelection, bodyId, buildSceneDescriptor, type DescriptorOccurrence, modelInstances, SYSTEM_SCENE_SCHEMA,
+} from "./scene-descriptor";
+
+const modelled = (occurrences: { kind: string }[]) => occurrences.filter((o): o is DescriptorOccurrence => o.kind === "body");
 
 const translate = (x: number, y: number, z: number): Matrix4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 /** glTF metres, y up → body mm, z up: (x, y, z) → (1000x, −1000z, 1000y). */
@@ -50,19 +54,32 @@ describe("system scene descriptor", () => {
     const descriptor = buildSceneDescriptor(scene(bodies));
     expect(descriptor.schema).toBe(SYSTEM_SCENE_SCHEMA);
     expect(descriptor.occurrences.map((o) => o.path)).toEqual(["carrier", "som-1", "som-2"]);
-    const soms = descriptor.occurrences.filter((o) => o.model.glbKey === "som");
+    const soms = modelled(descriptor.occurrences).filter((o) => o.model.glbKey === "som");
     expect(new Set(soms.map((o) => o.model.url))).toEqual(new Set(["/api/v1/som.glb"]));
     expect(soms.every((o) => o.kind === "body" && !o.movable && o.label.startsWith("SOM"))).toBe(true);
   });
 
   it("places a body's model at matrix × toBody", () => {
     const descriptor = buildSceneDescriptor(scene([body("carrier", "carrier", translate(1, 2, 3))]));
-    const [occurrence] = descriptor.occurrences;
+    const [occurrence] = modelled(descriptor.occurrences);
     expect(occurrence.worldMatrix).toEqual(translate(1, 2, 3));
     expect(occurrence.model.matrixMm).toEqual(GLTF_TO_BODY);
     // glTF (0.01, 0.002, 0) m → body (10, 0, 2) mm → root (11, 2, 5) mm.
     const at = apply([occurrence.worldMatrix, occurrence.model.matrixMm], [0.01, 0.002, 0]);
     [11, 2, 5].forEach((value, index) => expect(at[index]).toBeCloseTo(value, 9));
+  });
+
+  it("draws a board from its bundle once per board body, and maps its clicks to the body", () => {
+    const withBundle = scene(bodies);
+    withBundle.models.carrier.bundleUrl = "/api/v1/projects/p1/bundle";
+    const descriptor = buildSceneDescriptor(withBundle);
+    expect(descriptor.assets).toEqual([
+      { assetId: "carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
+    ]);
+    const boards = descriptor.occurrences.filter((o) => o.kind === "board");
+    expect(boards.map((o) => [o.path, o.assetId, o.worldMatrix])).toEqual([["carrier#board", "carrier", translate(0, 0, 0)]]);
+    expect(bodyId("carrier#board")).toBe("carrier");
+    expect(bodyId("som-1")).toBe("som-1");
   });
 
   it("lights the selected occurrence's body, or the first body under it", () => {

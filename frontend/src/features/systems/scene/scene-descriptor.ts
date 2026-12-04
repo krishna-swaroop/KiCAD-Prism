@@ -23,10 +23,39 @@ export interface DescriptorOccurrence {
   explode: null;
 }
 
+/** A board drawn from its design bundle, at its body's matrix; the viewer seats its top surface at z 0. */
+export interface DescriptorBoard {
+  path: string;
+  label: string;
+  kind: "board";
+  assetId: string;
+  worldMatrix: Matrix4;
+  boundsMm: null;
+  restricted: false;
+  movable: false;
+  explode: null;
+}
+
+/** One design bundle, loaded once and drawn for every board body of that model. */
+export interface DescriptorAsset {
+  assetId: string;
+  status: "ready";
+  bundleUrl: string;
+  bundleToBoard: null;
+}
+
+/** A board occurrence's path: its body's id with this suffix. */
+export const BOARD_SUFFIX = "#board";
+
+/** The body a viewer occurrence key belongs to: a board occurrence maps to its body. */
+export function bodyId(key: string): string {
+  return key.endsWith(BOARD_SUFFIX) ? key.slice(0, -BOARD_SUFFIX.length) : key;
+}
+
 export interface SystemSceneDescriptor {
   schema: typeof SYSTEM_SCENE_SCHEMA;
-  occurrences: DescriptorOccurrence[];
-  assets: [];
+  occurrences: (DescriptorOccurrence | DescriptorBoard)[];
+  assets: DescriptorAsset[];
   harnesses: [];
   showHarnesses: false;
 }
@@ -44,10 +73,18 @@ export function modelInstances(scene: SystemScene): Map<string, SceneBody[]> {
 }
 
 export function buildSceneDescriptor(scene: SystemScene): SystemSceneDescriptor {
-  const occurrences: DescriptorOccurrence[] = [];
+  const occurrences: (DescriptorOccurrence | DescriptorBoard)[] = [];
+  const assets: DescriptorAsset[] = [];
   for (const [key, bodies] of modelInstances(scene)) {
     const model = scene.models[key];
+    if (model.bundleUrl) assets.push({ assetId: key, status: "ready", bundleUrl: model.bundleUrl, bundleToBoard: null });
     for (const body of bodies) {
+      if (model.bundleUrl) {
+        occurrences.push({
+          path: `${body.id}${BOARD_SUFFIX}`, label: body.name, kind: "board", assetId: key, worldMatrix: body.matrix,
+          boundsMm: null, restricted: false, movable: false, explode: null,
+        });
+      }
       occurrences.push({
         path: body.id,
         label: body.name,
@@ -62,7 +99,7 @@ export function buildSceneDescriptor(scene: SystemScene): SystemSceneDescriptor 
       });
     }
   }
-  return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets: [], harnesses: [], showHarnesses: false };
+  return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets, harnesses: [], showHarnesses: false };
 }
 
 /** The sheet's occurrence a body belongs to: the top of its path. */
