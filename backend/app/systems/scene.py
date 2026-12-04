@@ -273,12 +273,12 @@ def read_release_scene(system_id: str, number: int) -> dict[str, Any] | None:
     from app.services.workspace_connection import connect
 
     with connect() as conn:
-        row = conn.execute("SELECT document, view, resolved FROM ws_system_releases "
+        row = conn.execute("SELECT document, scene, resolved FROM ws_system_releases "
                            "WHERE system_id = %s AND number = %s", (system_id, number)).fetchone()
     if row is None:
         return None
     names = {str(o["id"]): o.get("name") for o in (dict(row["document"] or {}).get("occurrences") or [])}
-    return {"scene": dict(row["view"] or {}).get("scene"),
+    return {"scene": None if row["scene"] is None else dict(row["scene"]),
             "occurrences": [{**o, "name": names.get(str(o["id"])) or o["id"]} for o in row["resolved"] or []]}
 
 

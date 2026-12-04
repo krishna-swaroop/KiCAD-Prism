@@ -330,6 +330,12 @@ class SystemsEndToEndTests(unittest.TestCase):
                                     headers={"If-Match": system.headers["ETag"]})
         self.assertEqual(released.status_code, 201, released.text)
         self.assertEqual(released.json()["number"], 1)
+        # A package of this release draws its frozen scene: the reader the scene route uses finds it.
+        from app.systems import scene as system_scene
+
+        frozen = system_scene.read_release_scene(self.system_id, 1)
+        self.assertIsNotNone(frozen["scene"])
+        self.assertEqual({o["occ"] for o in frozen["scene"]["occurrences"]}, {"base", "top"})
 
 
     def test_a_harness_between_two_boards_is_wired_from_their_nets(self) -> None:
