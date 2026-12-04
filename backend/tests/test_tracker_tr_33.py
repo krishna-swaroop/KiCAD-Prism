@@ -224,6 +224,7 @@ class SweepPostgresTests(unittest.TestCase):
         self.assertIsNotNone(hint)
         self.assertEqual(hint["object_kind"], "comment")
         self.assertEqual(hint["external_id"], self._thread()["external_id"])
+        self.assertEqual(hint["external_number"], ISSUE_NUMBER)
         self.assertEqual(hint["state"], "pending")
 
         # Same comment, same version: the next sweep is a no-op for the inbox.

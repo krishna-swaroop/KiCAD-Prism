@@ -594,10 +594,9 @@ def fetch_then_apply_hint(
     )
 
     issue_number = str(hint.get("external_number") or hint.get("externalNumber") or "")
-    # Old Forgejo webhook receipts stored only the repository number. Old polls
-    # stored the immutable id. Never try one numeric namespace in the other.
-    if provider == "forgejo" and not issue_number and hint.get("event") != "updated":
-        issue_number, external_id = external_id, ""
+    # A producer supplying both references has already identified their
+    # namespaces. Only single-reference hints need the legacy number lookup.
+    match_number = not issue_number
 
     if object_kind in MEMBERSHIP_HINT_KINDS:
         # Installation and repository-membership notices carry no thread
@@ -627,28 +626,22 @@ def fetch_then_apply_hint(
                 _finish_hint(inbox, hint, state="failed", detail=detail)
             return ApplyResult(hint_id, "failed", detail)
         issue_id = str(fetched.externalId or external_id)
-        if provider == "forgejo":
-            if issue_number and fetched.externalNumber is not None and str(fetched.externalNumber) != issue_number:
-                detail = {"reason": "comment_parent_mismatch"}
-                if finish:
-                    _finish_hint(inbox, hint, state="failed", detail=detail)
-                return ApplyResult(hint_id, "failed", detail)
-            if not issue_id:
-                parent = fetcher.fetch_issue(connector_id, container_id, issue_number)
-                if not isinstance(parent, RemoteIssue):
-                    detail = {"reason": "issue_unreadable"}
-                    if finish:
-                        _finish_hint(inbox, hint, state="failed", detail=detail)
-                    return ApplyResult(hint_id, "failed", detail)
-                issue_id = parent.externalId
+        if issue_number and (
+            (fetched.externalNumber is not None and str(fetched.externalNumber) != issue_number)
+            or (fetched.externalId and fetched.externalId != external_id)
+        ):
+            detail = {"reason": "comment_parent_mismatch"}
+            if finish:
+                _finish_hint(inbox, hint, state="failed", detail=detail)
+            return ApplyResult(hint_id, "failed", detail)
         threads = _threads_for_issue(
             conn,
             connector_id=connector_id,
             container_id=container_id,
             external_id=issue_id,
-            match_number=provider != "forgejo",
+            match_number=match_number,
         )
-        if provider != "forgejo" and not threads and fetched.externalNumber is not None:
+        if match_number and not threads and fetched.externalNumber is not None:
             threads = _threads_for_issue(
                 conn,
                 connector_id=connector_id,
@@ -694,17 +687,12 @@ def fetch_then_apply_hint(
     if external_id:
         threads = _threads_for_issue(
             conn, connector_id=connector_id, container_id=container_id,
-            external_id=external_id, match_number=provider != "forgejo",
+            external_id=external_id, match_number=match_number,
         )
-    if provider == "forgejo" and not issue_number and not threads:
-        detail = {"reason": "no_linked_thread", "externalId": external_id}
-        if finish:
-            _finish_hint(inbox, hint, state="ignored", detail=detail)
-        return ApplyResult(hint_id, "ignored_marker", detail)
     fetch_ref = issue_number or _issue_fetch_ref(threads, external_id)
     fetched_issue = fetcher.fetch_issue(connector_id, container_id, fetch_ref)
     if not isinstance(fetched_issue, RemoteIssue) or (
-        provider == "forgejo" and external_id and fetched_issue.externalId != external_id
+        issue_number and fetched_issue.externalId != external_id
     ):
         detail = {"reason": "issue_unreadable"}
         if finish:
@@ -717,7 +705,7 @@ def fetch_then_apply_hint(
             connector_id=connector_id,
             container_id=container_id,
             external_id=str(fetched_issue.externalId),
-            match_number=provider != "forgejo",
+            match_number=match_number,
         )
     pending_threads = conn.execute(
         """

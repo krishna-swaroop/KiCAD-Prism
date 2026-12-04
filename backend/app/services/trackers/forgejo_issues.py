@@ -259,6 +259,8 @@ class ForgejoIssueAdapter:
         for item in self.client.json_list(response):
             if not isinstance(item, dict) or _is_pull_request(item):
                 continue
+            if not item.get("id") or not item.get("number"):
+                raise ProviderError("transient", "Forgejo returned an incomplete issue reference.")
             updated = str(item.get("updated_at") or "")
             changes.append(
                 RemoteChange(

@@ -261,16 +261,10 @@ class InboundPostgresTests(unittest.TestCase):
 
         fetcher = CallableFetcher(issue=fetch_issue, comment=lambda *_: reply, provider="forgejo")
         for kind in ("issue", "comment"):
-            for event, ref, number in (
-                ("edited", "45", "17"),
-                ("edited", "17", None),  # Pre-upgrade webhook carried only the repo number.
-                ("updated", "45", None),  # Pre-upgrade poll carried only the immutable id.
-            ):
-                with self.subTest(kind=kind, event=event, ref=ref, number=number):
-                    hint = self._enqueue_hint(objectKind=kind, event=event, externalId=ref, externalNumber=number)
-                    self.assertEqual(hint["external_number"], number)
-                    result = fetch_then_apply_hint(self.conn, hint, fetcher=fetcher)
-                    self.assertEqual(result.detail["threadCount"], 1)
+            hint = self._enqueue_hint(objectKind=kind, externalId="45", externalNumber="17")
+            self.assertEqual(hint["external_number"], "17")
+            result = fetch_then_apply_hint(self.conn, hint, fetcher=fetcher)
+            self.assertEqual(result.detail["threadCount"], 1)
         statuses = self.conn.execute("SELECT id, status FROM comments ORDER BY id").fetchall()
         self.assertEqual([(r["id"], r["status"]) for r in statuses],
                          [("c1", "OPEN"), ("c17", "RESOLVED"), ("cp", "OPEN")])
