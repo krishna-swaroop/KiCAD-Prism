@@ -157,7 +157,7 @@ class ForgejoAuthTests(unittest.TestCase):
 
     def test_connection_probe_verifies_bot_version_scopes_and_visibility(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue, read:repository, read:user"})
-        self.forge.on("GET", f"{API}/version", 200, {"version": "9.0.3+gitea-1.22.0"})
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "9.0.3+gitea-1.22.0"})
         self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "private": True, "has_issues": True})
         self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         result = self._auth().test_connection(remote_container_id="77")
@@ -167,17 +167,25 @@ class ForgejoAuthTests(unittest.TestCase):
         self.assertEqual(result["bot"]["login"], "prism-bot")
         self.assertEqual(result["visibility"], "private")
         self.assertEqual(result["serverVersion"], "9.0.3+gitea-1.22.0")
-        self.assertEqual(self.forge.calls[0]["headers"]["Authorization"], f"token {TOKEN}")
+        self.assertEqual(self.forge.calls[1]["headers"]["Authorization"], f"token {TOKEN}")
+
+    def test_unconfirmed_forge_does_not_receive_bot_token(self) -> None:
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 404, {})
+        result = self._auth().test_connection()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["permissions"]["instance"], "unconfirmed")
+        self.assertNotIn("Authorization", self.forge.calls[0]["headers"])
+        self.assertEqual(len(self.forge.calls), 1)
 
     def test_readonly_token_and_unknown_visibility_pause_writes(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "read:user, read:issue"})
-        self.forge.on("GET", f"{API}/version", 200, {"version": "9.0.3"})
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "9.0.3"})
         readonly = self._auth().test_connection()
         self.assertFalse(readonly["writesEnabled"])
         self.assertEqual(readonly["pausedReason"], "permissions")
 
         self.forge.on("GET", f"{API}/user", 200, BOT)
-        self.forge.on("GET", f"{API}/version", 200, {"version": "9.0.3"})
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "9.0.3"})
         self.forge.on("GET", f"{API}/repositories/99", 404, {"message": "not found"})
         unknown = self._auth().test_connection(remote_container_id="99")
         self.assertFalse(unknown["writesEnabled"])
@@ -192,7 +200,7 @@ class ForgejoAuthTests(unittest.TestCase):
         ):
             with self.subTest(status=status, message=message):
                 self.forge.on("GET", f"{API}/user", 200, BOT)
-                self.forge.on("GET", f"{API}/version", 200, {"version": "17"})
+                self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
                 self.forge.on("GET", f"{API}/user/repos", 200, [{"id": 77, "full_name": "hw/openswitch"}])
                 self.forge.on("POST", f"{REPO}/labels", status, {"message": message})
                 result = self._auth().test_connection()
@@ -202,7 +210,7 @@ class ForgejoAuthTests(unittest.TestCase):
 
     def test_token_write_scope_does_not_grant_target_repository_access(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue"})
-        self.forge.on("GET", f"{API}/version", 200, {"version": "17"})
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
         self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "permissions": {"pull": True}})
         self.forge.on("POST", f"{REPO}/labels", 403, {"message": "forbidden"})
         result = self._auth().test_connection(container_path="hw/openswitch")

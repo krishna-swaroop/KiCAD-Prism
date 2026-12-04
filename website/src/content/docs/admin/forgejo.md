@@ -65,6 +65,7 @@ the required name omitted and checks Forgejo's validation response. This
 leaves the repository's labels unchanged. Give the bot issue-write access to
 at least one repository before testing.
 
+The server must expose the Forgejo-specific `/api/forgejo/v1/version` endpoint.
 A passing test displays the bot username the connection publishes as. When
 upgrading or rotating credentials on an existing connection, click **Resume**
 after the test passes.

@@ -165,6 +165,10 @@ class ForgejoBotAuth:
 
         token = self.token_for_write()
         headers = self._headers(token.token)
+        server_version = self._probe_version()
+        if not server_version:
+            return {"ok": False, "writesEnabled": False, "pausedReason": "test_failed",
+                    "permissions": {"instance": "unconfirmed"}}
         user_response = self._get_response("/user", headers=headers)
         user = user_response.json() if user_response.content else {}
         if not isinstance(user, dict) or not user.get("id"):
@@ -181,8 +185,6 @@ class ForgejoBotAuth:
         scopes = split_scopes(user_response.headers.get("x-oauth-scopes") or "")
         token.scopes = list(scopes)
         self._cached = token
-
-        server_version = self._probe_version(headers)
 
         permissions: dict[str, Any] = {"scopes": list(scopes)}
         paused_reason: str | None = None
@@ -309,25 +311,18 @@ class ForgejoBotAuth:
             url = response.next_page()
         return repositories
 
-    def _probe_version(self, headers: Mapping[str, str]) -> str | None:
-        response = self.http.request("GET", self.url("/version"), headers=headers)
+    def _probe_version(self) -> str | None:
+        url = f"{self.credentials.web_root}/api/forgejo/v1/version"
+        response = self.http.request("GET", url, headers={"Accept": "application/json"})
+        if response.status in (401, 403, 404, 410):
+            return None
+        self.http.outcome(response)
         try:
-            body = self.http.outcome(response)
-        except ProviderError as exc:
-            if exc.class_ in {"not_found_uncertain", "gone_confirmed", "forbidden"}:
-                return None
-            if exc.class_ == "auth_lost":
-                raise ProviderError(
-                    "auth_lost",
-                    "Forgejo bot token is expired or revoked.",
-                    status=exc.status,
-                    retryable=False,
-                ) from exc
-            raise
-        payload = body.json() if body.content else {}
-        if isinstance(payload, dict) and payload.get("version"):
-            return str(payload["version"]).strip() or None
-        return None
+            payload = response.json()
+        except ValueError:
+            return None
+        version = payload.get("version") if isinstance(payload, dict) else None
+        return version.strip() or None if isinstance(version, str) else None
 
     def _get_response(self, path: str, *, headers: Mapping[str, str]):
         response = self.http.request("GET", self.url(path), headers=headers)
