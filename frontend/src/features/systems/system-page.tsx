@@ -23,6 +23,7 @@ import { HarnessInspector } from "./harness/harness-inspector";
 import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { newHarnessOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
+import { System3d } from "./scene/system-3d";
 import type { SheetPin } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
 import { SystemReleases } from "./system-releases";
@@ -139,7 +140,7 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "backspace", handler: remove },
     { combo: "home", handler: () => setFitRequest((n) => n + 1) },
     { combo: "mod+f", handler: () => setFindOpen(true) },
-  ], { enabled: Boolean(record) && activeTab === null });
+  ], { enabled: Boolean(record) && activeTab === null && !harnessTabs.scene });
 
   const place = async (at: { x: number; y: number }) => {
     if (!record || !placing) return;
@@ -239,7 +240,9 @@ export function SystemPage({ user }: { user: User | null }) {
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <PageTabs record={record} tabs={harnessTabs} />
-            {activeTab ? (
+            {harnessTabs.scene ? (
+              <System3d record={record} selected={selected} onSelect={setSelected} />
+            ) : activeTab ? (
               <HarnessPage record={record} view={view.data} tabs={harnessTabs} canEdit={canEdit} selected={selected}
                 onSelect={setSelected} onApply={apply} />
             ) : (

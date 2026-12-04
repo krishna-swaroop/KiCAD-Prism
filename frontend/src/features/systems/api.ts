@@ -383,6 +383,43 @@ export async function readView(id: string, signal?: AbortSignal): Promise<System
   return (await response.json()) as SystemView;
 }
 
+/** A column-major 4×4 matrix, millimetres. */
+export type Matrix4 = number[];
+
+/** One 3D model of the scene; `toBody` maps the GLB's glTF coordinates into its body frame. */
+export interface SceneModel {
+  url: string;
+  toBody: Matrix4;
+}
+
+/** A body of the scene (PHASE3-DESIGN §8): drawn at `matrix × models[model].toBody`, nothing when `model` is null. */
+export interface SceneBody {
+  id: string;
+  path: string[];
+  name: string;
+  kind: "board" | "device";
+  source: "root" | "mate" | "free" | "unplaced";
+  model: string | null;
+  /** Body → root frame. */
+  matrix: Matrix4;
+}
+
+/** The system's 3D scene (P3-04): models by key and the bodies placed with them. */
+export interface SystemScene {
+  systemId: string;
+  revision: number;
+  status: "ready" | "pending";
+  root: string;
+  models: Record<string, SceneModel>;
+  bodies: SceneBody[];
+}
+
+/** The 3D scene. A pending one is read again until it is ready. */
+export async function readScene(id: string, signal?: AbortSignal): Promise<SystemScene> {
+  const response = await fetchChecked(`${BASE}/${encodeURIComponent(id)}/scene`, { signal }, "Could not load the 3D scene");
+  return (await response.json()) as SystemScene;
+}
+
 export function applyOps(id: string, etag: string, ops: Record<string, unknown>[]): Promise<SystemRecord> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/ops`, json("POST", { ops }, { "If-Match": etag }),
     "Could not change the system");

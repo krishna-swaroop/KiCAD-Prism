@@ -14,6 +14,8 @@ import {
   EXPLODE_GAP_MM,
   explodeOffsetMm,
   explodedWorldMatrix,
+  GLB_TO_STEP_MM,
+  modelOccurrenceMatrix,
   standInKind,
   standInMatrix,
 } from "./system-placement.js";
@@ -151,4 +153,26 @@ test("an assembly explode offsets along its axis by depth, amount and the gap", 
   const moved = explodedWorldMatrix(world, { axis: [0, 0, 1], depth: 1 }, 1);
   assert.deepEqual(moved.slice(12, 15), [10, 20, 30 + EXPLODE_GAP_MM]);
   assert.equal(explodedWorldMatrix(world, null, 1), world, "no explode: the same matrix");
+});
+
+// The loader's own turn of a glTF point: (x, y, z) → (x, −z, y) (gltf-loader.js).
+const loaderPoint = ([x, y, z]) => [x, -z, y];
+const near = (actual, expected) => expected.forEach((value, index) =>
+  assert.ok(Math.abs(actual[index] - value) < 1e-12, `${actual} vs ${expected}`));
+
+test("a host model maps its glTF point by toBody, then the body's matrix, into world metres", () => {
+  // toBody: glTF metres, y up → body mm, z up: (x, y, z) → (1000x, −1000z, 1000y).
+  const toBody = [1000, 0, 0, 0, 0, 0, 1000, 0, 0, -1000, 0, 0, 0, 0, 0, 1];
+  // The body sits 5 mm up, turned a quarter about z (x → y).
+  const body = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1];
+  const matrix = modelOccurrenceMatrix(body, { url: "/m.glb", matrixMm: toBody });
+  // glTF (0.01, 0.002, 0) → body (10, 0, 2) mm → world (0, 10, 7) mm.
+  near(transformPoint(matrix, loaderPoint([0.01, 0.002, 0])), [0, 0.01, 0.007]);
+});
+
+test("a catalog model keeps the STEP frame path, unchanged", () => {
+  const world = translate(1, 2, 3);
+  const matrixMm = translate(4, 0, 0);
+  const expected = assetOccurrenceMatrix(childWorldMatrix(world, matrixMm), GLB_TO_STEP_MM);
+  assert.deepEqual(modelOccurrenceMatrix(world, { glbKey: "k", matrixMm }), expected);
 });
