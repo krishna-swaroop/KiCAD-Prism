@@ -709,7 +709,7 @@ fn harness(
     gauges(cx, h, &wires, pass.findings);
     let nodes = pass.nodes();
     let bundles = pass.bundles(&wires);
-    route::checks(cx, h, &pass.routed, &wires, pass.findings);
+    route::checks(cx, bodies, h, &pass.routed, &wires, pass.findings);
     let mut assemblies = std::mem::take(&mut pass.asm.list);
     for s in wires.iter().flat_map(|w| &w.segments) {
         if let Some(a) = assemblies

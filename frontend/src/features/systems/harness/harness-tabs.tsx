@@ -12,8 +12,8 @@ type Op = Record<string, unknown>;
 
 /**
  * The page tabs: the sheet, the 3D scene (D58) and the harness tabs (PHASE2-DESIGN §6). `active` is the open
- * harness, null on the sheet and in 3D; `scene` is true in 3D. The page's selection is shared: inside a harness
- * it is `harness/item`.
+ * harness, null on the sheet and in 3D; `harness` is the rail's: the active one, or in 3D the picked one.
+ * `scene` is true in 3D. The page's selection is shared: inside a harness it is `harness/item`.
  */
 export function useHarnessTabs(record: SystemRecord | undefined, view: SystemView | undefined,
   selected: string | null, setSelected: (id: string | null) => void) {
@@ -23,14 +23,17 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
   const harnesses = record?.document.harnesses ?? [];
   const open = tabs.filter((id) => harnesses.some((h) => h.id === id));
   const active = !scene && tab && open.includes(tab) ? tab : null;
+  // In 3D a picked tube or breakout (`harness/item`) opens its harness in the rail.
+  const picked = scene && selected?.includes("/") ? selected.slice(0, selected.indexOf("/")) : null;
+  const focus = active ?? (harnesses.some((h) => h.id === picked) ? picked : null);
   return {
     open,
     active,
     scene,
-    harness: harnesses.find((h) => h.id === active),
-    shown: view?.harnesses?.find((h) => h.id === active),
-    item: active && selected?.startsWith(`${active}/`) ? selected.slice(active.length + 1) : null,
-    findings: (view?.findings ?? []).filter((f) => active && f.items.includes(active)),
+    harness: harnesses.find((h) => h.id === focus),
+    shown: view?.harnesses?.find((h) => h.id === focus),
+    item: focus && selected?.startsWith(`${focus}/`) ? selected.slice(focus.length + 1) : null,
+    findings: (view?.findings ?? []).filter((f) => focus && f.items.includes(focus)),
     names: new Map((view?.occurrences ?? []).map((o) => [o.id, o.name])),
     show: (id: string | null) => {
       setScene(false);

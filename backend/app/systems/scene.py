@@ -179,17 +179,14 @@ class SceneBuilder:
                 found.extend(self._package(occ, path, matrix, depth))
                 continue
             found.append({"id": "/".join(path), "path": path, "name": str(occ.get("name") or occ["id"]),
-                          "kind": occ["kind"], "source": str(placed.get("source") or "unplaced"),
+                          "kind": occ["kind"], "source": _placed_by(placed),
                           "model": self._model(occ["kind"], occ.get("source") or {}), "matrix": _clean(matrix)})
         return found
 
     def _package(self, occ: Mapping[str, Any], path: list[str], matrix: list[float],
                  depth: int) -> list[dict[str, Any]]:
         """A package's bodies: its release's frozen scene (D53), each inner pose under the package's.
-
-        TODO(P3-02b): releases freeze ``scene: {root, occurrences: [{occ, kind, source, pose: {matrix}}]}``
-        in their view. Until a release carries one, a package draws nothing.
-        """
+        A release without one (released before P3-02b) draws nothing."""
         if depth >= MAX_PACKAGE_DEPTH:
             return []
         source = occ.get("source") or {}
@@ -199,6 +196,13 @@ class SceneBuilder:
             return []
         return self.bodies((release or {}).get("occurrences") or [], scene, prefix=path, frame=matrix,
                            depth=depth + 1)
+
+
+def _placed_by(placed: Mapping[str, Any]) -> str:
+    """How an occurrence was placed: a view's ``source``, or a frozen scene's ``placedBy`` (whose ``source`` is
+    the occurrence's exact source)."""
+    how = placed.get("placedBy") or placed.get("source")
+    return how if isinstance(how, str) and how else "unplaced"
 
 
 def build(system: Mapping[str, Any], view: Mapping[str, Any], builder: SceneBuilder) -> dict[str, Any]:

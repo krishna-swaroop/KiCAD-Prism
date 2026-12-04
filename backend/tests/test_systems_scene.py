@@ -222,13 +222,16 @@ class SceneBuildTests(unittest.TestCase):
         self.assertEqual(built["bodies"], [])
 
     def test_a_package_flattens_its_frozen_scene_under_its_pose(self) -> None:
-        """The P3-02b shape: ``scene: {root, occurrences: [{occ, kind, source, pose: {matrix}}]}``."""
+        """The engine's frozen shape: ``scene: {root, occurrences: [{occ, kind, source, placedBy, pose}]}``, where
+        ``source`` is the occurrence's exact source and ``placedBy`` how it was placed."""
         inner = [_occurrence("pcu", "board", {"projectId": "p2", "commit": "c2"}, "PCU"),
                  _occurrence("bat", "package", {"systemId": "sys_bat", "release": 1}, "Battery")]
-        frozen = {"root": "pcu", "occurrences": [{"occ": "pcu", "kind": "board", "source": "root", "pose": _pose()},
-                                                  {"occ": "bat", "kind": "package", "source": "mate",
-                                                   "pose": _pose(y=20.0)}]}
-        cells = {"root": "cell", "occurrences": [{"occ": "cell", "kind": "device", "source": "root",
+        frozen = {"root": "pcu", "occurrences": [
+            {"occ": "pcu", "kind": "board", "source": {"projectId": "p2", "commit": "c2"}, "placedBy": "root",
+             "pose": _pose()},
+            {"occ": "bat", "kind": "package", "source": {"systemId": "sys_bat", "release": 1}, "placedBy": "mate",
+             "pose": _pose(y=20.0)}]}
+        cells = {"root": "cell", "occurrences": [{"occ": "cell", "kind": "device", "source": DEVICE, "placedBy": "root",
                                                   "pose": _pose(x=1.0)}]}
         readers = Readers(releases={("sys_eps", 2): {"scene": frozen, "occurrences": inner},
                                     ("sys_bat", 1): {"scene": cells,

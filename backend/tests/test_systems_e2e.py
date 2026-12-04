@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import shutil
 import sys
@@ -119,7 +120,8 @@ class SystemsEndToEndTests(unittest.TestCase):
 
     def _catalog(self) -> None:
         """The two fixture connector parts, filed as board connectors and paired. They are made-up parts (the
-        boards draw them with Samtec Edge Rate footprints), so the pair data is test data, not a datasheet's."""
+        boards draw them with Samtec Edge Rate footprints), so the pair data and the datums are test data, not a
+        datasheet's: each datum sits at its footprint's origin, facing up, keyed along +X."""
         from app.services.component_catalog_service_postgres import ComponentCatalogPostgresService
 
         for target, value in (("app.core.config.settings.CATALOG_KLC_ENABLED", False),
@@ -148,9 +150,10 @@ class SystemsEndToEndTests(unittest.TestCase):
             with service.connection() as conn:
                 revision = str(conn.execute("SELECT current_revision_id FROM components WHERE id = %s",
                                             (ids[mpn],)).fetchone()["current_revision_id"])
-            service.update_component_metadata(ids[mpn], {"category": "Connectors",
-                                                         "extra_fields": {"connector_mount": "board"}},
-                                              actor=ACTOR, expected_revision_id=revision)
+            service.update_component_metadata(ids[mpn], {"category": "Connectors", "extra_fields": {
+                "connector_mount": "board", "connector_datum_origin": "0 0 0",
+                "connector_datum_normal": "+Z", "connector_datum_key": "+X"}},
+                actor=ACTOR, expected_revision_id=revision)
         service.part_relations.set_pair_data(ids[SOCKET], ids[PLUG], {"matedGapMm": 5.0, "keyRelation": "aligned", "pinMap": {p: p for p in PINS}}, actor=ACTOR)
         self.enterContext(mock.patch("app.services.component_catalog_service.catalog_service", service))
 
@@ -285,7 +288,9 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.assertTrue(all(not r.startswith("#") for r in by_ref))
 
         # The 3D scene (P3-04): each board commit's parts GLB once, from its design bundle, and the bodies as the
-        # view's placement puts them. The fixture parts have no datums, so the top is left unplaced.
+        # view's placement puts them. The fixture datums place the top through the mate (PHASE3-DESIGN §8).
+        placed = {p["occ"]: p for p in view["placement"]["occurrences"]}
+        self.assertEqual((placed["base"]["source"], placed["top"]["source"]), ("root", "mate"))
         self.assert_scene(view)
 
         # The ICD of this revision: one pin row per mated pin.
@@ -325,6 +330,13 @@ class SystemsEndToEndTests(unittest.TestCase):
                       [f["key"] for f in change["delta"]["findings"]["raised"]])
 
         # Kept pinned: the system releases at the reviewed commit.
+        # The fixture boards space their two connectors 1.5 mm apart differently, so the second mate closes its
+        # loop off by that much (D51). It is accepted with a note, as a reviewer would, so the release can go.
+        view = self.client.get(f"/api/systems/{self.system_id}/view").json()
+        (loop,) = [f for f in view["findings"] if f["severity"] == "error"]
+        self.assertEqual(loop["code"], "place.loop-mismatch")
+        self.assertEqual(view["placement"]["loops"], [{"connection": "m2", "offsetMm": 1.5, "angleDeg": 0.0}])
+        self.ops([{"op": "accept-finding", "key": loop["key"], "note": "fixture boards: connector spacing differs"}])
         system = self.client.get(f"/api/systems/{self.system_id}")
         released = self.client.post(f"/api/systems/{self.system_id}/releases", json={"label": "e2e"},
                                     headers={"If-Match": system.headers["ETag"]})
@@ -341,6 +353,8 @@ class SystemsEndToEndTests(unittest.TestCase):
     def test_a_harness_between_two_boards_is_wired_from_their_nets(self) -> None:
         """Phase 2 (PHASE2-DESIGN P2-07): a cable between the boards instead of a mate, wired by autowire through
         the real ops route, split by a patch connector, and drawn into the wire list, BOM, ICD and drawing."""
+        from app.systems import harness_docs
+
         created = self.client.post("/api/systems", json={"name": "Harnessed"})
         self.assertEqual(created.status_code, 201, created.text)
         self.system_id = created.json()["id"]
@@ -367,6 +381,27 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.assertIsNotNone(first["lengthMm"])
         self.assertTrue(all(w["colour"] for w in h["wires"]))
 
+        # Phase 3 (P3-07): with the top placed freely, a route gives the bundle its length from 3D. A typed length
+        # still wins, so clear it; the wire list and the drawing's formboard then use the routed one.
+        self.ops([{"op": "set-pose", "id": "top", "pose": {"z": 50}},
+                  {"op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [{"x": 0, "y": 0, "z": 80}]},
+                  {"op": "set-bundle", "harness": "h1", "bundle": "b1", "lengthMm": None}])
+        (h,) = self.ready_view()["harnesses"]
+        (b1,) = h["bundles"]
+        a, via, b = b1["pointsMm"]
+        self.assertEqual(via, [0, 0, 80])
+        self.assertAlmostEqual(b1["routedMm"], math.dist(a, via) + math.dist(via, b), places=4)
+        self.assertEqual((b1["lengthSource"], harness_docs.length_source(b1)), ("routed", "routed"))
+        self.assertEqual(harness_docs.bundle_length(b1), b1["routedMm"])
+        routed = self.client.get(f"/api/systems/{self.system_id}/harnesses/h1/wirelist", params={"format": "csv"})
+        rows = list(csv.DictReader(io.StringIO(routed.text)))
+        self.assertEqual({r["length_source"] for r in rows}, {"routed"})
+        self.assertTrue(all(float(r["length_mm"]) >= round(b1["routedMm"], 3) for r in rows))
+        self.assertTrue(harness_docs.drawing({"document_name": "Harnessed", "revision": "r", "release_date": "d"},
+                                             h).startswith(b"%PDF"))
+        self.ops([{"op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": None},
+                  {"op": "set-bundle", "harness": "h1", "bundle": "b1", "lengthMm": 400}])
+
         # A patch connector splits the cable into two assemblies; every wire gets a patch cavity.
         self.ops([{"op": "split-bundle", "harness": "h1", "bundle": "b1",
                    "node": {"id": "pc1", "kind": "patch", "name": "PC1", "ways": len(PINS)}, "ids": ["b2", "b3"]}])
@@ -381,7 +416,7 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.assertEqual(bom.status_code, 200, bom.text)
         self.assertEqual({line["assembly"] for line in bom.json()["items"]}, {a["id"] for a in h["assemblies"]})
 
-        from app.systems import harness_docs, icd, icd_job
+        from app.systems import icd, icd_job
 
         with self.scratch.connection() as conn:
             revision = conn.execute("SELECT revision FROM ws_systems WHERE id = %s",
