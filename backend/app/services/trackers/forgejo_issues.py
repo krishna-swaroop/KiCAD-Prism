@@ -45,6 +45,7 @@ from app.services.trackers.forgejo_auth import (
     FORGEJO_PAGE_LIMIT,
     ForgejoBotAuth,
     container_from_repo,
+    repo_visibility,
 )
 from app.services.trackers.github_recovery import IssuePage, IssuePageFetcher, RecoveryCandidate
 from app.services.trackers.github_updates import parse_iso8601
@@ -108,7 +109,7 @@ class ForgejoIssueAdapter:
 
     def create_issue(self, dest: Destination, draft: IssueDraft, op_id: str) -> RemoteIssue:
         del op_id
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         label_ids = self._ensure_label_ids(dest, draft.labels) if draft.labels else []
         payload: dict[str, Any] = {"title": draft.title, "body": _compose_body(draft)}
         if label_ids:
@@ -202,7 +203,7 @@ class ForgejoIssueAdapter:
         return self._issue_from(payload, dest)
 
     def update_issue(self, dest: Destination, ext_id: str, patch: IssuePatch) -> RemoteIssue:
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         body: dict[str, Any] = {}
         if patch.title is not None:
             body["title"] = patch.title
@@ -239,7 +240,7 @@ class ForgejoIssueAdapter:
         del note
         if state not in {"open", "closed"}:
             raise ProviderError("invalid_request", "Issue state must be open or closed.")
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         response = self.client.request(
             "PATCH",
             self.auth.url(f"/repos/{owner}/{repo}/issues/{ext_id}"),
@@ -307,6 +308,7 @@ class ForgejoIssueAdapter:
         return events
 
     def ensure_labels(self, dest: Destination, labels: Sequence[str]) -> None:
+        _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         self._ensure_label_ids(dest, labels)
 
     def can_assign(self, dest: Destination, forge_login: str) -> bool:
@@ -469,6 +471,23 @@ def forgejo_user(payload: Mapping[str, Any]) -> ForgeUser:
         isBot=bool(payload.get("is_bot")) or login.casefold().endswith("[bot]"),
         displayName=display,
     )
+
+
+def _writable_owner_repo(
+    dest: Destination, auth: ForgejoBotAuth, client: ForgeClient, bot_login: str,
+) -> tuple[str, str]:
+    owner, repo = _owner_repo(dest)
+    # The path may have been reassigned since setup, or a private repository
+    # opened to the instance. Check before sending any discussion content.
+    payload = client.json_object(client.request("GET", auth.url(f"/repos/{owner}/{repo}")))
+    if str(payload.get("id")) != dest.remoteContainerId:
+        raise ProviderError("moved", "The repository at the configured path has changed.")
+    visibility = repo_visibility(payload)
+    if visibility == "unknown" or (visibility == "public" and dest.visibility != "public"):
+        raise ProviderError("visibility", "Confirm the repository visibility before publishing.")
+    if not auth.repository_writable(payload, bot_login):
+        raise ProviderError("forbidden", "Forgejo issue write access could not be verified for this repository.")
+    return owner, repo
 
 
 def _owner_repo(dest: Destination) -> tuple[str, str]:

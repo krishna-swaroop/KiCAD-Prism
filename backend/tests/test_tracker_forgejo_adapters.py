@@ -285,6 +285,18 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.issues = ForgejoIssueAdapter(self.auth, http=http, bot_user_id="900", bot_login="prism-bot")
         self.comments = ForgejoCommentAdapter(self.auth, http=http, bot_user_id="900", bot_login="prism-bot")
 
+    def _allow_write(self) -> None:
+        self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True,
+                                         "private": True, "permissions": {"admin": True}})
+        self.forge.on("POST", f"{REPO}/labels", 422, {})
+
+    def test_newly_internal_target_receives_no_comment_body(self) -> None:
+        self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "internal": True})
+        with self.assertRaises(ProviderError) as caught:
+            self.comments.add_comment(DEST.model_copy(update={"visibility": "private"}), "5", "Design", "op")
+        self.assertEqual(caught.exception.class_, "visibility")
+        self.assertEqual([call["method"] for call in self.forge.calls], ["GET"])
+
     def test_get_container_resolves_numeric_and_pending_destinations_with_visibility(self) -> None:
         self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "permissions": {"admin": True}, "private": False, "internal": True})
         self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
@@ -298,6 +310,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual((public.remoteContainerId, public.visibility), ("77", "public"))
 
     def test_create_issue_resolves_label_ids_assigns_safely_and_renders_mentions(self) -> None:
+        self._allow_write()
         draft = build_issue_draft(
             DraftRenderInput(
                 project_id="prj_1",
@@ -341,6 +354,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual((issue.externalId, issue.number), ("8005", 5))
 
     def test_assignment_failure_does_not_fail_issue_creation(self) -> None:
+        self._allow_write()
         self.forge.on("POST", f"{REPO}/issues", 201, _issue(6))
         self.forge.on("GET", f"{REPO}/assignees", 200, [HUMAN])
         self.forge.on("PATCH", f"{REPO}/issues/6", 422, {"message": "cannot assign"})
@@ -352,6 +366,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual(issue.number, 6)
 
     def test_rate_limited_assignee_lookup_preserves_created_issue(self) -> None:
+        self._allow_write()
         self.forge.on("POST", f"{REPO}/issues", 201, _issue(6))
         self.forge.on("GET", f"{REPO}/assignees", 429, {})
         draft = IssueDraft(title="R1", proseBlock="Body", contextBlock=IssueContextBlock(board="b"),
@@ -359,6 +374,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual(self.issues.create_issue(DEST, draft, "op_2").number, 6)
 
     def test_update_issue_preserves_non_prism_labels_and_respects_title_and_diverged_body(self) -> None:
+        self._allow_write()
         existing_labels = [
             {"id": 10, "name": "prism"},
             {"id": 11, "name": "severity:minor"},
@@ -431,6 +447,7 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertIsInstance(self.issues.get_issue(DEST, "5"), ForbiddenRead)
 
     def test_comments_create_edit_delete_ownership_and_recovery(self) -> None:
+        self._allow_write()
         self.forge.on("POST", f"{REPO}/issues/5/comments", 201, _comment(11, body="Reply", author=BOT))
         created = self.comments.add_comment(DEST, "5", "Reply", "op_r1", issue_id="8005")
         self.assertEqual((created.externalCommentId, created.externalNumber), ("11", 5))
@@ -446,6 +463,8 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual(del_err.exception.class_, "capability_missing")
 
         # Bot edits and deletes its own comment.
+        self._allow_write()
+        self._allow_write()
         self.forge.on("GET", f"{REPO}/issues/comments/11", 200, _comment(11, author=BOT))
         self.forge.on("PATCH", f"{REPO}/issues/comments/11", 200, _comment(11, body="Edited", author=BOT))
         edited = self.comments.edit_comment(DEST, "11", "Edited")

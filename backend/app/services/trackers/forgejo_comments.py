@@ -24,7 +24,7 @@ from app.services.trackers.contracts import (
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.forge_client import ForgeClient, read_outcome
 from app.services.trackers.forgejo_auth import FORGEJO_PAGE_LIMIT, ForgejoBotAuth
-from app.services.trackers.forgejo_issues import _owner_repo, forgejo_user
+from app.services.trackers.forgejo_issues import _owner_repo, _writable_owner_repo, forgejo_user
 from app.services.trackers.github_comments import comment_body_hash
 from app.services.trackers.github_recovery import CommentPageFetcher, make_comment_page_fetcher
 from app.services.trackers.http import TrackerHttp
@@ -59,7 +59,7 @@ class ForgejoCommentAdapter:
         issue_id: str | None = None,
     ) -> RemoteComment:
         del op_id
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         response = self.client.request(
             "POST",
             self.auth.url(f"/repos/{owner}/{repo}/issues/{ext_id}/comments"),
@@ -76,7 +76,7 @@ class ForgejoCommentAdapter:
         current = self._require_comment(dest, ext_cid)
         self._require_own(current, action="edit")
         require_capability(self.auth.capabilities(), "canEditOwnComment")
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         response = self.client.request(
             "PATCH",
             self.auth.url(f"/repos/{owner}/{repo}/issues/comments/{ext_cid}"),
@@ -93,7 +93,7 @@ class ForgejoCommentAdapter:
         current = self._require_comment(dest, ext_cid)
         self._require_own(current, action="delete")
         require_capability(self.auth.capabilities(), "canDeleteOwnComment")
-        owner, repo = _owner_repo(dest)
+        owner, repo = _writable_owner_repo(dest, self.auth, self.client, self.bot_login)
         self.client.request("DELETE", self.auth.url(f"/repos/{owner}/{repo}/issues/comments/{ext_cid}"))
 
     def get_comment(self, dest: Destination, ext_cid: str, etag: Optional[str] = None) -> CommentRead:

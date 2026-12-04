@@ -181,6 +181,12 @@ class _Forgejo(_Kit):
         connectorId="cn_fj", containerKind="repo", containerPath="hw/board", remoteContainerId="77", generation=1
     )
 
+    def setup_auth(self, forge) -> None:
+        url = f"{self.api}/repos/hw/board"
+        forge.on("GET", url, 200, {"id": 77, "full_name": "hw/board", "private": True,
+                                   "has_issues": True, "permissions": {"admin": True}})
+        forge.on("POST", f"{url}/labels", 422, {})
+
     def issue_url(self, number: int) -> str:
         return f"{self.api}/repos/hw/board/issues/{number}"
 
