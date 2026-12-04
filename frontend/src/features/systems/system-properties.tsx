@@ -12,6 +12,7 @@ import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
 import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties";
 import { ExportProperties } from "./export-properties";
+import { FindingsList } from "./findings-list";
 import { NameField } from "./port-parts";
 import { SubportProperties } from "./subport-properties";
 
@@ -22,34 +23,12 @@ function sourceText(occurrence: ViewOccurrence): string {
   return `${source.systemId} · release ${source.release}`;
 }
 
-const SEVERITY_VARIANT = { error: "destructive", warning: "warning", info: "info" } as const;
 const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive"> = {
   mapped: "success", partial: "warning", unmapped: "warning",
 };
 
 function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
-}
-
-function Findings({ findings, onSelect }: { findings: ViewFinding[]; onSelect?: (id: string) => void }) {
-  if (findings.length === 0) return null;
-  return (
-    <section className="space-y-1.5">
-      <Heading>Findings</Heading>
-      <ul className="space-y-0.5">
-        {findings.map((finding) => (
-          <li key={finding.key}>
-            <button type="button" disabled={!onSelect || !finding.items[0]}
-              onClick={() => finding.items[0] && onSelect?.(finding.items[0])}
-              className="flex w-full items-start gap-2 rounded px-1 py-1 text-left text-xs enabled:hover:bg-accent">
-              <Badge variant={SEVERITY_VARIANT[finding.severity]} className="shrink-0">{finding.severity}</Badge>
-              <span className="min-w-0 break-words">{finding.message}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }
 
 function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
@@ -86,7 +65,7 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
           </ul>
         </section>
       ) : null}
-      <Findings findings={findings} />
+      <FindingsList findings={findings} canEdit={canEdit} onApply={onApply} />
     </div>
   );
 }
@@ -96,8 +75,9 @@ function pinCells(pin: ViewPin | null): [string, string] {
 }
 
 /** A b2b connection: its ends and basis, the pair data it used, and its pin table (§9 columns). */
-function ConnectionProperties({ connection, names, findings, pair }: {
+function ConnectionProperties({ connection, names, findings, pair, canEdit, onApply }: {
   connection: ViewConnection; names: Map<string, string>; findings: ViewFinding[]; pair: ReactNode;
+  canEdit: boolean; onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
 }) {
   const end = (e: ViewConnection["a"]) => `${names.get(e.occ) ?? e.occ} / ${e.conn}${e.subport ? ` / ${e.subport}` : ""}`;
   const rows: { status: string; a: ViewPin | null; b: ViewPin | null }[] = [
@@ -148,7 +128,7 @@ function ConnectionProperties({ connection, names, findings, pair }: {
         </table>
         ) : null}
       </section>
-      <Findings findings={findings} />
+      <FindingsList findings={findings} canEdit={canEdit} onApply={onApply} />
     </div>
   );
 }
@@ -243,7 +223,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
         {occurrence ? (
           <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply} />
         ) : connection ? (
-          <ConnectionProperties connection={connection} names={names} findings={findings}
+          <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}
             pair={<MatePair key={connection.id} connection={connection} a={portOf(connection.a.occ, connection.a.conn)?.part ?? null}
               b={portOf(connection.b.occ, connection.b.conn)?.part ?? null} canPair={canPair}
               offer={offerPair === connection.id} onOffered={onPairOffered} onSaved={onCatalogChanged} />} />
@@ -271,7 +251,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
               { label: "Occurrences", value: view ? String(view.occurrences.length) : "—" },
               { label: "Connections", value: view ? String(view.connections.length) : "—" },
             ]} />
-            <Findings findings={findings} onSelect={onSelect} />
+            <FindingsList findings={findings} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />
             {suggestions.length > 0 ? (
               <section className="space-y-1.5" aria-label="Suggested mates">
                 <Heading>{`Suggested mates · ${suggestions.length}`}</Heading>
