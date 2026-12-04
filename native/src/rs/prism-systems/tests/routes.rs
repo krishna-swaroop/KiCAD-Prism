@@ -131,7 +131,10 @@ fn waypoints_give_the_polyline_length_and_its_tightest_turn() {
     close(&b["routedMm"], 88.4);
     close(&b["minBendMm"], 4.2);
     // Both anchors and every waypoint, in order.
-    assert_eq!(b["pointsMm"].as_array().unwrap().len(), detour().as_array().unwrap().len() + 2);
+    assert_eq!(
+        b["pointsMm"].as_array().unwrap().len(),
+        detour().as_array().unwrap().len() + 2
+    );
 }
 
 #[test]

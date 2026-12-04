@@ -155,7 +155,11 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
             bundle.id.clone(),
             Routed {
                 routed_mm: routed.then(|| round(length(&points))),
-                min_bend_mm: if routed { min_bend(&points).map(round) } else { None },
+                min_bend_mm: if routed {
+                    min_bend(&points).map(round)
+                } else {
+                    None
+                },
                 points: Some(points.iter().map(|p| p.map(round)).collect()),
             },
         );
