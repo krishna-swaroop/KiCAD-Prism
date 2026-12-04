@@ -134,5 +134,5 @@ it("tests a Forgejo connection and shows the publishing bot identity", async () 
     fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
 
     await waitFor(() => expect(screen.getByTestId("connector-test-result").textContent).toContain("prism-bot"));
-    expect(screen.getByText("Events: Issues, Issue comment")).toBeTruthy();
+    expect(screen.getByText("Events: Issues, Issue Labeled, Issue Assigned, Issue Comment")).toBeTruthy();
 });

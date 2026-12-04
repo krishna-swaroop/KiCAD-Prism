@@ -49,7 +49,7 @@ const HOST_TERMS: Record<IssueHostProvider, {
     },
     gitea: {
         name: "Forgejo",
-        events: "Events: Issues, Issue comment",
+        events: "Events: Issues, Issue Labeled, Issue Assigned, Issue Comment",
         callback: "Redirect URI",
         clientId: "Client ID",
         clientSecret: "Client Secret",

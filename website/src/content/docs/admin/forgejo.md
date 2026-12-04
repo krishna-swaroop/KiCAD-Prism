@@ -98,7 +98,7 @@ changes reach Prism within seconds.
    - **HTTP Method:** `POST`
    - **POST Content Type:** `application/json`
    - **Secret:** the same secret.
-   - **Trigger On:** **Custom Events** → check **Issues** and **Issue Comment**.
+   - **Trigger On:** **Custom Events** → check **Issues**, **Issue Labeled**, **Issue Assigned**, and **Issue Comment**.
    - **Active:** checked.
 4. Save and click **Test Delivery**. Prism returns `HTTP 200` for valid
    deliveries and `401` when secrets do not match.

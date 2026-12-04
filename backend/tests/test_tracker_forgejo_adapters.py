@@ -498,6 +498,12 @@ class ForgejoWebhookTests(unittest.TestCase):
         self.assertEqual(hooks.delivery_id({"x-gitea-delivery": "gt-1"}, b"{}"), "gt-1")
         self.assertTrue(hooks.delivery_id({}, b'{"a":1}').startswith("sha256:"))
 
+    def test_issue_label_and_assignment_events_enqueue_issue_refresh(self) -> None:
+        for event, action in (("issue_label", "label_updated"), ("issue_assign", "assigned")):
+            hint, = hooks.parse_forgejo_event(event, {"issue": _issue(5), "action": action,
+                                                     "repository": {"id": 77}}, connector_id="cn", delivery_id="d")
+            self.assertEqual((hint["objectKind"], hint["externalId"], hint["externalNumber"]), ("issue", "8005", "5"))
+
     def test_parses_issue_and_comment_events_and_excludes_pull_requests(self) -> None:
         issue_hint = hooks.parse_forgejo_event(
             "issues",

@@ -35,6 +35,8 @@ _ISSUE_ACTIONS = {
     "reopened": "reopened",
     "deleted": "deleted",
     "edited": "edited",
+    "assigned": "edited",
+    "unassigned": "edited",
     "label_updated": "labeled",
     "label_cleared": "labeled",
 }
@@ -95,7 +97,7 @@ def parse_forgejo_event(
     received_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     if event == "ping":
         return []
-    if event == "issues":
+    if event in {"issues", "issue_label", "issue_assign"}:
         issue = payload.get("issue") if isinstance(payload.get("issue"), dict) else {}
         if not issue.get("id") or not issue.get("number") or issue.get("pull_request"):
             return []
