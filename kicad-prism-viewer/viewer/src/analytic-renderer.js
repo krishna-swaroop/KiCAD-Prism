@@ -21,6 +21,17 @@ import {
 import { DEFAULT_ANALYTIC_STYLE, RAMP_SIZE, resolveStyle, sampleColormap } from "./analytic-colormaps.js";
 import { plainSlab, planOpenings, withPackedEdges } from "./analytic-prepare.js";
 
+// Inner copper and inner laminate faces draw only when the board is opened,
+// hidden or a net is lit (SB2-85), so they upload on first draw and are
+// released after this long undrawn (SB2-81).
+const DEFERRED_IDLE_RELEASE_MS = 5000;
+const SLICE_BUFFERS = ["shapes", "covers", "fans", "edges", "cuts"];
+
+/** A slice an opaque, unseparated board with nothing lit never draws. */
+function deferrable(slice) {
+  return (slice.role === "copper" && !slice.outer) || (slice.role === "dielectric" && !slice.skin);
+}
+
 const BLEND = {
   color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
   alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
@@ -648,6 +659,7 @@ export class AnalyticRenderer {
     const shared = new Map();
     this.slices = slices.map((slice) => this.uploadSlice(slice, shared));
     this.makePlainSlabs(shared);
+    this.residency = [...shared.values()];
     this.makeTwins();
     // The board's extent in the world (before exploded offsets), for how big
     // a slab's walls can look (see `wallPixels`).
@@ -678,6 +690,7 @@ export class AnalyticRenderer {
       const gpu = {
         ...slice,
         ...changes,
+        residency: null,
         uniform: this.device.createBuffer({ label: `analytic-twin-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
         field: null,
       };
@@ -720,19 +733,17 @@ export class AnalyticRenderer {
 
   uploadSlice(slice, shared = new Map()) {
     const { lowered } = slice;
-    const usage = GPUBufferUsage.STORAGE;
-    // Slices lowered once (a dielectric's two faces) share their buffers.
-    if (!shared.has(lowered)) {
-      shared.set(lowered, {
-        shapes: this.buffer(lowered.shapes, usage, `analytic-shapes-${slice.key}`),
-        covers: this.buffer(lowered.covers, usage, `analytic-covers-${slice.key}`),
-        fans: lowered.fanVertices.length ? this.buffer(lowered.fanVertices, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
-        ...this.uploadEdges(lowered, slice.key),
-      });
+    // Slices lowered once (a dielectric's two faces) share their buffers,
+    // deferred only while every face sharing them is.
+    let residency = shared.get(lowered);
+    if (!residency) {
+      residency = { lowered, key: slice.key, buffers: null, users: [], deferred: true, lastUsed: 0 };
+      shared.set(lowered, residency);
     }
+    if (!deferrable(slice)) residency.deferred = false;
     const gpu = {
       ...slice,
-      ...shared.get(lowered),
+      residency,
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
@@ -743,8 +754,55 @@ export class AnalyticRenderer {
       const [subtract, firstVertex, vertexCount, firstCover, coverCount] = lowered.batches.subarray(offset, offset + BATCH_WORDS);
       gpu.batches.push({ subtract: subtract === 1, firstVertex, vertexCount, firstCover, coverCount });
     }
-    gpu.bindGroup = this.bindGroup(gpu);
+    residency.users.push(gpu);
+    if (residency.buffers || !residency.deferred) this.makeResident(residency);
+    else gpu.bindGroup = null;
     return gpu;
+  }
+
+  /** Upload a residency's buffers (once) and bind every slice drawing them. */
+  makeResident(residency) {
+    if (!residency.buffers) {
+      const { lowered, key } = residency;
+      const usage = GPUBufferUsage.STORAGE;
+      residency.buffers = {
+        shapes: this.buffer(lowered.shapes, usage, `analytic-shapes-${key}`),
+        covers: this.buffer(lowered.covers, usage, `analytic-covers-${key}`),
+        fans: lowered.fanVertices.length ? this.buffer(lowered.fanVertices, GPUBufferUsage.VERTEX, `analytic-fans-${key}`) : null,
+        ...this.uploadEdges(lowered, key),
+      };
+    }
+    for (const user of residency.users) {
+      if (user.shapes === residency.buffers.shapes) continue;
+      Object.assign(user, residency.buffers);
+      user.bindGroup = this.bindGroup(user);
+    }
+  }
+
+  /** Make a slice about to draw resident, and note the draw. */
+  resident(slice) {
+    const { residency } = slice;
+    if (!residency) return;
+    residency.lastUsed = performance.now();
+    if (!residency.buffers || slice.shapes !== residency.buffers.shapes) this.makeResident(residency);
+  }
+
+  /** Release deferred slices undrawn for DEFERRED_IDLE_RELEASE_MS (SB2-81). */
+  releaseIdle(now = performance.now()) {
+    for (const residency of this.residency || []) {
+      if (!residency.deferred || !residency.buffers || now - residency.lastUsed < DEFERRED_IDLE_RELEASE_MS) continue;
+      for (const name of SLICE_BUFFERS) residency.buffers[name]?.destroy();
+      residency.buffers = null;
+      for (const user of residency.users) {
+        for (const name of SLICE_BUFFERS) user[name] = null;
+        user.bindGroup = null;
+        const twin = this.onTopTwins?.get(user);
+        if (twin) {
+          twin.uniform.destroy();
+          this.onTopTwins.delete(user);
+        }
+      }
+    }
   }
 
   /** A slab's walls and cuts (see `packEdges`), packed by the workers or here. */
@@ -759,6 +817,7 @@ export class AnalyticRenderer {
   }
 
   bindGroup(slice) {
+    if (!slice.shapes) return null;
     return this.device.createBindGroup({
       layout: this.layout,
       entries: [
@@ -1027,6 +1086,7 @@ export class AnalyticRenderer {
   /** Draw every slice into an open pass; `pick` selects the pick variants. */
   encodeInto(pass, layerOffsets, visibleLayers, pick = false, context = {}) {
     this.context = context;
+    if (!pick) this.releaseIdle();
     // The renderer replaces its emphasis mask buffer when it grows.
     if (this.renderer.netMaskBuffer !== this.boundNetMask) this.rebind();
     if (context.matrix) this.writeView(context.matrix, layerOffsets, context);
@@ -1291,6 +1351,7 @@ export class AnalyticRenderer {
   /** A slice's twin for the on-top pass: its geometry, its own uniform. */
   onTopTwin(slice) {
     this.onTopTwins ||= new Map();
+    this.resident(slice);
     let twin = this.onTopTwins.get(slice);
     if (!twin) {
       twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), field: null };
@@ -1351,6 +1412,7 @@ export class AnalyticRenderer {
   }
 
   encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look) {
+    this.resident(slice);
     this.writeSlice(slice, layerOffsets, look);
     pass.setBindGroup(0, slice.bindGroup);
     if (this.stencil) this.encodeStencilled(pass, pipelines, slice, mode);
@@ -1628,6 +1690,7 @@ export class AnalyticRenderer {
     for (const buffer of buffers) buffer.destroy();
     this.fieldCache?.clear();
     this.slices = [];
+    this.residency = [];
   }
 
   destroy() {
