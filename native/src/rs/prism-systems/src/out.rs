@@ -129,6 +129,12 @@ pub struct Exported {
     pub mount: Option<String>,
     pub datum: Option<Datum>,
     pub pads: Vec<Pad>,
+    /// The connector frame in this system's root body frame (P3-02b, D53): `origin`, `normal`
+    /// (frame z) and `key` (frame x), right-handed, so a nesting system uses it as it is,
+    /// without the library mirror `datum` needs. Absent when the connector has no datum
+    /// or nothing places its occurrence (`unplaced`).
+    #[serde(rename = "bodyDatum", skip_serializing_if = "Option::is_none")]
+    pub body_datum: Option<Datum>,
 }
 
 /// An export with the pins it exposes.

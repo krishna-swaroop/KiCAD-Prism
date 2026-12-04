@@ -51,6 +51,17 @@ class ResolvedTests(unittest.TestCase):
         self.assertEqual(exact[2], {"id": "imu", "kind": "device",
                                     "source": {"componentId": "c1", "revisionId": "r1"}})
 
+    def test_a_frozen_scene_names_the_exact_sources(self) -> None:
+        scene = {"root": "obc", "occurrences": [
+            {"occ": "obc", "kind": "board", "source": {"projectId": "p1", "commit": "0123abc"}, "placedBy": "root"},
+            {"occ": "pkg", "kind": "package", "source": {"systemId": "s", "release": 2}, "placedBy": "unplaced"}]}
+        exact = [{"id": "obc", "kind": "board", "source": {"projectId": "p1", "commit": "0123abc" + "0" * 33}}]
+        pinned = system_engine.pinned_scene(scene, exact)
+        self.assertEqual(pinned["occurrences"][0]["source"]["commit"], "0123abc" + "0" * 33)
+        self.assertEqual(pinned["occurrences"][1]["source"], {"systemId": "s", "release": 2})
+        self.assertEqual(pinned["root"], "obc")
+        self.assertIsNone(system_engine.pinned_scene(None, exact))
+
     def test_a_stored_release_carries_what_it_contains(self) -> None:
         self.assertEqual(system_engine.release_exports({"exports": []}, ["b", "a", "b"]),
                          {"exports": [], "contains": ["a", "b"]})
@@ -113,6 +124,23 @@ class SystemReleaseStoreTests(_Postgres):
         events = [e for e in event_log.list_after(0, role="designer", is_admin=False, topics=None, limit=50)[0]
                   if e["kind"] == system_store.EVENT_RELEASED and e["payload"]["systemId"] == system_id]
         self.assertEqual([e["payload"]["number"] for e in events], [1, 2])
+
+    def test_a_release_freezes_its_scene_and_reads_it_back(self) -> None:
+        inner, system_id = self.create("inner"), self.create()
+        self.release(inner)
+        self.assertEqual(self.store.release_scene("designer", inner, 1),
+                         {"systemId": inner, "number": 1, "scene": None})
+        self.apply(system_id, [package(inner, 1)])
+        self.store.release("designer", system_id, label="", expected_revision=None, engine=self.engine,
+                           actor=ACTOR, actor_type="agent",
+                           resolve_commit=lambda project, commit: commit + "0" * 33)
+        read = self.store.release_scene("designer", system_id, 1)
+        scene = read["scene"]
+        self.assertEqual(scene["root"], "pkg")
+        self.assertEqual(scene["occurrences"][0]["kind"], "package")
+        self.assertEqual(scene["occurrences"][0]["source"], {"systemId": inner, "release": 1})
+        self.assertEqual(len(scene["occurrences"][0]["pose"]["matrix"]), 16)
+        self.assertIsNone(self.store.release_scene("designer", system_id, 9))
 
     def test_a_stale_revision_is_refused(self) -> None:
         system_id = self.create()

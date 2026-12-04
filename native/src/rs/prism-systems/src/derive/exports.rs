@@ -1,9 +1,11 @@
 //! Sub-ports (D33) and exports (D31): the pins each exposes and their findings.
 
 use super::findings::Findings;
+use super::place::Poses;
 use super::{Context, datum};
 use crate::connector::Connector;
 use crate::out::{ExportOut, Exported, PinOut, Severity};
+use crate::pose::body_datum;
 use crate::sources::Part;
 use crate::text::{casefold, token};
 use std::collections::HashSet;
@@ -134,5 +136,31 @@ fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut]) -> Exported {
             .filter(|p| numbers.contains(p.pin.as_str()))
             .cloned()
             .collect(),
+        body_datum: None,
+    }
+}
+
+/// Each export's connector frame in the root body frame (P3-02b, D53):
+/// `pose(occ) ∘ C`, with C as placement builds it (a package port's frozen body frame
+/// as it is, a board's or device's datum through the library mirror). An export on an
+/// `unplaced` occurrence, or whose connector has no datum, freezes none.
+pub(crate) fn freeze_frames(cx: &Context<'_>, exports: &mut [ExportOut], placed: &Poses<'_>) {
+    for (export, out) in cx.document.exports.iter().zip(exports.iter_mut()) {
+        let Some(frozen) = out.connector.as_mut() else {
+            continue;
+        };
+        let end = &export.end;
+        let Some((pose, source)) = placed.get(end.occ.as_str()) else {
+            continue;
+        };
+        let Some(conn) = cx.connector(&end.occ, &end.conn) else {
+            continue;
+        };
+        if *source == "unplaced" {
+            continue;
+        }
+        if let Ok(c) = super::place::frame(cx, end, conn) {
+            frozen.body_datum = Some(body_datum(&pose.then(&c)));
+        }
     }
 }

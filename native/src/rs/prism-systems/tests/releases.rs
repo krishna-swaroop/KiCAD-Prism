@@ -131,5 +131,7 @@ fn the_request_carries_releases_and_nesting() {
     let result = &made["result"];
     assert_eq!(result["kind"], "release");
     assert_eq!(result["contains"], json!(["sys_deep", "sys_in"]));
+    assert_eq!(result["scene"]["root"], "base");
+    assert_eq!(result["scene"]["occurrences"][1]["kind"], "package");
     assert!(result["view"]["findings"].is_array());
 }

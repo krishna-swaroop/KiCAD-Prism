@@ -169,9 +169,36 @@ pub fn library(v: Vec3) -> Vec3 {
 /// The datum's frame in its connector's (right-handed) library frame: x = key, z = normal,
 /// origin at the datum origin. None when a direction is zero or the key is further
 /// from ⟂ the normal than the catalog accepts ([`DATUM_SKEW`]); within it, the key is squared up.
+///
+/// For a datum written in KiCad's left-handed library frame (catalog parts, devices).
 pub fn datum_frame(datum: &Datum) -> Option<Pose> {
-    let z = unit(library(datum.normal))?;
-    let k = unit(library(datum.key))?;
+    frame(
+        library(datum.origin),
+        library(datum.normal),
+        library(datum.key),
+    )
+}
+
+/// The frame of a datum already written in a right-handed body frame: a package
+/// port's datum as its release froze it ([`body_datum`]). Not mirrored.
+pub fn body_frame(datum: &Datum) -> Option<Pose> {
+    frame(datum.origin, datum.normal, datum.key)
+}
+
+/// A connector frame as a datum in the same (right-handed) frame: origin, normal = z, key = x.
+/// [`body_frame`] reads it back.
+pub fn body_datum(frame: &Pose) -> Datum {
+    let col = |j: usize| [0, 1, 2].map(|i| clean(frame.r[i][j]));
+    Datum {
+        origin: frame.t.map(clean),
+        normal: col(2),
+        key: col(0),
+    }
+}
+
+fn frame(origin: Vec3, normal: Vec3, key: Vec3) -> Option<Pose> {
+    let z = unit(normal)?;
+    let k = unit(key)?;
     let dot = k[0] * z[0] + k[1] * z[1] + k[2] * z[2];
     if dot.abs() > DATUM_SKEW {
         return None;
@@ -181,7 +208,7 @@ pub fn datum_frame(datum: &Datum) -> Option<Pose> {
     let y = cross(z, x);
     Some(Pose {
         r: [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]],
-        t: library(datum.origin),
+        t: origin,
     })
 }
 
@@ -260,6 +287,18 @@ mod tests {
         // A key along library +Y points to −Y once right-handed.
         let k = datum_frame(&datum([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0])).unwrap();
         close(k.vector([1.0, 0.0, 0.0]), [0.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_body_datum_reads_back_without_a_second_mirror() {
+        let placed = Pose::from_euler([10.0, -20.0, 3.0], [0.0, 0.0, 90.0]);
+        let c = placed
+            .then(&datum_frame(&datum([1.0, 2.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0])).unwrap());
+        let frozen = body_datum(&c);
+        assert!(c.residual(&body_frame(&frozen).unwrap()).0 < 1e-9);
+        // The library datum read as if it were a body datum is the mirror image.
+        let wrong = datum_frame(&frozen).unwrap();
+        assert!(c.residual(&wrong).0 > 1.0);
     }
 
     #[test]

@@ -187,6 +187,17 @@
                     },
                     "description": "Every system its packages contain, at any depth, sorted."
                 },
+                "scene": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemReleaseScene"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The scene the release freezes (P3-02b, D53); null when the system has no occurrences."
+                },
                 "blockers": {
                     "type": "array",
                     "items": {
@@ -199,6 +210,7 @@
                 "kind",
                 "view",
                 "contains",
+                "scene",
                 "blockers"
             ],
             "unevaluatedProperties": {
@@ -480,6 +492,30 @@
                 "not": {}
             },
             "description": "One available change."
+        },
+        "SystemReleaseScene": {
+            "type": "object",
+            "properties": {
+                "root": {
+                    "type": "string",
+                    "description": "The root occurrence: its body frame is the package's body frame."
+                },
+                "occurrences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemSceneOccurrence"
+                    },
+                    "description": "Every occurrence, in document order."
+                }
+            },
+            "required": [
+                "root",
+                "occurrences"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A release's frozen scene (P3-02b, D53): every occurrence's pose in the system's\nroot body frame. A package occurrence names the release whose own scene goes\ninside it, so a reader flattens nesting one release at a time:\n`pose(inner) = pose(package) ∘ pose(inner in the package's root)`."
         },
         "SystemReleaseBlocker": {
             "type": "object",
@@ -1391,6 +1427,42 @@
             },
             "description": "The op that accepts a change."
         },
+        "SystemSceneOccurrence": {
+            "type": "object",
+            "properties": {
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence id."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemOccurrenceKind",
+                    "description": "What it is."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemSource",
+                    "description": "The pinned source, without `follow`."
+                },
+                "placedBy": {
+                    "$ref": "#/$defs/SystemPlacementSource",
+                    "description": "How the release placed it; `unplaced` is at the root's origin with no data to place it."
+                },
+                "pose": {
+                    "$ref": "#/$defs/SystemPose",
+                    "description": "The pose in the root's body frame."
+                }
+            },
+            "required": [
+                "occ",
+                "kind",
+                "source",
+                "placedBy",
+                "pose"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One occurrence of a frozen scene."
+        },
         "SystemReleaseBlockerReason": {
             "type": "string",
             "enum": [
@@ -1747,7 +1819,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Its datum; null when none is known."
+                    "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known."
                 },
                 "pads": {
                     "type": "array",
@@ -1755,6 +1827,10 @@
                         "$ref": "#/$defs/SystemPad"
                     },
                     "description": "The exported pins' pads, in the connector's order."
+                },
+                "bodyDatum": {
+                    "$ref": "#/$defs/SystemDatum",
+                    "description": "The connector frame in this system's root body frame (P3-02b, D53): `origin`,\n`normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting\nsystem places the package by it as it is, without the library mirror `datum`\nneeds. Absent when the connector has no datum, when nothing places its\noccurrence, and in releases made before P3-02b; a mate on such a port places\nnothing (`place.datum-missing`)."
                 }
             },
             "required": [
@@ -2537,6 +2613,67 @@
             },
             "description": "What changed on a kept connector."
         },
+        "SystemPlacementSource": {
+            "type": "string",
+            "enum": [
+                "root",
+                "mate",
+                "free",
+                "unplaced"
+            ],
+            "description": "How an occurrence is placed."
+        },
+        "SystemPose": {
+            "type": "object",
+            "properties": {
+                "x": {
+                    "type": "number",
+                    "description": "Position x, mm."
+                },
+                "y": {
+                    "type": "number",
+                    "description": "Position y, mm."
+                },
+                "z": {
+                    "type": "number",
+                    "description": "Position z, mm."
+                },
+                "rx": {
+                    "type": "number",
+                    "description": "Rotation about X, degrees."
+                },
+                "ry": {
+                    "type": "number",
+                    "description": "Rotation about Y, degrees."
+                },
+                "rz": {
+                    "type": "number",
+                    "description": "Rotation about Z, degrees."
+                },
+                "matrix": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 16,
+                    "maxItems": 16,
+                    "description": "The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column."
+                }
+            },
+            "required": [
+                "x",
+                "y",
+                "z",
+                "rx",
+                "ry",
+                "rz",
+                "matrix"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix."
+        },
         "SystemPartRef": {
             "type": "object",
             "properties": {
@@ -2901,67 +3038,6 @@
                 "not": {}
             },
             "description": "A wire's piece inside one assembly."
-        },
-        "SystemPlacementSource": {
-            "type": "string",
-            "enum": [
-                "root",
-                "mate",
-                "free",
-                "unplaced"
-            ],
-            "description": "How an occurrence is placed."
-        },
-        "SystemPose": {
-            "type": "object",
-            "properties": {
-                "x": {
-                    "type": "number",
-                    "description": "Position x, mm."
-                },
-                "y": {
-                    "type": "number",
-                    "description": "Position y, mm."
-                },
-                "z": {
-                    "type": "number",
-                    "description": "Position z, mm."
-                },
-                "rx": {
-                    "type": "number",
-                    "description": "Rotation about X, degrees."
-                },
-                "ry": {
-                    "type": "number",
-                    "description": "Rotation about Y, degrees."
-                },
-                "rz": {
-                    "type": "number",
-                    "description": "Rotation about Z, degrees."
-                },
-                "matrix": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "minItems": 16,
-                    "maxItems": 16,
-                    "description": "The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column."
-                }
-            },
-            "required": [
-                "x",
-                "y",
-                "z",
-                "rx",
-                "ry",
-                "rz",
-                "matrix"
-            ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix."
         },
         "Degrees": {
             "type": "number",

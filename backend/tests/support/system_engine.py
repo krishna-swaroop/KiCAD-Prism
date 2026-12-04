@@ -127,4 +127,19 @@ class FakeEngine:
             blockers.append({"reason": "errors", "detail": f"{view['counts']['error']} unaccepted error(s)"})
         if operation["systemId"] in contains:
             blockers.append({"reason": "cycle", "detail": "a package contains this system"})
-        return {"kind": "release", "view": view, "contains": sorted(contains), "blockers": blockers}
+        return {"kind": "release", "view": view, "contains": sorted(contains), "scene": self._scene(document),
+                "blockers": blockers}
+
+    @staticmethod
+    def _scene(document: dict[str, Any]) -> dict[str, Any] | None:
+        """The engine's frozen scene in shape: the first occurrence is the root, the rest unplaced."""
+        occurrences = document["occurrences"]
+        if not occurrences:
+            return None
+        identity = {"x": 0.0, "y": 0.0, "z": 0.0, "rx": 0.0, "ry": 0.0, "rz": 0.0,
+                    "matrix": [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]}
+        return {"root": occurrences[0]["id"], "occurrences": [
+            {"occ": occ["id"], "kind": occ["kind"],
+             "source": {k: v for k, v in occ["source"].items() if k != "follow"},
+             "placedBy": "root" if i == 0 else "unplaced", "pose": identity}
+            for i, occ in enumerate(occurrences)]}

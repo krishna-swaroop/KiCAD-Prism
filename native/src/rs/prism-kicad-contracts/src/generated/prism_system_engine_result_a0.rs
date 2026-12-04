@@ -1401,8 +1401,12 @@ pub struct SystemExport {
 ///    "pads"
 ///  ],
 ///  "properties": {
+///    "bodyDatum": {
+///      "description": "The connector frame in this system's root body frame (P3-02b, D53): `origin`,\n`normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting\nsystem places the package by it as it is, without the library mirror `datum`\nneeds. Absent when the connector has no datum, when nothing places its\noccurrence, and in releases made before P3-02b; a mate on such a port places\nnothing (`place.datum-missing`).",
+///      "$ref": "#/$defs/SystemDatum"
+///    },
 ///    "datum": {
-///      "description": "Its datum; null when none is known.",
+///      "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.",
 ///      "oneOf": [
 ///        {
 ///          "$ref": "#/$defs/SystemDatum"
@@ -1453,10 +1457,22 @@ pub struct SystemExported {
     pub mpn: ::std::option::Option<::std::string::String>,
     ///Its mount; null when unknown.
     pub mount: ::std::option::Option<::std::string::String>,
-    ///Its datum; null when none is known.
+    ///Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.
     pub datum: ::std::option::Option<SystemDatum>,
     ///The exported pins' pads, in the connector's order.
     pub pads: ::std::vec::Vec<SystemPad>,
+    /**The connector frame in this system's root body frame (P3-02b, D53): `origin`,
+    `normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting
+    system places the package by it as it is, without the library mirror `datum`
+    needs. Absent when the connector has no datum, when nothing places its
+    occurrence, and in releases made before P3-02b; a mate on such a port places
+    nothing (`place.datum-missing`).*/
+    #[serde(
+        rename = "bodyDatum",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub body_datum: ::std::option::Option<SystemDatum>,
 }
 ///A finding with its stable key.
 ///
@@ -4375,6 +4391,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemReleaseBlockerReas
 ///    "blockers",
 ///    "contains",
 ///    "kind",
+///    "scene",
 ///    "view"
 ///  ],
 ///  "properties": {
@@ -4397,6 +4414,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemReleaseBlockerReas
 ///      "type": "string",
 ///      "const": "release"
 ///    },
+///    "scene": {
+///      "description": "The scene the release freezes (P3-02b, D53); null when the system has no occurrences.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemReleaseScene"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "view": {
 ///      "description": "The whole view the release freezes.",
 ///      "$ref": "#/$defs/SystemView"
@@ -4415,8 +4443,50 @@ pub struct SystemReleaseResult {
     pub view: SystemView,
     ///Every system its packages contain, at any depth, sorted.
     pub contains: ::std::vec::Vec<::std::string::String>,
+    ///The scene the release freezes (P3-02b, D53); null when the system has no occurrences.
+    pub scene: ::std::option::Option<SystemReleaseScene>,
     ///Empty when the release can be made; pending, errors, cycle, in that order.
     pub blockers: ::std::vec::Vec<SystemReleaseBlocker>,
+}
+/**A release's frozen scene (P3-02b, D53): every occurrence's pose in the system's
+root body frame. A package occurrence names the release whose own scene goes
+inside it, so a reader flattens nesting one release at a time:
+`pose(inner) = pose(package) ∘ pose(inner in the package's root)`.*/
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A release's frozen scene (P3-02b, D53): every occurrence's pose in the system's\nroot body frame. A package occurrence names the release whose own scene goes\ninside it, so a reader flattens nesting one release at a time:\n`pose(inner) = pose(package) ∘ pose(inner in the package's root)`.",
+///  "type": "object",
+///  "required": [
+///    "occurrences",
+///    "root"
+///  ],
+///  "properties": {
+///    "occurrences": {
+///      "description": "Every occurrence, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemSceneOccurrence"
+///      }
+///    },
+///    "root": {
+///      "description": "The root occurrence: its body frame is the package's body frame.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemReleaseScene {
+    ///The root occurrence: its body frame is the package's body frame.
+    pub root: ::std::string::String,
+    ///Every occurrence, in document order.
+    pub occurrences: ::std::vec::Vec<SystemSceneOccurrence>,
 }
 ///One engine answer.
 ///
@@ -4497,6 +4567,62 @@ impl ::std::convert::From<SystemReleaseResult> for SystemResult {
     fn from(value: SystemReleaseResult) -> Self {
         Self::ReleaseResult(value)
     }
+}
+///One occurrence of a frozen scene.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One occurrence of a frozen scene.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "occ",
+///    "placedBy",
+///    "pose",
+///    "source"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "What it is.",
+///      "$ref": "#/$defs/SystemOccurrenceKind"
+///    },
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "placedBy": {
+///      "description": "How the release placed it; `unplaced` is at the root's origin with no data to place it.",
+///      "$ref": "#/$defs/SystemPlacementSource"
+///    },
+///    "pose": {
+///      "description": "The pose in the root's body frame.",
+///      "$ref": "#/$defs/SystemPose"
+///    },
+///    "source": {
+///      "description": "The pinned source, without `follow`.",
+///      "$ref": "#/$defs/SystemSource"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSceneOccurrence {
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///What it is.
+    pub kind: SystemOccurrenceKind,
+    ///The pinned source, without `follow`.
+    pub source: SystemSource,
+    ///How the release placed it; `unplaced` is at the root's origin with no data to place it.
+    #[serde(rename = "placedBy")]
+    pub placed_by: SystemPlacementSource,
+    ///The pose in the root's body frame.
+    pub pose: SystemPose,
 }
 ///A finding's severity.
 ///

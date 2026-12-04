@@ -112,11 +112,14 @@ pub fn derive(
     let (mut connections, mut union) = mates::connections(&cx, &mut findings);
     let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union);
     let nets = nets::nets(&union, &mut connections, &mut harnesses);
-    let exports = exports::exports(&cx, &mut findings);
+    let mut exports = exports::exports(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);
-    let placement = place::placement(&cx, &mut findings);
+    let placement = place::placement(&cx, &mut findings).map(|(view, poses)| {
+        exports::freeze_frames(&cx, &mut exports, &poses);
+        view
+    });
     let (findings, counts) = findings.finish();
     let pending = interfaces.values().any(|i| i.status == Status::Pending);
     View {

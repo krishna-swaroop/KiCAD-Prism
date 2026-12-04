@@ -278,6 +278,7 @@ pub fn connectors(
                 rotation_deg: g.rotation_deg,
                 bottom: g.side == "bottom",
             }),
+            body_datum: None,
         };
         crate::connector::put(&mut found, connector);
     }

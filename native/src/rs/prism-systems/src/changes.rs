@@ -159,7 +159,9 @@ fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
             from: a.mpn.clone(),
             to: b.mpn.clone(),
         }),
-        datum_moved: datum_moved(a.datum.as_ref(), b.datum.as_ref()) || pads_moved(a, b),
+        datum_moved: datum_moved(a.datum.as_ref(), b.datum.as_ref())
+            || datum_moved(a.body_datum.as_ref(), b.body_datum.as_ref())
+            || pads_moved(a, b),
     };
     let any = !(entry.pins_added.is_empty()
         && entry.pins_removed.is_empty()

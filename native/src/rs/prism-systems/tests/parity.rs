@@ -126,12 +126,23 @@ fn check_with(
 }
 
 /// The view without what phase 3 added after the record was made: the `placement`
-/// block and the `place.*` findings, taken out of the counts too.
+/// block, the exports' `bodyDatum` (P3-02b) and the `place.*` findings, taken out of
+/// the counts too.
 fn before_phase3(mut view: Value) -> Value {
     let Some(object) = view.as_object_mut() else {
         return view;
     };
     object.remove("placement");
+    for export in object
+        .get_mut("exports")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(c) = export.get_mut("connector").and_then(Value::as_object_mut) {
+            c.remove("bodyDatum");
+        }
+    }
     let mut removed: Vec<(String, bool)> = Vec::new();
     if let Some(findings) = object.get_mut("findings").and_then(Value::as_array_mut) {
         findings.retain(|f| {
@@ -162,6 +173,11 @@ fn before_phase3(mut view: Value) -> Value {
 fn strip_phase3(mut view: prism_systems::out::View) -> prism_systems::out::View {
     use prism_systems::out::Severity;
     view.placement = None;
+    for export in &mut view.exports {
+        if let Some(c) = export.connector.as_mut() {
+            c.body_datum = None;
+        }
+    }
     for f in view
         .findings
         .iter()

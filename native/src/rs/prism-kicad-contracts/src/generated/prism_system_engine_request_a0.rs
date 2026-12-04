@@ -2525,8 +2525,12 @@ pub struct SystemExport {
 ///    "pads"
 ///  ],
 ///  "properties": {
+///    "bodyDatum": {
+///      "description": "The connector frame in this system's root body frame (P3-02b, D53): `origin`,\n`normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting\nsystem places the package by it as it is, without the library mirror `datum`\nneeds. Absent when the connector has no datum, when nothing places its\noccurrence, and in releases made before P3-02b; a mate on such a port places\nnothing (`place.datum-missing`).",
+///      "$ref": "#/$defs/SystemDatum"
+///    },
 ///    "datum": {
-///      "description": "Its datum; null when none is known.",
+///      "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.",
 ///      "oneOf": [
 ///        {
 ///          "$ref": "#/$defs/SystemDatum"
@@ -2577,10 +2581,22 @@ pub struct SystemExported {
     pub mpn: ::std::option::Option<::std::string::String>,
     ///Its mount; null when unknown.
     pub mount: ::std::option::Option<::std::string::String>,
-    ///Its datum; null when none is known.
+    ///Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.
     pub datum: ::std::option::Option<SystemDatum>,
     ///The exported pins' pads, in the connector's order.
     pub pads: ::std::vec::Vec<SystemPad>,
+    /**The connector frame in this system's root body frame (P3-02b, D53): `origin`,
+    `normal` (the frame's z) and `key` (its x), right-handed (Y up), so a nesting
+    system places the package by it as it is, without the library mirror `datum`
+    needs. Absent when the connector has no datum, when nothing places its
+    occurrence, and in releases made before P3-02b; a mate on such a port places
+    nothing (`place.datum-missing`).*/
+    #[serde(
+        rename = "bodyDatum",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub body_datum: ::std::option::Option<SystemDatum>,
 }
 /**Bounds of the board outline (extractor v8, `interface_extractor.py:304-321`;
 `CONTRACTS_P2.md` §14.6): line centres, not stroke edges; arcs by their

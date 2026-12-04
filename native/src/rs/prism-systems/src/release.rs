@@ -4,9 +4,15 @@
 //! exports, and the systems it contains at any depth, so a cycle is refused by
 //! looking up one list. A release needs a ready view with no open errors and no
 //! package that contains the system itself.
+//!
+//! Since P3-02b a release also freezes its **scene** (D53): every occurrence's pose
+//! in the system's root body frame with the source it pins, so a package places as
+//! one rigid body and a scene reader can flatten nested packages release by release.
+//! Each export's connector carries `bodyDatum`, its frame in that same root body
+//! frame (see [`crate::out::Exported`]).
 
-use crate::document::{Document, Kind};
-use crate::out::View;
+use crate::document::{Document, Kind, Source};
+use crate::out::{PoseOut, View};
 use crate::sources::Sources;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -25,8 +31,61 @@ pub struct Release {
     pub view: View,
     /// Every system its packages contain, at any depth, sorted.
     pub contains: Vec<String>,
+    /// The frozen scene (P3-02b); None when the system has no occurrences.
+    pub scene: Option<Scene>,
     /// Empty when the release can be made.
     pub blockers: Vec<Blocker>,
+}
+
+/// A release's frozen scene: each occurrence's pose in the root body frame (D53).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Scene {
+    /// The root occurrence: its body frame is the package's body frame.
+    pub root: String,
+    /// Every occurrence, in document order.
+    pub occurrences: Vec<SceneOccurrence>,
+}
+
+/// One occurrence of a frozen scene. A package's `source` names the release whose own
+/// scene goes inside it, so a reader flattens nesting one release at a time:
+/// `pose(inner in outer root) = pose(package) ∘ pose(inner in the package's root)`.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneOccurrence {
+    pub occ: String,
+    pub kind: &'static str,
+    /// The pinned source, without `follow`: a board's `projectId` and `commit`, a device's
+    /// `componentId` and `revisionId`, a package's `systemId` and `release`.
+    pub source: Source,
+    /// `root`, `mate`, `free` or `unplaced`, as the view placed it.
+    pub placed_by: &'static str,
+    pub pose: PoseOut,
+}
+
+/// The scene `view` places for `document`.
+pub fn scene(document: &Document, view: &View) -> Option<Scene> {
+    let placement = view.placement.as_ref()?;
+    let occurrences = placement
+        .occurrences
+        .iter()
+        .filter_map(|p| {
+            let occ = document.occurrence(&p.occ)?;
+            Some(SceneOccurrence {
+                occ: p.occ.clone(),
+                kind: occ.kind.as_str(),
+                source: Source {
+                    follow: None,
+                    ..occ.source.clone()
+                },
+                placed_by: p.source,
+                pose: p.pose.clone(),
+            })
+        })
+        .collect();
+    Some(Scene {
+        root: placement.root.clone(),
+        occurrences,
+    })
 }
 
 /// The systems `document`'s packages are and contain, from the releases they pin.
@@ -73,6 +132,7 @@ pub fn release(document: &Document, sources: &Sources, system: &str) -> Release 
         });
     }
     Release {
+        scene: scene(document, &view),
         view,
         contains,
         blockers,
