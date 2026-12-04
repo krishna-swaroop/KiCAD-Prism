@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, bodyId, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, modelInstances,
+  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, modelInstances,
   parseWaypoint, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -70,17 +70,19 @@ describe("system scene descriptor", () => {
     [11, 2, 5].forEach((value, index) => expect(at[index]).toBeCloseTo(value, 9));
   });
 
-  it("draws a board from its bundle once per board body, and maps its clicks to the body", () => {
-    const withBundle = scene(bodies);
+  it("draws a board body from its bundle alone, at the body's path, movable like any body", () => {
+    const withBundle = scene([{ ...bodies[0], source: "free" as const }, ...bodies.slice(1)]);
     withBundle.models.carrier.bundleUrl = "/api/v1/projects/p1/bundle";
     const descriptor = buildSceneDescriptor(withBundle);
     expect(descriptor.assets).toEqual([
       { assetId: "carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
     ]);
-    const boards = descriptor.occurrences.filter((o) => o.kind === "board");
-    expect(boards.map((o) => [o.path, o.assetId, o.worldMatrix])).toEqual([["carrier/board", "carrier", translate(0, 0, 0)]]);
-    expect(bodyId("carrier/board")).toBe("carrier");
-    expect(bodyId("som-1")).toBe("som-1");
+    // Its parts come with the bundle (instanced, loaded on approach): no parts model drawn beside it.
+    const carrier = descriptor.occurrences.filter((o) => o.path === "carrier");
+    expect(carrier.map((o) => [o.kind, o.assetId, o.worldMatrix, o.movable, "model" in o]))
+      .toEqual([["board", "carrier", translate(0, 0, 0), true, false]]);
+    expect(carrier[0].pose).toMatchObject({ translationMm: [0, 0, 0] });
+    expect(descriptor.occurrences.find((o) => o.path === "som-1")).toMatchObject({ kind: "body", model: { glbKey: "som" } });
   });
 
   it("lights the selected occurrence's body, or the first body under it", () => {

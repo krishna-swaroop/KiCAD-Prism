@@ -1,8 +1,9 @@
 /**
  * The system's 3D scene (P3-04) as the `prism.system_scene.a0` descriptor that
- * `<prism-semantic-viewer mode="system">` draws (D58). Every body is a model
- * occurrence: the viewer loads each model key's GLB once and draws all its
- * bodies as instances of it, at `matrix × toBody`.
+ * `<prism-semantic-viewer mode="system">` draws (D58). A board draws from its
+ * design bundle, its parts through the board's component path; any other body
+ * is a model occurrence: the viewer loads each model key's GLB once and draws
+ * all its bodies as instances of it, at `matrix × toBody`.
  */
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose } from "./pose";
@@ -20,14 +21,17 @@ export interface DescriptorOccurrence {
   worldMatrix: Matrix4;
   boundsMm: null;
   restricted: false;
-  /** A free or unplaced top-level body: the gizmo moves it, and its board with it. */
+  /** A free or unplaced top-level body: the gizmo moves it. */
   movable: boolean;
   /** Where it sits, for the gizmo; only on movable bodies. */
   pose?: QuatPose & { source: "default" };
   explode: null;
 }
 
-/** A board drawn from its design bundle, at its body's matrix; the viewer seats its top surface at z 0. */
+/**
+ * A board body, drawn from its design bundle at the body's matrix (the viewer seats its top surface at z 0).
+ * Its parts come with the bundle, instanced and loaded on approach within the GPU budget (SB2-86/87), as in V2.
+ */
 export interface DescriptorBoard {
   path: string;
   label: string;
@@ -36,7 +40,8 @@ export interface DescriptorBoard {
   worldMatrix: Matrix4;
   boundsMm: null;
   restricted: false;
-  movable: false;
+  movable: boolean;
+  pose?: QuatPose & { source: "default" };
   explode: null;
 }
 
@@ -46,14 +51,6 @@ export interface DescriptorAsset {
   status: "ready";
   bundleUrl: string;
   bundleToBoard: null;
-}
-
-/** A board occurrence's path: its body's id with this suffix, so a move of the body carries the board. */
-export const BOARD_SUFFIX = "/board";
-
-/** The body a viewer occurrence key belongs to: a board occurrence maps to its body. */
-export function bodyId(key: string): string {
-  return key.endsWith(BOARD_SUFFIX) ? key.slice(0, -BOARD_SUFFIX.length) : key;
 }
 
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
@@ -138,26 +135,15 @@ export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHa
     const model = scene.models[key];
     if (model.bundleUrl) assets.push({ assetId: key, status: "ready", bundleUrl: model.bundleUrl, bundleToBoard: null });
     for (const body of bodies) {
-      if (model.bundleUrl) {
-        occurrences.push({
-          path: `${body.id}${BOARD_SUFFIX}`, label: body.name, kind: "board", assetId: key, worldMatrix: body.matrix,
-          boundsMm: null, restricted: false, movable: false, explode: null,
-        });
-      }
       const movable = isMovable(body);
-      occurrences.push({
-        path: body.id,
-        label: body.name,
-        kind: "body",
-        assetId: null,
-        model: { glbKey: key, url: model.url, matrixMm: model.toBody, boundsMm: null },
-        worldMatrix: body.matrix,
-        boundsMm: null,
-        restricted: false,
-        movable,
-        ...(movable ? { pose: { ...matrixToQuat(body.matrix), source: "default" as const } } : {}),
-        explode: null,
-      });
+      const common = {
+        path: body.id, label: body.name, worldMatrix: body.matrix, boundsMm: null, restricted: false as const, movable,
+        ...(movable ? { pose: { ...matrixToQuat(body.matrix), source: "default" as const } } : {}), explode: null,
+      };
+      occurrences.push(model.bundleUrl
+        ? { ...common, kind: "board", assetId: key }
+        : { ...common, kind: "body", assetId: null,
+          model: { glbKey: key, url: model.url, matrixMm: model.toBody, boundsMm: null } });
     }
   }
   return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets, harnesses, showHarnesses: harnesses.length > 0 };

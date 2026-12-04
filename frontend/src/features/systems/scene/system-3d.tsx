@@ -6,7 +6,7 @@ import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
-import { bodyForSelection, bodyId, buildSceneDescriptor, harnessDescriptors, sheetOccurrence } from "./scene-descriptor";
+import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, sheetOccurrence } from "./scene-descriptor";
 import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
@@ -72,7 +72,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     const onSelection = (event: CustomEvent<{ selection: unknown }>) => {
       const selection = event.detail.selection as PrismSystemViewerSelection | null;
       const key = selection && "occurrence" in selection ? selection.occurrence : undefined;
-      const hit = key ? latest.current.scene?.bodies.find((b) => b.id === bodyId(key)) : undefined;
+      const hit = key ? latest.current.scene?.bodies.find((b) => b.id === key) : undefined;
       clicked.current = hit?.id ?? null;
       latest.current.onSelect(hit ? sheetOccurrence(hit) : null);
     };
