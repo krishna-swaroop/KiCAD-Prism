@@ -57,6 +57,8 @@ fn two_free_paired_connectors_are_one_unambiguous_suggestion() {
     assert_eq!(s["group"], 1);
     assert_eq!(s["ambiguous"], false);
     assert_eq!(s["complete"], true);
+    // The fixture boards carry the same nets on all 120 pins.
+    assert_eq!(s["nets"], json!({ "agree": 120, "compared": 120 }));
     // A connected connector is not free.
     let (mated, sources, _) = case("aligned");
     assert!(suggestions(&mated, &sources).is_empty());

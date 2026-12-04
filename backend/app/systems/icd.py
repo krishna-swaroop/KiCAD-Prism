@@ -15,7 +15,7 @@ import io
 from dataclasses import dataclass
 from typing import Any, Iterator, Mapping, Sequence
 
-from app.release_studio.documents.layout import Table
+from app.release_studio.documents.layout import Table, fit_text, text_width
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import continuation_sheet
 from app.systems import harness_docs
@@ -101,6 +101,13 @@ def _acceptance(finding: Mapping[str, Any]) -> str:
     return f"{accepted.get('note')} ({accepted.get('by')}, {_text(accepted.get('at'))[:10]})"
 
 
+def _fit_title(title: str) -> str:
+    """A mate title that fits its table even when marked CONTINUED, so it never runs into the next column."""
+
+    room = sum(_MATE_WIDTHS) - text_width(" (CONTINUED)", 3.0, family="display")
+    return fit_text(title, room, 3.0, family="display")
+
+
 def tables(icd: Icd) -> list[Table]:
     """The ICD's tables in reading order: sources, mates, exports, harnesses, findings."""
 
@@ -117,7 +124,7 @@ def tables(icd: Icd) -> list[Table]:
             rows.append(("", "", "", "", "", "", connection.get("status") or ""))
         title = (f"MATE {connection['id']} · {_end(names, connection['a'])} ↔ {_end(names, connection['b'])}"
                  f" · {connection.get('status')}")
-        out.append(Table(columns=_MATE, widths=_MATE_WIDTHS, title=title, rows=tuple(rows)))
+        out.append(Table(columns=_MATE, widths=_MATE_WIDTHS, title=_fit_title(title), rows=tuple(rows)))
     for export in icd.view.get("exports") or []:
         rows = [(n, name, net, kind) for n, name, net, kind in map(_pin, export.get("pins") or [])]
         out.append(Table(columns=_EXPORT, widths=_EXPORT_WIDTHS,

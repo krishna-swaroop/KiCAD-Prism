@@ -275,6 +275,17 @@ pub struct MateSuggestion {
     pub ambiguous: bool,
     /// The pair has a mated gap and key relation, so the mate will map.
     pub complete: bool,
+    /// How well the two boards' nets agree across the pins, to choose between rivals.
+    pub nets: NetAgreement,
+}
+
+/// Pins whose nets agree across a suggested mate: through the pair's pin map, else pin n to pin n.
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
+pub struct NetAgreement {
+    /// Pin pairs with a net on both sides and the same name without its sheet path.
+    pub agree: usize,
+    /// Pin pairs with a net on both sides.
+    pub compared: usize,
 }
 
 // ------------------------------------------------------------------ harnesses (phase 2)

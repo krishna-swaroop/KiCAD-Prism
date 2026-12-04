@@ -6,7 +6,7 @@ import { NameField, PinTable, type Apply } from "./port-parts";
 
 /** An export (D31): its name, the connector or sub-port it names, the pins it exposes. */
 export function ExportProperties({ exported, pins, names, canEdit, onApply, onSelect }: {
-  exported: DocumentExport; pins: ViewPin[]; names: Map<string, string>; canEdit: boolean; onApply: Apply;
+  exported: DocumentExport; pins: ViewPin[] | undefined; names: Map<string, string>; canEdit: boolean; onApply: Apply;
   onSelect: (id: string | null) => void;
 }) {
   const end = exported.end;
@@ -22,9 +22,9 @@ export function ExportProperties({ exported, pins, names, canEdit, onApply, onSe
             {[names.get(end.occ) ?? end.occ, end.conn, end.subport && (names.get(end.subport) ?? end.subport)].filter(Boolean).join(" / ")}
           </button>
         ) },
-        { label: "Pins", value: String(pins.length) },
+        { label: "Pins", value: pins ? String(pins.length) : "—" },
       ]} />
-      <PinTable pins={pins} />
+      <PinTable pins={pins ?? []} />
       <Button variant="outline" size="xs" disabled={!canEdit}
         onClick={() => void onApply([{ op: "unexport", id: exported.id }]).then((done) => done && onSelect(null))}>
         Unexport

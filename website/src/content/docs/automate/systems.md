@@ -234,7 +234,7 @@ Prism maps a B2B connection's pins from the catalog: the pair's pin map, or the 
 
 When the catalog can't map a pair, a person decides the mapping, and you store it with `set-mapping`.
 
-Once both parts are filed in the catalog as connectors and paired, two free connectors of those parts show up in the view's `suggestions`. Accept one with `accept-suggestions` instead of writing the `connect` op yourself.
+Once both parts are filed in the catalog as connectors and paired, two free connectors of those parts show up in the view's `suggestions`. Accept one with `accept-suggestions` instead of writing the `connect` op yourself. A suggestion's `nets` counts the pin pairs whose nets agree (`agree` of `compared`, through the pair's pin map, else pin n to pin n); when a connector has rivals, the one whose nets agree is usually the right mate.
 
 ## Example: the OpenSwitch carrier and its SoM
 

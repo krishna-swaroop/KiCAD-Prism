@@ -834,6 +834,10 @@
                 "complete": {
                     "type": "boolean",
                     "description": "Whether the pair has a mated gap and key relation, so the mate will map."
+                },
+                "nets": {
+                    "$ref": "#/$defs/SystemNetAgreement",
+                    "description": "How well the two boards' nets agree across the pins, to choose between rivals."
                 }
             },
             "required": [
@@ -843,7 +847,8 @@
                 "basis",
                 "group",
                 "ambiguous",
-                "complete"
+                "complete",
+                "nets"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -1787,6 +1792,31 @@
                 "mating-part"
             ],
             "description": "Why two connectors are suggested as a mate."
+        },
+        "SystemNetAgreement": {
+            "type": "object",
+            "properties": {
+                "agree": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "Pin pairs with a net on both sides and the same name without its sheet path."
+                },
+                "compared": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "Pin pairs with a net on both sides."
+                }
+            },
+            "required": [
+                "agree",
+                "compared"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n."
         },
         "SystemHarnessEnd": {
             "type": "object",

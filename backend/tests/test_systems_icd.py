@@ -83,6 +83,17 @@ class IcdLayoutTests(unittest.TestCase):
         self.assertEqual(tables[1].rows[-1], ("", "", "", "99", "GND", "passive", "unpaired"))
         self.assertEqual(tables[3].rows[0][3], "shield goes to chassis (ana@example.com, 2026-12-02)")
 
+    def test_a_long_mate_title_fits_its_table_even_when_continued(self) -> None:
+        from app.release_studio.documents.layout import text_width
+
+        long = view()
+        long["occurrences"] = [{"id": "obc", "name": "openswitch-10x10g-carrier"},
+                               {"id": "som", "name": "openswitch-lan969x"}]
+        mate = icd.tables(document(long))[1]
+        self.assertTrue(mate.title.endswith("…"))
+        _head, tail = mate.split(mate.header_height() + mate.row_height * 1.5)
+        self.assertLessEqual(text_width(tail.heading, 3.0, family="display"), sum(mate.widths))
+
     def test_a_view_frozen_before_unpaired_pins_still_lays_out(self) -> None:
         old = view()
         del old["connections"][0]["unpaired"]

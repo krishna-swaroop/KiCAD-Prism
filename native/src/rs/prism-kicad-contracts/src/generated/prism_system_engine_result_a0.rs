@@ -3136,7 +3136,8 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemMateBasis {
 ///    "basis",
 ///    "complete",
 ///    "group",
-///    "key"
+///    "key",
+///    "nets"
 ///  ],
 ///  "properties": {
 ///    "a": {
@@ -3168,6 +3169,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemMateBasis {
 ///    "key": {
 ///      "description": "`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.",
 ///      "type": "string"
+///    },
+///    "nets": {
+///      "description": "How well the two boards' nets agree across the pins, to choose between rivals.",
+///      "$ref": "#/$defs/SystemNetAgreement"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3191,6 +3196,8 @@ pub struct SystemMateSuggestion {
     pub ambiguous: bool,
     ///Whether the pair has a mated gap and key relation, so the mate will map.
     pub complete: bool,
+    ///How well the two boards' nets agree across the pins, to choose between rivals.
+    pub nets: SystemNetAgreement,
 }
 ///A connector's MPN changed.
 ///
@@ -3307,6 +3314,44 @@ pub struct SystemNet {
     pub nets: ::std::vec::Vec<SystemLocalNet>,
     ///Its net-less pins as `occ/conn/pin`, in node order.
     pub pins: ::std::vec::Vec<::std::string::String>,
+}
+///Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n.",
+///  "type": "object",
+///  "required": [
+///    "agree",
+///    "compared"
+///  ],
+///  "properties": {
+///    "agree": {
+///      "description": "Pin pairs with a net on both sides and the same name without its sheet path.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
+///    "compared": {
+///      "description": "Pin pairs with a net on both sides.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetAgreement {
+    ///Pin pairs with a net on both sides and the same name without its sheet path.
+    pub agree: i64,
+    ///Pin pairs with a net on both sides.
+    pub compared: i64,
 }
 ///Net counts before and after.
 ///

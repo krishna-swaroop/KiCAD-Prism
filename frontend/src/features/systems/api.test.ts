@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { newOccurrenceId, placeOps, snap, usedIds } from "./api";
+import { freeName, newOccurrenceId, placeOps, snap, usedIds } from "./api";
 
 describe("system ids and placing", () => {
   it("makes an unused id from the name and never reuses a retired one", () => {
@@ -22,5 +22,13 @@ describe("system ids and placing", () => {
       { op: "add-occurrence", id: "p", name: "P", kind: "package", source: { systemId: "s", release: 1 } },
       { op: "set-layout", items: { p: { x: 10.16, y: 0 } } },
     ]);
+  });
+
+  it("numbers a copy's name", () => {
+    expect(freeName("OBC", [])).toBe("OBC");
+    expect(freeName("OBC", ["OBC", "OBC 2"])).toBe("OBC 3");
+    const [add] = placeOps({ kind: "package", name: "P", detail: null, source: { systemId: "s", release: 1 } }, "p-2",
+      { x: 0, y: 0 }, ["P"]);
+    expect(add.name).toBe("P 2");
   });
 });
