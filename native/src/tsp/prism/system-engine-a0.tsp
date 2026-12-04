@@ -945,6 +945,20 @@ model SystemMateSuggestion {
 
   /** Whether the pair has a mated gap and key relation, so the mate will map. */
   complete: boolean;
+
+  /** How well the two boards' nets agree across the pins, to choose between rivals. */
+  nets: SystemNetAgreement;
+}
+
+/** Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n. */
+model SystemNetAgreement {
+  /** Pin pairs with a net on both sides and the same name without its sheet path. */
+  @minValue(0)
+  agree: int32;
+
+  /** Pin pairs with a net on both sides. */
+  @minValue(0)
+  compared: int32;
 }
 
 /** Where a suggested sub-port comes from. */
