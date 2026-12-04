@@ -34,6 +34,21 @@ function PoseField({ label, value, disabled, onCommit }: {
   );
 }
 
+/** Pose inputs for `keys`; each commit sets one key. */
+export function PoseGrid({ pose, keys = FIELDS.map((f) => f.key), disabled, onSet }: {
+  pose: FreePose; keys?: (keyof FreePose)[]; disabled: boolean; onSet: (key: keyof FreePose, value: number) => void;
+}) {
+  const shown = new Set(keys);
+  return (
+    <div className="grid grid-cols-3 gap-1">
+      {FIELDS.filter(({ key }) => shown.has(key)).map(({ key, label }) => (
+        <PoseField key={`${key}:${pose[key]}`} label={label} value={pose[key]} disabled={disabled}
+          onCommit={(value) => onSet(key, value)} />
+      ))}
+    </div>
+  );
+}
+
 /**
  * An occurrence's 3D pose (D50): editable where no mate places it, mm and
  * degrees; Clear forgets a free pose. A mated occurrence shows nothing here.
@@ -53,12 +68,7 @@ export function PoseFields({ occ, placement, canEdit, onApply }: {
           <Button variant="ghost" size="xs" onClick={() => void onApply([{ op: "clear-pose", id: occ }])}>Clear</Button>
         ) : null}
       </div>
-      <div className="grid grid-cols-3 gap-1">
-        {FIELDS.map(({ key, label }) => (
-          <PoseField key={`${key}:${placed.pose[key]}`} label={label} value={placed.pose[key]} disabled={!canEdit}
-            onCommit={(value) => set(key, value)} />
-        ))}
-      </div>
+      <PoseGrid pose={placed.pose} disabled={!canEdit} onSet={set} />
     </section>
   );
 }

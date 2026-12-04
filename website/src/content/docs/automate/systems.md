@@ -184,7 +184,7 @@ A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's l
 Harness findings come once per harness, or once per end, never once per pin:
 - `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
 - `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset` (warnings);
-- `harness.pair-untwisted`, `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info).
+- `harness.pair-untwisted`, `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info), `harness.unplaced` (info: the ends and breakouts with no 3D position, so their bundles don't draw).
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
 

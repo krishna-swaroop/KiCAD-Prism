@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import type { DocumentHarness, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
+import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
+import { PoseGrid } from "../pose-fields";
 import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 
 type Op = Record<string, unknown>;
 const NONE = "__none";
 const GAUGES = [16, 18, 20, 22, 24, 26, 28, 30];
+const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
 
 function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
@@ -151,6 +153,16 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         ) : (
           <DefinitionRows rows={[{ label: "Wires", value: String(v?.used ?? 0) }]} />
         )}
+        <div className="flex items-center justify-between">
+          <Heading>Position</Heading>
+          {canEdit && node.pose ? (
+            <Button variant="ghost" size="xs" onClick={() => apply({ op: "set-node-pose", node: node.id, pose: null })}>
+              Clear
+            </Button>
+          ) : null}
+        </div>
+        <PoseGrid pose={node.pose ?? UNPLACED} keys={["x", "y", "z"]} disabled={!canEdit}
+          onSet={(key, value) => apply({ op: "set-node-pose", node: node.id, pose: { [key]: value } })} />
       </section>
     );
   } else if (bundle) {
