@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
@@ -29,6 +29,8 @@ export interface DescriptorOccurrence {
   /** Inside a package: the package's path, and the body in the package's frame (V2's entry contents). */
   parent?: string;
   localMatrix?: Matrix4;
+  /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
+  moveWith?: string;
 }
 
 /** A package: V2's group entry. It draws nothing itself; its contents follow it as its children. */
@@ -46,6 +48,8 @@ export interface DescriptorEntry {
   explode: null;
   parent?: string;
   localMatrix?: Matrix4;
+  /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
+  moveWith?: string;
 }
 
 /**
@@ -65,6 +69,8 @@ export interface DescriptorBoard {
   explode: null;
   parent?: string;
   localMatrix?: Matrix4;
+  /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
+  moveWith?: string;
 }
 
 /** One board occurrence's design bundle (V2: an analytic board draws one placement of its asset). */
@@ -150,17 +156,44 @@ export function modelInstances(scene: SystemScene): Map<string, SceneBody[]> {
   return out;
 }
 
-export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHarness[] = []): SystemSceneDescriptor {
+/**
+ * Each mated top-level occurrence's group anchor (V2's group root): up the mates that placed it (`via`) to the
+ * one placed by its own pose. A group around the system root has none: every pose is in the root's frame.
+ */
+export function mateAnchors(view: SystemView | undefined,
+  connections: readonly { id: string; a: ConnectionEnd; b: ConnectionEnd }[] = []): Map<string, string> {
+  const placed = new Map((view?.placement?.occurrences ?? []).map((item) => [item.occ, item]));
+  const byId = new Map(connections.map((connection) => [connection.id, connection]));
+  const out = new Map<string, string>();
+  for (const [occ, item] of placed) {
+    if (item.source !== "mate") continue;
+    let at: typeof item | undefined = item;
+    const seen = new Set<string>();
+    while (at?.source === "mate" && !seen.has(at.occ)) {
+      seen.add(at.occ);
+      const mate: { a: ConnectionEnd; b: ConnectionEnd } | undefined = at.via ? byId.get(at.via) : undefined;
+      const up: string | undefined = mate ? (mate.a.occ === at.occ ? mate.b.occ : mate.a.occ) : undefined;
+      at = up ? placed.get(up) : undefined;
+    }
+    if (at && (at.source === "free" || at.source === "unplaced")) out.set(occ, at.occ);
+  }
+  return out;
+}
+
+export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHarness[] = [],
+  anchors: ReadonlyMap<string, string> = new Map()): SystemSceneDescriptor {
   const occurrences: (DescriptorOccurrence | DescriptorBoard | DescriptorEntry)[] = [];
   const assets: DescriptorAsset[] = [];
   const byId = new Map(scene.bodies.map((body) => [body.id, body]));
   const common = (body: SceneBody) => {
     const movable = isMovable(body);
     const parent = body.parent ? byId.get(body.parent) : undefined;
+    const moveWith = body.path.length === 1 ? anchors.get(body.id) : undefined;
     return {
       path: body.id, label: body.name, worldMatrix: body.matrix, boundsMm: null, restricted: false as const, movable,
       ...(movable ? { pose: { ...matrixToQuat(body.matrix), source: "default" as const } } : {}), explode: null,
       ...(parent ? { parent: parent.id, localMatrix: relativeMatrix(parent.matrix, body.matrix) } : {}),
+      ...(moveWith ? { moveWith } : {}),
     };
   };
   for (const body of scene.bodies) {

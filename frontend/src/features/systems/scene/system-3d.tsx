@@ -6,7 +6,7 @@ import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
-import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, sheetOccurrence } from "./scene-descriptor";
+import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, sheetOccurrence } from "./scene-descriptor";
 import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
@@ -43,7 +43,9 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     () => harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected),
     [view?.harnesses, record.document.harnesses, selected],
   );
-  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses) : null), [scene.data, harnesses]);
+  const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
+  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
+    [scene.data, harnesses, anchors]);
   const [mode, setMode] = useState<"move" | "route" | null>(null);
   useSceneEdits({ element, record, view, scene: scene.data, onApply: onApply ?? (async () => false), onSelect });
   useEffect(() => whenReady(element, (viewer) => {

@@ -159,14 +159,16 @@ export function moveDescriptor(descriptor, path, pose) {
   if (!target || (target.depth != null && target.depth !== 1)) return descriptor;
   const world = poseMatrix(pose);
   const delta = multiply(world, rigidInverse(target.worldMatrix));
-  const inside = `${path}/`;
+  // Its mated group (`moveWith`) follows it, as a placement re-run would put them.
+  const roots = [path, ...descriptor.occurrences.filter((item) => item.moveWith === path).map((item) => item.path)];
+  const moves = (item) => roots.some((root) => item.path === root || item.path.startsWith(`${root}/`));
   return {
     ...descriptor,
     occurrences: descriptor.occurrences.map((item) => {
       if (item.path === path) {
         return { ...item, pose: { ...canonicalPose(pose), source: "manual" }, worldMatrix: world };
       }
-      if (item.path.startsWith(inside)) return { ...item, worldMatrix: multiply(delta, item.worldMatrix) };
+      if (moves(item)) return { ...item, worldMatrix: multiply(delta, item.worldMatrix) };
       return item;
     }),
   };

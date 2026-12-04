@@ -2029,13 +2029,18 @@ function selectionKey() {
   return system.bodyKey ?? system.standInKey ?? selectedPlacementKey();
 }
 
-/** The occurrence Move takes for `key`: itself, or for a board inside a group the group it moves with. */
+/**
+ * The occurrence Move takes for `key`: itself; for a board inside a group, the
+ * group; for a mated occurrence, its mated group's anchor (`moveWith`, V2's group root).
+ */
 function moveOccurrence(descriptor, key) {
   let occurrence = moveTarget(descriptor, key);
   const seen = new Set();
-  while (occurrence && !occurrence.movable && occurrence.kind === "board" && occurrence.parent != null && !seen.has(occurrence.parent)) {
-    seen.add(occurrence.parent);
-    occurrence = descriptor.occurrences.find((item) => item.path === occurrence.parent) ?? null;
+  while (occurrence && !occurrence.movable) {
+    const next = occurrence.moveWith ?? (occurrence.kind === "board" ? occurrence.parent : null);
+    if (next == null || seen.has(next)) break;
+    seen.add(next);
+    occurrence = descriptor.occurrences.find((item) => item.path === next) ?? null;
   }
   return occurrence;
 }

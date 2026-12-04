@@ -194,7 +194,8 @@ export interface FreePose extends Point3 { rx: number; ry: number; rz: number }
 /** Where every occurrence sits (PHASE3-DESIGN §8): `source` says what placed it. */
 export interface Placement {
   root: string | null;
-  occurrences: { occ: string; source: "root" | "mate" | "free" | "unplaced"; pose: FreePose & { matrix: number[] } }[];
+  /** `via`: the mate that placed it (source `mate`). */
+  occurrences: { occ: string; source: "root" | "mate" | "free" | "unplaced"; via?: string | null; pose: FreePose & { matrix: number[] } }[];
 }
 
 export interface HarnessCavity extends ViewPin {

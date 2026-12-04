@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, modelInstances,
+  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
   parseWaypoint, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -131,6 +131,23 @@ describe("packages (V2 group entries)", () => {
     const descriptor = buildSceneDescriptor(scene([{ ...pkg, source: "mate" }, inner]));
     expect(descriptor.occurrences.find((o) => o.path === "eps")?.movable).toBe(false);
     expect(bodyForSelection(scene([pkg, inner]), "eps")).toBe("eps");
+  });
+});
+
+describe("mated groups (V2 group roots)", () => {
+  const place = (occ: string, source: "root" | "mate" | "free" | "unplaced", via: string | null = null) =>
+    ({ occ, source, via, pose: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, matrix: translate(0, 0, 0) } });
+  const end = (occ: string) => ({ occ, conn: "J1" });
+  const connections = [{ id: "m1", kind: "mate", a: end("eps"), b: end("bat") },
+    { id: "m2", kind: "mate", a: end("bat"), b: end("cell") }, { id: "m3", kind: "mate", a: end("obc"), b: end("cmbd") }];
+  const view = { placement: { root: "cmbd", loops: [], occurrences: [
+    place("cmbd", "root"), place("obc", "mate", "m3"), place("eps", "free"), place("bat", "mate", "m1"), place("cell", "mate", "m2")] } };
+
+  it("anchors a mated occurrence at its group's free one, and the root's group at nothing", () => {
+    const anchors = mateAnchors(view as unknown as Parameters<typeof mateAnchors>[0], connections);
+    expect([...anchors]).toEqual([["bat", "eps"], ["cell", "eps"]]);
+    const descriptor = buildSceneDescriptor(scene([body("bat", "carrier", translate(0, 0, 0))]), [], anchors);
+    expect(descriptor.occurrences[0]).toMatchObject({ path: "bat", movable: false, moveWith: "eps" });
   });
 });
 
