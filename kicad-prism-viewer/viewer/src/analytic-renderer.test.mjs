@@ -425,3 +425,39 @@ test("the field cache shares a raster's texture and drops the least recent past 
   cache.clear();
   assert.equal(cache.bytes(), 0);
 });
+
+test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never initialized", () => {
+  const destroyed = [];
+  const buf = (name) => ({ destroy() { destroyed.push(name); } });
+  const emptyValues = buf("emptyValues");
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.slices = [];
+  renderer.onTopTwins = null;
+  renderer.twins = new Map();
+  renderer.twinBuffers = [];
+  renderer.fieldCache = null;
+  renderer.barrels = null;
+  renderer.walls = null;
+  renderer.arrows = null;
+  renderer.drawnLayersBuffer = null; // lazy arrow buffer never created
+  renderer.palette = buf("palette");
+  renderer.netsBuffer = buf("netsBuffer");
+  renderer.barrelView = buf("barrelView");
+  renderer.layerOffsets = buf("layerOffsets");
+  renderer.valuesBuffer = emptyValues;
+  renderer.emptyValues = emptyValues;
+  renderer.emptyField = buf("emptyField");
+  renderer.boardClip = null;
+  renderer.emptyClip = buf("emptyClip");
+
+  assert.doesNotThrow(() => renderer.destroy());
+  assert.deepEqual(destroyed, [
+    "palette",
+    "netsBuffer",
+    "barrelView",
+    "layerOffsets",
+    "emptyValues",
+    "emptyField",
+    "emptyClip",
+  ]);
+});

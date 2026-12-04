@@ -622,6 +622,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
     // the root sheet immediately does not re-run effect cleanup and abort the
     // in-flight subsheets request.
     const [schematicFetchAttempt, setSchematicFetchAttempt] = useState(0);
+    const [subsheetsSettled, setSubsheetsSettled] = useState(false);
     const [schematicLoadTriggered, setSchematicLoadTriggered] = useState(() => activeTab === "sch");
     if (activeTab === "sch" && !schematicLoadTriggered) {
         setSchematicLoadTriggered(true);
@@ -633,6 +634,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         let cancelled = false;
         setSchematicError(null);
         setSchematicPending(false);
+        setSubsheetsSettled(false);
 
         const loadSchematic = async () => {
             try {
@@ -704,6 +706,8 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                     }
                 } catch {
                     if (!cancelled) setSubsheets([]);
+                } finally {
+                    if (!cancelled) setSubsheetsSettled(true);
                 }
             } catch (err) {
                 if (!cancelled && !isAbortError(err)) {
@@ -1007,7 +1011,11 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         const loaded = (view === "sch" ? sch.readyRevision : pcb.readyRevision) === viewerKey;
         const element = viewers.get(view).element;
         if (!loaded || !element) return;
-        const signature = `${view}|${viewerKey}|${buildViewStateParams(requestedViewState).toString()}`;
+        const viewStateParams = buildViewStateParams(requestedViewState).toString();
+        // When a deep link targets a schematic page or item, wait for
+        // progressive subsheets to settle so subsheet targets resolve cleanly.
+        if (view === "sch" && viewStateParams && !subsheetsSettled) return;
+        const signature = `${view}|${viewerKey}|${viewStateParams}`;
         if (appliedViewState.current === signature) return;
         appliedViewState.current = signature;
 
@@ -1037,8 +1045,8 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         if (requestedViewState.nets?.length) {
             setHighlightedNets(requestedViewState.nets.map((netName) => ({ netName })));
         }
-    }, [activeTab, handleDesignSearchPick, pcb.readyRevision, pcbViewerKey, requestedViewState, sch.readyRevision,
-        schematicViewerKey, semanticIndex, setHighlightedNets, viewerActive, viewers]);
+    }, [activeTab, handleDesignSearchPick, pcb.readyRevision, pcbViewerKey, requestedViewState, sch.generation,
+        sch.readyRevision, schematicViewerKey, semanticIndex, setHighlightedNets, subsheetsSettled, viewerActive, viewers]);
 
     // The active CAD view, or null on non-CAD tabs (3D, stackup, ...).
     const activeViewContext: "SCH" | "PCB" | null =
@@ -1307,19 +1315,16 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
 
     const prefetched3dRef = useRef(false);
     const handleTabIntent = useCallback((tab: VisualizerTab) => {
-        if (tab === "pcb") {
-            // Mount the PCB host off-screen as soon as the user hovers the PCB tab
-            // so worker parsing + WebGL2 buffer upload start before click.
-            dispatchMode({ type: "mount", view: "pcb" });
-            return;
-        }
-        if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current) {
+        // Do not mount the PCB viewer on hover/focus (avoids eager parse + GPU
+        // upload on accidental pointer passes or keyboard Tab-through on 4-8 GB
+        // machines). Only warm the 3D analytic document when a PCB is known to
+        // exist, avoiding spurious 404s on schematic-only projects.
+        if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current && pcbContent && !pcbError) {
             prefetched3dRef.current = true;
-            // Warm browser HTTP cache for the 3D analytic bundle document on hover.
             const analyticUrl = appendCommit(`/api/projects/${projectId}/webgpu-3d/analytic`);
             void fetchApi(analyticUrl).catch(() => undefined);
         }
-    }, [appendCommit, projectId]);
+    }, [appendCommit, pcbContent, pcbError, projectId]);
 
     return (
         <div className="relative flex h-full min-h-0 flex-col bg-background">

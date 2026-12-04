@@ -1664,16 +1664,16 @@ export class AnalyticRenderer {
     this.barrels?.buffer.destroy();
     this.walls?.buffer.destroy();
     this.arrows?.buffer.destroy();
-    this.drawnLayersBuffer.destroy();
-    this.palette.destroy();
-    this.netsBuffer.destroy();
-    this.barrelView.destroy();
-    this.layerOffsets.destroy();
-    if (this.valuesBuffer !== this.emptyValues) this.valuesBuffer.destroy();
-    this.emptyValues.destroy();
-    this.emptyField.destroy();
+    this.drawnLayersBuffer?.destroy();
+    this.palette?.destroy();
+    this.netsBuffer?.destroy();
+    this.barrelView?.destroy();
+    this.layerOffsets?.destroy();
+    if (this.valuesBuffer && this.valuesBuffer !== this.emptyValues) this.valuesBuffer.destroy();
+    this.emptyValues?.destroy();
+    this.emptyField?.destroy();
     this.boardClip?.texture.destroy();
-    this.emptyClip.destroy();
+    this.emptyClip?.destroy();
   }
 }
 

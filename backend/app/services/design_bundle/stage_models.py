@@ -99,6 +99,10 @@ def missing_models(archive: Archive, libraries: kicad_libraries.Snapshot) -> dic
 
 
 def _gltfpack_bin() -> str | None:
+    # Opt-in only until validated against real boards in the container image;
+    # enabling changes the cached GLB contents and byte layout.
+    if os.environ.get("PRISM_ENABLE_GLTFPACK", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
     configured = os.environ.get("PRISM_GLTFPACK_BIN", "").strip()
     if configured.lower() in ("0", "false", "off", "none"):
         return None

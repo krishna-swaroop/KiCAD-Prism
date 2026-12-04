@@ -14,10 +14,38 @@ function workerUrl() {
   }
 }
 
+const DECODE_TIMEOUT_MS = 60_000;
+
 let sharedWorker = null;
 let workerFailed = false;
 let nextRequestId = 1;
 const pending = new Map();
+
+function rejectAllPending(reason) {
+  for (const entry of pending.values()) {
+    clearTimeout(entry.timer);
+    entry.reject(reason);
+  }
+  pending.clear();
+}
+
+/**
+ * Terminate the shared GLTF decode worker and release its memory. Safe to call
+ * when the 3D viewer unmounts; a future decode spawns a fresh worker on demand.
+ */
+export function terminateGltfDecodeWorker() {
+  if (sharedWorker) {
+    try {
+      sharedWorker.terminate();
+    } catch {
+      // ignore
+    }
+    sharedWorker = null;
+  }
+  if (pending.size) {
+    rejectAllPending(new Error("GLTF decode worker terminated"));
+  }
+}
 
 function ensureWorker() {
   if (workerFailed) return null;
@@ -30,14 +58,19 @@ function ensureWorker() {
       const entry = pending.get(data.id);
       if (!entry) return;
       pending.delete(data.id);
+      clearTimeout(entry.timer);
       if (data.error) entry.reject(new Error(data.error));
       else entry.resolve(data);
     };
     worker.onerror = () => {
       workerFailed = true;
-      sharedWorker = null;
-      for (const entry of pending.values()) entry.reject(new Error("GLTF decode worker failed"));
-      pending.clear();
+      try {
+        worker.terminate();
+      } catch {
+        // ignore
+      }
+      if (sharedWorker === worker) sharedWorker = null;
+      rejectAllPending(new Error("GLTF decode worker failed"));
     };
     sharedWorker = worker;
     return worker;
@@ -68,7 +101,9 @@ async function decodeOnMainThread(bytes, options) {
 
 /**
  * Decode `components.glb` bytes into instanced + baked draws, off the main
- * thread when a module Worker is available, with seamless in-thread fallback.
+ * thread when a module Worker is available, with in-thread fallback when
+ * Workers are unavailable. Transfers the input ArrayBuffer zero-copy so the
+ * main thread does not hold a duplicate copy alongside the worker (4-8 GB RAM).
  */
 export async function decodeComponentGlbBytes(bytesInput, options = {}) {
   const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
@@ -76,30 +111,37 @@ export async function decodeComponentGlbBytes(bytesInput, options = {}) {
   if (!worker) {
     return decodeOnMainThread(bytes, options);
   }
-  // Keep a copy only if we need fallback; transfer a dedicated ArrayBuffer zero-copy.
-  const copy = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-    ? bytes.buffer.slice(0)
+  const transferBuf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
     : bytes.slice().buffer;
   const componentFeatureEntries = [];
   for (const [designator, component] of options.componentFeatures || []) {
     componentFeatureEntries.push([designator, { featureId: component.featureId }]);
   }
   const id = nextRequestId++;
-  try {
-    return await new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+  return await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      terminateGltfDecodeWorker();
+      reject(new Error("GLTF decode worker timed out"));
+    }, options.timeoutMs ?? DECODE_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
+    try {
       worker.postMessage(
         {
           id,
-          bytes: copy,
+          bytes: transferBuf,
           componentFeatureEntries,
           zOffset: options.zOffset || 0,
           defaultFeatureId: options.defaultFeatureId || 0,
         },
-        [copy],
+        [transferBuf],
       );
-    });
-  } catch {
-    return decodeOnMainThread(bytes, options);
-  }
+    } catch (error) {
+      pending.delete(id);
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
 }

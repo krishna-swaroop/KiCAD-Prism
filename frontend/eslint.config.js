@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'public/three', 'public/3d-viewer.js', 'public/ecad-viewer.js', 'public/glyph-full.js']),
+  globalIgnores(['dist', 'public/ecad-viewer.js', 'public/glyph-full.js']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

@@ -1071,3 +1071,25 @@ class FrontendNginxTests(unittest.TestCase):
         for directive in ("proxy_request_buffering off;", "proxy_buffering off;", "client_max_body_size"):
             with self.subTest(directive=directive):
                 self.assertIn(directive, block)
+
+    def test_protected_projects_accel_prevents_double_gzip_and_preserves_headers(self):
+        config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+        block = config.split("location /_protected_projects/ {", 1)[1].split("}", 1)[0]
+        for directive in (
+            "internal;",
+            "gzip off;",
+            "etag off;",
+            "add_header Content-Encoding $upstream_http_content_encoding always;",
+            "add_header ETag $upstream_http_etag always;",
+            "add_header Vary $upstream_http_vary always;",
+            "add_header X-Prism-Working-Tree $upstream_http_x_prism_working_tree always;",
+            'add_header X-Content-Type-Options "nosniff" always;',
+        ):
+            with self.subTest(directive=directive):
+                self.assertIn(directive, block)
+
+    def test_viewer_worker_scripts_send_csp_and_nosniff(self):
+        config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+        block = config.split("location ~ ^/(ecad-viewer|", 1)[1].split("}", 1)[0]
+        self.assertIn("add_header Content-Security-Policy ", block)
+        self.assertIn('add_header X-Content-Type-Options "nosniff" always;', block)

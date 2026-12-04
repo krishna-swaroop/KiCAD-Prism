@@ -30,7 +30,7 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
-import { decodeComponentGlbBytes } from "./gltf-decode-client.js";
+import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
@@ -415,6 +415,7 @@ function disposeRuntimeResources() {
     board.renderer = null;
   }
   releaseAnalytic();
+  terminateGltfDecodeWorker();
   board.renderer?.dispose?.();
   board.renderer = null;
   schematicRenderer = null;
@@ -2900,9 +2901,14 @@ async function indexBoardScene(b, token, performanceTimings = {}) {
 async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   const bootStarted = performance.now();
   // Start fetching components.glb in parallel with analytic_pack, WASM compile,
-  // and WebGPU pipeline prewarm so components arrive right as the board draws.
+  // and WebGPU pipeline prewarm on machines with >4 GB RAM; on <=4 GB devices,
+  // defer the raw GLB fetch until analytic lowering completes to cap peak RAM.
   const componentsAssetPath = board.semanticGeometry.assets?.components_glb;
-  const prefetchedComponents = componentsAssetPath && !board.deferComponents
+  const lowRamDevice =
+    typeof navigator !== "undefined"
+    && typeof navigator.deviceMemory === "number"
+    && navigator.deviceMemory <= 4;
+  const prefetchedComponents = componentsAssetPath && !board.deferComponents && !lowRamDevice
     ? fetchAssetBytes(componentsAssetPath, board).catch(() => null)
     : null;
   // An analytic board's renderer starts at once and its pipelines compile

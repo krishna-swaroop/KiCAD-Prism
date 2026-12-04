@@ -315,6 +315,3 @@ available.
   crates it compiles. Boards draw from bundles through
   `kicad-prism-viewer/viewer/src/analytic-board.js` (lowering pool, cache, board
   clip and renderer in the `analytic-*.js` modules beside it).
-- `frontend/public/three/` is a vendored module tree used through the import map
-  in `frontend/index.html` and imports in `frontend/public/3d-viewer.js`. Do not
-  classify files there as dead from first-party import search alone.

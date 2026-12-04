@@ -223,6 +223,13 @@ class ViewerBundleTest(unittest.TestCase):
 VIEWER = SimpleNamespace(email="viewer@example.com", role="viewer")
 
 
+def _make_request(headers: dict[str, str] | None = None):
+    from fastapi import Request
+
+    raw = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()]
+    return Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": raw})
+
+
 class RouteTest(unittest.TestCase):
     """The routes serve the analytic model; there is no mesh path behind them."""
 
@@ -230,10 +237,10 @@ class RouteTest(unittest.TestCase):
         self.enterContext(mock.patch.object(api, "get_project_for_role_or_404"))
 
     def test_an_asset_outside_the_bundle_is_not_served(self) -> None:
-        with mock.patch.object(v3d, "member") as member, self.assertRaises(HTTPException) as raised:
-            asyncio.run(api.get_webgpu_3d_asset(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, "bundle.json", VIEWER))
+        with mock.patch.object(v3d, "member_file") as member_file, self.assertRaises(HTTPException) as raised:
+            asyncio.run(api.get_webgpu_3d_asset(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, "bundle.json", _make_request(), VIEWER))
         self.assertEqual(raised.exception.status_code, 404)
-        member.assert_not_called()
+        member_file.assert_not_called()
 
     def test_status_document_and_members_come_from_the_bundle(self) -> None:
         with mock.patch.object(v3d, "status", return_value={"status": "building"}) as status:
@@ -241,16 +248,22 @@ class RouteTest(unittest.TestCase):
         status.assert_called_once_with(PROJECT_ID, COMMIT, requested_by=VIEWER.email)
         document = {"schema": v3d.DOCUMENT_SCHEMA}
         with mock.patch.object(v3d, "document", return_value=document):
-            response = asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, COMMIT, VIEWER))
+            response = asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, _make_request(), COMMIT, VIEWER))
         self.assertEqual(json.loads(response.body), document)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        with mock.patch.object(v3d, "member", return_value=(PACK_BYTES, "application/octet-stream")) as member:
-            response = asyncio.run(api.get_webgpu_3d_asset(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, f"design-bundle/{v3d.PACK}", VIEWER))
-        member.assert_called_once_with(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, v3d.PACK)
-        self.assertEqual(response.body, PACK_BYTES)
-        self.assertIn("immutable", response.headers["cache-control"])
+        self.assertEqual(response.headers["cache-control"], "no-cache")
+        self.assertIn("etag", response.headers)
+        with tempfile.TemporaryDirectory() as tmp:
+            pack_path = Path(tmp) / "board.kmpack"
+            pack_path.write_bytes(PACK_BYTES)
+            with mock.patch.object(v3d, "member_file", return_value=(pack_path, "application/octet-stream", "abc123")) as member_file:
+                response = asyncio.run(
+                    api.get_webgpu_3d_asset(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, f"design-bundle/{v3d.PACK}", _make_request(), VIEWER)
+                )
+            member_file.assert_called_once_with(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, v3d.PACK)
+            self.assertEqual(Path(response.path).read_bytes(), PACK_BYTES)
+            self.assertIn("immutable", response.headers["cache-control"])
         with mock.patch.object(v3d, "document", return_value=None), self.assertRaises(HTTPException) as raised:
-            asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, COMMIT, VIEWER))
+            asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, _make_request(), COMMIT, VIEWER))
         self.assertEqual(raised.exception.status_code, 404)
 
     def test_generate_queues_the_bundle_and_force_rebuilds_it(self) -> None:

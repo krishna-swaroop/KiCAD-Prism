@@ -134,18 +134,25 @@ def open_revision(project_id: str, commit: str | None = None, *, queue: bool = F
     bundle_key, stored_as, aliased, archive = _stored(project_id, revision_key, generator)
     bundle = rows.get_bundle(project_id, bundle_key)
     bundle_job_id = str(bundle["job_id"]) if bundle and bundle.get("job_id") else None
-    job_outline = rows.job_outline(bundle_job_id) if bundle_job_id else None
-    active = bool(job_outline and job_outline.get("status") in _ACTIVE)
     complete = archive is not None and all(
         archive.manifest["stages"][stage]["status"] != "pending" for stage in ("parse", "board", "models")
     )
+    job_outline = None
+    if bundle_job_id:
+        if complete:
+            job_outline = rows.job_outline(bundle_job_id)
+            active = bool(job_outline and job_outline.get("status") in _ACTIVE)
+        else:
+            active = rows.job_status(bundle_job_id) in _ACTIVE
+    else:
+        active = False
     if queue and not active and not complete:
         # An aliased archive's later stages are its own revision's job.
         build_commit = (bundle or {}).get("commit_sha") if aliased else key.commit
         started_job = jobs.start_design_bundle_job(project_id, commit=build_commit or key.commit, requested_by=requested_by)
         active = bool(started_job)
-        if started_job and getattr(started_job, "job_id", None):
-            bundle_job_id = str(started_job.job_id)
+        if started_job:
+            bundle_job_id = str(started_job)
     failure = None
     if not active and not complete and bundle and bundle["state"] == "failed":
         failure = str(bundle.get("error") or "the design bundle build failed")

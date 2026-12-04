@@ -279,7 +279,8 @@ def gzip_json_response(
         if etag_matches(request, etag):
             return Response(status_code=304, headers=response_headers)
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    if len(body) >= _WORKER_GZIP_JSON_BYTES and _accepts_gzip(request):
+    threshold = min(COMMIT_FILE_STREAM_BYTES, _WORKER_GZIP_JSON_BYTES)
+    if len(body) >= threshold and _accepts_gzip(request):
         body = gzip.compress(body, compresslevel=file_service.GZIP_COPY_LEVEL, mtime=0)
         response_headers["Content-Encoding"] = "gzip"
         response_headers["Vary"] = "Accept-Encoding"

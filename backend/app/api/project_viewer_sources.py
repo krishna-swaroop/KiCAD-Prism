@@ -249,7 +249,7 @@ async def get_project_viewer_support_files(
     here rather than with each document. The host loads them together with the
     document: the viewer does not repaint a sheet when they arrive afterwards.
     """
-    return await asyncio.to_thread(_support_files_response, project_id, commit, user, request)
+    return await run_bounded_io(_support_files_response, project_id, commit, user, request)
 
 
 def _support_files_response(

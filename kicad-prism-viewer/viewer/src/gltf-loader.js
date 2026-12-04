@@ -298,7 +298,8 @@ export async function parseGltfModelsBytes(bytesInput, options = {}) {
  * own frame, with the placements that draw it. Models are identical when their
  * vertices, feature ids, indices and material are; a placement is the node's
  * world transform (with the axis turn `transformPoint` applies) as three rows,
- * its component feature id, and its exact bounds in the board frame.
+ * its component feature id, and its board-frame bounds (exact for 0/90/180/270°
+ * rotations, conservative AABB otherwise).
  */
 export async function loadGltfModels(url, options = {}) {
   let bytes;

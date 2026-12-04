@@ -435,10 +435,17 @@ export class EcadViewer {
             if (stale()) return;
             await element.appendSources?.({ revisionKey, sources });
             if (stale()) return;
-            this.#refreshView();
+            // Refresh view pages and bump generation so variant sync, netclass
+            // styles, and subsheet deep-links re-run with the appended sheets.
+            this.#update({
+                ...this.#readView(element),
+                generation: this.#state.generation + 1,
+            });
         };
         return run().catch((cause: unknown) => {
-            if (!stale()) this.options.onLoadError?.(cause);
+            // Keep the already-rendered root schematic intact instead of
+            // tearing down the whole load if background subsheet append fails.
+            if (!stale()) console.warn("Failed to append schematic subsheets", cause);
         });
     }
 

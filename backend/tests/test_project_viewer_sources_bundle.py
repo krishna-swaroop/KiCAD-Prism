@@ -224,6 +224,7 @@ REQUEST_ROUTES = (
     viewer_sources.get_project_schematic,
     viewer_sources.get_project_pcb,
     viewer_sources.get_project_subsheets,
+    viewer_sources.get_project_viewer_support_files,
 )
 
 
@@ -464,9 +465,8 @@ class ViewerSourceBundleTests(_BundleFixture):
         )
 
     def test_support_files_are_the_project_file_and_its_drawing_sheet(self) -> None:
-        response = Response()
-        files = self._serve(
-            viewer_sources.get_project_viewer_support_files, commit=self.repo, response=response
+        files = subsheet_document(
+            self._serve(viewer_sources.get_project_viewer_support_files, commit=self.repo)
         )
         self.assertEqual(
             files["files"],
