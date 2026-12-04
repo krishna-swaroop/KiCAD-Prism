@@ -70,8 +70,11 @@ export interface DocumentHarness {
   name: string;
   defaults?: { awg?: number; type?: string; endAllowanceMm?: number };
   ends: { id: string; occ: string; conn: string; housing?: string; contact?: string; backshell?: string }[];
-  nodes: { id: string; kind: "breakout" | "patch"; name: string; ways?: number; plug?: string; receptacle?: string }[];
-  bundles: { id: string; a: string; b: string; lengthMm?: number }[];
+  nodes: {
+    id: string; kind: "breakout" | "patch"; name: string; ways?: number; plug?: string; receptacle?: string; pose?: FreePose;
+  }[];
+  /** `route`: 3D waypoints from `a` to `b`, mm in the root frame (D54); [] runs straight. */
+  bundles: { id: string; a: string; b: string; lengthMm?: number; route?: Point3[] }[];
   wires: {
     id: string;
     a: HarnessWireEnd;
@@ -179,6 +182,19 @@ export interface SystemView {
   counts: Record<string, number>;
   /** Present when the document has harnesses (phase 2). */
   harnesses?: ViewHarness[];
+  placement?: Placement | null;
+}
+
+/** A point in the root frame, mm. */
+export interface Point3 { x: number; y: number; z: number }
+
+/** A free pose (D50): mm, and degrees about fixed X, then Y, then Z. */
+export interface FreePose extends Point3 { rx: number; ry: number; rz: number }
+
+/** Where every occurrence sits (PHASE3-DESIGN §8): `source` says what placed it. */
+export interface Placement {
+  root: string | null;
+  occurrences: { occ: string; source: "root" | "mate" | "free" | "unplaced"; pose: FreePose & { matrix: number[] } }[];
 }
 
 export interface HarnessCavity extends ViewPin {
@@ -244,7 +260,12 @@ export interface ViewHarness {
   ends: ViewHarnessEnd[];
   nodes: { id: string; kind: "breakout" | "patch"; name: string; ways: number | null; plug: string | null;
     receptacle: string | null; used: number; assemblies: string[] }[];
-  bundles: { id: string; a: string; b: string; lengthMm: number | null; assembly: string | null; wires: string[] }[];
+  bundles: {
+    id: string; a: string; b: string; lengthMm: number | null; assembly: string | null; wires: string[];
+    routedMm?: number | null; minBendMm?: number | null; lengthSource?: "typed" | "routed" | "none";
+    /** The polyline from `a` through the route to `b` (root frame, mm); null while an anchor is unplaced. */
+    pointsMm?: [number, number, number][] | null;
+  }[];
   wires: ViewHarnessWire[];
   assemblies: { id: string; name: string; ends: string[]; nodes: string[]; segments: string[] }[];
   bom: ViewHarnessBomLine[];

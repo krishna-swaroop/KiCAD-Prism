@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+
+import type { DocumentHarness } from "../api";
+import { insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps } from "./route-edit";
+
+const harness = {
+  id: "h1", name: "H", ends: [], wires: [],
+  nodes: [{ id: "n1", kind: "breakout", name: "N1", pose: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 45 } }],
+  bundles: [{ id: "b1", a: "e1", b: "e2", route: [{ x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }] }],
+} as DocumentHarness;
+// e1 at the origin, the two waypoints, e2 at (10, 0, 0).
+const polyline: [number, number, number][] = [[0, 0, 0], [0, 10, 0], [10, 10, 0], [10, 0, 0]];
+
+describe("route edits", () => {
+  it("moves one waypoint and keeps the rest", () => {
+    expect(moveWaypointOps(harness, "h1", "b1", 1, [12.00049, 11, 0.5])).toEqual([{ op: "set-bundle-route",
+      harness: "h1", bundle: "b1", route: [{ x: 0, y: 10, z: 0 }, { x: 12, y: 11, z: 0.5 }] }]);
+    expect(moveWaypointOps(harness, "h1", "b1", 5, [0, 0, 0])).toEqual([]);
+  });
+
+  it("inserts a dragged tube's waypoint between the points around the press", () => {
+    expect(nearestSegment(polyline, [5, 10.2, 0])).toBe(1);
+    expect(insertWaypointOps(harness, "h1", "b1", polyline, [5, 10.2, 0], [5, 20, 0])[0].route).toEqual(
+      [{ x: 0, y: 10, z: 0 }, { x: 5, y: 20, z: 0 }, { x: 10, y: 10, z: 0 }]);
+    // A press on the first leg goes before every waypoint; on a straight run it starts the route.
+    expect(insertWaypointOps(harness, "h1", "b1", polyline, [0, 3, 0], [-5, 3, 0])[0].route).toEqual(
+      [{ x: -5, y: 3, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }]);
+  });
+
+  it("removes a waypoint", () => {
+    expect(removeWaypointOps(harness, "h1", "b1", 0)[0].route).toEqual([{ x: 10, y: 10, z: 0 }]);
+  });
+
+  it("moves a breakout and keeps its rotation", () => {
+    expect(moveNodeOps(harness, "h1", "n1", [1, 2, 3])).toEqual([{ op: "set-node-pose", harness: "h1", node: "n1",
+      pose: { x: 1, y: 2, z: 3, rx: 0, ry: 0, rz: 45 } }]);
+  });
+});

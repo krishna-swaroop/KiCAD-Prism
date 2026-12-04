@@ -1,0 +1,80 @@
+/**
+ * Route gestures in the 3D tab (D54, D59) as ops: a waypoint dragged, a tube
+ * dragged (a new waypoint where it was pressed), a waypoint removed, a breakout
+ * moved. Routes are waypoints only; the anchors at both ends come from the engine.
+ */
+import type { DocumentHarness, Point3 } from "../api";
+
+type Vec = [number, number, number];
+type Op = Record<string, unknown>;
+
+const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
+const point = ([x, y, z]: Vec): Point3 => ({ x: round(x), y: round(y), z: round(z) });
+
+function distanceToSegment(p: Vec, a: Vec, b: Vec): number {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const length = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  const t = length > 0 ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length)) : 0;
+  return Math.hypot(ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]);
+}
+
+/** The polyline segment nearest `at`: segment `i` runs from point `i` to point `i + 1`. */
+export function nearestSegment(polyline: readonly Vec[], at: Vec): number {
+  let best = 0;
+  let bestDistance = Infinity;
+  for (let i = 0; i + 1 < polyline.length; i += 1) {
+    const distance = distanceToSegment(at, polyline[i], polyline[i + 1]);
+    if (distance < bestDistance) {
+      best = i;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function routeOf(harness: DocumentHarness | undefined, bundle: string): Point3[] {
+  return [...(harness?.bundles.find((b) => b.id === bundle)?.route ?? [])];
+}
+
+function setRoute(harness: string, bundle: string, route: Point3[]): Op[] {
+  return [{ op: "set-bundle-route", harness, bundle, route }];
+}
+
+/** Waypoint `index` moved to `to`. */
+export function moveWaypointOps(harness: DocumentHarness | undefined, harnessId: string, bundle: string,
+  index: number, to: Vec): Op[] {
+  const route = routeOf(harness, bundle);
+  if (index < 0 || index >= route.length) return [];
+  route[index] = point(to);
+  return setRoute(harnessId, bundle, route);
+}
+
+/**
+ * A tube pressed at `from` and released at `to`: a new waypoint at `to`, in the
+ * route where the press was (between the polyline points around it).
+ */
+export function insertWaypointOps(harness: DocumentHarness | undefined, harnessId: string, bundle: string,
+  polyline: readonly Vec[], from: Vec, to: Vec): Op[] {
+  if (polyline.length < 2) return [];
+  const route = routeOf(harness, bundle);
+  route.splice(nearestSegment(polyline, from), 0, point(to));
+  return setRoute(harnessId, bundle, route);
+}
+
+/** Waypoint `index` taken out of the route. */
+export function removeWaypointOps(harness: DocumentHarness | undefined, harnessId: string, bundle: string,
+  index: number): Op[] {
+  const route = routeOf(harness, bundle);
+  if (index < 0 || index >= route.length) return [];
+  route.splice(index, 1);
+  return setRoute(harnessId, bundle, route);
+}
+
+/** A breakout or patch node moved to `to`, keeping its rotation. */
+export function moveNodeOps(harness: DocumentHarness | undefined, harnessId: string, node: string, to: Vec): Op[] {
+  const pose = harness?.nodes.find((n) => n.id === node)?.pose;
+  const [x, y, z] = to.map(round);
+  return [{ op: "set-node-pose", harness: harnessId, node,
+    pose: { x, y, z, rx: pose?.rx ?? 0, ry: pose?.ry ?? 0, rz: pose?.rz ?? 0 } }];
+}

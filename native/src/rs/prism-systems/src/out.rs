@@ -416,6 +416,8 @@ pub struct BundleOut {
     pub routed_mm: Option<f64>,
     /// The route's tightest turn radius (D56); null when it has no bend or is not routed.
     pub min_bend_mm: Option<f64>,
+    /// The polyline from `a` through the route to `b`, root frame, mm; null while an anchor is not placed.
+    pub points_mm: Option<Vec<[f64; 3]>>,
     /// Which length wires use: `typed`, `routed` or `none`.
     pub length_source: &'static str,
     pub assembly: Option<String>,

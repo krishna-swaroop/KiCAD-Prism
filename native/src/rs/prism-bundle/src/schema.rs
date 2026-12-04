@@ -2,7 +2,7 @@
 //!
 //! The 35 Prism roots in `native/contracts/generated/schema/` are compiled
 //! from TypeSpec and committed. This crate carries a byte-identical copy in
-//! `schema/` (a test checks it against the committed files), because the
+//! `schema/` (`scripts/contracts/build.mjs` writes both; a test checks them), because the
 //! worker image builds `prism-kicad` from `native/src/rs` alone. Every schema
 //! is registered under its `$id`, so the manifest's embedded generator and
 //! effective-config roots resolve by id (bundle-format.md §9 step 3).

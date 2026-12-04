@@ -4,7 +4,8 @@
  * occurrence: the viewer loads each model key's GLB once and draws all its
  * bodies as instances of it, at `matrix × toBody`.
  */
-import type { Matrix4, SceneBody, SystemScene } from "../api";
+import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
+import { matrixToQuat, type QuatPose } from "./pose";
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
 
@@ -19,7 +20,10 @@ export interface DescriptorOccurrence {
   worldMatrix: Matrix4;
   boundsMm: null;
   restricted: false;
-  movable: false;
+  /** A free or unplaced top-level body: the gizmo moves it, and its board with it. */
+  movable: boolean;
+  /** Where it sits, for the gizmo; only on movable bodies. */
+  pose?: QuatPose & { source: "default" };
   explode: null;
 }
 
@@ -44,20 +48,75 @@ export interface DescriptorAsset {
   bundleToBoard: null;
 }
 
-/** A board occurrence's path: its body's id with this suffix. */
-export const BOARD_SUFFIX = "#board";
+/** A board occurrence's path: its body's id with this suffix, so a move of the body carries the board. */
+export const BOARD_SUFFIX = "/board";
 
 /** The body a viewer occurrence key belongs to: a board occurrence maps to its body. */
 export function bodyId(key: string): string {
   return key.endsWith(BOARD_SUFFIX) ? key.slice(0, -BOARD_SUFFIX.length) : key;
 }
 
+/** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
+export interface DescriptorHarness {
+  harness: string;
+  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean }[];
+  handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
+}
+
 export interface SystemSceneDescriptor {
   schema: typeof SYSTEM_SCENE_SCHEMA;
   occurrences: (DescriptorOccurrence | DescriptorBoard)[];
   assets: DescriptorAsset[];
-  harnesses: [];
-  showHarnesses: false;
+  harnesses: DescriptorHarness[];
+  showHarnesses: boolean;
+}
+
+/** A tube's drawn radius, mm: a display size, not a bundle OD. */
+export const TUBE_RADIUS_MM = 1.5;
+
+/** A waypoint handle's id: its bundle and its index in the route. */
+export function waypointId(bundle: string, index: number): string {
+  return `${bundle}:${index}`;
+}
+
+/** The bundle and route index a waypoint handle names; null for another handle. */
+export function parseWaypoint(id: string): { bundle: string; index: number } | null {
+  const at = id.lastIndexOf(":");
+  const index = Number(id.slice(at + 1));
+  return at > 0 && Number.isInteger(index) ? { bundle: id.slice(0, at), index } : null;
+}
+
+/** Whether the gizmo moves this body: a top-level one that no mate places and that is not the root. */
+export function isMovable(body: SceneBody): boolean {
+  return body.path.length <= 1 && (body.source === "free" || body.source === "unplaced");
+}
+
+/** Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles. */
+export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null): DescriptorHarness[] {
+  const out: DescriptorHarness[] = [];
+  const docs = new Map(document.map((d) => [d.id, d]));
+  for (const h of view) {
+    const doc = docs.get(h.id);
+    const segments: DescriptorHarness["segments"] = [];
+    const handles: DescriptorHarness["handles"] = [];
+    for (const bundle of h.bundles) {
+      const points = bundle.pointsMm;
+      if (!points || points.length < 2) continue;
+      segments.push({ id: bundle.id, samplesMm: points.flat(), radiusMm: TUBE_RADIUS_MM,
+        selected: selected === `${h.id}/${bundle.id}` });
+      points.slice(1, -1).forEach((at, index) => {
+        const id = waypointId(bundle.id, index);
+        handles.push({ id, kind: "waypoint", positionMm: at, selected: selected === `${h.id}/${id}` });
+      });
+    }
+    for (const node of doc?.nodes ?? []) {
+      if (!node.pose) continue;
+      handles.push({ id: node.id, kind: "branch-point", positionMm: [node.pose.x, node.pose.y, node.pose.z],
+        selected: selected === `${h.id}/${node.id}` });
+    }
+    if (segments.length > 0 || handles.length > 0) out.push({ harness: h.id, segments, handles });
+  }
+  return out;
 }
 
 /** The bodies drawn with each model, by model key; bodies without a model (or a known one) draw nothing. */
@@ -72,7 +131,7 @@ export function modelInstances(scene: SystemScene): Map<string, SceneBody[]> {
   return out;
 }
 
-export function buildSceneDescriptor(scene: SystemScene): SystemSceneDescriptor {
+export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHarness[] = []): SystemSceneDescriptor {
   const occurrences: (DescriptorOccurrence | DescriptorBoard)[] = [];
   const assets: DescriptorAsset[] = [];
   for (const [key, bodies] of modelInstances(scene)) {
@@ -85,6 +144,7 @@ export function buildSceneDescriptor(scene: SystemScene): SystemSceneDescriptor 
           boundsMm: null, restricted: false, movable: false, explode: null,
         });
       }
+      const movable = isMovable(body);
       occurrences.push({
         path: body.id,
         label: body.name,
@@ -94,12 +154,13 @@ export function buildSceneDescriptor(scene: SystemScene): SystemSceneDescriptor 
         worldMatrix: body.matrix,
         boundsMm: null,
         restricted: false,
-        movable: false,
+        movable,
+        ...(movable ? { pose: { ...matrixToQuat(body.matrix), source: "default" as const } } : {}),
         explode: null,
       });
     }
   }
-  return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets, harnesses: [], showHarnesses: false };
+  return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets, harnesses, showHarnesses: harnesses.length > 0 };
 }
 
 /** The sheet's occurrence a body belongs to: the top of its path. */

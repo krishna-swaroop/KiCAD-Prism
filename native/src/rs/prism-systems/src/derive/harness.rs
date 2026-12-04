@@ -642,6 +642,7 @@ impl Pass<'_, '_, '_> {
                 length_mm: b.length_mm,
                 routed_mm: self.routed.get(&b.id).and_then(|r| r.routed_mm),
                 min_bend_mm: self.routed.get(&b.id).and_then(|r| r.min_bend_mm),
+                points_mm: self.routed.get(&b.id).and_then(|r| r.points.clone()),
                 length_source: self.lengths.get(&b.id).map_or("none", |l| l.1),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
                 wires: wires

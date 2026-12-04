@@ -241,7 +241,7 @@ export function SystemPage({ user }: { user: User | null }) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <PageTabs record={record} tabs={harnessTabs} />
             {harnessTabs.scene ? (
-              <System3d record={record} selected={selected} onSelect={setSelected} />
+              <System3d record={record} view={view.data} selected={selected} onSelect={setSelected} canEdit={canEdit} onApply={apply} />
             ) : activeTab ? (
               <HarnessPage record={record} view={view.data} tabs={harnessTabs} canEdit={canEdit} selected={selected}
                 onSelect={setSelected} onApply={apply} />

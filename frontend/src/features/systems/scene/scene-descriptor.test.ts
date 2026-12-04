@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Matrix4, SceneBody, SystemScene } from "../api";
+import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, bodyId, buildSceneDescriptor, type DescriptorOccurrence, modelInstances, SYSTEM_SCENE_SCHEMA,
+  bodyForSelection, bodyId, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, modelInstances,
+  parseWaypoint, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
 const modelled = (occurrences: { kind: string }[]) => occurrences.filter((o): o is DescriptorOccurrence => o.kind === "body");
@@ -77,8 +78,8 @@ describe("system scene descriptor", () => {
       { assetId: "carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
     ]);
     const boards = descriptor.occurrences.filter((o) => o.kind === "board");
-    expect(boards.map((o) => [o.path, o.assetId, o.worldMatrix])).toEqual([["carrier#board", "carrier", translate(0, 0, 0)]]);
-    expect(bodyId("carrier#board")).toBe("carrier");
+    expect(boards.map((o) => [o.path, o.assetId, o.worldMatrix])).toEqual([["carrier/board", "carrier", translate(0, 0, 0)]]);
+    expect(bodyId("carrier/board")).toBe("carrier");
     expect(bodyId("som-1")).toBe("som-1");
   });
 
@@ -94,5 +95,45 @@ describe("system scene descriptor", () => {
     expect(bodyForSelection(nested, "bare")).toBeNull();
     expect(bodyForSelection(nested, "c1")).toBeNull();
     expect(bodyForSelection(nested, null)).toBeNull();
+  });
+
+  it("lets the gizmo move a free or unplaced top-level body, posed where it sits", () => {
+    const free = { ...body("dev", "som", translate(5, 6, 7)), source: "free" as const };
+    const inner = { ...body("pkg/inner", "som", translate(0, 0, 0), ["pkg", "inner"]), source: "free" as const };
+    const occurrences = modelled(buildSceneDescriptor(scene([free, inner])).occurrences);
+    const dev = occurrences.find((o) => o.path === "dev");
+    expect(dev?.movable).toBe(true);
+    expect(dev?.pose?.translationMm).toEqual([5, 6, 7]);
+    expect(dev?.pose?.rotation).toEqual([0, 0, 0, 1]);
+    expect(occurrences.find((o) => o.path === "pkg/inner")?.movable).toBe(false);
+  });
+});
+
+describe("harness tubes", () => {
+  const view = [{
+    id: "h1", name: "H", ends: [], wires: [], assemblies: [], bom: [],
+    nodes: [{ id: "n1", kind: "breakout", name: "N1", ways: null, plug: null, receptacle: null, used: 0, assemblies: [] }],
+    bundles: [
+      { id: "b1", a: "e1", b: "n1", lengthMm: null, assembly: null, wires: [],
+        pointsMm: [[0, 0, 0], [0, 10, 0], [5, 10, 0]] },
+      { id: "b2", a: "n1", b: "e2", lengthMm: null, assembly: null, wires: [], pointsMm: null },
+    ],
+  }] as ViewHarness[];
+  const doc = [{ id: "h1", name: "H", ends: [], wires: [], bundles: [],
+    nodes: [{ id: "n1", kind: "breakout", name: "N1", pose: { x: 5, y: 10, z: 0, rx: 0, ry: 0, rz: 0 } }] }] as DocumentHarness[];
+
+  it("draws a bundle with a polyline as a tube with a handle per waypoint, and placed breakouts", () => {
+    const [h] = harnessDescriptors(view, doc, "h1/b1:0");
+    expect(h.segments).toEqual([{ id: "b1", samplesMm: [0, 0, 0, 0, 10, 0, 5, 10, 0], radiusMm: TUBE_RADIUS_MM, selected: false }]);
+    expect(h.handles).toEqual([
+      { id: waypointId("b1", 0), kind: "waypoint", positionMm: [0, 10, 0], selected: true },
+      { id: "n1", kind: "branch-point", positionMm: [5, 10, 0], selected: false },
+    ]);
+    expect(buildSceneDescriptor(scene([]), [h]).showHarnesses).toBe(true);
+  });
+
+  it("reads a waypoint handle back to its bundle and index", () => {
+    expect(parseWaypoint(waypointId("b-1", 3))).toEqual({ bundle: "b-1", index: 3 });
+    expect(parseWaypoint("n1")).toBeNull();
   });
 });

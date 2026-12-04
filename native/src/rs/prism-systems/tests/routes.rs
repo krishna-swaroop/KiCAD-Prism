@@ -106,6 +106,22 @@ fn an_empty_route_runs_straight_between_the_connector_datums() {
 }
 
 #[test]
+fn an_unrouted_bundle_draws_straight_but_has_no_routed_length() {
+    let (doc, sources) = routed(json!([]));
+    let b = &view(&doc, &sources)["harnesses"][0]["bundles"][0];
+    assert_eq!(b["routedMm"], Value::Null);
+    assert_eq!(b["lengthSource"], "none");
+    let points = b["pointsMm"].as_array().unwrap();
+    assert_eq!(points.len(), 2);
+    let gap: f64 = (0..3)
+        .map(|k| points[1][k].as_f64().unwrap() - points[0][k].as_f64().unwrap())
+        .map(|d| d * d)
+        .sum::<f64>()
+        .sqrt();
+    assert!((gap - 48.4).abs() < 1e-6, "{gap}");
+}
+
+#[test]
 fn waypoints_give_the_polyline_length_and_its_tightest_turn() {
     let (doc, sources) = routed(json!([
         { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": detour() }
@@ -114,6 +130,11 @@ fn waypoints_give_the_polyline_length_and_its_tightest_turn() {
     let b = &view(&doc, &sources)["harnesses"][0]["bundles"][0];
     close(&b["routedMm"], 88.4);
     close(&b["minBendMm"], 4.2);
+    // Both anchors and every waypoint, in order.
+    assert_eq!(
+        b["pointsMm"].as_array().unwrap().len(),
+        detour().as_array().unwrap().len() + 2
+    );
 }
 
 #[test]
@@ -153,6 +174,7 @@ fn an_unplaced_occurrence_anchors_nothing() {
     let v = view(&doc, &sources);
     let h = &v["harnesses"][0];
     assert_eq!(h["bundles"][0]["routedMm"], Value::Null);
+    assert_eq!(h["bundles"][0]["pointsMm"], Value::Null);
     assert_eq!(h["bundles"][0]["lengthSource"], "none");
     assert_eq!(h["wires"][0]["lengthMm"], Value::Null);
     assert_eq!(h["wires"][0]["lengthSource"], "none");

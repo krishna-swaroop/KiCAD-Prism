@@ -6,13 +6,14 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 
 import type {
-  DocumentHarness, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
+  DocumentHarness, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
 import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties";
 import { ExportProperties } from "./export-properties";
 import { FindingsList } from "./findings-list";
+import { PoseFields } from "./pose-fields";
 import { NameField } from "./port-parts";
 import { SubportProperties } from "./subport-properties";
 
@@ -31,9 +32,9 @@ function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
-function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
+function OccurrenceProperties({ occurrence, findings, canEdit, onApply, placement }: {
   occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean;
-  onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; placement: Placement | null | undefined;
 }) {
   const follow = occurrence.kind === "board" && occurrence.source.follow === true;
   return (
@@ -65,6 +66,7 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply }: {
           </ul>
         </section>
       ) : null}
+      <PoseFields occ={occurrence.id} placement={placement} canEdit={canEdit} onApply={onApply} />
       <FindingsList findings={findings} canEdit={canEdit} onApply={onApply} />
     </div>
   );
@@ -221,7 +223,8 @@ export function SystemProperties(props: SystemPropertiesProps) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {occurrence ? (
-          <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply} />
+          <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply}
+            placement={view?.placement} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}
             pair={<MatePair key={connection.id} connection={connection} a={portOf(connection.a.occ, connection.a.conn)?.part ?? null}
