@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemView, ViewConnection, ViewOccurrence } from "../api";
-import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry } from "./geometry";
+import { annotationAt, entryAt, itemAt, laneRoutes, pinAt, route, sheetGeometry } from "./geometry";
 
 function occurrence(id: string, connectors: string[], kind: ViewOccurrence["kind"] = "board"): ViewOccurrence {
   return {
@@ -93,6 +93,22 @@ describe("hit tests", () => {
     const points = route({ end: { x: 0, y: 0 }, side: "right" }, { end: { x: 20, y: 10 }, side: "left" });
     expect(points[0]).toEqual({ x: 0, y: 0 });
     expect(points.at(-1)).toEqual({ x: 20, y: 10 });
+  });
+
+  it("gives parallel mates their own vertical runs, never one shared line", () => {
+    const pair = (y1: number, y2: number) => [
+      { end: { x: 0, y: y1 }, side: "right" as const }, { end: { x: 100, y: y2 }, side: "left" as const },
+    ] as [{ end: { x: number; y: number }; side: "right" }, { end: { x: number; y: number }; side: "left" }];
+    const routes = laneRoutes([pair(80, 20), pair(82.54, 22.54), pair(85.08, 25.08)]);
+    const verticals = routes.map((points) => {
+      const i = points.findIndex((p, k) => k > 0 && p.x === points[k - 1].x && p.y !== points[k - 1].y);
+      return { x: points[i].x, lo: Math.min(points[i].y, points[i - 1].y), hi: Math.max(points[i].y, points[i - 1].y) };
+    });
+    expect(new Set(verticals.map((v) => v.x)).size).toBe(3);
+    for (const [i, u] of verticals.entries()) {
+      for (const v of verticals.slice(i + 1)) expect(Math.abs(u.x - v.x)).toBeGreaterThanOrEqual(2.54 - 1e-9);
+    }
+    expect(routes.every((points) => points[0].x === 0 && points.at(-1)!.x === 100)).toBe(true);
   });
 });
 
