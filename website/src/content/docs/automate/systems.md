@@ -33,6 +33,7 @@ Each step with each tool:
 | Dry run | `apply_system_ops` with `dry_run` | `prism systems apply SYSTEM PLAN --dry-run --json` | `POST /systems/{id}/ops` with `"dryRun": true` |
 | Apply | `apply_system_ops` | `prism systems apply SYSTEM PLAN --revision N` | `POST /systems/{id}/ops` |
 | Trace a pin | `trace_system_net` | `prism systems trace SYSTEM occ/conn/pin` | `GET /systems/{id}/trace?pin=` |
+| Read the 3D scene | `system_scene` | `prism systems scene SYSTEM` | `GET /systems/{id}/scene` |
 
 Every write names the revision it was planned against: `revision` for MCP, `--revision` for the command, an `If-Match` header with the system's `ETag` for the API.
 
@@ -187,6 +188,35 @@ Each end lists `proposals`: housings the catalog pairs with the board connector,
 | `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard, a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
 
 Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
+
+## Read the 3D scene
+
+`GET /api/v1/systems/{id}/scene` (`system_scene`, `prism systems scene SYSTEM`) gives what a 3D viewer draws: each model once, and every body's pose. Pass `revision` to refuse the read (412) if the system moved on since you read it.
+
+```json
+{
+  "systemId": "sys_…", "revision": 7, "status": "ready", "root": "carrier",
+  "models": { "board:p1@4f2c…": { "url": "/api/v1/projects/p1/webgpu-3d/assets/…/components.glb",
+                                  "bundleUrl": "/api/v1/projects/p1/webgpu-3d/analytic?commit=4f2c…",
+                                  "toBody": [1000, 0, 0, 0, 0, 0, 1000, 0, 0, -1000, 0, 0, 0, 0, -1.595, 1] } },
+  "bodies": [ { "id": "carrier", "path": ["carrier"], "name": "Carrier", "kind": "board", "source": "root",
+                "model": "board:p1@4f2c…", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `models` | one entry per board commit (`board:project@commit`) or device revision (`device:component@revision`); occurrences of the same source share it |
+| `url` | the GLB. A board's is its parts as KiCad exports them (no board body: `bundleUrl` is the board 3D tab's document with the board itself); a device's is its STEP converted by the catalog |
+| `toBody` | column-major 4×4 from the GLB's own coordinates (glTF axes and units as the file stores them, before any loader turns Y up into Z up) to the body frame, mm |
+| `bodies[].path` | occurrence ids from the top; inside a package, `[package, inner, …]` |
+| `bodies[].source` | `root`, `mate` (placed through a mate's datums), `free` (its `set-pose`) or `unplaced` |
+| `bodies[].model` | a key of `models`; `null` while it is being prepared or when there is none |
+| `bodies[].matrix` | column-major 4×4 from the body frame to the root's body frame, mm |
+
+The body frame is right-handed: X right, Y up, Z out of the top copper, millimetres. A board's z = 0 is its top: KiCad's parts GLB is in metres, Y up, with KiCad's own x and y, and `toBody` lifts it so top-side parts sit at z = 0. KiCad seats every part 0.05 mm proud of its copper, so bottom-side parts sit slightly further below the top than the board thickness (1.68 mm on a 1.6 mm board). A device's frame is its footprint's, with Y up; `toBody` applies the footprint's 3D model offset, rotation and scale as KiCad does.
+
+`status` is `pending` (HTTP 202 with `Retry-After`) while a board's bundle or a device's model conversion is under way; those bodies have `model: null` until then. A package body draws its release's frozen scene once releases carry one.
 
 ## When a write is refused
 

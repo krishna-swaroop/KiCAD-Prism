@@ -7178,6 +7178,33 @@ class SystemReleasePage(TypedDict, total=True):
     items: list[SystemRelease]
 
 
+class SystemScene(TypedDict, total=True):
+    """A system's 3D scene (PHASE3-DESIGN §8): each distinct model once, keyed so equal sources share it, and
+every body's pose in the root's body frame."""
+    bodies: list[SystemSceneBody]
+    models: dict[str, SystemSceneModel]
+    revision: int
+    root: str | None
+    status: str
+    systemId: str
+
+
+class SystemSceneBody(TypedDict, total=True):
+    id: str
+    kind: str
+    matrix: list[float]
+    model: str | None
+    name: str
+    path: list[str]
+    source: str
+
+
+class SystemSceneModel(TypedDict, total=False):
+    bundleUrl: str | None
+    toBody: list[float]
+    url: str
+
+
 class SystemTrace(TypedDict, total=True):
     members: list[dict[str, Any]]
     net: dict[str, Any] | None
@@ -10135,6 +10162,15 @@ class GeneratedClient:
             "/api/v1/systems/{system_id}/changes",
             path_params={"system_id": system_id},
             query={"occurrence": occurrence},
+        )
+
+    def get_system_scene(self, system_id: str, *, revision: int | None = None) -> SystemScene:
+        """A system's 3D scene: models and body poses"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/scene",
+            path_params={"system_id": system_id},
+            query={"revision": revision},
         )
 
     def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:

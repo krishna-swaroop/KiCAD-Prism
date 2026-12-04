@@ -209,6 +209,34 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.assertFalse(pending(first.json()), first.json())
         return first.json()
 
+    def assert_scene(self, view: dict) -> None:
+        from app.systems import scene as system_scene
+
+        response = self.client.get(f"/api/systems/{self.system_id}/scene")
+        if response.status_code == 202:
+            self.build_queued()
+            response = self.client.get(f"/api/systems/{self.system_id}/scene")
+        self.assertEqual(response.status_code, 200, response.text)
+        scene = response.json()
+        self.assertEqual((scene["status"], scene["root"]), ("ready", view["placement"]["root"]))
+        boards = {f"board:p-base@{self.base_commit}", f"board:p-top@{self.top_f0}"}
+        self.assertEqual(set(scene["models"]), boards)
+        for key, model in scene["models"].items():
+            project = key.split(":")[1].split("@")[0]
+            self.assertRegex(model["url"], rf"^/api/v1/projects/{project}/webgpu-3d/assets/[^/]+/[^/]+/"
+                                           r"design-bundle/viewer/models/components\.glb$")
+            self.assertTrue(model["bundleUrl"].startswith(f"/api/v1/projects/{project}/webgpu-3d/analytic"))
+            # The fixtures author no stackup: KiCad's default one on a 1.6 mm board puts top parts at 1.595 mm.
+            self.assertEqual(model["toBody"], system_scene.board_to_body(
+                {"present": False, "boardThicknessNm": 1600000, "layers": []}))
+        placed = {p["occ"]: p for p in view["placement"]["occurrences"]}
+        self.assertEqual([(b["id"], b["kind"], b["source"], b["model"]) for b in scene["bodies"]],
+                         [("base", "board", "root", f"board:p-base@{self.base_commit}"),
+                          ("top", "board", placed["top"]["source"], f"board:p-top@{self.top_f0}")])
+        for body in scene["bodies"]:
+            self.assertEqual(body["matrix"], [0.0 if abs(v) < 1e-12 else round(v, 9)
+                                              for v in placed[body["id"]]["pose"]["matrix"]])
+
     # -- the journey
 
     def test_two_boards_mate_through_the_catalog_and_follow_a_new_commit(self) -> None:
@@ -248,6 +276,10 @@ class SystemsEndToEndTests(unittest.TestCase):
 
         traced = self.client.get(f"/api/systems/{self.system_id}/trace", params={"pin": "base/J1/A01"}).json()
         self.assertIn(("top", "J1", "A01"), {(m["occ"], m["conn"], m["number"]) for m in traced["members"]})
+
+        # The 3D scene (P3-04): each board commit's parts GLB once, from its design bundle, and the bodies as the
+        # view's placement puts them. The fixture parts have no datums, so the top is left unplaced.
+        self.assert_scene(view)
 
         # The ICD of this revision: one pin row per mated pin.
         from app.systems import icd, icd_job
