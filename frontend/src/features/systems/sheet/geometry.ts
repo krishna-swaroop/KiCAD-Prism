@@ -51,6 +51,8 @@ export interface SheetWire {
   points: Point[];
   mark: Point;
   status: string;
+  /** Where the wire turns across: dragging that run sideways moves it. */
+  turnX: number;
 }
 
 /** A harness (phase 2): a cable from each end's connector to one mark carrying its name. */
@@ -244,13 +246,23 @@ function stubOf(pin: { end: Point; side: Side }): Point {
  * would overlap or touch another's vertical moves one pitch at a time, nearest
  * first, so every wire stays traceable from end to end.
  */
-export function laneRoutes(pairs: [{ end: Point; side: Side }, { end: Point; side: Side }][]): Point[][] {
+export function laneRoutes(pairs: [{ end: Point; side: Side }, { end: Point; side: Side }][],
+  fixed: (number | undefined)[] = []): { points: Point[]; turnX: number }[] {
   const taken: { x: number; lo: number; hi: number }[] = [];
-  const order = pairs.map((pair, index) => {
+  const spans = pairs.map((pair, index) => {
     const [p1, p2] = pair.map(stubOf);
     return { index, mid: snap((p1.x + p2.x) / 2), lo: Math.min(p1.y, p2.y), hi: Math.max(p1.y, p2.y) };
-  }).sort((u, v) => u.mid - v.mid || u.lo - v.lo || u.index - v.index);
+  });
   const turns = new Array<number>(pairs.length);
+  // A turn the author placed stays where it is; the others keep clear of it.
+  for (const { index, lo, hi } of spans) {
+    const x = fixed[index];
+    if (x === undefined) continue;
+    turns[index] = x;
+    if (lo !== hi) taken.push({ x, lo, hi });
+  }
+  const order = spans.filter((span) => fixed[span.index] === undefined)
+    .sort((u, v) => u.mid - v.mid || u.lo - v.lo || u.index - v.index);
   for (const { index, mid, lo, hi } of order) {
     const clashes = (x: number) => taken.some((t) => Math.abs(t.x - x) < GRID && t.lo <= hi + GRID && lo <= t.hi + GRID);
     let x = mid;
@@ -260,7 +272,46 @@ export function laneRoutes(pairs: [{ end: Point; side: Side }, { end: Point; sid
     if (lo !== hi) taken.push({ x, lo, hi });
     turns[index] = x;
   }
-  return pairs.map(([a, b], index) => route(a, b, turns[index]));
+  return pairs.map(([a, b], index) => ({ points: route(a, b, turns[index]), turnX: turns[index] }));
+}
+
+/** The point of an orthogonal polyline nearest `at`, on the grid. */
+export function nearestOn(points: Point[], at: Point): Point {
+  let best = { d: Infinity, p: points[0] };
+  for (let i = 1; i < points.length; i += 1) {
+    const [p, q] = [points[i - 1], points[i]];
+    const c = p.y === q.y
+      ? { x: snapWithin(at.x, p.x, q.x), y: p.y }
+      : { x: p.x, y: snapWithin(at.y, p.y, q.y) };
+    const d = Math.hypot(c.x - at.x, c.y - at.y);
+    if (d < best.d) best = { d, p: c };
+  }
+  return best.p;
+}
+
+/** `value` on the grid, kept between `a` and `b`. */
+function snapWithin(value: number, a: number, b: number): number {
+  return Math.min(Math.max(snap(value), Math.min(a, b)), Math.max(a, b));
+}
+
+/** A mate's shape the author set on the sheet (cosmetic; the engine never reads it). */
+export interface WireLayout {
+  turnX?: number;
+  mark?: Point;
+}
+
+/** The drag handle of a mate under `at`: its mark, else the run where it turns across. */
+export function wireHandleAt(geometry: SheetGeometry, at: Point): { id: string; part: "mark" | "turn" } | null {
+  for (const wire of geometry.wires) {
+    if (Math.hypot(wire.mark.x - at.x, wire.mark.y - at.y) <= 2) return { id: wire.id, part: "mark" };
+  }
+  for (const wire of geometry.wires) {
+    const turn = wire.points.findIndex((p, i) => i > 0 && p.x === wire.turnX && wire.points[i - 1].x === wire.turnX);
+    if (turn < 0) continue;
+    const [p, q] = [wire.points[turn - 1], wire.points[turn]];
+    if (Math.abs(at.x - p.x) <= 0.8 && at.y >= Math.min(p.y, q.y) && at.y <= Math.max(p.y, q.y)) return { id: wire.id, part: "turn" };
+  }
+  return null;
 }
 
 /** The middle of the longest horizontal run: where the mate mark and the id go. */
@@ -361,14 +412,18 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...connections.map((c) => ({ kind: "wire" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: SheetPin; b: SheetPin } => p.a != null && p.b != null);
-  const routes = laneRoutes(placed.map((p) => [p.a, p.b]));
+  const shapeOf = (p: (typeof placed)[number]) =>
+    (p.kind === "wire" ? document.layout?.[p.c.id] : undefined) as WireLayout | undefined;
+  const routes = laneRoutes(placed.map((p) => [p.a, p.b]), placed.map((p) => shapeOf(p)?.turnX));
 
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];
   placed.forEach((p, i) => {
-    const points = routes[i];
-    if (p.kind === "wire") wires.push({ id: p.c.id, points, mark: markOf(points), status: p.c.status });
-    else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
+    const { points, turnX } = routes[i];
+    const mark = shapeOf(p)?.mark;
+    if (p.kind === "wire") {
+      wires.push({ id: p.c.id, points, mark: mark ? nearestOn(points, mark) : markOf(points), status: p.c.status, turnX });
+    } else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
   });
 
   const cables: SheetCable[] = [];

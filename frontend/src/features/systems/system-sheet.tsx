@@ -5,8 +5,9 @@ import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView } from "./api";
-import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetPin } from "./sheet/geometry";
+import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetGeometry, type SheetPin, type WireLayout } from "./sheet/geometry";
 import { SheetSvg } from "./sheet/sheet-svg";
+import { useWireReshape, type WireGesture } from "./sheet/use-wire-reshape";
 import { SCH } from "./sheet/theme";
 
 export type SheetTool = "select" | "mate" | "harness" | "unfold" | "group" | "export" | "add";
@@ -26,7 +27,8 @@ const CLICK_SLOP = 4;
 
 type Gesture =
   | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
-  | { kind: "move"; id: string; from: Point; origin: Point; moved: boolean };
+  | { kind: "move"; id: string; from: Point; origin: Point; moved: boolean }
+  | WireGesture;
 
 export interface FindTarget {
   label: string;
@@ -45,6 +47,8 @@ interface SystemSheetProps {
   /** While the Add tool holds a pick, a click places it here (millimetres). */
   onPlace: ((at: Point) => void) | null;
   onMove: (id: string, at: Point) => void;
+  /** Store a mate's drawn shape (cosmetic), or with null go back to the drawn default. */
+  onReshape: (id: string, shape: WireLayout | null) => void;
   onMate: (a: SheetPin, b: SheetPin) => void;
   /** A new harness between two connectors (cable connectors too). */
   onHarness: (a: SheetPin, b: SheetPin) => void;
@@ -75,7 +79,7 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onMate, onHarness, onUnfold, onGroup, onExport, findOpen,
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onReshape, onMate, onHarness, onUnfold, onGroup, onExport, findOpen,
     onFindOpenChange, fitRequest } = props;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -83,6 +87,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const [moved, setMoved] = useState<{ camera: Camera; fit: number } | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const [drag, setDrag] = useState<{ id: string; at: Point; revision: number } | null>(null);
+  const wires = useWireReshape(record.revision, onReshape);
   const [heldPin, setMateFrom] = useState<SheetPin | null>(null);
   // A wire in progress belongs to the Mate or Harness tool; switching tools drops it.
   const mateFrom = tool === "mate" || tool === "harness" ? heldPin : null;
@@ -98,9 +103,11 @@ export function SystemSheet(props: SystemSheetProps) {
 
   // A drag shows at its new place until the record that stores it arrives.
   const shownDrag = drag && drag.revision === record.revision ? drag : null;
-  const document = useMemo(() => (shownDrag
-    ? { ...record.document, layout: { ...record.document.layout, [shownDrag.id]: shownDrag.at } }
-    : record.document), [record.document, shownDrag]);
+  const shaped = wires.apply(record.document.layout);
+  const document = useMemo(() => {
+    const layout = shownDrag ? { ...shaped, [shownDrag.id]: shownDrag.at } : shaped;
+    return layout === record.document.layout ? record.document : { ...record.document, layout };
+  }, [record.document, shownDrag, shaped]);
   const geometry = useMemo(() => sheetGeometry(document, view), [document, view]);
 
   useEffect(() => {
@@ -166,17 +173,6 @@ export function SystemSheet(props: SystemSheetProps) {
     setPicked(pins.size ? { occ: entry.occ, conn: entry.conn, pins: order.filter((p) => pins.has(p)), last: entry.pin } : null);
   };
 
-  /** What the Export tool exports at `at`: a sub-port branch, else a connector pin. */
-  const exportTarget = (at: Point): { end: ConnectionEnd; name: string } | null => {
-    const branch = geometry.groups.find((g) => g.id === annotationAt(geometry, at));
-    if (branch) {
-      const name = record.document.subports?.find((sp) => sp.id === branch.id)?.name ?? branch.id;
-      return { end: { occ: branch.occ, conn: branch.conn, subport: branch.id }, name };
-    }
-    const pin = pinAt(geometry, at);
-    return pin ? { end: { occ: pin.occ, conn: pin.conn }, name: pin.conn } : null;
-  };
-
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
     const at = world(event);
     if (!at || !camera) return;
@@ -205,14 +201,10 @@ export function SystemSheet(props: SystemSheetProps) {
       }
     }
     if (tool === "export" && canEdit) {
-      const target = exportTarget(at);
+      const target = exportTargetAt(geometry, record.document, view, at);
       if (target) {
-        setExporting(target);
-        return;
-      }
-      const board = geometry.items.find((i) => i.id === itemAt(geometry, at) && i.kind === "symbol");
-      if (board && view?.occurrences.some((o) => o.id === board.id && o.kind === "board")) {
-        setPartsOf(board.id);
+        if ("board" in target) setPartsOf(target.board);
+        else setExporting(target);
         return;
       }
     }
@@ -250,6 +242,12 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
     }
+    const reshaping = tool === "select" && canEdit ? wires.start(geometry, at) : null;
+    if (reshaping) {
+      onSelect(reshaping.id);
+      gesture.current = reshaping;
+      return;
+    }
     const hit = tool === "select" ? itemAt(geometry, at) : null;
     const item = hit ? geometry.items.find((i) => i.id === hit) : undefined;
     if (hit) onSelect(hit);
@@ -269,7 +267,9 @@ export function SystemSheet(props: SystemSheetProps) {
       if (!g.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
       g.moved = true;
       setCamera({ ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom });
-    } else if (at && camera) {
+    } else if (g.kind === "wire" && at && camera) {
+      if (g.moved || Math.hypot(at.x - g.from.x, at.y - g.from.y) * camera.zoom >= CLICK_SLOP) wires.drag(g, at);
+    } else if (g.kind === "move" && at && camera) {
       const dx = at.x - g.from.x;
       const dy = at.y - g.from.y;
       if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
@@ -296,6 +296,7 @@ export function SystemSheet(props: SystemSheetProps) {
     if (!g) return;
     if (g.kind === "pan" && !g.moved && tool === "select") onSelect(null);
     if (g.kind === "move" && g.moved && drag) onMove(g.id, drag.at);
+    if (g.kind === "wire") wires.finish(g);
   };
 
   const hotPin = (tool === "mate" || tool === "harness" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
@@ -316,6 +317,10 @@ export function SystemSheet(props: SystemSheetProps) {
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
+      onDoubleClick={(event) => {
+        const at = world(event);
+        if (at && tool === "select" && canEdit) wires.reset(geometry, record.document.layout, at);
+      }}
       onPointerCancel={() => { gesture.current = null; }}
       onPointerLeave={() => setCursor(null)}
       onContextMenu={(event) => event.preventDefault()}
@@ -391,6 +396,23 @@ function NameBox({ label, action, initial, onSubmit, onClose }: {
       <Button size="sm" disabled={!name.trim() || busy} onClick={submit}>{action}</Button>
     </div>
   );
+}
+
+/**
+ * What the Export tool exports at `at`: a sub-port branch, else a connector pin, else a board's body,
+ * whose other parts it then lists (D35).
+ */
+function exportTargetAt(geometry: SheetGeometry, document: SystemRecord["document"], view: SystemView | undefined,
+  at: Point): { end: ConnectionEnd; name: string } | { board: string } | null {
+  const branch = geometry.groups.find((g) => g.id === annotationAt(geometry, at));
+  if (branch) {
+    const name = document.subports?.find((sp) => sp.id === branch.id)?.name ?? branch.id;
+    return { end: { occ: branch.occ, conn: branch.conn, subport: branch.id }, name };
+  }
+  const pin = pinAt(geometry, at);
+  if (pin) return { end: { occ: pin.occ, conn: pin.conn }, name: pin.conn };
+  const hit = itemAt(geometry, at);
+  return hit && view?.occurrences.some((o) => o.id === hit && o.kind === "board") ? { board: hit } : null;
 }
 
 function PartBox({ systemId, occ, shown, onPick, onClose }: {
