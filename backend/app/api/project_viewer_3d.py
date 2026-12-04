@@ -9,14 +9,22 @@ Builder v2, stage 0).
 """
 
 import asyncio
+import hashlib
+import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from app.api import project_viewer_3d_models as models
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import (
+    PINNED_CACHE_CONTROL,
+    accel_file_response,
+    etag_matches,
+    get_project_for_role_or_404,
+    gzip_served_path,
+)
 from app.core.errors import caller_errors, value_errors_as
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.services import viewer_3d_bundle
@@ -44,7 +52,7 @@ async def get_webgpu_3d_status(
     commit: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    _ = get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     with value_errors_as(400), _bundle_errors():
         return await asyncio.to_thread(viewer_3d_bundle.status, project_id, commit, requested_by=user.email)
 
@@ -65,7 +73,7 @@ async def generate_webgpu_3d(
     request: WebGpu3dGenerateRequest,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    _ = get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     # The bundle services refuse with exceptions written for the caller (as design_bundles.py maps them).
     with caller_errors(
         (regenerate.RegenerateConflict, 409),
@@ -95,18 +103,33 @@ def _generate_bundle(project_id: str, request: WebGpu3dGenerateRequest, requeste
 )
 async def get_webgpu_3d_analytic(
     project_id: str,
+    request: Request,
     commit: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """The viewer's ``prism.viewer_3d.analytic.a0`` document."""
 
-    _ = get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     with value_errors_as(400), _bundle_errors():
         document = await asyncio.to_thread(viewer_3d_bundle.document, project_id, commit)
     if document is None:
         raise HTTPException(status_code=404, detail="The board's analytic model is not stored yet")
-    # Staged: the parts join when stage models stores them, so no long caching.
-    return JSONResponse(document, headers={"Cache-Control": "no-store"})
+    stage = (document.get("readiness") or {}).get("stage")
+    doc_digest = hashlib.sha256(
+        json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:24]
+    etag = f'"{doc_digest}"'
+    # Staged builds can gain components_glb later, so keep `no-cache` with ETag
+    # revalidation; once semantic-ready on a pinned commit, allow short private caching.
+    cache_control = (
+        "private, max-age=300"
+        if stage == "semantic-ready" and commit and len(commit) == 40
+        else "no-cache"
+    )
+    headers = {"Cache-Control": cache_control, "ETag": etag}
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(document, headers=headers)
 
 
 @router.get(
@@ -129,21 +152,28 @@ async def get_webgpu_3d_asset(
     source_revision_key: str,
     generator_build: str,
     asset_path: str,
+    request: Request,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    _ = get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     if not asset_path.startswith(viewer_3d_bundle.ASSET_PREFIX):
         raise HTTPException(status_code=404, detail="WebGPU asset not found")
+    member_path = asset_path[len(viewer_3d_bundle.ASSET_PREFIX):]
+
+    def _prepare():
+        found = viewer_3d_bundle.member_file(project_id, source_revision_key, generator_build, member_path)
+        if found is None:
+            return None
+        extracted, media_type, digest = found
+        etag = f'"{digest}"'
+        headers = {"Cache-Control": PINNED_CACHE_CONTROL, "ETag": etag}
+        if etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
+        served = gzip_served_path(request, extracted, media_type, digest, headers)
+        return accel_file_response(request, served, media_type=media_type, headers=headers)
+
     with value_errors_as(400), _bundle_errors():
-        found = await asyncio.to_thread(
-            viewer_3d_bundle.member,
-            project_id,
-            source_revision_key,
-            generator_build,
-            asset_path[len(viewer_3d_bundle.ASSET_PREFIX):],
-        )
-    if found is None:
+        result = await asyncio.to_thread(_prepare)
+    if result is None:
         raise HTTPException(status_code=404, detail="WebGPU asset not found")
-    data, media_type = found
-    # A revision key and generator name these bytes for good.
-    return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return result

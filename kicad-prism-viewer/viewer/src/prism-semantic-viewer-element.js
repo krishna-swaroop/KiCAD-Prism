@@ -133,7 +133,7 @@ function shellHtml() {
 
 async function fetchJson(url, timings = null, label = "fetch", signal = undefined) {
   const started = performance.now();
-  const response = await fetch(url, { cache: "no-store", signal });
+  const response = await fetch(url, { cache: "default", signal });
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   const value = await response.json();
   if (timings) {

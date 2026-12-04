@@ -144,7 +144,14 @@ export class AssetCache {
       if (typeof probe.createWritable !== "function") return null;
       this.directory = directory;
       this.entries = await this.#readManifest();
-      await this.prune();
+      // Run OPFS pruning off the critical path so cold 3D loads never stall
+      // behind a Web Lock and full directory walk before issuing fetches.
+      const runPrune = () => void this.prune().catch(() => {});
+      if (typeof globalThis.requestIdleCallback === "function") {
+        globalThis.requestIdleCallback(runPrune, { timeout: 5000 });
+      } else {
+        setTimeout(runPrune, 4000);
+      }
       globalThis.addEventListener?.("pagehide", () => void this.flush());
       return directory;
     } catch {

@@ -19,6 +19,8 @@ import json
 import logging
 import os
 import shutil
+import struct
+import subprocess
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -96,6 +98,97 @@ def missing_models(archive: Archive, libraries: kicad_libraries.Snapshot) -> dic
     return kicad_variables.missing_models(placements, kicad_variables.project_text_variables(project), libraries.folder_of)
 
 
+def _gltfpack_bin() -> str | None:
+    configured = os.environ.get("PRISM_GLTFPACK_BIN", "").strip()
+    if configured.lower() in ("0", "false", "off", "none"):
+        return None
+    return shutil.which(configured or "gltfpack")
+
+
+def _extract_glb_extras(path: Path) -> Any | None:
+    try:
+        data = path.read_bytes()
+        if len(data) < 20 or data[:4] != b"glTF":
+            return None
+        chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+        if chunk_type != 0x4E4F534A or 20 + chunk_len > len(data):
+            return None
+        doc = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+        return (doc.get("asset") or {}).get("extras")
+    except Exception:
+        return None
+
+
+def _restore_glb_extras(path: Path, extras: Any) -> bool:
+    """Re-inject KiCad's ``asset.extras`` into a compressed GLB so ``models.rs::canonicalize`` accepts it."""
+    try:
+        data = path.read_bytes()
+        if len(data) < 20 or data[:4] != b"glTF":
+            return False
+        chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+        if chunk_type != 0x4E4F534A or 20 + chunk_len > len(data):
+            return False
+        doc = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+        asset = doc.setdefault("asset", {})
+        if asset.get("extras") == extras:
+            return True
+        asset["extras"] = extras
+        new_json = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        pad = (-len(new_json)) % 4
+        if pad:
+            new_json += b" " * pad
+        rest = data[20 + chunk_len :]
+        total_len = 20 + len(new_json) + len(rest)
+        rebuilt = (
+            data[:8]
+            + struct.pack("<III", total_len, len(new_json), chunk_type)
+            + new_json
+            + rest
+        )
+        path.write_bytes(rebuilt)
+        return True
+    except Exception:
+        return False
+
+
+def _compress_glb_meshopt(output: Path) -> bool:
+    """Compress a raw KiCad GLB with ``EXT_meshopt_compression`` when ``gltfpack`` is installed.
+
+    ``prism-semantic-viewer`` already bundles ``MeshoptDecoder``; meshopt + vertex
+    quantization typically shrinks ``components.glb`` by 5-10x on the wire and in RAM.
+    Falls back cleanly to the original GLB if ``gltfpack`` is absent or fails.
+    """
+
+    gltfpack = _gltfpack_bin()
+    if not gltfpack:
+        return False
+    original_extras = _extract_glb_extras(output)
+    compressed = output.with_suffix(".meshopt.glb")
+    try:
+        proc = subprocess.run(
+            [gltfpack, "-i", str(output), "-o", str(compressed), "-cc", "-kn", "-km", "-ke"],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode != 0 or not compressed.is_file():
+            logger.warning("gltfpack failed (%s): %s", proc.returncode, (proc.stderr or b"")[:300])
+            compressed.unlink(missing_ok=True)
+            return False
+        if original_extras is not None and not _restore_glb_extras(compressed, original_extras):
+            compressed.unlink(missing_ok=True)
+            return False
+        if compressed.stat().st_size < output.stat().st_size:
+            os.replace(compressed, output)
+            return True
+        compressed.unlink(missing_ok=True)
+        return False
+    except Exception:
+        logger.warning("gltfpack optimization skipped due to error", exc_info=True)
+        compressed.unlink(missing_ok=True)
+        return False
+
+
 def cache_key(
     record: Mapping[str, Any],
     generator: Generator,
@@ -118,6 +211,8 @@ def cache_key(
         # The KiCad that exports may be a later patch release of the generator's (decisions.md).
         "tool_version": tool_version,
     }
+    if _gltfpack_bin():
+        material["meshopt"] = "gltfpack-cc-v1"
     if libraries:
         # What each path variable the board uses points at, by what it is and not where it is
         # mounted: a library added, moved to another commit or removed changes the models, and
@@ -164,6 +259,7 @@ def export_components_glb(
         raise KicadStepFailed(f"kicad-cli pcb export glb failed: {error}") from error
     if not result.ok or not output.is_file():
         raise KicadStepFailed(f"kicad-cli pcb export glb failed: {result.detail()[:400]}")
+    _compress_glb_meshopt(output)
     cached.parent.mkdir(parents=True, exist_ok=True)
     temp = cached.with_name(f".{cached.name}.{os.getpid()}.part")
     shutil.copyfile(output, temp)

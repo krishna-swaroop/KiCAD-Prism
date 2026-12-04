@@ -1,5 +1,6 @@
 """Viewer source routes of /api/projects (split out of projects.py by WP-S1)."""
 
+import asyncio
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,7 @@ from app.api._blocking import run_bounded_io
 from app.api._helpers import (
     COMMIT_FILE_STREAM_BYTES,
     commit_file_response,
+    etag_matches,
     get_project_for_role_or_404,
     gzip_json_response,
     revision_cache_headers,
@@ -119,6 +121,9 @@ def _bundle_commit_response(
     """Serve a bundle source member like the legacy commit response, cached by revision."""
 
     merged = {**revision_cache_headers(commit), **read.response_headers()}
+    etag = f'"{source.sha256}"'
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers={**merged, "ETag": etag})
     cached = None
     if source.size > COMMIT_FILE_STREAM_BYTES:
         member = f"sources/{source.repo_path}"
@@ -210,15 +215,20 @@ def _subsheets_response(
     get_project_for_role_or_404(project_id, user.role)
 
     read = _project_metadata_bundle(project_id, commit, user.email)
+    include_content = include == "content"
+    headers = {**revision_cache_headers(commit), **read.response_headers()}
+    bundle_id = read.opened.bundle_key or read.opened.revision_key or ""
+    etag = f'"{bundle_id}-subsheets-{int(include_content)}"' if bundle_id else None
+    if etag and etag_matches(request, etag):
+        return Response(status_code=304, headers={**headers, "ETag": etag})
     files = viewer_sources_bundle.subsheets(
-        read, project_id, commit, include_content=include == "content"
+        read, project_id, commit, include_content=include_content
     )
     if files is None:
         raise _not_found("Schematic not found")
     # With content inlined this is every sheet's text, tens of MB on a large
     # design: it is serialized and compressed here, not on the event loop.
-    headers = {**revision_cache_headers(commit), **read.response_headers()}
-    return gzip_json_response(request, {"files": files}, headers)
+    return gzip_json_response(request, {"files": files}, headers, etag=etag)
 
 
 @router.get(
@@ -228,7 +238,7 @@ def _subsheets_response(
 )
 async def get_project_viewer_support_files(
     project_id: str,
-    response: Response,
+    request: Request,
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -239,21 +249,24 @@ async def get_project_viewer_support_files(
     here rather than with each document. The host loads them together with the
     document: the viewer does not repaint a sheet when they arrive afterwards.
     """
-    return await run_bounded_io(_support_files_response, project_id, commit, user, response)
+    return await asyncio.to_thread(_support_files_response, project_id, commit, user, request)
 
 
 def _support_files_response(
-    project_id: str, commit: Optional[str], user: AuthenticatedUser, response: Response
+    project_id: str, commit: Optional[str], user: AuthenticatedUser, request: Request
 ):
     get_project_for_role_or_404(project_id, user.role)
 
     read = _project_metadata_bundle(project_id, commit, user.email)
+    headers = {**revision_cache_headers(commit), **read.response_headers()}
+    bundle_id = read.opened.bundle_key or read.opened.revision_key or ""
+    etag = f'"{bundle_id}-support-files"' if bundle_id else None
+    if etag and etag_matches(request, etag):
+        return Response(status_code=304, headers={**headers, "ETag": etag})
     files = viewer_sources_bundle.support_files(read)
     if files is None:
         raise _not_found("Project file not found")
-    for name, value in read.response_headers().items():
-        response.headers[name] = value
-    return {"files": files}
+    return gzip_json_response(request, {"files": files}, headers, etag=etag)
 
 
 @router.get(

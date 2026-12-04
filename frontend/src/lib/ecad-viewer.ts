@@ -245,7 +245,26 @@ export class EcadViewer {
     load(revisionKey: string, sources: readonly EcadSource[]): void {
         const element = this.#element;
         if (!element || sources.length === 0) return;
-        if (this.#loaded?.revisionKey === revisionKey && this.#loaded.sources === sources) return;
+        const previous = this.#loaded;
+        if (previous?.revisionKey === revisionKey && previous.sources === sources) return;
+
+        // Progressive subsheet loading: when the same revision already loaded
+        // its root + support files and additional sheets arrive later, append
+        // them without tearing down or repainting the visible root sheet.
+        if (
+            previous?.revisionKey === revisionKey
+            && previous.sources.length > 0
+            && sources.length > previous.sources.length
+            && typeof element.appendSources === "function"
+            && previous.sources.every((prev, idx) =>
+                sources[idx]?.filename === prev.filename && sources[idx]?.content === prev.content)
+        ) {
+            const additions = sources.slice(previous.sources.length);
+            this.#loaded = { revisionKey, sources };
+            void this.#append(element, revisionKey, additions);
+            return;
+        }
+
         this.#loaded = { revisionKey, sources };
         this.#setReadyRevision(null);
         void this.#load(element, revisionKey, [...sources]);
@@ -408,6 +427,21 @@ export class EcadViewer {
         return this.options.whenDefined?.() ?? customElements.whenDefined("ecad-viewer");
     }
 
+    #append(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
+        const token = this.#loadToken;
+        const stale = () => token !== this.#loadToken || this.#element !== element;
+        const run = async () => {
+            await this.#defined();
+            if (stale()) return;
+            await element.appendSources?.({ revisionKey, sources });
+            if (stale()) return;
+            this.#refreshView();
+        };
+        return run().catch((cause: unknown) => {
+            if (!stale()) this.options.onLoadError?.(cause);
+        });
+    }
+
     #load(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
         const token = ++this.#loadToken;
         const stale = () => token !== this.#loadToken || this.#element !== element;
@@ -447,7 +481,12 @@ export class EcadViewer {
         for (const name of RELAYED) {
             listen(`ecad-viewer:${name}`, (event) => this.#emit(name, event.detail as never));
         }
-        listen("ecad-viewer:view-state-change", () => this.#refreshView());
+        listen("ecad-viewer:view-state-change", () => {
+            this.#refreshView();
+            if (this.view === "pcb" && this.#state.pcbViewState?.layers?.length) {
+                this.#stopPoll();
+            }
+        });
         listen("ecad-viewer:inset-mode", (event) => {
             this.#update(this.#readModes(element));
             this.#emit("inset-mode", event.detail);

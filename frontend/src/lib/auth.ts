@@ -33,12 +33,44 @@ export async function startOidcLogin() {
   return authorization_url;
 }
 
+let cachedAuthConfig: Promise<AuthConfig> | null = null;
+
+export function resetAuthConfigCache() {
+  cachedAuthConfig = null;
+  commentLiveAvailability = null;
+}
+
 export function fetchAuthConfig(signal?: AbortSignal) {
-  return fetchJson<AuthConfig>(
-    "/api/auth/config",
-    signal ? { signal } : undefined,
-    "Failed to fetch auth config"
-  );
+  if (!cachedAuthConfig) {
+    cachedAuthConfig = fetchJson<AuthConfig>(
+      "/api/auth/config",
+      undefined,
+      "Failed to fetch auth config"
+    ).catch((err) => {
+      cachedAuthConfig = null;
+      throw err;
+    });
+  }
+  if (!signal) {
+    return cachedAuthConfig;
+  }
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<AuthConfig>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    cachedAuthConfig!.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 let commentLiveAvailability: Promise<boolean> | null = null;

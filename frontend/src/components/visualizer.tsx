@@ -147,6 +147,7 @@ function EcadViewerHost({ viewer, revisionKey, sources, active, viewportInsets }
             style={{ width: "100%", height: "100%" }}
             show-header="false"
             show-selection-panel="false"
+            hide-chrome="true"
             source-mode="host"
         />
     );
@@ -469,12 +470,9 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
 
             try {
                 const [ibomRes, mentionsRes] = await Promise.all([
-                    fetchApi(appendCommit(`${baseUrl}/ibom`), { signal }),
+                    fetchApi(appendCommit(`${baseUrl}/ibom`), { method: "HEAD", signal }),
                     fetchApi(`${baseUrl}/comments/mention-candidates`, { signal }),
                 ]);
-                // Only the status is wanted here: the Assembly tab's frame loads
-                // the page itself, and the page is several MB.
-                void ibomRes.body?.cancel().catch(() => undefined);
                 if (cancelled) return;
 
                 if (ibomRes.ok) {
@@ -619,95 +617,112 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         }
     }, [commit, projectId, watchJob]);
 
-    // Lazy load schematic content when schematic tab is first accessed
+    // Lazy load schematic content when schematic tab is first accessed.
+    // Track fetch attempt separately from `schematicContentLoaded` so releasing
+    // the root sheet immediately does not re-run effect cleanup and abort the
+    // in-flight subsheets request.
+    const [schematicFetchAttempt, setSchematicFetchAttempt] = useState(0);
+    const [schematicLoadTriggered, setSchematicLoadTriggered] = useState(() => activeTab === "sch");
+    if (activeTab === "sch" && !schematicLoadTriggered) {
+        setSchematicLoadTriggered(true);
+    }
     useEffect(() => {
-        if (activeTab === "sch" && !schematicContentLoaded) {
-            const controller = new AbortController();
-            const signal = controller.signal;
-            let cancelled = false;
-            setSchematicError(null);
-            setSchematicPending(false);
+        if (!schematicLoadTriggered) return;
+        const controller = new AbortController();
+        const signal = controller.signal;
+        let cancelled = false;
+        setSchematicError(null);
+        setSchematicPending(false);
 
-            const loadSchematic = async () => {
+        const loadSchematic = async () => {
+            try {
+                const baseUrl = `/api/projects/${projectId}`;
+                const onPending = () => {
+                    if (!cancelled) setSchematicPending(true);
+                };
+
+                // Fetch root schematic and subsheets in parallel, but release
+                // the root sheet to the canvas as soon as it arrives instead of
+                // blocking first paint on up to 64 MB of subsheet JSON.
+                const schPromise = fetchDesignText(appendCommit(`${baseUrl}/schematic`), { signal }, { onPending });
+                const subsheetsPromise = fetchDesignJson<{ files?: { name?: string; path?: string; url: string; content?: string }[] }>(
+                    appendCommit(`${baseUrl}/schematic/subsheets?include=content`),
+                    { signal },
+                    { onPending },
+                );
+
                 try {
-                    const baseUrl = `/api/projects/${projectId}`;
-                    const onPending = () => {
-                        if (!cancelled) setSchematicPending(true);
-                    };
-
-                    const [schRes, subsheetsRes] = await Promise.allSettled([
-                        fetchDesignText(appendCommit(`${baseUrl}/schematic`), { signal }, { onPending }),
-                        fetchDesignJson<{ files?: { name?: string; path?: string; url: string; content?: string }[] }>(
-                            appendCommit(`${baseUrl}/schematic/subsheets?include=content`),
-                            { signal },
-                            { onPending },
-                        )
-                    ]);
+                    const schResult = await schPromise;
                     if (cancelled) return;
-
-                    // Handle Schematic
-                    if (schRes.status === "fulfilled") {
-                        setSchematicContent(schRes.value.data);
-                        if (schRes.value.workingTreeDirty) setWorkingTreeDirty(true);
-                    } else {
-                        const failure = designDataReadFailure(schRes.reason, "Schematic could not be loaded");
-                        if (failure.kind === "failed") console.error("Schematic not found", schRes.reason);
-                        setSchematicContent(null);
-                        setSchematicError(failure);
-                    }
-
-                    // Handle Subsheets
-                    if (subsheetsRes.status === "fulfilled") {
-                        const data = subsheetsRes.value.data;
-                        if (data.files?.length) {
-                            const subsheetResults = await Promise.allSettled(data.files.map(async (f) => {
-                                // The hierarchy read inlines each sheet's text;
-                                // only entries past its size cap need their own read.
-                                const content = f.content
-                                    ?? (await fetchDesignText(f.url, { signal }, { onPending })).data;
-                                let filename = f.name || f.path || f.url.split("/")?.pop() || "subsheet.kicad_sch";
-                                if (!filename.endsWith('.kicad_sch')) filename += '.kicad_sch';
-                                if (!filename.includes("/") && f.url.includes("Subsheets")) filename = `Subsheets/${filename}`;
-                                return { filename, content };
-                            }));
-
-                            if (cancelled) return;
-
-                            const loadedSubsheets: EcadSource[] = [];
-                            for (const result of subsheetResults) {
-                                if (result.status === "fulfilled") {
-                                    loadedSubsheets.push(result.value);
-                                } else {
-                                    console.warn(
-                                        "Failed to load one subsheet",
-                                        result.reason,
-                                    );
-                                }
-                            }
-                            setSubsheets(loadedSubsheets);
-                        }
-                    } else {
-                        setSubsheets([]);
-                    }
-                } catch (err) {
-                    if (!cancelled && !isAbortError(err)) {
-                        console.error("Error loading schematic content", err);
-                    }
+                    setSchematicContent(schResult.data);
+                    if (schResult.workingTreeDirty) setWorkingTreeDirty(true);
+                } catch (schReason) {
+                    if (cancelled) return;
+                    const failure = designDataReadFailure(schReason, "Schematic could not be loaded");
+                    if (failure.kind === "failed") console.error("Schematic not found", schReason);
+                    setSchematicContent(null);
+                    setSchematicError(failure);
                 } finally {
                     if (!cancelled) {
                         setSchematicPending(false);
                         setSchematicContentLoaded(true);
                     }
                 }
-            };
 
-            void loadSchematic();
-            return () => {
-                cancelled = true;
-                controller.abort();
-            };
-        }
-    }, [activeTab, schematicContentLoaded, projectId, appendCommit]);
+                // Stream subsheets in asynchronously; EcadViewer appends them
+                // without resetting or repainting the root sheet.
+                try {
+                    const subsheetsResult = await subsheetsPromise;
+                    if (cancelled) return;
+                    const data = subsheetsResult.data;
+                    if (data.files?.length) {
+                        const subsheetResults = await Promise.allSettled(data.files.map(async (f) => {
+                            // The hierarchy read inlines each sheet's text;
+                            // only entries past its size cap need their own read.
+                            const content = f.content
+                                ?? (await fetchDesignText(f.url, { signal }, { onPending })).data;
+                            let filename = f.name || f.path || f.url.split("/")?.pop() || "subsheet.kicad_sch";
+                            if (!filename.endsWith('.kicad_sch')) filename += '.kicad_sch';
+                            if (!filename.includes("/") && f.url.includes("Subsheets")) filename = `Subsheets/${filename}`;
+                            return { filename, content };
+                        }));
+
+                        if (cancelled) return;
+
+                        const loadedSubsheets: EcadSource[] = [];
+                        for (const result of subsheetResults) {
+                            if (result.status === "fulfilled") {
+                                loadedSubsheets.push(result.value);
+                            } else {
+                                console.warn(
+                                    "Failed to load one subsheet",
+                                    result.reason,
+                                );
+                            }
+                        }
+                        setSubsheets(loadedSubsheets);
+                    }
+                } catch {
+                    if (!cancelled) setSubsheets([]);
+                }
+            } catch (err) {
+                if (!cancelled && !isAbortError(err)) {
+                    console.error("Error loading schematic content", err);
+                }
+            } finally {
+                if (!cancelled) {
+                    setSchematicPending(false);
+                    setSchematicContentLoaded(true);
+                }
+            }
+        };
+
+        void loadSchematic();
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
+    }, [schematicLoadTriggered, schematicFetchAttempt, projectId, appendCommit]);
 
     // Load PCB content eagerly, not on first PCB-tab visit. Waiting until the tab
     // was opened left the board unloaded behind a "open the PCB tab" placeholder;
@@ -762,6 +777,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
     const retrySchematicRead = useCallback(() => {
         setSchematicError(null);
         setSchematicContentLoaded(false);
+        setSchematicFetchAttempt((n) => n + 1);
     }, []);
     const retryPcbRead = useCallback(() => {
         setPcbError(null);
@@ -890,9 +906,10 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
 
     // Netclass styling for the schematic (ADR amendment S): which items are
     // in which class comes from the index; the viewer reads the classes'
-    // styles from the `.kicad_pro`.
+    // styles from the `.kicad_pro`. Skip while semanticIndex is still loading
+    // (default assignments are already empty) to avoid an extra full repaint.
     useEffect(() => {
-        if (sch.generation === 0) return;
+        if (sch.generation === 0 || !semanticIndex) return;
         viewers.sch.setSchematicNetClasses(schematicNetClasses(semanticIndex));
     }, [sch.element, sch.generation, semanticIndex, viewers]);
 
@@ -1288,6 +1305,22 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         ? semanticIndexError
         : null;
 
+    const prefetched3dRef = useRef(false);
+    const handleTabIntent = useCallback((tab: VisualizerTab) => {
+        if (tab === "pcb") {
+            // Mount the PCB host off-screen as soon as the user hovers the PCB tab
+            // so worker parsing + WebGL2 buffer upload start before click.
+            dispatchMode({ type: "mount", view: "pcb" });
+            return;
+        }
+        if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current) {
+            prefetched3dRef.current = true;
+            // Warm browser HTTP cache for the 3D analytic bundle document on hover.
+            const analyticUrl = appendCommit(`/api/projects/${projectId}/webgpu-3d/analytic`);
+            void fetchApi(analyticUrl).catch(() => undefined);
+        }
+    }, [appendCommit, projectId]);
+
     return (
         <div className="relative flex h-full min-h-0 flex-col bg-background">
             <DesignSearchField
@@ -1301,6 +1334,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
             <VisualizerToolbar
                 activeTab={activeTab}
                 onTab={setActiveTab}
+                onTabIntent={handleTabIntent}
                 trailing={activeTab !== "assembly" ? (
                     <DesignVariantSelector
                         resolution={variantSelection}

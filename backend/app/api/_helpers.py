@@ -181,12 +181,48 @@ def revision_cache_headers(commit: Optional[str]) -> Dict[str, str]:
     return {"Cache-Control": "no-cache"}
 
 
-def _etag_matches(request: Request, etag: str) -> bool:
+def etag_matches(request: Request, etag: str) -> bool:
     header = request.headers.get("if-none-match")
     if not header:
         return False
     tags = {tag.strip().removeprefix("W/") for tag in header.split(",")}
     return "*" in tags or etag in tags
+
+
+_etag_matches = etag_matches
+
+
+#: Header injected by frontend Nginx on `/api/` when it mounts `projects` at `/_protected_projects/`.
+ACCEL_PROJECTS_HEADER = "x-prism-accel-projects"
+
+
+def accel_file_response(
+    request: Optional[Request],
+    path: Path,
+    *,
+    media_type: str,
+    headers: Dict[str, str],
+) -> Response:
+    """Serve ``path`` via Nginx ``X-Accel-Redirect`` when proxied, else ``FileResponse``.
+
+    When frontend Nginx sets ``X-Prism-Accel-Projects: 1`` and ``path`` lives
+    under ``KICAD_PROJECTS_ROOT``, return an empty 200 with ``X-Accel-Redirect``
+    so Nginx streams the file directly from disk with zero-copy ``sendfile``
+    without Python/Uvicorn reading or buffering multi-MB assets.
+    """
+
+    if request is not None and request.headers.get(ACCEL_PROJECTS_HEADER) == "1":
+        try:
+            resolved = path.resolve()
+            projects_root = Path(settings.KICAD_PROJECTS_ROOT).resolve()
+            relative = resolved.relative_to(projects_root).as_posix()
+        except (OSError, ValueError):
+            relative = None
+        if relative:
+            accel_headers = dict(headers)
+            accel_headers["X-Accel-Redirect"] = f"/_protected_projects/{quote(relative, safe='/')}"
+            return Response(status_code=200, media_type=media_type, headers=accel_headers)
+    return FileResponse(path, media_type=media_type, headers=headers)
 
 
 def _accepts_gzip(request: Request) -> bool:
@@ -220,16 +256,30 @@ def gzip_served_path(
     return file_service.gzip_copy(path, content_key)
 
 
-def gzip_json_response(request: Request, payload: object, headers: Dict[str, str]) -> Response:
+#: Minimum JSON byte size to compress in the worker thread instead of event-loop GZipMiddleware.
+_WORKER_GZIP_JSON_BYTES = 16_384
+
+
+def gzip_json_response(
+    request: Request,
+    payload: object,
+    headers: Dict[str, str],
+    *,
+    etag: Optional[str] = None,
+) -> Response:
     """``payload`` as JSON, serialized and (when the client takes it) gzipped here.
 
     For a large body built in a worker thread: returning the object instead
     leaves serializing and compressing it to the event loop.
     """
 
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     response_headers = dict(headers)
-    if len(body) > COMMIT_FILE_STREAM_BYTES and _accepts_gzip(request):
+    if etag:
+        response_headers["ETag"] = etag
+        if etag_matches(request, etag):
+            return Response(status_code=304, headers=response_headers)
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if len(body) >= _WORKER_GZIP_JSON_BYTES and _accepts_gzip(request):
         body = gzip.compress(body, compresslevel=file_service.GZIP_COPY_LEVEL, mtime=0)
         response_headers["Content-Encoding"] = "gzip"
         response_headers["Vary"] = "Accept-Encoding"
@@ -267,5 +317,5 @@ def commit_file_response(
         path = commit_file.cached_path()
         if request is not None:
             path = gzip_served_path(request, path, media_type, commit_file.blob_sha, response_headers)
-        return FileResponse(path, media_type=media_type, headers=response_headers)
+        return accel_file_response(request, path, media_type=media_type, headers=response_headers)
     return Response(content=commit_file.content, media_type=media_type, headers=response_headers)

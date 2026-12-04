@@ -124,28 +124,101 @@ function transformNormal(output, offset, normal, matrix) {
   output[offset + 2] = y / size;
 }
 
-/**
- * Component models for instancing (SB2-86): every distinct model once, in its
- * own frame, with the placements that draw it. Models are identical when their
- * vertices, feature ids, indices and material are; a placement is the node's
- * world transform (with the axis turn `transformPoint` applies) as three rows,
- * its component feature id, and its exact bounds in the board frame.
- */
-export async function loadGltfModels(url, options = {}) {
-  await MeshoptDecoder.ready;
-  let bytes;
-  if (options.fetchBytes) {
-    bytes = new Uint8Array(await options.fetchBytes(url));
-  } else {
-    const response = await fetch(url, { cache: options.fetchCache || "no-store" });
-    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
-    bytes = new Uint8Array(await response.arrayBuffer());
+/** Local axis-aligned bounding box of interleaved xyz positions. */
+function localBoundsOf(position) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < position.length; i += 3) {
+    const x = position[i];
+    const y = position[i + 1];
+    const z = position[i + 2];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
   }
+  return [minX, minY, minZ, maxX, maxY, maxZ];
+}
+
+/**
+ * Fast O(1) placed bounds by transforming the 8 local AABB corners instead of
+ * every vertex of the mesh (identical to exact vertex bounds for axis-aligned
+ * 0°/90°/180°/270° PCB component rotations, conservative bound otherwise).
+ */
+export function placedBoundsFromBox(box, rows) {
+  const [x0, y0, z0, x1, y1, z1] = box;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const r0 = rows[0], r1 = rows[1], r2 = rows[2], r3 = rows[3];
+  const r4 = rows[4], r5 = rows[5], r6 = rows[6], r7 = rows[7];
+  const r8 = rows[8], r9 = rows[9], r10 = rows[10], r11 = rows[11];
+  for (let corner = 0; corner < 8; corner += 1) {
+    const x = (corner & 1) ? x1 : x0;
+    const y = (corner & 2) ? y1 : y0;
+    const z = (corner & 4) ? z1 : z0;
+    const px = r0 * x + r1 * y + r2 * z + r3;
+    const py = r4 * x + r5 * y + r6 * z + r7;
+    const pz = r8 * x + r9 * y + r10 * z + r11;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  return [minX, minY, minZ, maxX, maxY, maxZ];
+}
+
+function readVec3Accessor(accessor, count, out, defaultY) {
+  if (!accessor) {
+    for (let i = 0; i < count; i += 1) {
+      const at = i * 3;
+      out[at] = 0;
+      out[at + 1] = defaultY;
+      out[at + 2] = 0;
+    }
+    return;
+  }
+  const raw = accessor.getArray();
+  if (raw instanceof Float32Array && raw.length === count * 3 && !accessor.getNormalized()) {
+    out.set(raw);
+    return;
+  }
+  const scratch = [0, 0, 0, 0];
+  for (let i = 0; i < count; i += 1) {
+    accessor.getElement(i, scratch);
+    const at = i * 3;
+    out[at] = scratch[0];
+    out[at + 1] = scratch[1];
+    out[at + 2] = scratch[2];
+  }
+}
+
+function readScalarUint32(accessor, count, out) {
+  if (!accessor) return;
+  const raw = accessor.getArray();
+  if (raw && raw.length === count && !accessor.getNormalized()) {
+    for (let i = 0; i < count; i += 1) out[i] = raw[i] || 0;
+    return;
+  }
+  for (let i = 0; i < count; i += 1) out[i] = Number(accessor.getScalar(i) || 0);
+}
+
+/**
+ * Parse component GLB bytes into deduplicated models + placements.
+ * Separated from fetching so it can run inside a Web Worker off the main thread.
+ */
+export async function parseGltfModelsBytes(bytesInput, options = {}) {
+  await MeshoptDecoder.ready;
+  const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
   const document = await io.readBinary(bytes);
   const componentFeatures = options.componentFeatures || new Map();
   const componentNodeCounts = new Map();
   const models = new Map();
   const local = new Map(); // a glTF primitive's model, read once even when nodes share it
+  const localBoxes = new WeakMap();
   let nextNode = 0;
 
   function modelOf(primitive) {
@@ -164,19 +237,10 @@ export async function loadGltfModels(url, options = {}) {
     const normal = new Float32Array(count * 3);
     const netId = new Uint32Array(count);
     const objectFeatureId = new Uint32Array(count);
-    const value = [];
-    for (let index = 0; index < count; index += 1) {
-      positionAccessor.getElement(index, value);
-      position.set(value.slice(0, 3), index * 3);
-      if (normalAccessor) {
-        normalAccessor.getElement(index, value);
-        normal.set(value.slice(0, 3), index * 3);
-      } else {
-        normal.set([0, 1, 0], index * 3); // +Y in the GLB frame is the board's +Z
-      }
-      netId[index] = Number(netAccessor?.getScalar(index) || 0);
-      objectFeatureId[index] = Number(objectAccessor?.getScalar(index) || 0);
-    }
+    readVec3Accessor(positionAccessor, count, position, 0);
+    readVec3Accessor(normalAccessor, count, normal, 1); // +Y in GLB frame is board +Z
+    readScalarUint32(netAccessor, count, netId);
+    readScalarUint32(objectAccessor, count, objectFeatureId);
     const material = materialOf(primitive.getMaterial(), options);
     const key = [
       hashWords(position), hashWords(normal), hashWords(netId), hashWords(objectFeatureId), hashWords(indices),
@@ -185,11 +249,12 @@ export async function loadGltfModels(url, options = {}) {
     const existing = models.get(key);
     let model = existing;
     if (!existing || !sameModel(existing.primitive, position, normal, netId, objectFeatureId, indices)) {
-      // A hash collision (never seen) only costs sharing: the model draws on its own.
+      const typedIndices = indices instanceof Uint32Array ? new Uint32Array(indices) : Uint32Array.from(indices);
       model = {
-        primitive: { position, normal, netId, objectFeatureId, indices: Uint32Array.from(indices), material, bounds: null },
+        primitive: { position, normal, netId, objectFeatureId, indices: typedIndices, material, bounds: null },
         placements: [],
       };
+      localBoxes.set(model, localBoundsOf(position));
       models.set(existing ? `${key}:${models.size}` : key, model);
     }
     local.set(primitive, model);
@@ -209,7 +274,8 @@ export async function loadGltfModels(url, options = {}) {
       for (const primitive of mesh.listPrimitives()) {
         const model = modelOf(primitive);
         if (!model) continue;
-        const bounds = placedBounds(model.primitive.position, rows);
+        const localBox = localBoxes.get(model);
+        const bounds = localBox ? placedBoundsFromBox(localBox, rows) : placedBounds(model.primitive.position, rows);
         model.placements.push({ rows, featureId, designator, bounds, node: nodeIndex });
         const union = model.primitive.bounds;
         model.primitive.bounds = union
@@ -225,6 +291,25 @@ export async function loadGltfModels(url, options = {}) {
     for (const child of scene.listChildren()) visit(child);
   }
   return { byteLength: bytes.byteLength, models: [...models.values()], componentNodeCounts };
+}
+
+/**
+ * Component models for instancing (SB2-86): every distinct model once, in its
+ * own frame, with the placements that draw it. Models are identical when their
+ * vertices, feature ids, indices and material are; a placement is the node's
+ * world transform (with the axis turn `transformPoint` applies) as three rows,
+ * its component feature id, and its exact bounds in the board frame.
+ */
+export async function loadGltfModels(url, options = {}) {
+  let bytes;
+  if (options.fetchBytes) {
+    bytes = new Uint8Array(await options.fetchBytes(url));
+  } else {
+    const response = await fetch(url, { cache: options.fetchCache || "no-store" });
+    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  return parseGltfModelsBytes(bytes, options);
 }
 
 /** A node's world matrix (column-major) as three rows in the board frame: x, −z, y, as `transformPoint` turns them. */

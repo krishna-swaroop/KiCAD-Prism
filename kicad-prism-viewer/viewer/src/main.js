@@ -30,8 +30,8 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
-import { componentDraws } from "./component-models.js";
-import { loadGltf, loadGltfModels } from "./gltf-loader.js";
+import { decodeComponentGlbBytes } from "./gltf-decode-client.js";
+import { loadGltf } from "./gltf-loader.js";
 import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
   AXES, DEFAULT_MOVE_SNAP, axisAmount, canonicalPose, localAxes, moveDescriptor, moveTarget, normalizeMoveSnap, perpendicular,
@@ -52,7 +52,7 @@ import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
 import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPack } from "./analytic-pack.js";
 import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
-import { hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
+import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
@@ -743,6 +743,10 @@ async function fetchAssetBytesOnce(url, b) {
 async function openAnalyticSource(b, token, performanceTimings) {
   const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
+  // Start downloading and streaming-compiling the analytic WASM immediately
+  // in parallel with board.kmpack and stackup.json instead of waiting until
+  // board.kmpack finishes downloading.
+  void compiledWasm(analyticWasmUrl());
   let started = performance.now();
   const [bytes, stackup] = await Promise.all([
     fetchAssetBytes(assets.analytic_pack, b),
@@ -2895,6 +2899,12 @@ async function indexBoardScene(b, token, performanceTimings = {}) {
 
 async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   const bootStarted = performance.now();
+  // Start fetching components.glb in parallel with analytic_pack, WASM compile,
+  // and WebGPU pipeline prewarm so components arrive right as the board draws.
+  const componentsAssetPath = board.semanticGeometry.assets?.components_glb;
+  const prefetchedComponents = componentsAssetPath && !board.deferComponents
+    ? fetchAssetBytes(componentsAssetPath, board).catch(() => null)
+    : null;
   // An analytic board's renderer starts at once and its pipelines compile
   // while the pack is fetched, opened and lowered (V2a), not at the first frame.
   const early = board.semanticGeometry.analytic
@@ -2946,14 +2956,16 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
     "semantic-ready": "WebGPU semantic glTF active",
   };
   statusEl.textContent = stageLabels[board.viewerReadiness.stage] || "Loading 3D assets";
+  // Progressive reveal: render the analytic PCB immediately on first frame and
+  // stream 3D components in asynchronously (decoded off the main thread in a worker).
+  scheduleFrame(token);
   if (board.semanticGeometry.assets?.components_glb && !board.deferComponents) {
     const componentsStarted = performance.now();
-    // An analytic board shows once, whole: board and parts together (V2a).
-    const components = loadComponents(token);
-    if (board.analytic) await components.catch(() => {});
+    const components = loadComponents(token, board, prefetchedComponents);
     void components.then(() => {
       if (!viewerSessionActive(token)) return;
       addFootprintPlaceholders(boardBounds);
+      scheduleFrame(token);
       onPerformanceEvent?.({
         schema: "prism.semantic_viewer_performance.a0",
         milestone: "components-loaded",
@@ -2961,11 +2973,10 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
         elapsed_ms: performance.now() - componentsStarted,
         bytes_loaded: board.loadedBytes,
       });
-    });
+    }).catch(() => {});
   } else {
     addFootprintPlaceholders(boardBounds);
   }
-  scheduleFrame(token);
   started = performance.now();
   await new Promise((resolve) => requestAnimationFrame(resolve));
   performanceTimings.first_frame_wait_ms = performance.now() - started;
@@ -3275,15 +3286,24 @@ function pasteLayerId(primitive, b = board) {
   return pasteLayerIdFor(primitive, b.scene.copperLayers);
 }
 
-async function loadComponents(token = activeViewerToken, b = board) {
+async function loadComponents(token = activeViewerToken, b = board, prefetchedBytes = null) {
   const path = b.semanticGeometry.assets?.components_glb;
   if (!path || b.scene.componentTier !== "idle") return;
   b.scene.componentTier = "loading";
-  let loaded;
+  let decoded;
   try {
-    loaded = await loadGltfModels(new URL(path, location.href).toString(), {
+    const url = new URL(path, location.href).toString();
+    const bytes = (prefetchedBytes ? await prefetchedBytes : null)
+      || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
+        if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+        return res.arrayBuffer();
+      })));
+    if (!viewerSessionActive(token)) {
+      b.scene.componentTier = "idle";
+      return;
+    }
+    decoded = await decodeComponentGlbBytes(bytes, {
       componentFeatures: b.scene.componentFeatures,
-      fetchBytes: assetFetcher(b),
       zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
     });
   } catch (error) {
@@ -3300,7 +3320,7 @@ async function loadComponents(token = activeViewerToken, b = board) {
     b.scene.componentTier = "idle";
     return;
   }
-  const draws = componentDraws(loaded.models);
+  const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
   // SB2-87: the upload waits its turn (per-frame cap); the tier stays "loading" meanwhile.
   await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
     .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
@@ -3313,16 +3333,14 @@ async function loadComponents(token = activeViewerToken, b = board) {
   // Only consecutive failures count toward the retry cap.
   b.scene.componentFailures = 0;
   b.scene.componentRetryAt = 0;
-  b.loadedBytes += loaded.byteLength;
-  for (const model of loaded.models) {
-    for (const placement of model.placements) {
-      const component = b.scene.componentFeatures.get(placement.designator);
-      if (component) mergeFeatureBounds(component.featureId, placement.bounds, b);
-    }
+  b.loadedBytes += byteLength;
+  for (const [designator, bounds] of featureBounds || []) {
+    const component = b.scene.componentFeatures.get(designator);
+    if (component) mergeFeatureBounds(component.featureId, bounds, b);
   }
   // A reference whose GLB has two top-level model nodes is an
   // alternate-footprint pair; the group builder keeps it visible.
-  for (const [designator, count] of loaded.componentNodeCounts || []) {
+  for (const [designator, count] of componentNodeCounts || []) {
     b.scene.componentModelCounts.set(designator, count);
   }
   // A hidden set that arrived before the models were counted treated

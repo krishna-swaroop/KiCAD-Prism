@@ -391,6 +391,10 @@ def _compute(repo: Path, resolved: str, ref: ProjectRef) -> ProjectKey:
     return _keyed(ref, listing, prism_json, rk.object_format_of(repo), resolved)
 
 
+def _looks_like_full_sha(commit: str) -> bool:
+    return len(commit) == 40 and all(ch in "0123456789abcdef" for ch in commit)
+
+
 def key_at_commit(repo: Path, ref: ProjectRef, commit: str) -> ProjectKey:
     """The project's key at ``commit``: one ``ls-tree`` and the ``.prism.json`` blob.
 
@@ -402,8 +406,19 @@ def key_at_commit(repo: Path, ref: ProjectRef, commit: str) -> ProjectKey:
     waiter and is not cached, so the next call computes again.
     """
 
+    stored_json = json.dumps(ref.stored, sort_keys=True, default=str)
+    # Fast path: pinned 40-char SHA already verified and memoized avoids spawning
+    # `git rev-parse` on every schematic/PCB/3D request.
+    if _looks_like_full_sha(commit):
+        fast_memo = (str(repo), commit, ref.project_dir, ref.anchor, stored_json)
+        with _keys_lock:
+            cached = _KEYS_AT_COMMIT.get(fast_memo)
+            if cached is not None:
+                _KEYS_AT_COMMIT.move_to_end(fast_memo)
+                return cached.key
+
     resolved = rk.resolve_commit(repo, commit)
-    memo = (str(repo), resolved, ref.project_dir, ref.anchor, json.dumps(ref.stored, sort_keys=True, default=str))
+    memo = (str(repo), resolved, ref.project_dir, ref.anchor, stored_json)
     with _keys_lock:
         cached = _KEYS_AT_COMMIT.get(memo)
         if cached is not None:

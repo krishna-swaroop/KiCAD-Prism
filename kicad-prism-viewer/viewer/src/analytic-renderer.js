@@ -165,10 +165,77 @@ function sharedFor(device) {
         ],
       }),
       module: device.createShaderModule({ label: "analytic", code: ANALYTIC_SHADER }),
+      barrelLayout: null,
+      barrelPipelineLayout: null,
+      barrelModule: null,
+      wallModule: null,
     };
     SHARED.set(device, shared);
   }
   return shared;
+}
+
+function barrelSharedFor(device) {
+  const shared = sharedFor(device);
+  if (!shared.barrelLayout) {
+    const all = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    shared.barrelLayout = device.createBindGroupLayout({
+      label: "analytic-barrels",
+      entries: [
+        { binding: 0, visibility: all, buffer: { type: "uniform" } },
+        { binding: 1, visibility: all, buffer: { type: "uniform" } },
+        { binding: 2, visibility: all, buffer: { type: "read-only-storage" } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+        { binding: 4, visibility: all, buffer: { type: "read-only-storage" } },
+        { binding: 5, visibility: all, buffer: { type: "read-only-storage" } },
+        { binding: 6, visibility: all, buffer: { type: "read-only-storage" } },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ],
+    });
+    shared.barrelPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [shared.barrelLayout] });
+    shared.barrelModule = device.createShaderModule({ label: "analytic-barrels", code: ANALYTIC_BARREL_SHADER });
+    shared.wallModule = device.createShaderModule({ label: "analytic-walls", code: ANALYTIC_WALL_SHADER });
+  }
+  return shared;
+}
+
+function auxiliaryPipelineSet(renderer, create) {
+  const { barrelPipelineLayout: layout, barrelModule: module, wallModule } = barrelSharedFor(renderer.device);
+  const samples = renderer.sampleCount || 1;
+  const depthFormat = renderer.depthFormat;
+  const makeBarrel = (format, pick) => create({
+    label: `analytic-barrel${pick ? "-pick" : ""}`,
+    layout,
+    vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick ? 1 : 0 } },
+    fragment: { module, entryPoint: pick ? "fs_barrel_pick" : "fs_barrel", targets: [{ format }], constants: { PICK_PASS: pick ? 1 : 0 } },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    multisample: { count: pick ? 1 : samples },
+  });
+  const makeWall = (blended) => create({
+    label: `analytic-wall${blended ? "-blend" : ""}`,
+    layout,
+    vertex: { module: wallModule, entryPoint: "vs_wall" },
+    fragment: { module: wallModule, entryPoint: "fs_wall", targets: [{ format: renderer.format, ...(blended ? { blend: BLEND } : {}) }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    multisample: { count: samples },
+  });
+  return {
+    barrelColor: makeBarrel(renderer.format, false),
+    barrelPick: makeBarrel("rg32uint", true),
+    ghost: create({
+      label: "analytic-ghost-barrel",
+      layout,
+      vertex: { module, entryPoint: "vs_ghost" },
+      fragment: { module, entryPoint: "fs_ghost", targets: [{ format: renderer.format, blend: BLEND }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: "greater" },
+      multisample: { count: samples },
+    }),
+    wallOpaque: makeWall(false),
+    wallBlend: makeWall(true),
+  };
 }
 
 function pipelineContext(renderer) {
@@ -307,9 +374,11 @@ export class AnalyticRenderer {
     this.style = resolveStyle(DEFAULT_ANALYTIC_STYLE);
     this.writePalette();
     // Compiled once per device and format (see `AnalyticRenderer.prewarm`).
-    this.pipelines = cachedPipelines(renderer) || storePipelines(renderer, {
+    const cached = cachedPipelines(renderer);
+    this.pipelines = cached || storePipelines(renderer, {
       color: this.makePipelines(renderer.format, false),
       pick: this.makePipelines("rg32uint", true),
+      aux: auxiliaryPipelineSet(renderer, (d) => this.device.createRenderPipeline(d)),
     });
     this.emptyValues = this.buffer(new Float32Array([ABSENT_VALUE]), GPUBufferUsage.STORAGE, "analytic-values-empty");
     this.valuesBuffer = this.emptyValues;
@@ -319,7 +388,12 @@ export class AnalyticRenderer {
     this.netsBuffer = this.buffer(new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.fieldCache = new FieldTextureCache(FIELD_CACHE_BYTES);
     this.makeBarrelPipelines();
-    this.makeArrowPipeline();
+    // Arrow pipeline is only used by simulation vector overlays; compile lazily on first setArrows().
+    this.drawnLayers = new Uint32Array(256);
+    this.drawnLayersBuffer = null;
+    this.arrowLayout = null;
+    this.arrowPipeline = null;
+    this.arrows = null;
   }
 
   /** The globals the shaders read: a system scene asset's own (its view times its model), else the renderer's. */
@@ -327,7 +401,8 @@ export class AnalyticRenderer {
     return this.renderer.analyticGlobalBuffer || this.renderer.globalBuffer;
   }
 
-  makeArrowPipeline() {
+  ensureArrowPipeline() {
+    if (this.arrowPipeline) return;
     this.arrowLayout = this.device.createBindGroupLayout({
       label: "analytic-arrows",
       entries: [
@@ -339,7 +414,6 @@ export class AnalyticRenderer {
       ],
     });
     // Per layer, 1 while this frame drew its copper (see encodeInto).
-    this.drawnLayers = new Uint32Array(256);
     this.drawnLayersBuffer = this.buffer(this.drawnLayers, GPUBufferUsage.STORAGE, "analytic-drawn-layers");
     const module = this.device.createShaderModule({ label: "analytic-arrows", code: ANALYTIC_ARROW_SHADER });
     this.arrowPipeline = this.device.createRenderPipeline({
@@ -352,7 +426,6 @@ export class AnalyticRenderer {
       depthStencil: { format: this.renderer.depthFormat, depthWriteEnabled: false, depthCompare: "greater-equal" },
       multisample: { count: this.samples },
     });
-    this.arrows = null;
   }
 
   /** The palette's ramps and outline from `this.style`. */
@@ -379,6 +452,7 @@ export class AnalyticRenderer {
       ? { buffer: this.buffer(new Uint8Array(arrows.data), GPUBufferUsage.STORAGE, "analytic-arrows"), count: arrows.count }
       : null;
     if (this.arrows) {
+      this.ensureArrowPipeline();
       this.arrows.bindGroup = this.device.createBindGroup({
         layout: this.arrowLayout,
         entries: [
@@ -405,61 +479,15 @@ export class AnalyticRenderer {
   }
 
   makeBarrelPipelines() {
-    const all = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.barrelLayout = this.device.createBindGroupLayout({
-      label: "analytic-barrels",
-      entries: [
-        { binding: 0, visibility: all, buffer: { type: "uniform" } },
-        { binding: 1, visibility: all, buffer: { type: "uniform" } },
-        { binding: 2, visibility: all, buffer: { type: "read-only-storage" } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
-        { binding: 4, visibility: all, buffer: { type: "read-only-storage" } },
-        // Nets and their emphasis: the vertex stage reads them too (ghost barrels, vs_ghost).
-        { binding: 5, visibility: all, buffer: { type: "read-only-storage" } },
-        { binding: 6, visibility: all, buffer: { type: "read-only-storage" } },
-        { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-      ],
-    });
-    const module = this.device.createShaderModule({ label: "analytic-barrels", code: ANALYTIC_BARREL_SHADER });
-    const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.barrelLayout] });
-    const make = (format, pick) => this.device.createRenderPipeline({
-      label: `analytic-barrel${pick ? "-pick" : ""}`,
-      layout,
-      vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick ? 1 : 0 } },
-      fragment: { module, entryPoint: pick ? "fs_barrel_pick" : "fs_barrel", targets: [{ format }], constants: { PICK_PASS: pick ? 1 : 0 } },
-      // The box's triangles face inward: only its far side draws, once per
-      // pixel of its silhouette, also with the eye inside it. The fragment
-      // writes the tube's own depth.
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: { format: this.renderer.depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
-      multisample: { count: pick ? 1 : this.samples },
-    });
-    this.barrelPipelines = { color: make(this.renderer.format, false), pick: make("rg32uint", true) };
-    // Ghost barrels: translucent strips facing the eye, after the opaque geometry, writing no depth.
-    this.ghostPipeline = this.device.createRenderPipeline({
-      label: "analytic-ghost-barrel",
-      layout,
-      vertex: { module, entryPoint: "vs_ghost" },
-      fragment: { module, entryPoint: "fs_ghost", targets: [{ format: this.renderer.format, blend: BLEND }] },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: this.renderer.depthFormat, depthWriteEnabled: false, depthCompare: "greater" },
-      multisample: { count: this.samples },
-    });
+    this.barrelLayout = barrelSharedFor(this.device).barrelLayout;
+    const aux = this.pipelines.aux || auxiliaryPipelineSet(this.renderer, (d) => this.device.createRenderPipeline(d));
+    this.barrelPipelines = { color: aux.barrelColor, pick: aux.barrelPick };
+    this.ghostPipeline = aux.ghost;
     this.barrelView = this.device.createBuffer({ label: "analytic-barrel-view", size: BARREL_VIEW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.layerOffsets = this.device.createBuffer({ label: "analytic-layer-offsets", size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.viewScratch = new ArrayBuffer(BARREL_VIEW_BYTES);
     this.barrels = null;
-    const wallModule = this.device.createShaderModule({ label: "analytic-walls", code: ANALYTIC_WALL_SHADER });
-    const wall = (blended) => this.device.createRenderPipeline({
-      label: `analytic-wall${blended ? "-blend" : ""}`,
-      layout,
-      vertex: { module: wallModule, entryPoint: "vs_wall" },
-      fragment: { module: wallModule, entryPoint: "fs_wall", targets: [{ format: this.renderer.format, ...(blended ? { blend: BLEND } : {}) }] },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: this.renderer.depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
-      multisample: { count: this.samples },
-    });
-    this.wallPipelines = { opaque: wall(false), blend: wall(true) };
+    this.wallPipelines = { opaque: aux.wallOpaque, blend: aux.wallBlend };
     this.walls = null;
   }
 
@@ -631,8 +659,9 @@ export class AnalyticRenderer {
     entry.promise = Promise.all([
       settle(pipelineSet(context, renderer.format, false, create)),
       settle(pipelineSet(context, "rg32uint", true, create)),
-    ]).then(([color, pick]) => {
-      entry.ready = { color, pick };
+      settle(auxiliaryPipelineSet(renderer, create)),
+    ]).then(([color, pick, aux]) => {
+      entry.ready = { color, pick, aux };
       return entry.ready;
     }).catch(() => {
       byKey.delete(key);

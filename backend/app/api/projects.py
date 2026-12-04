@@ -1195,6 +1195,38 @@ def _commit_file_response_for_project(
     return commit_file_response(commit_file, inline=True)
 
 
+@router.head(
+    "/{project_id}/ibom",
+    include_in_schema=False,
+)
+async def head_project_ibom(
+    project_id: str,
+    commit: Optional[str] = None,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Lightweight existence probe for the Assembly Assistant tab without extracting or gzipping iBOM HTML."""
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+
+    def _exists() -> bool:
+        if commit:
+            config = project_outputs.path_config_at(project, commit)
+            design_dir = project_outputs.output_dir_in(config, "design")
+            files = project_outputs.list_commit_files(project, commit, design_dir)
+            return any(
+                not item.is_dir
+                and "/" not in item.path
+                and "ibom" in item.name.lower()
+                and item.name.lower().endswith(".html")
+                for item in files
+            )
+        return project_service.find_ibom_file(project.path) is not None
+
+    if not await asyncio.to_thread(_exists):
+        raise HTTPException(status_code=404, detail="iBoM not found")
+    return Response(status_code=200, headers=revision_cache_headers(commit))
+
+
 @router.get(
     "/{project_id}/ibom",
     responses={200: {"description": "The interactive BOM page.", "content": {"text/html": {}}}},
@@ -1206,7 +1238,7 @@ async def get_project_ibom(
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     return await run_bounded_io(_ibom_response, project, commit, request)
 
 
