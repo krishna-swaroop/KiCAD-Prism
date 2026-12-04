@@ -7182,6 +7182,23 @@ class SystemPage(TypedDict, total=True):
     items: list[SystemListed]
 
 
+class SystemPart(TypedDict, total=True):
+    footprint: str | None
+    libId: str
+    mpn: str | None
+    pins: int
+    reference: str
+    value: str
+
+
+class SystemParts(TypedDict, total=True):
+    items: list[SystemPart]
+    occurrence: str
+    revision: int
+    status: str
+    systemId: str
+
+
 class SystemRelease(TypedDict, total=True):
     """A frozen, numbered snapshot of a system (design note §8)."""
     contains: list[str]
@@ -10780,6 +10797,14 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/connectors",
+        )
+
+    def list_system_parts(self, system_id: str, occ_id: str) -> SystemParts:
+        """List a board occurrence's parts"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/occurrences/{occ_id}/parts",
+            path_params={"system_id": system_id, "occ_id": occ_id},
         )
 
     def list_system_releases(self, system_id: str) -> SystemReleasePage:

@@ -1,4 +1,4 @@
-"""``prism systems``: System Builder systems (list, show, view, trace, scene, changes, accept-change, map, sub-ports, exports,
+"""``prism systems``: System Builder systems (list, show, view, parts, trace, scene, changes, accept-change, map, sub-ports, exports,
 create, delete, apply a plan).
 
 Registered by :func:`prism.cli.build_parser`. Same conventions as ``cli``: a
@@ -81,6 +81,21 @@ def _view(client: Client, args: argparse.Namespace) -> int:
     print()
     _table(["SEVERITY", "FINDING", "ACCEPTED"],
            ([f["severity"], f["message"], "yes" if f.get("accepted") else ""] for f in view.get("findings") or []))
+    return 0
+
+
+def _parts(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    parts = client.list_system_parts(args.system, args.occurrence) or {}
+    if args.json:
+        _print_json(parts)
+        return 0
+    if parts.get("status") != "ready":
+        print(parts.get("status") or "unknown")
+    _table(["REFERENCE", "VALUE", "MPN", "PINS", "FOOTPRINT"],
+           ([p["reference"], p.get("value") or "", p.get("mpn") or "", str(p.get("pins") or 0), p.get("footprint") or ""]
+            for p in parts.get("items") or []))
     return 0
 
 
@@ -464,6 +479,11 @@ def register(commands: Any) -> None:
     mapping.add_argument("--json", action="store_true", help="print the raw JSON")
     mapping.set_defaults(handler=_map)
 
+    parts = actions.add_parser("parts", help="A board occurrence's parts; naming one in an op makes it a connector")
+    parts.add_argument("system", help="system id")
+    parts.add_argument("occurrence", help="board occurrence id")
+    parts.add_argument("--json", action="store_true", help="print the raw JSON")
+    parts.set_defaults(handler=_parts)
     trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
     trace.add_argument("system", help="system id")
     trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")

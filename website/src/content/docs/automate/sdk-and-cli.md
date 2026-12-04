@@ -167,6 +167,7 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems list` | lists the System Builder systems you can see |
 | `prism systems show <system> [--json]` | shows a system's revision and counts; `--json` prints its document |
 | `prism systems view <system> [--occurrence ID] [--mate ID] [--net NAME] [--findings error\|warning\|info]` | shows connections, their mapping status and the findings; `--mate` adds the pin table |
+| `prism systems parts <system> <occurrence>` | lists every part with pins on a board occurrence; naming one in an op makes it a connector |
 | `prism systems trace <system> <occurrence/connector/pin>` | lists every connector pin joined to that pin across mates |
 | `prism systems scene <system> [--revision N]` | lists each 3D body, how it is placed, its model and position; `--json` gives the scene manifest |
 | `prism systems changes <system> [--occurrence ID]` | lists occurrences with a newer source and what moving would change; `--json` gives the full review |

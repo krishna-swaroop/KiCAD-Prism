@@ -154,6 +154,23 @@ class SystemChanges(BaseModel):
     changes: list[dict[str, Any]]
 
 
+class SystemPart(BaseModel):
+    reference: str
+    value: str
+    mpn: str | None
+    libId: str
+    footprint: str | None
+    pins: int
+
+
+class SystemParts(BaseModel):
+    systemId: str
+    revision: int
+    occurrence: str
+    status: str
+    items: list[SystemPart]
+
+
 class SystemTrace(BaseModel):
     systemId: str
     revision: int
@@ -337,6 +354,15 @@ def trace_system_net(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     return _view_service().trace(_store.read(user.role, system_id), pin)
+
+
+@router.get("/{system_id}/occurrences/{occ_id}/parts", response_model=SystemParts,
+            summary="List a board occurrence's parts")
+def list_system_parts(system_id: str, occ_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """Every part with pins on a board occurrence's pinned commit. Naming one in a connection, sub-port or
+    export makes it a connector of the system (D35), so a connector the catalog does not know can still be
+    exported or mated. ``status`` is the board source's: ``pending`` while its design data builds."""
+    return _view_service().parts(_store.read(user.role, system_id), occ_id)
 
 
 @router.get("/{system_id}/releases", response_model=SystemReleasePage, summary="List a system's releases")

@@ -470,6 +470,7 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | `system_wire_list` | read | `GET /systems/{id}/harnesses/{hid}/wirelist` (D48) |
 | `system_harness_bom` | read | `GET /systems/{id}/harnesses/{hid}/bom` |
 | `generate_harness_drawing` | write, `design_write` | `POST /systems/{id}/harnesses/{hid}/drawing` with `If-Match` |
+| `list_system_parts` | read | `GET /systems/{id}/occurrences/{occ}/parts` |
 | `trace_system_net` | read | `GET /systems/{id}/trace` |
 | `system_scene` | read | `GET /systems/{id}/scene` (PHASE3-DESIGN §8) |
 | `system_changes` | read | `GET /systems/{id}/changes` (D43); accepting is the `accept-change` op |

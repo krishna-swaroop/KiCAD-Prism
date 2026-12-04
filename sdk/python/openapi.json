@@ -39950,6 +39950,94 @@
         "title": "SystemPage",
         "type": "object"
       },
+      "SystemPart": {
+        "properties": {
+          "footprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Footprint"
+          },
+          "libId": {
+            "title": "Libid",
+            "type": "string"
+          },
+          "mpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mpn"
+          },
+          "pins": {
+            "title": "Pins",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "value",
+          "mpn",
+          "libId",
+          "footprint",
+          "pins"
+        ],
+        "title": "SystemPart",
+        "type": "object"
+      },
+      "SystemParts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemPart"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "revision",
+          "occurrence",
+          "status",
+          "items"
+        ],
+        "title": "SystemParts",
+        "type": "object"
+      },
       "SystemRelease": {
         "description": "A frozen, numbered snapshot of a system (design note \u00a78).",
         "properties": {
@@ -71509,6 +71597,58 @@
           }
         },
         "summary": "Queue a system's interface control document (PDF or CSV)",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/occurrences/{occ_id}/parts": {
+      "get": {
+        "description": "Every part with pins on a board occurrence's pinned commit. Naming one in a connection, sub-port or\nexport makes it a connector of the system (D35), so a connector the catalog does not know can still be\nexported or mated. ``status`` is the board source's: ``pending`` while its design data builds.",
+        "operationId": "list_system_parts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "occ_id",
+            "required": true,
+            "schema": {
+              "title": "Occ Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemParts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a board occurrence's parts",
         "tags": [
           "systems"
         ]

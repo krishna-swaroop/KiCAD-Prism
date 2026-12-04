@@ -431,6 +431,21 @@ export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/changes`, { signal }, "Could not review changes");
 }
 
+/** A part with pins on a board occurrence (D35: naming one in an op makes it a connector). */
+export interface SystemPart {
+  reference: string;
+  value: string;
+  mpn: string | null;
+  libId: string;
+  footprint: string | null;
+  pins: number;
+}
+
+export function listParts(id: string, occ: string, signal?: AbortSignal): Promise<{ status: string; items: SystemPart[] }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/occurrences/${encodeURIComponent(occ)}/parts`, { signal },
+    "Could not list the board's parts");
+}
+
 export function listReleases(id: string, signal?: AbortSignal): Promise<{ items: SystemRelease[] }> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/releases`, { signal }, "Could not load releases");
 }

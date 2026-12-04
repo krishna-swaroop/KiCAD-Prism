@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
-import { connectorKey, type ConnectionEnd, type SystemRecord, type SystemView } from "./api";
+import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView } from "./api";
 import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetPin } from "./sheet/geometry";
 import { SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
@@ -92,6 +92,9 @@ export function SystemSheet(props: SystemSheetProps) {
   const picked = tool === "group" ? heldPick : null;
   const [heldExport, setExporting] = useState<{ end: ConnectionEnd; name: string } | null>(null);
   const exporting = tool === "export" ? heldExport : null;
+  // The board whose other parts the Export tool lists (D35: a part an export names becomes a connector).
+  const [heldPartsOf, setPartsOf] = useState<string | null>(null);
+  const partsOf = tool === "export" && !exporting ? heldPartsOf : null;
 
   // A drag shows at its new place until the record that stores it arrives.
   const shownDrag = drag && drag.revision === record.revision ? drag : null;
@@ -205,6 +208,11 @@ export function SystemSheet(props: SystemSheetProps) {
       const target = exportTarget(at);
       if (target) {
         setExporting(target);
+        return;
+      }
+      const board = geometry.items.find((i) => i.id === itemAt(geometry, at) && i.kind === "symbol");
+      if (board && view?.occurrences.some((o) => o.id === board.id && o.kind === "board")) {
+        setPartsOf(board.id);
         return;
       }
     }
@@ -333,6 +341,15 @@ export function SystemSheet(props: SystemSheetProps) {
             if (await onExport(exporting.end, name)) setExporting(null);
           }} />
       ) : null}
+      {partsOf ? (
+        <PartBox key={partsOf} systemId={record.id} occ={partsOf}
+          shown={new Set(view?.occurrences.find((o) => o.id === partsOf)?.connectors.map((c) => c.name) ?? [])}
+          onClose={() => setPartsOf(null)}
+          onPick={(reference) => {
+            setPartsOf(null);
+            setExporting({ end: { occ: partsOf, conn: reference }, name: reference });
+          }} />
+      ) : null}
       {findOpen ? (
         <FindBox
           targets={findTargets(view)}
@@ -372,6 +389,51 @@ function NameBox({ label, action, initial, onSubmit, onClose }: {
           if (event.key === "Enter") submit();
         }} />
       <Button size="sm" disabled={!name.trim() || busy} onClick={submit}>{action}</Button>
+    </div>
+  );
+}
+
+function PartBox({ systemId, occ, shown, onPick, onClose }: {
+  systemId: string; occ: string; shown: Set<string>; onPick: (reference: string) => void; onClose: () => void;
+}) {
+  const [parts, setParts] = useState<SystemPart[] | null>(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const abort = new AbortController();
+    listParts(systemId, occ, abort.signal).then((r) => setParts(r.items), () => setParts([]));
+    return () => abort.abort();
+  }, [systemId, occ]);
+  const needle = query.trim().toLowerCase();
+  const hits = (parts ?? []).filter((p) => !shown.has(p.reference)
+    && (!needle || [p.reference, p.value, p.mpn ?? ""].some((t) => t.toLowerCase().includes(needle)))).slice(0, 50);
+  return (
+    <div className="absolute left-3 top-3 w-96 rounded-md border bg-popover p-2 shadow-md"
+      onPointerDown={(event) => event.stopPropagation()}>
+      <Input
+        autoFocus
+        aria-label="Part"
+        placeholder={occ}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+          if (event.key === "Enter" && hits[0]) onPick(hits[0].reference);
+        }}
+      />
+      {hits.length > 0 ? (
+        <ul className="mt-1 max-h-64 overflow-y-auto" aria-label="Parts">
+          {hits.map((part) => (
+            <li key={part.reference}>
+              <button type="button" onClick={() => onPick(part.reference)}
+                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent">
+                <span className="w-14 shrink-0 font-mono">{part.reference}</span>
+                <span className="min-w-0 flex-1 truncate">{part.mpn || part.value}</span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">{part.pins}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
