@@ -5,8 +5,9 @@
 //! Breadth-first from the root over those edges, in mate-id order, places every
 //! occurrence a chain reaches; each other cluster hangs from its first
 //! occurrence, at its free pose or unplaced. Mates outside the tree are loops,
-//! checked against the pair tolerance. Missing data places nothing and is named,
-//! never guessed.
+//! checked at the closing connector against the pair tolerance. Missing data
+//! places nothing and is named, never guessed: as info, since the mate's own
+//! findings already warn about the missing catalog data.
 
 use super::findings::Findings;
 use super::{Context, datum};
@@ -21,11 +22,18 @@ const LOOP_TOL_MM: f64 = 0.1;
 /// The loop tolerance on angle, degrees.
 const LOOP_TOL_DEG: f64 = 0.5;
 
+/// Float dust allowed over a tolerance, so an exact loop with a zero tolerance closes.
+const EPS: f64 = 1e-6;
+
 /// A usable mate: `b`'s body in `a`'s body, and the pair's tolerance.
 struct Edge<'a> {
     id: &'a str,
     a: &'a str,
     b: &'a str,
+    /// The mated connector frame `C_a ∘ M` in `a`'s body: where `b`'s connector frame must sit.
+    a_mate: Pose,
+    /// `b`'s connector frame `C_b` in `b`'s body.
+    fb: Pose,
     a_to_b: Pose,
     tol_mm: f64,
 }
@@ -50,11 +58,12 @@ pub(crate) fn placement(cx: &Context<'_>, findings: &mut Findings<'_>) -> Option
         .iter()
         .filter_map(|o| {
             let (pose, source, via) = placed.get(o.id.as_str())?;
+            let stored = doc.layout3d.get(&o.id).filter(|_| *source == "free");
             Some(PlacementOut {
                 occ: o.id.clone(),
                 source,
                 via: via.map(str::to_owned),
-                pose: pose_out(pose),
+                pose: pose_out(pose, stored),
             })
         })
         .collect();
@@ -68,7 +77,8 @@ pub(crate) fn placement(cx: &Context<'_>, findings: &mut Findings<'_>) -> Option
 /// Where each occurrence is: `(pose, source, via)`.
 type Placed<'a> = BTreeMap<&'a str, (Pose, &'static str, Option<&'a str>)>;
 
-/// Breadth-first from the root, then from each unreached cluster's first occurrence.
+/// Breadth-first from the root, then from each unreached cluster's first occurrence
+/// with a free pose, then from the first of each cluster still left.
 fn walk<'a>(
     doc: &'a crate::document::Document,
     root: &'a str,
@@ -76,7 +86,9 @@ fn walk<'a>(
 ) -> (Placed<'a>, Vec<&'a str>) {
     let mut placed: Placed<'a> = BTreeMap::new();
     let mut tree: Vec<&str> = Vec::new();
-    let anchors = std::iter::once(root).chain(doc.occurrences.iter().map(|o| o.id.as_str()));
+    let ids = || doc.occurrences.iter().map(|o| o.id.as_str());
+    let posed = ids().filter(|id| doc.layout3d.contains_key(*id));
+    let anchors = std::iter::once(root).chain(posed).chain(ids());
     for anchor in anchors {
         if placed.contains_key(anchor) {
             continue;
@@ -130,8 +142,10 @@ fn loops(
         let (Some(pa), Some(pb)) = (placed.get(e.a), placed.get(e.b)) else {
             continue;
         };
-        let (offset_mm, angle_deg) = pb.0.residual(&pa.0.then(&e.a_to_b));
-        if offset_mm > e.tol_mm || angle_deg > LOOP_TOL_DEG {
+        // Measured at the connector, not the body origin, so a small twist on a
+        // connector far from its board's origin is not read as a large offset.
+        let (offset_mm, angle_deg) = pa.0.then(&e.a_mate).residual(&pb.0.then(&e.fb));
+        if offset_mm > e.tol_mm + EPS || angle_deg > LOOP_TOL_DEG + EPS {
             findings.add(
                 "place.loop-mismatch",
                 Severity::Error,
@@ -182,8 +196,10 @@ fn round(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
-fn pose_out(p: &Pose) -> PoseOut {
-    let [rx, ry, rz] = p.euler();
+/// The pose as output; a free pose echoes the stored angles, which the matrix
+/// agrees with even where they are not the normalised ones.
+fn pose_out(p: &Pose, stored: Option<&FreePose>) -> PoseOut {
+    let [rx, ry, rz] = stored.map_or_else(|| p.euler(), |f| [f.rx, f.ry, f.rz]);
     PoseOut {
         x: round(p.t[0]),
         y: round(p.t[1]),
@@ -211,19 +227,30 @@ fn frame(cx: &Context<'_>, end: &End, conn: &Connector) -> Result<Pose, (&'stati
     };
     let Some(d) = datum_frame(d) else {
         return Err((
-            "place.datum-missing",
+            "place.datum-skew",
             format!(
                 "{}: its datum's key is not at right angles to its normal",
                 label()
             ),
         ));
     };
-    if conn.owner != Owner::Board {
-        return Ok(d);
+    match conn.owner {
+        Owner::Device => return Ok(d),
+        // A package port's datum is still the inner connector's own (P3-02b).
+        Owner::Package => {
+            return Err((
+                "place.package-frame",
+                format!(
+                    "{}: a package port has no frame in its package yet",
+                    label()
+                ),
+            ));
+        }
+        Owner::Board => {}
     }
     let Some(placement) = conn.placement else {
         return Err((
-            "place.datum-missing",
+            "place.footprint-missing",
             format!("{}: no footprint on the board", label()),
         ));
     };
@@ -238,12 +265,15 @@ fn frame(cx: &Context<'_>, end: &End, conn: &Connector) -> Result<Pose, (&'stati
 }
 
 fn edge<'a>(cx: &Context<'a>, c: &'a Connection, findings: &mut Findings<'_>) -> Option<Edge<'a>> {
+    if c.a.occ == c.b.occ {
+        return None;
+    }
     let ca = cx.connector(&c.a.occ, &c.a.conn)?;
     let cb = cx.connector(&c.b.occ, &c.b.conn)?;
     let mut problem = |(code, message): (&'static str, String)| {
         findings.add(
             code,
-            Severity::Warning,
+            Severity::Info,
             &c.id,
             format!("{}: {message}", c.id),
             [c.id.as_str()],
@@ -251,8 +281,8 @@ fn edge<'a>(cx: &Context<'a>, c: &'a Connection, findings: &mut Findings<'_>) ->
     };
     let (fa, fb) = match (frame(cx, &c.a, ca), frame(cx, &c.b, cb)) {
         (Ok(fa), Ok(fb)) => (fa, fb),
-        (Err(e), _) | (_, Err(e)) => {
-            problem(e);
+        (fa, fb) => {
+            fa.err().into_iter().chain(fb.err()).for_each(&mut problem);
             return None;
         }
     };
@@ -261,11 +291,18 @@ fn edge<'a>(cx: &Context<'a>, c: &'a Connection, findings: &mut Findings<'_>) ->
             .pairs
             .get(&format!("{}|{}", pa.component_id, pb.component_id))
     });
-    let Some(gap) = pair.and_then(|p| p.mated_gap_mm) else {
+    let Some(pair) = pair else {
+        problem((
+            "place.pair-missing",
+            "the two parts are not paired".to_owned(),
+        ));
+        return None;
+    };
+    let Some(gap) = pair.mated_gap_mm else {
         problem(("place.gap-missing", "the pair has no mated gap".to_owned()));
         return None;
     };
-    let s = match pair.and_then(|p| p.key_relation.as_deref()) {
+    let s = match pair.key_relation.as_deref() {
         Some("aligned") => 1.0,
         Some("opposite") => -1.0,
         _ => {
@@ -276,11 +313,14 @@ fn edge<'a>(cx: &Context<'a>, c: &'a Connection, findings: &mut Findings<'_>) ->
             return None;
         }
     };
+    let a_mate = fa.then(&mate(gap, s));
     Some(Edge {
         id: &c.id,
         a: &c.a.occ,
         b: &c.b.occ,
-        a_to_b: fa.then(&mate(gap, s)).then(&fb.inverse()),
-        tol_mm: pair.and_then(|p| p.mated_gap_tol_mm).unwrap_or(LOOP_TOL_MM),
+        a_mate,
+        fb,
+        a_to_b: a_mate.then(&fb.inverse()),
+        tol_mm: pair.mated_gap_tol_mm.unwrap_or(LOOP_TOL_MM),
     })
 }

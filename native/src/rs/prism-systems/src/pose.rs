@@ -19,6 +19,9 @@ pub struct Pose {
     pub t: Vec3,
 }
 
+/// The largest |key · normal| of unit vectors the catalog accepts (`connector_datum.py`).
+pub const DATUM_SKEW: f64 = 0.01;
+
 const IDENTITY: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 fn mul(a: &Mat3, b: &Mat3) -> Mat3 {
@@ -164,14 +167,17 @@ pub fn library(v: Vec3) -> Vec3 {
 }
 
 /// The datum's frame in its connector's (right-handed) library frame: x = key, z = normal,
-/// origin at the datum origin. None when a direction is zero or key is not ⟂ normal.
+/// origin at the datum origin. None when a direction is zero or the key is further
+/// from ⟂ the normal than the catalog accepts ([`DATUM_SKEW`]); within it, the key is squared up.
 pub fn datum_frame(datum: &Datum) -> Option<Pose> {
     let z = unit(library(datum.normal))?;
-    let x = unit(library(datum.key))?;
-    let dot = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
-    if dot.abs() > 1e-6 {
+    let k = unit(library(datum.key))?;
+    let dot = k[0] * z[0] + k[1] * z[1] + k[2] * z[2];
+    if dot.abs() > DATUM_SKEW {
         return None;
     }
+    // The key's part along the normal, within the catalog's tolerance, is dropped.
+    let x = unit([k[0] - dot * z[0], k[1] - dot * z[1], k[2] - dot * z[2]])?;
     let y = cross(z, x);
     Some(Pose {
         r: [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]],

@@ -179,3 +179,71 @@ fn a_pose_must_be_numbers_within_bounds() {
     let missing = apply(&doc, json!([{ "op": "clear-pose", "id": "top" }])).unwrap_err();
     assert_eq!(missing.reason, "not-found");
 }
+
+#[test]
+fn a_pose_patch_keeps_the_fields_it_leaves_out_and_pins_the_root() {
+    let (doc, _, _) = case("aligned");
+    let doc = apply(
+        &doc,
+        json!([{ "op": "set-pose", "id": "top", "pose": { "x": 1, "rz": 30 } },
+               { "op": "set-pose", "id": "top", "pose": { "z": 2 } }]),
+    )
+    .unwrap();
+    assert_eq!(
+        doc["layout3d"]["top"],
+        json!({ "x": 1.0, "y": 0.0, "z": 2.0, "rx": 0.0, "ry": 0.0, "rz": 30.0 })
+    );
+    assert_eq!(doc["rootOccurrence"], "base");
+}
+
+#[test]
+fn an_offset_datum_is_mirrored_into_the_body_frame() {
+    // Both datums 3 mm along +X and 2 mm down (KiCad's +Y) from the footprint origin.
+    // BASE's sits at (128, −107); TOP's J1 is on the back, so its datum is at
+    // (128, −103) in TOP's frame, and TOP moves 4 mm down to bring them together.
+    let (doc, mut sources, _) = case("aligned");
+    for part in sources.catalog.parts.values_mut() {
+        if let Some(d) = part.datum.as_mut() {
+            d.origin = [3.0, 2.0, 0.0];
+        }
+    }
+    let v = view(&doc, &sources);
+    assert_eq!(pose(&v, "top"), [0.0, -4.0, 6.6, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_second_mate_on_the_same_chain_closes_with_a_zero_tolerance() {
+    let (mut doc, mut sources, _) = case("aligned");
+    for pair in sources.catalog.pairs.values_mut() {
+        pair.mated_gap_tol_mm = Some(0.0);
+    }
+    let mut again = doc["connections"][0].clone();
+    again["id"] = json!("m2");
+    doc["connections"].as_array_mut().unwrap().push(again);
+    let v = view(&doc, &sources);
+    let loops = v["placement"]["loops"].as_array().unwrap();
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0]["connection"], "m2");
+    assert_eq!(loops[0]["offsetMm"], 0.0);
+    assert!(!codes(&v).contains(&"place.loop-mismatch".to_owned()));
+}
+
+#[test]
+fn a_skewed_key_within_the_catalog_tolerance_is_squared_up() {
+    let (doc, mut sources, _) = case("aligned");
+    for part in sources.catalog.parts.values_mut() {
+        if let Some(d) = part.datum.as_mut() {
+            d.key = [1.0, 0.0, 0.005];
+        }
+    }
+    let v = view(&doc, &sources);
+    assert_eq!(placed(&v, "top")["source"], "mate");
+    for part in sources.catalog.parts.values_mut() {
+        if let Some(d) = part.datum.as_mut() {
+            d.key = [1.0, 0.0, 0.1];
+        }
+    }
+    let v = view(&doc, &sources);
+    assert_eq!(placed(&v, "top")["source"], "unplaced");
+    assert!(codes(&v).contains(&"place.datum-skew".to_owned()));
+}
