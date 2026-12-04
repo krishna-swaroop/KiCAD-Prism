@@ -139,7 +139,7 @@ fn anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option
 
 /// The points bundles join that have no 3D position, by name: an end whose occurrence is
 /// unplaced or whose connector has no datum, or a node with no pose.
-pub(crate) fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
+fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
     let mut ids: Vec<&str> = Vec::new();
     for point in h.bundles.iter().flat_map(|b| [b.a.as_str(), b.b.as_str()]) {
         if !ids.contains(&point) && anchor(cx, bodies, h, point).is_none() {
@@ -260,14 +260,30 @@ fn od(cx: &Context<'_>, bundle: &str, wires: &[WireOut]) -> Option<f64> {
     Some(area.sqrt())
 }
 
-/// `harness.length-mismatch`, `harness.tight-bend` and `harness.od-missing` for one harness.
+/// `harness.unplaced`, `harness.length-mismatch`, `harness.tight-bend` and `harness.od-missing`
+/// for one harness.
 pub(crate) fn checks(
     cx: &Context<'_>,
+    bodies: &Bodies,
     h: &Harness,
     routed: &HashMap<String, Routed>,
     wires: &[WireOut],
     findings: &mut Findings<'_>,
 ) {
+    let unplaced = unplaced(cx, bodies, h);
+    if !unplaced.is_empty() {
+        findings.add(
+            "harness.unplaced",
+            Severity::Info,
+            &h.id,
+            format!(
+                "{}: no 3D position for {}",
+                h.name,
+                super::harness::listed(&unplaced)
+            ),
+            [h.id.as_str()],
+        );
+    }
     let mut no_od = Vec::new();
     for bundle in &h.bundles {
         let Some(r) = routed.get(&bundle.id) else {
