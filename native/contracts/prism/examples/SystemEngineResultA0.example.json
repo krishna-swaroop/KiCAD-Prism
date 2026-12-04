@@ -202,6 +202,72 @@
       ],
       "subportSuggestions": [],
       "suggestions": [],
+      "placement": {
+        "root": "power",
+        "occurrences": [
+          {
+            "occ": "power",
+            "source": "root",
+            "pose": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0,
+              "rx": 0.0,
+              "ry": 0.0,
+              "rz": 0.0,
+              "matrix": [
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            }
+          },
+          {
+            "occ": "payload",
+            "source": "unplaced",
+            "pose": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0,
+              "rx": 0.0,
+              "ry": 0.0,
+              "rz": 0.0,
+              "matrix": [
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            }
+          }
+        ],
+        "loops": []
+      },
       "findings": [
         {
           "key": "change.available:payload:9a81e77",
