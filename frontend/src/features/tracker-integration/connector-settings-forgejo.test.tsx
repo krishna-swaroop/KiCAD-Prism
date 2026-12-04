@@ -127,12 +127,13 @@ it("tests a Forgejo connection and shows the publishing bot identity", async () 
         status: "ready",
         writesEnabled: true,
         bot: { id: "900", login: "prism-bot" },
-        test: { ok: true, writesEnabled: true, bot: { id: "900", login: "prism-bot" } },
+        test: { ok: true, writesEnabled: false, permissions: { issues: "unknown" } },
     });
 
     render(<ConnectorSettings connectorId="cn_fj" provider="gitea" isAdmin />);
     fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
 
     await waitFor(() => expect(screen.getByTestId("connector-test-result").textContent).toContain("prism-bot"));
+    expect(screen.getByTestId("connector-test-result").textContent).toContain("checked on the project repository");
     expect(screen.getByText("Events: Issues, Issue Labeled, Issue Assigned, Issue Comment")).toBeTruthy();
 });

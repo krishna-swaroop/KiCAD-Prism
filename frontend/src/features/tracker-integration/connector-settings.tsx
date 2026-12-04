@@ -261,7 +261,7 @@ export function ConnectorSettings({
         setFormError(null);
         try {
             const response = await testConnector(connector.id);
-            setTestResult(response.test);
+            setTestResult({ ...response.test, bot: response.bot });
             if (response.test.ok) {
                 toast.success("Connection test succeeded.");
             } else {

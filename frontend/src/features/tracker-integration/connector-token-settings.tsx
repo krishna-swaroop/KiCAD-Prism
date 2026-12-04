@@ -78,6 +78,10 @@ export function ConnectorTokenSettings({
                     {testResult ? (
                         <span className="text-xs" data-testid="connector-test-result" aria-live="polite">
                             {testResult.ok ? "Connected" : "Test failed"}
+                            {testResult.ok && testResult.permissions?.issues === "unknown"
+                                ? " · Issue write access is checked on the project repository."
+                                : null}
+                            {testResult.permissions?.instance === "unconfirmed" ? " · Could not confirm a Forgejo server." : null}
                             {testResult.bot?.login ? ` · publishes as ${testResult.bot.login}` : ""}
                         </span>
                     ) : null}

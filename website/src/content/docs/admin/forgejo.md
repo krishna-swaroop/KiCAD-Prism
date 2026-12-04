@@ -59,11 +59,9 @@ Copy the token; Forgejo displays it once.
 3. Under **Bot token**, paste the bot's access token.
 4. Click **Create connection** (or **Save changes**), then **Test connection**.
 
-If the server omits the token scope header, Prism checks the bot's issue-write
-permission against an accessible repository. It submits a label request with
-the required name omitted and checks Forgejo's validation response. This
-leaves the repository's labels unchanged. Give the bot issue-write access to
-at least one repository before testing.
+The connection test verifies the bot identity. Saving the project destination
+checks issue-write access on that repository. Until a destination is selected,
+the connection reports repository permissions as unknown.
 
 The server must expose the Forgejo-specific `/api/forgejo/v1/version` endpoint.
 A passing test displays the bot username the connection publishes as. When

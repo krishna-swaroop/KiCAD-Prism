@@ -192,6 +192,16 @@ class ForgejoAuthTests(unittest.TestCase):
         self.assertEqual(unknown["visibility"], "unknown")
         self.assertEqual(unknown["pausedReason"], "visibility_unknown")
 
+    def test_global_probe_verifies_identity_without_enumerating_repositories(self) -> None:
+        self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
+        self.forge.on("GET", f"{API}/user", 200, BOT)
+        result = self._auth().test_connection()
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["writesEnabled"])
+        self.assertEqual(result["permissions"]["issues"], "unknown")
+        self.assertTrue(result["destinationCheckRequired"])
+        self.assertEqual(len(self.forge.calls), 2)
+
     def test_missing_scopes_require_repository_write_evidence(self) -> None:
         for status, message, ready in (
             (403, "insufficient scope", False),
@@ -201,9 +211,9 @@ class ForgejoAuthTests(unittest.TestCase):
             with self.subTest(status=status, message=message):
                 self.forge.on("GET", f"{API}/user", 200, BOT)
                 self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
-                self.forge.on("GET", f"{API}/user/repos", 200, [{"id": 77, "full_name": "hw/openswitch"}])
+                self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True})
                 self.forge.on("POST", f"{REPO}/labels", status, {"message": message})
-                result = self._auth().test_connection()
+                result = self._auth().test_connection(container_path="hw/openswitch")
                 self.assertEqual(result["writesEnabled"], ready)
                 self.assertEqual(result["permissions"]["issues"], "write" if ready else "unknown")
                 self.assertNotIn("name", self.forge.calls[-1]["json_body"])
@@ -211,7 +221,7 @@ class ForgejoAuthTests(unittest.TestCase):
     def test_token_write_scope_does_not_grant_target_repository_access(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue"})
         self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "17"})
-        self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "permissions": {"pull": True}})
+        self.forge.on("GET", REPO, 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "permissions": {"pull": True}})
         self.forge.on("POST", f"{REPO}/labels", 403, {"message": "forbidden"})
         result = self._auth().test_connection(container_path="hw/openswitch")
         self.assertFalse(result["writesEnabled"])
@@ -254,12 +264,14 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.comments = ForgejoCommentAdapter(self.auth, http=http, bot_user_id="900", bot_login="prism-bot")
 
     def test_get_container_resolves_numeric_and_pending_destinations_with_visibility(self) -> None:
-        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "private": False, "internal": True})
+        self.forge.on("GET", f"{API}/repositories/77", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "private": False, "internal": True})
+        self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         internal = self.issues.get_container(DEST)
         self.assertEqual((internal.remoteContainerId, internal.path, internal.visibility), ("77", "hw/openswitch", "public"))
 
         pending = DEST.model_copy(update={"remoteContainerId": "pending:hw/openswitch"})
-        self.forge.on("GET", f"{API}/repos/hw/openswitch", 200, {"id": 77, "full_name": "hw/openswitch", "private": False})
+        self.forge.on("GET", f"{API}/repos/hw/openswitch", 200, {"id": 77, "full_name": "hw/openswitch", "has_issues": True, "private": False})
+        self.forge.on("POST", f"{REPO}/labels", 422, {"message": "[Name]: Required"})
         public = self.issues.get_container(pending)
         self.assertEqual((public.remoteContainerId, public.visibility), ("77", "public"))
 
@@ -622,7 +634,8 @@ class ForgejoPersistenceAcceptanceTests(unittest.TestCase):
             settings=self.settings,
             tester=lambda _row, _mat: {
                 "ok": True,
-                "writesEnabled": True,
+                "destinationCheckRequired": True,
+                "writesEnabled": False,
                 "pausedReason": None,
                 "bot": {"id": "900", "login": "prism-bot", "isBot": True},
                 "permissions": {"issues": "write"},

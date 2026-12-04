@@ -479,7 +479,10 @@ class ConnectorService:
             writes = bool(probe.get("writesEnabled"))
             bot = probe.get("bot") or {}
             paused_reason = probe.get("pausedReason")
-            if not writes:
+            connected = not paused_reason and (writes or (
+                probe.get("destinationCheckRequired") is True and probe.get("ok") is True and bool(bot.get("id"))
+            ))
+            if not connected:
                 conn.execute(
                     """
                     UPDATE tracker_connectors
@@ -521,12 +524,12 @@ class ConnectorService:
                 action="connector.test",
                 actor_user_id=actor_user_id,
                 connector_id=connector_id,
-                detail={"ok": writes, "pausedReason": paused_reason, "writesEnabled": writes},
+                detail={"ok": connected, "pausedReason": paused_reason, "writesEnabled": writes},
             )
             conn.commit()
             public = self._public(TrackerStore(conn).get_connector(connector_id), conn)
             public["test"] = {
-                "ok": writes,
+                "ok": connected,
                 "writesEnabled": writes,
                 "pausedReason": paused_reason,
                 "visibility": probe.get("visibility"),

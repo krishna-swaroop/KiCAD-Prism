@@ -94,6 +94,8 @@ class ForgejoIssueAdapter:
             owner, repo = _owner_repo(dest)
             response = self.client.request("GET", self.auth.url(f"/repos/{owner}/{repo}"))
         payload = self.client.json_object(response)
+        if not self.auth.repository_writable(payload, self.bot_login):
+            raise ProviderError("forbidden", "Forgejo issue write access could not be verified for this repository.")
         container = container_from_repo(
             payload,
             fallback_id=dest.remoteContainerId,

@@ -211,19 +211,9 @@ class ForgejoBotAuth:
                     raise ProviderError("transient", "Forgejo returned a non-object repository payload.")
                 container = container_from_repo(repo, fallback_id=target_id or target_path, fallback_path=target_path)
                 visibility = container.visibility
-                if repo.get("has_issues") is False:
-                    permissions["issues"] = "disabled"
-                    if paused_reason is None:
-                        paused_reason = "permissions"
-                    scopes_ok = False
-                repo_perms = repo.get("permissions")
-                if isinstance(repo_perms, dict) and not any(
-                    repo_perms.get(flag) for flag in ("admin", "push", "pull")
-                ):
-                    permissions["issues"] = "none"
-                    if paused_reason is None:
-                        paused_reason = "permissions"
-                    scopes_ok = False
+                if paused_reason is None and not self.repository_writable(repo, bot_login):
+                    permissions["issues"] = "unknown"
+                    paused_reason = "permissions"
             except ProviderError as exc:
                 if exc.class_ in {"not_found_uncertain", "forbidden", "auth_lost"}:
                     visibility = "unknown"
@@ -232,18 +222,12 @@ class ForgejoBotAuth:
                 else:
                     raise
 
-        if paused_reason is None and (container is not None or not scopes):
-            paths = [container.path] if container else [repo["fullName"] for repo in self.list_repositories()]
-            scopes_ok = any(self._verify_issue_write(path, headers) for path in paths)
-            if scopes_ok:
-                permissions["issues"] = "write"
-            else:
-                permissions["issues"] = "unknown"
-                paused_reason = "permissions"
-
-        writes_enabled = paused_reason is None and bool(bot_id) and scopes_ok
+        writes_enabled = paused_reason is None and container is not None
+        if paused_reason is None:
+            permissions["issues"] = "write" if writes_enabled else "unknown"
         return {
-            "ok": writes_enabled,
+            "ok": paused_reason is None,
+            "destinationCheckRequired": paused_reason is None and container is None,
             "writesEnabled": writes_enabled,
             "pausedReason": paused_reason,
             "bot": bot,
@@ -254,6 +238,12 @@ class ForgejoBotAuth:
             "serverVersion": server_version,
             "capabilities": self.capabilities().to_dto(),
         }
+
+    def repository_writable(self, repo: Mapping[str, Any], bot_login: str) -> bool:
+        path = str(repo.get("full_name") or "")
+        if not path or repo.get("archived") or repo.get("has_issues") is not True:
+            return False
+        return self._verify_issue_write(path, self.bot_headers())
 
     def _verify_issue_write(self, path: str, headers: Mapping[str, str]) -> bool:
         # Stock Forgejo does not advertise PAT scopes on GET /user. Its label
@@ -291,9 +281,6 @@ class ForgejoBotAuth:
                 if item.get("archived") is True:
                     continue
                 if item.get("has_issues") is False:
-                    continue
-                perms = item.get("permissions")
-                if isinstance(perms, dict) and not any(perms.get(k) for k in ("admin", "push", "pull")):
                     continue
                 repo_id = str(item["id"])
                 if repo_id in seen_ids:
