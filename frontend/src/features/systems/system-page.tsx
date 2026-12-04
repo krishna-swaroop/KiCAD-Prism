@@ -87,6 +87,9 @@ export function SystemPage({ user }: { user: User | null }) {
   const [drawn, setDrawn] = useState<string | null>(null);
   const clearDrawn = useCallback(() => setDrawn(null), []);
   const harnessTabs = useHarnessTabs(record, view.data, selected, setSelected);
+  // Once opened, the 3D tab stays mounted (hidden) so switching back does not reload every board.
+  const [sceneOpened, setSceneOpened] = useState(false);
+  if (harnessTabs.scene && !sceneOpened) setSceneOpened(true);
   const activeTab = harnessTabs.active;
   const openHarness = harnessTabs.openHarness;
 
@@ -240,9 +243,11 @@ export function SystemPage({ user }: { user: User | null }) {
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <PageTabs record={record} tabs={harnessTabs} />
-            {harnessTabs.scene ? (
-              <System3d record={record} view={view.data} selected={selected} onSelect={setSelected} canEdit={canEdit} onApply={apply} />
-            ) : activeTab ? (
+            {sceneOpened ? (
+              <System3d record={record} view={view.data} selected={selected} onSelect={setSelected} canEdit={canEdit} onApply={apply}
+                hidden={!harnessTabs.scene} />
+            ) : null}
+            {harnessTabs.scene ? null : activeTab ? (
               <HarnessPage record={record} view={view.data} tabs={harnessTabs} canEdit={canEdit} selected={selected}
                 onSelect={setSelected} onApply={apply} />
             ) : (

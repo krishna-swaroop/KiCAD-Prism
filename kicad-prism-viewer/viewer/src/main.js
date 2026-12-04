@@ -1500,9 +1500,9 @@ function pickSystem(x, y) {
 function selectSystemHit(hit) {
   const hitItem = hit.occurrenceKey != null ? system.placements.get(hit.occurrenceKey) : null;
   if (!hitItem) return clearSelection();
-  const part = hitItem.parent != null ? hitItem.occurrence.path : null;
   const item = placementItem(hit.occurrenceKey);
   if (!item) return clearSelection();
+  const part = item !== hitItem ? hitItem.occurrence.path : null;
   if (item.standIn) return selectStandIn(item);
   if (!item.board) {
     selectBody(item);
@@ -1539,12 +1539,14 @@ function groupBounds(placed) {
 
 /**
  * The placed item a path selects: a child part resolves to its occurrence (its
- * parent), following the chain when that parent is itself a child.
+ * parent), following the chain when that parent is itself a child. A board
+ * inside a group selects as itself, so its nets stay pickable; Move takes
+ * the group (moveOccurrence).
  */
 function placementItem(key) {
   let item = key != null ? system?.placements.get(String(key)) ?? null : null;
   const seen = new Set();
-  while (item?.parent && !seen.has(item.parent)) {
+  while (item?.parent && !item.board && !seen.has(item.parent)) {
     seen.add(item.parent);
     item = system.placements.get(item.parent) ?? null;
   }
@@ -2027,11 +2029,22 @@ function selectionKey() {
   return system.bodyKey ?? system.standInKey ?? selectedPlacementKey();
 }
 
+/** The occurrence Move takes for `key`: itself, or for a board inside a group the group it moves with. */
+function moveOccurrence(descriptor, key) {
+  let occurrence = moveTarget(descriptor, key);
+  const seen = new Set();
+  while (occurrence && !occurrence.movable && occurrence.kind === "board" && occurrence.parent != null && !seen.has(occurrence.parent)) {
+    seen.add(occurrence.parent);
+    occurrence = descriptor.occurrences.find((item) => item.path === occurrence.parent) ?? null;
+  }
+  return occurrence;
+}
+
 /** Follow the selection: the moving instance is the selection's movable occurrence. */
 function retargetMove({ quiet = false } = {}) {
   if (!system) return;
   const key = selectionKey();
-  const occurrence = system.move.enabled && key != null ? moveTarget(system.baseDescriptor, key) : null;
+  const occurrence = system.move.enabled && key != null ? moveOccurrence(system.baseDescriptor, key) : null;
   // A child part follows its parent and is never a move target of its own.
   const target = occurrence?.movable === true && occurrence.parent == null ? occurrence.path : null;
   if (target === system.move.target) return;

@@ -71,16 +71,19 @@ describe("system scene descriptor", () => {
   });
 
   it("draws a board body from its bundle alone, at the body's path, movable like any body", () => {
-    const withBundle = scene([{ ...bodies[0], source: "free" as const }, ...bodies.slice(1)]);
+    const withBundle = scene([{ ...bodies[0], source: "free" as const }, ...bodies.slice(1),
+      body("carrier-2", "carrier", translate(0, 0, -20))]);
     withBundle.models.carrier.bundleUrl = "/api/v1/projects/p1/bundle";
     const descriptor = buildSceneDescriptor(withBundle);
+    // One asset per occurrence (V2): an analytic board draws one placement of its asset.
     expect(descriptor.assets).toEqual([
-      { assetId: "carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
+      { assetId: "occurrence:carrier", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
+      { assetId: "occurrence:carrier-2", status: "ready", bundleUrl: "/api/v1/projects/p1/bundle", bundleToBoard: null },
     ]);
     // Its parts come with the bundle (instanced, loaded on approach): no parts model drawn beside it.
     const carrier = descriptor.occurrences.filter((o) => o.path === "carrier");
     expect(carrier.map((o) => [o.kind, o.assetId, o.worldMatrix, o.movable, "model" in o]))
-      .toEqual([["board", "carrier", translate(0, 0, 0), true, false]]);
+      .toEqual([["board", "occurrence:carrier", translate(0, 0, 0), true, false]]);
     expect(carrier[0].pose).toMatchObject({ translationMm: [0, 0, 0] });
     expect(descriptor.occurrences.find((o) => o.path === "som-1")).toMatchObject({ kind: "body", model: { glbKey: "som" } });
   });

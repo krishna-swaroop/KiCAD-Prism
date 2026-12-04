@@ -67,7 +67,7 @@ export interface DescriptorBoard {
   localMatrix?: Matrix4;
 }
 
-/** One design bundle, loaded once and drawn for every board body of that model. */
+/** One board occurrence's design bundle (V2: an analytic board draws one placement of its asset). */
 export interface DescriptorAsset {
   assetId: string;
   status: "ready";
@@ -168,10 +168,12 @@ export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHa
   }
   for (const [key, bodies] of modelInstances(scene)) {
     const model = scene.models[key];
-    if (model.bundleUrl) assets.push({ assetId: key, status: "ready", bundleUrl: model.bundleUrl, bundleToBoard: null });
     for (const body of bodies) {
+      // One asset per board occurrence, as V2: an analytic board draws one placement of its asset.
+      const assetId = `occurrence:${body.id}`;
+      if (model.bundleUrl) assets.push({ assetId, status: "ready", bundleUrl: model.bundleUrl, bundleToBoard: null });
       occurrences.push(model.bundleUrl
-        ? { ...common(body), kind: "board", assetId: key }
+        ? { ...common(body), kind: "board", assetId }
         : { ...common(body), kind: "body", assetId: null,
           model: { glbKey: key, url: model.url, matrixMm: model.toBody, boundsMm: null } });
     }
