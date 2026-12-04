@@ -425,3 +425,51 @@ test("the field cache shares a raster's texture and drops the least recent past 
   cache.clear();
   assert.equal(cache.bytes(), 0);
 });
+
+test("inner copper and inner laminate upload on first draw and release when idle (SB2-81)", () => {
+  globalThis.GPUBufferUsage ??= { UNIFORM: 1, COPY_DST: 2, STORAGE: 4, VERTEX: 8 };
+  let live = 0;
+  const device = {
+    createBuffer: ({ size }) => {
+      live += 1;
+      let destroyed = false;
+      return { size, destroy: () => { if (!destroyed) live -= 1; destroyed = true; } };
+    },
+    queue: { writeBuffer: () => {} },
+  };
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = device;
+  renderer.bindGroup = (slice) => (slice.shapes ? { slice: slice.key } : null);
+  const lowered = () => ({
+    shapes: new Uint32Array(4), covers: new Uint32Array(4), fanVertices: new Float32Array(0), batches: new Uint32Array(0),
+    edgeWords: new Uint32Array(4), cutWords: new Uint32Array(4), regionEdges: 0, skirtEdges: 0,
+  });
+  const core = lowered();
+  const shared = new Map();
+  const outer = renderer.uploadSlice({ key: "copper.front", role: "copper", outer: true, lowered: lowered() }, shared);
+  const inner = renderer.uploadSlice({ key: "copper.in1", role: "copper", outer: false, lowered: lowered() }, shared);
+  const laminate = renderer.uploadSlice({ key: "dielectric.2", role: "dielectric", skin: false, lowered: lowered() }, shared);
+  // A core's two faces share buffers: one face on the outside keeps both resident.
+  const skinFace = renderer.uploadSlice({ key: "dielectric.1.top", role: "dielectric", skin: true, lowered: core }, shared);
+  const innerFace = renderer.uploadSlice({ key: "dielectric.1.bottom", role: "dielectric", skin: false, lowered: core }, shared);
+  renderer.residency = [...shared.values()];
+  assert.ok(outer.bindGroup && outer.shapes);
+  assert.equal(inner.shapes, undefined);
+  assert.equal(inner.bindGroup, null);
+  assert.equal(laminate.bindGroup, null);
+  assert.ok(skinFace.shapes && skinFace.shapes === innerFace.shapes && innerFace.bindGroup);
+
+  const before = live;
+  renderer.resident(inner);
+  assert.ok(inner.shapes && inner.bindGroup);
+  assert.ok(live > before);
+
+  const now = performance.now();
+  renderer.releaseIdle(now + 1000);
+  assert.ok(inner.shapes, "drawn a moment ago");
+  renderer.releaseIdle(now + 6000);
+  assert.equal(inner.shapes, null);
+  assert.equal(inner.bindGroup, null);
+  assert.equal(live, before);
+  assert.ok(outer.shapes && skinFace.shapes, "outside faces stay");
+});
