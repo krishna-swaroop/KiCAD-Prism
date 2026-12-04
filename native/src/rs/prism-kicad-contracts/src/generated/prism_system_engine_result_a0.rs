@@ -1937,6 +1937,9 @@ pub struct SystemHarnessBomLine {
 ///    "b",
 ///    "id",
 ///    "lengthMm",
+///    "lengthSource",
+///    "minBendMm",
+///    "routedMm",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -1964,7 +1967,33 @@ pub struct SystemHarnessBomLine {
 ///      "type": "string"
 ///    },
 ///    "lengthMm": {
-///      "description": "Its length in mm; null until typed.",
+///      "description": "Its typed length in mm; null until typed.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "lengthSource": {
+///      "description": "Which length its wires use: typed wins over routed (D55).",
+///      "$ref": "#/$defs/SystemLengthSource"
+///    },
+///    "minBendMm": {
+///      "description": "Its route's tightest turn radius in mm (D56); null when the route does not bend.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "routedMm": {
+///      "description": "Its route's polyline length in mm (D55); null without a route or with an end not placed.",
 ///      "oneOf": [
 ///        {
 ///          "type": "number"
@@ -1995,9 +2024,18 @@ pub struct SystemHarnessBundle {
     pub a: ::std::string::String,
     ///The other end or node id.
     pub b: ::std::string::String,
-    ///Its length in mm; null until typed.
+    ///Its typed length in mm; null until typed.
     #[serde(rename = "lengthMm")]
     pub length_mm: ::std::option::Option<f64>,
+    ///Its route's polyline length in mm (D55); null without a route or with an end not placed.
+    #[serde(rename = "routedMm")]
+    pub routed_mm: ::std::option::Option<f64>,
+    ///Its route's tightest turn radius in mm (D56); null when the route does not bend.
+    #[serde(rename = "minBendMm")]
+    pub min_bend_mm: ::std::option::Option<f64>,
+    ///Which length its wires use: typed wins over routed (D55).
+    #[serde(rename = "lengthSource")]
+    pub length_source: SystemLengthSource,
     ///Its assembly; null when a patch connector is on both of its ends.
     pub assembly: ::std::option::Option<::std::string::String>,
     ///Wires routed through it, in document order.
@@ -2583,6 +2621,7 @@ pub struct SystemHarnessSegmentPoint {
 ///    "colour",
 ///    "id",
 ///    "lengthMm",
+///    "lengthSource",
 ///    "net",
 ///    "route",
 ///    "segments",
@@ -2635,6 +2674,10 @@ pub struct SystemHarnessSegmentPoint {
 ///          "type": "null"
 ///        }
 ///      ]
+///    },
+///    "lengthSource": {
+///      "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`.",
+///      "$ref": "#/$defs/SystemLengthSource"
 ///    },
 ///    "net": {
 ///      "description": "The system net id; null when a pin is missing.",
@@ -2728,6 +2771,9 @@ pub struct SystemHarnessWire {
     ///The whole length in mm; null until known.
     #[serde(rename = "lengthMm")]
     pub length_mm: ::std::option::Option<f64>,
+    ///`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`.
+    #[serde(rename = "lengthSource")]
+    pub length_source: SystemLengthSource,
 }
 ///One end of a wire with the pin it lands on.
 ///
@@ -3001,6 +3047,84 @@ impl ::std::convert::TryFrom<&::std::string::String> for SystemKeyRelation {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///Where a harness length comes from (D55).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a harness length comes from (D55).",
+///  "type": "string",
+///  "enum": [
+///    "typed",
+///    "routed",
+///    "none"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemLengthSource {
+    #[serde(rename = "typed")]
+    Typed,
+    #[serde(rename = "routed")]
+    Routed,
+    #[serde(rename = "none")]
+    None,
+}
+impl ::std::fmt::Display for SystemLengthSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Typed => f.write_str("typed"),
+            Self::Routed => f.write_str("routed"),
+            Self::None => f.write_str("none"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemLengthSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "typed" => Ok(Self::Typed),
+            "routed" => Ok(Self::Routed),
+            "none" => Ok(Self::None),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemLengthSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemLengthSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemLengthSource {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,

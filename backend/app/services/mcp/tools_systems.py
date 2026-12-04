@@ -235,11 +235,13 @@ register(
             "system_view plus a new id), dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). 3D (phase 3): set-root (id or null), set-pose (id, pose {x, y, z, "
             "rx, ry, rz}: mm, degrees; omitted fields kept), clear-pose (id). Harnesses (phase 2): add-harness (id, name, defaults {awg, type, "
-            "endAllowanceMm}), set-harness, remove-harness; add-harness-end (harness, id, occ, conn), "
+            "endAllowanceMm, bendRatio}), set-harness, remove-harness; add-harness-end (harness, id, occ, conn), "
             "set-harness-end-parts (harness, end, housing, contact, backshell), remove-harness-end; add-harness-node "
             "(harness, id, kind breakout|patch, name, ways), set-harness-node (name, ways, plug, receptacle), "
             "remove-harness-node; add-bundle (harness, id, a, b: end or node ids, lengthMm), set-bundle, remove-bundle, "
-            "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles); add-wire (harness, "
+            "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles), set-bundle-route "
+            "(harness, bundle, route [{x, y, z}] mm in the root frame or null), set-node-pose (harness, node, pose "
+            "{x, y, z, rx, ry, rz} or null); add-wire (harness, "
             "id, a {end, cavity}, b {end, cavity}, awg, colour {base, stripe}, type, twist, via [{node, cavity}]), "
             "set-wire, remove-wire, twist-wires (harness, wires, twist), untwist-wires, autowire (harness, from, to: "
             "end ids, prefix; joins free pins with the same net or pin name), colour-wires (harness, policy "
@@ -404,8 +406,8 @@ def _harness_read(name: str, title: str, suffix: str, description: str) -> Tool:
 register(_harness_read(
     "system_wire_list", "Read a harness's wire list", "wirelist",
     "A harness's wire list: one row per wire with both ends (occurrence, connector, cavity, pin name), its "
-    "signal, gauge, colour, type, twist group, route (bundle ids), segments and length (null until every bundle "
-    "on its route has one). Give release for what a release froze.",
+    "signal, gauge, colour, type, twist group, route (bundle ids), segments, length (null until every bundle "
+    "on its route has one) and length_source (typed, routed or none). Give release for what a release froze.",
 ))
 register(_harness_read(
     "system_harness_bom", "Read a harness's BOM", "bom",

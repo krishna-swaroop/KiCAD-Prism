@@ -88,16 +88,18 @@ A harness has ends (an occurrence's connector), nodes (breakouts and patch conne
 
 | Op | Fields | What it does |
 |---|---|---|
-| `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm}` | adds a harness; new wires take the defaults |
+| `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check |
 | `set-harness`, `remove-harness` | `harness`, then `name` or `defaults` | changes or removes a harness |
 | `add-harness-end` | `harness`, `id`, `occ`, `conn` | ends the harness on a connector; a connector ends one harness and isn't also mated |
 | `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one |
 | `remove-harness-end` | `harness`, `end` | refused while a wire or bundle uses it |
 | `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`), `name`, `ways` (patch only) | adds a node |
 | `set-harness-node` | `harness`, `node`, any of `name`, `ways`, `plug`, `receptacle` | changes a node; plug and receptacle are patch MPNs |
-| `remove-harness-node` | `harness`, `node` | a breakout on two bundles joins them into one, summing their lengths; any other node must be unused |
+| `remove-harness-node` | `harness`, `node` | a breakout on two bundles joins them into one, summing their lengths and joining their routes through its pose; any other node must be unused |
 | `add-bundle` | `harness`, `id`, `a`, `b` (end or node ids), optional `lengthMm` | joins two points; bundles form a tree |
 | `set-bundle`, `remove-bundle` | `harness`, `bundle`, then `lengthMm` | sets a length (`null` clears it) or removes the bundle |
+| `set-bundle-route` | `harness`, `bundle`, `route` `[{x, y, z}]` or `null` | 3D waypoints from the bundle's `a` to its `b`, mm in the root frame, at most 1000; `[]` runs straight between them |
+| `set-node-pose` | `harness`, `node`, `pose` `{x, y, z, rx, ry, rz}` or `null` | where a breakout or patch sits in 3D |
 | `split-bundle` | `harness`, `bundle`, `node` `{id, kind, name, ways?}`, `ids` (the two new bundles) | inserts a node in a bundle; a patch gives each wire crossing it a cavity from 1 |
 | `add-wire` | `harness`, `id`, `a` `{end, cavity}`, `b`, optional `awg`, `colour` `{base, stripe?}`, `type`, `twist`, `via` `[{node, cavity}]` | adds a wire; a cavity takes one wire |
 | `set-wire`, `remove-wire` | `harness`, `id`, then any `add-wire` field | changes or removes a wire |
@@ -120,7 +122,7 @@ A cable from the base board's J1 to the top board's J1, wired pin to pin by net,
 ]
 ```
 
-Splitting a bundle drops its length; set `lengthMm` on each new bundle afterwards.
+Splitting a bundle drops its length and route; set them on each new bundle afterwards.
 
 ## Read a dry run
 
@@ -172,10 +174,14 @@ A wire carries:
 - its route (bundle ids) and its length;
 - its segments, one per assembly when a patch connector splits it.
 
-A length stays `null` until every bundle on the route has one. Harness findings come once per harness, or once per end, never once per pin:
+A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's length from one anchor through the waypoints to the other. An end is anchored at its connector's datum, where the occurrence is placed; a node at its pose. `lengthSource` on bundles and wires says which one is used: `typed`, `routed` or `none`. A length stays `null` until every bundle on the route has one.
+
+`minBendMm` is the route's tightest turn. At each waypoint it is the largest arc that touches both legs within half of each, `min(a, b) / 2 / tan(θ / 2)` for legs `a`, `b` and turn `θ`. With `defaults.bendRatio` set, a turn under `bendRatio ×` the bundle OD raises `harness.tight-bend`. The OD comes from the catalog `harness_od_mm` of each wire's type. Wires of one `cable` part share it, up to its conductor count. Several wires or cables count as one circle of the same total area.
+
+Harness findings come once per harness, or once per end, never once per pin:
 - `harness.end-missing`, `harness.cavity-unknown`, `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
-- `harness.net-name-differs`, `harness.route-missing`, `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset` (warnings);
-- `harness.pair-untwisted`, `harness.length-missing` (info).
+- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset` (warnings);
+- `harness.pair-untwisted`, `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info).
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
 
@@ -183,9 +189,9 @@ Each end lists `proposals`: housings the catalog pairs with the board connector,
 
 | Route | Gives |
 | --- | --- |
-| `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, twist, route, segments and length |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, twist, route, segments, length and its source |
 | `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it |
-| `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard, a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
+| `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard (each bundle with the length used and its source), a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
 
 Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
 

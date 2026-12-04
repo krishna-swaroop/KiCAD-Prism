@@ -172,6 +172,12 @@ pub struct HarnessFacts {
     pub gauge_min_awg: Option<String>,
     #[serde(default)]
     pub gauge_max_awg: Option<String>,
+    /// How many wires a cable carries.
+    #[serde(default)]
+    pub conductors: Option<u32>,
+    /// A wire's or cable's outer diameter, mm.
+    #[serde(default)]
+    pub od_mm: Option<f64>,
 }
 
 impl HarnessFacts {

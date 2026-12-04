@@ -77,7 +77,7 @@ def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
 # ---------------------------------------------------------------- catalog facts in the engine's shape
 
 #: The harness facts the engine reads (PHASE2-DESIGN §5); the rest of the block stays in the catalog.
-HARNESS_FACTS = ("role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg")
+HARNESS_FACTS = ("role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "conductors", "odMm")
 
 
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
@@ -129,12 +129,13 @@ def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
 
 def harness_mpns(document: Mapping[str, Any]) -> list[str]:
     """The part MPNs a document's harnesses name: end housings, contacts and backshells, patch plugs
-    and receptacles."""
+    and receptacles, and wire types (their OD feeds the bend check, D56)."""
     found: set[str] = set()
     for harness in document.get("harnesses") or []:
         for item in [*(harness.get("ends") or []), *(harness.get("nodes") or [])]:
             found.update(str(item[k]) for k in ("housing", "contact", "backshell", "plug", "receptacle")
                          if item.get(k))
+        found.update(str(w["type"]) for w in harness.get("wires") or [] if w.get("type"))
     return sorted(found)
 
 

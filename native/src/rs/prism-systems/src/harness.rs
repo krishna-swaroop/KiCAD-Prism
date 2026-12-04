@@ -61,6 +61,10 @@ pub struct Defaults {
     pub wire_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_allowance_mm: Option<f64>,
+    /// Minimum bend radius as a multiple of the bundle's outer diameter (phase 3, D56);
+    /// unset means no bend check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bend_ratio: Option<f64>,
 }
 
 /// A harness end: an occurrence's connector and the parts that mate with it (D37, D40).
@@ -99,6 +103,9 @@ pub struct Node {
     pub plug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receptacle: Option<String>,
+    /// Where the node sits in 3D, in the root body frame (phase 3, D54).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose: Option<crate::document::FreePose>,
 }
 
 /// A run of wires between two ends or nodes; the bundles of a harness form a tree.
@@ -110,6 +117,26 @@ pub struct Bundle {
     pub b: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_mm: Option<f64>,
+    /// Waypoints from `a` to `b` in the root body frame, mm (phase 3, D54); the ends are
+    /// anchored at `a` and `b`, so an empty route is a straight run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Vec<Point>>,
+}
+
+/// A 3D point in the root body frame, mm.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Point {
+    /// As an array.
+    #[must_use]
+    pub fn xyz(self) -> [f64; 3] {
+        [self.x, self.y, self.z]
+    }
 }
 
 /// One end of a wire: a harness end and the cavity (the mated connector's pin number).

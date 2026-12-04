@@ -833,6 +833,16 @@
                 "gaugeMaxAwg": {
                     "type": "string",
                     "description": "The thinnest gauge a contact takes, as filed; absent when unset."
+                },
+                "conductors": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "How many wires a cable carries; absent when unset."
+                },
+                "odMm": {
+                    "type": "number",
+                    "description": "A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset."
                 }
             },
             "required": [

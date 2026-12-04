@@ -349,3 +349,14 @@ fn edge<'a>(cx: &Context<'a>, c: &'a Connection, findings: &mut Findings<'_>) ->
         tol_mm: pair.mated_gap_tol_mm.unwrap_or(LOOP_TOL_MM),
     })
 }
+
+/// A connector's datum frame in its occurrence's body, for harness anchors (D54); None
+/// without a usable datum.
+pub(crate) fn connector_frame(cx: &Context<'_>, occ: &str, conn: &str) -> Option<Pose> {
+    let end = End {
+        occ: occ.to_owned(),
+        conn: conn.to_owned(),
+        subport: None,
+    };
+    frame(cx, &end, cx.connector(occ, conn)?).ok()
+}

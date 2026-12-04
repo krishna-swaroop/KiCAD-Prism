@@ -74,8 +74,25 @@ class HarnessLayoutTests(unittest.TestCase):
         self.assertEqual((rows[0]["from_pin_name"], rows[0]["to_pin_name"]), ("P1", ""))
         self.assertEqual((rows[0]["colour"], rows[0]["length_mm"], rows[1]["length_mm"]),
                          ("white/orange", 320.0, None))
+        self.assertEqual((rows[0]["length_source"], rows[1]["length_source"]), ("typed", "none"))
         table = list(csv.DictReader(io.StringIO(harness_docs.csv_text(harness_docs.WIRE_COLUMNS, rows))))
         self.assertEqual((table[0]["route"], table[0]["length_mm"], table[1]["length_mm"]), ("b1 b2", "320", ""))
+        self.assertEqual((table[0]["length_source"], table[1]["length_source"]), ("typed", "none"))
+
+    def test_a_routed_length_is_named_as_routed(self) -> None:
+        view = harness_view()
+        h = view["harnesses"][0]
+        h["wires"][0] |= {"lengthMm": 88.4, "lengthSource": "routed"}
+        h["bundles"][1] |= {"routedMm": 48.4, "minBendMm": 4.2, "lengthSource": "routed"}
+        rows = harness_docs.wire_rows(harness_docs.harness(view, "h1"))
+        self.assertEqual((rows[0]["length_mm"], rows[0]["length_source"]), (88.4, "routed"))
+        self.assertEqual(harness_docs.bundle_length(h["bundles"][1]), 48.4)
+        context = {"document_name": "Openswitch · OBC to EPS", "revision": "Revision 3", "release_date": "2026-12-04"}
+        with documents_stub():
+            board = harness_docs.formboard(context, harness_docs.harness(view, "h1"), key="harness-1")
+        texts = [e.value for e in board.elements if hasattr(e, "value")]
+        self.assertIn("b2 · 48.4 mm (routed)", texts)
+        self.assertIn("b1 · 100 mm (typed)", texts)
 
     def test_the_bom_is_the_engine_count(self) -> None:
         rows = harness_docs.bom_rows(harness_docs.harness(harness_view(), "h1"))
@@ -104,7 +121,7 @@ class HarnessLayoutTests(unittest.TestCase):
         texts = [e.value for e in board.elements if hasattr(e, "value")]
         self.assertIn("E1 OBC J1", texts)
         self.assertIn("b2 · length?", texts)
-        self.assertIn("b1 · 100 mm", texts)
+        self.assertIn("b1 · 100 mm (typed)", texts)
         pages = lambda pdf: len(re.findall(rb"/Type\s*/Page[^s]", pdf))  # noqa: E731
         self.assertTrue(short.startswith(b"%PDF"))
         self.assertEqual(pages(short), 2)

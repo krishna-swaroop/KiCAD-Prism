@@ -11,7 +11,7 @@ use crate::document::FreePose;
 use serde_json::Value;
 
 /// The farthest a free pose may be from the root, mm.
-const MAX_OFFSET_MM: f64 = 100_000.0;
+pub(super) const MAX_OFFSET_MM: f64 = 100_000.0;
 
 pub(super) const HANDLERS: [(&str, super::Handler); 3] = [
     ("set-root", set_root),
@@ -37,7 +37,7 @@ fn set_root(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-fn coordinate(
+pub(super) fn coordinate(
     pose: &serde_json::Map<String, Value>,
     field: &str,
     stored: f64,
@@ -59,9 +59,9 @@ fn coordinate(
     Ok(value)
 }
 
-fn set_pose(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
-    let Some(pose) = op.get("pose").and_then(Value::as_object) else {
+/// A free pose `{x, y, z, rx, ry, rz}` within bounds; absent fields keep `was`.
+pub(super) fn free_pose(value: Option<&Value>, was: FreePose) -> Step<FreePose> {
+    let Some(pose) = value.and_then(Value::as_object) else {
         return Err(reject(
             "invalid",
             "pose must be an object {x, y, z, rx, ry, rz}",
@@ -73,16 +73,21 @@ fn set_pose(b: &mut Batch<'_>, op: &Op) -> Step {
     {
         return Err(reject("invalid", format!("pose has no field {unknown}")));
     }
-    let id = b.doc.occurrences[at].id.clone();
-    let was = b.doc.layout3d.get(&id).copied().unwrap_or_default();
-    let free = FreePose {
+    Ok(FreePose {
         x: coordinate(pose, "x", was.x, MAX_OFFSET_MM)?,
         y: coordinate(pose, "y", was.y, MAX_OFFSET_MM)?,
         z: coordinate(pose, "z", was.z, MAX_OFFSET_MM)?,
         rx: coordinate(pose, "rx", was.rx, 360.0)?,
         ry: coordinate(pose, "ry", was.ry, 360.0)?,
         rz: coordinate(pose, "rz", was.rz, 360.0)?,
-    };
+    })
+}
+
+fn set_pose(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
+    let id = b.doc.occurrences[at].id.clone();
+    let was = b.doc.layout3d.get(&id).copied().unwrap_or_default();
+    let free = free_pose(op.get("pose"), was)?;
     if b.doc.root_occurrence.is_none() {
         b.doc.root_occurrence = b.doc.occurrences.first().map(|o| o.id.clone());
     }

@@ -2143,7 +2143,33 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Its length in mm; null until typed."
+                    "description": "Its typed length in mm; null until typed."
+                },
+                "routedMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its route's polyline length in mm (D55); null without a route or with an end not placed."
+                },
+                "minBendMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its route's tightest turn radius in mm (D56); null when the route does not bend."
+                },
+                "lengthSource": {
+                    "$ref": "#/$defs/SystemLengthSource",
+                    "description": "Which length its wires use: typed wins over routed (D55)."
                 },
                 "assembly": {
                     "anyOf": [
@@ -2169,6 +2195,9 @@
                 "a",
                 "b",
                 "lengthMm",
+                "routedMm",
+                "minBendMm",
+                "lengthSource",
                 "assembly",
                 "wires"
             ],
@@ -2282,6 +2311,10 @@
                         }
                     ],
                     "description": "The whole length in mm; null until known."
+                },
+                "lengthSource": {
+                    "$ref": "#/$defs/SystemLengthSource",
+                    "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`."
                 }
             },
             "required": [
@@ -2296,7 +2329,8 @@
                 "twist",
                 "route",
                 "segments",
-                "lengthMm"
+                "lengthMm",
+                "lengthSource"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -2917,6 +2951,15 @@
                 "not": {}
             },
             "description": "A cavity: the pin it mates with, and the wire on it."
+        },
+        "SystemLengthSource": {
+            "type": "string",
+            "enum": [
+                "typed",
+                "routed",
+                "none"
+            ],
+            "description": "Where a harness length comes from (D55)."
         },
         "SystemHarnessWireEnd": {
             "type": "object",

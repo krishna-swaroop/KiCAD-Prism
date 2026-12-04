@@ -5149,6 +5149,12 @@ pub struct SystemPart {
 ///      "maximum": 2147483647.0,
 ///      "minimum": -2147483648.0
 ///    },
+///    "conductors": {
+///      "description": "How many wires a cable carries; absent when unset.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    },
 ///    "contactFamily": {
 ///      "description": "The contact family a housing takes or a contact belongs to; absent when unset.",
 ///      "type": "string"
@@ -5160,6 +5166,10 @@ pub struct SystemPart {
 ///    "gaugeMinAwg": {
 ///      "description": "The thickest gauge a contact takes, as filed; absent when unset.",
 ///      "type": "string"
+///    },
+///    "odMm": {
+///      "description": "A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset.",
+///      "type": "number"
 ///    },
 ///    "role": {
 ///      "description": "`housing`, `contact`, `cable` or another harness role.",
@@ -5199,6 +5209,16 @@ pub struct SystemPartHarness {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub gauge_max_awg: ::std::option::Option<::std::string::String>,
+    ///How many wires a cable carries; absent when unset.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub conductors: ::std::option::Option<i32>,
+    ///A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset.
+    #[serde(
+        rename = "odMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub od_mm: ::std::option::Option<f64>,
 }
 ///A pin as the view shows it.
 ///

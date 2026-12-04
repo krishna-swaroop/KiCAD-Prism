@@ -375,6 +375,12 @@ model SystemPartHarness {
 
   /** The thinnest gauge a contact takes, as filed; absent when unset. */
   gaugeMaxAwg?: string;
+
+  /** How many wires a cable carries; absent when unset. */
+  conductors?: int32;
+
+  /** A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset. */
+  odMm?: float64;
 }
 
 /** One device connector pin. */
@@ -1632,8 +1638,17 @@ model SystemHarnessBundle {
   /** The other end or node id. */
   b: string;
 
-  /** Its length in mm; null until typed. */
+  /** Its typed length in mm; null until typed. */
   lengthMm: float64 | null;
+
+  /** Its route's polyline length in mm (D55); null without a route or with an end not placed. */
+  routedMm: float64 | null;
+
+  /** Its route's tightest turn radius in mm (D56); null when the route does not bend. */
+  minBendMm: float64 | null;
+
+  /** Which length its wires use: typed wins over routed (D55). */
+  lengthSource: SystemLengthSource;
 
   /** Its assembly; null when a patch connector is on both of its ends. */
   assembly: string | null;
@@ -1736,6 +1751,21 @@ model SystemHarnessWire {
 
   /** The whole length in mm; null until known. */
   lengthMm: float64 | null;
+
+  /** `typed` when every bundle on its route is typed, `routed` when any is routed, else `none`. */
+  lengthSource: SystemLengthSource;
+}
+
+/** Where a harness length comes from (D55). */
+enum SystemLengthSource {
+  /** Typed by hand. */
+  typed: "typed",
+
+  /** Measured along the 3D route. */
+  routed: "routed",
+
+  /** Not known yet. */
+  none: "none",
 }
 
 /** An assembly: what is built and tested as one piece. */
