@@ -907,6 +907,9 @@ model SystemView {
   /** Harnesses (phase 2), in document order; absent when the system has none. */
   harnesses?: SystemHarness[];
 
+  /** 3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences. */
+  placement?: SystemPlacement;
+
   /** Findings, ordered worst first, then by key. */
   findings: SystemFinding[];
 
@@ -921,6 +924,86 @@ enum SystemMateBasis {
 
   /** One names the other's MPN as a mating part. */
   matingPart: "mating-part",
+}
+
+/** 3D placement (PHASE3-DESIGN §8, D49–D52). */
+model SystemPlacement {
+  /** The root occurrence: the document's `rootOccurrence`, else its first occurrence. */
+  root: string;
+
+  /** Each occurrence's pose, in document order. */
+  occurrences: SystemPlacementOccurrence[];
+
+  /** Mates outside the placement tree, with how far each closes its loop, in connection-id order. */
+  loops: SystemPlacementLoop[];
+}
+
+/** How an occurrence is placed. */
+enum SystemPlacementSource {
+  /** The root occurrence: the frame everything else is in. */
+  root: "root",
+
+  /** Placed through a mate's datum chain. */
+  mate: "mate",
+
+  /** Placed by its stored free pose. */
+  free: "free",
+
+  /** Nothing places it: at the root's origin. */
+  unplaced: "unplaced",
+}
+
+/** One occurrence's pose. */
+model SystemPlacementOccurrence {
+  /** The occurrence id. */
+  occ: string;
+
+  /** `root`, `mate` (through `via`), `free` (its stored pose) or `unplaced` (at the root's origin, no data to place it). */
+  source: SystemPlacementSource;
+
+  /** The mate that places it, when `source` is `mate`. */
+  via?: string;
+
+  /** The pose in the root's body frame. */
+  pose: SystemPose;
+}
+
+/** A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix. */
+model SystemPose {
+  /** Position x, mm. */
+  x: float64;
+
+  /** Position y, mm. */
+  y: float64;
+
+  /** Position z, mm. */
+  z: float64;
+
+  /** Rotation about X, degrees. */
+  rx: float64;
+
+  /** Rotation about Y, degrees. */
+  ry: float64;
+
+  /** Rotation about Z, degrees. */
+  rz: float64;
+
+  /** The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column. */
+  @minItems(16)
+  @maxItems(16)
+  matrix: float64[];
+}
+
+/** A mate that closes a loop: where it would put its child against where the placement tree did. */
+model SystemPlacementLoop {
+  /** The connection id. */
+  connection: string;
+
+  /** Translation between the two poses, mm. */
+  offsetMm: float64;
+
+  /** Rotation between the two poses, degrees, in the root's body frame. */
+  angleDeg: Degrees;
 }
 
 /** A suggested B2B mate (D28) between two free rigid connectors. */

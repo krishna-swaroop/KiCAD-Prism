@@ -290,6 +290,8 @@ pub struct Interface {
     pub detail: Option<String>,
     pub connectors: Vec<Connector>,
     pub device_errors: Vec<DeviceError>,
+    /// A board's thickness, mm, for back-side connectors (phase 3).
+    pub thickness_mm: Option<f64>,
 }
 
 impl Interface {
@@ -299,6 +301,7 @@ impl Interface {
             detail: Some(detail.into()),
             connectors: Vec::new(),
             device_errors: Vec::new(),
+            thickness_mm: None,
         }
     }
 
@@ -391,6 +394,7 @@ fn board_interface(
         detail: None,
         connectors: board::connectors(si, occurrences, connector_mpns, named),
         device_errors: Vec::new(),
+        thickness_mm: si.board_thickness_mm,
     }
 }
 
@@ -414,6 +418,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         detail: None,
         connectors: device.connectors.iter().map(device_connector).collect(),
         device_errors: device.errors,
+        thickness_mm: None,
     }
 }
 
@@ -446,6 +451,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
                 y: p.y,
             })
             .collect(),
+        placement: None,
     }
 }
 
@@ -480,6 +486,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                 })
                 .collect(),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
+            placement: None,
         };
         crate::connector::put(&mut connectors, port);
     }
@@ -488,6 +495,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         detail: None,
         connectors,
         device_errors: Vec::new(),
+        thickness_mm: None,
     }
 }
 

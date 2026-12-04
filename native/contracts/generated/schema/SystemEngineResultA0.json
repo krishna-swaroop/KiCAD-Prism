@@ -295,6 +295,10 @@
                     },
                     "description": "Harnesses (phase 2), in document order; absent when the system has none."
                 },
+                "placement": {
+                    "$ref": "#/$defs/SystemPlacement",
+                    "description": "3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences."
+                },
                 "findings": {
                     "type": "array",
                     "items": {
@@ -923,6 +927,38 @@
                 "not": {}
             },
             "description": "A harness as the view shows it (PHASE2-DESIGN §4)."
+        },
+        "SystemPlacement": {
+            "type": "object",
+            "properties": {
+                "root": {
+                    "type": "string",
+                    "description": "The root occurrence: the document's `rootOccurrence`, else its first occurrence."
+                },
+                "occurrences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPlacementOccurrence"
+                    },
+                    "description": "Each occurrence's pose, in document order."
+                },
+                "loops": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPlacementLoop"
+                    },
+                    "description": "Mates outside the placement tree, with how far each closes its loop, in connection-id order."
+                }
+            },
+            "required": [
+                "root",
+                "occurrences",
+                "loops"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "3D placement (PHASE3-DESIGN §8, D49–D52)."
         },
         "SystemFinding": {
             "type": "object",
@@ -2323,6 +2359,62 @@
             },
             "description": "One BOM line per assembly."
         },
+        "SystemPlacementOccurrence": {
+            "type": "object",
+            "properties": {
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence id."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemPlacementSource",
+                    "description": "`root`, `mate` (through `via`), `free` (its stored pose) or `unplaced` (at the root's origin, no data to place it)."
+                },
+                "via": {
+                    "type": "string",
+                    "description": "The mate that places it, when `source` is `mate`."
+                },
+                "pose": {
+                    "$ref": "#/$defs/SystemPose",
+                    "description": "The pose in the root's body frame."
+                }
+            },
+            "required": [
+                "occ",
+                "source",
+                "pose"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One occurrence's pose."
+        },
+        "SystemPlacementLoop": {
+            "type": "object",
+            "properties": {
+                "connection": {
+                    "type": "string",
+                    "description": "The connection id."
+                },
+                "offsetMm": {
+                    "type": "number",
+                    "description": "Translation between the two poses, mm."
+                },
+                "angleDeg": {
+                    "$ref": "#/$defs/Degrees",
+                    "description": "Rotation between the two poses, degrees, in the root's body frame."
+                }
+            },
+            "required": [
+                "connection",
+                "offsetMm",
+                "angleDeg"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A mate that closes a loop: where it would put its child against where the placement tree did."
+        },
         "SystemSeverity": {
             "type": "string",
             "enum": [
@@ -2809,6 +2901,71 @@
                 "not": {}
             },
             "description": "A wire's piece inside one assembly."
+        },
+        "SystemPlacementSource": {
+            "type": "string",
+            "enum": [
+                "root",
+                "mate",
+                "free",
+                "unplaced"
+            ],
+            "description": "How an occurrence is placed."
+        },
+        "SystemPose": {
+            "type": "object",
+            "properties": {
+                "x": {
+                    "type": "number",
+                    "description": "Position x, mm."
+                },
+                "y": {
+                    "type": "number",
+                    "description": "Position y, mm."
+                },
+                "z": {
+                    "type": "number",
+                    "description": "Position z, mm."
+                },
+                "rx": {
+                    "type": "number",
+                    "description": "Rotation about X, degrees."
+                },
+                "ry": {
+                    "type": "number",
+                    "description": "Rotation about Y, degrees."
+                },
+                "rz": {
+                    "type": "number",
+                    "description": "Rotation about Z, degrees."
+                },
+                "matrix": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 16,
+                    "maxItems": 16,
+                    "description": "The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column."
+                }
+            },
+            "required": [
+                "x",
+                "y",
+                "z",
+                "rx",
+                "ry",
+                "rz",
+                "matrix"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A rigid pose: position in mm, angles in degrees about fixed X, then Y, then Z, and the same as a column-major 4×4 matrix."
+        },
+        "Degrees": {
+            "type": "number",
+            "description": "Angle in degrees. In new documents it is as written in the KiCad file:\nnot normalized, not rounded. A parity document may round it as today's\noutput does, and its field says so. A positive angle is a counter-clockwise rotation as KiCad shows\nit on the front side. Each field states the frame its angle is in."
         },
         "SystemImportAction": {
             "type": "object",

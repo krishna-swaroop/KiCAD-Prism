@@ -175,11 +175,13 @@ const HANDLERS: [(&str, Handler); 23] = [
 ];
 
 mod harness;
+mod place;
 
 fn handler(name: &str) -> Option<Handler> {
     HANDLERS
         .iter()
         .chain(harness::HANDLERS.iter())
+        .chain(place::HANDLERS.iter())
         .find(|(known, _)| *known == name)
         .map(|(_, found)| *found)
 }
@@ -602,6 +604,7 @@ fn remove_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
         b.retire(subport);
     }
     b.doc.occurrences.retain(|o| o.id != id);
+    place::forget(b, &id);
     b.retire(id);
     Ok(())
 }

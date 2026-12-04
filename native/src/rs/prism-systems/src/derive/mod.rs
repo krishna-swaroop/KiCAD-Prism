@@ -14,6 +14,7 @@ pub(crate) mod harness;
 mod mates;
 pub mod nets;
 mod parts;
+pub(crate) mod place;
 mod subports;
 pub mod suggestions;
 
@@ -115,6 +116,7 @@ pub fn derive(
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);
+    let placement = place::placement(&cx, &mut findings);
     let (findings, counts) = findings.finish();
     let pending = interfaces.values().any(|i| i.status == Status::Pending);
     View {
@@ -126,6 +128,7 @@ pub fn derive(
         subport_suggestions,
         suggestions,
         harnesses,
+        placement,
         findings,
         counts,
     }
@@ -137,6 +140,7 @@ fn not_read() -> Interface {
         detail: Some("not read".to_owned()),
         connectors: Vec::new(),
         device_errors: Vec::new(),
+        thickness_mm: None,
     }
 }
 

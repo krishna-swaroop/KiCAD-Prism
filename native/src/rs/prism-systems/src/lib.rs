@@ -15,6 +15,7 @@ pub mod document;
 pub mod harness;
 pub mod ops;
 pub mod out;
+pub mod pose;
 pub mod release;
 pub mod request;
 pub mod sources;

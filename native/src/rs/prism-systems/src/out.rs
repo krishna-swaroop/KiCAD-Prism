@@ -242,8 +242,53 @@ pub struct View {
     /// Harnesses (phase 2); absent when the system has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub harnesses: Vec<HarnessOut>,
+    /// 3D placement (phase 3); absent when the system has no occurrences.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement: Option<PlacementView>,
     pub findings: Vec<Finding>,
     pub counts: Counts,
+}
+
+/// Every occurrence's pose in the root's body frame (PHASE3-DESIGN §8).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PlacementView {
+    pub root: String,
+    pub occurrences: Vec<PlacementOut>,
+    /// Mates that close a loop, with how far the loop misses.
+    pub loops: Vec<LoopOut>,
+}
+
+/// One occurrence's pose.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PlacementOut {
+    pub occ: String,
+    /// `root`, `mate` (placed through `via`), `free` (its stored pose) or `unplaced`.
+    pub source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    pub pose: PoseOut,
+}
+
+/// A pose as numbers: position mm, angles degrees (fixed X, then Y, then Z), and the column-major matrix.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PoseOut {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub rz: f64,
+    pub matrix: Vec<f64>,
+}
+
+/// A mate outside the placement tree: where it would put its child against where the tree did.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct LoopOut {
+    pub connection: String,
+    #[serde(rename = "offsetMm")]
+    pub offset_mm: f64,
+    #[serde(rename = "angleDeg")]
+    pub angle_deg: f64,
 }
 
 /// A suggested sub-port (D33): `accept` is the op that stores it, once the client adds an `id`.
