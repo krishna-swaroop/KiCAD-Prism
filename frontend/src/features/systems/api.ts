@@ -428,8 +428,11 @@ export interface SceneBody {
   id: string;
   path: string[];
   name: string;
-  kind: "board" | "device";
+  /** A package draws nothing itself: its contents follow it (their `parent`). */
+  kind: "board" | "device" | "package";
   source: "root" | "mate" | "free" | "unplaced";
+  /** The package it lies in; null at the top level. */
+  parent?: string | null;
   model: string | null;
   /** Body → root frame. */
   matrix: Matrix4;

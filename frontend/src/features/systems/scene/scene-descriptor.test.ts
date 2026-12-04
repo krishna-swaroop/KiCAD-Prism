@@ -111,6 +111,26 @@ describe("system scene descriptor", () => {
   });
 });
 
+describe("packages (V2 group entries)", () => {
+  const pkg: SceneBody = { id: "eps", path: ["eps"], name: "EPS", kind: "package", source: "free", model: null,
+    matrix: translate(100, 0, 0) };
+  const inner: SceneBody = { ...body("eps/pcu", "som", translate(100, 20, 0), ["eps", "pcu"]), parent: "eps", source: "root" };
+
+  it("draws a free package as a movable group entry whose contents follow it", () => {
+    const descriptor = buildSceneDescriptor(scene([pkg, inner]));
+    const entry = descriptor.occurrences.find((o) => o.path === "eps");
+    expect(entry).toMatchObject({ kind: "entry", group: true, movable: true, assetId: null });
+    const child = descriptor.occurrences.find((o) => o.path === "eps/pcu");
+    expect(child).toMatchObject({ parent: "eps", movable: false, localMatrix: translate(0, 20, 0) });
+  });
+
+  it("keeps a mated package in place, and selects a package as itself", () => {
+    const descriptor = buildSceneDescriptor(scene([{ ...pkg, source: "mate" }, inner]));
+    expect(descriptor.occurrences.find((o) => o.path === "eps")?.movable).toBe(false);
+    expect(bodyForSelection(scene([pkg, inner]), "eps")).toBe("eps");
+  });
+});
+
 describe("harness tubes", () => {
   const view = [{
     id: "h1", name: "H", ends: [], wires: [], assemblies: [], bom: [],

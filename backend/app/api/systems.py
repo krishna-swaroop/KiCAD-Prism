@@ -123,9 +123,12 @@ class SystemSceneBody(BaseModel):
     #: Occurrence ids from the top: ``[package, inner, …]`` inside packages.
     path: list[str]
     name: str
-    kind: Literal["board", "device"]
+    #: A package draws nothing itself: its contents follow it (their ``parent``).
+    kind: Literal["board", "device", "package"]
     #: How the placement placed it: ``root``, ``mate``, ``free`` or ``unplaced``.
     source: str
+    #: The id of the package it lies in; null at the top level.
+    parent: str | None = None
     #: A key of ``models``; null while its model is pending or when it has none.
     model: str | None
     #: Column-major 4×4: the body frame into the root's body frame, mm.

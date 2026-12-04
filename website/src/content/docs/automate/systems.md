@@ -219,13 +219,15 @@ Without `release` they describe the current revision; a board still being prepar
 | `url` | the GLB. A board's is its parts as KiCad exports them (no board body: `bundleUrl` is the board 3D tab's document with the board itself); a device's is its STEP converted by the catalog |
 | `toBody` | column-major 4×4 from the GLB's own coordinates (glTF axes and units as the file stores them, before any loader turns Y up into Z up) to the body frame, mm |
 | `bodies[].path` | occurrence ids from the top; inside a package, `[package, inner, …]` |
+| `bodies[].kind` | `board`, `device`, or `package`: a package has no model and its contents move with it |
 | `bodies[].source` | `root`, `mate` (placed through a mate's datums), `free` (its `set-pose`) or `unplaced` |
+| `bodies[].parent` | the id of the package the body lies in; `null` at the top level |
 | `bodies[].model` | a key of `models`; `null` while it is being prepared or when there is none |
 | `bodies[].matrix` | column-major 4×4 from the body frame to the root's body frame, mm |
 
 The body frame is right-handed: X right, Y up, Z out of the top copper, millimetres. A board's z = 0 is its top: KiCad's parts GLB is in metres, Y up, with KiCad's own x and y, and `toBody` lifts it so top-side parts sit at z = 0. KiCad seats every part 0.05 mm proud of its copper, so bottom-side parts sit slightly further below the top than the board thickness (1.68 mm on a 1.6 mm board). A device's frame is its footprint's, with Y up; `toBody` applies the footprint's 3D model offset, rotation and scale as KiCad does.
 
-`status` is `pending` (HTTP 202 with `Retry-After`) while a board's bundle or a device's model conversion is under way; those bodies have `model: null` until then. A package body draws its release's frozen scene once releases carry one.
+`status` is `pending` (HTTP 202 with `Retry-After`) while a board's bundle or a device's model conversion is under way; those bodies have `model: null` until then. A package is listed as a body of its own, followed by its release's frozen scene; a release without one lists only the package.
 
 ## When a write is refused
 

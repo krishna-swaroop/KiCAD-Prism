@@ -1163,7 +1163,16 @@ function placeSystem({ relabel = true } = {}) {
     // and it is placed by its box, drawing nothing itself; a box while its
     // contents load.
     if (occurrence.kind === "entry" && !occurrence.restricted) {
-      if (!occurrence.boundsMm) continue;
+      if (!occurrence.boundsMm) {
+        // A group placed without a box (a system package) takes its contents' (groupBounds).
+        if (occurrence.group) {
+          placed.push({
+            occurrence, world, rendererId: null, board: null, matrix: world, worldBounds: null,
+            standIn: null, child: occurrence.parent != null, parent: occurrence.parent ?? null, group: true,
+          });
+        }
+        continue;
+      }
       const matrix = standInMatrix(world, occurrence.boundsMm);
       const standIn = occurrence.group ? null : "loading";
       const rendererId = standIn ? `stand-in:${standIn}` : null;
@@ -1223,6 +1232,7 @@ function placeSystem({ relabel = true } = {}) {
       child: occurrence.parent != null, parent: occurrence.parent ?? null,
     });
   }
+  groupBounds(placed);
   // Renderers no longer used draw nothing.
   for (const id of system.scene.assets.keys()) if (!groups.has(id)) groups.set(id, []);
   system.scene.setOccurrences(groups);
@@ -1507,6 +1517,24 @@ function selectSystemHit(hit) {
   // Moving boards, a click picks the board and leaves the camera where it is.
   if (hit.featureId && !system.move.enabled) selectFeature(hit.featureId, true);
   else selectBoardContext(part);
+}
+
+/** A group placed without a box takes the union of its contents' boxes, nested groups' included. */
+function groupBounds(placed) {
+  const byPath = new Map(placed.map((item) => [item.occurrence.path, item]));
+  const boxes = new Map(placed.filter((item) => item.group && !item.worldBounds).map((item) => [item, []]));
+  if (!boxes.size) return;
+  for (const item of placed) {
+    if (!item.worldBounds) continue;
+    const seen = new Set();
+    let parent = item.parent != null ? byPath.get(item.parent) : null;
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      boxes.get(parent)?.push(item.worldBounds);
+      parent = parent.parent != null ? byPath.get(parent.parent) : null;
+    }
+  }
+  for (const [item, list] of boxes) item.worldBounds = mergeBounds(list);
 }
 
 /**
@@ -1865,7 +1893,7 @@ function frameAll() {
 /** Frame one placement's board; false when it is not placed. */
 function frameBoard(key) {
   const item = system?.placements.get(String(key));
-  if (item) camera.frame(item.worldBounds);
+  if (item?.worldBounds) camera.frame(item.worldBounds);
   return Boolean(item);
 }
 
@@ -2556,7 +2584,7 @@ function updateSystemLabels() {
   const sx = rect.width / Math.max(1, canvas.width);
   const sy = rect.height / Math.max(1, canvas.height);
   for (const item of system.placed) {
-    if (!item.label) continue;
+    if (!item.label || !item.worldBounds) continue;
     const [x0, y0, , x1, y1, z1] = item.worldBounds;
     const pixel = projectToViewport(panel.matrix, [(x0 + x1) / 2, (y0 + y1) / 2, z1], panel.viewport);
     const visible = pixel && pixel.x >= 0 && pixel.y >= 0 && pixel.x <= canvas.width && pixel.y <= canvas.height;

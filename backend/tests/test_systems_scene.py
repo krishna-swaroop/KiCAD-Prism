@@ -219,7 +219,7 @@ class SceneBuildTests(unittest.TestCase):
         built = scene.build(_system([package]), {"status": "ready", "placement": {
             "root": "eps", "loops": [], "occurrences": [{"occ": "eps", "source": "root", "pose": _pose()}]}},
             readers.builder())
-        self.assertEqual(built["bodies"], [])
+        self.assertEqual([(b["id"], b["kind"], b["model"]) for b in built["bodies"]], [("eps", "package", None)])
 
     def test_a_package_flattens_its_frozen_scene_under_its_pose(self) -> None:
         """The engine's frozen shape: ``scene: {root, occurrences: [{occ, kind, source, placedBy, pose}]}``, where
@@ -242,11 +242,14 @@ class SceneBuildTests(unittest.TestCase):
             {"occ": "carrier", "source": "root", "pose": _pose()},
             {"occ": "eps", "source": "free", "pose": _pose(x=100.0)}]}}
         built = scene.build(system, view, readers.builder())
-        self.assertEqual([(b["id"], b["path"], b["name"], b["source"], b["model"], b["matrix"][12:15])
+        # Each package is listed too (no model), its contents naming it as their parent.
+        self.assertEqual([(b["id"], b["path"], b["name"], b["source"], b["parent"], b["model"], b["matrix"][12:15])
                           for b in built["bodies"]],
-                         [("carrier", ["carrier"], "CARRIER", "root", "board:p1@c1", [0.0, 0.0, 0.0]),
-                          ("eps/pcu", ["eps", "pcu"], "PCU", "root", "board:p2@c2", [100.0, 0.0, 0.0]),
-                          ("eps/bat/cell", ["eps", "bat", "cell"], "Cell", "root", "device:cmp1@rev1",
+                         [("carrier", ["carrier"], "CARRIER", "root", None, "board:p1@c1", [0.0, 0.0, 0.0]),
+                          ("eps", ["eps"], "EPS", "free", None, None, [100.0, 0.0, 0.0]),
+                          ("eps/pcu", ["eps", "pcu"], "PCU", "root", "eps", "board:p2@c2", [100.0, 0.0, 0.0]),
+                          ("eps/bat", ["eps", "bat"], "Battery", "mate", "eps", None, [100.0, 20.0, 0.0]),
+                          ("eps/bat/cell", ["eps", "bat", "cell"], "Cell", "root", "eps/bat", "device:cmp1@rev1",
                            [101.0, 20.0, 0.0])])
 
 
@@ -302,7 +305,7 @@ class SceneRouteTests(unittest.TestCase):
         self.assertEqual(set(body), {"systemId", "revision", "status", "root", "models", "bodies"})
         self.assertEqual(response.headers["ETag"], f'"system:{self.system_id}:1"')
         self.assertEqual(body["bodies"], [{"id": "obc", "path": ["obc"], "name": "OBC", "kind": "board",
-                                           "source": "root", "model": "board:p1@c1",
+                                           "source": "root", "parent": None, "model": "board:p1@c1",
                                            "matrix": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
                                                       0.0, 0.0, 0.0, 0.0, 1.0]}])
         self.assertEqual(len(body["models"]["board:p1@c1"]["toBody"]), 16)
