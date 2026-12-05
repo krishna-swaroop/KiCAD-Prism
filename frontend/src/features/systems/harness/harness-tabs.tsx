@@ -4,9 +4,8 @@ import { Box, Cable, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import type { SystemRecord, SystemView } from "../api";
-import { HarnessEditor } from "./harness-editor";
+import { HarnessDesigner } from "./harness-designer";
 import { HarnessOutputs } from "./harness-outputs";
-import { HarnessTables } from "./harness-tables";
 
 type Op = Record<string, unknown>;
 
@@ -86,19 +85,14 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
   );
 }
 
-/** The open harness: its formboard over its Wires, BOM and Findings tables. */
+/** The open harness, in the designer (HB-3). */
 export function HarnessPage({ record, view, tabs, canEdit, selected, onSelect, onApply }: {
   record: SystemRecord; view: SystemView | undefined; tabs: HarnessTabs; canEdit: boolean; selected: string | null;
   onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>;
 }) {
-  const id = tabs.active;
-  if (!id) return null;
+  if (!tabs.active) return null;
   return (
-    <>
-      <HarnessEditor record={record} view={view} harnessId={id} canEdit={canEdit} selected={selected}
-        onSelect={onSelect} onApply={onApply} />
-      <HarnessTables shown={tabs.shown} findings={tabs.findings} selected={tabs.item} canEdit={canEdit}
-        names={tabs.names} onSelect={(item) => onSelect(item ? `${id}/${item}` : id)} onApply={onApply} />
-    </>
+    <HarnessDesigner key={tabs.active} record={record} view={view} tabs={tabs} canEdit={canEdit} selected={selected}
+      onSelect={onSelect} onApply={onApply} onBack={() => tabs.show(null)} />
   );
 }
