@@ -30,6 +30,47 @@ describe("HarnessInspector", () => {
   });
 });
 
+describe("end parts", () => {
+  const ended: DocumentHarness = {
+    ...harness, ends: [{ id: "e1", occ: "obc", conn: "J1", contact: "C-26", accessories: [{ kind: "seal", mpn: "S-1" }] }],
+    bundles: [{ id: "b1", a: "e1", b: "bk1", covering: { kind: "sleeve" } }],
+  };
+  const shown = {
+    id: "h1", name: "Radios", nodes: [], bundles: [], wires: [], assemblies: [], cables: [], bom: [],
+    ends: [{ id: "e1", occ: "obc", occurrence: "OBC", conn: "J1", subport: null, side: "left", status: "ok", mpn: null, mount: null,
+      housing: null, contact: "C-26", backshell: null, accessories: [{ kind: "seal", mpn: "S-1", qty: 1 }],
+      proposals: { housing: [], contact: [] }, assembly: "a1",
+      cavities: [{ number: "1", name: "PWR", type: null, net: null, wire: "w1" }, { number: "2", name: null, type: null, net: null, wire: null }] }],
+  } as unknown as Parameters<typeof HarnessInspector>[0]["shown"];
+  const commit = (label: string, value: string) => {
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.blur(input);
+  };
+
+  it("sets accessories, their count and a wired cavity's own contact", () => {
+    const onApply = vi.fn(async () => true);
+    render(<HarnessInspector harness={ended} shown={shown} item="e1" findings={[]} canEdit names={new Map()} onApply={onApply} />);
+    commit("Boot", "B-1");
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-end-accessory", end: "e1", kind: "boot", mpn: "B-1" }]);
+    commit("Seal qty", "2");
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-end-accessory", end: "e1", kind: "seal", mpn: "S-1", qty: 2 }]);
+    expect(screen.getByLabelText("Boot qty")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Cavity 1 contact")).toHaveProperty("placeholder", "C-26");
+    expect(screen.queryByLabelText("Cavity 2 contact")).toBeNull();
+    commit("Cavity 1 contact", "C-20");
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-cavity-contact", end: "e1", cavity: "1", contact: "C-20" }]);
+  });
+
+  it("names a bundle covering's part", () => {
+    const onApply = vi.fn(async () => true);
+    render(<HarnessInspector harness={ended} shown={shown} item="b1" findings={[]} canEdit names={new Map()} onApply={onApply} />);
+    commit("Covering MPN", "SL-1");
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-bundle-covering", bundle: "b1", covering: { kind: "sleeve", mpn: "SL-1" } }]);
+  });
+});
+
 describe("useHarnessTabs", () => {
   const record: SystemRecord = { id: "s", name: "S", folderId: null, revision: 1, etag: "", document: { harnesses: [harness] } };
 
