@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,7 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core import errors  # noqa: E402
-from app.systems import harness_docs, harness_job, icd, icd_job  # noqa: E402
+from app.systems import harness_docs, harness_job, harness_nx, icd, icd_job  # noqa: E402
 from tests.release_studio_support import documents_stub  # noqa: E402
 from tests.test_systems_icd import ACTOR, HAS_TEST_CLIENT, _Postgres, document, view  # noqa: E402
 from support.postgres import requires_scratch_postgres  # noqa: E402
@@ -98,6 +100,35 @@ class HarnessLayoutTests(unittest.TestCase):
         rows = harness_docs.bom_rows(harness_docs.harness(harness_view(), "h1"))
         self.assertEqual(rows[1], {"assembly": "A1", "kind": "wire", "mpn": None, "quantity": 340.0, "unit": "mm",
                                    "awg": 26, "colour": "white/orange", "refs": ["w1", "w2"], "unknown_length": 1})
+
+    def test_the_nx_package_has_poses_cavities_wires_and_parts(self) -> None:
+        h = harness_view()["harnesses"][0]
+        h["ends"][0]["pose"] = {"origin": [10, 20, 5], "normal": [0, 0, 1], "key": [1, 0, 0]}
+        h["ends"][1]["pose"] = None
+        document = harness_nx.package(h, system_id="sys_1", release=None)
+        self.assertEqual((document["format"], document["version"], document["harness"]),
+                         ("prism-harness-exchange", 1, "h1"))
+        e1, e2 = document["connectors"]
+        self.assertEqual(e1["pose"], {"origin": [10.0, 20.0, 5.0], "normal": [0.0, 0.0, 1.0], "key": [1.0, 0.0, 0.0]})
+        self.assertIsNone(e2["pose"])
+        self.assertEqual(e1["cavities"][0], {"cavity": "1", "pin_name": "P1", "net": "/S1", "wire": "w1"})
+        self.assertEqual(e1["cavities"][-1]["wire"], None)
+        self.assertEqual([w["wire"] for w in document["wires"]], ["w1", "w2"])
+        self.assertEqual(document["parts"][0]["mpn"], "HSG-1")
+        rows = harness_nx.component_rows(document)
+        self.assertEqual((rows[0]["origin_x"], rows[0]["normal_z"], rows[0]["key_x"]), (10.0, 1.0, 1.0))
+        self.assertIsNone(rows[1]["origin_x"])
+
+    def test_the_nx_archive_holds_the_json_and_both_lists(self) -> None:
+        h = harness_view()["harnesses"][0]
+        document = harness_nx.package(h, system_id="sys_1", release=3)
+        with zipfile.ZipFile(io.BytesIO(harness_nx.archive(document))) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["components.csv", "connections.csv", "harness.json"])
+            self.assertEqual(json.loads(zf.read("harness.json"))["release"], 3)
+            components = list(csv.DictReader(io.StringIO(zf.read("components.csv").decode())))
+            self.assertEqual([(r["end"], r["housing"], r["origin_x"]) for r in components],
+                             [("e1", "HSG-1", ""), ("e2", "", "")])
+            self.assertTrue(zf.read("connections.csv").decode().startswith("wire,signal,from_occurrence"))
 
     def test_an_unknown_harness_is_not_found(self) -> None:
         with self.assertRaises(harness_docs.HarnessNotFound):
@@ -212,6 +243,17 @@ class HarnessRouteTests(_Postgres):
         self.assertTrue(bom.headers["content-type"].startswith("text/csv"))
         self.assertIn(f'filename="{self.system_id}-h1-bom.csv"', bom.headers["content-disposition"])
         self.assertTrue(bom.text.startswith("assembly,kind,mpn"))
+
+    def test_the_nx_export_as_json_or_zip(self) -> None:
+        found = self.client.get(f"{self.base}/h1/nx")
+        self.assertEqual(found.status_code, 200)
+        self.assertEqual((found.json()["format"], len(found.json()["connectors"])), ("prism-harness-exchange", 2))
+        packed = self.client.get(f"{self.base}/h1/nx", params={"format": "zip"})
+        self.assertEqual(packed.headers["content-type"], "application/zip")
+        self.assertIn(f'filename="{self.system_id}-h1-nx.zip"', packed.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(packed.content)) as zf:
+            self.assertIn("components.csv", zf.namelist())
+        self.assertEqual(self.client.get(f"{self.base}/h9/nx").json()["code"], "system_harness_not_found")
 
     def test_a_pending_view_is_a_202_and_missing_things_404(self) -> None:
         self.derived = {**harness_view(), "status": "pending", "retryAfterSeconds": 5}

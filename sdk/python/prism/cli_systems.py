@@ -279,6 +279,19 @@ def _bom(client: Client, args: argparse.Namespace) -> int:
                          ["assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs"])
 
 
+def _nx(client: Client, args: argparse.Namespace) -> int:
+    if args.json:
+        _print_json(client.get_harness_nx_export(args.system, args.harness, release=args.release) or {})
+        return 0
+    body = client.get_harness_nx_export(args.system, args.harness, release=args.release, format="zip")
+    # The client decodes text it can; a zip that happens to be valid UTF-8 comes back as str.
+    data = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+    out = Path(args.out or f"{args.system}-{args.harness}-nx.zip")
+    out.write_bytes(data)
+    print(f"wrote {out}")
+    return 0
+
+
 def _drawing(client: Client, args: argparse.Namespace) -> int:
     from .cli import _job_failed, _report_job_failure, _wait_for_job
 
@@ -578,6 +591,14 @@ def register(commands: Any) -> None:
         rows.add_argument("--out", help="write the CSV to this file")
         rows.add_argument("--json", action="store_true", help="print the raw JSON")
         rows.set_defaults(handler=handler)
+
+    nx = actions.add_parser("nx", help="A harness's exchange package for NX: connectors, poses, wires, BOM")
+    nx.add_argument("system", help="system id")
+    nx.add_argument("harness", help="harness id")
+    nx.add_argument("--release", type=int, help="a release number (default: the current revision)")
+    nx.add_argument("--out", help="where to write the zip (default: <system>-<harness>-nx.zip)")
+    nx.add_argument("--json", action="store_true", help="print the JSON instead of writing the zip")
+    nx.set_defaults(handler=_nx)
 
     drawing = actions.add_parser("drawing", help="A harness drawing: formboard, connector tables, wire list, BOM")
     drawing.add_argument("system", help="system id")

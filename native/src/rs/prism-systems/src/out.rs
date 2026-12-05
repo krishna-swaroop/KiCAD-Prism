@@ -378,6 +378,17 @@ pub struct HarnessEndOut {
     pub assembly: String,
     /// Every pin of the connector, or of its sub-port, with the wire on its cavity.
     pub cavities: Vec<CavityOut>,
+    /// The board connector's mating datum in the system's root frame (D-H13): where the
+    /// harness connector sits. None while the occurrence is unplaced or the part has no datum.
+    pub pose: Option<EndPoseOut>,
+}
+
+/// A connector datum frame in the root frame, mm: origin, mating normal (z) and key (x).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct EndPoseOut {
+    pub origin: [f64; 3],
+    pub normal: [f64; 3],
+    pub key: [f64; 3],
 }
 
 /// Parts the catalog proposes for an end.

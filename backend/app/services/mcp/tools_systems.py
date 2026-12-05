@@ -439,6 +439,13 @@ register(_harness_read(
     "unknown_length counts wires left out of the quantity because a bundle on their route has no length.",
 ))
 
+register(_harness_read(
+    "system_harness_nx_export", "Read a harness's NX exchange package", "nx",
+    "A harness's exchange package for mechanical CAD (Siemens NX): every port's connector with its board part, "
+    "housing, contact, backshell, cavities (pin name, net, wire) and pose (the board connector's mating datum in "
+    "the system root frame, mm: origin, normal = z, key = x; null while unplaced or without a datum), plus the "
+    "wire list and BOM rows. Give release for what a release froze.",
+))
 
 async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
                                     request: RouteRequest) -> dict[str, Any]:

@@ -7144,6 +7144,47 @@ class SystemListed(TypedDict, total=False):
     updatedBy: str
 
 
+class SystemNxCavity(TypedDict, total=True):
+    cavity: str
+    net: str | None
+    pin_name: str | None
+    wire: str | None
+
+
+class SystemNxConnector(TypedDict, total=True):
+    assembly: str | None
+    backshell: str | None
+    board_mpn: str | None
+    cavities: list[SystemNxCavity]
+    connector: str | None
+    contact: str | None
+    end: str
+    housing: str | None
+    occurrence: str | None
+    pose: SystemNxPose | None
+    status: str
+    subport: str | None
+
+
+class SystemNxExport(TypedDict, total=True):
+    connectors: list[SystemNxConnector]
+    format: str
+    frame: str
+    harness: str
+    name: str
+    parts: list[SystemBomRow]
+    release: int | None
+    system: str
+    version: int
+    wires: list[SystemWireRow]
+
+
+class SystemNxPose(TypedDict, total=True):
+    key: list[float]
+    normal: list[float]
+    origin: list[float]
+
+
 class SystemOps(TypedDict, total=False):
     dryRun: bool
     ops: list[dict[str, Any]]
@@ -9658,6 +9699,15 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/harnesses/{harness_id}/bom",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            query={"release": release, "format": format},
+        )
+
+    def get_harness_nx_export(self, system_id: str, harness_id: str, *, release: int | None = None, format: str = 'json') -> SystemNxExport:
+        """A harness's exchange package for NX (JSON, or a zip with CSV lists)"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/nx",
             path_params={"system_id": system_id, "harness_id": harness_id},
             query={"release": release, "format": format},
         )

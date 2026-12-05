@@ -2166,6 +2166,7 @@ pub struct SystemHarnessCavity {
 ///    "mpn",
 ///    "occ",
 ///    "occurrence",
+///    "pose",
 ///    "proposals",
 ///    "side",
 ///    "status",
@@ -2254,6 +2255,17 @@ pub struct SystemHarnessCavity {
 ///      "description": "The occurrence's name; empty while the end is unbound.",
 ///      "type": "string"
 ///    },
+///    "pose": {
+///      "description": "The board connector's mating datum in the system's root frame (D-H13), where the harness connector sits; null while the occurrence is unplaced or the part has no datum.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemDatum"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "proposals": {
 ///      "description": "Parts the catalog proposes, best first.",
 ///      "$ref": "#/$defs/SystemHarnessProposals"
@@ -2315,6 +2327,8 @@ pub struct SystemHarnessEnd {
     pub assembly: ::std::string::String,
     ///Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity.
     pub cavities: ::std::vec::Vec<SystemHarnessCavity>,
+    ///The board connector's mating datum in the system's root frame (D-H13), where the harness connector sits; null while the occurrence is unplaced or the part has no datum.
+    pub pose: ::std::option::Option<SystemDatum>,
 }
 ///A side of the harness block.
 ///

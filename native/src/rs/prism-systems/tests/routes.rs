@@ -166,6 +166,41 @@ fn a_typed_length_wins_and_a_far_one_is_a_mismatch() {
 }
 
 #[test]
+fn each_placed_end_carries_its_connector_frame_and_an_unplaced_one_none() {
+    let (doc, sources) = routed(json!([]));
+    let h = &view(&doc, &sources)["harnesses"][0];
+    let points = h["bundles"][0]["pointsMm"].as_array().unwrap();
+    for (end, at) in h["ends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([&points[0], &points[1]])
+    {
+        let pose = &end["pose"];
+        for k in 0..3 {
+            close(&pose["origin"][k], at[k].as_f64().unwrap());
+        }
+        let unit = |v: &Value| (0..3).map(|k| v[k].as_f64().unwrap().powi(2)).sum::<f64>();
+        assert!(
+            (unit(&pose["normal"]) - 1.0).abs() < 1e-9 && (unit(&pose["key"]) - 1.0).abs() < 1e-9
+        );
+        let dot: f64 = (0..3)
+            .map(|k| pose["normal"][k].as_f64().unwrap() * pose["key"][k].as_f64().unwrap())
+            .sum();
+        assert!(dot.abs() < 1e-9, "{dot}");
+    }
+    let (doc, sources) = routed(json!([{ "op": "clear-pose", "id": "top" }]));
+    let h = &view(&doc, &sources)["harnesses"][0];
+    let poses: Vec<bool> = h["ends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["pose"].is_null())
+        .collect();
+    assert_eq!(poses.iter().filter(|p| **p).count(), 1, "{poses:?}");
+}
+
+#[test]
 fn an_unplaced_occurrence_anchors_nothing() {
     let (doc, sources) = routed(json!([
         { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] },

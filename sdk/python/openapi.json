@@ -39754,6 +39754,294 @@
         "title": "SystemListed",
         "type": "object"
       },
+      "SystemNxCavity": {
+        "properties": {
+          "cavity": {
+            "title": "Cavity",
+            "type": "string"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "pin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin Name"
+          },
+          "wire": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wire"
+          }
+        },
+        "required": [
+          "cavity",
+          "pin_name",
+          "net",
+          "wire"
+        ],
+        "title": "SystemNxCavity",
+        "type": "object"
+      },
+      "SystemNxConnector": {
+        "properties": {
+          "assembly": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assembly"
+          },
+          "backshell": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backshell"
+          },
+          "board_mpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Mpn"
+          },
+          "cavities": {
+            "items": {
+              "$ref": "#/components/schemas/SystemNxCavity"
+            },
+            "title": "Cavities",
+            "type": "array"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "housing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Housing"
+          },
+          "occurrence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence"
+          },
+          "pose": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemNxPose"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subport"
+          }
+        },
+        "required": [
+          "end",
+          "occurrence",
+          "connector",
+          "subport",
+          "status",
+          "board_mpn",
+          "housing",
+          "contact",
+          "backshell",
+          "assembly",
+          "pose",
+          "cavities"
+        ],
+        "title": "SystemNxConnector",
+        "type": "object"
+      },
+      "SystemNxExport": {
+        "properties": {
+          "connectors": {
+            "items": {
+              "$ref": "#/components/schemas/SystemNxConnector"
+            },
+            "title": "Connectors",
+            "type": "array"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "frame": {
+            "title": "Frame",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/SystemBomRow"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "wires": {
+            "items": {
+              "$ref": "#/components/schemas/SystemWireRow"
+            },
+            "title": "Wires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "system",
+          "release",
+          "harness",
+          "name",
+          "frame",
+          "connectors",
+          "wires",
+          "parts"
+        ],
+        "title": "SystemNxExport",
+        "type": "object"
+      },
+      "SystemNxPose": {
+        "properties": {
+          "key": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Key",
+            "type": "array"
+          },
+          "normal": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Normal",
+            "type": "array"
+          },
+          "origin": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Origin",
+            "type": "array"
+          }
+        },
+        "required": [
+          "origin",
+          "normal",
+          "key"
+        ],
+        "title": "SystemNxPose",
+        "type": "object"
+      },
       "SystemOps": {
         "properties": {
           "dryRun": {
@@ -71444,6 +71732,95 @@
           }
         },
         "summary": "Queue a harness drawing (PDF)",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/nx": {
+      "get": {
+        "operationId": "get_harness_nx_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A release number; absent for the current revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A release number; absent for the current revision.",
+              "title": "Release"
+            }
+          },
+          {
+            "description": "json, or zip for harness.json, connections.csv and components.csv.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "json, or zip for harness.json, connections.csv and components.csv.",
+              "enum": [
+                "json",
+                "zip"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemNxExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system, release or harness."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A harness's exchange package for NX (JSON, or a zip with CSV lists)",
         "tags": [
           "systems"
         ]

@@ -206,8 +206,11 @@ Each end lists `proposals`: housings the catalog pairs with the board connector,
 | `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, twist, route, segments, length and its source |
 | `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it |
 | `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard (each bundle with the length used and its source), a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/nx?format=json\|zip&release=N` | the exchange package for NX: each port's connector with its board part, housing, contact, backshell, cavities and pose, plus the wire list and BOM. `zip` holds `harness.json`, `connections.csv` and `components.csv` |
 
 Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
+
+Harness geometry, routing and lengths are done in Siemens NX; Prism keeps the connectivity. A port's `pose` is the board connector's mating datum in the system's root frame, in mm: `origin`, `normal` (out of the mating face, z) and `key` (x). The harness connector mates there. It is null while the occurrence is unplaced or the connector part has no datum, and `harness.unplaced` names those ports. The format is neutral JSON and CSV for now. Outputs → Export for NX in the harness designer downloads the zip; the MCP tool is `system_harness_nx_export` and the CLI is `prism systems nx`.
 
 ## Read the 3D scene
 

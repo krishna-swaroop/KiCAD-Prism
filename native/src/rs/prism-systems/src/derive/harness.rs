@@ -9,9 +9,11 @@ use super::{Context, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
-    Action, AssemblyOut, BomLine, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut,
-    OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
+    Action, AssemblyOut, BomLine, BundleOut, CavityOut, EndPoseOut, HarnessEndOut, HarnessNodeOut,
+    HarnessOut, OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut,
+    WireOut,
 };
+use crate::pose::body_datum;
 use crate::text::{connected, short};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -295,6 +297,7 @@ struct Pass<'a, 'f, 'u> {
     asm: Assemblies,
     routed: HashMap<String, Routed>,
     lengths: Lengths,
+    bodies: &'a Bodies,
 }
 
 impl Pass<'_, '_, '_> {
@@ -480,6 +483,17 @@ impl Pass<'_, '_, '_> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            pose: end
+                .bound()
+                .and_then(|(occ, conn)| self.bodies.connector_pose(self.cx, occ, conn))
+                .map(|pose| {
+                    let datum = body_datum(&pose);
+                    EndPoseOut {
+                        origin: datum.origin,
+                        normal: datum.normal,
+                        key: datum.key,
+                    }
+                }),
         }
     }
 
@@ -759,6 +773,7 @@ fn harness(
         asm: assemblies(h),
         routed,
         lengths,
+        bodies,
     };
     let ends = pass.ends();
     let wires = pass.wires();

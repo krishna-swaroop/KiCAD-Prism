@@ -90,6 +90,7 @@ These tools change nothing in Prism.
 | `system_view` | a system's derived view: each B2B connection's pin mapping (from the catalog pair's pin map, or from the connectors' datums and key relation), system nets across boards, exports, suggested sub-ports with the op that stores each, suggested mates between connectors whose parts mate, and findings with stable keys; narrowed by occurrence, connection, net or severity. While a board is still being prepared the view is partial and says when to ask again. |
 | `system_wire_list` | a harness's wire list: both ends of each wire, its signal, gauge, colour, route and length; for the current revision or a release |
 | `system_harness_bom` | a harness's bill of materials per assembly: housings, contacts, patch parts in pieces, wire in millimetres |
+| `system_harness_nx_export` | a harness's exchange package for NX: each port's connector, parts, cavities and pose in the system frame, plus the wire list and BOM |
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `list_system_parts` | every part with pins on a board occurrence; naming one in an op makes it a connector of the system |
 | `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
