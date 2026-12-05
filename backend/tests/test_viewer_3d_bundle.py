@@ -218,6 +218,27 @@ class ViewerBundleTest(unittest.TestCase):
         with mock.patch.object(v3d.reader, "open_revision_key", return_value=None):
             self.assertIsNone(v3d.member(PROJECT_ID, REVISION_KEY, "e" * 64, v3d.PACK))
 
+    def test_member_file_extracts_real_archive_members(self) -> None:
+        from app.core.config import settings
+
+        self.enterContext(mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_ROOT", str(self.tmp / "bundles")))
+        self.serve(self.opened(write_bundle(self.tmp / "full.prism", board="complete", models="complete")))
+        for path, expected_bytes, expected_media in (
+            (v3d.PACK, PACK_BYTES, "application/octet-stream"),
+            (v3d.COMPONENTS, GLB_BYTES, "model/gltf-binary"),
+        ):
+            found = v3d.member_file(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, path)
+            assert found is not None
+            extracted, media_type, digest = found
+            self.assertEqual(extracted.read_bytes(), expected_bytes)
+            self.assertEqual(media_type, expected_media)
+            self.assertEqual(digest, stub.digest(expected_bytes))
+        found_stackup = v3d.member_file(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, v3d.STACKUP)
+        assert found_stackup is not None
+        self.assertEqual(json.loads(found_stackup[0].read_text(encoding="utf-8")), STACKUP)
+        self.assertEqual(found_stackup[1], "application/json")
+        self.assertIsNone(v3d.member_file(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, "design.json"))
+
 
 
 VIEWER = SimpleNamespace(email="viewer@example.com", role="viewer")
@@ -262,6 +283,22 @@ class RouteTest(unittest.TestCase):
             member_file.assert_called_once_with(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, v3d.PACK)
             self.assertEqual(Path(response.path).read_bytes(), PACK_BYTES)
             self.assertIn("immutable", response.headers["cache-control"])
+        with tempfile.TemporaryDirectory() as tmp:
+            from app.core.config import settings
+
+            projects_root = Path(tmp) / "projects"
+            pack_path = projects_root / ".kicad-prism" / "board.kmpack"
+            pack_path.parent.mkdir(parents=True)
+            pack_path.write_bytes(PACK_BYTES)
+            with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(projects_root)), \
+                    mock.patch.object(v3d, "member_file", return_value=(pack_path, "application/octet-stream", "abc123")):
+                accel_req = _make_request({"X-Prism-Accel-Projects": "1"})
+                accel_resp = asyncio.run(
+                    api.get_webgpu_3d_asset(PROJECT_ID, REVISION_KEY, GENERATOR_DIGEST, f"design-bundle/{v3d.PACK}", accel_req, VIEWER)
+                )
+            self.assertEqual(accel_resp.status_code, 200)
+            self.assertEqual(accel_resp.headers["x-accel-redirect"], "/_protected_projects/.kicad-prism/board.kmpack")
+            self.assertEqual(accel_resp.headers["etag"], '"abc123"')
         with mock.patch.object(v3d, "document", return_value=None), self.assertRaises(HTTPException) as raised:
             asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, _make_request(), COMMIT, VIEWER))
         self.assertEqual(raised.exception.status_code, 404)

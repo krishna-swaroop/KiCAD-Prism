@@ -250,7 +250,7 @@ def member_file(
     opened = reader.open_revision_key(project_id, revision_key, generator_digest)
     if opened is None or opened.archive is None or opened.readiness([path])[path].state != "ready":
         return None
-    member_meta = opened.archive.manifest.get("members", {}).get(path) or {}
+    member_meta = opened.archive.member(path) or {}
     digest = str(member_meta.get("sha256") or f"{revision_key}-{generator_digest}-{path}")
     extracted = opened.extract([path]) / path
     return extracted, MEDIA_TYPES[path], digest

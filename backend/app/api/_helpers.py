@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from app.core import policy
+from app.core.config import settings
 from app.core.gzip_config import GZIP_EXCLUDED_CONTENT_TYPES
 from app.core.roles import Role
 from app.core.security import AuthenticatedUser
