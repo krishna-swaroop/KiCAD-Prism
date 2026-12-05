@@ -46,3 +46,28 @@ async def apply_security_headers(request, call_next):
     for name, value in security_headers().items():
         response.headers.setdefault(name, value)
     return response
+
+
+class SecurityHeadersMiddleware:
+    """Pure-ASGI middleware applying :func:`security_headers` without BaseHTTPMiddleware body pumping."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                raw_headers = list(message.get("headers") or [])
+                existing = {name.lower() for name, _ in raw_headers}
+                for name, value in security_headers().items():
+                    lower_name = name.lower().encode("latin-1")
+                    if lower_name not in existing:
+                        raw_headers.append((lower_name, value.encode("latin-1")))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

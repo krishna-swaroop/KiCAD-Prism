@@ -867,6 +867,9 @@ export class Renderer {
     // Samples per pixel of the colour passes (4 anti-aliases; WebGPU allows 1
     // or 4). Picking always draws one sample, into its own depth.
     this.sampleCount = shareFrom ? shareFrom.sampleCount : (sampleCount === 4 ? 4 : 1);
+    this.activeSampleCount = this.sampleCount;
+    this.disposed = false;
+    this._interactivePrewarmed = false;
     // Reversed depth (see math.js): cleared to 0, nearer fragments are greater.
     this.depthFormat = this.stencil ? "depth32float-stencil8" : "depth32float";
     // Bumped by every change that alters the picture outside the per-frame inputs.
@@ -897,8 +900,13 @@ export class Renderer {
     this.drawSlotCapacity = MIN_DRAW_SLOTS;
     this.drawSlotBuffer = this.createDrawSlotBuffer(this.drawSlotCapacity);
     this.drawStaging = new Float32Array(this.drawSlotCapacity * DRAW_FLOATS);
+    this.drawStagingU32 = new Uint32Array(this.drawStaging.buffer);
     this.freeDrawSlots = [];
     this.nextDrawSlot = 0;
+    this.lastLayerOffsets = new Float32Array(256);
+    this.layerOffsetsUploaded = false;
+    this.layerOffsetsVersion = 0;
+    this.drawStateCache = null;
     this.globalBuffer = device.createBuffer({ size: GLOBAL_UNIFORM_SIZE, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     // A system scene's asset (stage 3b): its analytic board reads its own globals,
     // the view times its occurrence's matrix, as the analytic shaders take no model.
@@ -968,9 +976,13 @@ export class Renderer {
       this.createSinglePipelines();
     }
     this.depth = null;
+    this.depthView = null;
     this.colorTarget = null;
+    this.colorTargetView = null;
     this.pickDepth = null;
+    this.pickDepthView = null;
     this.pickTexture = null;
+    this.pickTextureView = null;
     this.insetColor = null;
     this.pickSerial = Promise.resolve();
     this.bundleCache = new Map();
@@ -1047,11 +1059,14 @@ export class Renderer {
     const layout = this.pipelineLayout;
     const buffers = this.vertexBuffers;
     const make = (label, variant) => this.makePipeline(layout, code, this.format, buffers, `${label}${suffix}`, variant);
-    const main = make("main", { stencil: STENCIL_OPAQUE });
+    // Opaque pipelines disable alpha blending so tiled GPUs keep hardware HSR
+    // and avoid read-modify-write blends on every 4x MSAA sample. Translucent
+    // or faded entries route through `blend` / `translucent` instead.
+    const main = make("main", { stencil: STENCIL_OPAQUE, blend: false });
     const blend = make("main-blend");
     return {
       main,
-      mark: this.stencil ? make("main-mark", { stencil: STENCIL_MARK }) : main,
+      mark: this.stencil ? make("main-mark", { stencil: STENCIL_MARK, blend: false }) : main,
       blend,
       // Translucent stand-ins (placeholder boxes) test depth but do not write it:
       // overlapping footprints' boxes share their top plane and would z-fight.
@@ -1472,24 +1487,31 @@ export class Renderer {
    * list of shader features. With no features the shaders are the original
    * text and the labels the original names.
    */
-  makePipelineSet(instanced, features) {
-    const layout = this.pipelineLayout;
-    const key = featureKey(features);
-    const variant = (family) => shaderVariant(family, instanced, features);
-    const tag = key ? `+${key}` : "";
-    const suffix = `${instanced ? "-instanced" : ""}${tag}`;
-    const set = {
-      ...this.makeMainPipelines(variant("main"), suffix),
-      pick: this.makePipeline(layout, variant("pick"), PICK_FORMAT, this.vertexBuffers, `pick${suffix}`),
-      barrel: this.makeBarrelPipeline(layout, variant("barrel"), this.format, `barrel${suffix}`, !instanced),
-      barrelPick: this.makeBarrelPipeline(layout, variant("barrelPick"), PICK_FORMAT, `barrel-pick${suffix}`, !instanced),
-    };
-    if (instanced) {
-      set.box = this.makePipeline(layout, variant("box"), this.format, BOX_VERTEX_BUFFERS, `box${tag}`);
-      set.boxPick = this.makePipeline(layout, variant("boxPick"), PICK_FORMAT, BOX_VERTEX_BUFFERS, `box-pick${tag}`);
+  makePipelineSet(instanced, features, sampleCount = this.sampleCount) {
+    const prevSamples = this.activeSampleCount;
+    this.activeSampleCount = sampleCount;
+    try {
+      const layout = this.pipelineLayout;
+      const key = featureKey(features);
+      const variant = (family) => shaderVariant(family, instanced, features);
+      const tag = key ? `+${key}` : "";
+      const sampleTag = sampleCount !== this.sampleCount ? `-s${sampleCount}` : "";
+      const suffix = `${instanced ? "-instanced" : ""}${tag}${sampleTag}`;
+      const set = {
+        ...this.makeMainPipelines(variant("main"), suffix),
+        pick: this.makePipeline(layout, variant("pick"), PICK_FORMAT, this.vertexBuffers, `pick${suffix}`),
+        barrel: this.makeBarrelPipeline(layout, variant("barrel"), this.format, `barrel${suffix}`, !instanced),
+        barrelPick: this.makeBarrelPipeline(layout, variant("barrelPick"), PICK_FORMAT, `barrel-pick${suffix}`, !instanced),
+      };
+      if (instanced) {
+        set.box = this.makePipeline(layout, variant("box"), this.format, BOX_VERTEX_BUFFERS, `box${tag}${sampleTag}`);
+        set.boxPick = this.makePipeline(layout, variant("boxPick"), PICK_FORMAT, BOX_VERTEX_BUFFERS, `box-pick${tag}${sampleTag}`);
+      }
+      this.pipelineSetKinds.set(set, { instanced, features: sortedFeatures(features), key, sampleCount });
+      return set;
+    } finally {
+      this.activeSampleCount = prevSamples;
     }
-    this.pipelineSetKinds.set(set, { instanced, features: sortedFeatures(features), key });
-    return set;
   }
 
   /**
@@ -1508,15 +1530,24 @@ export class Renderer {
     this.invalidate();
   }
 
-  // The pipeline set for this renderer's shader features.
-  pipelinesFor(instanced) {
+  // The pipeline set for this renderer's shader features and active sample count.
+  pipelinesFor(instanced, sampleCount = this.activeSampleCount || this.sampleCount) {
     const owner = this.shareFrom || this;
     if (instanced) this.ensureInstancedPipelines();
-    if (!this.shaderFeatureKey) return instanced ? owner.instancedPipelines : owner.singlePipelines;
-    const cacheKey = `${instanced ? "instanced" : "single"}|${this.shaderFeatureKey}`;
+    if (sampleCount === owner.sampleCount) {
+      if (!this.shaderFeatureKey) return instanced ? owner.instancedPipelines : owner.singlePipelines;
+      const cacheKey = `${instanced ? "instanced" : "single"}|${this.shaderFeatureKey}`;
+      let set = owner.featurePipelineSets.get(cacheKey);
+      if (!set) {
+        set = owner.makePipelineSet(instanced, this.shaderFeatures, sampleCount);
+        owner.featurePipelineSets.set(cacheKey, set);
+      }
+      return set;
+    }
+    const cacheKey = `${instanced ? "instanced" : "single"}|${this.shaderFeatureKey}|s${sampleCount}`;
     let set = owner.featurePipelineSets.get(cacheKey);
     if (!set) {
-      set = owner.makePipelineSet(instanced, this.shaderFeatures);
+      set = owner.makePipelineSet(instanced, this.shaderFeatures, sampleCount);
       owner.featurePipelineSets.set(cacheKey, set);
     }
     return set;
@@ -1524,11 +1555,11 @@ export class Renderer {
 
   // The pipelines and instance counts for the current occurrences.
   // The one-board view draws directly; occurrences draw indirectly, counted by the cull pass.
-  drawSet() {
+  drawSet(sampleCount = this.activeSampleCount || this.sampleCount) {
     if (this.identityOnly) {
-      return { pipelines: this.pipelinesFor(false), indirect: false, barrelInstances: this.barrels?.instanceCount || 0 };
+      return { pipelines: this.pipelinesFor(false, sampleCount), indirect: false, barrelInstances: this.barrels?.instanceCount || 0 };
     }
-    return { pipelines: this.pipelinesFor(true), indirect: true, barrelInstances: 0 };
+    return { pipelines: this.pipelinesFor(true, sampleCount), indirect: true, barrelInstances: 0 };
   }
 
   drawEntry(pass, entry, indirect) {
@@ -1668,6 +1699,7 @@ export class Renderer {
       this.drawSlotCapacity = capacity;
       this.drawSlotBuffer = this.createDrawSlotBuffer(capacity);
       this.drawStaging = staging;
+      this.drawStagingU32 = new Uint32Array(staging.buffer);
       this.rebindAll();
     }
     return this.nextDrawSlot++;
@@ -1694,6 +1726,7 @@ export class Renderer {
   /** Mark the picture stale after a change the per-frame inputs do not show. */
   invalidate() {
     this.version += 1;
+    this.drawStateCache = null;
   }
 
   setBarrelColor(color) {
@@ -1769,7 +1802,7 @@ export class Renderer {
         ...(variant.constants ? { constants: variant.constants } : {}),
         targets: [{
           format,
-          blend: format === PICK_FORMAT ? undefined : {
+          blend: format === PICK_FORMAT || variant.blend === false ? undefined : {
             color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
             alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
           },
@@ -1806,10 +1839,7 @@ export class Renderer {
         entryPoint: "fs",
         targets: [{
           format,
-          blend: format === PICK_FORMAT ? undefined : {
-            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
-            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-          },
+          blend: undefined,
         }],
       },
       primitive: { topology: "triangle-list", cullMode: "none" },
@@ -1820,7 +1850,7 @@ export class Renderer {
 
   /** Samples a pipeline drawing to `format` takes: one when it picks. */
   samplesFor(format) {
-    return format === PICK_FORMAT ? 1 : this.sampleCount;
+    return format === PICK_FORMAT ? 1 : (this.activeSampleCount || this.sampleCount);
   }
 
   createShaderModule(code, label) {
@@ -1854,14 +1884,18 @@ export class Renderer {
     this.pickTexture?.destroy();
     const samples = this.sampleCount;
     this.depth = this.device.createTexture({ label: "depth", size: [width, height], format: this.depthFormat, sampleCount: samples, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    this.depthView = this.depth.createView();
     // The multisampled frame, resolved into the canvas.
     this.colorTarget = samples > 1
       ? this.device.createTexture({ label: "color-msaa", size: [width, height], format: this.format, sampleCount: samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
       : null;
+    this.colorTargetView = this.colorTarget ? this.colorTarget.createView() : null;
     this.pickDepth = samples > 1
       ? this.device.createTexture({ label: "pick-depth", size: [width, height], format: this.depthFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT })
       : this.depth;
+    this.pickDepthView = samples > 1 ? this.pickDepth.createView() : this.depthView;
     this.pickTexture = this.device.createTexture({ size: [width, height], format: PICK_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    this.pickTextureView = this.pickTexture.createView();
   }
 
   addPrimitive(primitive, metadata) {
@@ -1957,9 +1991,15 @@ export class Renderer {
     const name = placed ? "ghost" : "bakedGhost";
     if (!set[name]) {
       const owner = this.shareFrom || this;
-      const { instanced, features, key } = owner.pipelineSetKinds.get(pipelines);
-      set[name] = owner.makePipeline(owner.pipelineLayout, shaderVariant(placed ? "component" : "main", instanced, features), owner.format, owner.vertexBuffers,
-        `${placed ? "component" : "baked"}-ghost${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}`, { stencil: STENCIL_OPAQUE, depthWrite: false });
+      const { instanced, features, key, sampleCount = owner.sampleCount } = owner.pipelineSetKinds.get(pipelines);
+      const prevSamples = owner.activeSampleCount;
+      owner.activeSampleCount = sampleCount;
+      try {
+        set[name] = owner.makePipeline(owner.pipelineLayout, shaderVariant(placed ? "component" : "main", instanced, features), owner.format, owner.vertexBuffers,
+          `${placed ? "component" : "baked"}-ghost${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}${sampleCount !== owner.sampleCount ? `-s${sampleCount}` : ""}`, { stencil: STENCIL_OPAQUE, depthWrite: false });
+      } finally {
+        owner.activeSampleCount = prevSamples;
+      }
     }
     return set[name];
   }
@@ -1968,17 +2008,23 @@ export class Renderer {
     const owner = this.shareFrom || this;
     let set = owner.componentPipelineSets.get(pipelines);
     if (!set) {
-      const { instanced, features, key } = owner.pipelineSetKinds.get(pipelines);
+      const { instanced, features, key, sampleCount = owner.sampleCount } = owner.pipelineSetKinds.get(pipelines);
       const layout = owner.pipelineLayout;
       const buffers = owner.vertexBuffers;
       const draw = shaderVariant("component", instanced, features);
       const pick = shaderVariant("componentPick", instanced, features);
-      const suffix = `${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}`;
-      set = {
-        main: owner.makePipeline(layout, draw, owner.format, buffers, `component${suffix}`, { stencil: STENCIL_OPAQUE }),
-        blend: owner.makePipeline(layout, draw, owner.format, buffers, `component-blend${suffix}`),
-        pick: owner.makePipeline(layout, pick, PICK_FORMAT, buffers, `component-pick${suffix}`),
-      };
+      const suffix = `${instanced ? "-instanced" : ""}${key ? `+${key}` : ""}${sampleCount !== owner.sampleCount ? `-s${sampleCount}` : ""}`;
+      const prevSamples = owner.activeSampleCount;
+      owner.activeSampleCount = sampleCount;
+      try {
+        set = {
+          main: owner.makePipeline(layout, draw, owner.format, buffers, `component${suffix}`, { stencil: STENCIL_OPAQUE, blend: false }),
+          blend: owner.makePipeline(layout, draw, owner.format, buffers, `component-blend${suffix}`),
+          pick: owner.makePipeline(layout, pick, PICK_FORMAT, buffers, `component-pick${suffix}`),
+        };
+      } finally {
+        owner.activeSampleCount = prevSamples;
+      }
       owner.componentPipelineSets.set(pipelines, set);
     }
     return set;
@@ -2048,7 +2094,25 @@ export class Renderer {
     this.invalidate();
   }
 
+  /** Warm the 1x interactive mesh pipeline set off-frame so the first drag has zero compile hitch. */
+  prewarmInteractive() {
+    const owner = this.shareFrom || this;
+    if (owner._interactivePrewarmed || owner.sampleCount <= 1 || owner.disposed) return;
+    owner._interactivePrewarmed = true;
+    const warm = () => {
+      if (owner.disposed) return;
+      try {
+        owner.pipelinesFor(false, 1);
+      } catch {
+        // Device may already be lost; interactive render will fall back cleanly.
+      }
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 250 });
+    else setTimeout(warm, 16);
+  }
+
   dispose() {
+    this.disposed = true;
     this.highlightPass?.dispose();
     this.highlightPass = null;
     this.meshOverlay?.destroy();
@@ -2083,11 +2147,16 @@ export class Renderer {
     this.cull = null;
     this.drawSlotBuffer?.destroy?.();
     this.depth = null;
+    this.depthView = null;
     this.colorTarget = null;
+    this.colorTargetView = null;
     this.pickDepth = null;
+    this.pickDepthView = null;
     this.insetColor = null;
     this.pickTexture = null;
+    this.pickTextureView = null;
     this.featureMaskBuffer = null;
+    this.drawStateCache = null;
     this.bundleCache.clear();
   }
 
@@ -2146,10 +2215,31 @@ export class Renderer {
     this.invalidate();
   }
 
+  uploadLayerOffsetsIfChanged(layerOffsets) {
+    if (!layerOffsets) return;
+    let changed = !this.layerOffsetsUploaded;
+    const len = Math.min(256, layerOffsets.length);
+    if (!changed) {
+      for (let i = 0; i < len; i += 1) {
+        if (layerOffsets[i] !== this.lastLayerOffsets[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      this.lastLayerOffsets.fill(0);
+      for (let i = 0; i < len; i += 1) this.lastLayerOffsets[i] = layerOffsets[i];
+      this.layerOffsetsUploaded = true;
+      this.layerOffsetsVersion += 1;
+      this.device.queue.writeBuffer(this.layerOffsetBuffer, 0, layerOffsets);
+    }
+  }
+
   render(options) {
     const { panels, layerOffsets } = options;
     this.resize();
-    this.device.queue.writeBuffer(this.layerOffsetBuffer, 0, layerOffsets);
+    this.uploadLayerOffsetsIfChanged(layerOffsets);
     const targetView = this.context.getCurrentTexture().createView();
     let triangles = 0;
     let draws = 0;
@@ -2157,24 +2247,43 @@ export class Renderer {
     // The pass outlines a selected part in place of its tint, so the tint stays wherever the
     // pass will not run, or runs only for lit copper (X-ray).
     const drawOptions = highlightRuns && !options.xray ? options : { ...options, selectionOutline: false };
-    panels.forEach((panel, panelIndex) => {
-      const encoder = this.device.createCommandEncoder();
-      const readCounts = !this.identityOnly && this.encodeCull(encoder, panel);
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [this.colorAttachment(targetView, panelIndex === 0, panelIndex === panels.length - 1)],
-        depthStencilAttachment: this.depthAttachment(),
+    // During active camera movement, drop to 1x MSAA (reusing the 1x pickDepth
+    // attachment with zero extra VRAM) for 4x lower fragment bandwidth, then
+    // snap back to full 4x MSAA on the settle frame.
+    const useInteractive1x = Boolean(
+      options.interactive
+      && this.sampleCount > 1
+      && !options.compareMode
+      && panels.length === 1
+      && !this.meshOverlay?.shown
+      && !this.relief?.ready
+      && !this.analytic?.arrows
+      && (this.pickDepthView || this.pickDepth),
+    );
+    const prevSamples = this.activeSampleCount;
+    this.activeSampleCount = useInteractive1x ? 1 : this.sampleCount;
+    try {
+      panels.forEach((panel, panelIndex) => {
+        const encoder = this.device.createCommandEncoder();
+        const readCounts = !this.identityOnly && this.encodeCull(encoder, panel);
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [this.colorAttachment(targetView, panelIndex === 0, panelIndex === panels.length - 1)],
+          depthStencilAttachment: this.depthAttachment(),
+        });
+        const viewport = clampViewport(panel.viewport, this.canvas.width, this.canvas.height);
+        pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
+        pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+        if (this.analytic) this.analytic.viewport = viewport;
+        const counted = this.encodeDraws(pass, panel, drawOptions);
+        triangles += counted.triangles;
+        draws += counted.draws;
+        pass.end();
+        this.device.queue.submit([encoder.finish()]);
+        if (readCounts) this.readCullCounts();
       });
-      const viewport = clampViewport(panel.viewport, this.canvas.width, this.canvas.height);
-      pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-      pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-      if (this.analytic) this.analytic.viewport = viewport;
-      const counted = this.encodeDraws(pass, panel, drawOptions);
-      triangles += counted.triangles;
-      draws += counted.draws;
-      pass.end();
-      this.device.queue.submit([encoder.finish()]);
-      if (readCounts) this.readCullCounts();
-    });
+    } finally {
+      this.activeSampleCount = prevSamples;
+    }
     this.frameStats = { triangles: Math.round(triangles), draws };
     if (highlightRuns) this.renderHighlight(options);
     else if (this.highlightPass?.targets) this.highlightPass.destroyTargets();
@@ -2290,6 +2399,7 @@ export class Renderer {
       this.visible(entry, panel.layerId, options.visibleLayers, options.showBoard, options.showComponents, options.componentOpacity, false, options.visibleTileIds));
     for (const entry of entries) this.writeDraw(entry, options.activeNetId, options.componentOpacity, options.boardOpacity, options.isolateNet, false, null);
     this.flushDraws(entries);
+    this.drawStateCache = null;
     for (const entry of entries) {
       pass.setPipeline(entry.placementCount ? this.componentPipelines(pipelines).pick : pipelines.pick);
       this.drawEntry(pass, entry, indirect);
@@ -2383,6 +2493,7 @@ export class Renderer {
     xray = false,
     xrayParts = null,
     selectionOutline = false,
+    interactive = false,
   }) {
     let triangles = 0;
     let draws = 0;
@@ -2395,43 +2506,116 @@ export class Renderer {
     const { pipelines, indirect, barrelInstances } = this.drawSet();
     // Paste would sit over highlighted pads; it steps aside while a net is lit.
     const hidePaste = !showPaste || Boolean(activeNetId || this.netHighlightActive);
-    const visibleEntries = this.entries.filter((entry) =>
-      this.visible(entry, panel.layerId, visibleLayers, showBoard, showComponents, componentOpacity, compareMode, visibleTileIds)
-      && !(hidePaste && entry.boardRole === "paste")
-      && !(entry.side && this.hiddenBoardLayers?.has(`${entry.boardRole}:${entry.side}`)));
-    // Blended entries (mask, silkscreen, placeholders) draw after the opaque
-    // ones, the barrels and the stand-in boxes, so the copper under the mask
-    // shows through it. Marking copper goes last among the opaque ones, which
-    // keeps pipeline switches to one.
-    // X-ray: parts are faint ghosts drawn last, without depth, so the copper under them shows.
-    // Only models holding a part the lit nets connect to (xrayParts; the rest are masked out); baked models may hold any.
     const ghosting = Boolean(xray && this.analytic && !compareMode);
-    const ghostEntries = ghosting
-      ? visibleEntries.filter((entry) => entry.kind === "component"
-        && (!xrayParts || !entry.placementRecords || entry.placementRecords.some((placement) => xrayParts.has(placement.featureId))))
-      : [];
-    const opaqueEntries = visibleEntries
-      .filter((entry) => !blendRank(entry) && !(ghosting && entry.kind === "component"))
-      .sort((a, b) => Number(Boolean(a.stencilMark)) - Number(Boolean(b.stencilMark)));
-    // Translucent placeholder boxes are components too: in X-ray they draw once, as ghosts.
-    const blendedEntries = visibleEntries
-      .filter((entry) => blendRank(entry) && !(ghosting && entry.kind === "component"))
-      .sort((a, b) => blendRank(a) - blendRank(b));
-    for (const entry of visibleEntries) {
-      this.writeDraw(
-        entry,
-        activeNetId,
-        componentOpacity,
-        boardOpacity,
-        isolateNet,
-        compareMode,
-        compareOffsets.get(entry.layerId),
-        layerAlphas?.get(entry.layerId) ?? 1,
+    const dynamicPerFrame = compareMode || Boolean(compareOffsets?.size) || Boolean(layerAlphas?.size);
+    const cache = this.drawStateCache;
+    const sameVisibleLayers = (saved, current) => {
+      if (!current) return saved === null;
+      if (!saved || saved.length !== current.size) return false;
+      for (let i = 0; i < saved.length; i += 1) {
+        if (!current.has(saved[i])) return false;
+      }
+      return true;
+    };
+    const canReuseDrawState = !dynamicPerFrame
+      && cache !== null
+      && cache.version === this.version
+      && cache.panelLayer === panel.layerId
+      && cache.showBoard === showBoard
+      && cache.showComponents === showComponents
+      && cache.hidePaste === hidePaste
+      && cache.ghosting === ghosting
+      && cache.componentOpacity === componentOpacity
+      && cache.boardOpacity === boardOpacity
+      && cache.isolateNet === isolateNet
+      && sameVisibleLayers(cache.visibleLayers, visibleLayers)
+      && cache.visibleTileIds === visibleTileIds
+      && cache.xrayParts === xrayParts
+      && cache.layerOffsetsVersion === this.layerOffsetsVersion
+      && cache.indirect === indirect
+      && cache.shaderFeatureKey === this.shaderFeatureKey
+      && cache.sampleCount === (this.activeSampleCount || this.sampleCount);
+
+    let visibleEntries;
+    let ghostEntries;
+    let opaqueEntries;
+    let blendedEntries;
+    let opaqueBundle = null;
+    if (canReuseDrawState) {
+      ({ visibleEntries, ghostEntries, opaqueEntries, blendedEntries, opaqueBundle } = cache);
+    } else {
+      visibleEntries = this.entries.filter((entry) =>
+        this.visible(entry, panel.layerId, visibleLayers, showBoard, showComponents, componentOpacity, compareMode, visibleTileIds)
+        && !(hidePaste && entry.boardRole === "paste")
+        && !(entry.side && this.hiddenBoardLayers?.has(`${entry.boardRole}:${entry.side}`)));
+      // Blended entries (mask, silkscreen, placeholders, or faded components/board) draw after
+      // the opaque ones, the barrels and the stand-in boxes, so the copper under the mask
+      // shows through it. Marking copper goes last among the opaque ones, which
+      // keeps pipeline switches to one.
+      // X-ray: parts are faint ghosts drawn last, without depth, so the copper under them shows.
+      // Only models holding a part the lit nets connect to (xrayParts; the rest are masked out); baked models may hold any.
+      ghostEntries = ghosting
+        ? visibleEntries.filter((entry) => entry.kind === "component"
+          && (!xrayParts || !entry.placementRecords || entry.placementRecords.some((placement) => xrayParts.has(placement.featureId))))
+        : [];
+      const isFaded = (entry) => (
+        (entry.kind === "component" && componentOpacity < 0.999)
+        || (entry.kind === "board" && entry.boardRole !== "paste" && boardOpacity < 0.999)
+        || (layerAlphas != null && (layerAlphas.get(entry.layerId) ?? 1) < 0.999)
       );
+      opaqueEntries = visibleEntries
+        .filter((entry) => !blendRank(entry) && !isFaded(entry) && !(ghosting && entry.kind === "component"))
+        .sort((a, b) => Number(Boolean(a.stencilMark)) - Number(Boolean(b.stencilMark)));
+      // Translucent placeholder boxes are components too: in X-ray they draw once, as ghosts.
+      blendedEntries = visibleEntries
+        .filter((entry) => (blendRank(entry) || isFaded(entry)) && !(ghosting && entry.kind === "component"))
+        .sort((a, b) => blendRank(a) - blendRank(b));
+      for (const entry of visibleEntries) {
+        this.writeDraw(
+          entry,
+          activeNetId,
+          componentOpacity,
+          boardOpacity,
+          isolateNet,
+          compareMode,
+          compareOffsets.get(entry.layerId),
+          layerAlphas?.get(entry.layerId) ?? 1,
+        );
+      }
+      this.flushDraws(visibleEntries);
+      if (opaqueEntries.length > 4 && typeof this.device.createRenderBundleEncoder === "function") {
+        opaqueBundle = this.renderBundle(opaqueEntries, panel.layerId);
+      }
+      if (!dynamicPerFrame) {
+        this.drawStateCache = {
+          version: this.version,
+          panelLayer: panel.layerId,
+          showBoard,
+          showComponents,
+          hidePaste,
+          ghosting,
+          componentOpacity,
+          boardOpacity,
+          isolateNet,
+          visibleLayers: visibleLayers ? [...visibleLayers] : null,
+          visibleTileIds,
+          xrayParts,
+          layerOffsetsVersion: this.layerOffsetsVersion,
+          indirect,
+          shaderFeatureKey: this.shaderFeatureKey,
+          sampleCount: this.activeSampleCount || this.sampleCount,
+          visibleEntries,
+          ghostEntries,
+          opaqueEntries,
+          blendedEntries,
+          opaqueBundle,
+        };
+      } else {
+        this.drawStateCache = null;
+      }
     }
-    this.flushDraws(visibleEntries);
-    if (opaqueEntries.length > 64) {
-      pass.executeBundles([this.renderBundle(opaqueEntries, panel.layerId)]);
+    if (opaqueBundle) {
+      pass.executeBundles([opaqueBundle]);
     } else {
       this.drawEntries(pass, opaqueEntries, pipelines, indirect);
     }
@@ -2439,7 +2623,7 @@ export class Renderer {
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null };
+      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive) };
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
@@ -2490,9 +2674,9 @@ export class Renderer {
    * resolved into it when anti-aliased. `first` clears; a frame that is not
    * `last` keeps its samples for the next panel.
    */
-  colorAttachment(view, first = true, last = true, samples = this.colorTarget?.createView()) {
+  colorAttachment(view, first = true, last = true, samples = this.colorTargetView || this.colorTarget?.createView()) {
     const attachment = { view, clearValue: { r: 0.91, g: 0.93, b: 0.94, a: 1 }, loadOp: first ? "clear" : "load", storeOp: "store" };
-    if (this.sampleCount === 1) return attachment;
+    if ((this.activeSampleCount || this.sampleCount) === 1) return attachment;
     return { ...attachment, view: samples, resolveTarget: view, storeOp: last ? "discard" : "store" };
   }
 
@@ -2512,7 +2696,11 @@ export class Renderer {
    * then keeps it on chip.
    */
   depthAttachment(pick = false) {
-    const attachment = { view: (pick ? this.pickDepth : this.depth).createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" };
+    const singleSample = pick || (this.activeSampleCount || this.sampleCount) === 1;
+    const view = singleSample
+      ? (this.pickDepthView || this.pickDepth?.createView() || this.depthView || this.depth.createView())
+      : (this.depthView || this.depth.createView());
+    const attachment = { view, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" };
     if (this.stencil) Object.assign(attachment, { stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" });
     return attachment;
   }
@@ -2618,26 +2806,26 @@ export class Renderer {
     compareOffset = null,
     layerAlpha = 1,
   ) {
-    const data = this.drawStaging.subarray(entry.drawSlot * DRAW_FLOATS, (entry.drawSlot + 1) * DRAW_FLOATS);
-    data.fill(0);
+    const base = entry.drawSlot * DRAW_FLOATS;
+    const data = this.drawStaging;
+    data.fill(0, base, base + DRAW_FLOATS);
     const color = entry.color || entry.material.baseColor;
-    data.set(color, 0);
+    data[base] = color[0];
+    data[base + 1] = color[1];
+    data[base + 2] = color[2];
+    data[base + 3] = color.length > 3 ? color[3] : 1;
     // material.z: full component opacity for translucent placeholders (selected ones turn solid).
     // material.w is the occurrence list the instanced shaders read; the one-board ones ignore it.
-    data.set([
-      entry.material.metallic || 0,
-      entry.material.roughness ?? 0.72,
-      entry.opacityScale != null ? componentOpacity : 0,
-      LIST_OF_CLASS[entry.drawClass] ?? 1,
-    ], 4);
+    data[base + 4] = entry.material.metallic || 0;
+    data[base + 5] = entry.material.roughness ?? 0.72;
+    data[base + 6] = entry.opacityScale != null ? componentOpacity : 0;
+    data[base + 7] = LIST_OF_CLASS[entry.drawClass] ?? 1;
     const boardOverlayOffset = boardContextOffset(entry);
-    data.set([
-      compareOffset?.[0] || 0,
-      compareOffset?.[1] || 0,
-      (compareMode ? -(entry.baseZ || 0) : entry.layerOffset || 0) + boardOverlayOffset,
-      // The layer + 1 an occurrence can hide (SB2-31e); only the instanced shaders read it.
-      entry.kind === "copper" || entry.boardRole === "paste" ? Number(entry.layerId || 0) + 1 : 0,
-    ], 8);
+    data[base + 8] = compareOffset?.[0] || 0;
+    data[base + 9] = compareOffset?.[1] || 0;
+    data[base + 10] = (compareMode ? -(entry.baseZ || 0) : entry.layerOffset || 0) + boardOverlayOffset;
+    // The layer + 1 an occurrence can hide (SB2-31e); only the instanced shaders read it.
+    data[base + 11] = entry.kind === "copper" || entry.boardRole === "paste" ? Number(entry.layerId || 0) + 1 : 0;
     const materialAlpha = Number.isFinite(color?.[3]) ? color[3] : 1;
     const opacity = entry.kind === "component"
       ? componentOpacity * (entry.opacityScale ?? 1)
@@ -2646,15 +2834,24 @@ export class Renderer {
         : layerAlpha;
     const kind = entry.kind === "copper" ? 1 : entry.kind === "component" ? 2 : 0;
     const isolate = isolateNet ? 1 : entry.innerCopper && this.innerCopperMode === "lit" ? 2 : 0;
-    data.set([kind, opacity, isolate, compareMode ? 1 : 0], 12);
+    data[base + 12] = kind;
+    data[base + 13] = opacity;
+    data[base + 14] = isolate;
+    data[base + 15] = compareMode ? 1 : 0;
     if (entry.placementCount) {
-      const words = new Uint32Array(data.buffer, data.byteOffset + 64, 2);
-      words[0] = entry.placementBase;
-      words[1] = entry.placementCount;
+      const words = this.drawStagingU32;
+      words[base + 16] = entry.placementBase;
+      words[base + 17] = entry.placementCount;
     }
     // SB2-89: the bounds the positions were quantised in.
-    data.set(entry.quantMin, 20);
-    data.set(entry.quantSize, 24);
+    const qMin = entry.quantMin;
+    const qSize = entry.quantSize;
+    data[base + 20] = qMin[0];
+    data[base + 21] = qMin[1];
+    data[base + 22] = qMin[2];
+    data[base + 24] = qSize[0];
+    data[base + 25] = qSize[1];
+    data[base + 26] = qSize[2];
   }
 
   writeBarrelDraw(isolateNet = false) {
@@ -2667,16 +2864,17 @@ export class Renderer {
   }
 
   renderBundle(entries, panelLayerId) {
-    const { pipelines, indirect } = this.drawSet();
+    const samples = this.activeSampleCount || this.sampleCount;
+    const { pipelines, indirect } = this.drawSet(samples);
     // A repack (SB2-90) moves geometry: bundles recorded before it name the old ranges.
     const { vertex, index } = this.arenas();
-    const key = `${panelLayerId}:${indirect ? "indirect" : "single"}:${this.shaderFeatureKey}:${vertex.generation}.${index.generation}:${entries.map((entry) => entry.id).join(",")}`;
+    const key = `${panelLayerId}:${indirect ? "indirect" : "single"}:${this.shaderFeatureKey}:s${samples}:${vertex.generation}.${index.generation}:${entries.map((entry) => entry.id).join(",")}`;
     const cached = this.bundleCache.get(key);
     if (cached) return cached;
     const encoder = this.device.createRenderBundleEncoder({
       colorFormats: [this.format],
       depthStencilFormat: this.depthFormat,
-      sampleCount: this.sampleCount,
+      sampleCount: samples,
     });
     this.drawEntries(encoder, entries, pipelines, indirect);
     const bundle = encoder.finish();
@@ -2695,10 +2893,10 @@ export class Renderer {
     this.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
-    this.device.queue.writeBuffer(this.layerOffsetBuffer, 0, options.layerOffsets);
+    this.uploadLayerOffsetsIfChanged(options.layerOffsets);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
+      colorAttachments: [{ view: this.pickTextureView || this.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
       depthStencilAttachment: this.depthAttachment(true),
     });
     const viewport = clampViewport(panel.viewport, this.canvas.width, this.canvas.height);
@@ -2754,6 +2952,7 @@ export class Renderer {
     }
     // One upload for the uniforms just written; the draws read them at submit.
     this.flushDraws(pickEntries);
+    this.drawStateCache = null;
     for (const entry of pickEntries) {
       pass.setPipeline(entry.placementCount ? this.componentPipelines(pipelines).pick : pipelines.pick);
       this.drawEntry(pass, entry, indirect);

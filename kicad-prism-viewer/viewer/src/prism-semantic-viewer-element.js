@@ -16,7 +16,7 @@ function shellHtml() {
       #app.workspace-stackup { grid-template-columns: minmax(0, 1fr); }
       #selection-card { display: none !important; }
       #scene-stats {
-        position: absolute; top: 12px; right: 12px; z-index: 4; margin: 0; padding: 8px 10px;
+        position: absolute; top: 52px; right: 122px; z-index: 4; margin: 0; padding: 8px 10px;
         display: grid; grid-template-columns: auto auto; gap: 2px 12px;
         background: rgb(15 20 28 / 0.82); color: #dbe4f0; border-radius: 6px;
         font: 11px/1.4 "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums;
@@ -81,7 +81,9 @@ function shellHtml() {
         <div id="stackup-workspace-view" hidden></div>
         <div id="panel-labels"></div>
         <div id="selection-card" hidden></div>
-        <canvas id="axis-gizmo" width="112" height="112" title="Click an axis to align the camera"></canvas>
+        <div id="nav-gizmo">
+          <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
+        </div>
         <dl id="scene-stats" hidden></dl>
         <div id="system-labels" hidden></div>
         <svg id="move-gizmo" hidden aria-hidden="true"></svg>
@@ -91,6 +93,7 @@ function shellHtml() {
           <dt><kbd>Home</kbd> <kbd>A</kbd></dt><dd>Frame every board</dd>
           <dt><kbd>Double-click</kbd></dt><dd>Select and frame</dd>
           <dt><kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd></dt><dd>Look along an axis (Shift: from the other side)</dd>
+          <dt><kbd>5</kbd></dt><dd>Toggle Perspective / Orthographic projection</dd>
           <dt><kbd>F</kbd> <kbd>R</kbd></dt><dd>Flip the view, turn it a quarter</dd>
           <dt><kbd>I</kbd></dt><dd>Isolate the lit nets' copper, or back</dd>
           <dt><kbd>M</kbd></dt><dd>Move mode on or off (editors)</dd>
@@ -133,7 +136,7 @@ function shellHtml() {
 
 async function fetchJson(url, timings = null, label = "fetch", signal = undefined) {
   const started = performance.now();
-  const response = await fetch(url, { cache: "no-store", signal });
+  const response = await fetch(url, { cache: "default", signal });
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   const value = await response.json();
   if (timings) {

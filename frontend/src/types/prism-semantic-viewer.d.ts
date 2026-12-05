@@ -72,6 +72,8 @@ export interface PrismSemanticViewState {
     realisticColors: boolean;
     /** 0..1 */
     separation: number;
+    /** 0.2..2 multiplier for 3D pan and orbit speed (default 0.65). */
+    navigationSensitivity?: number;
     /** mode="system": a section per placed board. */
     boards?: PrismSystemBoardViewState[];
     /** mode="system": the occurrence the selection belongs to, or null. */
@@ -128,6 +130,8 @@ export interface PrismSemanticViewerCommon {
     setBoardLayerVisible(role: PrismSemanticBoardLayerRole, side: PrismSemanticBoardSide, visible: boolean): void;
     /** In a system scene, `placement` names one placed board (the selected board when omitted). */
     setSeparation(value: number, placement?: string | null): void;
+    /** Pan & orbit speed multiplier (0.2..2, persisted locally). */
+    setNavigationSensitivity(value: number): void;
     showNetLayers(): void;
     setNetIsolation(enabled: boolean): void;
     /** Show the scene stats overlay (SB2-25); the backquote key toggles it. */

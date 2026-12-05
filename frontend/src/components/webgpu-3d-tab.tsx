@@ -201,10 +201,16 @@ export function WebGpu3dTab({
         [commit],
     );
     const statusUrl = `/api/projects/${projectId}/webgpu-3d/status${commitQuery}`;
+    const analyticPrefetchUrl = `/api/projects/${projectId}/webgpu-3d/analytic${commitQuery}`;
 
     const refreshStatus = useCallback(async (quiet = false) => {
         if (!quiet) setLoading(true);
         try {
+            // Prefetch /webgpu-3d/analytic in parallel with /status on initial open
+            // so <prism-semantic-viewer> hits HTTP cache immediately without RTT #2.
+            if (!quiet) {
+                void Promise.resolve(fetchApi(analyticPrefetchUrl)).catch(() => undefined);
+            }
             const next = await fetchJson<WebGpu3dStatus>(
                 statusUrl,
                 undefined,
@@ -218,7 +224,7 @@ export function WebGpu3dTab({
         } finally {
             setLoading(false);
         }
-    }, [statusUrl]);
+    }, [analyticPrefetchUrl, statusUrl]);
 
     useEffect(() => {
         setViewerReady(false);

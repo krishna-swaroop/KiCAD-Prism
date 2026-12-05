@@ -144,7 +144,14 @@ export class AssetCache {
       if (typeof probe.createWritable !== "function") return null;
       this.directory = directory;
       this.entries = await this.#readManifest();
-      await this.prune();
+      // Run OPFS pruning off the critical path so cold 3D loads never stall
+      // behind a Web Lock and full directory walk before issuing fetches.
+      const runPrune = () => void this.prune().catch(() => {});
+      if (typeof globalThis.requestIdleCallback === "function") {
+        globalThis.requestIdleCallback(runPrune, { timeout: 5000 });
+      } else {
+        setTimeout(runPrune, 4000);
+      }
       globalThis.addEventListener?.("pagehide", () => void this.flush());
       return directory;
     } catch {
@@ -223,13 +230,18 @@ export class AssetCache {
   }
 
   async write(key, bytes) {
+    // Snapshot synchronously before any await so callers that transfer `bytes.buffer`
+    // to a Web Worker cannot detach it out from under this OPFS write.
+    const copy = bytes instanceof ArrayBuffer
+      ? bytes.slice(0)
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     try {
       const handle = await this.directory.getFileHandle(fileNameFor(key), { create: true });
       const writable = await handle.createWritable();
-      await writable.write(bytes);
+      await writable.write(copy);
       await writable.close();
       // Listed only once the file is complete; a torn write is never read.
-      this.entries[key] = { bytes: bytes.byteLength, lastUsed: Date.now() };
+      this.entries[key] = { bytes: copy.byteLength, lastUsed: Date.now() };
       this.scheduleFlush();
     } catch {
       this.stats.writeErrors += 1;

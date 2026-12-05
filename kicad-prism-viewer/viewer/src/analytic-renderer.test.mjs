@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, FieldTextureCache, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
 import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
 
@@ -278,6 +278,25 @@ test("a conformal mask rises over copper, lies low on laminate, steps between, a
   assert.ok(coat > names.indexOf("tintHigh") && coat < names.indexOf("tintLow"));
   assert.equal(names.filter((name) => name === "coat").length, 2);
   for (const [pixel, value] of stencil) assert.equal(value & 0xe6, 0, `${pixel}: bits 1, 2, 5, 6 and 7 clear`);
+
+  // Grazing far-edge copper (bit 0 set from outer copper, missed by raised footprint
+  // and front-facing coat) is tinted by tintHighCopper outside mask openings.
+  const farEdgeReplay = replay(
+    pass.calls,
+    ["farEdgeCopper", "openingCopper", "frontWallCopper"],
+    (step, call, pixel) => {
+      if (step === "fan") return pixel === "openingCopper" ? 2 : 1;
+      if (step === "coat") return pixel === "frontWallCopper" ? 1 : 0;
+      if (step === "footShape" || step === "tintLow" || step === "shapeOnFoot" || step === "shapeOffFoot") return 0;
+      return 1;
+    },
+    { farEdgeCopper: 1, openingCopper: 1, frontWallCopper: 1 },
+  );
+  assert.equal(farEdgeReplay.colouredBy.get("farEdgeCopper"), "tintHighCopper");
+  assert.equal(farEdgeReplay.colouredBy.get("openingCopper"), undefined);
+  assert.equal(farEdgeReplay.colouredBy.get("frontWallCopper"), "coat");
+  assert.equal(farEdgeReplay.stencil.get("farEdgeCopper") & 0xe6, 0);
+  assert.equal(farEdgeReplay.stencil.get("frontWallCopper") & 0xe6, 0);
 });
 
 test("silkscreen on a trace survives the mask over laminate hidden beneath it", () => {
@@ -424,4 +443,246 @@ test("the field cache shares a raster's texture and drops the least recent past 
   assert.equal(kept.destroyed, true);
   cache.clear();
   assert.equal(cache.bytes(), 0);
+});
+
+test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never initialized", () => {
+  const destroyed = [];
+  const buf = (name) => ({ destroy() { destroyed.push(name); } });
+  const emptyValues = buf("emptyValues");
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.slices = [];
+  renderer.onTopTwins = null;
+  renderer.twins = new Map();
+  renderer.twinBuffers = [];
+  renderer.fieldCache = null;
+  renderer.barrels = null;
+  renderer.walls = null;
+  renderer.arrows = null;
+  renderer.drawnLayersBuffer = null; // lazy arrow buffer never created
+  renderer.palette = buf("palette");
+  renderer.netsBuffer = buf("netsBuffer");
+  renderer.barrelView = buf("barrelView");
+  renderer.layerOffsets = buf("layerOffsets");
+  renderer.valuesBuffer = emptyValues;
+  renderer.emptyValues = emptyValues;
+  renderer.emptyField = buf("emptyField");
+  renderer.boardClip = null;
+  renderer.emptyClip = buf("emptyClip");
+
+  assert.doesNotThrow(() => renderer.destroy());
+  assert.deepEqual(destroyed, [
+    "palette",
+    "netsBuffer",
+    "barrelView",
+    "layerOffsets",
+    "emptyValues",
+    "emptyField",
+    "emptyClip",
+  ]);
+});
+
+test("writeView deduplicates identical per-frame calls and skips unchanged layerOffsets uploads", () => {
+  const writes = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = { queue: { writeBuffer(buf) { writes.push(buf); } } };
+  renderer.renderer = { barrelColor: [0.5, 0.3, 0.2, 1], entries: [], innerCopperMode: "lit" };
+  renderer.slices = [];
+  renderer.overlay = { mode: 0, range: [0, 1] };
+  renderer.valuesBuffer = {};
+  renderer.emptyValues = renderer.valuesBuffer;
+  renderer.layerOffsets = "layerOffsets";
+  renderer.barrelView = "barrelView";
+  renderer.viewScratch = new ArrayBuffer(112);
+  renderer.layerOffsetsScratch = new Float32Array(256);
+  renderer.lastLayerOffsets = new Float32Array(256);
+  renderer.layerOffsetsUploaded = false;
+  renderer._wallPixelsCache = new Map();
+
+  const matrix1 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const matrix2 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.1, 0, 0, 1]);
+  const offsets = new Float32Array(256);
+  const ctx = { showBoard: true, boardOpacity: 1 };
+
+  renderer.writeView(matrix1, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView"]);
+  // Exact same frame (encodeBarrels right after encodeInto): zero writes.
+  renderer.writeView(matrix1, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView"]);
+  // Camera moved, layerOffsets unchanged: only barrelView updates.
+  renderer.writeView(matrix2, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView", "barrelView"]);
+});
+
+test("bucketEdgeRange and bucketBarrels preserve all records in tight spatial tiles", () => {
+  const edgeCount = 600;
+  const src = new Uint32Array(edgeCount * 7);
+  const f32 = new Float32Array(src.buffer);
+  for (let i = 0; i < edgeCount; i += 1) {
+    const x = (i % 30) * 10;
+    const y = Math.floor(i / 30) * 10;
+    f32[i * 7] = x;
+    f32[i * 7 + 1] = y;
+    f32[i * 7 + 2] = x + 1;
+    f32[i * 7 + 3] = y + 1;
+    src[i * 7 + 4] = i + 1;
+  }
+  const dst = new Uint32Array(src.length);
+  const tiles = bucketEdgeRange(src, dst, 0, edgeCount);
+  assert.ok(tiles && tiles.length > 1 && tiles.length <= 64);
+  const total = tiles.reduce((sum, t) => sum + t.count, 0);
+  assert.equal(total, edgeCount);
+  const seen = new Set();
+  for (let i = 0; i < edgeCount; i += 1) seen.add(dst[i * 7 + 4]);
+  assert.equal(seen.size, edgeCount);
+
+  const barrelCount = 300;
+  const barrelBuf = new ArrayBuffer(barrelCount * 64);
+  const bf = new Float32Array(barrelBuf);
+  const bu = new Uint32Array(barrelBuf);
+  for (let i = 0; i < barrelCount; i += 1) {
+    const off = i * 16;
+    bf[off] = (i % 20) * 0.01;
+    bf[off + 1] = Math.floor(i / 20) * 0.01;
+    bf[off + 4] = 0.0005;
+    bf[off + 6] = 0.0008;
+    bf[off + 7] = -0.0008;
+    bu[off + 8] = i + 1;
+  }
+  const bucketed = bucketBarrels(barrelBuf, barrelCount);
+  assert.ok(bucketed.tiles && bucketed.tiles.length > 1 && bucketed.tiles.length <= 64);
+  assert.equal(bucketed.tiles.reduce((sum, t) => sum + t.count, 0), barrelCount);
+  const outU = new Uint32Array(bucketed.data);
+  const seenB = new Set();
+  for (let i = 0; i < barrelCount; i += 1) seenB.add(outU[i * 16 + 8]);
+  assert.equal(seenB.size, barrelCount);
+
+  const triCount = 600;
+  const fanVerts = triCount * 3;
+  const srcFan = new Float32Array(fanVerts * 2);
+  for (let t = 0; t < triCount; t += 1) {
+    const x = (t % 30) * 5;
+    const y = Math.floor(t / 30) * 5;
+    const off = t * 6;
+    srcFan[off] = x;
+    srcFan[off + 1] = y;
+    srcFan[off + 2] = x + 1;
+    srcFan[off + 3] = y;
+    srcFan[off + 4] = x;
+    srcFan[off + 5] = y + 1;
+  }
+  const dstFan = new Float32Array(srcFan.length);
+  const fanTiles = bucketFanBatch(srcFan, dstFan, 0, fanVerts);
+  assert.ok(fanTiles && fanTiles.length > 1 && fanTiles.length <= 64);
+  assert.equal(fanTiles.reduce((sum, t) => sum + t.vertexCount, 0), fanVerts);
+  for (const tile of fanTiles) {
+    assert.equal(tile.vertexCount % 3, 0);
+    for (let v = tile.firstVertex; v < tile.firstVertex + tile.vertexCount; v += 1) {
+      const wx = dstFan[v * 2] * 0.001;
+      const wy = -dstFan[v * 2 + 1] * 0.001;
+      assert.ok(wx >= tile.x0 && wx <= tile.x1 && wy >= tile.y0 && wy <= tile.y1);
+    }
+  }
+});
+
+test("slabBackFace culls only the occluded opposite face of a paired copper slab", () => {
+  const top = { pairedSlab: true, faceDown: false, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
+  const bot = { pairedSlab: true, faceDown: true, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
+  const testEye = (eye, slice) => AnalyticRenderer.prototype.slabBackFace.call({ eye }, slice, null);
+  assert.equal(testEye([0, 0, 0.05, 1], top), false);
+  assert.equal(testEye([0, 0, 0.05, 1], bot), true);
+  assert.equal(testEye([0, 0, -0.05, 1], top), true);
+  assert.equal(testEye([0, 0, -0.05, 1], bot), false);
+  // Edge-on inside slab thickness: neither face culled.
+  assert.equal(testEye([0, 0, 0.00078, 1], top), false);
+  assert.equal(testEye([0, 0, 0.00078, 1], bot), false);
+});
+
+test("wallMinPixels adapts to DPR and skips raymarched skirts during interactive camera motion", () => {
+  const minFor = (canvas, interactive, kind) =>
+    AnalyticRenderer.prototype.wallMinPixels.call({ renderer: { canvas }, context: { interactive } }, kind);
+  assert.equal(minFor({ height: 800, clientHeight: 800 }, false, "region"), WALL_MIN_PIXELS);
+  assert.equal(minFor({ height: 800, clientHeight: 800 }, false, "skirt"), WALL_MIN_PIXELS);
+  assert.equal(minFor({ height: 1600, clientHeight: 800 }, false, "region"), WALL_MIN_PIXELS * 2);
+  assert.ok(minFor({ height: 1600, clientHeight: 800 }, false, "skirt") >= 1.5);
+  assert.equal(minFor({ height: 1600, clientHeight: 800 }, true, "skirt"), 5.0);
+  assert.ok(minFor({ height: 1600, clientHeight: 800 }, true, "region") >= 3.0);
+});
+
+test("writeView encodes barrel distance LOD thresholds and skips LOD on pick or flat views", () => {
+  const writes = [];
+  const renderer = {
+    canvas: { width: 2000, height: 1200, clientHeight: 600 },
+    entries: [],
+    copperColors: new Map(),
+    barrelColor: [0.55, 0.35, 0.16, 1],
+    innerCopperMode: "all",
+  };
+  const stub = {
+    renderer,
+    device: { queue: { writeBuffer(buf, _off, data) { writes.push({ buf, floats: new Float32Array(data.slice ? data.slice(0) : data) }); } } },
+    layerOffsets: "offsets",
+    barrelView: "view",
+    lastLayerOffsets: new Float32Array(256),
+    layerOffsetsUploaded: true,
+    viewScratch: new ArrayBuffer(128),
+    overlay: { mode: 0, range: [0, 1] },
+    slices: [],
+    boardLooks: () => ({}),
+    laminateColor: () => null,
+    boardShown: () => false,
+    edgePlated: false,
+  };
+  const m = perspective(Math.PI / 4, 1, 0.01, 10);
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { interactive: false });
+  const settled = writes.at(-1).floats;
+  assert.equal(settled[28], 600);
+  assert.equal(settled[29], BARREL_LOD_RADIUS_CSS_PX * 2);
+
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { interactive: true });
+  const moving = writes.at(-1).floats;
+  assert.equal(moving[28], 600);
+  assert.equal(moving[29], BARREL_LOD_INTERACTIVE_CSS_PX * 2);
+
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { flat: new Map() });
+  const flat = writes.at(-1).floats;
+  assert.equal(flat[29], 0);
+});
+
+test("bucketShapeRange preserves all shape records, bijection map, and tight world bounds", () => {
+  const count = 600;
+  const src = new Uint32Array(count * 20);
+  const sf = new Float32Array(src.buffer);
+  for (let i = 0; i < count; i += 1) {
+    const off = i * 20;
+    src[off + 1] = i + 100; // operation id
+    // Identity 2x2 linear transform + translation (x, y) in board mm + local box [-0.5, -0.5, 0.5, 0.5]
+    sf[off + 4] = 1;
+    sf[off + 7] = 1;
+    sf[off + 8] = (i % 30) * 5;
+    sf[off + 9] = Math.floor(i / 30) * 5;
+    sf[off + 10] = -0.5;
+    sf[off + 11] = -0.5;
+    sf[off + 12] = 0.5;
+    sf[off + 13] = 0.5;
+  }
+  const dst = new Uint32Array(src.length);
+  const remap = new Uint32Array(count);
+  const tiles = bucketShapeRange(src, dst, 0, count, remap);
+  assert.ok(tiles && tiles.length > 1 && tiles.length <= 64);
+  assert.equal(tiles.reduce((sum, t) => sum + t.count, 0), count);
+  const seen = new Set();
+  for (let oldIdx = 0; oldIdx < count; oldIdx += 1) {
+    const newIdx = remap[oldIdx];
+    seen.add(newIdx);
+    assert.equal(dst[newIdx * 20 + 1], oldIdx + 100);
+  }
+  assert.equal(seen.size, count);
+  const df = new Float32Array(dst.buffer);
+  for (const tile of tiles) {
+    for (let idx = tile.first; idx < tile.first + tile.count; idx += 1) {
+      const wx = df[idx * 20 + 8] * 0.001;
+      const wy = -df[idx * 20 + 9] * 0.001;
+      assert.ok(wx >= tile.x0 && wx <= tile.x1 && wy >= tile.y0 && wy <= tile.y1);
+    }
+  }
 });

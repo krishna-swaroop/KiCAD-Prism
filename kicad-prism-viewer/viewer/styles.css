@@ -417,16 +417,41 @@ input {
   transition: left 60ms linear, top 60ms linear;
 }
 
-#axis-gizmo {
+#nav-gizmo {
   position: absolute;
-  left: calc(var(--prism-viewport-inset-left, 0px) + 14px);
-  bottom: 14px;
-  width: 104px;
-  height: 104px;
-  cursor: pointer;
+  top: 52px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  user-select: none;
+}
+
+#nav-gizmo[hidden] {
+  display: none;
+}
+
+#axis-gizmo {
+  width: 96px;
+  height: 96px;
   border: 0;
+  border-radius: 999px;
   background: transparent;
-  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.18));
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.22));
+}
+
+#axis-gizmo.axis-hover {
+  cursor: pointer;
+}
+
+#axis-gizmo.dragging {
+  cursor: grabbing;
 }
 
 #selection-card {
