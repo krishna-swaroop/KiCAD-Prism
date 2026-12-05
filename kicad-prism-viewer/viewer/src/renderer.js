@@ -2509,6 +2509,14 @@ export class Renderer {
     const ghosting = Boolean(xray && this.analytic && !compareMode);
     const dynamicPerFrame = compareMode || Boolean(compareOffsets?.size) || Boolean(layerAlphas?.size);
     const cache = this.drawStateCache;
+    const sameVisibleLayers = (saved, current) => {
+      if (!current) return saved === null;
+      if (!saved || saved.length !== current.size) return false;
+      for (let i = 0; i < saved.length; i += 1) {
+        if (!current.has(saved[i])) return false;
+      }
+      return true;
+    };
     const canReuseDrawState = !dynamicPerFrame
       && cache !== null
       && cache.version === this.version
@@ -2520,8 +2528,7 @@ export class Renderer {
       && cache.componentOpacity === componentOpacity
       && cache.boardOpacity === boardOpacity
       && cache.isolateNet === isolateNet
-      && cache.visibleLayers === visibleLayers
-      && cache.visibleLayersSize === (visibleLayers?.size ?? -1)
+      && sameVisibleLayers(cache.visibleLayers, visibleLayers)
       && cache.visibleTileIds === visibleTileIds
       && cache.xrayParts === xrayParts
       && cache.layerOffsetsVersion === this.layerOffsetsVersion
@@ -2590,8 +2597,7 @@ export class Renderer {
           componentOpacity,
           boardOpacity,
           isolateNet,
-          visibleLayers,
-          visibleLayersSize: visibleLayers?.size ?? -1,
+          visibleLayers: visibleLayers ? [...visibleLayers] : null,
           visibleTileIds,
           xrayParts,
           layerOffsetsVersion: this.layerOffsetsVersion,

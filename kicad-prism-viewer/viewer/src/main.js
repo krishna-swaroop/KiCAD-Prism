@@ -470,6 +470,10 @@ function beginViewerSession() {
   lastGizmoPolar = NaN;
   lastGizmoKey = "";
   lastFrameInputs = null;
+  lastRender.at = 0;
+  lastRender.movedAt = 0;
+  lastRender.interactive = false;
+  lastRender.key = "";
   camera = null;
   panel = null;
   compareOffsets = new Map();
@@ -4651,6 +4655,7 @@ function setLayerVisible(layerId, visible, placementKey = null) {
   }
   if (state.mode === "3d") {
     visible ? board.visible3dLayers.add(layerId) : board.visible3dLayers.delete(layerId);
+    board.renderer?.invalidate?.();
   } else {
     const target = new Set(board.desiredCompareLayers);
     visible ? target.add(layerId) : target.delete(layerId);
@@ -4681,7 +4686,8 @@ function applyLayerPreset(preset, placementKey = null) {
       || (preset === "inner" && index > 0 && index < board.scene.copperLayers.length - 1);
     if (include) target.add(Number(layer.id));
   }
-  if (state.mode !== "3d") beginCompareLayerTransition(target);
+  if (state.mode === "3d") board.renderer?.invalidate?.();
+  else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -4827,7 +4833,8 @@ function showNetLayers() {
   for (const layer of board.scene.copperLayers) {
     if (names.has(layer.name)) target.add(Number(layer.id));
   }
-  if (state.mode !== "3d") beginCompareLayerTransition(target);
+  if (state.mode === "3d") board.renderer?.invalidate?.();
+  else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -6262,6 +6269,7 @@ function bindGizmoInteraction() {
         state.dragging = true;
       }
       if (moved) {
+        if (system) system.framed = true;
         if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
         else camera.orbit(dx, dy);
       }
@@ -6288,9 +6296,19 @@ function bindGizmoInteraction() {
     state.dragging = false;
     gizmo.classList.remove("dragging");
     if (gizmo.hasPointerCapture?.(event.pointerId)) gizmo.releasePointerCapture(event.pointerId);
+    const rect = gizmo.getBoundingClientRect();
+    const inside = !cancelled
+      && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    gizmoSphereHover = inside;
+    if (!inside) {
+      gizmoHover = null;
+      gizmo.classList.remove("axis-hover");
+    }
     if (!cancelled && !wasDrag && camera) {
       const hit = hitGizmoEndpoint(event);
       if (hit) {
+        if (system) system.framed = true;
         const wantOpposite = hit.sign < 0;
         const alreadyAligned = camera.isAlignedWith(hit.axis, wantOpposite);
         camera.setAxis(hit.axis, alreadyAligned ? !wantOpposite : wantOpposite);

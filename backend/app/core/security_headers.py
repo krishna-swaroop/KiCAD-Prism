@@ -64,8 +64,9 @@ class SecurityHeadersMiddleware:
                 raw_headers = list(message.get("headers") or [])
                 existing = {name.lower() for name, _ in raw_headers}
                 for name, value in security_headers().items():
-                    if name.lower().encode("latin-1") not in existing:
-                        raw_headers.append((name.encode("latin-1"), value.encode("latin-1")))
+                    lower_name = name.lower().encode("latin-1")
+                    if lower_name not in existing:
+                        raw_headers.append((lower_name, value.encode("latin-1")))
                 message = {**message, "headers": raw_headers}
             await send(message)
 

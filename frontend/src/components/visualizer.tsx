@@ -1012,9 +1012,17 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         const element = viewers.get(view).element;
         if (!loaded || !element) return;
         const viewStateParams = buildViewStateParams(requestedViewState).toString();
+        const expectedSchematicSources = schematicContent
+            ? 1 + (viewerSupportFiles?.length ?? 0) + subsheets.length
+            : 0;
         // When a deep link targets a schematic page or item, wait for
-        // progressive subsheets to settle so subsheet targets resolve cleanly.
-        if (view === "sch" && viewStateParams && !subsheetsSettled) return;
+        // progressive subsheets to settle AND finish appending into the viewer
+        // so subsheet targets resolve cleanly.
+        if (
+            view === "sch"
+            && viewStateParams
+            && (!subsheetsSettled || sch.pendingAppend || sch.loadedSourceCount < expectedSchematicSources)
+        ) return;
         const signature = `${view}|${viewerKey}|${viewStateParams}`;
         if (appliedViewState.current === signature) return;
         appliedViewState.current = signature;
@@ -1046,7 +1054,9 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
             setHighlightedNets(requestedViewState.nets.map((netName) => ({ netName })));
         }
     }, [activeTab, handleDesignSearchPick, pcb.readyRevision, pcbViewerKey, requestedViewState, sch.generation,
-        sch.readyRevision, schematicViewerKey, semanticIndex, setHighlightedNets, subsheetsSettled, viewerActive, viewers]);
+        sch.loadedSourceCount, sch.pendingAppend, sch.readyRevision, schematicContent, schematicViewerKey,
+        semanticIndex, setHighlightedNets, subsheets.length, subsheetsSettled, viewerActive,
+        viewerSupportFiles?.length, viewers]);
 
     // The active CAD view, or null on non-CAD tabs (3D, stackup, ...).
     const activeViewContext: "SCH" | "PCB" | null =

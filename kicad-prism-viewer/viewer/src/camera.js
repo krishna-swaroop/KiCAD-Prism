@@ -93,7 +93,10 @@ export class CameraController {
     const aspect = Math.max(0.01, width / Math.max(1, height));
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const { up, back } = this.basis();
-    const eye = add(this.focus, scale(back, this.distance));
+    // In orthographic mode, keep the eye strictly outside the scene sphere so
+    // close-zoomed boards and tall components never cross z_view > 0 (z_ndc > 1).
+    const eyeDistance = useOrtho ? Math.max(this.distance, this.sceneRadius * 4) : this.distance;
+    const eye = add(this.focus, scale(back, eyeDistance));
     const view = lookAt(eye, this.focus, up);
     const near = Math.max(
       this.sceneRadius * 0.00005,
@@ -149,9 +152,10 @@ export class CameraController {
     const { right, up, back } = this.targetBasis();
     if (useOrtho) {
       const halfH = this.targetOrthoScale * 0.5;
+      const orthoEyeDist = Math.max(this.targetDistance, this.sceneRadius * 4);
       const origin = add(
         add(this.targetFocus, add(scale(right, ndcX * halfH * aspect), scale(up, ndcY * halfH))),
-        scale(back, this.targetDistance),
+        scale(back, orthoEyeDist),
       );
       return { origin, direction: scale(back, -1) };
     }

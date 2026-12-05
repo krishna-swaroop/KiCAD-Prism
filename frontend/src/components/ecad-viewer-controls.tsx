@@ -395,6 +395,7 @@ export function RailSlider({
                 </span>
             </div>
             <Slider
+                aria-label={label}
                 min={min}
                 max={max}
                 step={step}

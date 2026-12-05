@@ -58,6 +58,10 @@ export interface EcadViewerState {
     readyRevision: string | null;
     /** Completed loads so far; 0 until the first. */
     generation: number;
+    /** Number of sources loaded or appended into the current revision. */
+    loadedSourceCount: number;
+    /** True while a progressive appendSources call is queued or in flight. */
+    pendingAppend: boolean;
     insetsAvailable: boolean;
     insetMode: boolean;
     measureAvailable: boolean;
@@ -108,6 +112,8 @@ const EMPTY_STATE: EcadViewerState = {
     element: null,
     readyRevision: null,
     generation: 0,
+    loadedSourceCount: 0,
+    pendingAppend: false,
     insetsAvailable: false,
     insetMode: false,
     measureAvailable: false,
@@ -165,6 +171,8 @@ export class EcadViewer {
     #pollTimer: ReturnType<typeof setTimeout> | undefined;
     #loadToken = 0;
     #loaded: { revisionKey: string; sources: readonly EcadSource[] } | null = null;
+    #op: Promise<void> = Promise.resolve();
+    #pendingAppends = 0;
 
     constructor(
         readonly view: EcadView,
@@ -207,6 +215,8 @@ export class EcadViewer {
         this.#stopPoll();
         this.#loadToken += 1;
         this.#loaded = null;
+        this.#pendingAppends = 0;
+        this.#op = Promise.resolve();
         this.#element = element;
         this.#state = {
             ...EMPTY_STATE,
@@ -430,6 +440,8 @@ export class EcadViewer {
     #append(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
         const token = this.#loadToken;
         const stale = () => token !== this.#loadToken || this.#element !== element;
+        this.#pendingAppends += 1;
+        this.#update({ pendingAppend: true });
         const run = async () => {
             await this.#defined();
             if (stale()) return;
@@ -439,18 +451,33 @@ export class EcadViewer {
             // styles, and subsheet deep-links re-run with the appended sheets.
             this.#update({
                 ...this.#readView(element),
+                loadedSourceCount: this.#state.loadedSourceCount + sources.length,
                 generation: this.#state.generation + 1,
             });
         };
-        return run().catch((cause: unknown) => {
-            // Keep the already-rendered root schematic intact instead of
-            // tearing down the whole load if background subsheet append fails.
-            if (!stale()) console.warn("Failed to append schematic subsheets", cause);
-        });
+        // Serialize after any in-flight #load or earlier #append so appendSources
+        // cannot race with replaceSources's reset().
+        const chained = this.#op
+            .catch(() => undefined)
+            .then(() => (stale() ? undefined : run()))
+            .catch((cause: unknown) => {
+                // Keep the already-rendered root schematic intact instead of
+                // tearing down the whole load if background subsheet append fails.
+                if (!stale()) console.warn("Failed to append schematic subsheets", cause);
+            })
+            .finally(() => {
+                if (token !== this.#loadToken) return;
+                this.#pendingAppends = Math.max(0, this.#pendingAppends - 1);
+                this.#update({ pendingAppend: this.#pendingAppends > 0 });
+            });
+        this.#op = chained;
+        return chained;
     }
 
     #load(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
         const token = ++this.#loadToken;
+        this.#pendingAppends = 0;
+        this.#update({ loadedSourceCount: 0, pendingAppend: false });
         const stale = () => token !== this.#loadToken || this.#element !== element;
         const run = async () => {
             await this.#defined();
@@ -460,11 +487,13 @@ export class EcadViewer {
             // Wait for parse and first paint: `ready` is a promise, not the `isReady` flag.
             await element.ready;
             if (stale()) return;
-            this.#markReady(revisionKey);
+            this.#markReady(revisionKey, sources.length);
         };
-        return run().catch((cause: unknown) => {
+        const op = run().catch((cause: unknown) => {
             if (!stale()) this.options.onLoadError?.(cause);
         });
+        this.#op = op;
+        return op;
     }
 
     #setReadyRevision(readyRevision: string | null) {
@@ -473,8 +502,13 @@ export class EcadViewer {
         this.#notify();
     }
 
-    #markReady(revisionKey: string) {
-        this.#state = { ...this.#state, readyRevision: revisionKey, generation: this.#state.generation + 1 };
+    #markReady(revisionKey: string, loadedSourceCount: number) {
+        this.#state = {
+            ...this.#state,
+            readyRevision: revisionKey,
+            loadedSourceCount,
+            generation: this.#state.generation + 1,
+        };
         this.#notify();
         this.#emit("ready", { revisionKey });
     }

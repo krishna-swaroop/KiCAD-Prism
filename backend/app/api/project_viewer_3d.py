@@ -11,6 +11,7 @@ Builder v2, stage 0).
 import asyncio
 import hashlib
 import json
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -33,6 +34,7 @@ from app.services.design_bundle import jobs as bundle_jobs
 from app.services.design_bundle.cli import CliUnavailable
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
+_FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 
 
 def _bundle_errors():
@@ -123,7 +125,7 @@ async def get_webgpu_3d_analytic(
     # revalidation; once semantic-ready on a pinned commit, allow short private caching.
     cache_control = (
         "private, max-age=300"
-        if stage == "semantic-ready" and commit and len(commit) == 40
+        if stage == "semantic-ready" and commit and _FULL_SHA.fullmatch(commit)
         else "no-cache"
     )
     headers = {"Cache-Control": cache_control, "ETag": etag}

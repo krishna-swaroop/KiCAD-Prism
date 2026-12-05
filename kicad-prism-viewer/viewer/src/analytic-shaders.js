@@ -959,7 +959,8 @@ export const STENCIL_STEPS = Object.freeze({
   // pixels while letting hardware Early-Z reject fans on occluded inner layers.
   fan: { face: { compare: "always", passOp: "invert", depthFailOp: "keep" }, read: 0xff, write: 0x40, reference: 0, color: false, depth: false, depthTest: true },
   // Subtract covers: where bit 6 is set, set bit 7 and clear bit 6.
-  coverSubtract: { face: { compare: "not-equal", passOp: "replace", failOp: "keep", depthFailOp: "keep" }, read: 0x40, write: 0xc0, reference: 0x80, color: false, depth: false, depthTest: true },
+  // No depthTest here: bit 6 left by fan must always clear to avoid parity inversion on grazing surfaces.
+  coverSubtract: { face: { compare: "not-equal", passOp: "replace", failOp: "keep" }, read: 0x40, write: 0xc0, reference: 0x80, color: false, depth: false },
   // Add shapes draw where bits 7 and 5 are clear (0x20 > stencil & 0xa0), and
   // set bit 5; outer copper also sets bit 0 for the mask (reference 0x21).
   shapeAdd: { face: { compare: "greater", passOp: "replace" }, read: 0xa0, write: 0x21, reference: 0x20, color: true, depth: true },
@@ -1147,11 +1148,14 @@ fn barrelRadiusPx(b: Barrel, z: vec2f) -> f32 {
 fn useLodBarrel(b: Barrel, z: vec2f) -> bool {
   if (PICK_PASS != 0u || view.lodParams.y <= 0.0) { return false; }
   if (b.edge.x != 0.0 || b.edge.y != 0.0) { return false; }
+  // Keep IPC-4761 covered/plugged/filled/capped and lit/highlighted vias exact.
+  if ((b.ids.w & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) { return false; }
+  if (netLit(b.ids.x)) { return false; }
   let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
   let viewDir = select(normalize(view.eye.xyz), normalize(centre - view.eye.xyz / view.eye.w), abs(view.eye.w) > 1e-12);
-  // Keep top-down views exact down to tiny radii so open via bores stay crisp.
-  let limit = select(view.lodParams.y, view.lodParams.y * 0.45, abs(viewDir.z) > 0.85);
-  return barrelRadiusPx(b, z) < limit;
+  // Vertical strip LOD has no XY cap; keep near top-down/bottom-up views exact so vias never vanish.
+  if (abs(viewDir.z) > 0.85) { return false; }
+  return barrelRadiusPx(b, z) < view.lodParams.y;
 }
 
 @vertex fn vs_barrel(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> BarrelOut {

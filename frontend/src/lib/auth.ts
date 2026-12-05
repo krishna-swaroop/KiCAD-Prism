@@ -41,6 +41,9 @@ export function resetAuthConfigCache() {
 }
 
 export function fetchAuthConfig(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
   if (!cachedAuthConfig) {
     cachedAuthConfig = fetchJson<AuthConfig>(
       "/api/auth/config",
@@ -53,9 +56,6 @@ export function fetchAuthConfig(signal?: AbortSignal) {
   }
   if (!signal) {
     return cachedAuthConfig;
-  }
-  if (signal.aborted) {
-    return Promise.reject(new DOMException("Aborted", "AbortError"));
   }
   return new Promise<AuthConfig>((resolve, reject) => {
     const onAbort = () => reject(new DOMException("Aborted", "AbortError"));

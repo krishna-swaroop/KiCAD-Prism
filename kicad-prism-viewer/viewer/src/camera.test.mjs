@@ -134,3 +134,26 @@ test("navigationSensitivity defaults below 1, clamps bounds, and scales orbit an
     assert.ok(Math.abs((panHalf.targetFocus[i] - focus0[i]) - 0.5 * (panFull.targetFocus[i] - focus0[i])) < 1e-9);
   }
 });
+
+test("orthographic close-zoom never clips near board corners behind the eye plane", () => {
+  const bounds = [-0.1, -0.08, -0.005, 0.1, 0.08, 0.015];
+  const camera = new CameraController(bounds);
+  camera.targetAzimuth = 0.7;
+  camera.targetPolar = 1.05;
+  camera.setOrthographic(true);
+  // Zoom in tightly so targetDistance << sceneRadius.
+  camera.dolly(-1600, false);
+  camera.snap();
+  assert.ok(camera.distance < camera.sceneRadius * 0.25);
+  const m = camera.matrix(1200, 800, false);
+  for (const x of [bounds[0], bounds[3]]) {
+    for (const y of [bounds[1], bounds[4]]) {
+      for (const z of [bounds[2], bounds[5]]) {
+        const clipZ = m[2] * x + m[6] * y + m[10] * z + m[14];
+        const clipW = m[3] * x + m[7] * y + m[11] * z + m[15];
+        const ndcZ = clipZ / clipW;
+        assert.ok(ndcZ > 0 && ndcZ < 1, `corner (${x},${y},${z}) clipped with ndcZ=${ndcZ}`);
+      }
+    }
+  }
+});

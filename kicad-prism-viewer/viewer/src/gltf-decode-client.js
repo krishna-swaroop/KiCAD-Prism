@@ -62,7 +62,7 @@ function ensureWorker() {
       if (data.error) entry.reject(new Error(data.error));
       else entry.resolve(data);
     };
-    worker.onerror = () => {
+    const failWorker = (reason) => {
       workerFailed = true;
       try {
         worker.terminate();
@@ -70,8 +70,10 @@ function ensureWorker() {
         // ignore
       }
       if (sharedWorker === worker) sharedWorker = null;
-      rejectAllPending(new Error("GLTF decode worker failed"));
+      rejectAllPending(reason);
     };
+    worker.onerror = () => failWorker(new Error("GLTF decode worker failed"));
+    worker.onmessageerror = () => failWorker(new Error("GLTF decode worker message error"));
     sharedWorker = worker;
     return worker;
   } catch {
@@ -111,37 +113,42 @@ export async function decodeComponentGlbBytes(bytesInput, options = {}) {
   if (!worker) {
     return decodeOnMainThread(bytes, options);
   }
-  const transferBuf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-    ? bytes.buffer
-    : bytes.slice().buffer;
+  // Transfer a fresh slice so the caller's buffer stays intact for OPFS writes
+  // and automatic main-thread fallback if the worker script fails to boot.
+  const transferBuf = bytes.slice().buffer;
   const componentFeatureEntries = [];
   for (const [designator, component] of options.componentFeatures || []) {
     componentFeatureEntries.push([designator, { featureId: component.featureId }]);
   }
   const id = nextRequestId++;
-  return await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (!pending.has(id)) return;
-      pending.delete(id);
-      terminateGltfDecodeWorker();
-      reject(new Error("GLTF decode worker timed out"));
-    }, options.timeoutMs ?? DECODE_TIMEOUT_MS);
-    pending.set(id, { resolve, reject, timer });
-    try {
-      worker.postMessage(
-        {
-          id,
-          bytes: transferBuf,
-          componentFeatureEntries,
-          zOffset: options.zOffset || 0,
-          defaultFeatureId: options.defaultFeatureId || 0,
-        },
-        [transferBuf],
-      );
-    } catch (error) {
-      pending.delete(id);
-      clearTimeout(timer);
-      reject(error);
-    }
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        terminateGltfDecodeWorker();
+        reject(new Error("GLTF decode worker timed out"));
+      }, options.timeoutMs ?? DECODE_TIMEOUT_MS);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        worker.postMessage(
+          {
+            id,
+            bytes: transferBuf,
+            componentFeatureEntries,
+            zOffset: options.zOffset || 0,
+            defaultFeatureId: options.defaultFeatureId || 0,
+          },
+          [transferBuf],
+        );
+      } catch (error) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+  } catch (error) {
+    if (workerFailed) return decodeOnMainThread(bytes, options);
+    throw error;
+  }
 }
