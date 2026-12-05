@@ -83,15 +83,6 @@ function shellHtml() {
         <div id="selection-card" hidden></div>
         <div id="nav-gizmo">
           <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
-          <div id="nav-gizmo-actions">
-            <button type="button" id="gizmo-fit" class="nav-gizmo-btn" title="Frame board (Home)" aria-label="Frame board">
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5" />
-                <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
-              </svg>
-            </button>
-            <button type="button" id="gizmo-proj" class="nav-gizmo-btn nav-gizmo-proj" title="Toggle Perspective / Orthographic (5)" aria-label="Toggle Perspective or Orthographic projection" aria-pressed="false">Persp</button>
-          </div>
         </div>
         <dl id="scene-stats" hidden></dl>
         <div id="system-labels" hidden></div>

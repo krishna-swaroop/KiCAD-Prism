@@ -99,8 +99,6 @@ let labelsEl;
 let schematicLabelsEl;
 let gizmo;
 let navGizmoEl;
-let gizmoFitBtn;
-let gizmoProjBtn;
 let selectionCardEl;
 let primaryHeadingEl;
 let primaryDescriptionEl;
@@ -136,8 +134,6 @@ function resolveDom(root = document) {
   schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
   navGizmoEl = query("#nav-gizmo");
-  gizmoFitBtn = query("#gizmo-fit");
-  gizmoProjBtn = query("#gizmo-proj");
   selectionCardEl = query("#selection-card");
   primaryHeadingEl = query("#primary-heading");
   primaryDescriptionEl = query("#primary-description");
@@ -5996,25 +5992,13 @@ const GIZMO_VIEW_NAMES = {
   "z:-1": "Bottom (-Z)",
 };
 
-function updateGizmoControls() {
-  if (!gizmoProjBtn) return;
-  const in2d = state.mode === "layer";
-  gizmoProjBtn.hidden = in2d;
-  const ortho = Boolean(camera?.orthographic);
-  gizmoProjBtn.textContent = ortho ? "Ortho" : "Persp";
-  gizmoProjBtn.classList.toggle("active", ortho);
-  gizmoProjBtn.setAttribute("aria-pressed", ortho ? "true" : "false");
-}
-
 function toggleProjectionMode() {
   if (!camera || state.mode === "layer") return;
   camera.setOrthographic(!camera.orthographic);
-  updateGizmoControls();
 }
 
 function drawGizmo() {
   if (!gizmo || !camera) return;
-  updateGizmoControls();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const backing = Math.round(GIZMO_CSS_SIZE * dpr);
   const hoverKey = gizmoHover ? `${gizmoHover.axis}:${gizmoHover.sign}` : "";
@@ -6270,16 +6254,6 @@ function bindGizmoInteraction() {
 
   gizmo.addEventListener("pointerup", (event) => endGizmoPointer(event, false));
   gizmo.addEventListener("pointercancel", (event) => endGizmoPointer(event, true));
-
-  gizmoFitBtn?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    camera?.frame(activeBoardBounds());
-  });
-
-  gizmoProjBtn?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    toggleProjectionMode();
-  });
 }
 
 function updateLayerLabels() {
