@@ -98,6 +98,9 @@ let fallbackEl;
 let labelsEl;
 let schematicLabelsEl;
 let gizmo;
+let navGizmoEl;
+let gizmoFitBtn;
+let gizmoProjBtn;
 let selectionCardEl;
 let primaryHeadingEl;
 let primaryDescriptionEl;
@@ -132,6 +135,9 @@ function resolveDom(root = document) {
   labelsEl = query("#panel-labels");
   schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
+  navGizmoEl = query("#nav-gizmo");
+  gizmoFitBtn = query("#gizmo-fit");
+  gizmoProjBtn = query("#gizmo-proj");
   selectionCardEl = query("#selection-card");
   primaryHeadingEl = query("#primary-heading");
   primaryDescriptionEl = query("#primary-description");
@@ -436,8 +442,12 @@ function beginViewerSession() {
   resetObject(compareTransition, initialCompareTransition());
   resetObject(schematicScene, initialSchematicScene());
   gizmoHits = [];
+  gizmoHover = null;
+  gizmoSphereHover = false;
+  gizmoDragging = false;
   lastGizmoAzimuth = NaN;
   lastGizmoPolar = NaN;
+  lastGizmoKey = "";
   lastFrameInputs = null;
   camera = null;
   panel = null;
@@ -3214,10 +3224,11 @@ function isInnerCopperLayer(layerId, b = board) {
 // pixels per runtime unit at unit distance (perspective) or flat (orthographic).
 function cameraLod(viewportHeight, orthographic) {
   const { back } = camera.basis();
+  const useOrtho = Boolean(orthographic || camera.orthographic);
   return {
     eye: add(camera.focus, scale(back, camera.distance)),
-    orthographic,
-    pixelScale: orthographic
+    orthographic: useOrtho,
+    pixelScale: useOrtho
       ? viewportHeight / Math.max(1e-9, camera.orthoScale)
       : viewportHeight / 2 / Math.tan(camera.fov / 2),
   };
@@ -5364,6 +5375,19 @@ function frameSelection() {
   }
 }
 
+function cursorNdc(event) {
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, rect.width || canvas.clientWidth || 1);
+  const height = Math.max(1, rect.height || canvas.clientHeight || 1);
+  const ndcX = ((event.clientX - rect.left) / width) * 2 - 1;
+  const ndcY = 1 - ((event.clientY - rect.top) / height) * 2;
+  return { ndcX, ndcY, width, height };
+}
+
+function activeBoardBounds() {
+  return system ? (system.bounds || sceneRuntimeBounds()) : sceneRuntimeBounds();
+}
+
 function bindInteractions() {
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
@@ -5390,6 +5414,12 @@ function bindInteractions() {
       || event.button !== 0
         ? "pan"
         : "orbit";
+    if (state.dragMode === "orbit" && camera) {
+      const { ndcX, ndcY, width, height } = cursorNdc(event);
+      camera.beginOrbitPivot(ndcX, ndcY, width, height, state.mode === "layer", activeBoardBounds());
+    } else {
+      camera?.clearOrbitPivot?.();
+    }
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
@@ -5414,6 +5444,7 @@ function bindInteractions() {
       return;
     }
     state.dragging = false;
+    camera?.clearOrbitPivot?.();
     canvas.releasePointerCapture(event.pointerId);
     if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) {
       if (system) system.harnessClick = null;
@@ -5434,6 +5465,7 @@ function bindInteractions() {
   canvas.addEventListener("pointercancel", () => {
     cancelHarnessDrag();
     state.dragging = false;
+    camera?.clearOrbitPivot?.();
     if (system) system.harnessClick = null;
   });
   canvas.addEventListener("dblclick", async (event) => {
@@ -5441,15 +5473,32 @@ function bindInteractions() {
     // A double-click on a tube is still a harness gesture, never a board pick.
     if (system && tubeAt(event)) return;
     await pickAt(event);
-    frameSelection();
+    if (state.selectedFeatureId || state.activeNetId) frameSelection();
+    else camera?.frame(activeBoardBounds());
   });
   canvas.addEventListener("wheel", (event) => {
+    if (!camera) return;
     if (system) system.framed = true;
     event.preventDefault();
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY) * 0.4) {
-      camera.pan(-event.deltaX, 0, canvas.clientHeight, state.mode === "layer");
+    const isOrtho = state.mode === "layer";
+    const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, canvas.clientHeight) : 1;
+    const dx = event.deltaX * modeScale;
+    const dy = event.deltaY * modeScale;
+    const { ndcX, ndcY, width, height } = cursorNdc(event);
+    const bounds = activeBoardBounds();
+    const planeZ = bounds ? (bounds[2] + bounds[5]) * 0.5 : 0;
+    // Trackpad pinch-to-zoom arrives with ctrlKey and small deltaY: zoom smoothly toward cursor.
+    if (event.ctrlKey) {
+      camera.dollyAt(dy * 3.5, ndcX, ndcY, width, height, isOrtho, planeZ);
+      return;
+    }
+    // Shift + wheel or horizontal/diagonal two-finger trackpad swipe pans both axes cleanly.
+    if (event.shiftKey || (Math.abs(dx) > 0.5 && Math.abs(dx) > Math.abs(dy) * 0.35)) {
+      const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
+      const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
+      camera.pan(panX, panY, canvas.clientHeight, isOrtho);
     } else {
-      camera.dolly(event.deltaY, state.mode === "layer");
+      camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ);
     }
   }, { passive: false });
   window.addEventListener("keydown", handleKey);
@@ -5560,6 +5609,7 @@ function switchWorkspace(workspace) {
     stackupWorkspaceViewEl.hidden = !stackup;
   }
   gizmo.hidden = schematic || bom || stackup;
+  if (navGizmoEl) navGizmoEl.hidden = schematic || bom || stackup;
   labelsEl.hidden = schematic || bom || stackup;
   if (schematicLabelsEl) schematicLabelsEl.hidden = !schematic;
   
@@ -5894,8 +5944,9 @@ function handleKey(event) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);
   }
-  else if (key === "home") camera.frame(system ? system.bounds || sceneRuntimeBounds() : sceneRuntimeBounds());
+  else if (key === "home") camera.frame(activeBoardBounds());
   else if (key === "`") setStatsOverlay(!state.showStats);
+  else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
   else if (key === "f") camera.flip();
   else if (key === "r") camera.rotateZ(event.shiftKey ? -1 : 1);
@@ -5930,91 +5981,304 @@ function openTab(tab) {
 
 let lastGizmoAzimuth = NaN;
 let lastGizmoPolar = NaN;
-let lastGizmoWidth = 0;
-let lastGizmoHeight = 0;
+let lastGizmoKey = "";
+let gizmoHover = null;
+let gizmoSphereHover = false;
+let gizmoDragging = false;
+
+const GIZMO_CSS_SIZE = 96;
+const GIZMO_VIEW_NAMES = {
+  "x:1": "Right (+X)",
+  "x:-1": "Left (-X)",
+  "y:1": "Back (+Y)",
+  "y:-1": "Front (-Y)",
+  "z:1": "Top (+Z)",
+  "z:-1": "Bottom (-Z)",
+};
+
+function updateGizmoControls() {
+  if (!gizmoProjBtn) return;
+  const in2d = state.mode === "layer";
+  gizmoProjBtn.hidden = in2d;
+  const ortho = Boolean(camera?.orthographic);
+  gizmoProjBtn.textContent = ortho ? "Ortho" : "Persp";
+  gizmoProjBtn.classList.toggle("active", ortho);
+  gizmoProjBtn.setAttribute("aria-pressed", ortho ? "true" : "false");
+}
+
+function toggleProjectionMode() {
+  if (!camera || state.mode === "layer") return;
+  camera.setOrthographic(!camera.orthographic);
+  updateGizmoControls();
+}
 
 function drawGizmo() {
+  if (!gizmo || !camera) return;
+  updateGizmoControls();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const backing = Math.round(GIZMO_CSS_SIZE * dpr);
+  const hoverKey = gizmoHover ? `${gizmoHover.axis}:${gizmoHover.sign}` : "";
+  const key = `${dpr}|${hoverKey}|${gizmoSphereHover ? 1 : 0}|${gizmoDragging ? 1 : 0}`;
   if (
     camera.azimuth === lastGizmoAzimuth
     && camera.polar === lastGizmoPolar
-    && gizmo.width === lastGizmoWidth
-    && gizmo.height === lastGizmoHeight
+    && gizmo.width === backing
+    && gizmo.height === backing
+    && key === lastGizmoKey
   ) {
     return;
   }
+  if (gizmo.width !== backing || gizmo.height !== backing) {
+    gizmo.width = backing;
+    gizmo.height = backing;
+  }
   lastGizmoAzimuth = camera.azimuth;
   lastGizmoPolar = camera.polar;
-  lastGizmoWidth = gizmo.width;
-  lastGizmoHeight = gizmo.height;
-  const context = gizmo.getContext("2d");
-  context.clearRect(0, 0, gizmo.width, gizmo.height);
-  const center = [gizmo.width / 2, gizmo.height / 2];
+  lastGizmoKey = key;
+
+  const ctx = gizmo.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, GIZMO_CSS_SIZE, GIZMO_CSS_SIZE);
+
+  const cx = GIZMO_CSS_SIZE / 2;
+  const cy = GIZMO_CSS_SIZE / 2;
+  const arm = 31;
+
+  // Blender-style translucent orbit sphere backdrop (subtle at rest, emphasized on hover/drag).
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.fillStyle = gizmoDragging
+    ? "rgba(15, 23, 42, 0.42)"
+    : gizmoSphereHover
+      ? "rgba(15, 23, 42, 0.28)"
+      : "rgba(15, 23, 42, 0.14)";
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = gizmoDragging || gizmoSphereHover
+    ? "rgba(226, 232, 240, 0.34)"
+    : "rgba(148, 163, 184, 0.22)";
+  ctx.stroke();
+
   const basis = camera.basis();
   const worldAxes = [
-    { axis: "x", label: "X", color: "#e23838", vector: [1, 0, 0] },
-    { axis: "y", label: "Y", color: "#2dbd50", vector: [0, 1, 0] },
-    { axis: "z", label: "Z", color: "#3157d5", vector: [0, 0, 1] },
+    { axis: "x", label: "X", color: "#ef4444", vector: [1, 0, 0] },
+    { axis: "y", label: "Y", color: "#22c55e", vector: [0, 1, 0] },
+    { axis: "z", label: "Z", color: "#3b82f6", vector: [0, 0, 1] },
   ];
   const endpoints = [];
   for (const axis of worldAxes) {
     for (const sign of [-1, 1]) {
       const vector = axis.vector.map((value) => value * sign);
-      const projected = [
-        dot3(vector, basis.right),
-        -dot3(vector, basis.up),
-        dot3(vector, basis.back),
-      ];
+      // depth = dot(vector, basis.back): +1 closest to camera, -1 farthest from camera.
+      const px = dot3(vector, basis.right);
+      const py = -dot3(vector, basis.up);
+      const pz = dot3(vector, basis.back);
       endpoints.push({
         ...axis,
         sign,
-        depth: projected[2],
-        point: [center[0] + projected[0] * 34, center[1] + projected[1] * 34],
+        depth: pz,
+        point: [cx + px * arm, cy + py * arm],
       });
     }
   }
-  for (const axis of worldAxes) {
-    const positive = endpoints.find((item) => item.axis === axis.axis && item.sign === 1);
-    context.strokeStyle = axis.color;
-    context.lineWidth = 2.4;
-    context.beginPath();
-    context.moveTo(...center);
-    context.lineTo(...positive.point);
-    context.stroke();
-  }
+
+  // True back-to-front painter's order: draw farthest (smallest depth) first, closest last.
+  const ordered = endpoints.sort((a, b) => a.depth - b.depth);
+  let drewOrigin = false;
+  const drawOrigin = () => {
+    if (drewOrigin) return;
+    drewOrigin = true;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(226, 232, 240, 0.72)";
+    ctx.fill();
+  };
+
   gizmoHits = [];
-  for (const endpoint of endpoints.sort((a, b) => b.depth - a.depth)) {
-    const front = endpoint.sign === 1;
-    const radius = front ? 13 : 9;
-    context.beginPath();
-    context.arc(endpoint.point[0], endpoint.point[1], radius, 0, Math.PI * 2);
-    context.fillStyle = front ? endpoint.color : `${endpoint.color}66`;
-    context.fill();
-    context.lineWidth = 2;
-    context.strokeStyle = darken(endpoint.color, front ? 0.45 : 0.58);
-    context.stroke();
-    if (front) {
-      context.fillStyle = "#07101c";
-      context.font = "700 13px system-ui";
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.fillText(endpoint.label, endpoint.point[0], endpoint.point[1] + 0.5);
+  for (const ep of ordered) {
+    if (ep.depth >= 0) drawOrigin();
+    const front = ep.sign === 1;
+    const hovered = Boolean(gizmoHover && gizmoHover.axis === ep.axis && gizmoHover.sign === ep.sign);
+    const depthMix = clamp((ep.depth + 1) * 0.5, 0, 1); // 0 far .. 1 near
+    const radius = (front ? 10.5 : 8.2) + (hovered ? 1.4 : 0);
+
+    // Draw axis stem from origin to knob edge (solid for positive, subtle for negative when facing forward/hovered).
+    const dx = ep.point[0] - cx;
+    const dy = ep.point[1] - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > radius * 0.5 && (front || hovered || ep.depth > 0.1)) {
+      const stop = Math.max(0, dist - radius + 1);
+      const ex = cx + (dx / dist) * stop;
+      const ey = cy + (dy / dist) * stop;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(ex, ey);
+      ctx.lineCap = "round";
+      ctx.strokeStyle = ep.color;
+      ctx.lineWidth = front ? (hovered ? 2.8 : 2.3) : 1.4;
+      ctx.globalAlpha = front ? 0.55 + depthMix * 0.45 : (hovered ? 0.75 : 0.32 * depthMix);
+      ctx.stroke();
+      ctx.restore();
     }
-    gizmoHits.push({ ...endpoint, radius: radius + 5 });
+
+    // Draw knob circle.
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ep.point[0], ep.point[1], radius, 0, Math.PI * 2);
+    if (front) {
+      ctx.globalAlpha = 0.62 + depthMix * 0.38;
+      ctx.fillStyle = ep.color;
+      ctx.fill();
+      ctx.lineWidth = hovered ? 2 : 1.25;
+      ctx.strokeStyle = hovered ? "#ffffff" : "rgba(15, 23, 42, 0.42)";
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = hovered ? 0.95 : 0.48 + depthMix * 0.42;
+      ctx.fillStyle = hovered ? ep.color : "rgba(15, 23, 42, 0.72)";
+      ctx.fill();
+      ctx.lineWidth = hovered ? 2 : 1.75;
+      ctx.strokeStyle = hovered ? "#ffffff" : ep.color;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Draw axis label: always on positive knobs; on negative knobs when hovered or rotated to the front.
+    const showNegativeLabel = !front && (hovered || ep.depth > 0.35);
+    if (front || showNegativeLabel) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = front
+        ? "700 11px Inter, system-ui, -apple-system, sans-serif"
+        : "700 9px Inter, system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha = front ? (0.72 + depthMix * 0.28) : (hovered ? 1 : 0.9);
+      ctx.fillText(front ? ep.label : `-${ep.label}`, ep.point[0], ep.point[1] + 0.5);
+      ctx.restore();
+    }
+
+    gizmoHits.push({ ...ep, radius: radius + 4 });
   }
+  drawOrigin();
+}
+
+function hitGizmoEndpoint(event) {
+  const rect = gizmo.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  let best = null;
+  for (const item of gizmoHits) {
+    const dist = Math.hypot(px - item.point[0], py - item.point[1]);
+    if (dist > item.radius) continue;
+    // Prefer the closest-to-camera (largest depth) endpoint when axes overlap.
+    if (!best || item.depth > best.item.depth + 0.05 || (Math.abs(item.depth - best.item.depth) <= 0.05 && dist < best.dist)) {
+      best = { item, dist };
+    }
+  }
+  return best?.item || null;
 }
 
 function bindGizmoInteraction() {
   if (!gizmo || gizmo.dataset.bound === "true") return;
   gizmo.dataset.bound = "true";
-  gizmo.addEventListener("click", (event) => {
-    const scaleX = gizmo.width / gizmo.clientWidth;
-    const scaleY = gizmo.height / gizmo.clientHeight;
-    const point = [event.offsetX * scaleX, event.offsetY * scaleY];
-    const hit = gizmoHits
-      .map((item) => ({ item, distance: Math.hypot(point[0] - item.point[0], point[1] - item.point[1]) }))
-      .filter(({ item, distance }) => distance <= item.radius)
-      .sort((a, b) => a.distance - b.distance)[0]?.item;
-    if (hit) camera.setAxis(hit.axis, hit.sign < 0);
+
+  let pointerDown = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+
+  gizmo.addEventListener("pointerenter", () => {
+    gizmoSphereHover = true;
+    drawGizmo();
+  });
+
+  gizmo.addEventListener("pointerleave", () => {
+    if (pointerDown) return;
+    gizmoSphereHover = false;
+    gizmoHover = null;
+    gizmo.classList.remove("axis-hover");
+    gizmo.title = "Click an axis to align · drag to orbit";
+    drawGizmo();
+  });
+
+  gizmo.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !camera) return;
+    event.stopPropagation();
+    pointerDown = true;
+    moved = false;
+    startX = lastX = event.clientX;
+    startY = lastY = event.clientY;
+    gizmoSphereHover = true;
+    gizmo.setPointerCapture?.(event.pointerId);
+  });
+
+  gizmo.addEventListener("pointermove", (event) => {
+    if (pointerDown && camera) {
+      const dx = event.clientX - lastX;
+      const dy = event.clientY - lastY;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      if (!moved && Math.hypot(event.clientX - startX, event.clientY - startY) >= 3) {
+        moved = true;
+        gizmoDragging = true;
+        gizmoHover = null;
+        gizmo.classList.remove("axis-hover");
+        gizmo.classList.add("dragging");
+        camera.clearOrbitPivot();
+        state.dragging = true;
+      }
+      if (moved) {
+        if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
+        else camera.orbit(dx * 1.15, dy * 1.15);
+      }
+      return;
+    }
+    const hit = hitGizmoEndpoint(event);
+    const changed = (hit?.axis !== gizmoHover?.axis) || (hit?.sign !== gizmoHover?.sign);
+    if (changed) {
+      gizmoHover = hit ? { axis: hit.axis, sign: hit.sign } : null;
+      gizmo.classList.toggle("axis-hover", Boolean(hit));
+      gizmo.title = hit
+        ? `${GIZMO_VIEW_NAMES[`${hit.axis}:${hit.sign}`]} · click to align, drag to orbit`
+        : "Click an axis to align · drag to orbit";
+      drawGizmo();
+    }
+  });
+
+  const endGizmoPointer = (event, cancelled = false) => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    const wasDrag = moved;
+    moved = false;
+    gizmoDragging = false;
+    state.dragging = false;
+    gizmo.classList.remove("dragging");
+    if (gizmo.hasPointerCapture?.(event.pointerId)) gizmo.releasePointerCapture(event.pointerId);
+    if (!cancelled && !wasDrag && camera) {
+      const hit = hitGizmoEndpoint(event);
+      if (hit) {
+        const wantOpposite = hit.sign < 0;
+        const alreadyAligned = camera.isAlignedWith(hit.axis, wantOpposite);
+        camera.setAxis(hit.axis, alreadyAligned ? !wantOpposite : wantOpposite);
+      }
+    }
+    drawGizmo();
+  };
+
+  gizmo.addEventListener("pointerup", (event) => endGizmoPointer(event, false));
+  gizmo.addEventListener("pointercancel", (event) => endGizmoPointer(event, true));
+
+  gizmoFitBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    camera?.frame(activeBoardBounds());
+  });
+
+  gizmoProjBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleProjectionMode();
   });
 }
 

@@ -417,16 +417,85 @@ input {
   transition: left 60ms linear, top 60ms linear;
 }
 
-#axis-gizmo {
+#nav-gizmo {
   position: absolute;
-  left: calc(var(--prism-viewport-inset-left, 0px) + 14px);
-  bottom: 14px;
-  width: 104px;
-  height: 104px;
-  cursor: pointer;
+  top: 52px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  user-select: none;
+}
+
+#nav-gizmo[hidden] {
+  display: none;
+}
+
+#axis-gizmo {
+  width: 96px;
+  height: 96px;
   border: 0;
+  border-radius: 999px;
   background: transparent;
-  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.18));
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.22));
+}
+
+#axis-gizmo.axis-hover {
+  cursor: pointer;
+}
+
+#axis-gizmo.dragging {
+  cursor: grabbing;
+}
+
+#nav-gizmo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgb(15 20 28 / 0.72);
+  border: 1px solid rgb(148 163 184 / 0.24);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.2);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.nav-gizmo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #cbd5e1;
+  font: 600 10px/1 Inter, "SF Pro Text", system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-gizmo-btn:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: #f8fafc;
+}
+
+.nav-gizmo-btn.active {
+  background: rgb(59 130 246 / 0.85);
+  color: #ffffff;
+}
+
+.nav-gizmo-btn[hidden] {
+  display: none;
 }
 
 #selection-card {
