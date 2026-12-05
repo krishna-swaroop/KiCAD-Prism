@@ -458,13 +458,17 @@ register(_harness_read(
     "wire list and BOM rows. Give release for what a release froze.",
 ))
 
+_DRAWING_OPTIONS = ("pages", "size", "drawing_number", "author", "approver", "nets")
+
+
 async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
                                     request: RouteRequest) -> dict[str, Any]:
     system_id = arguments["system_id"]
     suffix = f"/harnesses/{quote(str(arguments['harness_id']), safe='')}/drawing"
     revision = arguments.get("revision")
-    status, raw = await request(app, "post", _path(system_id, suffix), "", authorization,
-                                {"release": arguments.get("release")},
+    body = {"release": arguments.get("release"),
+            **{k: arguments[k] for k in _DRAWING_OPTIONS if arguments.get(k) is not None}}
+    status, raw = await request(app, "post", _path(system_id, suffix), "", authorization, body,
                                 if_match=_etag(system_id, revision) if revision is not None else None)
     if not 200 <= status < 300:
         return invoke.route_error(status, raw)
@@ -477,7 +481,9 @@ register(
         title="Generate a harness drawing",
         description=(
             "Queue a harness drawing as a PDF: the formboard (the bundle tree with ends, breakouts, patch "
-            "connectors and bundle lengths), a connector table per end, the wire list and the BOM. Give release "
+            "connectors and bundle lengths), a connector table per end, the wire list and the BOM. pages picks "
+            "which of those print, size the sheet (A4, A3, A2; landscape), drawing_number, author and approver "
+            "go in the title block, and nets lists only the wires on those nets. Give release "
             "for a release's drawing, or revision for the current one (refused if the system moved on). Returns "
             "job_id: poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
         ),
@@ -487,6 +493,14 @@ register(
             "release": _RELEASE,
             "revision": {"type": "integer", "minimum": 1,
                          "description": "The revision you read; the drawing is refused if the system has moved on."},
+            "pages": {"type": "array", "minItems": 1,
+                      "items": {"type": "string", "enum": ["formboard", "connectors", "wires", "bom"]}},
+            "size": {"type": "string", "enum": ["A4", "A3", "A2"]},
+            "drawing_number": {"type": "string", "maxLength": 80},
+            "author": {"type": "string", "maxLength": 80},
+            "approver": {"type": "string", "maxLength": 80},
+            "nets": {"type": "array", "items": {"type": "string", "maxLength": 200},
+                     "description": "Full net names, as the view's wires carry them."},
         }, ("system_id", "harness_id")),
         route=("post", f"{_SYSTEM}/harnesses/{{harness_id}}/drawing"),
         args=lambda arguments: ({"system_id": arguments["system_id"], "harness_id": arguments["harness_id"]}, {}),

@@ -527,10 +527,22 @@ export function queueIcd(id: string, format: IcdFormat, release: number | null, 
     "Could not queue the ICD");
 }
 
+/** What a harness drawing prints (F21); anything left out takes its default (every page, A3, every wire). */
+export interface DrawingOptions {
+  pages?: ("formboard" | "connectors" | "wires" | "bom")[];
+  size?: "A4" | "A3" | "A2";
+  drawing_number?: string;
+  author?: string;
+  approver?: string;
+  /** Full net names; only their wires are listed. */
+  nets?: string[];
+}
+
 /** Queue a harness drawing of a release, or of the shown revision (`release` null, at `etag`). */
-export function queueHarnessDrawing(id: string, harness: string, release: number | null, etag?: string): Promise<{ job_id: string }> {
+export function queueHarnessDrawing(id: string, harness: string, release: number | null, etag?: string,
+  options: DrawingOptions = {}): Promise<{ job_id: string }> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/drawing`,
-    json("POST", { release }, release === null && etag ? { "If-Match": etag } : undefined),
+    json("POST", { release, ...options }, release === null && etag ? { "If-Match": etag } : undefined),
     "Could not queue the drawing");
 }
 

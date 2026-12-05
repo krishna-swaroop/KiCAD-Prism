@@ -7105,7 +7105,13 @@ class SystemDrawingQueued(TypedDict, total=True):
 
 
 class SystemDrawingRequest(TypedDict, total=False):
+    approver: str | None
+    author: str | None
+    drawing_number: str | None
+    nets: list[str] | None
+    pages: list[str] | None
     release: int | None
+    size: str
 
 
 class SystemHarnessBom(TypedDict, total=True):
