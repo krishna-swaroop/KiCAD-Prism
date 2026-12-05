@@ -25,6 +25,7 @@ from app.services.trackers.promotion import (
     is_anchor_promotable,
     load_policy_row,
 )
+from app.services.trackers.providers import effective_provider
 from app.services.trackers.publication_policy import DispatchPause, PublicationDenied
 from app.services.trackers._shared import live_thread as _live_thread
 
@@ -244,12 +245,20 @@ def _attach_one_tracker_projection(
         return comment
 
     policy = ctx.policy
+    projected_provider = (
+        effective_provider(
+            str(policy.get("connector_provider") or "github"),
+            str(policy.get("connector_instance_kind") or ""),
+        )
+        if policy
+        else None
+    )
     thread = ctx.threads_by_comment.get(str(comment["id"]))
     if thread is None:
         tracker: dict[str, Any] = {
             "linkState": None,
             "promoteMinRole": str(policy.get("promote_min_role") or "designer") if policy else None,
-            "provider": str(policy.get("connector_provider") or "github") if policy else None,
+            "provider": projected_provider,
         }
         if policy is not None:
             from app.services.trackers.promotion import should_auto_promote
@@ -276,7 +285,7 @@ def _attach_one_tracker_projection(
     comment["tracker"] = {
         "linkState": link_state,
         "promoteMinRole": str(policy.get("promote_min_role") or "designer") if policy else None,
-        "provider": str(policy.get("connector_provider") or "github") if policy else None,
+        "provider": projected_provider,
         "externalId": external_id if linked else None,
         "externalNumber": str(external_number) if linked and external_number not in (None, "") else None,
         "externalUrl": thread.get("external_url"),
@@ -295,7 +304,7 @@ def _attach_one_tracker_projection(
         "lastError": last_error,
     }
     if linked and policy:
-        comment["forgeProvider"] = str(policy.get("connector_provider") or "github")
+        comment["forgeProvider"] = projected_provider or "github"
         comment["forgeIssueId"] = external_id
         comment["forgeIssueUrl"] = thread.get("external_url")
         comment["forgeSyncState"] = sync_state

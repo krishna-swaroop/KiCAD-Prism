@@ -86,12 +86,14 @@ def _threads_for_issue(
     connector_id: str,
     container_id: str,
     external_id: str,
+    match_number: bool = True,
 ) -> list[dict]:
     return resolve_threads_for_issue_ref(
         conn,
         connector_id=connector_id,
         container_id=container_id,
         issue_ref=external_id,
+        match_number=match_number,
     )
 
 
@@ -577,7 +579,6 @@ def fetch_then_apply_hint(
 ) -> ApplyResult:
     """Fetch authoritative remote state and apply one durable hint."""
 
-    # Only wording depends on it; fetchers built from a destination carry it.
     provider = str(getattr(fetcher, "provider", "") or "github")
 
     inbox = inbox or InboxStore(conn)
@@ -591,6 +592,11 @@ def fetch_then_apply_hint(
     external_comment_id = str(
         hint.get("external_comment_id") or hint.get("externalCommentId") or external_id
     )
+
+    issue_number = str(hint.get("external_number") or hint.get("externalNumber") or "")
+    # A producer supplying both references has already identified their
+    # namespaces. Only single-reference hints need the legacy number lookup.
+    match_number = not issue_number
 
     if object_kind in MEMBERSHIP_HINT_KINDS:
         # Installation and repository-membership notices carry no thread
@@ -620,13 +626,22 @@ def fetch_then_apply_hint(
                 _finish_hint(inbox, hint, state="failed", detail=detail)
             return ApplyResult(hint_id, "failed", detail)
         issue_id = str(fetched.externalId or external_id)
+        if issue_number and (
+            (fetched.externalNumber is not None and str(fetched.externalNumber) != issue_number)
+            or (fetched.externalId and fetched.externalId != external_id)
+        ):
+            detail = {"reason": "comment_parent_mismatch"}
+            if finish:
+                _finish_hint(inbox, hint, state="failed", detail=detail)
+            return ApplyResult(hint_id, "failed", detail)
         threads = _threads_for_issue(
             conn,
             connector_id=connector_id,
             container_id=container_id,
             external_id=issue_id,
+            match_number=match_number,
         )
-        if not threads and fetched.externalNumber is not None:
+        if match_number and not threads and fetched.externalNumber is not None:
             threads = _threads_for_issue(
                 conn,
                 connector_id=connector_id,
@@ -668,13 +683,16 @@ def fetch_then_apply_hint(
         assert_inbound_suppresses_outbound(conn, before=ops_before)
         return ApplyResult(hint_id, outcome, detail)
 
-    threads = _threads_for_issue(
-        conn, connector_id=connector_id, container_id=container_id, external_id=external_id
-    )
-    fetch_ref = _issue_fetch_ref(threads, external_id)
+    threads = []
+    if external_id:
+        threads = _threads_for_issue(
+            conn, connector_id=connector_id, container_id=container_id,
+            external_id=external_id, match_number=match_number,
+        )
+    fetch_ref = issue_number or _issue_fetch_ref(threads, external_id)
     fetched_issue = fetcher.fetch_issue(connector_id, container_id, fetch_ref)
-    if isinstance(fetched_issue, (UncertainAbsence, GoneConfirmed)) or not isinstance(
-        fetched_issue, RemoteIssue
+    if not isinstance(fetched_issue, RemoteIssue) or (
+        issue_number and fetched_issue.externalId != external_id
     ):
         detail = {"reason": "issue_unreadable"}
         if finish:
@@ -687,6 +705,7 @@ def fetch_then_apply_hint(
             connector_id=connector_id,
             container_id=container_id,
             external_id=str(fetched_issue.externalId),
+            match_number=match_number,
         )
     pending_threads = conn.execute(
         """
@@ -722,7 +741,7 @@ def fetch_then_apply_hint(
                 audit=audit,
             ):
                 results.append("confirmed_create")
-                continue
+            continue
         results.append(
             _apply_issue_observation(
                 conn,
@@ -737,10 +756,12 @@ def fetch_then_apply_hint(
             )
         )
     outcome = "applied"
-    if results and all(item == "ignored_echo" for item in results):
+    if not results:
+        outcome = "ignored_marker"
+    elif all(item == "ignored_echo" for item in results):
         outcome = "ignored_echo"
-    detail = {"threadCount": len(targets), "results": results, "remoteState": fetched_issue.state}
-    terminal = "ignored" if outcome == "ignored_echo" else "applied"
+    detail = {"threadCount": len(results), "results": results, "remoteState": fetched_issue.state}
+    terminal = "ignored" if outcome in {"ignored_echo", "ignored_marker"} else "applied"
     if finish:
         _finish_hint(inbox, hint, state=terminal, detail=detail)
     assert_inbound_suppresses_outbound(conn, before=ops_before)

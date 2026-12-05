@@ -110,6 +110,8 @@ def change_to_hint(change: RemoteChange, *, connector_id: str) -> dict[str, Any]
         "externalId": external_id,
         "event": event,
     }
+    if change.externalNumber is not None:
+        hint["externalNumber"] = str(change.externalNumber)
     if change.objectKind == "comment":
         hint["externalCommentId"] = str(change.externalCommentId or external_id)
         hint["externalId"] = external_id

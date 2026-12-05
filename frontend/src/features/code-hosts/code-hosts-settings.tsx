@@ -9,7 +9,6 @@ import { getOAuthCallbackUrl, listConnectors, TrackerApiError } from "@/lib/trac
 import type { TrackerConnector } from "@/types/trackers";
 
 import { CODE_HOST_PROVIDERS, CodeHostMark, instanceLabel, providerName, type CodeHostProvider } from "./code-host-meta";
-import { OAuthHostForm } from "./oauth-host-form";
 
 type View =
     | { kind: "list" }
@@ -20,7 +19,7 @@ type View =
 const PROVIDER_CAPABILITY: Record<CodeHostProvider, string> = {
     github: "Issue publishing and account linking",
     gitlab: "Issue publishing and account linking",
-    gitea: "Account linking",
+    gitea: "Issue publishing (Forgejo) and account linking",
 };
 
 type StatusBadge = { label: string; variant: "success" | "warning" | "destructive" | "outline" };
@@ -94,17 +93,12 @@ export function CodeHostsSettings() {
             : [...current, next]);
     }, []);
 
-    const issueHostChanged = useCallback((next: TrackerConnector) => {
+    const hostChanged = useCallback((next: TrackerConnector) => {
         upsert(next);
-        setView((current) => current.kind === "edit" && current.provider !== "gitea" && !current.connectorId
+        setView((current) => current.kind === "edit" && !current.connectorId
             ? { kind: "edit", provider: current.provider, connectorId: next.id }
             : current);
     }, [upsert]);
-
-    const removed = useCallback((connectorId: string) => {
-        setConnectors((current) => current.filter((row) => row.id !== connectorId));
-        setView({ kind: "list" });
-    }, []);
 
     const back = (
         <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setView({ kind: "list" })}>
@@ -139,30 +133,16 @@ export function CodeHostsSettings() {
     }
 
     if (view.kind === "edit") {
-        const connector = view.connectorId ? connectors.find((row) => row.id === view.connectorId) ?? null : null;
         return (
             <div className="space-y-4">
                 {back}
-                {view.provider !== "gitea" ? (
-                    <ConnectorSettings
-                        connectorId={view.connectorId}
-                        provider={view.provider}
-                        isAdmin
-                        onConnectorChange={issueHostChanged}
-                    />
-                ) : (
-                    <OAuthHostForm
-                        key={view.connectorId ?? `new-${view.provider}`}
-                        provider={view.provider}
-                        connector={connector}
-                        callbackUrl={callbackUrl}
-                        onSaved={(next) => {
-                            upsert(next);
-                            setView({ kind: "edit", provider: view.provider, connectorId: next.id });
-                        }}
-                        onRemoved={removed}
-                    />
-                )}
+                <ConnectorSettings
+                    connectorId={view.connectorId}
+                    provider={view.provider}
+                    isAdmin
+                    oauthCallbackUrl={callbackUrl}
+                    onConnectorChange={hostChanged}
+                />
             </div>
         );
     }

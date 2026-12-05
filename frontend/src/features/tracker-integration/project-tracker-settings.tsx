@@ -80,7 +80,7 @@ function IssuePublishingNotSetUp({ isAdmin, className, onManageCodeHosts }: {
     return (
         <div className={cn("rounded-lg border border-dashed p-6 text-center text-sm", className)} data-tracker-phase="unconfigured">
             <p className="font-medium">No issue tracker connected</p>
-            {!isAdmin && <p className="mt-1 text-muted-foreground">An admin needs to connect GitHub or GitLab first.</p>}
+            {!isAdmin && <p className="mt-1 text-muted-foreground">An admin needs to connect GitHub, GitLab, or Forgejo first.</p>}
             {isAdmin && onManageCodeHosts && (
                 <Button type="button" size="sm" className="mt-4" onClick={onManageCodeHosts}>
                     Connect a code host

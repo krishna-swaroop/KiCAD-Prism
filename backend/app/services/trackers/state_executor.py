@@ -22,6 +22,7 @@ from app.services.trackers.state_mutations import (
 )
 from app.services.trackers.connector_runtime import connector_runtime
 from app.services.trackers.create_executor import load_execution_context
+from app.services.trackers.providers import effective_provider
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,11 @@ def execute_set_state_op(op: Mapping[str, Any], conn: Any) -> None:
     if not isinstance(fetched, RemoteIssue):
         raise ProviderError("transient", "Issue fetch did not return a readable issue")
 
+    provider_label = effective_provider(
+        str(ctx.connector.get("provider") or "github"),
+        str(ctx.connector.get("instance_kind") or ""),
+    )
+
     if preflight_mismatch(thread, fetched) and not _same_state_without_human_transition(
         adapter,
         ctx.destination,
@@ -81,7 +87,7 @@ def execute_set_state_op(op: Mapping[str, Any], conn: Any) -> None:
             project_id=project_id,
             comment_id=comment_id,
             local_intent_state=target_state,
-            provider=str(ctx.connector.get("provider") or "github"),
+            provider=provider_label,
         )
         return
     if preflight_mismatch(thread, fetched):
@@ -111,7 +117,7 @@ def execute_set_state_op(op: Mapping[str, Any], conn: Any) -> None:
         bot_user_id=str(ctx.connector.get("bot_forge_user_id") or ""),
         bot_login=str(ctx.connector.get("bot_login") or ""),
         observed_updated_at=str((observed_version or {}).get("updatedAt") or "") or None,
-        provider=str(ctx.connector.get("provider") or "github"),
+        provider=provider_label,
     )
 
     if postflight.status == "human_precedes" and postflight.restore_state:

@@ -20,11 +20,20 @@ it("offers the trackers that have a connection and marks Jira and Linear as comi
     render(<ProjectTrackerChoice draft={draft} setDraft={vi.fn()} connectors={[github]} isAdmin />);
     const options = screen.getAllByRole("radio");
     expect(options.map((option) => option.textContent)).toEqual([
-        "GitHub Issues", "Not set upGitLab Issues", "SoonJira", "SoonLinear",
+        "GitHub Issues", "Not set upGitLab Issues", "Not set upForgejo Issues", "SoonJira", "SoonLinear",
     ]);
     expect(options[0].getAttribute("aria-checked")).toBe("true");
     expect(options.slice(1).every((option) => (option as HTMLButtonElement).disabled)).toBe(true);
     expect(screen.getByTestId("tracker-connection").textContent).toBe("Via GitHub-Testing");
+});
+
+it("switching to Forgejo asks for a repository on that host", () => {
+    const setDraft = vi.fn();
+    const forgejo = { ...github, id: "cn_fj", provider: "gitea", instanceKind: "forgejo", displayName: "Hardware Forgejo" };
+    render(<ProjectTrackerChoice draft={draft} setDraft={setDraft} connectors={[github, forgejo]} isAdmin />);
+    fireEvent.click(screen.getByRole("radio", { name: /Forgejo Issues/ }));
+    const next = setDraft.mock.calls[0][0](draft);
+    expect(next).toMatchObject({ connectorId: "cn_fj", useOverride: true, containerPath: "", remoteContainerId: "" });
 });
 
 it("switching to GitLab asks for a project on that host", () => {

@@ -258,6 +258,10 @@ def _m100_anchor_design_key(conn) -> None:
     )
 
 
+def _m101_remote_hint_issue_number(conn) -> None:
+    conn.execute("ALTER TABLE remote_hints ADD COLUMN IF NOT EXISTS external_number TEXT")
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (0, "base_tables", create_base_tables),
     (1, "identity_revisions_tombstones", _m001_identity_revisions_tombstones),
@@ -278,6 +282,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (15, "comment_reactions", comment_social.apply_schema),
     (16, "actor_columns", _m016_actor_columns),
     (100, "anchor_design_key", _m100_anchor_design_key),
+    (101, "remote_hint_issue_number", _m101_remote_hint_issue_number),
 ]
 
 

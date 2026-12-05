@@ -228,6 +228,49 @@ class InboundPostgresTests(unittest.TestCase):
     def _audit(self, action: str, detail: dict) -> None:
         self.audit_events.append((action, detail))
 
+    def test_unrelated_github_issue_leaves_pending_thread_open(self) -> None:
+        self._seed_project(project_id="waiting", comment_id="cp", thread_id="ttp",
+                           external_id="pending", external_number=None)
+        hint = self._enqueue_hint(objectKind="issue", event="closed")
+        result = fetch_then_apply_hint(
+            self.conn, hint,
+            fetcher=CallableFetcher(issue=lambda *_: _remote_issue(body="Unrelated", state="closed")),
+        )
+        self.assertEqual(result.outcome, "ignored_marker")
+        self.assertEqual(result.detail["threadCount"], 0)
+        row = self.conn.execute("SELECT status FROM comments WHERE id = 'cp'").fetchone()
+        self.assertEqual(row["status"], "OPEN")
+
+    def test_forgejo_issue_and_reply_use_distinct_id_and_number(self) -> None:
+        self._seed_project(project_id="first", comment_id="c1", thread_id="tt1",
+                           external_id="17", external_number="1")
+        self._seed_project(project_id="second", comment_id="c17", thread_id="tt17",
+                           external_id="45", external_number="17")
+        self._seed_project(project_id="pending", comment_id="cp", thread_id="ttp",
+                           external_id="pending", external_number=None)
+        issue = _remote_issue(body="Issue 17", state="closed").model_copy(
+            update={"externalId": "45", "number": 17}
+        )
+        reply = _remote_comment(body="Reply to issue 17").model_copy(
+            update={"externalId": "", "externalNumber": 17}
+        )
+
+        def fetch_issue(_connector, _container, number):
+            self.assertEqual(number, "17")
+            return issue
+
+        fetcher = CallableFetcher(issue=fetch_issue, comment=lambda *_: reply, provider="forgejo")
+        for kind in ("issue", "comment"):
+            hint = self._enqueue_hint(objectKind=kind, externalId="45", externalNumber="17")
+            self.assertEqual(hint["external_number"], "17")
+            result = fetch_then_apply_hint(self.conn, hint, fetcher=fetcher)
+            self.assertEqual(result.detail["threadCount"], 1)
+        statuses = self.conn.execute("SELECT id, status FROM comments ORDER BY id").fetchall()
+        self.assertEqual([(r["id"], r["status"]) for r in statuses],
+                         [("c1", "OPEN"), ("c17", "RESOLVED"), ("cp", "OPEN")])
+        replies = self.conn.execute("SELECT comment_id FROM comment_replies WHERE content = %s", (reply.body,)).fetchall()
+        self.assertEqual([r["comment_id"] for r in replies], ["c17"])
+
     def test_f4_external_author_reply(self) -> None:
         self._seed_project(project_id="prj_a", comment_id=COMMENT_ID, thread_id="tt_a")
         body = "Also fixed the N side."
