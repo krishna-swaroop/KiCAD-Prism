@@ -26,7 +26,7 @@ VERSION = 1
 FRAME = "system root frame, right-handed, mm; pose z = mating normal, x = key"
 
 COMPONENT_COLUMNS = (
-    "end", "occurrence", "connector", "subport", "status", "board_mpn", "housing", "contact", "backshell",
+    "end", "ref", "occurrence", "connector", "subport", "status", "board_mpn", "housing", "contact", "backshell",
     "assembly", "origin_x", "origin_y", "origin_z", "normal_x", "normal_y", "normal_z", "key_x", "key_y", "key_z",
 )
 
@@ -47,6 +47,7 @@ def connectors(h: Mapping[str, Any]) -> list[dict[str, Any]]:
         bound = end.get("status") != "unbound"
         out.append({
             "end": end["id"],
+            "ref": harness_docs.ref(h, end["id"]),
             "occurrence": (end.get("occurrence") or end.get("occ")) if bound else None,
             "connector": end.get("conn") if bound else None,
             "subport": end.get("subport"),
@@ -82,7 +83,7 @@ def component_rows(document: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     rows = []
     for c in document["connectors"]:
-        row = {k: c.get(k) for k in COMPONENT_COLUMNS[:10]}
+        row = {k: c.get(k) for k in COMPONENT_COLUMNS[:11]}
         pose = c.get("pose") or {}
         for name in ("origin", "normal", "key"):
             values = pose.get(name) or [None, None, None]

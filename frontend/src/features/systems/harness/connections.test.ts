@@ -41,6 +41,15 @@ describe("connections rows", () => {
     expect(w3.mismatch).toBe("+5V / VBAT");
   });
 
+  it("labels and sorts wires by their designators (F16), ids while there are none", () => {
+    const refs = { ...shown, designators: { w10: "W1", w2: "W3", w3: "W2" } } as unknown as ViewHarness;
+    const rows = connRows(refs);
+    expect(rows.map((r) => r.ref)).toEqual(["W1", "W3", "W2"]);
+    expect(rows[0].twisted).toEqual(["W3"]);
+    expect(sortRows(rows, { column: "id", descending: false }).map((r) => r.id)).toEqual(["w10", "w3", "w2"]);
+    expect(connRows(shown).map((r) => r.ref)).toEqual(["w10", "w2", "w3"]);
+  });
+
   it("sorts numerically by id, by length with blanks last, either way", () => {
     const rows = connRows(shown);
     expect(sortRows(rows, { column: "id", descending: false }).map((r) => r.id)).toEqual(["w2", "w3", "w10"]);

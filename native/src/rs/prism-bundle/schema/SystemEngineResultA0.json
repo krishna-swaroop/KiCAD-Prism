@@ -906,6 +906,14 @@
                     "type": "string",
                     "description": "The harness name."
                 },
+                "numbering": {
+                    "$ref": "#/$defs/SystemHarnessNumbering",
+                    "description": "How the designators are numbered (F16)."
+                },
+                "designators": {
+                    "$ref": "#/$defs/RecordString",
+                    "description": "Designators (F16): the keys are the harness's port, node, bundle, wire and cable ids, the values `C1`, `W3`, `CB1`…, keys in id order."
+                },
                 "ends": {
                     "type": "array",
                     "items": {
@@ -959,6 +967,8 @@
             "required": [
                 "id",
                 "name",
+                "numbering",
+                "designators",
                 "ends",
                 "nodes",
                 "bundles",
@@ -1937,6 +1947,21 @@
                 "not": {}
             },
             "description": "Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n."
+        },
+        "SystemHarnessNumbering": {
+            "type": "string",
+            "enum": [
+                "static",
+                "position"
+            ],
+            "description": "How a harness numbers its designators (F16)."
+        },
+        "RecordString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "string"
+            }
         },
         "SystemHarnessEnd": {
             "type": "object",
@@ -2927,13 +2952,6 @@
                 "pin-map"
             ],
             "description": "How an authored mapping joins pins (D35)."
-        },
-        "RecordString": {
-            "type": "object",
-            "properties": {},
-            "unevaluatedProperties": {
-                "type": "string"
-            }
         },
         "SystemKeyRelation": {
             "type": "string",

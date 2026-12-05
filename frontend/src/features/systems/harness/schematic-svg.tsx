@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
-import type { ViewHarness } from "../api";
+import { designator, type ViewHarness } from "../api";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
 import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
@@ -27,7 +27,7 @@ export interface SchematicDisplay {
 const NONE = "none";
 
 function WireMark({ wire, selected, dim, dashed, ids, bends }: {
-  wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: boolean; bends: boolean;
+  wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean;
 }) {
   const d = roundedPath(wire.points);
   const width = selected ? 4.5 : 3;
@@ -40,7 +40,7 @@ function WireMark({ wire, selected, dim, dashed, ids, bends }: {
       <path d={d} fill="none" stroke={wire.black ? "#000" : wire.colour} strokeWidth={width} strokeDasharray={dash} />
       {wire.stripe ? <path d={d} fill="none" stroke={wire.stripe} strokeWidth={width / 2.5} strokeDasharray="6 6" /> : null}
       {ids ? (
-        <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{wire.id}</text>
+        <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{ids}</text>
       ) : null}
       {selected && bends ? wire.waypoints.map((p, i) => (
         <rect key={i} data-waypoint={i} x={p.x - BEND_R} y={p.y - BEND_R} width={BEND_R * 2} height={BEND_R * 2}
@@ -142,7 +142,7 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
       {display.parts && node.housing ? (
         <text x={NODE_W - 28} y={19.5} fontSize={10} textAnchor="end" className="fill-muted-foreground">{node.housing}</text>
       ) : null}
-      {display.ids ? <text x={NODE_W - 28} y={-6} fontSize={10} textAnchor="end" className="fill-muted-foreground">{node.end}</text> : null}
+      {display.ids ? <text x={NODE_W - 28} y={-6} fontSize={10} textAnchor="end" className="fill-muted-foreground">{designator(shown, node.end)}</text> : null}
       {/* Mate mark: this cable connector mates the board connector it is bound to. */}
       <path d={`M${NODE_W - 20},15 h4 M${NODE_W - 12},15 h4 M${NODE_W - 16},11 v8 M${NODE_W - 12},11 v8`}
         strokeWidth={1.4} className="stroke-muted-foreground" />
@@ -208,7 +208,7 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
         <>
           {sch.wires.map((wire) => (
             <WireMark key={wire.id} wire={wire} selected={item === wire.id} dim={dim(wire.id)}
-              dashed={display.dashUnrouted && !wire.routed} ids={display.ids} bends={canEdit} />
+              dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit} />
           ))}
           {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
         </>

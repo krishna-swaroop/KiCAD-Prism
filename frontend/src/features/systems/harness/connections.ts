@@ -2,7 +2,7 @@
  * The Connections and Parts views' rows (HB-5), from `ViewHarness`: one row per wire with short
  * endpoints, its twin wires, its group and one net; the BOM in harness.design's categories.
  */
-import type { ViewHarness, ViewHarnessBomLine, ViewHarnessWireEnd, WireColour } from "../api";
+import { designator, type ViewHarness, type ViewHarnessBomLine, type ViewHarnessWireEnd, type WireColour } from "../api";
 
 export interface Endpoint {
   /** `J201.1` */
@@ -15,6 +15,8 @@ export interface Endpoint {
 
 export interface ConnRow {
   id: string;
+  /** Its designator (F16), `W3`. */
+  ref: string;
   colour: WireColour | null;
   awg: number | null;
   part: string | null;
@@ -57,10 +59,10 @@ export function connRows(shown: ViewHarness): ConnRow[] {
     const typed = w.signalTyped ? w.signal : null;
     const groups = [...new Set(w.segments.flatMap((s) => (s.assembly ? [assembly.get(s.assembly) ?? s.assembly] : [])))];
     return {
-      id: w.id, colour: w.colour, awg: w.awg, part: w.type,
+      id: w.id, ref: designator(shown, w.id), colour: w.colour, awg: w.awg, part: w.type,
       from: endpoint(w.a, occurrence.get(w.a.end) ?? w.a.occ, typed), to: endpoint(w.b, occurrence.get(w.b.end) ?? w.b.occ, typed),
       cable: w.cable?.label ?? "",
-      twisted: w.cable ? shown.wires.flatMap((t) => (t.cable?.id === w.cable?.id && t.id !== w.id ? [t.id] : [])) : [],
+      twisted: w.cable ? shown.wires.flatMap((t) => (t.cable?.id === w.cable?.id && t.id !== w.id ? [designator(shown, t.id)] : [])) : [],
       group: groups.join(" + "),
       net: na ?? nb ?? short(w.net),
       mismatch: na && nb && key(na) !== key(nb) ? `${na} / ${nb}` : null,
@@ -79,7 +81,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 
 function sortKey(row: ConnRow, column: ConnColumn): string | number | null {
   switch (column) {
-    case "id": return row.id;
+    case "id": return row.ref;
     case "conductor": return row.colour ? `${row.colour.base} ${row.awg ?? ""}` : null;
     case "part": return row.part;
     case "from": return row.from.label;

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 mod bom;
 mod cables;
 mod checks;
+mod designators;
 mod parts;
 pub(crate) mod section;
 mod splices;
@@ -865,6 +866,8 @@ fn harness(
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
+        numbering: h.numbering.unwrap_or(crate::harness::Numbering::Static),
+        designators: designators::designators(h, &cx.document.layout),
         ends,
         nodes,
         bundles,

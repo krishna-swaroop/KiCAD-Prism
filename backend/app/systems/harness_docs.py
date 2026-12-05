@@ -27,7 +27,7 @@ from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
 
 #: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
-VERSION = 3
+VERSION = 4
 #: The drawing's pages, in the order they print.
 PAGES = ("formboard", "connectors", "wires", "bom")
 #: Sheet sizes a drawing may take (landscape).
@@ -36,7 +36,7 @@ FORMATS = ("json", "csv")
 TITLE = "HARNESS DRAWING"
 
 WIRE_COLUMNS = (
-    "wire", "signal", "from_occurrence", "from_connector", "from_cavity", "from_pin_name",
+    "wire", "ref", "signal", "from_occurrence", "from_connector", "from_cavity", "from_pin_name",
     "to_occurrence", "to_connector", "to_cavity", "to_pin_name", "awg", "colour", "type", "cable",
     "length_mm", "length_source", "route", "segments",
 )
@@ -148,6 +148,12 @@ def _cavity(end: Mapping[str, Any]) -> str:
     return end["cavity"] or end.get("termination") or ""
 
 
+def ref(h: Mapping[str, Any], item: str) -> str:
+    """The item's designator (F16: ``C1``, ``W3``…), else its id."""
+
+    return str((h.get("designators") or {}).get(item) or item)
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     """One row per wire, in the harness's order, with both ends' pins and its derived length."""
 
@@ -156,7 +162,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     for wire in h.get("wires") or []:
         a, b = wire["a"], wire["b"]
         rows.append({
-            "wire": wire["id"], "signal": wire.get("signal") or "",
+            "wire": wire["id"], "ref": ref(h, wire["id"]), "signal": wire.get("signal") or "",
             "from_occurrence": names.get(a["occ"], a["occ"]), "from_connector": a["conn"],
             "from_cavity": _cavity(a), "from_pin_name": _pin_name(a),
             "to_occurrence": names.get(b["occ"], b["occ"]), "to_connector": b["conn"],
@@ -175,7 +181,7 @@ def bom_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{
         "assembly": line.get("assembly"), "kind": line["kind"], "mpn": line.get("mpn"),
         "quantity": line["quantity"], "unit": line["unit"], "awg": line.get("awg"),
-        "colour": line.get("colour"), "refs": list(line.get("refs") or []),
+        "colour": line.get("colour"), "refs": [ref(h, r) for r in line.get("refs") or []],
         "unknown_length": int(line.get("unknownLength") or 0),
     } for line in h.get("bom") or []]
 
@@ -220,7 +226,7 @@ def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
 def _wire_table_rows(h: Mapping[str, Any], *, sourced: bool = False) -> tuple[tuple[str, ...], ...]:
     names = _occurrences(h)
     return tuple(
-        (w["id"], _wire_end(names, w["a"]), _wire_end(names, w["b"]), w.get("signal") or "",
+        (ref(h, w["id"]), _wire_end(names, w["a"]), _wire_end(names, w["b"]), w.get("signal") or "",
          _text(w.get("awg")), colour_name(w.get("colour")),
          _number(w.get("lengthMm")) + (" mm" if w.get("lengthMm") is not None else ""))
         + ((length_source(w),) if sourced else ())
@@ -248,10 +254,10 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
             wire = wires.get(cavity.get("wire") or "")
             if wire is None:
                 continue
-            rows.append((_text(cavity.get("number")), wire.get("signal") or "", wire["id"],
+            rows.append((_text(cavity.get("number")), wire.get("signal") or "", ref(h, wire["id"]),
                          colour_name(wire.get("colour")), _text(wire.get("awg"))))
         parts = " · ".join(p for p in (end.get("housing"), end.get("contact")) if p)
-        title = f"{end['id'].upper()} · {_end_label(h, end['id'])}" + (f" · {parts}" if parts else "")
+        title = f"{ref(h, end['id'])} · {_end_label(h, end['id'])}" + (f" · {parts}" if parts else "")
         out.append(Table(columns=_CONNECTOR, widths=_CONNECTOR_WIDTHS, title=title,
                          rows=tuple(rows) or (("—", "No wires", "", "", ""),)))
     return out
@@ -319,7 +325,7 @@ def _label(end: Mapping[str, Any] | None, node: Mapping[str, Any] | None, point:
     """A boxed point's two lines: an end's connector and parts, a patch's name and its pair."""
 
     if end is not None:
-        return (f"{point.upper()} {end.get('occurrence') or end['occ']} {end['conn']}",
+        return (f"{point} {end.get('occurrence') or end['occ']} {end['conn']}",
                 " · ".join(p for p in (end.get("housing"), end.get("contact")) if p))
     if node is not None and node["kind"] == "patch":
         return f"{node['name']} (PATCH)", " / ".join(p for p in (node.get("plug"), node.get("receptacle")) if p)
@@ -335,7 +341,7 @@ def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str,
     placed, points = _tree(h)
     ends = {e["id"]: e for e in h.get("ends") or []}
     nodes = {n["id"]: n for n in h.get("nodes") or []}
-    labels = {p: _label(ends.get(p), nodes.get(p), p) for p in points}
+    labels = {p: _label(ends.get(p), nodes.get(p), ref(h, p)) for p in points}
     half = max((_box_width(*labels[p]) for p in points), default=30.0) / 2
     area = Rect(body.x + half + 6.0, body.y + 14.0, max(body.width - 2 * half - 12.0, 1.0), body.height - 28.0)
     depth = max((d for d, _ in placed.values()), default=0)

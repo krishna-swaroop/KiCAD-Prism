@@ -24,8 +24,21 @@ pub struct Harness {
     /// Cables and twisted groups (F7); a wire names its cable and core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cables: Vec<Cable>,
+    /// How designators are numbered (F16); unset is static.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbering: Option<Numbering>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired_ids: Vec<String>,
+}
+
+/// How a harness numbers its designators (F16).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Numbering {
+    /// In the order things were added.
+    Static,
+    /// By place on the harness schematic.
+    Position,
 }
 
 impl Harness {

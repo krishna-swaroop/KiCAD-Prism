@@ -1878,10 +1878,12 @@ pub struct SystemFindingsDelta {
 ///    "bom",
 ///    "bundles",
 ///    "cables",
+///    "designators",
 ///    "ends",
 ///    "id",
 ///    "name",
 ///    "nodes",
+///    "numbering",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -1913,6 +1915,10 @@ pub struct SystemFindingsDelta {
 ///        "$ref": "#/$defs/SystemHarnessCable"
 ///      }
 ///    },
+///    "designators": {
+///      "description": "Designators (F16): the keys are the harness's port, node, bundle, wire and cable ids, the values `C1`, `W3`, `CB1`…, keys in id order.",
+///      "$ref": "#/$defs/RecordString"
+///    },
 ///    "ends": {
 ///      "description": "Ends, in document order.",
 ///      "type": "array",
@@ -1935,6 +1941,10 @@ pub struct SystemFindingsDelta {
 ///        "$ref": "#/$defs/SystemHarnessNode"
 ///      }
 ///    },
+///    "numbering": {
+///      "description": "How the designators are numbered (F16).",
+///      "$ref": "#/$defs/SystemHarnessNumbering"
+///    },
 ///    "wires": {
 ///      "description": "Wires, in document order.",
 ///      "type": "array",
@@ -1954,6 +1964,10 @@ pub struct SystemHarness {
     pub id: ::std::string::String,
     ///The harness name.
     pub name: ::std::string::String,
+    ///How the designators are numbered (F16).
+    pub numbering: SystemHarnessNumbering,
+    ///Designators (F16): the keys are the harness's port, node, bundle, wire and cable ids, the values `C1`, `W3`, `CB1`…, keys in id order.
+    pub designators: RecordString,
     ///Ends, in document order.
     pub ends: ::std::vec::Vec<SystemHarnessEnd>,
     ///Breakouts and patch connectors, in document order.
@@ -3057,6 +3071,79 @@ pub struct SystemHarnessNode {
     pub used: Count,
     ///A patch's two assemblies, in order plug side first; a breakout's or splice's one.
     pub assemblies: ::std::vec::Vec<::std::string::String>,
+}
+///How a harness numbers its designators (F16).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a harness numbers its designators (F16).",
+///  "type": "string",
+///  "enum": [
+///    "static",
+///    "position"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessNumbering {
+    #[serde(rename = "static")]
+    Static,
+    #[serde(rename = "position")]
+    Position,
+}
+impl ::std::fmt::Display for SystemHarnessNumbering {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Static => f.write_str("static"),
+            Self::Position => f.write_str("position"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessNumbering {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "static" => Ok(Self::Static),
+            "position" => Ok(Self::Position),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessNumbering {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessNumbering {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessNumbering {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///A pad centre, `[x, y]` in mm.
 ///

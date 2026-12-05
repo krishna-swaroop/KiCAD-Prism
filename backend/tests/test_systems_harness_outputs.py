@@ -68,6 +68,7 @@ def harness_view(wires: int = 2) -> dict:
                 {"assembly": "A1", "kind": "wire", "mpn": None, "quantity": 340.0, "unit": "mm", "awg": 26,
                  "colour": "white/orange", "refs": ["w1", "w2"], "unknownLength": 1}],
     }
+    h["designators"] = {"e1": "C1", "e2": "C2", "n1": "BP1", "w1": "W1", "w2": "W2"}
     return {**view(), "harnesses": [h]}
 
 
@@ -75,6 +76,9 @@ class HarnessLayoutTests(unittest.TestCase):
     def test_the_wire_list_has_both_pins_and_the_derived_length(self) -> None:
         rows = harness_docs.wire_rows(harness_docs.harness(harness_view(), "h1"))
         self.assertEqual(rows[0]["from_occurrence"], "OBC")
+        self.assertEqual((rows[0]["wire"], rows[0]["ref"]), ("w1", "W1"))
+        refs = [r["refs"] for r in harness_docs.bom_rows(harness_docs.harness(harness_view(), "h1"))]
+        self.assertEqual(refs, [["C1"], ["W1", "W2"]])
         self.assertEqual((rows[0]["from_pin_name"], rows[0]["to_pin_name"]), ("P1", ""))
         self.assertEqual((rows[0]["colour"], rows[0]["length_mm"], rows[1]["length_mm"]),
                          ("white/orange", 320.0, None))
@@ -112,7 +116,7 @@ class HarnessLayoutTests(unittest.TestCase):
     def test_the_bom_is_the_engine_count(self) -> None:
         rows = harness_docs.bom_rows(harness_docs.harness(harness_view(), "h1"))
         self.assertEqual(rows[1], {"assembly": "A1", "kind": "wire", "mpn": None, "quantity": 340.0, "unit": "mm",
-                                   "awg": 26, "colour": "white/orange", "refs": ["w1", "w2"], "unknown_length": 1})
+                                   "awg": 26, "colour": "white/orange", "refs": ["W1", "W2"], "unknown_length": 1})
 
     def test_the_nx_package_has_poses_cavities_wires_and_parts(self) -> None:
         h = harness_view()["harnesses"][0]
@@ -141,9 +145,9 @@ class HarnessLayoutTests(unittest.TestCase):
             self.assertEqual(sorted(zf.namelist()), ["components.csv", "connections.csv", "harness.json"])
             self.assertEqual(json.loads(zf.read("harness.json"))["release"], 3)
             components = list(csv.DictReader(io.StringIO(zf.read("components.csv").decode())))
-            self.assertEqual([(r["end"], r["housing"], r["origin_x"]) for r in components],
-                             [("e1", "HSG-1", ""), ("e2", "", "")])
-            self.assertTrue(zf.read("connections.csv").decode().startswith("wire,signal,from_occurrence"))
+            self.assertEqual([(r["end"], r["ref"], r["housing"], r["origin_x"]) for r in components],
+                             [("e1", "C1", "HSG-1", ""), ("e2", "C2", "", "")])
+            self.assertTrue(zf.read("connections.csv").decode().startswith("wire,ref,signal,from_occurrence"))
 
     def test_an_unknown_harness_is_not_found(self) -> None:
         with self.assertRaises(harness_docs.HarnessNotFound):
@@ -152,7 +156,7 @@ class HarnessLayoutTests(unittest.TestCase):
     def test_the_icd_has_a_table_per_harness_before_the_findings(self) -> None:
         tables = icd.tables(document(harness_view()))
         self.assertEqual(tables[-2].title, "HARNESS OBC to EPS · OBC J1 ↔ EPS J4")
-        self.assertEqual(tables[-2].rows[0], ("w1", "OBC J1.1", "EPS J4.1", "S1", "26", "white/orange", "320 mm"))
+        self.assertEqual(tables[-2].rows[0], ("W1", "OBC J1.1", "EPS J4.1", "S1", "26", "white/orange", "320 mm"))
         rows = list(csv.DictReader(io.StringIO(icd.csv_text(document(harness_view())))))
         harness_rows = [r for r in rows if r["section"] == "harness"]
         self.assertEqual((harness_rows[0]["table"], harness_rows[0]["b_connector"]), ("h1/w1", "J4"))
@@ -165,7 +169,7 @@ class HarnessLayoutTests(unittest.TestCase):
             short = harness_docs.drawing(context, h)
             long = harness_docs.drawing(context, harness_docs.harness(harness_view(wires=300), "h1"))
         texts = [e.value for e in board.elements if hasattr(e, "value")]
-        self.assertIn("E1 OBC J1", texts)
+        self.assertIn("C1 OBC J1", texts)
         self.assertIn("b2 · length?", texts)
         self.assertIn("b1 · 100 mm (typed)", texts)
         pages = lambda pdf: len(re.findall(rb"/Type\s*/Page[^s]", pdf))  # noqa: E731

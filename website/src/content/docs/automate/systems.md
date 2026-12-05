@@ -97,8 +97,8 @@ The Connections view is the wiring table: one row per wire with its colour, gaug
 
 | Op | Fields | What it does |
 |---|---|---|
-| `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check |
-| `set-harness`, `remove-harness` | `harness`, then `name` or `defaults` | changes or removes a harness |
+| `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check; optional `numbering` (`static`, the default, or `position`) sets how designators count |
+| `set-harness`, `remove-harness` | `harness`, then `name`, `defaults` or `numbering` | changes or removes a harness |
 | `restore-harness` | `harness`, `snapshot` (the harness as the document held it), optional `layout` and `layout3d` (its `harness/…` entries) | puts the harness and its layout back as the snapshot had them, as a new revision: undo and redo; ids it brings back stop being retired, ids it drops retire |
 | `add-harness-end` | `harness`, `id`, optional `occ`, `conn`, `subport`, `side` (`left`, `right`) | adds a port, bound when `occ` and `conn` are given; a connector ends one harness unless every end on it binds a different sub-port, and it isn't also mated |
 | `bind-harness-end` | `harness`, `end`, `occ`, `conn`, optional `subport` | binds a port to a connector or sub-port; its wires keep their cavities |
@@ -209,10 +209,10 @@ Each end lists `proposals`: housings the catalog pairs with the board connector,
 
 | Route | Gives |
 | --- | --- |
-| `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, cable (`CB1.2`), route, segments, length and its source |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: its id and designator (`ref`), both ends with their pin names, signal, gauge, colour, type, cable (`CB1.2`), route, segments, length and its source |
 | `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it; a jacketed cable is one line per assembly as long as its longest core there, and its cores aren't counted as wire; contacts are counted per wired cavity by part; accessories are one line per part; a covering is as long as its bundle |
 | `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?, pages?, size?, drawing_number?, author?, approver?, nets?}` | queues a PDF: the formboard (each bundle with the length used and its source), a connector table per end, the wire list and the BOM. `pages` picks which of `formboard`, `connectors`, `wires`, `bom` print; `size` is `A4`, `A3` (default) or `A2`, landscape; `drawing_number`, `author` and `approver` go in the title block; `nets` lists only the wires on those nets in the connector tables and the wire list. Poll the job, then download its artifact |
-| `GET /api/v1/systems/{id}/harnesses/{hid}/nx?format=json\|zip&release=N` | the exchange package for NX: each port's connector with its board part, housing, contact, backshell, accessories, cavities (with each wired cavity's contact) and pose, plus the wire list and BOM. `zip` holds `harness.json`, `connections.csv` and `components.csv` |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/nx?format=json\|zip&release=N` | the exchange package for NX: each port's designator (`ref`) and connector with its board part, housing, contact, backshell, accessories, cavities (with each wired cavity's contact) and pose, plus the wire list and BOM. `zip` holds `harness.json`, `connections.csv` and `components.csv` |
 
 Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
 

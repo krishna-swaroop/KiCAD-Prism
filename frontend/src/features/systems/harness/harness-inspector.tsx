@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 
-import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
+import { designator, type DocumentHarness, type FreePose, type HarnessNumbering, type ViewFinding, type ViewHarness, type ViewHarnessWire } from "../api";
 import { PoseGrid } from "../pose-fields";
 import { CableFields } from "./cable-fields";
 import { CrossSection } from "./cross-section";
@@ -18,6 +18,7 @@ import { WireEnd } from "./wire-ends";
 type Op = Record<string, unknown>;
 const NODE_KIND: Record<string, string> = { patch: "Patch", splice: "Splice" };
 const GAUGES = [16, 18, 20, 22, 24, 26, 28, 30];
+const NUMBERING: HarnessNumbering[] = ["static", "position"];
 const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
 
 function length(mm: number | null | undefined): string {
@@ -183,13 +184,15 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onCommit={(type) => apply({ op: "set-harness", defaults: { ...harness.defaults, type: type ?? undefined } })} />
         <LengthField label="End allowance (mm)" value={harness.defaults?.endAllowanceMm} disabled={!canEdit}
           onCommit={(mm) => apply({ op: "set-harness", defaults: { ...harness.defaults, endAllowanceMm: mm ?? undefined } })} />
+        <Choice label="Numbering" value={harness.numbering ?? "static"} options={NUMBERING} disabled={!canEdit}
+          onChange={(numbering) => apply({ op: "set-harness", numbering: numbering ?? "static" })} />
         <Heading>{`Assemblies · ${shown?.assemblies.length ?? 0}`}</Heading>
         <ul className="space-y-0.5 text-xs">
           {(shown?.assemblies ?? []).map((a) => (
             <li key={a.id} className="flex gap-2">
               <span className="font-mono">{a.name}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {[...a.ends, ...a.nodes].map((id) => id.toUpperCase()).join(" ")}
+                {[...a.ends, ...a.nodes].map((id) => (shown ? designator(shown, id) : id)).join(" ")}
               </span>
             </li>
           ))}

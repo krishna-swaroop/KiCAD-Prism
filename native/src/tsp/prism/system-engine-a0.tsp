@@ -1526,6 +1526,12 @@ model SystemHarness {
   /** The harness name. */
   name: string;
 
+  /** How the designators are numbered (F16). */
+  numbering: SystemHarnessNumbering;
+
+  /** Designators (F16): the keys are the harness's port, node, bundle, wire and cable ids, the values `C1`, `W3`, `CB1`…, keys in id order. */
+  designators: Record<string>;
+
   /** Ends, in document order. */
   ends: SystemHarnessEnd[];
 
@@ -1842,6 +1848,15 @@ model SystemHarnessWireEnd {
 
   /** The pin; null when the connector has no such pin. */
   pin: SystemPin | null;
+}
+
+/** How a harness numbers its designators (F16). */
+enum SystemHarnessNumbering {
+  /** In the order things were added. */
+  static,
+
+  /** By place on the harness schematic: top to bottom, then left to right. */
+  position,
 }
 
 /** A wire end that takes no cavity. */

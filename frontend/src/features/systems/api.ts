@@ -73,6 +73,7 @@ export interface HarnessWireEnd {
 export interface DocumentHarness {
   id: string;
   name: string;
+  numbering?: HarnessNumbering;
   defaults?: { awg?: number; type?: string; endAllowanceMm?: number };
   /** The block's ports (D-H1): unbound until `occ` and `conn` are set; `subport` shares a connector (D-H11). */
   ends: {
@@ -314,6 +315,17 @@ export interface ViewHarness {
   cables: { id: string; name: string; jacket: boolean; shield: boolean; mpn: string | null;
     cores: { core: string; wire: string }[]; lengthMm: number | null }[];
   bom: ViewHarnessBomLine[];
+  /** How designators count (F16): in added order or by schematic place. */
+  numbering?: HarnessNumbering;
+  /** Designators by id (F16): C1, W3, CB1, BP1… */
+  designators?: Record<string, string>;
+}
+
+export type HarnessNumbering = "static" | "position";
+
+/** The designator shown for a harness item (F16), its id while the view has none. */
+export function designator(shown: Pick<ViewHarness, "designators">, id: string): string {
+  return shown.designators?.[id] ?? id;
 }
 
 /** A bundle's cross section (F12): members packed in a circle, mm about its centre, largest first. */

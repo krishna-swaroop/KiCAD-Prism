@@ -2,8 +2,8 @@
 
 use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
-    Accessory, AccessoryKind, Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side,
-    Termination, Via, Wire, WireEnd, route,
+    Accessory, AccessoryKind, Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind,
+    Numbering, Side, Termination, Via, Wire, WireEnd, route,
 };
 use cables::{make_cable, remove_cable, set_cable, set_wire_cable};
 use parts::{set_bundle_covering, set_cavity_contact, set_end_accessory};
@@ -383,6 +383,7 @@ fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
         bundles: Vec::new(),
         wires: Vec::new(),
         cables: Vec::new(),
+        numbering: optional(op, "numbering", numbering)?.flatten(),
         retired_ids: Vec::new(),
     });
     Ok(())
@@ -400,7 +401,15 @@ fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
             defaults(v)?
         };
     }
+    if let Some(v) = optional(op, "numbering", numbering)? {
+        b.doc.harnesses[at].numbering = v;
+    }
     Ok(())
+}
+
+fn numbering(value: &Value) -> Step<Numbering> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| reject("invalid", "numbering must be static or position"))
 }
 
 fn remove_harness(b: &mut Batch<'_>, op: &Op) -> Step {

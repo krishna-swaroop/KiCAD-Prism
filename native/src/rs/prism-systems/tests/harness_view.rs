@@ -96,6 +96,39 @@ fn a_typed_signal_names_the_wire_until_it_is_cleared() {
 }
 
 #[test]
+fn designators_count_per_kind_in_added_order_or_by_schematic_place() {
+    let third = json!([{ "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e2", "cavity": "A05" },
+                         "b": { "end": "e1", "cavity": "A05" } }]);
+    let (doc, sources) = harnessed(third.clone());
+    let h = &view(&doc, &sources)["harnesses"][0];
+    assert_eq!(h["numbering"], "static");
+    let d = &h["designators"];
+    assert_eq!(
+        (&d["e1"], &d["e2"], &d["n1"], &d["b2"]),
+        (&json!("C1"), &json!("C2"), &json!("BP1"), &json!("B2"))
+    );
+    assert_eq!(
+        (&d["w1"], &d["w2"], &d["w3"]),
+        (&json!("W1"), &json!("W2"), &json!("W3"))
+    );
+    // Position: e2 sits above e1, so it is C1 and its wire comes first.
+    let mut batch = third.as_array().unwrap().clone();
+    batch.push(json!({ "op": "set-harness", "harness": "h1", "numbering": "position" }));
+    batch.push(json!({ "op": "set-layout", "items": {
+        "h1/e1": { "sch": { "x": 120, "y": 300 } }, "h1/e2": { "sch": { "x": 760, "y": 100 } } } }));
+    let (doc, sources) = harnessed(json!(batch));
+    assert_eq!(doc["harnesses"][0]["numbering"], "position");
+    let h = &view(&doc, &sources)["harnesses"][0];
+    let d = &h["designators"];
+    assert_eq!((&d["e2"], &d["e1"]), (&json!("C1"), &json!("C2")));
+    assert_eq!(
+        (&d["w3"], &d["w1"], &d["w2"]),
+        (&json!("W1"), &json!("W2"), &json!("W3"))
+    );
+    assert_eq!(d["n1"], "BP1", "breakouts keep added order");
+}
+
+#[test]
 fn trace_follows_a_net_through_the_harness() {
     let (doc, sources) = harnessed(json!([]));
     let found =
