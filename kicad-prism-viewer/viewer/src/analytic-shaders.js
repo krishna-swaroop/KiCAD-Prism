@@ -1009,7 +1009,7 @@ export const STENCIL_KEEP = keep;
 
 /** Floats and bytes per barrel instance (`struct Barrel` below). */
 export const BARREL_INSTANCE_BYTES = 64;
-export const BARREL_VIEW_BYTES = 112;
+export const BARREL_VIEW_BYTES = 128;
 export const WALL_INSTANCE_BYTES = 48;
 
 /**
@@ -1064,6 +1064,8 @@ struct View {
   edgeColor: vec4f,
   // What covers or plugs a via from one side: the solder mask's colour.
   coverColor: vec4f,
+  // Distance LOD: (halfCanvasHeightPx, lodRadiusPx, 0, 0). lodRadiusPx <= 0 disables LOD.
+  lodParams: vec4f,
 };
 struct Barrel {
   shape: vec4f,
@@ -1124,14 +1126,35 @@ struct BarrelOut {
   @location(2) @interpolate(flat) rot: vec2f,
 };
 
+fn barrelRadiusPx(b: Barrel, z: vec2f) -> f32 {
+  if (view.lodParams.y <= 0.0 || view.lodParams.x <= 0.0) { return 1e9; }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  let clip = globals.viewProjection * vec4f(centre, 1.0);
+  if (clip.w <= 1e-6) { return 1e9; }
+  let vp = globals.viewProjection;
+  let scaleY = length(vec3f(vp[0].y, vp[1].y, vp[2].y));
+  return (b.size.x + b.shape.z) * scaleY * view.lodParams.x / clip.w;
+}
+
+fn useLodBarrel(b: Barrel, z: vec2f) -> bool {
+  if (PICK_PASS != 0u || view.lodParams.y <= 0.0) { return false; }
+  if (b.edge.x != 0.0 || b.edge.y != 0.0) { return false; }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  let viewDir = select(normalize(view.eye.xyz), normalize(centre - view.eye.xyz / view.eye.w), abs(view.eye.w) > 1e-12);
+  // Keep top-down views exact down to tiny radii so open via bores stay crisp.
+  let limit = select(view.lodParams.y, view.lodParams.y * 0.45, abs(viewDir.z) > 0.85);
+  return barrelRadiusPx(b, z) < limit;
+}
+
 @vertex fn vs_barrel(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> BarrelOut {
   let b = barrels[index];
   var out: BarrelOut;
+  let z = span(b);
   // A separated stack draws only the lit nets' barrels exact: the rest are
   // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
-  // Net isolation and hidden-board unplated holes also collapse before rasterization.
+  // Small/distant barrels use the Early-Z cylinder strip (vs_barrel_lod) instead.
   let unlit = !netLit(b.ids.x);
-  if ((PICK_PASS == 0u && ghosted(b)) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+  if ((PICK_PASS == 0u && (ghosted(b) || useLodBarrel(b, z))) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
     out.position = vec4f(0.0);
     out.world = vec3f(0.0);
     out.barrel = index;
@@ -1142,7 +1165,6 @@ struct BarrelOut {
   let corner = cubeCorner(vertex);
   // A little over the tube, so its silhouette never touches the box's edges.
   let half = vec2f(b.shape.z + b.size.x, b.size.x) * 1.01 + vec2f(1e-7);
-  let z = span(b);
   let lift = 1e-7 * sign(z.x - z.y + 1e-12);
   let world = vec3f(
     b.shape.xy + turnCS((corner.xy * 2.0 - 1.0) * half, cs.x, cs.y),
@@ -1204,6 +1226,71 @@ struct GhostOut {
   let light = normalize(globals.lightDirection.xyz);
   let shade = 0.55 + 0.45 * abs(dot(normal, light));
   return vec4f(view.color.rgb * shade, ${GHOST_ALPHA});
+}
+
+struct LodBarrelOut {
+  @builtin(position) position: vec4f,
+  @location(0) across: f32,
+  @location(1) side: vec3f,
+  @location(2) facing: vec3f,
+  @location(3) @interpolate(flat) barrel: u32,
+};
+
+// Distance LOD for small/distant barrels: opaque 6-vertex camera-facing cylinder
+// strip without frag_depth writes so hardware Early-Z / Hi-Z rejects barrels
+// occluded behind solid copper planes and avoids 4x MSAA per-sample raycasting.
+@vertex fn vs_barrel_lod(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> LodBarrelOut {
+  let b = barrels[index];
+  var out: LodBarrelOut;
+  let z = span(b);
+  let unlit = !netLit(b.ids.x);
+  if (!useLodBarrel(b, z) || ghosted(b) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+    out.position = vec4f(0.0);
+    out.across = 0.0;
+    out.side = vec3f(1.0, 0.0, 0.0);
+    out.facing = vec3f(0.0, -1.0, 0.0);
+    out.barrel = index;
+    return out;
+  }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  var toward = select(-view.eye.xyz, view.eye.xyz / view.eye.w - centre, abs(view.eye.w) > 1e-12);
+  toward = vec3f(toward.xy, 0.0);
+  let flat = length(toward) < 1e-12;
+  let facing = select(normalize(toward), vec3f(0.0, -1.0, 0.0), flat);
+  let side = vec3f(-facing.y, facing.x, 0.0);
+  let reach = b.size.x + b.shape.z * abs(dot(vec2f(cos(b.shape.w), sin(b.shape.w)), side.xy));
+  var corners = array<vec2f, 6>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+  let corner = corners[vertex];
+  let world = vec3f(centre.xy + side.xy * corner.x * reach, select(z.y, z.x, corner.y > 0.5));
+  out.position = globals.viewProjection * vec4f(world, 1.0);
+  out.across = corner.x;
+  out.side = side;
+  out.facing = facing;
+  out.barrel = index;
+  return out;
+}
+
+@fragment fn fs_barrel_lod(input: LodBarrelOut) -> @location(0) vec4f {
+  let b = barrels[input.barrel];
+  let u = clamp(input.across, -1.0, 1.0);
+  let normal = normalize(input.side * u + input.facing * sqrt(max(0.0, 1.0 - u * u)));
+  let light = normalize(globals.lightDirection.xyz);
+  if ((b.ids.w & UNPLATED) != 0u) {
+    return vec4f(view.wallColor.rgb * (0.62 + max(dot(normal, light), 0.0) * 0.72), 1.0);
+  }
+  if (view.overlay == 1u) {
+    let value = values[b.ids.x];
+    if (present(value)) {
+      return vec4f(fieldColor(normalized(value)), 1.0);
+    }
+  }
+  var base = view.color.rgb;
+  if (netLit(b.ids.x)) {
+    base = litColor(select(0u, nets[b.ids.x], b.ids.x < arrayLength(&nets))) * 1.25;
+  } else if (globals.hasHighlight > 0.5) {
+    base = mix(base, vec3f(0.12, 0.14, 0.17), 0.58);
+  }
+  return vec4f(base * (0.38 + max(dot(normal, light), 0.0) * 0.72), 1.0);
 }
 
 // Where a ray (origin o, direction d, in the tube's frame) is inside the
@@ -1513,6 +1600,7 @@ struct View {
   padding3: vec2f,
   edgeColor: vec4f,
   coverColor: vec4f,
+  lodParams: vec4f,
 };
 struct Wall {
   ends: vec4f,

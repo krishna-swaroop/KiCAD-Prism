@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, FieldTextureCache, bucketBarrels, bucketEdgeRange, bucketFanBatch, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
 import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
 
@@ -576,4 +576,55 @@ test("slabBackFace culls only the occluded opposite face of a paired copper slab
   // Edge-on inside slab thickness: neither face culled.
   assert.equal(testEye([0, 0, 0.00078, 1], top), false);
   assert.equal(testEye([0, 0, 0.00078, 1], bot), false);
+});
+
+test("wallMinPixels adapts to DPR and skips raymarched skirts during interactive camera motion", () => {
+  const minFor = (canvas, interactive, kind) =>
+    AnalyticRenderer.prototype.wallMinPixels.call({ renderer: { canvas }, context: { interactive } }, kind);
+  assert.equal(minFor({ height: 800, clientHeight: 800 }, false, "region"), WALL_MIN_PIXELS);
+  assert.equal(minFor({ height: 800, clientHeight: 800 }, false, "skirt"), WALL_MIN_PIXELS);
+  assert.equal(minFor({ height: 1600, clientHeight: 800 }, false, "region"), WALL_MIN_PIXELS * 2);
+  assert.ok(minFor({ height: 1600, clientHeight: 800 }, false, "skirt") >= 1.5);
+  assert.equal(minFor({ height: 1600, clientHeight: 800 }, true, "skirt"), Infinity);
+  assert.ok(minFor({ height: 1600, clientHeight: 800 }, true, "region") >= 3.0);
+});
+
+test("writeView encodes barrel distance LOD thresholds and skips LOD on pick or flat views", () => {
+  const writes = [];
+  const renderer = {
+    canvas: { width: 2000, height: 1200, clientHeight: 600 },
+    entries: [],
+    copperColors: new Map(),
+    barrelColor: [0.55, 0.35, 0.16, 1],
+    innerCopperMode: "all",
+  };
+  const stub = {
+    renderer,
+    device: { queue: { writeBuffer(buf, _off, data) { writes.push({ buf, floats: new Float32Array(data.slice ? data.slice(0) : data) }); } } },
+    layerOffsets: "offsets",
+    barrelView: "view",
+    lastLayerOffsets: new Float32Array(256),
+    layerOffsetsUploaded: true,
+    viewScratch: new ArrayBuffer(128),
+    overlay: { mode: 0, range: [0, 1] },
+    slices: [],
+    boardLooks: () => ({}),
+    laminateColor: () => null,
+    boardShown: () => false,
+    edgePlated: false,
+  };
+  const m = perspective(Math.PI / 4, 1, 0.01, 10);
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { interactive: false });
+  const settled = writes.at(-1).floats;
+  assert.equal(settled[28], 600);
+  assert.equal(settled[29], BARREL_LOD_RADIUS_CSS_PX * 2);
+
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { interactive: true });
+  const moving = writes.at(-1).floats;
+  assert.equal(moving[28], 600);
+  assert.equal(moving[29], BARREL_LOD_INTERACTIVE_CSS_PX * 2);
+
+  AnalyticRenderer.prototype.writeView.call(stub, m, null, { flat: new Map() });
+  const flat = writes.at(-1).floats;
+  assert.equal(flat[29], 0);
 });

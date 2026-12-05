@@ -137,6 +137,10 @@ export class FieldTextureCache {
 
 /** Below this many pixels tall, a slab's shape walls are not drawn. */
 export const WALL_MIN_PIXELS = 0.3;
+/** CSS-pixel barrel radius below which distant vias use the Early-Z cylinder strip LOD. */
+export const BARREL_LOD_RADIUS_CSS_PX = 2.5;
+/** Expanded barrel LOD radius (CSS px) during active camera orbit/pan/zoom. */
+export const BARREL_LOD_INTERACTIVE_CSS_PX = 6.0;
 
 const SPATIAL_GRID = 8;
 const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
@@ -531,9 +535,8 @@ function barrelSharedFor(device) {
   return shared;
 }
 
-function auxiliaryPipelineSet(renderer, create) {
+function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount || 1) {
   const { barrelPipelineLayout: layout, barrelModule: module, wallModule } = barrelSharedFor(renderer.device);
-  const samples = renderer.sampleCount || 1;
   const depthFormat = renderer.depthFormat;
   const makeBarrel = (format, pick) => create({
     label: `analytic-barrel${pick ? "-pick" : ""}`,
@@ -559,6 +562,15 @@ function auxiliaryPipelineSet(renderer, create) {
   });
   return {
     barrelColor: makeBarrel(renderer.format, false),
+    barrelLod: create({
+      label: "analytic-barrel-lod",
+      layout,
+      vertex: { module, entryPoint: "vs_barrel_lod" },
+      fragment: { module, entryPoint: "fs_barrel_lod", targets: [{ format: renderer.format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+      multisample: { count: samples },
+    }),
     barrelPick: makeBarrel("rg32uint", true),
     ghost: create({
       label: "analytic-ghost-barrel",
@@ -574,20 +586,20 @@ function auxiliaryPipelineSet(renderer, create) {
   };
 }
 
-function pipelineContext(renderer) {
+function pipelineContext(renderer, samples = renderer.sampleCount || 1) {
   const shared = sharedFor(renderer.device);
   return {
     device: renderer.device,
     depthFormat: renderer.depthFormat,
     stencil: renderer.stencil,
-    samples: renderer.sampleCount || 1,
+    samples,
     layout: shared.layout,
     module: shared.module,
   };
 }
 
-function pipelineKey(renderer) {
-  return `${renderer.format}|${renderer.sampleCount || 1}|${renderer.depthFormat}|${renderer.stencil ? 1 : 0}`;
+function pipelineKey(renderer, samples = renderer.sampleCount || 1) {
+  return `${renderer.format}|${samples}|${renderer.depthFormat}|${renderer.stencil ? 1 : 0}`;
 }
 
 function pipelineCache(device) {
@@ -599,13 +611,13 @@ function pipelineCache(device) {
   return byKey;
 }
 
-function cachedPipelines(renderer) {
-  return pipelineCache(renderer.device).get(pipelineKey(renderer))?.ready || null;
+function cachedPipelines(renderer, samples = renderer.sampleCount || 1) {
+  return pipelineCache(renderer.device).get(pipelineKey(renderer, samples))?.ready || null;
 }
 
-function storePipelines(renderer, pipelines) {
+function storePipelines(renderer, pipelines, samples = renderer.sampleCount || 1) {
   const byKey = pipelineCache(renderer.device);
-  const key = pipelineKey(renderer);
+  const key = pipelineKey(renderer, samples);
   if (!byKey.get(key)?.ready) byKey.set(key, { ready: pipelines, promise: Promise.resolve(pipelines) });
   return pipelines;
 }
@@ -735,6 +747,8 @@ export class AnalyticRenderer {
     this._frustumPlanes = null;
     this._liftMin = 0;
     this._liftMax = 0;
+    this._lodRadiusPx = 0;
+    this.faintBySamples = new Map();
     // Each operation's viewer net id (0 for none), for net glow and isolation.
     this.netsBuffer = this.buffer(new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.fieldCache = new FieldTextureCache(FIELD_CACHE_BYTES);
@@ -831,8 +845,9 @@ export class AnalyticRenderer {
 
   makeBarrelPipelines() {
     this.barrelLayout = barrelSharedFor(this.device).barrelLayout;
-    const aux = this.pipelines.aux || auxiliaryPipelineSet(this.renderer, (d) => this.device.createRenderPipeline(d));
-    this.barrelPipelines = { color: aux.barrelColor, pick: aux.barrelPick };
+    const aux = this.pipelines.aux || auxiliaryPipelineSet(this.renderer, (d) => this.device.createRenderPipeline(d), this.samples);
+    this.pipelines.aux = aux;
+    this.barrelPipelines = { color: aux.barrelColor, lod: aux.barrelLod, pick: aux.barrelPick };
     this.ghostPipeline = aux.ghost;
     this.barrelView = this.device.createBuffer({ label: "analytic-barrel-view", size: BARREL_VIEW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.layerOffsets = this.device.createBuffer({ label: "analytic-layer-offsets", size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -842,6 +857,18 @@ export class AnalyticRenderer {
     this.barrels = null;
     this.wallPipelines = { opaque: aux.wallOpaque, blend: aux.wallBlend };
     this.walls = null;
+  }
+
+  /** Pipeline set matching the active pass sample count (supports 1x interactive <-> 4x settled MSAA). */
+  activeSet(samples = this.renderer?.activeSampleCount || this.samples) {
+    if (!this.renderer || samples === this.samples) return this.pipelines;
+    const cached = cachedPipelines(this.renderer, samples);
+    if (cached) return cached;
+    return storePipelines(this.renderer, {
+      color: this.makePipelines(this.renderer.format, false, samples),
+      pick: this.pipelines.pick,
+      aux: auxiliaryPipelineSet(this.renderer, (d) => this.device.createRenderPipeline(d), samples),
+    }, samples);
   }
 
   /** Side walls of the dielectric slabs, `{ data, count }` (see `planWalls`). */
@@ -870,7 +897,8 @@ export class AnalyticRenderer {
 
   encodeWalls(pass, blended) {
     if (!this.walls) return 0;
-    pass.setPipeline(blended ? this.wallPipelines.blend : this.wallPipelines.opaque);
+    const aux = this.activeSet().aux;
+    pass.setPipeline(blended ? aux.wallBlend : aux.wallOpaque);
     pass.setBindGroup(0, this.walls.bindGroup);
     pass.draw(6, this.walls.count);
     return 1;
@@ -974,6 +1002,17 @@ export class AnalyticRenderer {
     floats[25] = maskRgb[1];
     floats[26] = maskRgb[2];
     floats[27] = 1;
+    const canvas = this.renderer.canvas;
+    const halfH = canvas?.height ? canvas.height * 0.5 : 0;
+    const dpr = canvas?.clientHeight > 0 ? Math.max(1, canvas.height / canvas.clientHeight) : 1;
+    const lodRadiusPx = halfH > 0 && !context.flat
+      ? (context.interactive ? BARREL_LOD_INTERACTIVE_CSS_PX : BARREL_LOD_RADIUS_CSS_PX) * dpr
+      : 0;
+    this._lodRadiusPx = lodRadiusPx;
+    floats[28] = halfH;
+    floats[29] = lodRadiusPx;
+    floats[30] = 0;
+    floats[31] = 0;
     this.device.queue.writeBuffer(this.barrelView, 0, this.viewScratch);
   }
 
@@ -1055,8 +1094,13 @@ export class AnalyticRenderer {
   encodeBarrels(pass, layerOffsets, matrix, pick = false) {
     if (!this.barrels) return 0;
     if (matrix) this.writeView(matrix, layerOffsets, this.context);
-    pass.setPipeline(pick ? this.barrelPipelines.pick : this.barrelPipelines.color);
+    const aux = this.activeSet().aux;
     pass.setBindGroup(0, this.barrels.bindGroup);
+    if (!pick && this._lodRadiusPx > 0 && aux.barrelLod) {
+      pass.setPipeline(aux.barrelLod);
+      this.drawBarrelTiles(pass, GHOST_VERTICES, false);
+    }
+    pass.setPipeline(pick ? aux.barrelPick : aux.barrelColor);
     this.drawBarrelTiles(pass, 36, pick);
     return 1;
   }
@@ -1068,7 +1112,7 @@ export class AnalyticRenderer {
    */
   encodeGhostBarrels(pass) {
     if (!this.barrels || !this.separated) return 0;
-    pass.setPipeline(this.ghostPipeline);
+    pass.setPipeline(this.activeSet().aux.ghost);
     pass.setBindGroup(0, this.barrels.bindGroup);
     this.drawBarrelTiles(pass, GHOST_VERTICES, false);
     return 1;
@@ -1092,8 +1136,12 @@ export class AnalyticRenderer {
     return texture;
   }
 
-  makePipelines(format, pick) {
-    return pipelineSet(pipelineContext(this.renderer), format, pick, (descriptor) => this.device.createRenderPipeline(descriptor));
+  makePipelines(format, pick, samples = this.samples) {
+    return pipelineSet(pipelineContext(this.renderer, samples), format, pick, (descriptor) => this.device.createRenderPipeline(descriptor));
+  }
+
+  static hasCachedPipelines(renderer, samples = renderer.sampleCount || 1) {
+    return Boolean(cachedPipelines(renderer, samples));
   }
 
   /**
@@ -1102,19 +1150,19 @@ export class AnalyticRenderer {
    * lowered, instead of at the first frame. Resolves when they are ready;
    * later renderers take them from the cache.
    */
-  static prewarm(renderer) {
-    const key = pipelineKey(renderer);
+  static prewarm(renderer, samples = renderer.sampleCount || 1) {
+    const key = pipelineKey(renderer, samples);
     const byKey = pipelineCache(renderer.device);
     const held = byKey.get(key);
     if (held) return held.promise;
-    const context = pipelineContext(renderer);
+    const context = pipelineContext(renderer, samples);
     const create = (descriptor) => renderer.device.createRenderPipelineAsync(descriptor);
     const settle = async (set) => Object.fromEntries(await Promise.all(Object.entries(set).map(async ([name, pipeline]) => [name, await pipeline])));
     const entry = { ready: null, promise: null };
     entry.promise = Promise.all([
       settle(pipelineSet(context, renderer.format, false, create)),
-      settle(pipelineSet(context, "rg32uint", true, create)),
-      settle(auxiliaryPipelineSet(renderer, create)),
+      samples === (renderer.sampleCount || 1) ? settle(pipelineSet(context, "rg32uint", true, create)) : Promise.resolve(null),
+      settle(auxiliaryPipelineSet(renderer, create, samples)),
     ]).then(([color, pick, aux]) => {
       entry.ready = { color, pick, aux };
       return entry.ready;
@@ -1123,6 +1171,8 @@ export class AnalyticRenderer {
       return null;
     });
     byKey.set(key, entry);
+    // Warm 1x interactive MSAA pipelines in the background without delaying initial boot.
+    if (samples > 1) void AnalyticRenderer.prewarm(renderer, 1);
     return entry.promise;
   }
 
@@ -1600,7 +1650,8 @@ export class AnalyticRenderer {
     this._frameCopperLooks = copper;
     this._frameBoardLooks = board;
     if (context.matrix) this.writeView(context.matrix, layerOffsets, context);
-    const pipelines = pick ? this.pipelines.pick : this.pipelines.color;
+    const active = this.activeSet();
+    const pipelines = pick ? this.pipelines.pick : active.color;
     const boardShown = this.boardShown(context);
     const solid = boardShown && (context.boardOpacity ?? 1) >= 0.999;
     let drawn = 0;
@@ -1680,7 +1731,7 @@ export class AnalyticRenderer {
     const fading = boardShown && (context.boardOpacity ?? 1) < 0.999;
     let drawn = 0;
     // X-ray's faint layers write no depth: the lit nets, drawn after, then occlude only by their own geometry (their barrels).
-    const pipelines = context.xray ? this.faintPipelines() : this.pipelines.color;
+    const pipelines = context.xray ? this.faintPipelines() : this.activeSet().color;
     const draw = (slice, mode) => {
       if (this.behindBoard(slice, context)) return;
       this.encodeSlice(pass, pipelines, slice, mode, layerOffsets, this.lookFor(slice, copper, board, context));
@@ -1830,7 +1881,7 @@ export class AnalyticRenderer {
   encodeNetOnTop(pass, layerOffsets, visibleLayers, context = {}) {
     if (!this.stencil) return 0;
     this.context = { ...context, isolateNet: true };
-    const pipelines = this.pipelines.color;
+    const pipelines = this.activeSet().color;
     const copper = this.copperLooks();
     let drawn = 0;
     for (const slice of this.copperBackToFront(visibleLayers, { oneFace: true, only: context.litNets ? this.litSlices(context.litNets) : null })) {
@@ -1851,21 +1902,23 @@ export class AnalyticRenderer {
   }
 
   /** The stencil steps of a blended slice that write no depth (X-ray's faint layers); built on first use. */
-  faintPipelines() {
-    if (!this.faint) {
+  faintPipelines(samples = this.renderer?.activeSampleCount || this.samples) {
+    let faint = this.faintBySamples.get(samples);
+    if (!faint) {
       const needed = new Set(["shapeMask", "fan", "coverSubtract", "shapeBlend", "coverBlend", "coverClear", "clear"]);
-      const descriptors = pipelineSet(pipelineContext(this.renderer), this.renderer.format, false, (descriptor) => descriptor);
-      this.faint = {};
+      const descriptors = pipelineSet(pipelineContext(this.renderer, samples), this.renderer.format, false, (descriptor) => descriptor);
+      faint = {};
       for (const [name, descriptor] of Object.entries(descriptors)) {
         if (!needed.has(name)) continue;
-        this.faint[name] = this.device.createRenderPipeline({
+        faint[name] = this.device.createRenderPipeline({
           ...descriptor,
           label: `${descriptor.label}-faint`,
           depthStencil: { ...descriptor.depthStencil, depthWriteEnabled: false },
         });
       }
+      this.faintBySamples.set(samples, faint);
     }
-    return this.faint;
+    return faint;
   }
 
   /** A slice's twin for the on-top pass: its geometry, its own uniform. */
@@ -2006,6 +2059,18 @@ export class AnalyticRenderer {
     return most;
   }
 
+  /** Effective vertical pixel cutoff for copper walls/skirts (Retina-aware and relaxed during interactive motion). */
+  wallMinPixels(kind = "region") {
+    const canvas = this.renderer?.canvas;
+    const dpr = canvas?.clientHeight > 0 ? Math.max(1, canvas.height / canvas.clientHeight) : 1;
+    if (this.context?.interactive) {
+      if (kind === "skirt") return Infinity;
+      return Math.max(WALL_MIN_PIXELS, 1.5 * dpr);
+    }
+    if (kind === "skirt") return dpr > 1 ? Math.max(WALL_MIN_PIXELS, 0.85 * dpr) : WALL_MIN_PIXELS;
+    return WALL_MIN_PIXELS * dpr;
+  }
+
   /**
    * A copper slab's side walls: its regions' edges and its shapes' exact
    * walls. Frustum-culled and height-gated per 8x8 spatial tile so high-zoom
@@ -2019,16 +2084,18 @@ export class AnalyticRenderer {
     const z0 = (slice.zBottom ?? slice.z) + lift;
     const z1 = (slice.zTop ?? slice.z) + lift;
     const height = z1 - z0;
-    if (!slice.regionTiles && !slice.skirtTiles && this.wallPixels(height) < WALL_MIN_PIXELS) return;
+    const regionMin = this.wallMinPixels("region");
+    const skirtMin = this.wallMinPixels("skirt");
+    if (!slice.regionTiles && !slice.skirtTiles && this.wallPixels(height) < Math.min(regionMin, skirtMin)) return;
     if (this.stencil) pass.setStencilReference(0);
-    if (slice.regionEdges) {
+    if (slice.regionEdges && Number.isFinite(regionMin)) {
       pass.setPipeline(pipelines.regionWall);
-      this.drawWallTiles(pass, 6, slice.regionTiles, 0, slice.regionEdges, z0, z1, WALL_MIN_PIXELS);
+      this.drawWallTiles(pass, 6, slice.regionTiles, 0, slice.regionEdges, z0, z1, regionMin);
     }
-    if (slice.skirtEdges) {
+    if (slice.skirtEdges && Number.isFinite(skirtMin)) {
       pass.setPipeline(pipelines.skirt);
       // Each skirt edge: its skirt quad and its ring (see the shader).
-      this.drawWallTiles(pass, 12, slice.skirtTiles, slice.regionEdges, slice.skirtEdges, z0, z1, WALL_MIN_PIXELS);
+      this.drawWallTiles(pass, 12, slice.skirtTiles, slice.regionEdges, slice.skirtEdges, z0, z1, skirtMin);
     }
   }
 
@@ -2101,7 +2168,7 @@ export class AnalyticRenderer {
   }
 
   encodeConformalIn(pass, mask, { low, foot }, silks, layerOffsets, lookOf) {
-    const pipelines = this.pipelines.color;
+    const pipelines = this.activeSet().color;
     // The steps' pipelines run the coat plan.
     const plan = (name) => STENCIL_STEPS[name === "step" || name === "regionStep" ? "coat" : name];
     const step = (name, reference = plan(name).reference) => {
@@ -2130,14 +2197,16 @@ export class AnalyticRenderer {
     const footLift = 0.5 * ((layerOffsets?.[fa] || 0) + (layerOffsets?.[fb] || 0));
     const footZ0 = (foot.zBottom ?? foot.z ?? 0) + footLift;
     const footZ1 = (foot.zTop ?? foot.z ?? 0) + footLift;
-    if (foot.regionEdges) {
+    const regionMin = this.wallMinPixels("region");
+    const skirtMin = this.wallMinPixels("skirt");
+    if (foot.regionEdges && Number.isFinite(regionMin)) {
       step("regionStep");
-      this.drawWallTiles(pass, 6, foot.regionTiles, 0, foot.regionEdges, footZ0, footZ1, foot.regionTiles ? WALL_MIN_PIXELS : 0);
+      this.drawWallTiles(pass, 6, foot.regionTiles, 0, foot.regionEdges, footZ0, footZ1, foot.regionTiles ? regionMin : 0);
     }
-    if (foot.skirtEdges) {
-      if (foot.skirtTiles || this.wallPixels(footZ1 - footZ0) >= WALL_MIN_PIXELS) {
+    if (foot.skirtEdges && Number.isFinite(skirtMin)) {
+      if (foot.skirtTiles || this.wallPixels(footZ1 - footZ0) >= skirtMin) {
         step("step");
-        this.drawWallTiles(pass, 12, foot.skirtTiles, foot.regionEdges, foot.skirtEdges, footZ0, footZ1, WALL_MIN_PIXELS);
+        this.drawWallTiles(pass, 12, foot.skirtTiles, foot.regionEdges, foot.skirtEdges, footZ0, footZ1, skirtMin);
       }
     }
     pass.setBindGroup(0, mask.bindGroup);

@@ -3674,6 +3674,7 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
+const INTERACTIVE_SETTLE_MS = 90;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
@@ -3757,7 +3758,7 @@ function highlightPingAge(now, litNets) {
   }
   return (now - highlightPing.at) / 1000;
 }
-const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0 };
+const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0, movedAt: 0, interactive: false };
 
 // --- IN-60/IN-61: inset views ------------------------------------------
 //
@@ -3833,7 +3834,7 @@ function renderInsetView(target, view, key = "inset") {
       height: insetGpu.height,
     },
     insetPanel,
-    { ...lastFrameInputs, panels: [insetPanel], visibleTileIds },
+    { ...lastFrameInputs, panels: [insetPanel], visibleTileIds, interactive: false },
   );
   if (target.width !== width) target.width = width;
   if (target.height !== height) target.height = height;
@@ -3855,12 +3856,19 @@ function frameNeedsRender(now, inputs) {
     }
   }
   if (moved) {
+    // Use interactive motion LOD (1x MSAA + barrel/skirt LOD) during active 3D
+    // camera motion, never on the initial landing frame.
+    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode;
+    inputs.interactive = interactive;
     // While the camera moves nothing else needs comparing.
     lastRender.matrix.set(matrix);
     lastRender.key = "";
     lastRender.at = now;
+    if (interactive) lastRender.movedAt = now;
+    lastRender.interactive = interactive;
     return true;
   }
+  if (state.dragging) lastRender.movedAt = now;
   const key = [
     canvas.width,
     canvas.height,
@@ -3889,11 +3897,18 @@ function frameNeedsRender(now, inputs) {
     : Boolean(meshPulse || inputs.selectedFeatureId);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
-  const stale = pulseDue
+  const settleDue = lastRender.interactive && !state.dragging && now - lastRender.movedAt >= INTERACTIVE_SETTLE_MS;
+  const stale = settleDue
+    || pulseDue
     || key !== lastRender.key
     || !sameSet(inputs.visibleTileIds, lastRender.tiles)
     || now - lastRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
+  // Hold interactive LOD during an active drag even if a pulse/UI tick fires;
+  // otherwise snap cleanly back to full 4x MSAA analytical quality.
+  const keepInteractive = lastRender.interactive && state.dragging && state.mode === "3d" && !inputs.compareMode;
+  inputs.interactive = keepInteractive;
+  lastRender.interactive = keepInteractive;
   lastRender.key = key;
   // The tile set is replaced, never mutated, so keeping the reference is enough.
   lastRender.tiles = inputs.visibleTileIds;
