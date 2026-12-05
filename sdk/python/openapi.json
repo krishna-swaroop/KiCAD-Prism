@@ -39754,11 +39754,45 @@
         "title": "SystemListed",
         "type": "object"
       },
+      "SystemNxAccessory": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "mpn",
+          "qty"
+        ],
+        "title": "SystemNxAccessory",
+        "type": "object"
+      },
       "SystemNxCavity": {
         "properties": {
           "cavity": {
             "title": "Cavity",
             "type": "string"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
           },
           "net": {
             "anyOf": [
@@ -39798,13 +39832,21 @@
           "cavity",
           "pin_name",
           "net",
-          "wire"
+          "wire",
+          "contact"
         ],
         "title": "SystemNxCavity",
         "type": "object"
       },
       "SystemNxConnector": {
         "properties": {
+          "accessories": {
+            "items": {
+              "$ref": "#/components/schemas/SystemNxAccessory"
+            },
+            "title": "Accessories",
+            "type": "array"
+          },
           "assembly": {
             "anyOf": [
               {
@@ -39929,6 +39971,7 @@
           "housing",
           "contact",
           "backshell",
+          "accessories",
           "assembly",
           "pose",
           "cavities"

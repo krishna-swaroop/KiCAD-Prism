@@ -62,7 +62,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onChange={(housing) => apply({ op: "set-harness-end-parts", end: end.id, housing })} />
         <Choice label="Contact" value={end.contact} options={v?.proposals.contact ?? []} disabled={!canEdit}
           onChange={(contact) => apply({ op: "set-harness-end-parts", end: end.id, contact })} />
-        <Field label="Backshell" value={end.backshell} disabled={!canEdit}
+        <Field label="Backshell" value={end.accessories?.find((a) => a.kind === "backshell")?.mpn} disabled={!canEdit}
           onCommit={(backshell) => apply({ op: "set-harness-end-parts", end: end.id, backshell })} />
       </section>
     );

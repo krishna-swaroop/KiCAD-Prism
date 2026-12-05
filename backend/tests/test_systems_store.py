@@ -308,10 +308,15 @@ class CatalogFactsTests(unittest.TestCase):
     def test_harness_mpns_are_the_parts_ends_and_patches_name(self) -> None:
         from app.systems.engine import harness_mpns
 
-        document = {"harnesses": [{"ends": [{"housing": "HSG-1", "contact": "CT-1"}, {}],
-                                   "nodes": [{"plug": "P-1", "receptacle": "R-1"}, {"kind": "breakout"}],
+        document = {"harnesses": [{"ends": [{"housing": "HSG-1", "contact": "CT-1", "contacts": {"2": "CT-2"},
+                                             "accessories": [{"kind": "boot", "mpn": "BT-1"}]}, {}],
+                                   "nodes": [{"plug": "P-1", "receptacle": "R-1"}, {"kind": "breakout"},
+                                             {"kind": "splice", "mpn": "SP-1"}],
+                                   "bundles": [{"covering": {"kind": "sleeve", "mpn": "SL-1"}},
+                                               {"covering": {"kind": "tape"}}, {}],
                                    "wires": [{"type": "W-26"}, {"type": None}, {}]}]}
-        self.assertEqual(harness_mpns(document), ["CT-1", "HSG-1", "P-1", "R-1", "W-26"])
+        self.assertEqual(harness_mpns(document),
+                         ["BT-1", "CT-1", "CT-2", "HSG-1", "P-1", "R-1", "SL-1", "SP-1", "W-26"])
         self.assertEqual(harness_mpns({}), [])
 
 

@@ -73,13 +73,16 @@ export interface DocumentHarness {
   /** The block's ports (D-H1): unbound until `occ` and `conn` are set; `subport` shares a connector (D-H11). */
   ends: {
     id: string; occ?: string; conn?: string; subport?: string; side?: "left" | "right";
-    housing?: string; contact?: string; backshell?: string;
+    housing?: string; contact?: string;
+    /** Contact parts for single cavities, over `contact` (F6). */
+    contacts?: Record<string, string>;
+    accessories?: { kind: AccessoryKind; mpn: string; qty?: number }[];
   }[];
   nodes: {
     id: string; kind: "breakout" | "patch" | "splice"; name: string; ways?: number; plug?: string; receptacle?: string; mpn?: string; pose?: FreePose;
   }[];
   /** `route`: 3D waypoints from `a` to `b`, mm in the root frame (D54); [] runs straight. */
-  bundles: { id: string; a: string; b: string; lengthMm?: number; route?: Point3[] }[];
+  bundles: { id: string; a: string; b: string; lengthMm?: number; route?: Point3[]; covering?: HarnessCovering }[];
   wires: {
     id: string;
     a: HarnessWireEnd;
@@ -208,6 +211,17 @@ export interface Placement {
 export interface HarnessCavity extends ViewPin {
   /** The wire on this cavity, if any. */
   wire: string | null;
+  /** The cavity's own contact part (F6); null when it takes the end's. */
+  contact?: string | null;
+}
+
+/** A connector accessory (F6). */
+export type AccessoryKind = "backshell" | "boot" | "dust-cover" | "lock" | "seal" | "cavity-plug";
+
+/** A bundle covering along its length (F6). */
+export interface HarnessCovering {
+  kind: "sleeve" | "heat-shrink" | "tape" | "conduit" | "braid";
+  mpn?: string | null;
 }
 
 export interface ViewHarnessEnd {
@@ -223,6 +237,8 @@ export interface ViewHarnessEnd {
   housing: string | null;
   contact: string | null;
   backshell: string | null;
+  /** The connector's other parts (F6); a cavity plug's `qty` is the unwired cavities. */
+  accessories?: { kind: AccessoryKind; mpn: string; qty: number }[];
   proposals: { housing: string[]; contact: string[] };
   assembly: string;
   cavities: HarnessCavity[];
@@ -278,6 +294,7 @@ export interface ViewHarness {
     routedMm?: number | null; minBendMm?: number | null; lengthSource?: "typed" | "routed" | "none";
     /** The polyline from `a` through the route to `b` (root frame, mm); null while an anchor is unplaced. */
     pointsMm?: [number, number, number][] | null;
+    covering?: HarnessCovering | null;
   }[];
   wires: ViewHarnessWire[];
   assemblies: { id: string; name: string; ends: string[]; nodes: string[]; segments: string[] }[];

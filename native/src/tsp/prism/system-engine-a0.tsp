@@ -1607,8 +1607,11 @@ model SystemHarnessEnd {
   /** The contact MPN; null until chosen. */
   contact: string | null;
 
-  /** The backshell MPN; null when none. */
+  /** The backshell accessory's MPN; null when none. */
   backshell: string | null;
+
+  /** The connector's other parts (F6), in kind order. */
+  accessories: SystemHarnessAccessory[];
 
   /** Parts the catalog proposes, best first. */
   proposals: SystemHarnessProposals;
@@ -1638,6 +1641,9 @@ model SystemHarnessCavity {
 
   /** The wire id; null when the cavity is empty. */
   wire: string | null;
+
+  /** The cavity's own contact MPN (F6); null when it takes the end's. */
+  contact: string | null;
 }
 
 /** A breakout or a patch connector. */
@@ -1701,6 +1707,70 @@ model SystemHarnessBundle {
 
   /** Wires routed through it, in document order. */
   wires: string[];
+
+  /** Its covering (F6); null when bare. */
+  covering: SystemHarnessCovering | null;
+}
+
+/** What a connector accessory is. */
+enum SystemAccessoryKind {
+  /** A backshell or strain relief. */
+  backshell,
+
+  /** A boot over the connector's rear. */
+  boot,
+
+  /** A dust cover or cap for the unmated connector. */
+  dustCover: "dust-cover",
+
+  /** A secondary lock (TPA or CPA). */
+  lock,
+
+  /** A seal: interface or wire seal. */
+  seal,
+
+  /** A plug in each unwired cavity. */
+  cavityPlug: "cavity-plug",
+}
+
+/** A connector accessory (F6). */
+model SystemHarnessAccessory {
+  /** What it is. */
+  kind: SystemAccessoryKind;
+
+  /** The part. */
+  mpn: string;
+
+  /** How many: as typed, one by default; a cavity plug's is the end's unwired cavities. */
+  @minValue(0)
+  qty: int32;
+}
+
+/** What a bundle covering is. */
+enum SystemCoveringKind {
+  /** Woven or expandable sleeving. */
+  sleeve,
+
+  /** Heat-shrink tubing. */
+  heatShrink: "heat-shrink",
+
+  /** Tape wrap. */
+  tape,
+
+  /** Conduit. */
+  conduit,
+
+  /** An overbraid. */
+  braid,
+}
+
+/** A bundle's covering along its length (F6). */
+model SystemHarnessCovering {
+  /** What it is. */
+  kind: SystemCoveringKind;
+
+  /** The part; null until chosen. */
+  mpn: string | null;
 }
 
 /** One end of a wire with the pin it lands on. */
@@ -1888,7 +1958,7 @@ model SystemHarnessBomLine {
   /** The assembly; null when unknown. */
   assembly: string | null;
 
-  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`. */
+  /** `housing`, `contact`, an accessory kind (`backshell`, `boot`, `dust-cover`, `lock`, `seal`, `cavity-plug`), `patch-plug`, `patch-receptacle`, `splice`, `wire`, `cable` or `covering`. */
   kind: string;
 
   /** The part or wire type MPN; null when unset. */

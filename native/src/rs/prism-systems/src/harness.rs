@@ -3,6 +3,7 @@
 //! segments and assemblies are derived.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// One harness: its own ids for ends, nodes, bundles and wires, never reused.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -58,7 +59,8 @@ impl Harness {
     }
 
     /// Turn the twist groups of documents written before cables (`wire.twist`) into
-    /// unjacketed cables, cores numbered in wire order.
+    /// unjacketed cables, cores numbered in wire order, and a free-standing backshell into an
+    /// accessory.
     pub fn upgrade(&mut self) {
         let mut groups: Vec<(String, String)> = Vec::new();
         for i in 0..self.wires.len() {
@@ -82,6 +84,15 @@ impl Harness {
             };
             let core = self.next_core(&id);
             self.wires[i].cable = Some(Core { cable: id, core });
+        }
+        for end in &mut self.ends {
+            if let Some(mpn) = end.backshell.take() {
+                end.put_accessory(Accessory {
+                    kind: AccessoryKind::Backshell,
+                    mpn,
+                    qty: None,
+                });
+            }
         }
     }
 
@@ -172,11 +183,133 @@ pub struct HarnessEnd {
     pub housing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Read only, from documents written before accessories; [`Harness::upgrade`] moves it.
+    #[serde(default, skip_serializing)]
     pub backshell: Option<String>,
+    /// Contact parts for single cavities, over the end's `contact` (F6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contacts: BTreeMap<String, String>,
+    /// The connector's other parts, one per kind (F6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<Accessory>,
+}
+
+/// A connector accessory (F6): a part and how many. A cavity plug's count is the end's
+/// unwired cavities, so it has none.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Accessory {
+    pub kind: AccessoryKind,
+    pub mpn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qty: Option<u32>,
+}
+
+/// What an accessory is.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccessoryKind {
+    Backshell,
+    Boot,
+    DustCover,
+    Lock,
+    Seal,
+    CavityPlug,
+}
+
+impl AccessoryKind {
+    pub const ALL: [Self; 6] = [
+        Self::Backshell,
+        Self::Boot,
+        Self::DustCover,
+        Self::Lock,
+        Self::Seal,
+        Self::CavityPlug,
+    ];
+
+    /// As documents and the BOM name it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Backshell => "backshell",
+            Self::Boot => "boot",
+            Self::DustCover => "dust-cover",
+            Self::Lock => "lock",
+            Self::Seal => "seal",
+            Self::CavityPlug => "cavity-plug",
+        }
+    }
+
+    /// From its name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// A bundle's covering (F6): sleeving, heat-shrink, tape, conduit or braid along its length.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Covering {
+    pub kind: CoveringKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mpn: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoveringKind {
+    Sleeve,
+    HeatShrink,
+    Tape,
+    Conduit,
+    Braid,
+}
+
+impl CoveringKind {
+    pub const ALL: [Self; 5] = [
+        Self::Sleeve,
+        Self::HeatShrink,
+        Self::Tape,
+        Self::Conduit,
+        Self::Braid,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sleeve => "sleeve",
+            Self::HeatShrink => "heat-shrink",
+            Self::Tape => "tape",
+            Self::Conduit => "conduit",
+            Self::Braid => "braid",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
 }
 
 impl HarnessEnd {
+    /// The accessory of a kind.
+    #[must_use]
+    pub fn accessory(&self, kind: AccessoryKind) -> Option<&Accessory> {
+        self.accessories.iter().find(|a| a.kind == kind)
+    }
+
+    /// The contact part of a cavity: its own, else the end's.
+    #[must_use]
+    pub fn contact_of(&self, cavity: &str) -> Option<&String> {
+        self.contacts.get(cavity).or(self.contact.as_ref())
+    }
+
+    /// Put an accessory in, replacing one of its kind; kinds stay in [`AccessoryKind`] order.
+    pub fn put_accessory(&mut self, accessory: Accessory) {
+        self.accessories.retain(|a| a.kind != accessory.kind);
+        self.accessories.push(accessory);
+        self.accessories.sort_by_key(|a| a.kind);
+    }
+
     /// The occurrence and connector the end is bound to.
     #[must_use]
     pub fn bound(&self) -> Option<(&str, &str)> {
@@ -260,6 +393,8 @@ pub struct Bundle {
     /// anchored at `a` and `b`, so an empty route is a straight run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<Vec<Point>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covering: Option<Covering>,
 }
 
 /// A 3D point in the root body frame, mm.

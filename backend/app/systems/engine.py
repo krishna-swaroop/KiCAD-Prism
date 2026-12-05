@@ -128,13 +128,18 @@ def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def harness_mpns(document: Mapping[str, Any]) -> list[str]:
-    """The part MPNs a document's harnesses name: end housings, contacts and backshells, patch plugs
-    and receptacles, and wire types (their OD feeds the bend check, D56)."""
+    """The part MPNs a document's harnesses name: end housings, contacts (the end's and each cavity's),
+    accessories and backshells, patch plugs and receptacles, splices, bundle coverings, and wire types
+    (their OD feeds the bend check, D56)."""
     found: set[str] = set()
     for harness in document.get("harnesses") or []:
         for item in [*(harness.get("ends") or []), *(harness.get("nodes") or [])]:
-            found.update(str(item[k]) for k in ("housing", "contact", "backshell", "plug", "receptacle")
+            found.update(str(item[k]) for k in ("housing", "contact", "backshell", "plug", "receptacle", "mpn")
                          if item.get(k))
+            found.update(str(m) for m in (item.get("contacts") or {}).values() if m)
+            found.update(str(a["mpn"]) for a in item.get("accessories") or [] if a.get("mpn"))
+        found.update(str(b["covering"]["mpn"]) for b in harness.get("bundles") or []
+                     if (b.get("covering") or {}).get("mpn"))
         found.update(str(w["type"]) for w in harness.get("wires") or [] if w.get("type"))
     return sorted(found)
 

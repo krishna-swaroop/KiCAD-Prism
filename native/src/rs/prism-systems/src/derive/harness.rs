@@ -7,7 +7,7 @@ use super::nets::{SPLICE, Union};
 use super::route::{self, Bodies, Lengths, Routed, lengths, source};
 use super::{Context, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
+use crate::harness::{AccessoryKind, Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
     Action, AssemblyOut, BundleOut, CavityOut, EndPoseOut, HarnessEndOut, HarnessNodeOut,
     HarnessOut, OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut,
@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 mod bom;
 mod cables;
 mod checks;
+mod parts;
 mod splices;
 
 use bom::bom;
@@ -454,6 +455,20 @@ impl Pass<'_, '_, '_> {
                 })
                 .map(|w| w.id.clone())
         };
+        let cavities: Vec<CavityOut> = conn
+            .map(|c| {
+                c.pins
+                    .iter()
+                    .filter(|p| allowed.is_none_or(|a| a.contains(&p.number)))
+                    .map(|p| CavityOut {
+                        pin: p.into(),
+                        wire: wire_on(&p.number),
+                        contact: end.contacts.get(&p.number).cloned(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unwired = cavities.iter().filter(|c| c.wire.is_none()).count();
         HarnessEndOut {
             id: end.id.clone(),
             occ: end.occ.clone().unwrap_or_default(),
@@ -472,21 +487,13 @@ impl Pass<'_, '_, '_> {
                 .or_else(|| part.and_then(|p| p.mount.clone())),
             housing: end.housing.clone(),
             contact: end.contact.clone(),
-            backshell: end.backshell.clone(),
+            backshell: end
+                .accessory(AccessoryKind::Backshell)
+                .map(|a| a.mpn.clone()),
+            accessories: parts::accessories(end, unwired),
             proposals,
             assembly: self.asm.of_point.get(&end.id).cloned().unwrap_or_default(),
-            cavities: conn
-                .map(|c| {
-                    c.pins
-                        .iter()
-                        .filter(|p| allowed.is_none_or(|a| a.contains(&p.number)))
-                        .map(|p| CavityOut {
-                            pin: p.into(),
-                            wire: wire_on(&p.number),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            cavities,
             pose: end
                 .bound()
                 .and_then(|(occ, conn)| self.bodies.connector_pose(self.cx, occ, conn))
@@ -744,6 +751,7 @@ impl Pass<'_, '_, '_> {
                 points_mm: self.routed.get(&b.id).and_then(|r| r.points.clone()),
                 length_source: self.lengths.get(&b.id).map_or("none", |l| l.1),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
+                covering: b.covering.as_ref().map(parts::covering),
                 wires: wires
                     .iter()
                     .filter(|w| w.route.as_ref().is_some_and(|r| r.contains(&b.id)))
@@ -822,7 +830,8 @@ fn harness(
         }
     }
     let cables = cables::cables(h, &wires, pass.findings);
-    let bom = bom(h, &ends, &nodes, &wires);
+    parts::plugs(h, &ends, pass.findings);
+    let bom = bom(h, &ends, &nodes, &bundles, &wires);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),

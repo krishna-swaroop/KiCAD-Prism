@@ -394,3 +394,53 @@ fn wires_meet_at_a_splice_and_removing_it_merges_two() {
         "in-use"
     );
 }
+
+#[test]
+fn accessory_contact_and_covering_ops_check_their_fields() {
+    let doc = ok(
+        &base(),
+        json!([
+            { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "lock", "mpn": "L-1" },
+            { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot", "mpn": "B-1", "qty": 2 },
+            { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot", "mpn": "B-2" },
+            { "op": "set-cavity-contact", "harness": "h1", "end": "e1", "cavity": "1", "contact": "C-1" },
+            { "op": "set-bundle-covering", "harness": "h1", "bundle": "b1", "covering": { "kind": "heat-shrink" } },
+        ]),
+    );
+    let e1 = &doc["harnesses"][0]["ends"][0];
+    assert_eq!(
+        e1["accessories"],
+        json!([{ "kind": "boot", "mpn": "B-2" }, { "kind": "lock", "mpn": "L-1" }])
+    );
+    assert_eq!(e1["contacts"], json!({ "1": "C-1" }));
+    assert_eq!(
+        doc["harnesses"][0]["bundles"][0]["covering"],
+        json!({ "kind": "heat-shrink" })
+    );
+    for op in [
+        json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "gasket", "mpn": "X" }),
+        json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "cavity-plug", "mpn": "X", "qty": 3 }),
+        json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot", "mpn": "X", "qty": 0 }),
+        json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot" }),
+        json!({ "op": "set-cavity-contact", "harness": "h1", "end": "e1", "cavity": "1" }),
+        json!({ "op": "set-bundle-covering", "harness": "h1", "bundle": "b1", "covering": { "kind": "foil" } }),
+    ] {
+        assert_eq!(refused(&doc, json!([op.clone()])), "invalid", "{op}");
+    }
+    let cleared = ok(
+        &doc,
+        json!([
+            { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot", "mpn": null },
+            { "op": "set-cavity-contact", "harness": "h1", "end": "e1", "cavity": "1", "contact": null },
+            { "op": "set-bundle-covering", "harness": "h1", "bundle": "b1", "covering": null },
+            { "op": "set-harness-end-parts", "harness": "h1", "end": "e1", "backshell": "BS-9" },
+        ]),
+    );
+    let h = &cleared["harnesses"][0];
+    assert_eq!(
+        h["ends"][0]["accessories"],
+        json!([{ "kind": "backshell", "mpn": "BS-9" }, { "kind": "lock", "mpn": "L-1" }])
+    );
+    assert!(h["ends"][0].get("contacts").is_none());
+    assert!(h["bundles"][0].get("covering").is_none());
+}

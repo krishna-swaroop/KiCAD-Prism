@@ -325,3 +325,91 @@ fn a_splice_joins_its_wires_in_one_net_and_counts_in_the_bom() {
     );
     assert!(finding(&v, "harness.cavity-unknown:h1/e1").is_none());
 }
+
+#[test]
+fn connector_accessories_contacts_and_coverings_fill_the_bom() {
+    let parts = json!([
+        { "op": "set-harness-end-parts", "harness": "h1", "end": "e1", "housing": "H-1", "contact": "C-26", "backshell": "BS-1" },
+        { "op": "set-cavity-contact", "harness": "h1", "end": "e1", "cavity": "A02", "contact": "C-20" },
+        { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "seal", "mpn": "SEAL-1" },
+        { "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "boot", "mpn": "BOOT-1", "qty": 2 },
+        { "op": "set-bundle-covering", "harness": "h1", "bundle": "b1", "covering": { "kind": "sleeve", "mpn": "SLV-1" } },
+    ]);
+    let (doc, sources) = harnessed(parts.clone());
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    let e1 = &h["ends"][0];
+    let open = e1["cavities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["wire"].is_null())
+        .count();
+    assert!(open > 0);
+    assert_eq!(e1["backshell"], "BS-1");
+    assert_eq!(
+        e1["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["backshell", "boot", "seal"]
+    );
+    let a02 = e1["cavities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["number"] == "A02")
+        .unwrap();
+    assert_eq!(a02["contact"], "C-20");
+    assert!(finding(&v, "harness.plug-missing:h1/e1").is_some());
+    let bom = h["bom"].as_array().unwrap();
+    let line = |kind: &str, mpn: &str| {
+        bom.iter()
+            .find(|l| l["kind"] == kind && l["mpn"] == mpn)
+            .cloned()
+    };
+    assert_eq!(line("contact", "C-26").unwrap()["quantity"], 1.0);
+    assert_eq!(line("contact", "C-20").unwrap()["quantity"], 1.0);
+    assert_eq!(line("boot", "BOOT-1").unwrap()["quantity"], 2.0);
+    assert_eq!(line("backshell", "BS-1").unwrap()["quantity"], 1.0);
+    let covering = line("covering", "SLV-1").unwrap();
+    assert_eq!(
+        (covering["quantity"].clone(), covering["unit"].clone()),
+        (json!(100.0), json!("mm"))
+    );
+    assert_eq!(
+        h["bundles"][0]["covering"],
+        json!({ "kind": "sleeve", "mpn": "SLV-1" })
+    );
+
+    let mut plugged = parts.as_array().unwrap().clone();
+    plugged.push(json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "cavity-plug", "mpn": "PLUG-1" }));
+    let (doc, sources) = harnessed(json!(plugged));
+    let v = view(&doc, &sources);
+    assert!(finding(&v, "harness.plug-missing:h1/e1").is_none());
+    let plug = v["harnesses"][0]["bom"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["kind"] == "cavity-plug")
+        .unwrap()
+        .clone();
+    assert_eq!(plug["quantity"], json!(open as f64));
+}
+
+#[test]
+fn a_document_written_before_accessories_reads_its_backshell_as_one() {
+    let mut h: prism_systems::harness::Harness = serde_json::from_value(json!({
+        "id": "h1", "name": "H", "ends": [{ "id": "e1", "backshell": "BS-1", "housing": "H-1" }],
+    }))
+    .unwrap();
+    h.upgrade();
+    let h = json!(h);
+    assert_eq!(
+        h["ends"][0]["accessories"],
+        json!([{ "kind": "backshell", "mpn": "BS-1" }])
+    );
+    assert!(h["ends"][0].get("backshell").is_none());
+}

@@ -259,10 +259,14 @@ register(
             "subport, side left|right: a port of the harness block, unbound until occ and conn are given; harnesses "
             "share a connector through distinct sub-ports), bind-harness-end (harness, end, occ, conn, subport), "
             "unbind-harness-end (harness, end; wires stay), set-harness-end (harness, end, side), "
-            "set-harness-end-parts (harness, end, housing, contact, backshell), remove-harness-end; add-harness-node "
+            "set-harness-end-parts (harness, end, housing, contact, backshell), set-end-accessory (harness, end, kind "
+            "backshell|boot|dust-cover|lock|seal|cavity-plug, mpn or null to take it off, qty; a cavity plug's count is "
+            "the end's unwired cavities), set-cavity-contact (harness, end, cavity, contact or null: a cavity's own "
+            "contact over the end's), remove-harness-end; add-harness-node "
             "(harness, id, kind breakout|patch|splice, name, ways), set-harness-node (name, ways, plug, receptacle; "
             "mpn for a splice), remove-harness-node (a splice merges the two wires meeting there); a wire end may "
-            "be {end: splice id} with no cavity; add-bundle (harness, id, a, b: end or node ids, lengthMm), set-bundle, remove-bundle, "
+            "be {end: splice id} with no cavity; add-bundle (harness, id, a, b: end or node ids, lengthMm), set-bundle, "
+            "set-bundle-covering (harness, bundle, covering {kind sleeve|heat-shrink|tape|conduit|braid, mpn} or null), remove-bundle, "
             "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles), set-bundle-route "
             "(harness, bundle, route [{x, y, z}] mm in the root frame or null), set-node-pose (harness, node, pose "
             "{x, y, z, rx, ry, rz} or null); add-wire (harness, "
@@ -438,15 +442,18 @@ register(_harness_read(
 register(_harness_read(
     "system_harness_bom", "Read a harness's BOM", "bom",
     "A harness's bill of materials per assembly (a patch connector splits a harness into assemblies): housings, "
-    "contacts, backshells, patch plugs and receptacles and splices in pieces, wire in millimetres per gauge and colour, "
-    "jacketed cables in millimetres (their cores are not counted as wire). "
+    "contacts (each cavity's own part, else the end's), connector accessories (backshell, boot, dust cover, lock, "
+    "seal; cavity plugs, one per unwired cavity), patch plugs and receptacles and splices in pieces, wire in "
+    "millimetres per gauge and colour, jacketed cables in millimetres (their cores are not counted as wire), and "
+    "bundle coverings in millimetres of the bundle. "
     "unknown_length counts wires left out of the quantity because a bundle on their route has no length.",
 ))
 
 register(_harness_read(
     "system_harness_nx_export", "Read a harness's NX exchange package", "nx",
     "A harness's exchange package for mechanical CAD (Siemens NX): every port's connector with its board part, "
-    "housing, contact, backshell, cavities (pin name, net, wire) and pose (the board connector's mating datum in "
+    "housing, contact, backshell, accessories (kind, mpn, qty), cavities (pin name, net, wire, the wired cavity's "
+    "contact) and pose (the board connector's mating datum in "
     "the system root frame, mm: origin, normal = z, key = x; null while unplaced or without a datum), plus the "
     "wire list and BOM rows. Give release for what a release froze.",
 ))

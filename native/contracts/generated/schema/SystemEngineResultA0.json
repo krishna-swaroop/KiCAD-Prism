@@ -2029,7 +2029,14 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The backshell MPN; null when none."
+                    "description": "The backshell accessory's MPN; null when none."
+                },
+                "accessories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessAccessory"
+                    },
+                    "description": "The connector's other parts (F6), in kind order."
                 },
                 "proposals": {
                     "$ref": "#/$defs/SystemHarnessProposals",
@@ -2071,6 +2078,7 @@
                 "housing",
                 "contact",
                 "backshell",
+                "accessories",
                 "proposals",
                 "assembly",
                 "cavities",
@@ -2254,6 +2262,17 @@
                         "type": "string"
                     },
                     "description": "Wires routed through it, in document order."
+                },
+                "covering": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemHarnessCovering"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its covering (F6); null when bare."
                 }
             },
             "required": [
@@ -2266,7 +2285,8 @@
                 "pointsMm",
                 "lengthSource",
                 "assembly",
-                "wires"
+                "wires",
+                "covering"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -2528,7 +2548,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`."
+                    "description": "`housing`, `contact`, an accessory kind (`backshell`, `boot`, `dust-cover`, `lock`, `seal`, `cavity-plug`), `patch-plug`, `patch-receptacle`, `splice`, `wire`, `cable` or `covering`."
                 },
                 "mpn": {
                     "anyOf": [
@@ -3000,6 +3020,34 @@
             ],
             "description": "Whether an end's connector was found."
         },
+        "SystemHarnessAccessory": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/$defs/SystemAccessoryKind",
+                    "description": "What it is."
+                },
+                "mpn": {
+                    "type": "string",
+                    "description": "The part."
+                },
+                "qty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many: as typed, one by default; a cavity plug's is the end's unwired cavities."
+                }
+            },
+            "required": [
+                "kind",
+                "mpn",
+                "qty"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A connector accessory (F6)."
+        },
         "SystemHarnessProposals": {
             "type": "object",
             "properties": {
@@ -3077,6 +3125,17 @@
                         }
                     ],
                     "description": "The wire id; null when the cavity is empty."
+                },
+                "contact": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The cavity's own contact MPN (F6); null when it takes the end's."
                 }
             },
             "required": [
@@ -3084,7 +3143,8 @@
                 "name",
                 "type",
                 "net",
-                "wire"
+                "wire",
+                "contact"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3099,6 +3159,34 @@
                 "none"
             ],
             "description": "Where a harness length comes from (D55)."
+        },
+        "SystemHarnessCovering": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/$defs/SystemCoveringKind",
+                    "description": "What it is."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The part; null until chosen."
+                }
+            },
+            "required": [
+                "kind",
+                "mpn"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A bundle's covering along its length (F6)."
         },
         "SystemHarnessWireEnd": {
             "type": "object",
@@ -3438,6 +3526,29 @@
                 "not": {}
             },
             "description": "A connector's MPN changed."
+        },
+        "SystemAccessoryKind": {
+            "type": "string",
+            "enum": [
+                "backshell",
+                "boot",
+                "dust-cover",
+                "lock",
+                "seal",
+                "cavity-plug"
+            ],
+            "description": "What a connector accessory is."
+        },
+        "SystemCoveringKind": {
+            "type": "string",
+            "enum": [
+                "sleeve",
+                "heat-shrink",
+                "tape",
+                "conduit",
+                "braid"
+            ],
+            "description": "What a bundle covering is."
         },
         "SystemHarnessSegmentPoint": {
             "type": "object",

@@ -32,9 +32,11 @@ if HAS_TEST_CLIENT:
 
 def _end(end_id: str, occ: str, conn: str, wires: dict[str, str]) -> dict:
     return {"id": end_id, "occ": occ, "occurrence": occ.upper(), "conn": conn, "status": "ok", "mpn": None,
-            "mount": "board", "housing": "HSG-1" if end_id == "e1" else None, "contact": None, "backshell": None,
+            "mount": "board", "housing": "HSG-1" if end_id == "e1" else None, "contact": "CT-26" if end_id == "e1" else None, "backshell": None,
+            "accessories": [{"kind": "seal", "mpn": "SEAL-1", "qty": 1}] if end_id == "e1" else [],
             "proposals": {"housing": [], "contact": []}, "assembly": "A1",
-            "cavities": [{"number": n, "name": f"P{n}", "type": "passive", "net": f"/S{n}", "wire": w}
+            "cavities": [{"number": n, "name": f"P{n}", "type": "passive", "net": f"/S{n}", "wire": w,
+                          "contact": "CT-20" if n == "2" else None}
                          for n, w in wires.items()]}
 
 
@@ -111,8 +113,10 @@ class HarnessLayoutTests(unittest.TestCase):
         e1, e2 = document["connectors"]
         self.assertEqual(e1["pose"], {"origin": [10.0, 20.0, 5.0], "normal": [0.0, 0.0, 1.0], "key": [1.0, 0.0, 0.0]})
         self.assertIsNone(e2["pose"])
-        self.assertEqual(e1["cavities"][0], {"cavity": "1", "pin_name": "P1", "net": "/S1", "wire": "w1"})
-        self.assertEqual(e1["cavities"][-1]["wire"], None)
+        self.assertEqual(e1["cavities"][0], {"cavity": "1", "pin_name": "P1", "net": "/S1", "wire": "w1",
+                                             "contact": "CT-26"})
+        self.assertEqual((e1["cavities"][-1]["wire"], e1["cavities"][-1]["contact"]), (None, None))
+        self.assertEqual(e1["accessories"], [{"kind": "seal", "mpn": "SEAL-1", "qty": 1}])
         self.assertEqual([w["wire"] for w in document["wires"]], ["w1", "w2"])
         self.assertEqual(document["parts"][0]["mpn"], "HSG-1")
         rows = harness_nx.component_rows(document)
