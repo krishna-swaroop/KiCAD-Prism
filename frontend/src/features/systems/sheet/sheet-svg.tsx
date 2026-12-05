@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import type { BlockPort, SheetBlock, SheetLink } from "./blocks";
 import {
-  GRID, PIN_LENGTH, TEXT, type Point, type SheetBus, type SheetGeometry, type SheetGroup, type SheetItem, type SheetLabel,
+  GRID, PIN_LENGTH, PITCH, TEXT, type Point, type SheetBus, type SheetGeometry, type SheetGroup, type SheetItem, type SheetLabel,
   type SheetPin, type SheetWire,
 } from "./geometry";
 import { SCH } from "./theme";
@@ -27,23 +27,33 @@ function Shadow({ x, y, w, h }: { x: number; y: number; w: number; h: number }) 
 }
 
 const BUS = 0.1524 * 4;
+/** Prism's selection blue: a selected pin and picked rows, over KiCad's colours. */
+const SELECT = "#2563eb";
+const PICKED = "rgba(37, 99, 235, 0.18)";
 
-/** An unfolded connector: the bus, a 45° entry, wire and net label per pin; picked entries are shaded. */
+/** A connector's bus: the trunk, then per row a 45° entry, wire, pin number and net label; members carry their sub-port's colour. */
 function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
   const dir = bus.side === "right" ? 1 : -1;
+  const x0 = bus.trunk[1].x;
   return (
     <g data-bus={`${bus.occ}/${bus.conn}`}>
       {bus.entries.map((e) => (picked.has(e.pin) ? (
-        <rect key={`shade-${e.pin}`} x={Math.min(e.entry[0].x, e.outer) - 0.3} y={e.y - GRID / 2}
-          width={Math.abs(e.outer - e.entry[0].x) + 0.6} height={GRID} fill={SCH.shadow} />
+        <rect key={`pick-${e.pin}`} x={Math.min(x0, e.outer) - 0.4} y={e.y - PITCH / 2 - 0.3}
+          width={Math.abs(e.outer - x0) + 0.8} height={PITCH} fill={PICKED} />
       ) : null))}
       <polyline points={bus.trunk.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.bus} strokeWidth={BUS}
         strokeLinejoin="round" />
       {bus.entries.map((e) => (
-        <g key={e.pin}>
+        <g key={e.pin} data-entry={e.pin}>
+          {e.colour ? (
+            <line x1={x0 - dir * 0.55} y1={e.y - GRID / 2} x2={x0 - dir * 0.55} y2={e.y + GRID / 2} stroke={e.colour} strokeWidth={0.55} />
+          ) : null}
           <line x1={e.entry[0].x} y1={e.entry[0].y} x2={e.entry[1].x} y2={e.entry[1].y} stroke={SCH.bus} strokeWidth={STROKE * 1.5} />
           <line x1={e.entry[1].x} y1={e.y} x2={e.labelAt.x - dir * 0.3} y2={e.y} stroke={SCH.wire} strokeWidth={WIRE} />
-          <Text at={{ x: e.labelAt.x, y: e.y - 0.3 }} fill={SCH.labelLocal} anchor={dir > 0 ? "start" : "end"}>{e.label}</Text>
+          <Text at={{ x: e.labelAt.x, y: e.y - 0.3 }} fill={e.colour ?? SCH.labelLocal} weight={e.colour ? 500 : 400}
+            anchor={dir > 0 ? "start" : "end"}>
+            {e.label}
+          </Text>
           <Text at={{ x: e.entry[1].x + dir * 0.3, y: e.y + TEXT * 0.85 }} fill={SCH.pinNumber} size={TEXT * 0.65}
             anchor={dir > 0 ? "start" : "end"}>
             {e.pin}
@@ -54,21 +64,40 @@ function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
   );
 }
 
-/** A sub-port branch: a bus bracket over its entries and the group label `NAME{NET …}`. */
+/**
+ * A sub-port: KiCad's global label (square at the wire, pointed where links leave) outlined in
+ * its colour, the pin count on its wire like a pin number. Open, a column beside the net labels
+ * with a dashed tick and dot on each member; folded, a 45° entry off the trunk.
+ */
 function Group({ group, selected }: { group: SheetGroup; selected: boolean }) {
   const dir = group.side === "right" ? 1 : -1;
-  const back = -dir * GRID;
+  const n = 0.95;
+  const { y } = group.at;
+  const [x0, x1] = [group.at.x, group.tip.x];
+  const d = `M${x0} ${y - n} H${x1 - dir * n} L${x1} ${y} L${x1 - dir * n} ${y + n} H${x0} Z`;
+  const c = group.column;
   return (
     <g data-group={group.id}>
-      {selected ? (
-        <rect x={Math.min(group.x + back, group.outer) - 0.4} y={group.top - GRID} width={Math.abs(group.outer - group.x - back) + 0.8}
-          height={group.bottom - group.top + 2 * GRID} fill={SCH.shadow} rx={0.3} />
+      {c ? (
+        <>
+          <line x1={c.x} y1={c.top} x2={c.x} y2={c.bottom} stroke={group.colour} strokeWidth={0.35} />
+          {c.ticks.map((t) => (
+            <g key={t.y}>
+              <line x1={t.from} y1={t.y} x2={c.x} y2={t.y} stroke={group.colour} strokeWidth={0.25} strokeDasharray="0.5 0.35" />
+              <circle cx={c.x} cy={t.y} r={0.32} fill={group.colour} />
+            </g>
+          ))}
+          <line x1={c.x} y1={y} x2={x0} y2={y} stroke={group.colour} strokeWidth={0.35} />
+        </>
       ) : null}
-      <line x1={group.x} y1={group.top} x2={group.x} y2={group.bottom} stroke={SCH.bus} strokeWidth={BUS} />
-      {group.ticks.map((y) => (
-        <line key={y} x1={group.x + back} y1={y} x2={group.x} y2={y} stroke={SCH.bus} strokeWidth={BUS} />
-      ))}
-      <Text at={group.labelAt} fill={SCH.labelLocal} anchor={dir > 0 ? "start" : "end"}>{group.label}</Text>
+      {group.stub ? (
+        <polyline points={group.stub.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.bus} strokeWidth={BUS * 0.6}
+          strokeLinejoin="round" />
+      ) : null}
+      {selected ? <rect x={Math.min(x0, x1) - 0.5} y={y - n - 0.5} width={group.w + 1} height={2 * n + 1} fill={SCH.shadow} rx={0.3} /> : null}
+      <path d={d} fill={SCH.sheetBackground} stroke={group.colour} strokeWidth={selected ? 0.25 : STROKE} strokeLinejoin="miter" />
+      <Text at={{ x: x0 + dir * 0.7, y: y + TEXT * 0.35 }} fill={SCH.labelLocal} anchor={dir > 0 ? "start" : "end"}>{group.name}</Text>
+      <Text at={{ x: x0 - dir * 1.4, y: y - 0.45 }} fill={SCH.pinNumber} size={TEXT * 0.7} anchor="middle">{group.count}</Text>
     </g>
   );
 }
@@ -90,7 +119,7 @@ function HierLabel({ label, selected }: { label: SheetLabel; selected: boolean }
   );
 }
 
-function Pin({ pin, isSheet, hot }: { pin: SheetPin; isSheet: boolean; hot: boolean }) {
+function Pin({ pin, isSheet, hot, selected }: { pin: SheetPin; isSheet: boolean; hot: boolean; selected: boolean }) {
   const dir = pin.side === "right" ? 1 : -1;
   const edge = isSheet ? pin.end.x : pin.end.x - dir * PIN_LENGTH;
   const y = pin.end.y;
@@ -112,8 +141,9 @@ function Pin({ pin, isSheet, hot }: { pin: SheetPin; isSheet: boolean; hot: bool
   }
   return (
     <g>
-      <line x1={edge} y1={y} x2={pin.end.x} y2={y} stroke={SCH.pin} strokeWidth={STROKE} />
-      <Text at={{ x: edge - dir * 0.6, y: y + TEXT * 0.35 }} fill={SCH.pinName} anchor={pin.side === "right" ? "end" : "start"}>
+      <line x1={edge} y1={y} x2={pin.end.x} y2={y} stroke={selected ? SELECT : SCH.pin} strokeWidth={selected ? STROKE * 2.4 : STROKE} />
+      <Text at={{ x: edge - dir * 0.6, y: y + TEXT * 0.35 }} fill={selected ? SELECT : SCH.pinName} weight={selected ? 600 : 400}
+        anchor={pin.side === "right" ? "end" : "start"}>
         {pin.name}
       </Text>
       <Text at={{ x: (edge + pin.end.x) / 2, y: y - 0.35 }} fill={SCH.pinNumber} size={TEXT * 0.8} anchor="middle">
@@ -124,11 +154,12 @@ function Pin({ pin, isSheet, hot }: { pin: SheetPin; isSheet: boolean; hot: bool
   );
 }
 
-/** The selection shadow of one connector pin and its name. */
+/** The selection band of one connector pin and its name. */
 function PinShadow({ pin }: { pin: SheetPin }) {
-  const reach = PIN_LENGTH + pin.name.length * 0.8 + 1;
+  const reach = PIN_LENGTH + pin.name.length * 0.8 + 1.4;
   const left = pin.side === "right" ? pin.end.x - reach : pin.end.x;
-  return <rect x={left - 0.3} y={pin.end.y - GRID / 2 - 0.2} width={reach + 0.6} height={GRID + 0.4} fill={SCH.shadow} rx={0.3} />;
+  return <rect x={left - 0.3} y={pin.end.y - GRID / 2 - 0.25} width={reach + 0.6} height={GRID + 0.5} fill="rgba(37, 99, 235, 0.14)"
+    stroke={SELECT} strokeWidth={0.12} rx={0.4} />;
 }
 
 function Item({ item, selected, hotPin, selectedPin }: {
@@ -148,7 +179,7 @@ function Item({ item, selected, hotPin, selectedPin }: {
       {item.pins.map((pin) => (
         <g key={pin.conn}>
           {selectedPin === `${pin.occ}/${pin.conn}` ? <PinShadow pin={pin} /> : null}
-          <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} />
+          <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} selected={selectedPin === `${pin.occ}/${pin.conn}`} />
         </g>
       ))}
     </g>
@@ -284,7 +315,7 @@ export interface SheetSvgProps {
   editable: boolean;
   /** The wire being drawn with the Mate or Harness tool. */
   drawing: Point[] | null;
-  /** Entries picked with the Group tool: `occ/conn` and pin numbers. */
+  /** Pins picked in the Select tool to group: `occ/conn` and pin numbers. */
   picked: { key: string; pins: ReadonlySet<string> } | null;
 }
 

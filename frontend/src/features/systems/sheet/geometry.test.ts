@@ -158,15 +158,42 @@ describe("unfold, groups and hierarchical labels", () => {
     expect(bus.trunk.at(-1)!.x).toBe(bus.trunk[1].x);
   });
 
-  it("brackets a sub-port's entries past the labels and puts its export on the branch", () => {
-    const g = sheetGeometry(document, view([board]));
-    const [group] = g.groups;
+  it("hangs each sub-port in its own column beside the labels, ticked only on its members", () => {
+    const g = sheetGeometry({ ...document, subports: [...document.subports, { id: "sp2", occ: "obc", conn: "J1", name: "RET", pins: ["1", "10"] }] },
+      view([board]));
     const rows = Object.fromEntries(g.buses[0].entries.map((e) => [e.pin, e]));
-    expect(group.ticks).toEqual([rows["2"].y, rows["3"].y]);
-    expect(group.label).toBe("PWR{N2 N3}");
-    expect(group.x).toBeGreaterThan(Math.max(...g.buses[0].entries.map((e) => e.outer)));
-    expect(g.labels).toEqual([expect.objectContaining({ id: "x1", name: "POWER" })]);
-    expect(g.labels[0].at.x).toBeGreaterThan(group.outer);
+    const pwr = g.groups.find((x) => x.id === "sp1")!;
+    const ret = g.groups.find((x) => x.id === "sp2")!;
+    expect(pwr.column!.ticks.map((t) => t.y)).toEqual([rows["2"].y, rows["3"].y]);
+    expect(ret.column!.ticks.map((t) => t.y)).toEqual([rows["1"].y, rows["10"].y]);
+    expect(rows["2"].subport).toBe("sp1");
+    expect(rows["2"].colour).toBe(pwr.colour);
+    // The shorter span sits nearer the labels, so the interleaved one never crosses it.
+    expect(pwr.column!.x).toBeLessThan(ret.column!.x);
+    expect(pwr.column!.x).toBeGreaterThan(Math.max(...g.buses[0].entries.map((e) => e.outer)));
+    expect(pwr.at.y).toBe(rows["2"].y);
+    expect(pwr.at.x).toBe(ret.at.x);
+    expect(g.labels[0].at).toEqual(pwr.tip);
+  });
+
+  it("folds a sub-port to one tag at its first pin and keeps every ungrouped pin", () => {
+    const g = sheetGeometry({ ...document, layout: { obc: { x: 25.4, y: 50.8 } } }, view([board]));
+    const [bus] = g.buses;
+    expect(bus.open).toBe(false);
+    expect(bus.entries.map((e) => e.pin)).toEqual(["1", "10"]);
+    const [pwr] = g.groups;
+    expect(pwr.column).toBeNull();
+    expect(pwr.count).toBe(2);
+    // Pin order: 1, then PWR in pin 2's place, then 10.
+    expect(bus.entries[0].y).toBeLessThan(pwr.at.y);
+    expect(pwr.at.y).toBeLessThan(bus.entries[1].y);
+    expect(pwr.tip.x).toBeGreaterThan(pwr.at.x);
+  });
+
+  it("opens a connector named in the options without touching the layout", () => {
+    const g = sheetGeometry({ ...document, layout: { obc: { x: 25.4, y: 50.8 } } }, view([board]), { open: new Set(["obc/J1"]) });
+    expect(g.buses[0].open).toBe(true);
+    expect(g.buses[0].entries.map((e) => e.pin)).toEqual(["1", "2", "3", "10"]);
   });
 
   it("puts a connector's export on its pin end when it is folded", () => {
@@ -174,15 +201,32 @@ describe("unfold, groups and hierarchical labels", () => {
     expect(g.labels[0].at).toEqual(g.items[0].pins[0].end);
   });
 
-  it("finds the entry, the branch and the label under a point", () => {
+  it("finds the entry, the sub-port and the label under a point", () => {
     const g = sheetGeometry(document, view([board]));
     const entry = g.buses[0].entries[2];
-    expect(entryAt(g, { x: entry.labelAt.x, y: entry.y })).toEqual({ occ: "obc", conn: "J1", pin: "3" });
+    expect(entryAt(g, { x: entry.labelAt.x, y: entry.y })).toEqual({ occ: "obc", conn: "J1", pin: "3", subport: "sp1" });
     const group = g.groups[0];
-    expect(annotationAt(g, { x: group.x, y: group.top })).toBe("sp1");
+    expect(annotationAt(g, { x: group.at.x + 0.5, y: group.at.y })).toBe("sp1");
+    expect(annotationAt(g, { x: group.column!.x, y: group.column!.bottom })).toBe("sp1");
     const label = g.labels[0];
     expect(annotationAt(g, { x: label.at.x + 1, y: label.at.y })).toBe("x1");
     expect(entryAt(g, { x: 0, y: 0 })).toBeNull();
+  });
+});
+
+describe("routing round bodies", () => {
+  it("takes a mate round a symbol that sits between its ends", () => {
+    const g = sheetGeometry({ layout: { obc: { x: 25.4, y: 50.8 }, mid: { x: 76.2, y: 45.72 }, eps: { x: 127, y: 50.8 } } },
+      view([occurrence("obc", ["J1"]), occurrence("mid", []), occurrence("eps", ["J1"])], [mate("m1", ["obc", "J1"], ["eps", "J1"])]));
+    const mid = g.items.find((i) => i.id === "mid")!;
+    const [wire] = g.wires;
+    const inside = (p: { x: number; y: number }) => p.x > mid.x && p.x < mid.x + mid.w && p.y > mid.y && p.y < mid.y + mid.h;
+    for (let k = 1; k < wire.points.length; k += 1) {
+      const [p, q] = [wire.points[k - 1], wire.points[k]];
+      for (let t = 0; t <= 1; t += 0.05) expect(inside({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })).toBe(false);
+    }
+    expect(wire.points[0]).toEqual(g.items[0].pins[0].end);
+    expect(wire.points.at(-1)).toEqual(g.items[2].pins[0].end);
   });
 });
 

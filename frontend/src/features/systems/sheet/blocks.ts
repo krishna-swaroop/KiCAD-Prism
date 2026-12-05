@@ -107,17 +107,13 @@ export function sourceOf(binding: { occ: string; conn: string; subport?: string 
   const label = labels.find((l) => same(l.end));
   if (label) return { ...binding, end: labelTip(label), side: label.side };
   const branch = binding.subport ? branches.find((g) => g.id === binding.subport) : undefined;
-  if (branch) return { ...binding, end: branchTip(branch), side: branch.side };
+  if (branch) return { ...binding, end: branch.tip, side: branch.side };
   const pin = pins.get(connectorKey(binding.occ, binding.conn));
   return pin ? { ...binding, end: pin.end, side: pin.side } : null;
 }
 
 export function labelTip(label: SheetLabel): Point {
   return { x: label.at.x + (label.side === "right" ? label.w : -label.w), y: label.at.y };
-}
-
-export function branchTip(branch: SheetGroup): Point {
-  return { x: branch.outer + (branch.side === "right" ? GRID : -GRID), y: (branch.top + branch.bottom) / 2 };
 }
 
 /** The port whose point is within `radius` of `at`. */

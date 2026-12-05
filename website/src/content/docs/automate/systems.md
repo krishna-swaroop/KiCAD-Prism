@@ -85,9 +85,11 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 
 ### Harness ops
 
+On the sheet, a connector with sub-ports hangs them under its pin. Folded, each sub-port is one global label in its first pin's place, and every ungrouped pin keeps its own net label. Selecting a connector or a sub-port opens it: every pin in pin order, each sub-port a column ticked on its members, so a sub-port can skip pins or interleave with another. In the Select tool, click a pin to pick it, ⌘/Ctrl-click to add or drop one, Shift-click or drag to pick a run (pins already in a sub-port are skipped), then name the group (`add-subport`). With a sub-port selected, clicking a free pin adds it and clicking a member drops it (`set-subport-pins`). Esc steps back from a sub-port to its connector. Wires and links route round symbols, blocks and labels; a wire whose vertical run you dragged keeps that run.
+
 A harness is a block on the system sheet. Its ends are the block's ports: each one binds an occurrence's connector, or one sub-port of it, and can start unbound. Several harnesses can share a connector when each binds its own sub-port. A harness also has nodes (breakouts and patch connectors), bundles between them, and wires between end cavities. A cavity is the pin number of the connector the housing mates with. Ids inside a harness belong to that harness and are never reused there.
 
-On the sheet, the Harness tool (W) places a block where you click, with one unbound port on each side. The `+` under a side adds a port (`add-harness-end`). Click a connector pin, a sub-port branch or an export label, then a port (in either order, or drag between them), to bind that port (`bind-harness-end`). Delete on a selected port unbinds it, or removes it when it is already unbound. Double-click a block to open the harness. Links into ports re-route when you move a block, and a link's vertical run can be dragged like a mate's.
+On the sheet, the Harness tool (W) places a block where you click, with one unbound port on each side. The `+` under a side adds a port (`add-harness-end`). Click a connector pin, a sub-port label or an export label, then a port (in either order, or drag between them), to bind that port (`bind-harness-end`). Delete on a selected port unbinds it, or removes it when it is already unbound. Double-click a block to open the harness. Links into ports re-route when you move a block, and a link's vertical run can be dragged like a mate's.
 
 | Op | Fields | What it does |
 |---|---|---|
