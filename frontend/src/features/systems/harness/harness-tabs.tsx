@@ -86,13 +86,13 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
 }
 
 /** The open harness, in the designer (HB-3). */
-export function HarnessPage({ record, view, tabs, canEdit, selected, onSelect, onApply }: {
-  record: SystemRecord; view: SystemView | undefined; tabs: HarnessTabs; canEdit: boolean; selected: string | null;
+export function HarnessPage({ record, tabs, canEdit, onSelect, onApply }: {
+  record: SystemRecord; tabs: HarnessTabs; canEdit: boolean;
   onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>;
 }) {
   if (!tabs.active) return null;
   return (
-    <HarnessDesigner key={tabs.active} record={record} view={view} tabs={tabs} canEdit={canEdit} selected={selected}
-      onSelect={onSelect} onApply={onApply} onBack={() => tabs.show(null)} />
+    <HarnessDesigner key={tabs.active} record={record} tabs={tabs} canEdit={canEdit} onSelect={onSelect} onApply={onApply}
+      onBack={() => tabs.show(null)} />
   );
 }

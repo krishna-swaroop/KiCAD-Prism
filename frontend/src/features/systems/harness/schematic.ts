@@ -1,0 +1,222 @@
+/**
+ * The harness designer's Schematic view (HB-4, D-H5): one card per port, a header with the
+ * connector and its mate mark over numbered cavity rows, and the wires between cavity handles
+ * in their insulation colour with rounded corners. Pure, in canvas pixels; the canvas and the
+ * hit tests share it.
+ */
+import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd } from "../api";
+import { insulation, layoutKey } from "./geometry";
+
+export const NODE_W = 210;
+export const HEAD = 30;
+export const ROW = 26;
+export const DEST_W = 250;
+const GAP = 40;
+const LANE = 9;
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface SchRow {
+  cavity: string;
+  signal: string;
+  dnc: boolean;
+  /** Top of the row. */
+  y: number;
+  /** Where wires attach, on the card edge facing the other side. */
+  handle: Point;
+  wire: string | null;
+}
+
+export interface SchNode {
+  end: string;
+  title: string;
+  subport: string | null;
+  side: "left" | "right";
+  housing: string | null;
+  unbound: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rows: SchRow[];
+}
+
+export interface SchWire {
+  id: string;
+  a: string;
+  b: string;
+  points: Point[];
+  /** Insulation and stripe, as CSS colours; `black` draws as a grey outline round a black core. */
+  colour: string;
+  stripe: string | null;
+  black: boolean;
+  twist: string | null;
+  routed: boolean;
+}
+
+export interface SchTwist {
+  id: string;
+  x: number;
+  y1: number;
+  y2: number;
+  colours: [string, string];
+  wires: [string, string];
+}
+
+export interface Schematic {
+  nodes: SchNode[];
+  wires: SchWire[];
+  twists: SchTwist[];
+  bounds: { x: number; y: number; w: number; h: number };
+}
+
+function shortNet(net: string | null): string | null {
+  return net ? net.slice(net.lastIndexOf("/") + 1) || net : null;
+}
+
+/** A card's stored place on the schematic: `sch` inside the item's layout, beside its formboard place. */
+export function schematicPlace(document: SystemDocument, harness: string, end: string): Point | null {
+  const sch = (document.layout?.[layoutKey(harness, end)] as { sch?: Point } | undefined)?.sch;
+  return sch && typeof sch.x === "number" && typeof sch.y === "number" ? sch : null;
+}
+
+/** The `set-layout` that moves a card, keeping what else the item's layout holds. */
+export function placeOp(document: SystemDocument, harness: string, end: string, at: Point): Record<string, unknown> {
+  const key = layoutKey(harness, end);
+  const kept = (document.layout?.[key] ?? {}) as Record<string, unknown>;
+  return { op: "set-layout", items: { [key]: { ...kept, sch: { x: Math.round(at.x), y: Math.round(at.y) } } } };
+}
+
+function titleOf(end: ViewHarnessEnd): string {
+  return end.status === "unbound" ? end.id.toUpperCase() : `${end.occurrence} ${end.conn}`;
+}
+
+/** Rounded orthogonal path through `points`: harness.design's 15 px corners. */
+export function roundedPath(points: Point[], r = 15): string {
+  let d = `M${points[0].x},${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const [a, b, c] = [points[i - 1], points[i], points[i + 1]];
+    const r1 = Math.min(r, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+    const u = { x: Math.sign(b.x - a.x), y: Math.sign(b.y - a.y) };
+    const v = { x: Math.sign(c.x - b.x), y: Math.sign(c.y - b.y) };
+    d += ` L${b.x - u.x * r1},${b.y - u.y * r1} Q${b.x},${b.y} ${b.x + v.x * r1},${b.y + v.y * r1}`;
+  }
+  const z = points[points.length - 1];
+  return `${d} L${z.x},${z.y}`;
+}
+
+export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,
+  options: { destinations?: boolean; moved?: { end: string; at: Point } | null } = {}): Schematic {
+  const w = NODE_W + (options.destinations ? DEST_W : 0);
+  const next = { left: 140, right: 140 };
+  const nodes: SchNode[] = shown.ends.map((end) => {
+    const rows = Math.max(1, end.cavities.length);
+    const h = HEAD + rows * ROW;
+    const fallback = { x: end.side === "left" ? 120 : 760 + (options.destinations ? DEST_W : 0), y: next[end.side] };
+    next[end.side] += h + GAP;
+    const at = options.moved?.end === end.id ? options.moved.at : schematicPlace(document, harness.id, end.id) ?? fallback;
+    const edge = end.side === "left" ? at.x + w : at.x;
+    return {
+      end: end.id, title: titleOf(end), subport: end.subport, side: end.side, housing: end.housing,
+      unbound: end.status === "unbound", x: at.x, y: at.y, w, h,
+      rows: end.cavities.map((c, i) => {
+        const signal = shortNet(c.net) ?? c.name ?? "";
+        return {
+          cavity: c.number, signal, dnc: /^(DNC|NC)$/i.test(c.name ?? signal), y: at.y + HEAD + i * ROW,
+          handle: { x: edge, y: at.y + HEAD + i * ROW + ROW / 2 }, wire: c.wire,
+        };
+      }),
+    };
+  });
+
+  const byEnd = new Map(nodes.map((n) => [n.end, n]));
+  const handleOf = (end: string, cavity: string) => byEnd.get(end)?.rows.find((r) => r.cavity === cavity)?.handle;
+  const pairs = shown.wires.flatMap((wire) => {
+    const a = handleOf(wire.a.end, wire.a.cavity);
+    const b = handleOf(wire.b.end, wire.b.cavity);
+    return a && b ? [{ wire, a, b, sa: byEnd.get(wire.a.end)!.side, sb: byEnd.get(wire.b.end)!.side }] : [];
+  });
+  // Each wire's vertical run on its own lane, so every wire stays traceable end to end.
+  const wires: SchWire[] = pairs.map(({ wire, a, b, sa, sb }, i) => {
+    const offset = (i - (pairs.length - 1) / 2) * LANE;
+    const lane = sa !== sb
+      ? (a.x + b.x) / 2 + offset
+      : (sa === "left" ? Math.max(a.x, b.x) + 60 : Math.min(a.x, b.x) - 60) + (sa === "left" ? 1 : -1) * i * LANE;
+    const base = wire.colour?.base ?? null;
+    return {
+      id: wire.id, a: wire.a.end, b: wire.b.end,
+      points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b],
+      colour: insulation(base), stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
+      black: base?.toLowerCase() === "black", twist: wire.twist, routed: wire.route !== null && wire.route.length > 0,
+    };
+  });
+
+  // A twist mark where both wires of a pair leave one card from neighbouring rows.
+  const twists: SchTwist[] = [];
+  const twisted = new Map<string, SchWire[]>();
+  for (const wire of wires) if (wire.twist) twisted.set(wire.twist, [...(twisted.get(wire.twist) ?? []), wire]);
+  for (const [id, [p, q]] of twisted) {
+    if (!p || !q || p.points[0].x !== q.points[0].x) continue;
+    const [y1, y2] = [Math.min(p.points[0].y, q.points[0].y), Math.max(p.points[0].y, q.points[0].y)];
+    if (y2 - y1 > ROW + 1) continue;
+    const dir = Math.sign(p.points[1].x - p.points[0].x) || 1;
+    twists.push({ id, x: p.points[0].x + dir * 24 - (dir < 0 ? 40 : 0), y1, y2, colours: [p.colour, q.colour], wires: [p.id, q.id] });
+  }
+
+  const xs = nodes.flatMap((n) => [n.x, n.x + n.w]);
+  const ys = nodes.flatMap((n) => [n.y, n.y + n.h]);
+  const [x0, x1, y0, y1] = xs.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [0, 800, 0, 600];
+  return { nodes, wires, twists, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
+}
+
+/** The ids the selection lights: a card lights its wires and their far cards; a wire lights itself, its twin and its cards. */
+export function related(sch: Schematic, item: string | null): Set<string> | null {
+  if (!item) return null;
+  const lit = new Set<string>([item]);
+  const wire = sch.wires.find((w) => w.id === item);
+  if (wire) {
+    lit.add(wire.a);
+    lit.add(wire.b);
+    for (const twin of sch.wires) if (wire.twist && twin.twist === wire.twist) lit.add(twin.id);
+    return lit;
+  }
+  if (!sch.nodes.some((n) => n.end === item)) return null;
+  for (const w of sch.wires) {
+    if (w.a === item || w.b === item) [w.id, w.a, w.b].forEach((id) => lit.add(id));
+  }
+  return lit;
+}
+
+/** The card under `at`, and the cavity row when `at` is on one. */
+export function nodeAt(sch: Schematic, at: Point): { node: SchNode; row: SchRow | null } | null {
+  for (const node of [...sch.nodes].reverse()) {
+    if (at.x < node.x || at.x > node.x + node.w || at.y < node.y || at.y > node.y + node.h) continue;
+    return { node, row: node.rows.find((r) => at.y >= r.y && at.y < r.y + ROW) ?? null };
+  }
+  return null;
+}
+
+/** The cavity handle within `radius` of `at`. */
+export function handleAt(sch: Schematic, at: Point, radius = 8): { node: SchNode; row: SchRow } | null {
+  for (const node of sch.nodes) {
+    for (const row of node.rows) if (Math.hypot(row.handle.x - at.x, row.handle.y - at.y) <= radius) return { node, row };
+  }
+  return null;
+}
+
+/** The wire whose path passes within 5 px of `at`. */
+export function wireAt(sch: Schematic, at: Point): SchWire | null {
+  for (const wire of sch.wires) {
+    for (let i = 1; i < wire.points.length; i += 1) {
+      const [p, q] = [wire.points[i - 1], wire.points[i]];
+      const near = p.y === q.y
+        ? Math.abs(at.y - p.y) <= 5 && at.x >= Math.min(p.x, q.x) - 5 && at.x <= Math.max(p.x, q.x) + 5
+        : Math.abs(at.x - p.x) <= 5 && at.y >= Math.min(p.y, q.y) - 5 && at.y <= Math.max(p.y, q.y) + 5;
+      if (near) return wire;
+    }
+  }
+  return null;
+}
