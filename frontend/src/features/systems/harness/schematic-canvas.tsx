@@ -343,7 +343,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       data-testid="harness-schematic"
     >
       <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="block select-none">
-        <SchematicSvg sch={sch} shown={shown} item={item} lit={related(sch, item)} display={display} warnings={warnings}
+        <SchematicSvg sch={sch} shown={shown} item={item} lit={related(sch, item, shown.bundles)} display={display} warnings={warnings}
           hotRow={hover} drawing={wiring ? [wiring.start, wiring.at] : null} canEdit={canEdit} onDest={onDest} />
       </svg>
       <CanvasMenu menu={menu} onClose={() => setMenu(null)} record={record} harness={harness} shown={shown} sch={sch}

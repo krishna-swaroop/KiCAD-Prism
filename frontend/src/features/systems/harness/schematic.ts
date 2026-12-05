@@ -257,10 +257,16 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
   return { nodes, splices, wires, twists, pinouts, groups, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
 }
 
-/** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores and its cards. */
-export function related(sch: Schematic, item: string | null): Set<string> | null {
+/** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores and its cards; a bundle lights the wires it carries and their ends (F11). */
+export function related(sch: Schematic, item: string | null, bundles: { id: string; wires: string[] }[] = []): Set<string> | null {
   if (!item) return null;
   const lit = new Set<string>([item]);
+  const bundle = bundles.find((b) => b.id === item);
+  if (bundle) {
+    const carried = new Set(bundle.wires);
+    for (const w of sch.wires) if (carried.has(w.id)) [w.id, w.a, w.b].forEach((id) => lit.add(id));
+    return lit;
+  }
   const wire = sch.wires.find((w) => w.id === item);
   if (wire) {
     lit.add(wire.a);

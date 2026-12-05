@@ -62,6 +62,7 @@ describe("harness schematic", () => {
     const sch = schematic({}, harness, shown);
     expect([...related(sch, "w1")!].sort()).toEqual(["e1", "e2", "w1", "w2"]);
     expect(related(sch, null)).toBeNull();
+    expect([...related(sch, "b1", [{ id: "b1", wires: ["w1"] }])!].sort()).toEqual(["b1", "e1", "e2", "w1"]);
   });
 });
 
