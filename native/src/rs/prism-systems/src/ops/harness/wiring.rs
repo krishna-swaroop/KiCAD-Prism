@@ -123,6 +123,7 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
             colour: None,
             wire_type: harness.defaults.wire_type.clone(),
             cable: None,
+            signal: None,
             twist: None,
             via: Vec::new(),
         });

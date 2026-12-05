@@ -144,11 +144,12 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     body = (
       <section className="space-y-2">
         <DefinitionRows rows={[
-          { label: "Signal", value: v?.signal },
           { label: "From", value: v ? wireEnd(v.a, names) : null },
           { label: "To", value: v ? wireEnd(v.b, names) : null },
           { label: "Length", value: length(v?.lengthMm) },
         ]} />
+        <Field label="Signal" value={wire.signal} placeholder={v && !v.signalTyped ? v.signal : undefined} disabled={!canEdit}
+          onCommit={(signal) => apply({ op: "set-wire", id: wire.id, signal })} />
         {v && shown ? (
           <>
             <WireEnd label="From cavity" wire={v} side="a" shown={shown} canEdit={canEdit} apply={apply} />

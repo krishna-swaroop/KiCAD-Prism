@@ -541,8 +541,11 @@ pub struct WireOut {
     pub id: String,
     pub a: WireEndOut,
     pub b: WireEndOut,
-    /// The signal: the nets' shared short name, else both names, else the pin names.
+    /// The signal: the typed one, else the nets' shared short name, else both names, else
+    /// the pin names.
     pub signal: String,
+    /// The signal was typed on the wire (F10).
+    pub signal_typed: bool,
     /// The system net id; null when either pin is missing.
     pub net: Option<String>,
     pub awg: Option<u32>,

@@ -272,7 +272,7 @@ register(
             "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles), set-bundle-route "
             "(harness, bundle, route [{x, y, z}] mm in the root frame or null), set-node-pose (harness, node, pose "
             "{x, y, z, rx, ry, rz} or null); add-wire (harness, "
-            "id, a {end, cavity}, b {end, cavity}, awg, colour {base, stripe}, type, via [{node, cavity}]), "
+            "id, a {end, cavity}, b {end, cavity}, awg, colour {base, stripe}, type, signal, via [{node, cavity}]), "
             "set-wire, remove-wire, make-cable (harness, wires, id?, name, jacket, shield, mpn; a cable without "
             "a jacket is a twisted group), set-cable, remove-cable, set-wire-cable (harness, wire, cable or null, "
             "core: 1… or S for the shield), autowire (harness, from, to: "

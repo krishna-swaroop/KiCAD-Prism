@@ -34,6 +34,13 @@ describe("connections rows", () => {
     expect(w3.mismatch).toBe("+5V / VBAT");
   });
 
+  it("shows a typed signal at both ends and keeps the net mismatch", () => {
+    const typed = { ...shown, wires: shown.wires.map((w) => (w.id === "w3" ? { ...w, signal: "PWR_SW", signalTyped: true } : w)) };
+    const w3 = connRows(typed)[2];
+    expect([w3.from.signal, w3.to.signal]).toEqual(["PWR_SW", "PWR_SW"]);
+    expect(w3.mismatch).toBe("+5V / VBAT");
+  });
+
   it("sorts numerically by id, by length with blanks last, either way", () => {
     const rows = connRows(shown);
     expect(sortRows(rows, { column: "id", descending: false }).map((r) => r.id)).toEqual(["w2", "w3", "w10"]);

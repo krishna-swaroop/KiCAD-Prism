@@ -2310,7 +2310,11 @@
                 },
                 "signal": {
                     "type": "string",
-                    "description": "The nets' shared short name, else both, else the pin names."
+                    "description": "The typed signal, else the nets' shared short name, else both, else the pin names."
+                },
+                "signalTyped": {
+                    "type": "boolean",
+                    "description": "The signal was typed on the wire (F10)."
                 },
                 "net": {
                     "anyOf": [
@@ -2409,6 +2413,7 @@
                 "a",
                 "b",
                 "signal",
+                "signalTyped",
                 "net",
                 "awg",
                 "colour",

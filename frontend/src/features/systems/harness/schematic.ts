@@ -150,6 +150,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
   } = {}): Schematic {
   const w = NODE_W + (options.destinations ? DEST_W : 0);
   const next = { left: 140, right: 140 };
+  const typed = new Map(shown.wires.flatMap((w) => (w.signalTyped ? [[w.id, w.signal] as const] : [])));
   const nodes: SchNode[] = shown.ends.map((end) => {
     const lands = (t: WireTermination) => shown.wires.some((w) => [w.a, w.b].some((e) => e.end === end.id && e.termination === t));
     const terms = TERMS.filter(([t]) => (t === "backshell" && end.accessories?.some((a) => a.kind === "backshell")) || lands(t));
@@ -163,7 +164,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       end: end.id, title: titleOf(end), subport: end.subport, side: end.side, housing: end.housing,
       unbound: end.status === "unbound", x: at.x, y: at.y, w, h,
       rows: end.cavities.map((c, i) => {
-        const signal = shortNet(c.net) ?? c.name ?? "";
+        const signal = (c.wire && typed.get(c.wire)) ?? shortNet(c.net) ?? c.name ?? "";
         return {
           cavity: c.number, signal, dnc: /^(DNC|NC)$/i.test(c.name ?? signal), y: at.y + HEAD + i * ROW,
           handle: { x: edge, y: at.y + HEAD + i * ROW + ROW / 2 }, wire: c.wire,

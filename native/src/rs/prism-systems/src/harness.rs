@@ -477,6 +477,9 @@ pub struct Wire {
     pub colour: Option<Colour>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub wire_type: Option<String>,
+    /// A typed signal name, in place of the one taken from the board nets (F10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
     /// The cable and core the wire is (F7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable: Option<Core>,

@@ -1861,8 +1861,11 @@ model SystemHarnessWire {
   /** The B end. */
   b: SystemHarnessWireEnd;
 
-  /** The nets' shared short name, else both, else the pin names. */
+  /** The typed signal, else the nets' shared short name, else both, else the pin names. */
   signal: string;
+
+  /** The signal was typed on the wire (F10). */
+  signalTyped: boolean;
 
   /** The system net id; null when a pin is missing. */
   net: string | null;
