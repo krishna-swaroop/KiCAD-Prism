@@ -306,12 +306,22 @@ export interface ViewHarness {
     /** The polyline from `a` through the route to `b` (root frame, mm); null while an anchor is unplaced. */
     pointsMm?: [number, number, number][] | null;
     covering?: HarnessCovering | null;
+    /** The equal-area OD the bend check uses, mm; null when the section is unknown. */
+    odMm?: number | null;
+    /** The packed cross section (F12); null when a member has no OD. */
+    section?: HarnessSection | null;
   }[];
   wires: ViewHarnessWire[];
   assemblies: { id: string; name: string; ends: string[]; nodes: string[]; segments: string[] }[];
   cables: { id: string; name: string; jacket: boolean; shield: boolean; mpn: string | null;
     cores: { core: string; wire: string }[]; lengthMm: number | null }[];
   bom: ViewHarnessBomLine[];
+}
+
+/** A bundle's cross section (F12): members packed in a circle, mm about its centre, largest first. */
+export interface HarnessSection {
+  packedMm: number;
+  members: { kind: "wire" | "cable"; id: string; wires: string[]; dMm: number; xMm: number; yMm: number }[];
 }
 
 export interface ViewExport {

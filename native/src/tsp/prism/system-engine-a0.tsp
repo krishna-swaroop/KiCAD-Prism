@@ -1718,6 +1718,51 @@ model SystemHarnessBundle {
 
   /** Its covering (F6); null when bare. */
   covering: SystemHarnessCovering | null;
+
+  /** The equal-area outer diameter the bend check uses, mm; null when the section is unknown. */
+  odMm: float64 | null;
+
+  /** The packed cross section (F12); null when any member has no OD or no wire runs through. */
+  section: SystemHarnessSection | null;
+}
+
+/** A bundle's cross section (F12): its members packed in the smallest circle found. */
+model SystemHarnessSection {
+  /** The outline's diameter, mm. */
+  packedMm: float64;
+
+  /** The members, ordered largest first, then by id. */
+  members: SystemHarnessSectionMember[];
+}
+
+/** What a cross-section member is. */
+enum SystemHarnessSectionKind {
+  /** One wire at its part's OD. */
+  wire,
+
+  /** A jacketed cable, or one of a catalog cable part's cables, with the wires it carries. */
+  cable,
+}
+
+/** One circle of a cross section: a wire, or a cable with the wires it carries here. */
+model SystemHarnessSectionMember {
+  /** A wire or a cable. */
+  kind: SystemHarnessSectionKind;
+
+  /** The wire id, the harness cable id, or `MPN#n` for a catalog cable part. */
+  id: string;
+
+  /** The wires it carries, in the order they run through the bundle. */
+  wires: string[];
+
+  /** Its outer diameter, mm. */
+  dMm: float64;
+
+  /** Its centre's x about the outline's centre, mm. */
+  xMm: float64;
+
+  /** Its centre's y about the outline's centre, mm. */
+  yMm: float64;
 }
 
 /** What a connector accessory is. */

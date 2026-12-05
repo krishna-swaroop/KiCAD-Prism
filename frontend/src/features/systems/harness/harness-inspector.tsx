@@ -8,6 +8,7 @@ import { ResizablePanel } from "@/components/ui/resizable-panel";
 import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
 import { PoseGrid } from "../pose-fields";
 import { CableFields } from "./cable-fields";
+import { CrossSection } from "./cross-section";
 import { BundleCovering, EndParts } from "./end-parts";
 import { Choice, Field, Heading, LengthField } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
@@ -131,8 +132,10 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         <DefinitionRows rows={[
           { label: "Between", value: `${bundle.a.toUpperCase()} – ${bundle.b.toUpperCase()}` },
           { label: "Wires", value: String(v?.wires.length ?? 0) },
+          { label: "Diameter", value: v?.section ? `${v.section.packedMm.toFixed(2)} mm` : null },
           { label: "Assembly", value: v?.assembly },
         ]} />
+        {v?.section && shown ? <CrossSection section={v.section} wires={shown.wires} /> : null}
         <LengthField label="Length (mm)" value={bundle.lengthMm} disabled={!canEdit}
           onCommit={(lengthMm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm })} />
         <BundleCovering bundle={bundle} canEdit={canEdit} apply={apply} />

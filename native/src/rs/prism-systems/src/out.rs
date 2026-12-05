@@ -501,6 +501,37 @@ pub struct BundleOut {
     pub assembly: Option<String>,
     pub wires: Vec<String>,
     pub covering: Option<CoveringOut>,
+    /// The equal-area outer diameter the bend check uses, √Σd² over the section's members;
+    /// null when the section is unknown.
+    pub od_mm: Option<f64>,
+    /// The packed cross section (F12); null when any member has no OD or no wire runs
+    /// through.
+    pub section: Option<SectionOut>,
+}
+
+/// A bundle's cross section (F12): its members packed in the smallest circle found.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionOut {
+    /// The outline's diameter, mm.
+    pub packed_mm: f64,
+    /// Largest first.
+    pub members: Vec<SectionMember>,
+}
+
+/// One circle of a cross section: a wire, or a cable with the wires it carries here.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionMember {
+    /// `wire` or `cable`.
+    pub kind: &'static str,
+    /// The wire id, the harness cable id, or `MPN#n` for a catalog cable part.
+    pub id: String,
+    pub wires: Vec<String>,
+    pub d_mm: f64,
+    /// The centre about the outline's centre, mm.
+    pub x_mm: f64,
+    pub y_mm: f64,
 }
 
 /// One end of a wire with the pin it lands on.

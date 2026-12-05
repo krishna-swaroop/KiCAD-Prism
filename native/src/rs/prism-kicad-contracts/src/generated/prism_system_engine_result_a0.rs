@@ -2208,8 +2208,10 @@ pub struct SystemHarnessBomLine {
 ///    "lengthMm",
 ///    "lengthSource",
 ///    "minBendMm",
+///    "odMm",
 ///    "pointsMm",
 ///    "routedMm",
+///    "section",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -2273,6 +2275,17 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "odMm": {
+///      "description": "The equal-area outer diameter the bend check uses, mm; null when the section is unknown.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "pointsMm": {
 ///      "description": "The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.",
 ///      "oneOf": [
@@ -2295,6 +2308,17 @@ pub struct SystemHarnessBomLine {
 ///      "oneOf": [
 ///        {
 ///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "section": {
+///      "description": "The packed cross section (F12); null when any member has no OD or no wire runs through.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemHarnessSection"
 ///        },
 ///        {
 ///          "type": "null"
@@ -2343,6 +2367,11 @@ pub struct SystemHarnessBundle {
     pub wires: ::std::vec::Vec<::std::string::String>,
     ///Its covering (F6); null when bare.
     pub covering: ::std::option::Option<SystemHarnessCovering>,
+    ///The equal-area outer diameter the bend check uses, mm; null when the section is unknown.
+    #[serde(rename = "odMm")]
+    pub od_mm: ::std::option::Option<f64>,
+    ///The packed cross section (F12); null when any member has no OD or no wire runs through.
+    pub section: ::std::option::Option<SystemHarnessSection>,
 }
 ///A cable or twisted group (F7) and its cores.
 ///
@@ -3118,6 +3147,185 @@ pub struct SystemHarnessProposals {
     pub housing: ::std::vec::Vec<::std::string::String>,
     ///Contact MPNs, best first (ordered by preference).
     pub contact: ::std::vec::Vec<::std::string::String>,
+}
+///A bundle's cross section (F12): its members packed in the smallest circle found.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle's cross section (F12): its members packed in the smallest circle found.",
+///  "type": "object",
+///  "required": [
+///    "members",
+///    "packedMm"
+///  ],
+///  "properties": {
+///    "members": {
+///      "description": "The members, ordered largest first, then by id.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessSectionMember"
+///      }
+///    },
+///    "packedMm": {
+///      "description": "The outline's diameter, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessSection {
+    ///The outline's diameter, mm.
+    #[serde(rename = "packedMm")]
+    pub packed_mm: f64,
+    ///The members, ordered largest first, then by id.
+    pub members: ::std::vec::Vec<SystemHarnessSectionMember>,
+}
+///What a cross-section member is.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a cross-section member is.",
+///  "type": "string",
+///  "enum": [
+///    "wire",
+///    "cable"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessSectionKind {
+    #[serde(rename = "wire")]
+    Wire,
+    #[serde(rename = "cable")]
+    Cable,
+}
+impl ::std::fmt::Display for SystemHarnessSectionKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Wire => f.write_str("wire"),
+            Self::Cable => f.write_str("cable"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessSectionKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "wire" => Ok(Self::Wire),
+            "cable" => Ok(Self::Cable),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessSectionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessSectionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessSectionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///One circle of a cross section: a wire, or a cable with the wires it carries here.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One circle of a cross section: a wire, or a cable with the wires it carries here.",
+///  "type": "object",
+///  "required": [
+///    "dMm",
+///    "id",
+///    "kind",
+///    "wires",
+///    "xMm",
+///    "yMm"
+///  ],
+///  "properties": {
+///    "dMm": {
+///      "description": "Its outer diameter, mm.",
+///      "type": "number"
+///    },
+///    "id": {
+///      "description": "The wire id, the harness cable id, or `MPN#n` for a catalog cable part.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "A wire or a cable.",
+///      "$ref": "#/$defs/SystemHarnessSectionKind"
+///    },
+///    "wires": {
+///      "description": "The wires it carries, in the order they run through the bundle.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "xMm": {
+///      "description": "Its centre's x about the outline's centre, mm.",
+///      "type": "number"
+///    },
+///    "yMm": {
+///      "description": "Its centre's y about the outline's centre, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessSectionMember {
+    ///A wire or a cable.
+    pub kind: SystemHarnessSectionKind,
+    ///The wire id, the harness cable id, or `MPN#n` for a catalog cable part.
+    pub id: ::std::string::String,
+    ///The wires it carries, in the order they run through the bundle.
+    pub wires: ::std::vec::Vec<::std::string::String>,
+    ///Its outer diameter, mm.
+    #[serde(rename = "dMm")]
+    pub d_mm: f64,
+    ///Its centre's x about the outline's centre, mm.
+    #[serde(rename = "xMm")]
+    pub x_mm: f64,
+    ///Its centre's y about the outline's centre, mm.
+    #[serde(rename = "yMm")]
+    pub y_mm: f64,
 }
 ///A wire's piece inside one assembly.
 ///

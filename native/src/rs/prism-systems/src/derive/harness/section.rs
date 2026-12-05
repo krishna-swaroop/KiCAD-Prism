@@ -1,0 +1,271 @@
+//! Bundle cross sections (F12): what runs through a bundle, each as one circle, packed.
+//!
+//! **Members.** A wire in a jacketed cable (F7) whose part lists an OD is that cable, once. A
+//! wire whose `type` part is a catalog `cable` with `n` conductors (1 when unset) shares it:
+//! `k` such wires make `ceil(k / n)` cables. Any other wire is itself, at its part's OD. A
+//! twisted group without a jacket is its wires. The section is unknown when any member has
+//! no OD, or no wire runs through the bundle.
+//!
+//! **Packing.** Largest first, each circle goes where it touches two placed circles (or the
+//! first one) and overlaps none, as near the middle as it can. The outline is the smallest
+//! circle around them (Bădoiu–Clarkson, 200 steps, then a compass search), and the members are given about its
+//! centre. This is a drawing and a diameter estimate, not a manufacturing figure.
+
+use super::super::Context;
+use crate::harness::Harness;
+use crate::out::{SectionMember, SectionOut, WireOut};
+use std::collections::BTreeMap;
+
+const STEPS: u32 = 200;
+const EPS: f64 = 1e-9;
+const H: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+/// A member before packing: kind, id, wires, diameter.
+pub(crate) type Member = (&'static str, String, Vec<String>, f64);
+
+fn positive(d: Option<f64>) -> Option<f64> {
+    d.filter(|d| d.is_finite() && *d > 0.0)
+}
+
+/// The jacketed cable a wire is a core of, with the cable part's OD.
+fn jacket(cx: &Context<'_>, h: &Harness, w: &WireOut) -> Option<(String, f64)> {
+    let core = w.cable.as_ref().filter(|c| c.jacket)?;
+    let mpn = h.cable(&core.id)?.mpn.as_deref()?;
+    let d = positive(cx.catalog.by_mpn(mpn)?.harness.as_ref()?.od_mm)?;
+    Some((core.id.clone(), d))
+}
+
+/// The members of `bundle`'s section; None when any has no OD or nothing runs through it.
+pub(crate) fn members(
+    cx: &Context<'_>,
+    h: &Harness,
+    bundle: &str,
+    wires: &[WireOut],
+) -> Option<Vec<Member>> {
+    let through = wires.iter().filter(|w| {
+        w.route
+            .as_ref()
+            .is_some_and(|r| r.iter().any(|b| b == bundle))
+    });
+    let mut cables: BTreeMap<String, (f64, Vec<String>)> = BTreeMap::new();
+    let mut shared: BTreeMap<String, (f64, u32, Vec<String>)> = BTreeMap::new();
+    let mut out = Vec::new();
+    for w in through {
+        if let Some((id, d)) = jacket(cx, h, w) {
+            cables
+                .entry(id)
+                .or_insert((d, Vec::new()))
+                .1
+                .push(w.id.clone());
+            continue;
+        }
+        let part = cx.catalog.by_mpn(w.wire_type.as_deref()?)?;
+        let facts = part.harness.as_ref()?;
+        let d = positive(facts.od_mm)?;
+        if facts.role.as_deref() == Some("cable") {
+            let n = facts.conductors.unwrap_or(1).max(1);
+            shared
+                .entry(part.mpn.clone())
+                .or_insert((d, n, Vec::new()))
+                .2
+                .push(w.id.clone());
+        } else {
+            out.push(("wire", w.id.clone(), vec![w.id.clone()], d));
+        }
+    }
+    out.extend(cables.into_iter().map(|(id, (d, ws))| ("cable", id, ws, d)));
+    for (mpn, (d, n, ws)) in shared {
+        for (i, chunk) in ws.chunks(n as usize).enumerate() {
+            out.push(("cable", format!("{mpn}#{}", i + 1), chunk.to_vec(), d));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The equal-area diameter of the members, √Σd² (the bend check's OD).
+pub(crate) fn area_od(members: &[Member]) -> f64 {
+    members.iter().map(|m| m.3 * m.3).sum::<f64>().sqrt()
+}
+
+/// The two places a circle of radius `r` touches both `a` and `b` from outside.
+fn tangents(a: (f64, f64, f64), b: (f64, f64, f64), r: f64) -> [Option<(f64, f64)>; 2] {
+    let (ra, rb) = (a.2 + r, b.2 + r);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let d = dx.hypot(dy);
+    if d < EPS || d > ra + rb || d < (ra - rb).abs() {
+        return [None, None];
+    }
+    let along = (ra * ra - rb * rb + d * d) / (2.0 * d);
+    let h = (ra * ra - along * along).max(0.0).sqrt();
+    let (mx, my) = (a.0 + along * dx / d, a.1 + along * dy / d);
+    [
+        Some((mx - h * dy / d, my + h * dx / d)),
+        Some((mx + h * dy / d, my - h * dx / d)),
+    ]
+}
+
+fn free(placed: &[(f64, f64, f64)], p: (f64, f64), r: f64) -> bool {
+    placed
+        .iter()
+        .all(|c| (c.0 - p.0).hypot(c.1 - p.1) >= c.2 + r - 1e-7)
+}
+
+/// Where the next circle of radius `r` goes.
+fn place(placed: &[(f64, f64, f64)], r: f64) -> (f64, f64) {
+    let Some(first) = placed.first() else {
+        return (0.0, 0.0);
+    };
+    let mut best = (first.0 + first.2 + r, first.1);
+    let mut far = if free(placed, best, r) {
+        best.0.hypot(best.1)
+    } else {
+        f64::INFINITY
+    };
+    for (i, a) in placed.iter().enumerate() {
+        for b in &placed[i + 1..] {
+            for p in tangents(*a, *b, r).into_iter().flatten() {
+                let at = p.0.hypot(p.1);
+                if at < far && free(placed, p, r) {
+                    (best, far) = (p, at);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The smallest circle around the placed circles, approximately: centre and radius.
+fn outline(placed: &[(f64, f64, f64)]) -> (f64, f64, f64) {
+    let reach = |c: (f64, f64)| {
+        placed
+            .iter()
+            .map(|p| ((p.0 - c.0).hypot(p.1 - c.1) + p.2, p))
+            .fold(
+                (0.0, placed[0]),
+                |m, x| if x.0 > m.0 { (x.0, *x.1) } else { m },
+            )
+    };
+    let mut c = (0.0, 0.0);
+    for k in 1..=STEPS {
+        let (_, p) = reach(c);
+        let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+        let d = dx.hypot(dy);
+        let far = if d < EPS {
+            (p.0 + p.2, p.1)
+        } else {
+            (p.0 + p.2 * dx / d, p.1 + p.2 * dy / d)
+        };
+        let step = 1.0 / f64::from(k + 1);
+        c = (c.0 + (far.0 - c.0) * step, c.1 + (far.1 - c.1) * step);
+    }
+    refine(c, |c| reach(c).0)
+}
+
+/// Compass search from `c` on the convex reach `f`: eight directions, halving the step.
+fn refine(mut c: (f64, f64), f: impl Fn((f64, f64)) -> f64) -> (f64, f64, f64) {
+    let mut best = f(c);
+    let mut step = best / 8.0;
+    let dirs = [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (H, H),
+        (-H, H),
+        (H, -H),
+        (-H, -H),
+    ];
+    while step > 1e-6 {
+        let next = dirs
+            .iter()
+            .map(|d| (c.0 + d.0 * step, c.1 + d.1 * step))
+            .map(|p| (f(p), p))
+            .fold((best, c), |m, x| if x.0 < m.0 - EPS { x } else { m });
+        if next.1 == c {
+            step /= 2.0;
+        } else {
+            (best, c) = next;
+        }
+    }
+    (c.0, c.1, best)
+}
+
+pub(crate) fn round(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// The packed section: members about the outline's centre, mm.
+pub(crate) fn pack(mut members: Vec<Member>) -> SectionOut {
+    members.sort_by(|a, b| b.3.total_cmp(&a.3).then_with(|| a.1.cmp(&b.1)));
+    let mut placed: Vec<(f64, f64, f64)> = Vec::with_capacity(members.len());
+    for m in &members {
+        let (x, y) = place(&placed, m.3 / 2.0);
+        placed.push((x, y, m.3 / 2.0));
+    }
+    let (cx, cy, r) = outline(&placed);
+    SectionOut {
+        packed_mm: round(2.0 * r),
+        members: members
+            .into_iter()
+            .zip(placed)
+            .map(|((kind, id, wires, d), p)| SectionMember {
+                kind,
+                id,
+                wires,
+                d_mm: d,
+                x_mm: round(p.0 - cx),
+                y_mm: round(p.1 - cy),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Member, area_od, pack};
+
+    fn wires(ds: &[f64]) -> Vec<Member> {
+        ds.iter()
+            .enumerate()
+            .map(|(i, d)| ("wire", format!("w{i}"), vec![format!("w{i}")], *d))
+            .collect()
+    }
+
+    fn overlaps(s: &crate::out::SectionOut) -> bool {
+        s.members.iter().enumerate().any(|(i, a)| {
+            s.members[i + 1..]
+                .iter()
+                .any(|b| (a.x_mm - b.x_mm).hypot(a.y_mm - b.y_mm) < (a.d_mm + b.d_mm) / 2.0 - 0.02)
+        })
+    }
+
+    #[test]
+    fn one_circle_is_its_own_outline() {
+        let s = pack(wires(&[2.0]));
+        assert_eq!(s.packed_mm, 2.0);
+        assert_eq!((s.members[0].x_mm, s.members[0].y_mm), (0.0, 0.0));
+    }
+
+    #[test]
+    fn two_and_seven_equal_wires_pack_as_known() {
+        assert!((pack(wires(&[1.5, 1.5])).packed_mm - 3.0).abs() < 0.02);
+        let seven = pack(wires(&[1.0; 7]));
+        assert!((seven.packed_mm - 3.0).abs() < 0.05, "{}", seven.packed_mm);
+        assert!(!overlaps(&seven));
+        assert!((area_od(&wires(&[1.5, 1.5])) - 2.1213).abs() < 1e-3);
+    }
+
+    #[test]
+    fn mixed_sizes_never_overlap_and_fit_the_outline() {
+        let s = pack(wires(&[
+            3.2, 1.1, 1.1, 0.8, 2.4, 0.6, 0.6, 1.8, 1.1, 0.9, 0.7, 2.0,
+        ]));
+        assert!(!overlaps(&s));
+        let r = s.packed_mm / 2.0;
+        assert!(
+            s.members
+                .iter()
+                .all(|m| m.x_mm.hypot(m.y_mm) + m.d_mm / 2.0 <= r + 0.02)
+        );
+    }
+}

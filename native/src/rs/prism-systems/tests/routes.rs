@@ -282,6 +282,37 @@ fn the_bend_check_needs_a_ratio_and_an_od() {
 }
 
 #[test]
+fn a_bundle_section_packs_its_wires_and_a_jacketed_cable_counts_once() {
+    let (doc, sources) = routed(json!([]));
+    let unknown = view(&doc, &sources);
+    assert!(unknown["harnesses"][0]["bundles"][0]["section"].is_null());
+    let sources = with_wire(sources, json!({ "role": "wire", "odMm": 1.5 }));
+    let v = view(&doc, &sources);
+    let b1 = &v["harnesses"][0]["bundles"][0];
+    assert_eq!(b1["odMm"], 2.12);
+    assert_eq!(b1["section"]["packedMm"], 3.0);
+    let members = b1["section"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0]["kind"], "wire");
+    assert_eq!(members[0]["dMm"], 1.5);
+    // Both wires as cores of one jacketed 4 mm cable: one 4 mm circle.
+    let cable = json!([{ "op": "make-cable", "harness": "h1", "wires": ["w1", "w2"], "id": "cb1",
+                         "name": "CB1", "jacket": true, "shield": false, "mpn": "C4" }]);
+    let (doc, mut sources) = routed(cable);
+    let part = serde_json::from_value(json!({
+        "componentId": "c-c4", "mpn": "C4", "harness": { "role": "cable", "odMm": 4.0, "conductors": 2 }
+    }))
+    .unwrap();
+    sources.catalog.parts.insert("c4".to_owned(), part);
+    let v = view(&doc, &sources);
+    let section = &v["harnesses"][0]["bundles"][0]["section"];
+    assert_eq!(section["packedMm"], 4.0);
+    assert_eq!(section["members"][0]["id"], "cb1");
+    assert_eq!(section["members"][0]["wires"], json!(["w1", "w2"]));
+    assert_eq!(v["harnesses"][0]["bundles"][0]["odMm"], 4.0);
+}
+
+#[test]
 fn nodes_anchor_at_their_pose_and_dissolving_one_joins_the_routes() {
     let (doc, sources) = routed(json!([
         { "op": "split-bundle", "harness": "h1", "bundle": "b1", "ids": ["b2", "b3"],

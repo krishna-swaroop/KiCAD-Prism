@@ -16,12 +16,12 @@
 //! vertices, unknown when the polyline has no bend. Bends at the anchors themselves (the
 //! cable leaving a connector) are not checked.
 //!
-//! **Bundle OD.** From the catalog `harness_od_mm` of each wire's `type` part. Wires whose
-//! part is a `cable` share it: `k` wires of a cable part with `n` conductors (1 when unset)
-//! count `ceil(k / n)` cables. The bundle OD is the diameter of a circle with the same
+//! **Bundle OD.** From the members of the bundle's cross section (`harness/section.rs`): a
+//! jacketed cable with a part OD once, catalog cable parts shared `ceil(k / n)` ways, other
+//! wires at their `type` part's OD. The bundle OD is the diameter of a circle with the same
 //! cross-section as all of them, `sqrt(Σ dᵢ²)`, exact for one wire or cable and a lower
-//! bound otherwise (no packing factor is assumed). Unknown when any wire through the bundle
-//! has no OD, or no wire runs through it.
+//! bound otherwise (no packing factor is assumed). Unknown when any member has no OD, or no
+//! wire runs through the bundle.
 //!
 //! **Checks.** `bendRatio` unset: no bend check. Set: the minimum bend must be at least
 //! `bendRatio × OD` (`harness.tight-bend`, warning, once per bundle), and a bundle with a
@@ -34,7 +34,7 @@ use super::findings::Findings;
 use crate::harness::Harness;
 use crate::out::{PlacementView, Severity, WireOut};
 use crate::pose::{Pose, Vec3};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 /// How far a typed length may be from the routed one before it is a mismatch.
 const MISMATCH: f64 = 0.05;
@@ -233,40 +233,10 @@ pub(crate) fn sum(lengths: &Lengths, bundles: &[String]) -> Option<f64> {
     bundles.iter().map(|id| lengths.get(id).map(|l| l.0)).sum()
 }
 
-/// The bundle's outer diameter from its wires' parts (module comment), mm.
-fn od(cx: &Context<'_>, bundle: &str, wires: &[WireOut]) -> Option<f64> {
-    let through: Vec<&WireOut> = wires
-        .iter()
-        .filter(|w| {
-            w.route
-                .as_ref()
-                .is_some_and(|r| r.iter().any(|b| b == bundle))
-        })
-        .collect();
-    if through.is_empty() {
-        return None;
-    }
-    // part MPN → (OD, conductors when a cable, wires)
-    let mut parts: BTreeMap<String, (f64, Option<u32>, u32)> = BTreeMap::new();
-    for w in through {
-        let part = cx.catalog.by_mpn(w.wire_type.as_deref()?)?;
-        let facts = part.harness.as_ref()?;
-        let d = facts.od_mm.filter(|d| d.is_finite() && *d > 0.0)?;
-        let cable =
-            (facts.role.as_deref() == Some("cable")).then(|| facts.conductors.unwrap_or(1).max(1));
-        parts
-            .entry(part.mpn.to_lowercase())
-            .or_insert((d, cable, 0))
-            .2 += 1;
-    }
-    let area: f64 = parts
-        .values()
-        .map(|&(d, cable, k)| {
-            let count = cable.map_or(k, |n| k.div_ceil(n));
-            f64::from(count) * d * d
-        })
-        .sum();
-    Some(area.sqrt())
+/// The bundle's outer diameter from its section's members (module comment), mm.
+fn od(cx: &Context<'_>, h: &Harness, bundle: &str, wires: &[WireOut]) -> Option<f64> {
+    super::harness::section::members(cx, h, bundle, wires)
+        .map(|m| super::harness::section::area_od(&m))
 }
 
 /// `harness.unplaced`, `harness.length-mismatch`, `harness.tight-bend` and `harness.od-missing`
@@ -316,7 +286,7 @@ pub(crate) fn checks(
         let (Some(ratio), Some(bend)) = (h.defaults.bend_ratio, r.min_bend_mm) else {
             continue;
         };
-        let Some(d) = od(cx, &bundle.id, wires) else {
+        let Some(d) = od(cx, h, &bundle.id, wires) else {
             no_od.push(bundle.id.clone());
             continue;
         };
