@@ -8,7 +8,6 @@ returns every read, then every write, then the ops tools, each group in
 registration order, so ``tools/list`` is deterministic whichever module was
 imported first. A tool's ``group`` is derived from its action and annotations,
 and its optional ``present`` hook shapes results (bound with ``presenter``).
-``backend/app/services/mcp/AGENTS.md`` walks through adding a tool.
 
 ``output_schema`` is the route's ``200`` response schema from ``app.openapi()``
 with ``$ref``s inlined. The resolver is small and depth-capped on purpose:
