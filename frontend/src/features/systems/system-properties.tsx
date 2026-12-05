@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type {
   DocumentHarness, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
@@ -213,7 +214,8 @@ export function SystemProperties(props: SystemPropertiesProps) {
     ?? (connector ? `${connectorOwner?.name} / ${connector.name}` : system.name);
   const portOf = (occ: string, conn: string) => view?.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn);
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l bg-card" aria-label="Properties">
+    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
+      className="bg-card" aria-label="Properties">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {connection ? <Badge variant="outline">B2B</Badge> : null}
@@ -280,6 +282,6 @@ export function SystemProperties(props: SystemPropertiesProps) {
           </div>
         )}
       </div>
-    </aside>
+    </ResizablePanel>
   );
 }

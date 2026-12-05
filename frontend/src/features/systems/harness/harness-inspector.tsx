@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
 import { PoseGrid } from "../pose-fields";
@@ -196,7 +197,8 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
 
   const mine = findings.filter((f) => (item ? f.key.endsWith(`:${h}/${item}`) : true));
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l bg-card" aria-label="Harness properties">
+    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
+      className="bg-card" aria-label="Harness properties">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
@@ -212,6 +214,6 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           </section>
         ) : null}
       </div>
-    </aside>
+    </ResizablePanel>
   );
 }
