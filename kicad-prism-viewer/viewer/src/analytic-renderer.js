@@ -6,6 +6,7 @@ import {
   ANALYTIC_WALL_SHADER,
   BARREL_INSTANCE_BYTES,
   BARREL_VIEW_BYTES,
+  EDGE_WORDS,
   GHOST_VERTICES,
   WALL_INSTANCE_BYTES,
   BATCH_WORDS,
@@ -20,6 +21,7 @@ import {
 } from "./analytic-shaders.js";
 import { DEFAULT_ANALYTIC_STYLE, RAMP_SIZE, resolveStyle, sampleColormap } from "./analytic-colormaps.js";
 import { plainSlab, planOpenings, withPackedEdges } from "./analytic-prepare.js";
+import { frustumPlanes } from "./occurrences.js";
 
 const BLEND = {
   color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
@@ -135,6 +137,226 @@ export class FieldTextureCache {
 
 /** Below this many pixels tall, a slab's shape walls are not drawn. */
 export const WALL_MIN_PIXELS = 0.3;
+
+const SPATIAL_GRID = 8;
+const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
+const EDGE_TILE_MIN_COUNT = 512;
+const BARREL_TILE_MIN_COUNT = 256;
+// Safety margin (metres) around edge tiles covering RING_MM and conformal step dilation.
+const EDGE_TILE_PAD_M = 0.00015;
+
+/** True when the world AABB [x0,y0,z0,x1,y1,z1] lies completely outside any frustum plane. */
+function boxOutsidePlanes(planes, x0, y0, z0, x1, y1, z1) {
+  for (let i = 0; i < 6; i += 1) {
+    const p = planes[i];
+    const a = p[0], b = p[1], c = p[2], d = p[3];
+    const x = a >= 0 ? x1 : x0;
+    const y = b >= 0 ? y1 : y0;
+    const z = c >= 0 ? z1 : z0;
+    if (a * x + b * y + c * z + d < 0) return true;
+  }
+  return false;
+}
+
+/** Max screen-space pixel span of a vertical `height`-metre wall anywhere in `[x0,y0,z0,x1,y1,z1]`. */
+function boxWallPixels(matrix, canvas, eye, x0, y0, z0, x1, y1, z1, height) {
+  if (!matrix || !canvas) return Infinity;
+  const m0 = matrix[0], m1 = matrix[1], m3 = matrix[3];
+  const m4 = matrix[4], m5 = matrix[5], m7 = matrix[7];
+  const m8 = matrix[8], m9 = matrix[9], m11 = matrix[11];
+  const m12 = matrix[12], m13 = matrix[13], m15 = matrix[15];
+  const halfW = canvas.width * 0.5;
+  const halfH = canvas.height * 0.5;
+  let most = 0;
+  const testPoint = (x, y, z) => {
+    const wa = m3 * x + m7 * y + m11 * z + m15;
+    const zb = z + height;
+    const wb = m3 * x + m7 * y + m11 * zb + m15;
+    if (!(wa > 1e-9) || !(wb > 1e-9)) return false;
+    const ax = (m0 * x + m4 * y + m8 * z + m12) / wa;
+    const ay = (m1 * x + m5 * y + m9 * z + m13) / wa;
+    const bx = (m0 * x + m4 * y + m8 * zb + m12) / wb;
+    const by = (m1 * x + m5 * y + m9 * zb + m13) / wb;
+    const px = Math.hypot((bx - ax) * halfW, (by - ay) * halfH);
+    if (px > most) most = px;
+    return true;
+  };
+  for (let c = 0; c < 8; c += 1) {
+    if (!testPoint((c & 1) ? x1 : x0, (c & 2) ? y1 : y0, (c & 4) ? z1 : z0)) return Infinity;
+  }
+  if (eye?.[3]) {
+    const invW = 1 / eye[3];
+    const ex = Math.min(x1, Math.max(x0, eye[0] * invW));
+    const ey = Math.min(y1, Math.max(y0, eye[1] * invW));
+    const ez = Math.min(z1, Math.max(z0, eye[2] * invW));
+    if (!testPoint(ex, ey, ez)) return Infinity;
+  }
+  return most;
+}
+
+/**
+ * Counting-sort `count` packed 7-word edge records starting at `baseEdge` into an
+ * 8x8 spatial grid over board-mm extents. Returns non-empty tiles with tight
+ * world-metre XY bounds `[wx0, wy0, wx1, wy1]` and contiguous instance ranges.
+ */
+export function bucketEdgeRange(srcWords, dstWords, baseEdge, count) {
+  if (count < EDGE_TILE_MIN_COUNT) return null;
+  const f32 = new Float32Array(srcWords.buffer, srcWords.byteOffset, srcWords.byteLength / 4);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const off = (baseEdge + i) * EDGE_WORDS;
+    const x0 = f32[off], y0 = f32[off + 1], x1 = f32[off + 2], y1 = f32[off + 3];
+    if (x0 < minX) minX = x0;
+    if (x1 < minX) minX = x1;
+    if (x0 > maxX) maxX = x0;
+    if (x1 > maxX) maxX = x1;
+    if (y0 < minY) minY = y0;
+    if (y1 < minY) minY = y1;
+    if (y0 > maxY) maxY = y0;
+    if (y1 > maxY) maxY = y1;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
+  const invX = SPATIAL_GRID / spanX;
+  const invY = SPATIAL_GRID / spanY;
+  const counts = new Uint32Array(SPATIAL_CELLS);
+  const cells = new Uint8Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const off = (baseEdge + i) * EDGE_WORDS;
+    const mx = 0.5 * (f32[off] + f32[off + 2]);
+    const my = 0.5 * (f32[off + 1] + f32[off + 3]);
+    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((mx - minX) * invX) | 0));
+    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((my - minY) * invY) | 0));
+    const cell = ty * SPATIAL_GRID + tx;
+    cells[i] = cell;
+    counts[cell] += 1;
+  }
+  const starts = new Uint32Array(SPATIAL_CELLS);
+  let cursor = baseEdge;
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    starts[c] = cursor;
+    cursor += counts[c];
+  }
+  const writePos = new Uint32Array(starts);
+  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  for (let i = 0; i < count; i += 1) {
+    const cell = cells[i];
+    const srcOff = (baseEdge + i) * EDGE_WORDS;
+    const dstOff = writePos[cell] * EDGE_WORDS;
+    writePos[cell] += 1;
+    for (let w = 0; w < EDGE_WORDS; w += 1) dstWords[dstOff + w] = srcWords[srcOff + w];
+    const x0 = f32[srcOff], y0 = f32[srcOff + 1], x1 = f32[srcOff + 2], y1 = f32[srcOff + 3];
+    if (x0 < tMinX[cell]) tMinX[cell] = x0;
+    if (x1 < tMinX[cell]) tMinX[cell] = x1;
+    if (x0 > tMaxX[cell]) tMaxX[cell] = x0;
+    if (x1 > tMaxX[cell]) tMaxX[cell] = x1;
+    if (y0 < tMinY[cell]) tMinY[cell] = y0;
+    if (y1 < tMinY[cell]) tMinY[cell] = y1;
+    if (y0 > tMaxY[cell]) tMaxY[cell] = y0;
+    if (y1 > tMaxY[cell]) tMaxY[cell] = y1;
+  }
+  const tiles = [];
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    if (!counts[c]) continue;
+    tiles.push({
+      first: starts[c],
+      count: counts[c],
+      // Board mm (Y down) -> world metres (Y up), padded slightly for skirt ring/step.
+      x0: tMinX[c] * 0.001 - EDGE_TILE_PAD_M,
+      y0: -tMaxY[c] * 0.001 - EDGE_TILE_PAD_M,
+      x1: tMaxX[c] * 0.001 + EDGE_TILE_PAD_M,
+      y1: -tMinY[c] * 0.001 + EDGE_TILE_PAD_M,
+    });
+  }
+  return tiles;
+}
+
+/**
+ * Counting-sort `count` packed 64-byte barrel records into an 8x8 world-XY spatial
+ * grid so high-zoom views only submit visible barrel tiles to the GPU.
+ */
+export function bucketBarrels(data, count) {
+  if (count < BARREL_TILE_MIN_COUNT) return { data, tiles: null };
+  const wordsPerBarrel = BARREL_INSTANCE_BYTES / 4;
+  const srcU32 = new Uint32Array(data.buffer || data, data.byteOffset || 0, count * wordsPerBarrel);
+  const srcF32 = new Float32Array(data.buffer || data, data.byteOffset || 0, count * wordsPerBarrel);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const off = i * wordsPerBarrel;
+    const cx = srcF32[off], cy = srcF32[off + 1];
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cy < minY) minY = cy;
+    if (cy > maxY) maxY = cy;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return { data, tiles: null };
+  const invX = SPATIAL_GRID / spanX;
+  const invY = SPATIAL_GRID / spanY;
+  const counts = new Uint32Array(SPATIAL_CELLS);
+  const cells = new Uint8Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const off = i * wordsPerBarrel;
+    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((srcF32[off] - minX) * invX) | 0));
+    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((srcF32[off + 1] - minY) * invY) | 0));
+    const cell = ty * SPATIAL_GRID + tx;
+    cells[i] = cell;
+    counts[cell] += 1;
+  }
+  const starts = new Uint32Array(SPATIAL_CELLS);
+  let cursor = 0;
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    starts[c] = cursor;
+    cursor += counts[c];
+  }
+  const writePos = new Uint32Array(starts);
+  const dstBuf = new ArrayBuffer(count * BARREL_INSTANCE_BYTES);
+  const dstU32 = new Uint32Array(dstBuf);
+  const tX0 = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tY0 = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tZ0 = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tX1 = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  const tY1 = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  const tZ1 = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  for (let i = 0; i < count; i += 1) {
+    const cell = cells[i];
+    const srcOff = i * wordsPerBarrel;
+    const dstOff = writePos[cell] * wordsPerBarrel;
+    writePos[cell] += 1;
+    for (let w = 0; w < wordsPerBarrel; w += 1) dstU32[dstOff + w] = srcU32[srcOff + w];
+    const cx = srcF32[srcOff], cy = srcF32[srcOff + 1], half = srcF32[srcOff + 2];
+    const r = (srcF32[srcOff + 4] + half) * 1.02 + 1e-5;
+    const zTop = srcF32[srcOff + 6], zBot = srcF32[srcOff + 7];
+    const zlo = zTop < zBot ? zTop : zBot;
+    const zhi = zTop > zBot ? zTop : zBot;
+    if (cx - r < tX0[cell]) tX0[cell] = cx - r;
+    if (cx + r > tX1[cell]) tX1[cell] = cx + r;
+    if (cy - r < tY0[cell]) tY0[cell] = cy - r;
+    if (cy + r > tY1[cell]) tY1[cell] = cy + r;
+    if (zlo < tZ0[cell]) tZ0[cell] = zlo;
+    if (zhi > tZ1[cell]) tZ1[cell] = zhi;
+  }
+  const tiles = [];
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    if (!counts[c]) continue;
+    tiles.push({
+      first: starts[c],
+      count: counts[c],
+      x0: tX0[c],
+      y0: tY0[c],
+      z0: tZ0[c],
+      x1: tX1[c],
+      y1: tY1[c],
+      z1: tZ1[c],
+    });
+  }
+  return { data: dstBuf, tiles };
+}
 
 
 // The bind group layout and shader module, one per device: every analytic
@@ -396,6 +618,9 @@ export class AnalyticRenderer {
     this._frameBoardLooks = null;
     this._wallPixelsMatrix = null;
     this._wallPixelsCache = new Map();
+    this._frustumPlanes = null;
+    this._liftMin = 0;
+    this._liftMax = 0;
     // Each operation's viewer net id (0 for none), for net glow and isolation.
     this.netsBuffer = this.buffer(new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.fieldCache = new FieldTextureCache(FIELD_CACHE_BYTES);
@@ -579,8 +804,20 @@ export class AnalyticRenderer {
     floats.fill(0);
     this.eye = viewEye(matrix);
     this.viewMatrix = matrix;
+    this._frustumPlanes = frustumPlanes(matrix);
     this._wallPixelsMatrix = null;
     this._wallPixelsCache?.clear();
+    let liftMin = 0, liftMax = 0;
+    if (layerOffsets) {
+      const len = Math.min(256, layerOffsets.length || 0);
+      for (let i = 0; i < len; i += 1) {
+        const v = layerOffsets[i] || 0;
+        if (v < liftMin) liftMin = v;
+        if (v > liftMax) liftMax = v;
+      }
+    }
+    this._liftMin = liftMin;
+    this._liftMax = liftMax;
     floats.set(this.eye, 0);
     const barrelColor = this.renderer.barrelColor || [0.55, 0.35, 0.16, 1];
     floats.set(barrelColor, 4);
@@ -632,10 +869,20 @@ export class AnalyticRenderer {
    */
   setBarrels({ data, count, skipped = 0 }) {
     this.barrels?.buffer.destroy();
-    this.barrels = count
-      ? { buffer: this.buffer(new Uint8Array(data), GPUBufferUsage.STORAGE, "analytic-barrels"), count, skipped, bindGroup: null }
-      : null;
-    if (this.barrels) this.barrels.bindGroup = this.barrelBindGroup();
+    if (!count) {
+      this.barrels = null;
+      this.renderer.invalidate?.();
+      return;
+    }
+    const bucketed = bucketBarrels(data, count);
+    this.barrels = {
+      buffer: this.buffer(new Uint8Array(bucketed.data), GPUBufferUsage.STORAGE, "analytic-barrels"),
+      count,
+      skipped,
+      tiles: bucketed.tiles,
+      bindGroup: null,
+    };
+    this.barrels.bindGroup = this.barrelBindGroup();
     this.renderer.invalidate?.();
   }
 
@@ -663,12 +910,40 @@ export class AnalyticRenderer {
    * Draw the barrels into an open pass, for the view `matrix` (the frame's
    * view-projection) and the layers' exploded `layerOffsets`.
    */
+  /** Draw tiled instance ranges whose world AABB intersects the view frustum, coalescing adjacent spans. */
+  drawBarrelTiles(pass, verticesPerInstance, pick = false) {
+    const tiles = this.barrels.tiles;
+    const planes = !pick ? this._frustumPlanes : null;
+    if (!tiles || !planes) {
+      pass.draw(verticesPerInstance, this.barrels.count);
+      return;
+    }
+    const liftMin = this._liftMin || 0;
+    const liftMax = this._liftMax || 0;
+    let runFirst = -1;
+    let runCount = 0;
+    for (let i = 0; i < tiles.length; i += 1) {
+      const tile = tiles[i];
+      if (boxOutsidePlanes(planes, tile.x0, tile.y0, tile.z0 + liftMin, tile.x1, tile.y1, tile.z1 + liftMax)) {
+        continue;
+      }
+      if (runFirst >= 0 && runFirst + runCount === tile.first) {
+        runCount += tile.count;
+      } else {
+        if (runCount > 0) pass.draw(verticesPerInstance, runCount, 0, runFirst);
+        runFirst = tile.first;
+        runCount = tile.count;
+      }
+    }
+    if (runCount > 0) pass.draw(verticesPerInstance, runCount, 0, runFirst);
+  }
+
   encodeBarrels(pass, layerOffsets, matrix, pick = false) {
     if (!this.barrels) return 0;
     if (matrix) this.writeView(matrix, layerOffsets, this.context);
     pass.setPipeline(pick ? this.barrelPipelines.pick : this.barrelPipelines.color);
     pass.setBindGroup(0, this.barrels.bindGroup);
-    pass.draw(36, this.barrels.count);
+    this.drawBarrelTiles(pass, 36, pick);
     return 1;
   }
 
@@ -681,7 +956,7 @@ export class AnalyticRenderer {
     if (!this.barrels || !this.separated) return 0;
     pass.setPipeline(this.ghostPipeline);
     pass.setBindGroup(0, this.barrels.bindGroup);
-    pass.draw(GHOST_VERTICES, this.barrels.count);
+    this.drawBarrelTiles(pass, GHOST_VERTICES, false);
     return 1;
   }
 
@@ -742,6 +1017,22 @@ export class AnalyticRenderer {
     this.releaseSlices();
     const shared = new Map();
     this.slices = slices.map((slice) => this.uploadSlice(slice, shared));
+    // Identify 2-sided opaque copper slabs so encodeInto can skip the back-facing
+    // face (always occluded by the solid front face 35 um away) while still
+    // encoding the slab's side walls once on whichever face is drawn.
+    const copperFaces = new Map();
+    for (const slice of this.slices) {
+      if ((slice.role === undefined || slice.role === "copper") && slice.zTop !== undefined && slice.zBottom !== undefined) {
+        let mask = copperFaces.get(slice.layerId) || 0;
+        mask |= slice.faceDown ? 2 : 1;
+        copperFaces.set(slice.layerId, mask);
+      }
+    }
+    for (const slice of this.slices) {
+      if ((slice.role === undefined || slice.role === "copper") && copperFaces.get(slice.layerId) === 3) {
+        slice.pairedSlab = true;
+      }
+    }
     this.makePlainSlabs(shared);
     this.makeTwins();
     // The board's extent in the world (before exploded offsets), for how big
@@ -842,13 +1133,27 @@ export class AnalyticRenderer {
     return gpu;
   }
 
-  /** A slab's walls and cuts (see `packEdges`), packed by the workers or here. */
+  /** A slab's walls and cuts (see `packEdges`), spatially bucketed into 8x8 tiles for high-zoom culling. */
   uploadEdges(lowered, key) {
     const { edgeWords, cutWords, regionEdges, skirtEdges } = withPackedEdges(lowered);
+    let uploadedWords = edgeWords;
+    let regionTiles = null;
+    let skirtTiles = null;
+    if (regionEdges >= EDGE_TILE_MIN_COUNT || skirtEdges >= EDGE_TILE_MIN_COUNT) {
+      uploadedWords = new Uint32Array(edgeWords);
+      if (regionEdges >= EDGE_TILE_MIN_COUNT) {
+        regionTiles = bucketEdgeRange(edgeWords, uploadedWords, 0, regionEdges);
+      }
+      if (skirtEdges >= EDGE_TILE_MIN_COUNT) {
+        skirtTiles = bucketEdgeRange(edgeWords, uploadedWords, regionEdges, skirtEdges);
+      }
+    }
     return {
-      edges: this.buffer(edgeWords, GPUBufferUsage.STORAGE, `analytic-edges-${key}`),
+      edges: this.buffer(uploadedWords, GPUBufferUsage.STORAGE, `analytic-edges-${key}`),
       regionEdges,
       skirtEdges,
+      regionTiles,
+      skirtTiles,
       cuts: this.buffer(cutWords, GPUBufferUsage.STORAGE, `analytic-cuts-${key}`),
     };
   }
@@ -1143,6 +1448,24 @@ export class AnalyticRenderer {
   }
 
   /** Draw every slice into an open pass; `pick` selects the pick variants. */
+  /**
+   * True when an opaque 2-sided copper slab face strictly faces away from the
+   * camera (occluded by its own opposite face 35 um away).
+   */
+  slabBackFace(slice, layerOffsets) {
+    if (!slice.pairedSlab || !this.eye) return false;
+    const [, , z, w] = this.eye;
+    if (w) {
+      const eyeZ = z / w;
+      const offsetLayers = slice.offsetLayers;
+      const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+      const b = offsetLayers ? offsetLayers[1] : slice.layerId;
+      const lift = 0.5 * ((layerOffsets?.[a] || 0) + (layerOffsets?.[b] || 0));
+      return slice.faceDown ? eyeZ > slice.zTop + lift : eyeZ < slice.zBottom + lift;
+    }
+    return slice.faceDown ? z < -1e-6 : z > 1e-6;
+  }
+
   encodeInto(pass, layerOffsets, visibleLayers, pick = false, context = {}) {
     this.context = context;
     // The renderer replaces its emphasis mask buffer when it grows.
@@ -1157,7 +1480,16 @@ export class AnalyticRenderer {
     const solid = boardShown && (context.boardOpacity ?? 1) >= 0.999;
     let drawn = 0;
     if (!pick) this.drawnLayers.fill(0);
-    for (const slice of this.slices) {
+    // Order opaque slices front-to-back relative to the eye so Early-Z rejects
+    // occluded inner layers from both top and bottom views.
+    let ordered = this.slices;
+    if (!pick && !context.flat && this.eye) {
+      const [, , ez, ew] = this.eye;
+      const fromBelow = ew ? ez < 0 : ez > 0;
+      if (fromBelow) ordered = [...this.slices].reverse();
+    }
+    const wallsDrawn = !pick && !context.flat ? new Set() : null;
+    for (const slice of ordered) {
       const isCopper = slice.role === undefined || slice.role === "copper";
       if (isCopper ? visibleLayers && !visibleLayers.has(slice.layerId) : pick || slice.role !== "dielectric" || !solid) continue;
       // X-ray draws copper blended, back to front (encodeBlended).
@@ -1169,9 +1501,12 @@ export class AnalyticRenderer {
       // (the viewer then draws inner copper only when lit, if at all).
       if (slice.role === "dielectric" && !slice.skin && this.renderer.innerCopperMode !== "all") continue;
       if (this.behindBoard(slice, context)) continue;
-      this.encodeSlice(pass, pipelines, slice, "opaque", layerOffsets, this.lookFor(slice, copper, board, context));
+      if (!pick && !context.flat && !context.onlySlices && isCopper && this.slabBackFace(slice, layerOffsets)) continue;
+      const drawWalls = !pick && !context.flat && (slice.walls || (isCopper && slice.pairedSlab)) && (!wallsDrawn || !wallsDrawn.has(slice.layerId));
+      this.encodeSlice(pass, pipelines, slice, "opaque", layerOffsets, this.lookFor(slice, copper, board, context), drawWalls);
+      if (drawWalls && wallsDrawn) wallsDrawn.add(slice.layerId);
       // The face arrows lie on: the top one, the underside on the bottom layer.
-      if (!pick && isCopper && slice.face === (slice.bottom ? "bottom" : "top")) this.drawnLayers[slice.layerId] = 1;
+      if (!pick && isCopper && (slice.face === (slice.bottom ? "bottom" : "top") || slice.pairedSlab)) this.drawnLayers[slice.layerId] = 1;
       drawn += 1;
     }
     if (solid && !pick) drawn += this.encodeWalls(pass, false);
@@ -1420,14 +1755,14 @@ export class AnalyticRenderer {
     return twin;
   }
 
-  encodeSlice(pass, pipelines, face, mode, layerOffsets, look) {
+  encodeSlice(pass, pipelines, face, mode, layerOffsets, look, drawWalls = face.walls) {
     const slice = this.drawnSlice(face);
     // Only where the slice can be: its stencil steps cover the whole viewport otherwise.
     // (A pick draws everything: its view may not be this frame's.)
     const rect = pipelines === this.pipelines.pick ? undefined : this.sliceRect(slice, layerOffsets);
     if (rect === null) return;
     if (rect) pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
-    this.encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look);
+    this.encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look, drawWalls);
     if (rect) pass.setScissorRect(this.viewport.x, this.viewport.y, this.viewport.width, this.viewport.height);
   }
 
@@ -1486,19 +1821,46 @@ export class AnalyticRenderer {
     return { x, y, width: xEnd - x, height: yEnd - y };
   }
 
-  encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look) {
+  encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look, drawWalls = slice.walls) {
     this.writeSlice(slice, layerOffsets, look);
     pass.setBindGroup(0, slice.bindGroup);
     if (this.stencil) this.encodeStencilled(pass, pipelines, slice, mode);
     else this.encodeAddsOnly(pass, pipelines, slice);
-    if (mode === "opaque" && slice.walls) this.encodeSlabWalls(pass, pipelines, slice);
+    if (mode === "opaque" && drawWalls) this.encodeSlabWalls(pass, pipelines, slice, layerOffsets);
   }
 
   /**
-   * The most pixels a wall of `height` metres spans anywhere on the board
-   * in the current view: a vertical segment that tall, projected at the
-   * board's corners and at its nearest point to the eye.
+   * Draw spatially bucketed wall edge tiles (region walls or skirts), skipping
+   * tiles outside the camera frustum or whose wall height is sub-pixel.
    */
+  drawWallTiles(pass, verticesPerEdge, tiles, fallbackFirst, fallbackCount, z0, z1, minPixels) {
+    const planes = this._frustumPlanes;
+    const height = z1 - z0;
+    if (!tiles || !planes) {
+      if (minPixels > 0 && this.wallPixels(height) < minPixels) return;
+      pass.draw(verticesPerEdge, fallbackCount, 0, fallbackFirst);
+      return;
+    }
+    const matrix = this.viewMatrix;
+    const canvas = this.renderer.canvas;
+    const eye = this.eye;
+    let runFirst = -1;
+    let runCount = 0;
+    for (let i = 0; i < tiles.length; i += 1) {
+      const tile = tiles[i];
+      if (boxOutsidePlanes(planes, tile.x0, tile.y0, z0, tile.x1, tile.y1, z1)) continue;
+      if (minPixels > 0 && boxWallPixels(matrix, canvas, eye, tile.x0, tile.y0, z0, tile.x1, tile.y1, z1, height) < minPixels) continue;
+      if (runFirst >= 0 && runFirst + runCount === tile.first) {
+        runCount += tile.count;
+      } else {
+        if (runCount > 0) pass.draw(verticesPerEdge, runCount, 0, runFirst);
+        runFirst = tile.first;
+        runCount = tile.count;
+      }
+    }
+    if (runCount > 0) pass.draw(verticesPerEdge, runCount, 0, runFirst);
+  }
+
   wallPixels(height) {
     const matrix = this.viewMatrix;
     const canvas = this.renderer.canvas;
@@ -1507,39 +1869,7 @@ export class AnalyticRenderer {
       return this._wallPixelsCache.get(height);
     }
     const [lo, hi] = this.extent;
-    const m0 = matrix[0], m1 = matrix[1], m3 = matrix[3];
-    const m4 = matrix[4], m5 = matrix[5], m7 = matrix[7];
-    const m8 = matrix[8], m9 = matrix[9], m11 = matrix[11];
-    const m12 = matrix[12], m13 = matrix[13], m15 = matrix[15];
-    const halfW = canvas.width * 0.5;
-    const halfH = canvas.height * 0.5;
-    let most = 0;
-    const testPoint = (x, y, z) => {
-      const wa = m3 * x + m7 * y + m11 * z + m15;
-      const zb = z + height;
-      const wb = m3 * x + m7 * y + m11 * zb + m15;
-      if (!(wa > 1e-9) || !(wb > 1e-9)) return false;
-      const ax = (m0 * x + m4 * y + m8 * z + m12) / wa;
-      const ay = (m1 * x + m5 * y + m9 * z + m13) / wa;
-      const bx = (m0 * x + m4 * y + m8 * zb + m12) / wb;
-      const by = (m1 * x + m5 * y + m9 * zb + m13) / wb;
-      const px = Math.hypot((bx - ax) * halfW, (by - ay) * halfH);
-      if (px > most) most = px;
-      return true;
-    };
-    for (let c = 0; c < 8; c += 1) {
-      if (!testPoint((c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2])) {
-        most = Infinity;
-        break;
-      }
-    }
-    if (most !== Infinity && this.eye?.[3]) {
-      const invW = 1 / this.eye[3];
-      const ex = Math.min(hi[0], Math.max(lo[0], this.eye[0] * invW));
-      const ey = Math.min(hi[1], Math.max(lo[1], this.eye[1] * invW));
-      const ez = Math.min(hi[2], Math.max(lo[2], this.eye[2] * invW));
-      if (!testPoint(ex, ey, ez)) most = Infinity;
-    }
+    const most = boxWallPixels(matrix, canvas, this.eye, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], height);
     if (this._wallPixelsCache) {
       if (this._wallPixelsMatrix !== matrix) {
         this._wallPixelsMatrix = matrix;
@@ -1552,20 +1882,27 @@ export class AnalyticRenderer {
 
   /**
    * A copper slab's side walls: its regions' edges and its shapes' exact
-   * walls. The shapes' walls are left out while no wall of the slab can
-   * span a third of a pixel (an overview), where they would only shade
-   * edges by a hair; the regions' walls cost next to nothing.
+   * walls. Frustum-culled and height-gated per 8x8 spatial tile so high-zoom
+   * views only shade nearby visible edges instead of the whole board.
    */
-  encodeSlabWalls(pass, pipelines, slice) {
+  encodeSlabWalls(pass, pipelines, slice, layerOffsets = null) {
+    const offsetLayers = slice.offsetLayers;
+    const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+    const b = offsetLayers ? offsetLayers[1] : slice.layerId;
+    const lift = 0.5 * ((layerOffsets?.[a] || 0) + (layerOffsets?.[b] || 0));
+    const z0 = (slice.zBottom ?? slice.z) + lift;
+    const z1 = (slice.zTop ?? slice.z) + lift;
+    const height = z1 - z0;
+    if (!slice.regionTiles && !slice.skirtTiles && this.wallPixels(height) < WALL_MIN_PIXELS) return;
     if (this.stencil) pass.setStencilReference(0);
     if (slice.regionEdges) {
       pass.setPipeline(pipelines.regionWall);
-      pass.draw(6, slice.regionEdges, 0, 0);
+      this.drawWallTiles(pass, 6, slice.regionTiles, 0, slice.regionEdges, z0, z1, WALL_MIN_PIXELS);
     }
-    if (slice.skirtEdges && this.wallPixels(slice.zTop - slice.zBottom) >= WALL_MIN_PIXELS) {
+    if (slice.skirtEdges) {
       pass.setPipeline(pipelines.skirt);
       // Each skirt edge: its skirt quad and its ring (see the shader).
-      pass.draw(12, slice.skirtEdges, 0, slice.regionEdges);
+      this.drawWallTiles(pass, 12, slice.skirtTiles, slice.regionEdges, slice.skirtEdges, z0, z1, WALL_MIN_PIXELS);
     }
   }
 
@@ -1660,13 +1997,21 @@ export class AnalyticRenderer {
     pass.draw(6);
     // Its step down from copper to laminate, outside its openings.
     pass.setBindGroup(0, foot.bindGroup);
+    const footLayers = foot.offsetLayers;
+    const fa = footLayers ? footLayers[0] : foot.layerId;
+    const fb = footLayers ? footLayers[1] : foot.layerId;
+    const footLift = 0.5 * ((layerOffsets?.[fa] || 0) + (layerOffsets?.[fb] || 0));
+    const footZ0 = (foot.zBottom ?? foot.z ?? 0) + footLift;
+    const footZ1 = (foot.zTop ?? foot.z ?? 0) + footLift;
     if (foot.regionEdges) {
       step("regionStep");
-      pass.draw(6, foot.regionEdges, 0, 0);
+      this.drawWallTiles(pass, 6, foot.regionTiles, 0, foot.regionEdges, footZ0, footZ1, foot.regionTiles ? WALL_MIN_PIXELS : 0);
     }
-    if (foot.skirtEdges && this.wallPixels(foot.zTop - foot.zBottom) >= WALL_MIN_PIXELS) {
-      step("step");
-      pass.draw(12, foot.skirtEdges, 0, foot.regionEdges);
+    if (foot.skirtEdges) {
+      if (foot.skirtTiles || this.wallPixels(footZ1 - footZ0) >= WALL_MIN_PIXELS) {
+        step("step");
+        this.drawWallTiles(pass, 12, foot.skirtTiles, foot.regionEdges, foot.skirtEdges, footZ0, footZ1, WALL_MIN_PIXELS);
+      }
     }
     pass.setBindGroup(0, mask.bindGroup);
     step("clearLay");

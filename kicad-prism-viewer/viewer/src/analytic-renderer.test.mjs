@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, FieldTextureCache, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, FieldTextureCache, bucketBarrels, bucketEdgeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
 import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
 
@@ -492,4 +492,61 @@ test("writeView deduplicates identical per-frame calls and skips unchanged layer
   // Camera moved, layerOffsets unchanged: only barrelView updates.
   renderer.writeView(matrix2, offsets, ctx);
   assert.deepEqual(writes, ["layerOffsets", "barrelView", "barrelView"]);
+});
+
+test("bucketEdgeRange and bucketBarrels preserve all records in tight spatial tiles", () => {
+  const edgeCount = 600;
+  const src = new Uint32Array(edgeCount * 7);
+  const f32 = new Float32Array(src.buffer);
+  for (let i = 0; i < edgeCount; i += 1) {
+    const x = (i % 30) * 10;
+    const y = Math.floor(i / 30) * 10;
+    f32[i * 7] = x;
+    f32[i * 7 + 1] = y;
+    f32[i * 7 + 2] = x + 1;
+    f32[i * 7 + 3] = y + 1;
+    src[i * 7 + 4] = i + 1;
+  }
+  const dst = new Uint32Array(src.length);
+  const tiles = bucketEdgeRange(src, dst, 0, edgeCount);
+  assert.ok(tiles && tiles.length > 1 && tiles.length <= 64);
+  const total = tiles.reduce((sum, t) => sum + t.count, 0);
+  assert.equal(total, edgeCount);
+  const seen = new Set();
+  for (let i = 0; i < edgeCount; i += 1) seen.add(dst[i * 7 + 4]);
+  assert.equal(seen.size, edgeCount);
+
+  const barrelCount = 300;
+  const barrelBuf = new ArrayBuffer(barrelCount * 64);
+  const bf = new Float32Array(barrelBuf);
+  const bu = new Uint32Array(barrelBuf);
+  for (let i = 0; i < barrelCount; i += 1) {
+    const off = i * 16;
+    bf[off] = (i % 20) * 0.01;
+    bf[off + 1] = Math.floor(i / 20) * 0.01;
+    bf[off + 4] = 0.0005;
+    bf[off + 6] = 0.0008;
+    bf[off + 7] = -0.0008;
+    bu[off + 8] = i + 1;
+  }
+  const bucketed = bucketBarrels(barrelBuf, barrelCount);
+  assert.ok(bucketed.tiles && bucketed.tiles.length > 1 && bucketed.tiles.length <= 64);
+  assert.equal(bucketed.tiles.reduce((sum, t) => sum + t.count, 0), barrelCount);
+  const outU = new Uint32Array(bucketed.data);
+  const seenB = new Set();
+  for (let i = 0; i < barrelCount; i += 1) seenB.add(outU[i * 16 + 8]);
+  assert.equal(seenB.size, barrelCount);
+});
+
+test("slabBackFace culls only the occluded opposite face of a paired copper slab", () => {
+  const top = { pairedSlab: true, faceDown: false, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
+  const bot = { pairedSlab: true, faceDown: true, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
+  const testEye = (eye, slice) => AnalyticRenderer.prototype.slabBackFace.call({ eye }, slice, null);
+  assert.equal(testEye([0, 0, 0.05, 1], top), false);
+  assert.equal(testEye([0, 0, 0.05, 1], bot), true);
+  assert.equal(testEye([0, 0, -0.05, 1], top), true);
+  assert.equal(testEye([0, 0, -0.05, 1], bot), false);
+  // Edge-on inside slab thickness: neither face culled.
+  assert.equal(testEye([0, 0, 0.00078, 1], top), false);
+  assert.equal(testEye([0, 0, 0.00078, 1], bot), false);
 });

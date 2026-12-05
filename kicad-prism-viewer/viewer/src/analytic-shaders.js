@@ -666,7 +666,7 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   var distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
   // Starting inside the shape: the ray came through a face, not a wall.
   if (distance <= 0.0) { return result; }
-  for (var i = 0u; i < 48u; i += 1u) {
+  for (var i = 0u; i < 16u; i += 1u) {
     s += distance * invSpeed;
     if (s > ray.s1) { return result; }
     distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
