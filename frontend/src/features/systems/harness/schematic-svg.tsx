@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 import type { ViewHarness } from "../api";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
-import { DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
+import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
 /** What the bottom toolbar shows or hides (HB-4). */
 export interface SchematicDisplay {
@@ -19,7 +19,9 @@ export interface SchematicDisplay {
 
 const NONE = "none";
 
-function WireMark({ wire, selected, dim, dashed, ids }: { wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: boolean }) {
+function WireMark({ wire, selected, dim, dashed, ids, bends }: {
+  wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: boolean; bends: boolean;
+}) {
   const d = roundedPath(wire.points);
   const width = selected ? 4.5 : 3;
   const dash = dashed ? "8 6" : undefined;
@@ -33,6 +35,10 @@ function WireMark({ wire, selected, dim, dashed, ids }: { wire: SchWire; selecte
       {ids ? (
         <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{wire.id}</text>
       ) : null}
+      {selected && bends ? wire.waypoints.map((p, i) => (
+        <rect key={i} data-waypoint={i} x={p.x - BEND_R} y={p.y - BEND_R} width={BEND_R * 2} height={BEND_R * 2}
+          strokeWidth={1.5} className="fill-background stroke-primary" />
+      )) : null}
     </g>
   );
 }
@@ -181,7 +187,7 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
         <>
           {sch.wires.map((wire) => (
             <WireMark key={wire.id} wire={wire} selected={item === wire.id} dim={dim(wire.id)}
-              dashed={display.dashUnrouted && !wire.routed} ids={display.ids} />
+              dashed={display.dashUnrouted && !wire.routed} ids={display.ids} bends={canEdit} />
           ))}
           {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
         </>

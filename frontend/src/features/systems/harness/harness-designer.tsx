@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft, CircleAlert, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
-  TableProperties, TriangleAlert, Waypoints,
+  TableProperties, TriangleAlert, Redo2, Undo2, Waypoints,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,11 +14,11 @@ import type { SystemRecord, ViewHarness } from "../api";
 import { SchematicCanvas, type CanvasHandle } from "./schematic-canvas";
 import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
+import type { HarnessHistory } from "./history";
 import { BomTable } from "./bom-table";
 import { FindingsList } from "./harness-tables";
 import { WiresTable } from "./wires-table";
 
-type Op = Record<string, unknown>;
 type DesignerView = "schematic" | "layout" | "parts" | "connections";
 
 const VIEWS: { view: DesignerView; label: string; icon: typeof Network; tint: string }[] = [
@@ -159,10 +159,11 @@ function TableView({ children }: { children: ReactNode }) {
  * tabs, with the selection kept across them. Name and back at the top left, search and views at
  * the top right, the selection's facts at the bottom left and the canvas toolbar at the bottom right.
  */
-export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBack }: {
+export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBack }: {
   record: SystemRecord; tabs: HarnessTabs; canEdit: boolean;
-  onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>; onBack: () => void;
+  onSelect: (id: string | null) => void; history: HarnessHistory; onBack: () => void;
 }) {
+  const onApply = history.apply;
   const [shownView, setView] = useState<DesignerView>("schematic");
   const [display, setDisplay] = useState<SchematicDisplay>({
     highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
@@ -175,6 +176,11 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBa
   // Esc steps back: an item to the harness, the harness to the sheet. The Schematic canvas runs it after its own tools.
   const escape = () => (item ? select(null) : onBack());
   useHotkeys([{ combo: "escape", handler: escape }], { enabled: shownView !== "schematic" });
+  useHotkeys([
+    { combo: "mod+z", handler: history.undo },
+    { combo: "mod+shift+z", handler: history.redo },
+    { combo: "mod+y", handler: history.redo },
+  ], { enabled: canEdit });
 
   if (!id) return null;
   const errors = tabs.findings.filter((f) => f.severity === "error").length;
@@ -225,6 +231,16 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBa
       ) : null}
 
       <div className={`absolute bottom-2.5 z-10 flex items-center gap-0.5 p-0.5 ${PANEL} right-3`} aria-label="Canvas">
+        {canEdit ? (
+          <>
+            <Button variant="ghost" size="icon-sm" title="Undo (⌘Z)" aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
+              <Undo2 className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={!history.canRedo} onClick={history.redo}>
+              <Redo2 className="h-4 w-4" />
+            </Button>
+          </>
+        ) : null}
         {shownView === "schematic" ? (
           <>
             <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => canvas.current?.zoom(1.25)}>

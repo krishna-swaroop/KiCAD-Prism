@@ -1,13 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { SystemRecord, ViewFinding, ViewHarness } from "../api";
 import { destOps, pasteOps, type CavityRef } from "./destinations";
 import { findingItem } from "./harness-tables";
-import { addPortOps, addWireOp, removeOps, spliceOps } from "./ops";
-import { handleAt, nodeAt, placeOp, related, schematic, spliceAt, wireAt, type Point } from "./schematic";
+import { CanvasMenu, type Menu } from "./canvas-menu";
+import { addWireOp, removeOps } from "./ops";
+import { handleAt, nodeAt, placeOp, related, schematic, spliceAt, waypointAt, wireAt, type Point } from "./schematic";
+import { GRID, insertIndex, nearestSegment, snap, waypointsOp } from "./waypoints";
 import { SchematicSvg, type SchematicDisplay } from "./schematic-svg";
 
 type Op = Record<string, unknown>;
@@ -29,9 +30,13 @@ const CLICK_SLOP = 4;
 type Gesture =
   | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
   | { kind: "move"; end: string; from: Point; origin: Point; moved: boolean }
-  | { kind: "wire"; from: CavityRef; at: Point };
+  | { kind: "wire"; from: CavityRef; at: Point }
+  | { kind: "bend"; wire: string; index: number; from: Point; origin: Point[]; moved: boolean };
 
-type Menu = { screen: Point; at: Point; target: { wire: string } | { end: string } | null };
+/** Arrow-key nudges: one grid step, five with Shift. */
+const NUDGES: [string, number, number][] = [["arrowleft", -1, 0], ["arrowright", 1, 0], ["arrowup", 0, -1], ["arrowdown", 0, 1]];
+
+
 
 /** The worst finding on each card or wire, for the warnings marks. */
 function warningsOf(findings: ViewFinding[], harness: string): Map<string, "error" | "warning"> {
@@ -64,10 +69,12 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
   const [wiring, setWiring] = useState<{ from: CavityRef; start: Point; at: Point } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [bend, setBend] = useState<{ wire: string; points: Point[]; revision: number } | null>(null);
 
   const movedCard = drag && drag.revision === record.revision ? drag : null;
-  const sch = useMemo(() => (harness ? schematic(record.document, harness, shown, { destinations: display.destinations, moved: movedCard }) : null),
-    [record.document, harness, shown, display.destinations, movedCard]);
+  const bent = bend && bend.revision === record.revision ? bend : null;
+  const sch = useMemo(() => (harness ? schematic(record.document, harness, shown, { destinations: display.destinations, moved: movedCard, bent }) : null),
+    [record.document, harness, shown, display.destinations, movedCard, bent]);
   const warnings = useMemo(() => warningsOf(findings, harnessId), [findings, harnessId]);
 
   useEffect(() => {
@@ -121,7 +128,17 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     { combo: "home", handler: () => setFit((n) => n + 1) },
     { combo: "delete", handler: remove },
     { combo: "backspace", handler: remove },
+    ...NUDGES.flatMap(([key, dx, dy]) => [1, 5].map((step) => ({
+      combo: step > 1 ? `shift+${key}` : key, handler: () => nudge(dx * step * GRID, dy * step * GRID),
+    }))),
   ]);
+
+  /** Move the selected card or splice by (dx, dy). */
+  function nudge(dx: number, dy: number) {
+    if (!sch || !canEdit || !item) return;
+    const at = sch.nodes.find((n) => n.end === item) ?? sch.splices.find((x) => x.id === item);
+    if (at) void onApply([placeOp(record.document, harnessId, item, { x: at.x + dx, y: at.y + dy })]);
+  }
 
   if (!harness || !sch) return <div className="flex-1" />;
 
@@ -165,6 +182,11 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     if (handle && canEdit && !handle.row.wire && !handle.row.dnc) {
       gesture.current = { kind: "wire", from: { end: handle.node.end, cavity: handle.row.cavity }, at };
       setWiring({ from: { end: handle.node.end, cavity: handle.row.cavity }, start: handle.row.handle, at });
+      return;
+    }
+    const grabbed = display.destinations || !canEdit ? null : waypointAt(sch, item, at);
+    if (grabbed) {
+      gesture.current = { kind: "bend", wire: grabbed.wire.id, index: grabbed.index, from: at, origin: grabbed.wire.waypoints, moved: false };
       return;
     }
     const splice = display.destinations ? null : spliceAt(sch, at);
@@ -214,6 +236,13 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
       g.moved = true;
       setDrag({ end: g.end, at: { x: Math.round((g.origin.x + dx) / 10) * 10, y: Math.round((g.origin.y + dy) / 10) * 10 }, revision: record.revision });
+    } else if (g.kind === "bend" && camera) {
+      const dx = at.x - g.from.x;
+      const dy = at.y - g.from.y;
+      if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
+      g.moved = true;
+      const points = g.origin.map((p, i) => (i === g.index ? snap({ x: p.x + dx, y: p.y + dy }) : p));
+      setBend({ wire: g.wire, points, revision: record.revision });
     }
   };
 
@@ -231,6 +260,27 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     }
     if (g.kind === "pan" && !g.moved) onSelect(null);
     if (g.kind === "move" && g.moved && drag) void onApply([placeOp(record.document, harnessId, g.end, drag.at)]);
+    if (g.kind === "bend" && g.moved && bend) void onApply([waypointsOp(record.document, harnessId, g.wire, bend.points)]);
+  };
+
+  /** Double-click a wire to add a waypoint there; double-click a waypoint to take it away. */
+  const doubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (outside(event) || !canEdit || display.destinations) return;
+    const at = world(event);
+    if (!at) return;
+    const grabbed = waypointAt(sch, item, at);
+    if (grabbed) {
+      const points = grabbed.wire.waypoints.filter((_, i) => i !== grabbed.index);
+      void onApply([waypointsOp(record.document, harnessId, grabbed.wire.id, points)]);
+      return;
+    }
+    if (nodeAt(sch, at) || spliceAt(sch, at)) return;
+    const wire = wireAt(sch, at);
+    if (!wire) return;
+    const points = [...wire.waypoints];
+    points.splice(insertIndex(wire.waypointAt, nearestSegment(wire.points, at)), 0, snap(at));
+    onSelect(wire.id);
+    void onApply([waypointsOp(record.document, harnessId, wire.id, points)]);
   };
 
   const onDest = (from: CavityRef, to: CavityRef | null) => {
@@ -240,9 +290,6 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
   const viewBox = camera && size.w > 0
     ? `${camera.cx - size.w / 2 / camera.zoom} ${camera.cy - size.h / 2 / camera.zoom} ${size.w / camera.zoom} ${size.h / camera.zoom}`
     : `${sch.bounds.x} ${sch.bounds.y} ${sch.bounds.w} ${sch.bounds.h}`;
-  const menuTarget = menu?.target;
-  const bound = harness.ends.filter((e) => e.occ);
-  const pairs = bound.flatMap((a, i) => bound.slice(i + 1).map((b) => [a, b] as const));
 
   return (
     <div
@@ -254,6 +301,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
+      onDoubleClick={doubleClick}
       onPointerCancel={() => { gesture.current = null; }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -286,40 +334,8 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
         <SchematicSvg sch={sch} shown={shown} item={item} lit={related(sch, item)} display={display} warnings={warnings}
           hotRow={hover} drawing={wiring ? [wiring.start, wiring.at] : null} canEdit={canEdit} onDest={onDest} />
       </svg>
-      <DropdownMenu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)}>
-        <DropdownMenuTrigger asChild>
-          <span className="pointer-events-none absolute h-0 w-0" style={{ left: menu?.screen.x ?? 0, top: menu?.screen.y ?? 0 }} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {menuTarget && "wire" in menuTarget ? (
-            <>
-              <DropdownMenuItem onSelect={() => void onApply(spliceOps(harness, menuTarget.wire,
-                shown.wires.find((w) => w.id === menuTarget.wire)?.route?.[0] ?? null))}>Add splice</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void onApply(removeOps(harness, menuTarget.wire))}>{`Delete ${menuTarget.wire}`}</DropdownMenuItem>
-            </>
-          ) : null}
-          {menuTarget && "end" in menuTarget ? (
-            <DropdownMenuItem onSelect={() => void onApply(removeOps(harness, menuTarget.end))}>{`Remove ${menuTarget.end}`}</DropdownMenuItem>
-          ) : null}
-          {!menuTarget ? (
-            <>
-              <DropdownMenuItem onSelect={() => void onApply(addPortOps(harness, "left"))}>Add port left</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void onApply(addPortOps(harness, "right"))}>Add port right</DropdownMenuItem>
-              {pairs.map(([a, b]) => (
-                <DropdownMenuItem key={`${a.id}-${b.id}`}
-                  onSelect={() => void onApply([{ op: "autowire", harness: harnessId, from: a.id, to: b.id }])}>
-                  {`Autowire ${a.id} ↔ ${b.id}`}
-                </DropdownMenuItem>
-              ))}
-              {harness.wires.length ? (
-                <DropdownMenuItem onSelect={() => void onApply([{ op: "colour-wires", harness: harnessId, policy: "function" }])}>
-                  Colour by function
-                </DropdownMenuItem>
-              ) : null}
-            </>
-          ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <CanvasMenu menu={menu} onClose={() => setMenu(null)} record={record} harness={harness} shown={shown} sch={sch}
+        onApply={onApply} />
     </div>
   );
 });

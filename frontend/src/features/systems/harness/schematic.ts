@@ -7,6 +7,7 @@
 import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd, ViewHarnessWireEnd, WireTermination } from "../api";
 import { insulation, layoutKey } from "./geometry";
 import { termKey } from "./ops";
+import { throughWaypoints, waypointsOf } from "./waypoints";
 
 const TERMS: [WireTermination, string][] = [["backshell", "Backshell"], ["open", "Open"]];
 
@@ -70,6 +71,9 @@ export interface SchWire {
   /** The cable it is a core of. */
   cable: string | null;
   routed: boolean;
+  /** The stored bend points, and their indices in `points`. */
+  waypoints: Point[];
+  waypointAt: number[];
 }
 
 export interface SchTwist {
@@ -90,6 +94,8 @@ export interface SchSplice {
 }
 
 export const SPLICE_R = 6;
+/** Half the side of a waypoint handle. */
+export const BEND_R = 4;
 
 export interface Schematic {
   nodes: SchNode[];
@@ -135,7 +141,7 @@ export function roundedPath(points: Point[], r = 15): string {
 }
 
 export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,
-  options: { destinations?: boolean; moved?: { end: string; at: Point } | null } = {}): Schematic {
+  options: { destinations?: boolean; moved?: { end: string; at: Point } | null; bent?: { wire: string; points: Point[] } | null } = {}): Schematic {
   const w = NODE_W + (options.destinations ? DEST_W : 0);
   const next = { left: 140, right: 140 };
   const nodes: SchNode[] = shown.ends.map((end) => {
@@ -198,9 +204,13 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       ? (a.x + b.x) / 2 + offset
       : (sa === "left" ? Math.max(a.x, b.x) + 60 : Math.min(a.x, b.x) - 60) + (sa === "left" ? 1 : -1) * i * LANE;
     const base = wire.colour?.base ?? null;
+    const waypoints = options.bent?.wire === wire.id ? options.bent.points : waypointsOf(document, harness.id, wire.id);
+    const path = waypoints.length
+      ? throughWaypoints(a, waypoints, b)
+      : { points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b], at: [] };
     return {
       id: wire.id, a: wire.a.end, b: wire.b.end,
-      points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b],
+      points: path.points, waypoints, waypointAt: path.at,
       colour: insulation(base), stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
       black: base?.toLowerCase() === "black", twist: wire.cable && !wire.cable.jacket ? wire.cable.id : null, cable: wire.cable?.id ?? null, routed: wire.route !== null && wire.route.length > 0,
     };
@@ -276,4 +286,11 @@ export function wireAt(sch: Schematic, at: Point): SchWire | null {
     }
   }
   return null;
+}
+
+/** The waypoint of the selected wire under `at`. */
+export function waypointAt(sch: Schematic, wire: string | null, at: Point): { wire: SchWire; index: number } | null {
+  const w = sch.wires.find((x) => x.id === wire);
+  const index = w ? w.waypoints.findIndex((p) => Math.abs(p.x - at.x) <= BEND_R + 3 && Math.abs(p.y - at.y) <= BEND_R + 3) : -1;
+  return w && index >= 0 ? { wire: w, index } : null;
 }
