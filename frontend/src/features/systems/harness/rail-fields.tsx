@@ -1,7 +1,11 @@
-/** The harness rail's form rows: a heading, a text field, a select and a switch. */
+/** The harness rail's form rows: a heading, a text field, a length field, a select and a switch. */
+import { useState } from "react";
+
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+
+import { lengthMm } from "./length-expr";
 
 export const NONE = "__none";
 
@@ -24,6 +28,34 @@ export function Field({ label, value, disabled, numeric, onCommit }: {
       <span className="text-muted-foreground">{label}</span>
       <Input key={shown} defaultValue={shown} disabled={disabled} inputMode={numeric ? "decimal" : undefined}
         className="col-span-2 h-7 text-xs" aria-label={label}
+        onBlur={(event) => commit(event.currentTarget.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    </label>
+  );
+}
+
+/** A length in mm that takes a calculation (`40 + 30`, `1.2 m`, `5' 3"`); empty clears it. */
+export function LengthField({ label, value, disabled, onCommit }: {
+  label: string; value: number | null | undefined; disabled: boolean; onCommit: (mm: number | null) => void;
+}) {
+  const shown = value === null || value === undefined ? "" : String(value);
+  const [bad, setBad] = useState(false);
+  const commit = (text: string) => {
+    const typed = text.trim();
+    const mm = typed === "" ? null : lengthMm(typed);
+    if (typed !== "" && mm === null) {
+      setBad(true);
+      return;
+    }
+    setBad(false);
+    if ((mm === null ? "" : String(mm)) !== shown) onCommit(mm);
+  };
+  return (
+    <label className="grid grid-cols-3 items-center gap-2 text-xs">
+      <span className="text-muted-foreground">{label}</span>
+      <Input key={shown} defaultValue={shown} disabled={disabled} aria-label={label} aria-invalid={bad || undefined}
+        className="col-span-2 h-7 text-xs"
+        onChange={() => bad && setBad(false)}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
     </label>

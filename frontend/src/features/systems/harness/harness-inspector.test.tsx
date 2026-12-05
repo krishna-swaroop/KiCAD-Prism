@@ -86,3 +86,23 @@ describe("useHarnessTabs", () => {
     expect(result.current.harness).toBeUndefined();
   });
 });
+
+describe("length fields", () => {
+  it("take a calculation in mm, feet and inches, and refuse what isn't a length", () => {
+    const bundled: DocumentHarness = { ...harness, bundles: [{ id: "b1", a: "bk1", b: "bk1", lengthMm: 100 }] };
+    const onApply = vi.fn(async () => true);
+    render(<HarnessInspector harness={bundled} shown={undefined} item="b1" findings={[]} canEdit names={new Map()} onApply={onApply} />);
+    const input = screen.getByLabelText("Length (mm)");
+    fireEvent.change(input, { target: { value: "40 + 30 + 40" } });
+    fireEvent.blur(input);
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-bundle", bundle: "b1", lengthMm: 110 }]);
+    fireEvent.change(input, { target: { value: `5' 3"` } });
+    fireEvent.blur(input);
+    expect(onApply).toHaveBeenLastCalledWith([{ harness: "h1", op: "set-bundle", bundle: "b1", lengthMm: 1600.2 }]);
+    onApply.mockClear();
+    fireEvent.change(input, { target: { value: "3 parsecs" } });
+    fireEvent.blur(input);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+});

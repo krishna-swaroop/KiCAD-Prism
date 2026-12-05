@@ -192,7 +192,7 @@ A wire carries:
 - its route (bundle ids) and its length;
 - its segments, one per assembly when a patch connector splits it.
 
-A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's length from one anchor through the waypoints to the other. An end is anchored at its connector's datum, where the occurrence is placed; a node at its pose. `lengthSource` on bundles and wires says which one is used: `typed`, `routed` or `none`. A length stays `null` until every bundle on the route has one.
+A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's length from one anchor through the waypoints to the other. An end is anchored at its connector's datum, where the occurrence is placed; a node at its pose. `lengthSource` on bundles and wires says which one is used: `typed`, `routed` or `none`. A length stays `null` until every bundle on the route has one. In the designer's rail, a length field takes a calculation and converts it to mm: `40 + 30 + 40`, `2 * 150`, `1.2 m`, `12 cm`, `5' 3"` or `2 ft 6 in`.
 
 `pointsMm` is the bundle's polyline in the root frame: its `a` anchor, each waypoint, then its `b` anchor, as `[x, y, z]` in mm. A bundle with no route runs straight between its anchors. It is `null` while either anchor isn't placed. The 3D tab draws bundles from it.
 
