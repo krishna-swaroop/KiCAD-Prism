@@ -2,9 +2,11 @@
 
 Everything here is laid out from a view the engine derived (or a release
 froze); nothing is derived. The wire list and the BOM are rows for JSON or CSV.
-The drawing is a PDF of Release Studio A3 sheets: the formboard (the bundle tree
+The drawing is a PDF of Release Studio sheets: the formboard (the bundle tree
 with its ends, nodes and lengths), then one connector table per end, the wire
-list and the BOM. The ICD takes :func:`icd_tables`, one table per harness.
+list and the BOM. :class:`DrawingOptions` picks the pages, the sheet size, extra
+title-block fields and the nets whose wires are listed (F21). The ICD takes
+:func:`icd_tables`, one table per harness.
 
 Lengths (PHASE3-DESIGN D55): a typed length wins over the 3D routed one; the wire
 list and the drawing name the source used (``typed``, ``routed`` or ``none``).
@@ -16,15 +18,20 @@ from __future__ import annotations
 import csv
 import io
 import math
+from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 from app.core import errors
-from app.release_studio.documents.layout import Polyline, Rect, Table
+from app.release_studio.documents.layout import Polyline, Rect, Table, TitleBlockField
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
 
 #: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
-VERSION = 2
+VERSION = 3
+#: The drawing's pages, in the order they print.
+PAGES = ("formboard", "connectors", "wires", "bom")
+#: Sheet sizes a drawing may take (landscape).
+SIZES = ("A4", "A3", "A2")
 FORMATS = ("json", "csv")
 TITLE = "HARNESS DRAWING"
 
@@ -44,6 +51,38 @@ _DRAWN_WIRES_WIDTHS = (14.0, 36.0, 36.0, 36.0, 10.0, 22.0, 16.0, 14.0)
 _BOM = ("ASSY", "KIND", "MPN", "QTY", "UNIT", "AWG", "COLOUR", "REFS")
 _BOM_WIDTHS = (12.0, 22.0, 36.0, 14.0, 10.0, 10.0, 20.0, 60.0)
 _MAX_SHEETS = 200
+
+
+@dataclass(frozen=True)
+class DrawingOptions:
+    """What a drawing prints (F21): its pages, sheet size, title-block fields and, when given, only the
+    wires on these nets (in the connector tables and the wire list)."""
+
+    pages: tuple[str, ...] = PAGES
+    size: str = "A3"
+    drawing_number: str | None = None
+    author: str | None = None
+    approver: str | None = None
+    nets: tuple[str, ...] | None = None
+
+    @classmethod
+    def read(cls, raw: Mapping[str, Any] | None) -> "DrawingOptions":
+        raw = raw or {}
+        pages = tuple(p for p in PAGES if p in (raw.get("pages") or PAGES))
+        nets = raw.get("nets")
+        return cls(pages=pages or PAGES, size=str(raw.get("size") or "A3"),
+                   drawing_number=raw.get("drawingNumber") or None, author=raw.get("author") or None,
+                   approver=raw.get("approver") or None, nets=tuple(nets) if nets is not None else None)
+
+    def fields(self) -> list[TitleBlockField]:
+        return [TitleBlockField(label, value) for label, value in
+                (("DRAWING NO", self.drawing_number), ("DRAWN", self.author), ("APPROVED", self.approver)) if value]
+
+    def only_nets(self, h: Mapping[str, Any]) -> Mapping[str, Any]:
+        if self.nets is None:
+            return h
+        nets = set(self.nets)
+        return {**h, "wires": [w for w in h.get("wires") or [] if w.get("net") in nets]}
 
 
 class HarnessNotFound(errors.NotFound):
@@ -165,6 +204,8 @@ def _end_label(h: Mapping[str, Any], end_id: str) -> str:
 
 
 def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
+    if not end.get("cavity"):
+        return str(end["end"]).upper()
     return f"{names.get(end['occ'], end['occ'])} {end['conn']}.{end['cavity']}"
 
 
@@ -277,11 +318,12 @@ def _label(end: Mapping[str, Any] | None, node: Mapping[str, Any] | None, point:
     return "", ""
 
 
-def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str) -> Any:
+def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str,
+              options: DrawingOptions = DrawingOptions()) -> Any:
     """Sheet 1: the bundle tree laid out left to right, ends as labelled boxes, breakouts as dots,
     patches as boxes, every bundle with its id and length."""
 
-    builder, body = blank_sheet(context, key=key, title=TITLE)
+    builder, body = blank_sheet(context, key=key, title=TITLE, size=options.size, fields=options.fields())
     placed, points = _tree(h)
     ends = {e["id"]: e for e in h.get("ends") or []}
     nodes = {n["id"]: n for n in h.get("nodes") or []}
@@ -317,20 +359,26 @@ def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str) -> 
     return builder.build()
 
 
-def drawing(context: Mapping[str, Any], h: Mapping[str, Any]) -> bytes:
-    """The harness drawing as one PDF: the formboard, the connector tables, the wire list, the BOM."""
+def drawing(context: Mapping[str, Any], h: Mapping[str, Any], options: DrawingOptions = DrawingOptions()) -> bytes:
+    """The harness drawing as one PDF: the formboard, the connector tables, the wire list and the BOM, as
+    far as *options* asks for them."""
 
-    sheets = [formboard(context, h, key="harness-1")]
-    carried: list[Table] = [*_connector_tables(h),
-                            Table(columns=_DRAWN_WIRES, widths=_DRAWN_WIRES_WIDTHS, title="WIRE LIST",
-                                  rows=_wire_table_rows(h, sourced=True)
-                                  or (("—", "", "", "No wires", "", "", "", ""),)),
-                            _bom_table(h)]
+    sheets = [formboard(context, h, key="harness-1", options=options)] if "formboard" in options.pages else []
+    listed = options.only_nets(h)
+    carried: list[Table] = []
+    if "connectors" in options.pages:
+        carried.extend(_connector_tables(listed))
+    if "wires" in options.pages:
+        carried.append(Table(columns=_DRAWN_WIRES, widths=_DRAWN_WIRES_WIDTHS, title="WIRE LIST",
+                             rows=_wire_table_rows(listed, sourced=True)
+                             or (("—", "", "", "No wires", "", "", "", ""),)))
+    if "bom" in options.pages:
+        carried.append(_bom_table(h))
     while carried:
         if len(sheets) >= _MAX_SHEETS:
             raise ValueError(f"the drawing needs more than {_MAX_SHEETS} sheets")
         sheet, rest = continuation_sheet(context, carried, key=f"harness-{len(sheets) + 1}", title=TITLE,
-                                         deal=False)
+                                         size=options.size, fields=options.fields(), deal=False)
         if rest == carried:
             raise ValueError(f"the table {carried[0].title!r} does not fit on a sheet")
         sheets.append(sheet)
@@ -338,6 +386,6 @@ def drawing(context: Mapping[str, Any], h: Mapping[str, Any]) -> bytes:
     return render_pdf_pages(sheets)
 
 
-__all__ = ["BOM_COLUMNS", "FORMATS", "HarnessNotFound", "VERSION", "WIRE_COLUMNS", "bom_rows", "colour_name",
+__all__ = ["BOM_COLUMNS", "DrawingOptions", "FORMATS", "PAGES", "SIZES", "HarnessNotFound", "VERSION", "WIRE_COLUMNS", "bom_rows", "colour_name",
            "bundle_length", "csv_text", "drawing", "formboard", "harness", "icd_tables", "length_source",
            "wire_rows"]

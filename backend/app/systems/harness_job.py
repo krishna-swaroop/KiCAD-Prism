@@ -10,6 +10,7 @@ announced as ``system.harness-drawing-ready``.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Mapping
 
 from app.services import event_log
@@ -24,19 +25,22 @@ PRIORITY = 120
 MEDIA_TYPE = "application/pdf"
 
 
-def artifact_key(system_id: str, release: int, harness_id: str) -> str:
-    """A release's drawing never changes: the same release and harness reuse one artifact."""
+def artifact_key(system_id: str, release: int, harness_id: str, options: Mapping[str, Any] | None = None) -> str:
+    """A release's drawing never changes: the same release, harness and options reuse one artifact."""
 
     text = f"system-harness-drawing:{harness_docs.VERSION}:{system_id}@{release}:{harness_id}"
+    if options:
+        text += ":" + json.dumps(options, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def queue(system: Mapping[str, Any], *, harness_id: str, release: int | None, requested_by: str,
-          connect: Any = None) -> dict[str, Any]:
-    """Queue the drawing of one harness of ``system`` at its revision, or of one of its releases."""
+          options: Mapping[str, Any] | None = None, connect: Any = None) -> dict[str, Any]:
+    """Queue the drawing of one harness of ``system`` at its revision, or of one of its releases, laid out
+    as ``options`` (:class:`harness_docs.DrawingOptions`, camelCase) asks."""
 
     payload: dict[str, Any] = {"system_id": system["id"], "harness_id": harness_id, "release": release,
-                               "revision": int(system["revision"])}
+                               "revision": int(system["revision"]), "options": dict(options or {})}
     key = ""
     if release is not None:
         with (connect or workspace_connection)() as conn:
@@ -45,7 +49,7 @@ def queue(system: Mapping[str, Any], *, harness_id: str, release: int | None, re
         if found is None:
             raise icd_job.ReleaseNotFound()
         harness_docs.harness(found["view"] or {}, harness_id)
-        key = artifact_key(system["id"], release, harness_id)
+        key = artifact_key(system["id"], release, harness_id, options)
     elif not any(h.get("id") == harness_id for h in (system.get("document") or {}).get("harnesses") or []):
         raise harness_docs.HarnessNotFound()
     payload["artifact_key"] = key
@@ -73,7 +77,8 @@ def run_job(context: Any) -> Any:
     drawing_context = {"document_name": f"{document.name} · {h['name']}", "revision": document.edition,
                        "release_date": document.date}
     path = context.staging_dir / "harness.pdf"
-    path.write_bytes(harness_docs.drawing(drawing_context, h))
+    path.write_bytes(harness_docs.drawing(drawing_context, h,
+                                          harness_docs.DrawingOptions.read(payload.get("options"))))
     artifact = job_artifacts.prepare_file(context, path, kind=JOB_KIND,
                                           artifact_key=str(payload.get("artifact_key") or ""),
                                           media_type=MEDIA_TYPE, generator_version=str(harness_docs.VERSION))

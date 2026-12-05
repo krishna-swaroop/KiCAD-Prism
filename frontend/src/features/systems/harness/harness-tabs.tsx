@@ -3,7 +3,7 @@ import { Box, Cable, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import type { SystemRecord, SystemView } from "../api";
+import type { SystemRecord, SystemView, ViewHarness } from "../api";
 import { HarnessDesigner } from "./harness-designer";
 import { HarnessOutputs } from "./harness-outputs";
 
@@ -55,6 +55,11 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
 export type HarnessTabs = ReturnType<typeof useHarnessTabs>;
 
 /** The page tab strip: the sheet, the 3D scene, then each open harness, then the open harness's outputs. */
+/** The nets a harness's wires carry, sorted. */
+function harnessNets(shown: ViewHarness | undefined): string[] {
+  return [...new Set((shown?.wires ?? []).flatMap((w) => (w.net ? [w.net] : [])))].sort();
+}
+
 export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: HarnessTabs }) {
   const names = new Map((record.document.harnesses ?? []).map((h) => [h.id, h.name]));
   const sheet = tabs.active === null && !tabs.scene;
@@ -80,7 +85,7 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
         </div>
       ))}
       <span className="flex-1" />
-      {tabs.harness ? <HarnessOutputs record={record} harness={tabs.harness} /> : null}
+      {tabs.harness ? <HarnessOutputs record={record} harness={tabs.harness} nets={harnessNets(tabs.shown)} /> : null}
     </div>
   );
 }

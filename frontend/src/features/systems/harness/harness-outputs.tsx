@@ -9,7 +9,8 @@ import {
 import { useJobWatcher } from "@/hooks/use-job-watcher";
 import { isAbortError, throwIfJobFailed } from "@/lib/jobs";
 
-import { harnessCsvUrl, harnessNxUrl, jobArtifactUrl, queueHarnessDrawing, type SystemRecord } from "../api";
+import { harnessCsvUrl, harnessNxUrl, jobArtifactUrl, queueHarnessDrawing, type DrawingOptions, type SystemRecord } from "../api";
+import { DrawingDialog } from "./drawing-dialog";
 
 function save(href: string, filename: string): void {
   const link = document.createElement("a");
@@ -25,15 +26,19 @@ function fileSafe(text: string): string {
 }
 
 /** A harness's outputs at the shown revision (PHASE2-DESIGN §5): wire list and BOM CSV, drawing PDF, NX exchange zip. */
-export function HarnessOutputs({ record, harness }: { record: SystemRecord; harness: { id: string; name: string } }) {
+export function HarnessOutputs({ record, harness, nets }: {
+  record: SystemRecord; harness: { id: string; name: string }; nets: string[];
+}) {
   const watch = useJobWatcher();
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const stem = `${fileSafe(record.name)}-${fileSafe(harness.name)}-rev${record.revision}`;
 
-  const drawing = async () => {
+  const drawing = async (options: DrawingOptions) => {
+    setChoosing(false);
     setBusy(true);
     try {
-      const { job_id: jobId } = await queueHarnessDrawing(record.id, harness.id, null, record.etag);
+      const { job_id: jobId } = await queueHarnessDrawing(record.id, harness.id, null, record.etag, options);
       const job = await watch(jobId, { intervalMs: 750, backoff: 1.5, maxIntervalMs: 4000 });
       throwIfJobFailed(job, "The drawing could not be made");
       save(jobArtifactUrl(jobId), `${stem}-drawing.pdf`);
@@ -45,6 +50,8 @@ export function HarnessOutputs({ record, harness }: { record: SystemRecord; harn
   };
 
   return (
+    <>
+    {choosing ? <DrawingDialog open nets={nets} onOpenChange={setChoosing} onMake={(options) => void drawing(options)} /> : null}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" className="gap-1.5" disabled={busy}>
@@ -59,11 +66,12 @@ export function HarnessOutputs({ record, harness }: { record: SystemRecord; harn
         <DropdownMenuItem onSelect={() => save(harnessCsvUrl(record.id, harness.id, "bom"), `${stem}-bom.csv`)}>
           BOM CSV
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void drawing()}>Drawing PDF</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setChoosing(true)}>Drawing PDF…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => save(harnessNxUrl(record.id, harness.id), `${stem}-nx.zip`)}>
           Export for NX
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </>
   );
 }

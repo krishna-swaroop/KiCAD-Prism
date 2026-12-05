@@ -162,6 +162,24 @@ class HarnessLayoutTests(unittest.TestCase):
         self.assertEqual(pages(short), 2)
         self.assertGreater(pages(long), 2)
 
+    def test_drawing_options_pick_pages_size_title_fields_and_nets(self) -> None:
+        context = {"document_name": "Openswitch · OBC to EPS", "revision": "Revision 3", "release_date": "2026-12-04"}
+        h = harness_docs.harness(harness_view(), "h1")
+        options = harness_docs.DrawingOptions.read({"pages": ["wires", "formboard"], "size": "A4",
+                                                    "drawingNumber": "DWG-7", "author": "AB", "nets": ["net:2"]})
+        self.assertEqual((options.pages, options.size), (("formboard", "wires"), "A4"))
+        self.assertEqual([(f.label, f.value) for f in options.fields()], [("DRAWING NO", "DWG-7"), ("DRAWN", "AB")])
+        self.assertEqual([w["id"] for w in options.only_nets(h)["wires"]], ["w2"])
+        self.assertIs(harness_docs.DrawingOptions.read(None).only_nets(h), h)
+        with documents_stub():
+            board = harness_docs.formboard(context, h, key="harness-1", options=options)
+            pdf = harness_docs.drawing(context, h, harness_docs.DrawingOptions.read({"pages": ["bom"]}))
+        self.assertEqual(board.size, "A4")
+        texts = [str(e.value) for e in board.elements if hasattr(e, "value")]
+        self.assertIn("DRAWING NO:", texts)
+        self.assertTrue(any("DWG-7" in text and "DRAWN: AB" in text for text in texts))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page[^s]", pdf)), 1)
+
 
 @requires_scratch_postgres("system harness drawing job tests")
 class HarnessJobTests(_Postgres):

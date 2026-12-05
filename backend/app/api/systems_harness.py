@@ -7,7 +7,7 @@ with ``Retry-After``, as ``GET /view`` does.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, Field
@@ -134,6 +134,24 @@ class SystemNxExport(BaseModel):
 class SystemDrawingRequest(BaseModel):
     #: A release number; absent for the revision read.
     release: int | None = Field(default=None, ge=1)
+    #: Pages to print, in print order: ``formboard``, ``connectors``, ``wires``, ``bom``; absent for all.
+    pages: list[Literal["formboard", "connectors", "wires", "bom"]] | None = Field(default=None, min_length=1)
+    #: Sheet size, landscape.
+    size: Literal["A4", "A3", "A2"] = "A3"
+    #: Extra title-block fields.
+    drawing_number: str | None = Field(default=None, max_length=80)
+    author: str | None = Field(default=None, max_length=80)
+    approver: str | None = Field(default=None, max_length=80)
+    #: Only wires on these nets in the connector tables and the wire list; absent for every wire.
+    nets: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=1000)
+
+    def options(self) -> dict[str, Any]:
+        """The non-default options, camelCase, as the job reads them."""
+
+        raw = {"pages": self.pages, "size": None if self.size == "A3" else self.size,
+               "drawingNumber": self.drawing_number, "author": self.author, "approver": self.approver,
+               "nets": self.nets}
+        return {k: v for k, v in raw.items() if v is not None}
 
 
 class SystemDrawingQueued(BaseModel):
@@ -219,7 +237,8 @@ def generate_harness_drawing(system_id: str, harness_id: str, body: SystemDrawin
     expected = _expected(if_match, system_id) if if_match else None
     if expected is not None and expected != system["revision"]:
         raise system_store.StaleSystem(system_id, system["revision"])
-    return harness_job.queue(system, harness_id=harness_id, release=body.release, requested_by=user.email)
+    return harness_job.queue(system, harness_id=harness_id, release=body.release, requested_by=user.email,
+                             options=body.options())
 
 
 __all__ = ["router"]
