@@ -89,7 +89,10 @@ fn a_typed_signal_names_the_wire_until_it_is_cleared() {
     ]);
     let (doc, sources) = harnessed(cleared);
     assert!(doc["harnesses"][0]["wires"][1].get("signal").is_none());
-    assert_eq!(view(&doc, &sources)["harnesses"][0]["wires"][1]["signal"], "A_A02 / A_A03");
+    assert_eq!(
+        view(&doc, &sources)["harnesses"][0]["wires"][1]["signal"],
+        "A_A02 / A_A03"
+    );
 }
 
 #[test]
