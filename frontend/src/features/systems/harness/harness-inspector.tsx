@@ -11,6 +11,7 @@ import { BundleCovering, EndParts } from "./end-parts";
 import { Choice, Field, Heading } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
+import { WireEnd } from "./wire-ends";
 
 type Op = Record<string, unknown>;
 const NODE_KIND: Record<string, string> = { patch: "Patch", splice: "Splice" };
@@ -22,8 +23,10 @@ function length(mm: number | null | undefined): string {
 }
 
 function wireEnd(end: ViewHarnessWire["a"], names: Map<string, string>): string {
+  const port = `${end.end.toUpperCase()} ${names.get(end.occ) ?? end.occ} ${end.conn}`;
+  if (end.termination) return `${port} ${end.termination}`;
   if (!end.cavity) return end.end.toUpperCase();
-  return `${end.end.toUpperCase()} ${names.get(end.occ) ?? end.occ} ${end.conn}.${end.cavity}`;
+  return `${port}.${end.cavity}`;
 }
 
 interface InspectorProps {
@@ -146,6 +149,12 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           { label: "To", value: v ? wireEnd(v.b, names) : null },
           { label: "Length", value: length(v?.lengthMm) },
         ]} />
+        {v && shown ? (
+          <>
+            <WireEnd label="From cavity" wire={v} side="a" shown={shown} canEdit={canEdit} apply={apply} />
+            <WireEnd label="To cavity" wire={v} side="b" shown={shown} canEdit={canEdit} apply={apply} />
+          </>
+        ) : null}
         <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} disabled={!canEdit}
           onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
         <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} disabled={!canEdit}

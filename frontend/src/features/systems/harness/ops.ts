@@ -1,4 +1,4 @@
-import { nextId, usedIds, type DocumentHarness, type SystemDocument } from "../api";
+import { nextId, usedIds, type DocumentHarness, type HarnessWireEnd, type SystemDocument, type WireTermination } from "../api";
 
 type Op = Record<string, unknown>;
 
@@ -49,9 +49,19 @@ export function bindOps(harness: DocumentHarness, end: string, to: { occ: string
   return bound ? [{ op: "unbind-harness-end", harness: harness.id, end }, bind] : [bind];
 }
 
-/** A wire from one end cavity to another. */
+/** A schematic row's cavity key for a termination row: `@backshell`, `@open`. */
+export function termKey(termination: WireTermination): string {
+  return `@${termination}`;
+}
+
+/** The wire end a schematic row stands for: a cavity, or a termination row's `{end, termination}`. */
+export function endRef(at: { end: string; cavity?: string }): HarnessWireEnd {
+  return at.cavity?.startsWith("@") ? { end: at.end, termination: at.cavity.slice(1) as WireTermination } : at;
+}
+
+/** A wire from one end cavity (or termination row) to another. */
 export function addWireOp(harness: DocumentHarness, a: { end: string; cavity?: string }, b: { end: string; cavity?: string }): Op {
-  return { op: "add-wire", harness: harness.id, id: innerId(harness, "w"), a, b };
+  return { op: "add-wire", harness: harness.id, id: innerId(harness, "w"), a: endRef(a), b: endRef(b) };
 }
 
 /** Remove one item of a harness by its kind. */

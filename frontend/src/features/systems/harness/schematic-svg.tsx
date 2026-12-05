@@ -150,13 +150,13 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
             {hot ? <rect y={top} width={w} height={ROW} className="fill-accent" /> : null}
             {i ? <line x1={0} y1={top} x2={w} y2={top} className="stroke-border" /> : null}
             {display.destinations ? <line x1={NODE_W} y1={top} x2={NODE_W} y2={top + ROW} className="stroke-border" /> : null}
-            <text x={10} y={top + 17} fontSize={11.5} className="fill-muted-foreground">{row.cavity}</text>
-            <text x={34} y={top + 17} fontSize={11.5} className="fill-foreground">
+            {row.term ? null : <text x={10} y={top + 17} fontSize={11.5} className="fill-muted-foreground">{row.cavity}</text>}
+            <text x={34} y={top + 17} fontSize={11.5} className={row.term ? "fill-muted-foreground italic" : "fill-foreground"}>
               {row.signal.length > 22 ? `${row.signal.slice(0, 21)}…` : row.signal}
             </text>
             <circle cx={node.side === "left" ? w : 0} cy={top + ROW / 2} r={3.5} strokeWidth={1.2}
-              className={cn("fill-card", row.wire ? "stroke-foreground" : "stroke-muted-foreground")} />
-            {display.destinations && !row.dnc && !node.unbound ? (
+              className={cn("fill-card", row.wire || row.held ? "stroke-foreground" : "stroke-muted-foreground")} />
+            {display.destinations && !row.dnc && !row.term && !node.unbound ? (
               <foreignObject x={NODE_W + 4} y={top + 2} width={DEST_W - 10} height={ROW - 4}>
                 <DestCells shown={shown} at={{ end: node.end, cavity: row.cavity }} canEdit={canEdit} onDest={onDest} />
               </foreignObject>

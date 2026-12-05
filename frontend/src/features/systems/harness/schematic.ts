@@ -4,8 +4,16 @@
  * in their insulation colour with rounded corners. Pure, in canvas pixels; the canvas and the
  * hit tests share it.
  */
-import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd } from "../api";
+import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd, ViewHarnessWireEnd, WireTermination } from "../api";
 import { insulation, layoutKey } from "./geometry";
+import { termKey } from "./ops";
+
+const TERMS: [WireTermination, string][] = [["backshell", "Backshell"], ["open", "Open"]];
+
+/** A wire end's row key on its card: the cavity, or the termination row's. */
+function rowKey(end: Pick<ViewHarnessWireEnd, "cavity" | "termination">): string {
+  return end.termination ? termKey(end.termination) : end.cavity;
+}
 
 export const NODE_W = 210;
 export const HEAD = 30;
@@ -28,6 +36,10 @@ export interface SchRow {
   /** Where wires attach, on the card edge facing the other side. */
   handle: Point;
   wire: string | null;
+  /** A row for wires landing without a cavity; any number of wires may meet there. */
+  term?: WireTermination;
+  /** A termination row some wire lands on. */
+  held?: boolean;
 }
 
 export interface SchNode {
@@ -127,7 +139,9 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
   const w = NODE_W + (options.destinations ? DEST_W : 0);
   const next = { left: 140, right: 140 };
   const nodes: SchNode[] = shown.ends.map((end) => {
-    const rows = Math.max(1, end.cavities.length);
+    const lands = (t: WireTermination) => shown.wires.some((w) => [w.a, w.b].some((e) => e.end === end.id && e.termination === t));
+    const terms = TERMS.filter(([t]) => (t === "backshell" && end.accessories?.some((a) => a.kind === "backshell")) || lands(t));
+    const rows = Math.max(1, end.cavities.length + terms.length);
     const h = HEAD + rows * ROW;
     const fallback = { x: end.side === "left" ? 120 : 760 + (options.destinations ? DEST_W : 0), y: next[end.side] };
     next[end.side] += h + GAP;
@@ -142,7 +156,10 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
           cavity: c.number, signal, dnc: /^(DNC|NC)$/i.test(c.name ?? signal), y: at.y + HEAD + i * ROW,
           handle: { x: edge, y: at.y + HEAD + i * ROW + ROW / 2 }, wire: c.wire,
         };
-      }),
+      }).concat(terms.map(([term, label], j) => {
+        const y = at.y + HEAD + (end.cavities.length + j) * ROW;
+        return { cavity: termKey(term), signal: label, dnc: false, y, handle: { x: edge, y: y + ROW / 2 }, wire: null, term, held: lands(term) };
+      })),
     };
   });
 
@@ -154,7 +171,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     if (n.kind !== "splice") return [];
     const far = shown.wires.flatMap((w) => {
       const other = w.a.end === n.id ? w.b : w.b.end === n.id ? w.a : null;
-      const at = other ? handleOf(other.end, other.cavity) : undefined;
+      const at = other ? handleOf(other.end, rowKey(other)) : undefined;
       return at ? [at] : [];
     });
     const fallback = far.length
@@ -164,14 +181,14 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     return [{ id: n.id, name: n.name, x: at.x, y: at.y }];
   });
   const bySplice = new Map(splices.map((s) => [s.id, s]));
-  const pointOf = (end: string, cavity: string): Point | undefined => {
-    const splice = bySplice.get(end);
-    return splice ? { x: splice.x, y: splice.y } : handleOf(end, cavity);
+  const pointOf = (end: ViewHarnessWireEnd): Point | undefined => {
+    const splice = bySplice.get(end.end);
+    return splice ? { x: splice.x, y: splice.y } : handleOf(end.end, rowKey(end));
   };
   const sideOf = (end: string) => byEnd.get(end)?.side ?? "splice";
   const pairs = shown.wires.flatMap((wire) => {
-    const a = pointOf(wire.a.end, wire.a.cavity);
-    const b = pointOf(wire.b.end, wire.b.cavity);
+    const a = pointOf(wire.a);
+    const b = pointOf(wire.b);
     return a && b ? [{ wire, a, b, sa: sideOf(wire.a.end), sb: sideOf(wire.b.end) }] : [];
   });
   // Each wire's vertical run on its own lane, so every wire stays traceable end to end.
