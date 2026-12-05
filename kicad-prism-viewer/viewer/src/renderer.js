@@ -868,6 +868,8 @@ export class Renderer {
     // or 4). Picking always draws one sample, into its own depth.
     this.sampleCount = shareFrom ? shareFrom.sampleCount : (sampleCount === 4 ? 4 : 1);
     this.activeSampleCount = this.sampleCount;
+    this.disposed = false;
+    this._interactivePrewarmed = false;
     // Reversed depth (see math.js): cleared to 0, nearer fragments are greater.
     this.depthFormat = this.stencil ? "depth32float-stencil8" : "depth32float";
     // Bumped by every change that alters the picture outside the per-frame inputs.
@@ -2092,7 +2094,25 @@ export class Renderer {
     this.invalidate();
   }
 
+  /** Warm the 1x interactive mesh pipeline set off-frame so the first drag has zero compile hitch. */
+  prewarmInteractive() {
+    const owner = this.shareFrom || this;
+    if (owner._interactivePrewarmed || owner.sampleCount <= 1 || owner.disposed) return;
+    owner._interactivePrewarmed = true;
+    const warm = () => {
+      if (owner.disposed) return;
+      try {
+        owner.pipelinesFor(false, 1);
+      } catch {
+        // Device may already be lost; interactive render will fall back cleanly.
+      }
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 250 });
+    else setTimeout(warm, 16);
+  }
+
   dispose() {
+    this.disposed = true;
     this.highlightPass?.dispose();
     this.highlightPass = null;
     this.meshOverlay?.destroy();

@@ -1434,7 +1434,8 @@ function frameSystem(now, token) {
   system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1);
   // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
   if (systemFrameNeedsRender(now, inputs, emphasis)) {
-    system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now));
+    system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
+    system.scene.host?.prewarmInteractive?.();
     drawGizmo();
     updateSystemLabels();
   }
@@ -2567,7 +2568,7 @@ function updateSystemLabels() {
 // SB2-30a: a frame draws only when something it shows changed: the renderers'
 // version (placements, moves, components and parts loading all bump it), the
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
-const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0 };
+const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
 
 function systemFrameNeedsRender(now, inputs, emphasis) {
   const matrix = panel.matrix;
@@ -2578,15 +2579,20 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       break;
     }
   }
-  // A new scene (another system, or the same one reloaded) always draws its first frame.
+  // A new scene (another system, or the same one reloaded) always draws its first frame at full quality.
+  let sceneReset = false;
   if (lastSystemRender.scene !== system.scene) {
     lastSystemRender.scene = system.scene;
+    sceneReset = true;
     moved = true;
   }
   if (moved) {
+    const interactive = !sceneReset && lastSystemRender.at > 0;
     lastSystemRender.matrix.set(matrix);
     lastSystemRender.key = "";
     lastSystemRender.at = now;
+    if (interactive) lastSystemRender.movedAt = now;
+    lastSystemRender.interactive = interactive;
     return true;
   }
   const parts = [
@@ -2622,8 +2628,11 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
-  const stale = changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
+  const settleDue = lastSystemRender.interactive && now - lastSystemRender.movedAt >= INTERACTIVE_SETTLE_MS;
+  const stale = settleDue || changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
+  const keepInteractive = lastSystemRender.interactive && !settleDue && state.dragging;
+  lastSystemRender.interactive = keepInteractive;
   lastSystemRender.key = key;
   lastSystemRender.at = now;
   return true;
@@ -3658,6 +3667,7 @@ function frame(now, token = activeViewerToken) {
   lastFrameInputs = inputs;
   if (frameNeedsRender(now, inputs)) {
     board.renderer.render(inputs);
+    board.renderer.prewarmInteractive?.();
     drawGizmo();
     updateLayerLabels();
     // IN-60: what the main view shows changed; insets showing it redraw.

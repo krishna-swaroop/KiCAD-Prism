@@ -6,6 +6,7 @@ import {
   ANALYTIC_WALL_SHADER,
   BARREL_INSTANCE_BYTES,
   BARREL_VIEW_BYTES,
+  EDGE_SKIRT,
   EDGE_WORDS,
   GHOST_VERTICES,
   WALL_INSTANCE_BYTES,
@@ -147,9 +148,11 @@ const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
 const EDGE_TILE_MIN_COUNT = 512;
 const BARREL_TILE_MIN_COUNT = 256;
 const FAN_TILE_MIN_VERTICES = 1536;
-// Safety margin (metres) around edge tiles covering RING_MM and conformal step dilation.
+const SHAPE_TILE_MIN_COUNT = 512;
+// Safety margin (metres) around edge/fan/shape tiles covering RING_MM, step dilation, and MSAA.
 const EDGE_TILE_PAD_M = 0.00015;
 const FAN_TILE_PAD_M = 1e-5;
+const SHAPE_TILE_PAD_M = 0.0001;
 
 /** True when the world AABB [x0,y0,z0,x1,y1,z1] lies completely outside any frustum plane. */
 function boxOutsidePlanes(planes, x0, y0, z0, x1, y1, z1) {
@@ -468,6 +471,106 @@ export function bucketFanBatch(srcFloats, dstFloats, firstVertex, vertexCount) {
       y0: -tMaxY[c] * 0.001 - FAN_TILE_PAD_M,
       x1: tMaxX[c] * 0.001 + FAN_TILE_PAD_M,
       y1: -tMinY[c] * 0.001 + FAN_TILE_PAD_M,
+    });
+  }
+  return tiles;
+}
+
+/**
+ * Counting-sort `count` packed SHAPE_WORDS shape records starting at
+ * `firstShape` into an 8x8 spatial grid over transformed board-mm bounds.
+ * When `oldToNew` is provided, writes `oldToNew[i] = newLocalIndex` so callers
+ * can remap `cuts` and `EDGE_SKIRT` references cleanly.
+ */
+export function bucketShapeRange(srcWords, dstWords, firstShape, count, oldToNew = null) {
+  if (count < SHAPE_TILE_MIN_COUNT) return null;
+  const f32 = new Float32Array(srcWords.buffer, srcWords.byteOffset, srcWords.byteLength / 4);
+  const bX0 = new Float32Array(count);
+  const bY0 = new Float32Array(count);
+  const bX1 = new Float32Array(count);
+  const bY1 = new Float32Array(count);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const off = (firstShape + i) * SHAPE_WORDS;
+    const m11 = f32[off + 4], m12 = f32[off + 5], m21 = f32[off + 6], m22 = f32[off + 7];
+    const tx = f32[off + 8], ty = f32[off + 9];
+    const lx0 = f32[off + 10], ly0 = f32[off + 11], lx1 = f32[off + 12], ly1 = f32[off + 13];
+    const x00 = m11 * lx0 + m12 * ly0 + tx, y00 = m21 * lx0 + m22 * ly0 + ty;
+    const x10 = m11 * lx1 + m12 * ly0 + tx, y10 = m21 * lx1 + m22 * ly0 + ty;
+    const x01 = m11 * lx0 + m12 * ly1 + tx, y01 = m21 * lx0 + m22 * ly1 + ty;
+    const x11 = m11 * lx1 + m12 * ly1 + tx, y11 = m21 * lx1 + m22 * ly1 + ty;
+    let loX = x00 < x10 ? x00 : x10;
+    if (x01 < loX) loX = x01;
+    if (x11 < loX) loX = x11;
+    let hiX = x00 > x10 ? x00 : x10;
+    if (x01 > hiX) hiX = x01;
+    if (x11 > hiX) hiX = x11;
+    let loY = y00 < y10 ? y00 : y10;
+    if (y01 < loY) loY = y01;
+    if (y11 < loY) loY = y11;
+    let hiY = y00 > y10 ? y00 : y10;
+    if (y01 > hiY) hiY = y01;
+    if (y11 > hiY) hiY = y11;
+    bX0[i] = loX;
+    bY0[i] = loY;
+    bX1[i] = hiX;
+    bY1[i] = hiY;
+    if (loX < minX) minX = loX;
+    if (hiX > maxX) maxX = hiX;
+    if (loY < minY) minY = loY;
+    if (hiY > maxY) maxY = hiY;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
+  const invX = SPATIAL_GRID / spanX;
+  const invY = SPATIAL_GRID / spanY;
+  const counts = new Uint32Array(SPATIAL_CELLS);
+  const cells = new Uint8Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const mx = 0.5 * (bX0[i] + bX1[i]);
+    const my = 0.5 * (bY0[i] + bY1[i]);
+    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((mx - minX) * invX) | 0));
+    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((my - minY) * invY) | 0));
+    const cell = ty * SPATIAL_GRID + tx;
+    cells[i] = cell;
+    counts[cell] += 1;
+  }
+  const starts = new Uint32Array(SPATIAL_CELLS);
+  let cursor = firstShape;
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    starts[c] = cursor;
+    cursor += counts[c];
+  }
+  const writePos = new Uint32Array(starts);
+  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  for (let i = 0; i < count; i += 1) {
+    const cell = cells[i];
+    const dstShape = writePos[cell];
+    writePos[cell] += 1;
+    if (oldToNew) oldToNew[i] = dstShape - firstShape;
+    const srcOff = (firstShape + i) * SHAPE_WORDS;
+    const dstOff = dstShape * SHAPE_WORDS;
+    for (let w = 0; w < SHAPE_WORDS; w += 1) dstWords[dstOff + w] = srcWords[srcOff + w];
+    if (bX0[i] < tMinX[cell]) tMinX[cell] = bX0[i];
+    if (bX1[i] > tMaxX[cell]) tMaxX[cell] = bX1[i];
+    if (bY0[i] < tMinY[cell]) tMinY[cell] = bY0[i];
+    if (bY1[i] > tMaxY[cell]) tMaxY[cell] = bY1[i];
+  }
+  const tiles = [];
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    if (!counts[c]) continue;
+    tiles.push({
+      first: starts[c],
+      count: counts[c],
+      // Board mm (Y down) -> world metres (Y up).
+      x0: tMinX[c] * 0.001 - SHAPE_TILE_PAD_M,
+      y0: -tMaxY[c] * 0.001 - SHAPE_TILE_PAD_M,
+      x1: tMaxX[c] * 0.001 + SHAPE_TILE_PAD_M,
+      y1: -tMinY[c] * 0.001 + SHAPE_TILE_PAD_M,
     });
   }
   return tiles;
@@ -1265,7 +1368,8 @@ export class AnalyticRenderer {
     const uploaded = this.uploadEdges(planned, `${copper.key}-step`);
     const shapeBuffer = this.buffer(planned.shapes, GPUBufferUsage.STORAGE, `analytic-step-shapes-${copper.key}`);
     this.twinBuffers.push(shapeBuffer, uploaded.edges, uploaded.cuts);
-    return { ...uploaded, shapes: shapeBuffer };
+    // Step shapes are concatenated with mask openings; never reuse copper's remapped shape tiles.
+    return { ...uploaded, shapes: shapeBuffer, subtractShapeTiles: null, addShapeTiles: null };
   }
 
   uploadSlice(slice, shared = new Map()) {
@@ -1288,12 +1392,35 @@ export class AnalyticRenderer {
         }
         batches.push({ subtract: subtract === 1, firstVertex, vertexCount, firstCover, coverCount, tiles });
       }
+      const totalShapes = lowered.shapes.length / SHAPE_WORDS;
+      const subCount = lowered.subtractShapes || 0;
+      const addCount = totalShapes - subCount;
+      let shapeWords = lowered.shapes;
+      let subtractShapeTiles = null;
+      let addShapeTiles = null;
+      let subMap = null;
+      let addMap = null;
+      if (subCount >= SHAPE_TILE_MIN_COUNT || addCount >= SHAPE_TILE_MIN_COUNT) {
+        shapeWords = new Uint32Array(lowered.shapes);
+        if (subCount >= SHAPE_TILE_MIN_COUNT) {
+          subMap = new Uint32Array(subCount);
+          subtractShapeTiles = bucketShapeRange(lowered.shapes, shapeWords, 0, subCount, subMap);
+          if (!subtractShapeTiles) subMap = null;
+        }
+        if (addCount >= SHAPE_TILE_MIN_COUNT) {
+          addMap = new Uint32Array(addCount);
+          addShapeTiles = bucketShapeRange(lowered.shapes, shapeWords, subCount, addCount, addMap);
+          if (!addShapeTiles) addMap = null;
+        }
+      }
       shared.set(lowered, {
-        shapes: this.buffer(lowered.shapes, usage, `analytic-shapes-${slice.key}`),
+        shapes: this.buffer(shapeWords, usage, `analytic-shapes-${slice.key}`),
+        subtractShapeTiles,
+        addShapeTiles,
         covers: this.buffer(lowered.covers, usage, `analytic-covers-${slice.key}`),
         fans: fanData.length ? this.buffer(fanData, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
         batches,
-        ...this.uploadEdges(lowered, slice.key),
+        ...this.uploadEdges(lowered, slice.key, { subMap, addMap, addCount }),
       });
     }
     const gpu = {
@@ -1308,19 +1435,51 @@ export class AnalyticRenderer {
     return gpu;
   }
 
-  /** A slab's walls and cuts (see `packEdges`), spatially bucketed into 8x8 tiles for high-zoom culling. */
-  uploadEdges(lowered, key) {
+  /** A slab's walls and cuts (see `packEdges`), spatially bucketed into 8x8 tiles with shape-index remapping. */
+  uploadEdges(lowered, key, { subMap = null, addMap = null, addCount = 0 } = {}) {
     const { edgeWords, cutWords, regionEdges, skirtEdges } = withPackedEdges(lowered);
     let uploadedWords = edgeWords;
     let regionTiles = null;
     let skirtTiles = null;
-    if (regionEdges >= EDGE_TILE_MIN_COUNT || skirtEdges >= EDGE_TILE_MIN_COUNT) {
+    const needsEdgeCopy = regionEdges >= EDGE_TILE_MIN_COUNT || skirtEdges >= EDGE_TILE_MIN_COUNT || Boolean(addMap && skirtEdges > 0);
+    if (needsEdgeCopy) {
       uploadedWords = new Uint32Array(edgeWords);
       if (regionEdges >= EDGE_TILE_MIN_COUNT) {
         regionTiles = bucketEdgeRange(edgeWords, uploadedWords, 0, regionEdges);
       }
       if (skirtEdges >= EDGE_TILE_MIN_COUNT) {
         skirtTiles = bucketEdgeRange(edgeWords, uploadedWords, regionEdges, skirtEdges);
+      }
+      if (addMap && skirtEdges > 0) {
+        for (let e = regionEdges; e < regionEdges + skirtEdges; e += 1) {
+          const word4 = uploadedWords[e * EDGE_WORDS + 4];
+          if (word4 & EDGE_SKIRT) {
+            const oldAdd = word4 & ~EDGE_SKIRT;
+            if (oldAdd < addMap.length) uploadedWords[e * EDGE_WORDS + 4] = (EDGE_SKIRT | addMap[oldAdd]) >>> 0;
+          }
+        }
+      }
+    }
+    let uploadedCuts = cutWords;
+    if ((subMap || addMap) && cutWords.length > 0) {
+      const headerLen = lowered.shapeCuts
+        ? lowered.shapeCuts.length
+        : (addCount > 0 && cutWords.length >= addCount * 2 && cutWords[0] >= addCount * 2 ? addCount * 2 : 0);
+      if ((addMap && headerLen === addCount * 2) || (subMap && cutWords.length > headerLen)) {
+        uploadedCuts = new Uint32Array(cutWords);
+        if (addMap && headerLen === addCount * 2) {
+          for (let oldAdd = 0; oldAdd < addCount; oldAdd += 1) {
+            const newAdd = addMap[oldAdd];
+            uploadedCuts[newAdd * 2] = cutWords[oldAdd * 2];
+            uploadedCuts[newAdd * 2 + 1] = cutWords[oldAdd * 2 + 1];
+          }
+        }
+        if (subMap) {
+          for (let i = headerLen; i < uploadedCuts.length; i += 1) {
+            const hole = cutWords[i];
+            if (hole < subMap.length) uploadedCuts[i] = subMap[hole];
+          }
+        }
       }
     }
     return {
@@ -1329,7 +1488,7 @@ export class AnalyticRenderer {
       skirtEdges,
       regionTiles,
       skirtTiles,
-      cuts: this.buffer(cutWords, GPUBufferUsage.STORAGE, `analytic-cuts-${key}`),
+      cuts: this.buffer(uploadedCuts, GPUBufferUsage.STORAGE, `analytic-cuts-${key}`),
     };
   }
 
@@ -1756,7 +1915,9 @@ export class AnalyticRenderer {
     for (const mask of this.slices) {
       if (mask.role !== "mask" || !assembled || !shown(mask) || this.behindBoard(mask, context)) continue;
       const twins = this.twins.get(mask);
-      if (!twins?.foot) {
+      // During active camera motion, use the single-pass flat mask + silk path
+      // instead of 5-pass conformal relief; conformal snaps back on the 24ms settle frame.
+      if (!twins?.foot || context.interactive) {
         draw(mask, "mask");
         continue;
       }
@@ -2127,6 +2288,28 @@ export class AnalyticRenderer {
     pass.draw(6);
   }
 
+  /** Draw frustum-visible shape tiles, coalescing contiguous instance spans. */
+  drawShapeTiles(pass, tiles, fallbackFirst, fallbackCount, z, planes) {
+    if (!tiles || !planes) {
+      pass.draw(6, fallbackCount, 0, fallbackFirst);
+      return;
+    }
+    let runFirst = -1;
+    let runCount = 0;
+    for (let i = 0; i < tiles.length; i += 1) {
+      const tile = tiles[i];
+      if (boxOutsidePlanes(planes, tile.x0, tile.y0, z, tile.x1, tile.y1, z)) continue;
+      if (runFirst >= 0 && runFirst + runCount === tile.first) {
+        runCount += tile.count;
+      } else {
+        if (runCount > 0) pass.draw(6, runCount, 0, runFirst);
+        runFirst = tile.first;
+        runCount = tile.count;
+      }
+    }
+    if (runCount > 0) pass.draw(6, runCount, 0, runFirst);
+  }
+
   /**
    * A slice's shapes and regions through the stencil plan, by `mode`:
    * "opaque", "blend", "mask" (laid down uncoloured), "footprint" (bit 1,
@@ -2134,9 +2317,17 @@ export class AnalyticRenderer {
    */
   encodeFill(pass, slice, step, mode, layerOffsets = null, cull = false) {
     const footprint = mode === "footprint";
+    const planes = cull ? this._frustumPlanes : null;
+    let z = slice.z || 0;
+    if (planes && layerOffsets) {
+      const offsetLayers = slice.offsetLayers;
+      const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+      const b = offsetLayers ? offsetLayers[1] : slice.layerId;
+      z += 0.5 * ((layerOffsets[a] || 0) + (layerOffsets[b] || 0));
+    }
     if (slice.subtractShapes && !footprint) {
       step("shapeMask");
-      pass.draw(6, slice.subtractShapes, 0, 0);
+      this.drawShapeTiles(pass, slice.subtractShapeTiles, 0, slice.subtractShapes, z, planes);
     }
     if (!footprint) this.encodeBatches(pass, slice, true, step, mode, layerOffsets, cull);
     const adds = slice.shapeCount - slice.subtractShapes;
@@ -2144,7 +2335,7 @@ export class AnalyticRenderer {
       // Outer copper marks bit 0, as the mesh copper does for the mask.
       if (mode === "opaque") step("shapeAdd", slice.mark ? 0x21 : 0x20);
       else step({ mask: "shapeLay", blend: "shapeBlend", footprint: "footShape", onFoot: "shapeOnFoot", offFoot: "shapeOffFoot" }[mode]);
-      pass.draw(6, adds, 0, slice.subtractShapes);
+      this.drawShapeTiles(pass, slice.addShapeTiles, slice.subtractShapes, adds, z, planes);
     }
     this.encodeBatches(pass, slice, false, step, mode, layerOffsets, cull);
   }

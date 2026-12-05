@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
 import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
 
@@ -627,4 +627,43 @@ test("writeView encodes barrel distance LOD thresholds and skips LOD on pick or 
   AnalyticRenderer.prototype.writeView.call(stub, m, null, { flat: new Map() });
   const flat = writes.at(-1).floats;
   assert.equal(flat[29], 0);
+});
+
+test("bucketShapeRange preserves all shape records, bijection map, and tight world bounds", () => {
+  const count = 600;
+  const src = new Uint32Array(count * 20);
+  const sf = new Float32Array(src.buffer);
+  for (let i = 0; i < count; i += 1) {
+    const off = i * 20;
+    src[off + 1] = i + 100; // operation id
+    // Identity 2x2 linear transform + translation (x, y) in board mm + local box [-0.5, -0.5, 0.5, 0.5]
+    sf[off + 4] = 1;
+    sf[off + 7] = 1;
+    sf[off + 8] = (i % 30) * 5;
+    sf[off + 9] = Math.floor(i / 30) * 5;
+    sf[off + 10] = -0.5;
+    sf[off + 11] = -0.5;
+    sf[off + 12] = 0.5;
+    sf[off + 13] = 0.5;
+  }
+  const dst = new Uint32Array(src.length);
+  const remap = new Uint32Array(count);
+  const tiles = bucketShapeRange(src, dst, 0, count, remap);
+  assert.ok(tiles && tiles.length > 1 && tiles.length <= 64);
+  assert.equal(tiles.reduce((sum, t) => sum + t.count, 0), count);
+  const seen = new Set();
+  for (let oldIdx = 0; oldIdx < count; oldIdx += 1) {
+    const newIdx = remap[oldIdx];
+    seen.add(newIdx);
+    assert.equal(dst[newIdx * 20 + 1], oldIdx + 100);
+  }
+  assert.equal(seen.size, count);
+  const df = new Float32Array(dst.buffer);
+  for (const tile of tiles) {
+    for (let idx = tile.first; idx < tile.first + tile.count; idx += 1) {
+      const wx = df[idx * 20 + 8] * 0.001;
+      const wy = -df[idx * 20 + 9] * 0.001;
+      assert.ok(wx >= tile.x0 && wx <= tile.x1 && wy >= tile.y0 && wy <= tile.y1);
+    }
+  }
 });

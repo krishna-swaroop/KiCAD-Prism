@@ -475,8 +475,12 @@ struct Covered {
 };
 
 @fragment fn fs_shape(input: ShapeOut) -> Covered {
-  let dx = dpdx(input.local);
-  let dy = dpdy(input.local);
+  var dx = vec2f(0.0);
+  var dy = vec2f(0.0);
+  if (SAMPLES > 1u) {
+    dx = dpdx(input.local);
+    dy = dpdy(input.local);
+  }
   let operation = word(input.record, 1u);
   if (netHidden(operation) || outsideBoard(input.board)) { discard; }
   let mask = coverage(input.record, input.local, dx, dy);
@@ -491,8 +495,12 @@ struct Covered {
 }
 
 @fragment fn fs_shape_mask(input: ShapeOut) -> Covered {
-  let dx = dpdx(input.local);
-  let dy = dpdy(input.local);
+  var dx = vec2f(0.0);
+  var dy = vec2f(0.0);
+  if (SAMPLES > 1u) {
+    dx = dpdx(input.local);
+    dy = dpdy(input.local);
+  }
   if (outsideBoard(input.board)) { discard; }
   let mask = coverage(input.record, input.local, dx, dy);
   if (mask == 0u) { discard; }
