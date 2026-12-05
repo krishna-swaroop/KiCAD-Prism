@@ -674,7 +674,7 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   var distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
   // Starting inside the shape: the ray came through a face, not a wall.
   if (distance <= 0.0) { return result; }
-  for (var i = 0u; i < 16u; i += 1u) {
+  for (var i = 0u; i < 32u; i += 1u) {
     s += distance * invSpeed;
     if (s > ray.s1) { return result; }
     distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
@@ -990,6 +990,10 @@ export const STENCIL_STEPS = Object.freeze({
   // The mask over copper: laid (bit 5) and on the footprint. Where the
   // mask shows, bit 2 marks it, so silkscreen prints only on mask.
   tintHigh: { face: { compare: "equal", passOp: "replace" }, read: 0x22, write: 0x04, reference: 0x26, color: true, depth: true },
+  // Outer copper (bit 0) peeking out from under the raised footprint's far
+  // edge at grazing angles (bit 1 = 0, not already coated bit 2 = 0) still
+  // takes the mask tint outside mask openings (bit 5 = 1).
+  tintHighCopper: { face: { compare: "equal", passOp: "invert" }, read: 0x27, write: 0x04, reference: 0x21, color: true, depth: true },
 
   // The mask over laminate: laid again at its lower face, off the footprint.
   tintLow: { face: { compare: "equal", passOp: "replace" }, read: 0x22, write: 0x04, reference: 0x24, color: true, depth: true },
@@ -1008,7 +1012,8 @@ export const STENCIL_STEPS = Object.freeze({
   // The mask's step (a coat seen edge on): solid, and only off the footprint,
   // so where it reaches past the mask's face it fills the samples that face
   // leaves open and never shows through it (a track's end inside the next).
-  coat: { face: { compare: "equal", passOp: "keep", failOp: "keep", depthFailOp: "keep" }, read: 0x02, write: 0, reference: 0, color: true, depth: true },
+  // Marks bit 2 so tintHighCopper does not tint over a coated front wall.
+  coat: { face: { compare: "equal", passOp: "replace", failOp: "keep", depthFailOp: "keep" }, read: 0x02, write: 0x04, reference: 0x04, color: true, depth: true },
   // Solid geometry (a slab's side walls): depth only, the stencil untouched.
   solid: { face: keep, read: 0, write: 0, reference: 0, color: true, depth: true },
   // Clear bits 5, 6 and 7 over the slice.

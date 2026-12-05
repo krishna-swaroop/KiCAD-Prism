@@ -278,6 +278,25 @@ test("a conformal mask rises over copper, lies low on laminate, steps between, a
   assert.ok(coat > names.indexOf("tintHigh") && coat < names.indexOf("tintLow"));
   assert.equal(names.filter((name) => name === "coat").length, 2);
   for (const [pixel, value] of stencil) assert.equal(value & 0xe6, 0, `${pixel}: bits 1, 2, 5, 6 and 7 clear`);
+
+  // Grazing far-edge copper (bit 0 set from outer copper, missed by raised footprint
+  // and front-facing coat) is tinted by tintHighCopper outside mask openings.
+  const farEdgeReplay = replay(
+    pass.calls,
+    ["farEdgeCopper", "openingCopper", "frontWallCopper"],
+    (step, call, pixel) => {
+      if (step === "fan") return pixel === "openingCopper" ? 2 : 1;
+      if (step === "coat") return pixel === "frontWallCopper" ? 1 : 0;
+      if (step === "footShape" || step === "tintLow" || step === "shapeOnFoot" || step === "shapeOffFoot") return 0;
+      return 1;
+    },
+    { farEdgeCopper: 1, openingCopper: 1, frontWallCopper: 1 },
+  );
+  assert.equal(farEdgeReplay.colouredBy.get("farEdgeCopper"), "tintHighCopper");
+  assert.equal(farEdgeReplay.colouredBy.get("openingCopper"), undefined);
+  assert.equal(farEdgeReplay.colouredBy.get("frontWallCopper"), "coat");
+  assert.equal(farEdgeReplay.stencil.get("farEdgeCopper") & 0xe6, 0);
+  assert.equal(farEdgeReplay.stencil.get("frontWallCopper") & 0xe6, 0);
 });
 
 test("silkscreen on a trace survives the mask over laminate hidden beneath it", () => {

@@ -787,6 +787,7 @@ function pipelineSet(context, format, pick, create) {
         footShape: make("foot-shape", "vs_shape", "fs_shape_mask", "footShape"),
         footCover: make("foot-cover", "vs_cover", "fs_cover_mask", "footCover"),
         tintHigh: make("tint-high", "vs_clear", "fs_tint_covered", "tintHigh", [], true),
+        tintHighCopper: make("tint-high-copper", "vs_clear", "fs_tint_covered", "tintHighCopper", [], true),
         tintLow: make("tint-low", "vs_clear", "fs_tint_plain", "tintLow", [], true),
         regionStep: make("region-step", "vs_region_step", "fs_region_step", "coat"),
         step: make("step", "vs_step", "fs_step", "coat"),
@@ -2401,6 +2402,8 @@ export class AnalyticRenderer {
       }
     }
     pass.setBindGroup(0, mask.bindGroup);
+    step("tintHighCopper");
+    pass.draw(6);
     step("clearLay");
     pass.draw(6);
     // The mask over laminate.
