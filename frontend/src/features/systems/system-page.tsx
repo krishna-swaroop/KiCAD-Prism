@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRightFromLine, Brackets, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
+  ArrowLeft, ArrowRightFromLine, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
   Unplug,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import type { User } from "@/types/auth";
 import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
-  applyOps, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
+  applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
   unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
 import { HarnessInspector } from "./harness/harness-inspector";
@@ -46,10 +46,15 @@ const TOOLS: { tool: SheetTool; title: string; label: string; icon: typeof Plus;
   { tool: "mate", title: "Mate B2B (M)", label: "Mate", icon: Unplug, edits: true },
   { tool: "harness", title: "Harness (W)", label: "Harness", icon: Cable, edits: true },
   { tool: "unfold", title: "Unfold (U)", label: "Unfold", icon: UnfoldVertical, edits: true },
-  { tool: "group", title: "Group (G)", label: "Group", icon: Brackets, edits: true },
   { tool: "export", title: "Export (H)", label: "Export", icon: ArrowRightFromLine, edits: true },
   { tool: "add", title: "Add (A)", label: "Add", icon: Plus, edits: true },
 ];
+
+/** Esc steps back out: a sub-port to its connector, anything else to nothing. */
+function escapeFrom(subports: { id: string; occ: string; conn: string }[] | undefined, id: string | null): string | null {
+  const sp = (subports ?? []).find((s) => s.id === id);
+  return sp ? connectorKey(sp.occ, sp.conn) : null;
+}
 
 /** A system's page (design note §10, D34): sheet | tools | properties. */
 export function SystemPage({ user }: { user: User | null }) {
@@ -141,12 +146,11 @@ export function SystemPage({ user }: { user: User | null }) {
   };
 
   useHotkeys([
-    { combo: "escape", handler: () => (tool === "select" ? setSelected(null) : pick("select")) },
+    { combo: "escape", handler: () => (tool === "select" ? setSelected(escapeFrom(record?.document.subports, selected)) : pick("select")) },
     { combo: "m", handler: () => pick("mate") },
     { combo: "w", handler: () => pick("harness") },
     { combo: "a", handler: () => pick("add") },
     { combo: "u", handler: () => pick("unfold") },
-    { combo: "g", handler: () => pick("group") },
     { combo: "h", handler: () => pick("export") },
     { combo: "delete", handler: remove },
     { combo: "backspace", handler: remove },
@@ -281,6 +285,7 @@ export function SystemPage({ user }: { user: User | null }) {
                   onOpenHarness={openHarness}
                   onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
                   onGroup={group}
+                  onSetSubportPins={(id, pins) => void apply([{ op: "set-subport-pins", id, pins }])}
                   onExport={exportEnd}
                   findOpen={findOpen}
                   onFindOpenChange={setFindOpen}
