@@ -2273,6 +2273,17 @@
                         }
                     ],
                     "description": "Its covering (F6); null when bare."
+                },
+                "section": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemHarnessSection"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when any member has no OD or no wire runs through."
                 }
             },
             "required": [
@@ -2286,7 +2297,8 @@
                 "lengthSource",
                 "assembly",
                 "wires",
-                "covering"
+                "covering",
+                "section"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3201,6 +3213,30 @@
             },
             "description": "A bundle's covering along its length (F6)."
         },
+        "SystemHarnessSection": {
+            "type": "object",
+            "properties": {
+                "packedMm": {
+                    "type": "number",
+                    "description": "The outline's diameter: the bundle OD, mm."
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessSectionMember"
+                    },
+                    "description": "The members, ordered largest first, then by id."
+                }
+            },
+            "required": [
+                "packedMm",
+                "members"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A bundle's cross section (F12): its members packed in the smallest circle found."
+        },
         "SystemHarnessWireEnd": {
             "type": "object",
             "properties": {
@@ -3584,6 +3620,50 @@
             ],
             "description": "What a bundle covering is."
         },
+        "SystemHarnessSectionMember": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/$defs/SystemHarnessSectionKind",
+                    "description": "A wire or a cable."
+                },
+                "id": {
+                    "type": "string",
+                    "description": "The wire id, the harness cable id, or `MPN#n` for a catalog cable part."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The wires it carries, in the order they run through the bundle."
+                },
+                "dMm": {
+                    "type": "number",
+                    "description": "Its outer diameter, mm."
+                },
+                "xMm": {
+                    "type": "number",
+                    "description": "Its centre's x about the outline's centre, mm."
+                },
+                "yMm": {
+                    "type": "number",
+                    "description": "Its centre's y about the outline's centre, mm."
+                }
+            },
+            "required": [
+                "kind",
+                "id",
+                "wires",
+                "dMm",
+                "xMm",
+                "yMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One circle of a cross section: a wire, or a cable with the wires it carries here."
+        },
         "SystemHarnessTermination": {
             "type": "string",
             "enum": [
@@ -3698,6 +3778,14 @@
                 "not": {}
             },
             "description": "The `make-cable` op a twist action carries."
+        },
+        "SystemHarnessSectionKind": {
+            "type": "string",
+            "enum": [
+                "wire",
+                "cable"
+            ],
+            "description": "What a cross-section member is."
         }
     }
 }

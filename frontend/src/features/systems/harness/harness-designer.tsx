@@ -133,7 +133,7 @@ function BundlesTable({ shown, selected, onSelect }: { shown: ViewHarness; selec
     <table className="w-full text-sm">
       <thead className="sticky top-0 z-10 bg-card"><tr className="border-b">
         <th className={TH}>Bundle</th><th className={TH}>From</th><th className={TH}>To</th>
-        <th className={`${TH} text-right`}>Wires</th><th className={`${TH} text-right`}>Length</th><th className={TH}>Source</th>
+        <th className={`${TH} text-right`}>Wires</th><th className={`${TH} text-right`}>Ø</th><th className={`${TH} text-right`}>Length</th><th className={TH}>Source</th>
       </tr></thead>
       <tbody>
         {shown.bundles.map((b) => (
@@ -144,6 +144,7 @@ function BundlesTable({ shown, selected, onSelect }: { shown: ViewHarness; selec
             <td className={`${TD} font-mono`}>{b.a}</td>
             <td className={`${TD} font-mono`}>{b.b}</td>
             <td className={`${TD} text-right font-mono`}>{b.wires.length}</td>
+            <td className={`${TD} text-right font-mono`}>{b.section ? `${b.section.packedMm.toFixed(2)} mm` : "—"}</td>
             <td className={`${TD} text-right font-mono`}>{mm(b.lengthMm)}</td>
             <td className={TD}>{b.lengthSource ?? "—"}</td>
           </tr>
