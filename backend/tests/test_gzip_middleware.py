@@ -226,16 +226,16 @@ class StreamingResponseTests(unittest.TestCase):
 class MiddlewareRegistrationOrderTests(unittest.TestCase):
     def test_gzip_is_registered_inside_security_headers(self) -> None:
         # The whole small-response fix depends on gzip sitting innermost, so pin
-        # that it is added before apply_security_headers in the app source.
+        # that it is added before SecurityHeadersMiddleware in the app source.
         source = (
             Path(__file__).resolve().parents[1] / "app" / "main.py"
         ).read_text(encoding="utf-8")
         gzip_at = source.index("GZipMiddleware,")
-        security_at = source.index('middleware("http")(apply_security_headers)')
+        security_at = source.index("add_middleware(SecurityHeadersMiddleware)")
         self.assertLess(
             gzip_at,
             security_at,
-            "GZipMiddleware must be registered before apply_security_headers so it "
+            "GZipMiddleware must be registered before SecurityHeadersMiddleware so it "
             "ends up innermost; otherwise minimum_size never applies.",
         )
 

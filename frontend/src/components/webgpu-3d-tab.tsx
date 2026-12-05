@@ -209,7 +209,7 @@ export function WebGpu3dTab({
             // Prefetch /webgpu-3d/analytic in parallel with /status on initial open
             // so <prism-semantic-viewer> hits HTTP cache immediately without RTT #2.
             if (!quiet) {
-                void fetch(analyticPrefetchUrl, { credentials: "same-origin" }).catch(() => undefined);
+                void Promise.resolve(fetchApi(analyticPrefetchUrl)).catch(() => undefined);
             }
             const next = await fetchJson<WebGpu3dStatus>(
                 statusUrl,
