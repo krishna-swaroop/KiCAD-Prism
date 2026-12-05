@@ -5,65 +5,27 @@ description: Extend KiCAD Prism design-comparison parsing, semantics, review gro
 
 # Extend design-comparison semantics
 
-Read `frontend/src/components/design-comparison/AGENTS.md` first. Trace one real
-change payload through the current pipeline before editing; the visible row,
-facts, and focus target may be produced by different modules.
-
-## Preserve the lifecycle kind
-
-`KiCadChangeKind` in `frontend/src/components/design-comparison/types.ts` is the
-small lifecycle union (`added`, `removed`, `modified`, `collision`, and
-`duplicate_uuid`). Most new electrical or graphical distinctions should be a
-reason, category, fact, or review-group policy—not a new lifecycle kind. Extend
-the union only when the change genuinely has different lifecycle behavior at
-every consumer.
-
-## Trace the affected hops
+Trace one real change payload first; the row, facts and focus target may come
+from different modules. Most new distinctions are a reason, category, fact or
+review-group policy, not a new `KiCadChangeKind`; extend that union only when
+lifecycle behaviour differs at every consumer.
 
 A new object kind is three hops:
 
-1. Emit it in the board-objects member
-   (`native/src/rs/prism-projections/src/board_objects/`; its contract
-   `native/src/tsp/prism/board-objects-a0.tsp` owns kind names, spelled with
-   `-`). Derive the base and head revisions independently; absence on one side
-   remains absence.
-2. Classify it in `prism-kicad compare`
-   (`native/src/rs/prism-projections/src/compare/result/objects.rs`): category
-   and primary/secondary are `compare`'s. R1 deleted the backend's legacy
-   parser and classifier, so there is no second place to spell the kind.
-3. Add one row to
-   `frontend/src/components/design-comparison/comparison-change-kinds.ts`
-   (domain, reviewer noun, traits) and its expectation row in
+1. Emit it in `native/src/rs/prism-projections/src/board_objects/` (kind names
+   from `native/src/tsp/prism/board-objects-a0.tsp`, spelled with `-`). Derive
+   base and head independently; absence on one side stays absence.
+2. Classify it in `native/src/rs/prism-projections/src/compare/result/objects.rs`
+   (category, primary/secondary).
+3. Add a row to
+   `frontend/src/components/design-comparison/comparison-change-kinds.ts` and
+   its expectation in
    `frontend/src/components/design-comparison/comparison-change-kinds.test.ts`.
-   The traits decide grouping, noise,
-   presentation policy, layer focus and the property panel; the test row shows
-   what each of those answers for the new kind.
 
-Only when the change needs it:
-
-- A net, bus or sheet-instance meaning: the `compare` projection's semantics
-  module (`native/src/rs/prism-projections/src/compare/`).
-- Components, their fields, DNP / in-BOM flags or BOM rows: the same
-  `compare` projection.
-- Durable output beyond the result payload:
-  `backend/app/services/design_compare_artifacts.py`.
-- A new target role: `DesignCompareTargetRole` in
-  `native/src/tsp/prism/design-compare-a1.tsp` (a contract change, so a new
-  version) and its mirror in
+- A new target role: `DesignCompareTargetRole` in a new version of
+  `native/src/tsp/prism/design-compare-a1.tsp`, mirrored in
   `frontend/src/components/design-comparison/design-compare-result.ts`.
-- A new reason code: reviewer verbs in
-  `frontend/src/components/design-comparison/comparison-change-vocabulary.ts`
-  and facts in
+- A new reason code: verbs in
+  `frontend/src/components/design-comparison/comparison-change-vocabulary.ts`, facts in
   `frontend/src/components/design-comparison/comparison-change-facts.ts`.
-
-Do not add `bbox` to Prism's PROJECT_DIFF item payload. The ECAD viewer resolves
-identities and measures painted bounds; native KiCad input keeps its separate
-strict-bounds contract.
-
-## Tests and verification
-
-Add the smallest backend fixture that proves parsing and classification on
-both revision sides. The kind-table test covers the frontend modules; add a
-focused test only for behaviour the table row cannot express. The broad presentation contracts live in
-`frontend/src/components/design-comparison/comparison-presentation-shell.test.tsx`.
-Finish with `.agents/skills/prism-quality-gate/SKILL.md`.
+- Do not add `bbox` to the PROJECT_DIFF item payload.

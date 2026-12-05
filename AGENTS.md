@@ -1,21 +1,12 @@
 # AGENTS.md
 
-Canonical, model-neutral navigation and hard rules for coding agents working in
-KiCAD Prism. Keep this file short: supported product behavior belongs in public
-documentation, and task procedures belong in the focused skills below. Paths
-are repo-root relative and CI-verified by `scripts/check_agent_docs.py`.
+Navigation and the rules checks cannot enforce. Rules that can be checked live in
+`backend/tests/test_code_rules.py`, `frontend/eslint.config.js` and CI; this file
+does not repeat them.
 
-**Read these before acting, not after:**
-
-- Service topology, storage domains, PostgreSQL schemas, trust boundaries —
-  [website/src/content/docs/contribute/architecture.md](website/src/content/docs/contribute/architecture.md).
-  Read before changing any service boundary, job class, or persistence path.
-- Setup, check suites, branch prefixes, dependency policy —
-  [CONTRIBUTING.md](CONTRIBUTING.md). Read before your first command in a fresh
-  checkout, and before adding any dependency.
-
-Deeper maps live next to the code they describe. Read the one covering your
-change:
+Before changing a service boundary, job class or persistence path, read
+[website/src/content/docs/contribute/architecture.md](website/src/content/docs/contribute/architecture.md).
+Before your first command or a new dependency, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Working in | Read |
 | --- | --- |
@@ -25,15 +16,12 @@ change:
 | Supply UI | `frontend/src/features/supply/AGENTS.md` |
 | Design comparison | `frontend/src/components/design-comparison/AGENTS.md` |
 | Library workspace | `frontend/src/components/workspace/AGENTS.md` |
-| Design bundles (backend: keys, store, jobs, reader) | `backend/app/services/design_bundle/AGENTS.md` |
-| MCP server (tools, registry, invocation) | `backend/app/services/mcp/AGENTS.md` |
-| Native KiCad parser and design bundle (Rust) | `native/AGENTS.md` |
-| Projection goldens and the parity runner | `native/parity/AGENTS.md` |
+| Design bundles (backend) | `backend/app/services/design_bundle/AGENTS.md` |
+| MCP server | `backend/app/services/mcp/AGENTS.md` |
+| Native KiCad parser and bundle (Rust) | `native/AGENTS.md` |
+| Projection goldens and parity | `native/parity/AGENTS.md` |
 
 ## Task skills
-
-These are model-neutral playbooks. Agents that do not discover repository
-skills automatically should open the relevant linked playbook directly.
 
 | Task | Skill |
 | --- | --- |
@@ -46,31 +34,15 @@ skills automatically should open the relevant linked playbook directly.
 
 ## How work reaches a worker
 
-Long-running operations use the job system. A job kind is declared once, next
-to its handler, as a `JobKind` (`backend/app/services/job_kinds.py`: pool,
-resource slots, lock shape, attempts, priority, and an optional end hook) in
-the module's `JOB_KINDS`; callers queue with `KIND.enqueue(payload, subject=...)`.
-`backend/app/services/job_handlers.py` registers the kinds (catalog kinds come
-from `backend/app/services/catalog_worker_tasks.py`). Jobs are claimed from
-PostgreSQL with leases and fencing (`backend/app/services/job_service.py`,
-`backend/app/services/job_runtime.py`, whose `JobContext` also carries a
-handler's checkpoint) and executed by `backend/app/prism_worker.py` or the
-catalog worker. When a job ends, its kind's end hook settles the kind's own
-rows; the worker sweeps for rows a dead process left behind. The browser waits on a
-job only through `frontend/src/lib/jobs.ts` (`watchPrismJob` on
-`/api/jobs/{id}`; `frontend/src/hooks/use-job-watcher.ts` ties a watch to a
-component's lifetime).
-
-The authenticated application has two main routes plus a catch-all, all in
-`frontend/src/App.tsx`. The root route mounts
-`frontend/src/components/workspace.tsx`; the project route mounts
-`frontend/src/pages/ProjectDetailPage.tsx`, which lazy-loads feature tabs. Login
-and the authentication callback are rendered before this router.
+A job kind is a `JobKind` declared next to its handler (`backend/app/services/job_kinds.py`)
+and queued with `KIND.enqueue(payload, subject=...)`; its end hook settles the
+kind's rows when a job ends, and the worker sweeps rows a dead process left. The
+browser waits on a job only through `frontend/src/lib/jobs.ts`.
 
 ## Feature traces
 
-These are trace anchors, not exhaustive call graphs. Touching a contract at one
-hop usually requires checking its consumers and tests.
+Anchors, not full call graphs: a contract changed at one hop has consumers at
+the others.
 
 **Import a project from Git**
 `backend/app/api/projects.py` · `backend/app/api/folders.py` →
@@ -194,11 +166,6 @@ resolution) →
 `frontend/src/components/visualizer.tsx` ·
 `frontend/src/components/engineering-bom-table.tsx` (viewer-side selection)
 
-**Connect boards into a system**
-System Builder was removed on 2026-10-23 and is being re-scoped on
-`feature/system-builder-v3` (`docs/system-builder/README.md`). Nothing in
-this tree implements it.
-
 **Run a simulation (experimental, `PRISM_SIM_STUDIO_ENABLED`)**
 `backend/app/api/sim_studio.py` → `backend/app/sim_studio/service.py` (setups)
 · `backend/app/sim_studio/runs.py` (`sim_run` job, engines from
@@ -214,104 +181,32 @@ this tree implements it.
 
 ## Hard rules
 
-These are settled. Do not relitigate them in a PR.
+Settled; do not relitigate them in a PR.
 
-### State hierarchy (frontend)
-
-Source of truth, in order: **URL → server/query state → selection → local UI
-state.** When a value already exists at a higher tier, derive it at the point of
-use instead of mirroring it into `useState` and resynchronizing it with an
-effect.
-
-Effects remain appropriate for external or imperative lifecycles such as the
-ECAD viewer, browser history, and timers. They may also initiate and cancel an
-asynchronous request when no query abstraction owns that lifecycle; local state
-may then hold that request's status and result, but must not mirror a loaded
-record or prop that is already available. A reconciliation effect, such as
-cross-domain selection re-anchoring, must name the triggering transition and
-carry regression coverage. Keep dependency and cleanup contracts explicit. If
-React Doctor needs a suppression, use the existing
-`react-doctor-disable-next-line <rule> - <reason>` convention and explain the
-invariant, not the tool workaround.
-
-### Access control
-
-- Never add a project lookup that ignores the caller's role.
-  `backend/app/api/projects.py` carries an explicit warning: a role-blind helper
-  is one import away from an access-control bypass. Use the role-aware function.
-- Who may do what is decided once, in `backend/app/core/policy.py`. Routes
-  ask it (through the `require_*` dependencies, `authorized_project`, or
-  `require_owner_or_admin`) instead of comparing roles or emails inline. A
-  policy change regenerates the frontend matrix with
+- **Frontend state:** source of truth is URL → server state → selection → local
+  UI state. Derive a value that exists higher up; never mirror it into
+  `useState` and resync it with an effect. Effects are for imperative lifecycles
+  (viewers, history, timers) and requests no query owns. A reconciliation effect
+  names its triggering transition and has a regression test.
+- **Access:** never add a project lookup that ignores the caller's role (use the
+  role-aware function in `backend/app/api/projects.py`). Audit identity comes from
+  the session, never from the request. Outages fail closed: a limiter, auth or
+  provider failure denies the request. A policy change in
+  `backend/app/core/policy.py` regenerates the frontend matrix with
   `scripts/export_role_matrix.py`.
-- Derive audit identity from the authenticated session, never from a
-  request-supplied name.
-- Never fail open. A limiter, auth, or provider outage denies the request;
-  `backend/app/services/rate_limit_service.py` documents why.
-- Never put exception detail in an error response. Database errors can carry
-  credentials (`backend/app/api/health.py`). Services refuse with typed errors
-  that one handler renders as one flat body `{detail, code, ...}`
-  (`backend/app/core/errors.py`); guarded writes take `If-Match` and answer
-  412/428 (`backend/app/core/preconditions.py`); the browser reads them only
-  through `frontend/src/lib/api.ts`. A read a component keeps fresh
-  (abort, stale responses, polling while visible, invalidation by key, data
-  kept after unmount for a retention window) and any poll or wait on a job
-  (`usePoll`, `pollUntil`) go through `frontend/src/lib/server-state.ts`; no
-  TanStack Query (decision D21).
-- Never pin Git host keys with `accept-new`
-  (`backend/app/services/git_remote_access.py`).
-
-### Scope
-
-One purpose per change. Do not fold cleanup, refactoring, or drive-by fixes into
-a behavior change — `CONTRIBUTING.md` requires separate branches, and mixing
-them makes rollback during alpha stabilization unsafe. If you notice unrelated
-work, report it; do not do it.
-
-## Context hotspots
-
-Do not treat these large modules as patterns for new work. Search by symbol and
-load the relevant ranges rather than reading them end to end.
-
-- `backend/app/services/component_catalog_domain.py` spans catalog workflow,
-  imports, assets, validation, previews, and exports. Put new cohesive behavior
-  behind a narrower service or helper when its boundary is clear.
-- `frontend/src/components/workspace/library-component-workspace.tsx` combines
-  component authoring, evidence, and release state. Prefer a sibling module for
-  behavior that does not need its shared orchestration state.
-- `frontend/src/components/design-comparison/comparison-presentation-shell.tsx`
-  and `frontend/src/components/visualizer.tsx` coordinate imperative viewers.
-  Extract pure shaping logic before splitting the orchestration blindly.
-- New feature components belong in a feature directory, not loose at
-  `frontend/src/components/`.
-
-## Release and experimental boundaries
-
-Release promotion requires reviewed `dev` to `main`, the main commit Quality
-gate, and checked-in `docs/releases/<tag>.md`; see `website/src/content/docs/contribute/release-process.md`.
-The latest tag is `v4.0.0-alpha`; it superseded the unpublished v3.1 plan.
-
-Never replace the published Python toolchain with a sibling checkout; see
-`website/src/content/docs/contribute/dependencies.md`.
-
-## Generated and vendored boundaries
-
-Do not load minified bundles into context or edit them by hand when source is
-available.
-
-- `frontend/public/ecad-viewer.js` and `frontend/public/parser.worker.js` come
-  from the sibling `ecad-viewer` checkout.
-  Use `.agents/skills/prism-viewer-rebuild/SKILL.md`.
-- `kicad-prism-viewer/` is Prism's semantic viewer source. Its build writes
-  `kicad-prism-viewer/dist/prism-semantic-viewer.js` and synchronizes the served
-  `frontend/public/prism-semantic-viewer.js` plus its digest cache key, the
-  analytic lowering worker `frontend/public/prism-semantic-viewer-lower.js` and
-  the analytic WASM `frontend/public/prism-kicad-analytic.wasm`. CI fails when
-  the tracked served files were not regenerated from current source.
-- The analytic WASM is built from Prism's own Rust crate
-  `native/src/rs/prism-kicad-wasm` by `npm run build:analytic-wasm` (in
-  `kicad-prism-viewer/`) into `kicad-prism-viewer/viewer/vendor/prism-kicad-wasm/`
-  with a provenance file naming the source tree; rebuild it after changing the
-  crates it compiles. Boards draw from bundles through
-  `kicad-prism-viewer/viewer/src/analytic-board.js` (lowering pool, cache, board
-  clip and renderer in the `analytic-*.js` modules beside it).
+- **Revisions:** features read a revision through its design bundle, never KiCad
+  files.
+- **Scope:** one purpose per change. Cleanup, refactors and drive-by fixes go on
+  their own branch; report unrelated work instead of doing it.
+- **Large modules** (`backend/app/services/component_catalog_domain.py`,
+  `frontend/src/components/workspace/library-component-workspace.tsx`,
+  `frontend/src/components/visualizer.tsx`,
+  `frontend/src/components/design-comparison/comparison-presentation-shell.tsx`)
+  are not patterns: search by symbol, put new behaviour in a narrower module, and
+  extract pure shaping before splitting the orchestration.
+- **Toolchain:** never replace the published Python toolchain with a sibling
+  checkout.
+- **Generated files:** never edit or read minified bundles. `frontend/public/ecad-viewer.js`
+  and `parser.worker.js` come from the sibling `ecad-viewer` checkout; the
+  `prism-semantic-viewer*` files and the analytic WASM come from
+  `kicad-prism-viewer/` and `native/src/rs/prism-kicad-wasm` builds.
