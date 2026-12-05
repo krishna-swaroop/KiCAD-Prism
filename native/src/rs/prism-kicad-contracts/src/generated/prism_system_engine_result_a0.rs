@@ -2208,7 +2208,6 @@ pub struct SystemHarnessBomLine {
 ///    "lengthMm",
 ///    "lengthSource",
 ///    "minBendMm",
-///    "odMm",
 ///    "pointsMm",
 ///    "routedMm",
 ///    "section",
@@ -2275,17 +2274,6 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
-///    "odMm": {
-///      "description": "The equal-area outer diameter the bend check uses, mm; null when the section is unknown.",
-///      "oneOf": [
-///        {
-///          "type": "number"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    },
 ///    "pointsMm": {
 ///      "description": "The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.",
 ///      "oneOf": [
@@ -2315,7 +2303,7 @@ pub struct SystemHarnessBomLine {
 ///      ]
 ///    },
 ///    "section": {
-///      "description": "The packed cross section (F12); null when any member has no OD or no wire runs through.",
+///      "description": "The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when any member has no OD or no wire runs through.",
 ///      "oneOf": [
 ///        {
 ///          "$ref": "#/$defs/SystemHarnessSection"
@@ -2367,10 +2355,7 @@ pub struct SystemHarnessBundle {
     pub wires: ::std::vec::Vec<::std::string::String>,
     ///Its covering (F6); null when bare.
     pub covering: ::std::option::Option<SystemHarnessCovering>,
-    ///The equal-area outer diameter the bend check uses, mm; null when the section is unknown.
-    #[serde(rename = "odMm")]
-    pub od_mm: ::std::option::Option<f64>,
-    ///The packed cross section (F12); null when any member has no OD or no wire runs through.
+    ///The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when any member has no OD or no wire runs through.
     pub section: ::std::option::Option<SystemHarnessSection>,
 }
 ///A cable or twisted group (F7) and its cores.
@@ -3169,7 +3154,7 @@ pub struct SystemHarnessProposals {
 ///      }
 ///    },
 ///    "packedMm": {
-///      "description": "The outline's diameter, mm.",
+///      "description": "The outline's diameter: the bundle OD, mm.",
 ///      "type": "number"
 ///    }
 ///  },
@@ -3180,7 +3165,7 @@ pub struct SystemHarnessProposals {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemHarnessSection {
-    ///The outline's diameter, mm.
+    ///The outline's diameter: the bundle OD, mm.
     #[serde(rename = "packedMm")]
     pub packed_mm: f64,
     ///The members, ordered largest first, then by id.

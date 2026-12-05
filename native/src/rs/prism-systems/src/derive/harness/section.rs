@@ -9,7 +9,8 @@
 //! **Packing.** Largest first, each circle goes where it touches two placed circles (or the
 //! first one) and overlaps none, as near the middle as it can. The outline is the smallest
 //! circle around them (Bădoiu–Clarkson, 200 steps, then a compass search), and the members are given about its
-//! centre. This is a drawing and a diameter estimate, not a manufacturing figure.
+//! centre. The outline is the bundle OD the bend check uses; it is an estimate, not a
+//! manufacturing figure.
 
 use super::super::Context;
 use crate::harness::Harness;
@@ -80,11 +81,6 @@ pub(crate) fn members(
         }
     }
     (!out.is_empty()).then_some(out)
-}
-
-/// The equal-area diameter of the members, √Σd² (the bend check's OD).
-pub(crate) fn area_od(members: &[Member]) -> f64 {
-    members.iter().map(|m| m.3 * m.3).sum::<f64>().sqrt()
 }
 
 /// The two places a circle of radius `r` touches both `a` and `b` from outside.
@@ -190,7 +186,7 @@ fn refine(mut c: (f64, f64), f: impl Fn((f64, f64)) -> f64) -> (f64, f64, f64) {
     (c.0, c.1, best)
 }
 
-pub(crate) fn round(v: f64) -> f64 {
+fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
@@ -222,7 +218,7 @@ pub(crate) fn pack(mut members: Vec<Member>) -> SectionOut {
 
 #[cfg(test)]
 mod tests {
-    use super::{Member, area_od, pack};
+    use super::{Member, pack};
 
     fn wires(ds: &[f64]) -> Vec<Member> {
         ds.iter()
@@ -252,7 +248,6 @@ mod tests {
         let seven = pack(wires(&[1.0; 7]));
         assert!((seven.packed_mm - 3.0).abs() < 0.05, "{}", seven.packed_mm);
         assert!(!overlaps(&seven));
-        assert!((area_od(&wires(&[1.5, 1.5])) - 2.1213).abs() < 1e-3);
     }
 
     #[test]

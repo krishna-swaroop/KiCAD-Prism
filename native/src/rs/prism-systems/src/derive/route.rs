@@ -18,10 +18,8 @@
 //!
 //! **Bundle OD.** From the members of the bundle's cross section (`harness/section.rs`): a
 //! jacketed cable with a part OD once, catalog cable parts shared `ceil(k / n)` ways, other
-//! wires at their `type` part's OD. The bundle OD is the diameter of a circle with the same
-//! cross-section as all of them, `sqrt(Σ dᵢ²)`, exact for one wire or cable and a lower
-//! bound otherwise (no packing factor is assumed). Unknown when any member has no OD, or no
-//! wire runs through the bundle.
+//! wires at their `type` part's OD. The bundle OD is the outline of those members packed
+//! (`packedMm`, F12). Unknown when any member has no OD, or no wire runs through the bundle.
 //!
 //! **Checks.** `bendRatio` unset: no bend check. Set: the minimum bend must be at least
 //! `bendRatio × OD` (`harness.tight-bend`, warning, once per bundle), and a bundle with a
@@ -236,7 +234,7 @@ pub(crate) fn sum(lengths: &Lengths, bundles: &[String]) -> Option<f64> {
 /// The bundle's outer diameter from its section's members (module comment), mm.
 fn od(cx: &Context<'_>, h: &Harness, bundle: &str, wires: &[WireOut]) -> Option<f64> {
     super::harness::section::members(cx, h, bundle, wires)
-        .map(|m| super::harness::section::area_od(&m))
+        .map(|m| super::harness::section::pack(m).packed_mm)
 }
 
 /// `harness.unplaced`, `harness.length-mismatch`, `harness.tight-bend` and `harness.od-missing`

@@ -2274,17 +2274,6 @@
                     ],
                     "description": "Its covering (F6); null when bare."
                 },
-                "odMm": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The equal-area outer diameter the bend check uses, mm; null when the section is unknown."
-                },
                 "section": {
                     "anyOf": [
                         {
@@ -2294,7 +2283,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The packed cross section (F12); null when any member has no OD or no wire runs through."
+                    "description": "The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when any member has no OD or no wire runs through."
                 }
             },
             "required": [
@@ -2309,7 +2298,6 @@
                 "assembly",
                 "wires",
                 "covering",
-                "odMm",
                 "section"
             ],
             "unevaluatedProperties": {
@@ -3230,7 +3218,7 @@
             "properties": {
                 "packedMm": {
                     "type": "number",
-                    "description": "The outline's diameter, mm."
+                    "description": "The outline's diameter: the bundle OD, mm."
                 },
                 "members": {
                     "type": "array",

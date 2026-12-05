@@ -1719,16 +1719,13 @@ model SystemHarnessBundle {
   /** Its covering (F6); null when bare. */
   covering: SystemHarnessCovering | null;
 
-  /** The equal-area outer diameter the bend check uses, mm; null when the section is unknown. */
-  odMm: float64 | null;
-
-  /** The packed cross section (F12); null when any member has no OD or no wire runs through. */
+  /** The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when any member has no OD or no wire runs through. */
   section: SystemHarnessSection | null;
 }
 
 /** A bundle's cross section (F12): its members packed in the smallest circle found. */
 model SystemHarnessSection {
-  /** The outline's diameter, mm. */
+  /** The outline's diameter: the bundle OD, mm. */
   packedMm: float64;
 
   /** The members, ordered largest first, then by id. */

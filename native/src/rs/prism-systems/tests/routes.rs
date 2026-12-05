@@ -257,7 +257,7 @@ fn the_bend_check_needs_a_ratio_and_an_od() {
     let (doc, sources) = ratio(2.0);
     assert_eq!(doc["harnesses"][0]["defaults"]["bendRatio"], 2.0);
     assert_eq!(codes(&view(&doc, &sources)), ["harness.od-missing"]);
-    // Two 1.5 mm wires: OD √2 × 1.5 ≈ 2.12 mm. Ratio 2 → 4.24 mm > 4.2 mm: tight.
+    // Two 1.5 mm wires side by side: packed OD 3 mm. Ratio 2 → 6 mm > 4.2 mm: tight.
     let wire = json!({ "role": "wire", "odMm": 1.5 });
     let v = view(&doc, &with_wire(sources.clone(), wire.clone()));
     assert_eq!(codes(&v), ["harness.tight-bend"]);
@@ -268,7 +268,7 @@ fn the_bend_check_needs_a_ratio_and_an_od() {
             .iter()
             .any(|f| f["key"] == "harness.tight-bend:h1/b1" && f["severity"] == "warning")
     );
-    let (loose, sources) = ratio(1.9);
+    let (loose, sources) = ratio(1.3);
     assert!(codes(&view(&loose, &with_wire(sources, wire))).is_empty());
     // Both wires in one two-conductor 3 mm cable: OD 3 mm. Ratio 1.5 → 4.5 mm: tight; 1.3 → 3.9 mm: fine.
     let cable = json!({ "role": "cable", "odMm": 3.0, "conductors": 2 });
@@ -289,7 +289,6 @@ fn a_bundle_section_packs_its_wires_and_a_jacketed_cable_counts_once() {
     let sources = with_wire(sources, json!({ "role": "wire", "odMm": 1.5 }));
     let v = view(&doc, &sources);
     let b1 = &v["harnesses"][0]["bundles"][0];
-    assert_eq!(b1["odMm"], 2.12);
     assert_eq!(b1["section"]["packedMm"], 3.0);
     let members = b1["section"]["members"].as_array().unwrap();
     assert_eq!(members.len(), 2);
@@ -309,7 +308,6 @@ fn a_bundle_section_packs_its_wires_and_a_jacketed_cable_counts_once() {
     assert_eq!(section["packedMm"], 4.0);
     assert_eq!(section["members"][0]["id"], "cb1");
     assert_eq!(section["members"][0]["wires"], json!(["w1", "w2"]));
-    assert_eq!(v["harnesses"][0]["bundles"][0]["odMm"], 4.0);
 }
 
 #[test]

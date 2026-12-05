@@ -781,9 +781,6 @@ impl Pass<'_, '_, '_> {
                 length_source: self.lengths.get(&b.id).map_or("none", |l| l.1),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
                 covering: b.covering.as_ref().map(parts::covering),
-                od_mm: members
-                    .as_deref()
-                    .map(|m| section::round(section::area_od(m))),
                 section: members.map(section::pack),
                 wires: wires
                     .iter()

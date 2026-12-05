@@ -501,11 +501,8 @@ pub struct BundleOut {
     pub assembly: Option<String>,
     pub wires: Vec<String>,
     pub covering: Option<CoveringOut>,
-    /// The equal-area outer diameter the bend check uses, √Σd² over the section's members;
-    /// null when the section is unknown.
-    pub od_mm: Option<f64>,
-    /// The packed cross section (F12); null when any member has no OD or no wire runs
-    /// through.
+    /// The packed cross section (F12); its outline is the bundle OD the bend check uses. Null
+    /// when any member has no OD or no wire runs through.
     pub section: Option<SectionOut>,
 }
 
