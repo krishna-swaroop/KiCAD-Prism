@@ -3674,7 +3674,7 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
-const INTERACTIVE_SETTLE_MS = 90;
+const INTERACTIVE_SETTLE_MS = 24;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
@@ -3868,7 +3868,6 @@ function frameNeedsRender(now, inputs) {
     lastRender.interactive = interactive;
     return true;
   }
-  if (state.dragging) lastRender.movedAt = now;
   const key = [
     canvas.width,
     canvas.height,
@@ -3897,16 +3896,16 @@ function frameNeedsRender(now, inputs) {
     : Boolean(meshPulse || inputs.selectedFeatureId);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
-  const settleDue = lastRender.interactive && !state.dragging && now - lastRender.movedAt >= INTERACTIVE_SETTLE_MS;
+  const settleDue = lastRender.interactive && now - lastRender.movedAt >= INTERACTIVE_SETTLE_MS;
   const stale = settleDue
     || pulseDue
     || key !== lastRender.key
     || !sameSet(inputs.visibleTileIds, lastRender.tiles)
     || now - lastRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
-  // Hold interactive LOD during an active drag even if a pulse/UI tick fires;
-  // otherwise snap cleanly back to full 4x MSAA analytical quality.
-  const keepInteractive = lastRender.interactive && state.dragging && state.mode === "3d" && !inputs.compareMode;
+  // Once the camera stops moving (even if the pointer is held still), snap
+  // back to full 4x MSAA analytical quality immediately on the next frame.
+  const keepInteractive = lastRender.interactive && !settleDue && state.dragging && state.mode === "3d" && !inputs.compareMode;
   inputs.interactive = keepInteractive;
   lastRender.interactive = keepInteractive;
   lastRender.key = key;

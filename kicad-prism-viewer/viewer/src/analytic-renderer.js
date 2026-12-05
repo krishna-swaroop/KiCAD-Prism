@@ -139,8 +139,8 @@ export class FieldTextureCache {
 export const WALL_MIN_PIXELS = 0.3;
 /** CSS-pixel barrel radius below which distant vias use the Early-Z cylinder strip LOD. */
 export const BARREL_LOD_RADIUS_CSS_PX = 2.5;
-/** Expanded barrel LOD radius (CSS px) during active camera orbit/pan/zoom. */
-export const BARREL_LOD_INTERACTIVE_CSS_PX = 6.0;
+/** Slightly expanded barrel LOD radius (CSS px) during active camera orbit/pan/zoom. */
+export const BARREL_LOD_INTERACTIVE_CSS_PX = 3.5;
 
 const SPATIAL_GRID = 8;
 const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
@@ -2064,7 +2064,7 @@ export class AnalyticRenderer {
     const canvas = this.renderer?.canvas;
     const dpr = canvas?.clientHeight > 0 ? Math.max(1, canvas.height / canvas.clientHeight) : 1;
     if (this.context?.interactive) {
-      if (kind === "skirt") return Infinity;
+      if (kind === "skirt") return Math.max(WALL_MIN_PIXELS, 2.5 * dpr);
       return Math.max(WALL_MIN_PIXELS, 1.5 * dpr);
     }
     if (kind === "skirt") return dpr > 1 ? Math.max(WALL_MIN_PIXELS, 0.85 * dpr) : WALL_MIN_PIXELS;

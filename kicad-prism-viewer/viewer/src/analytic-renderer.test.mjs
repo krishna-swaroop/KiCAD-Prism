@@ -585,7 +585,7 @@ test("wallMinPixels adapts to DPR and skips raymarched skirts during interactive
   assert.equal(minFor({ height: 800, clientHeight: 800 }, false, "skirt"), WALL_MIN_PIXELS);
   assert.equal(minFor({ height: 1600, clientHeight: 800 }, false, "region"), WALL_MIN_PIXELS * 2);
   assert.ok(minFor({ height: 1600, clientHeight: 800 }, false, "skirt") >= 1.5);
-  assert.equal(minFor({ height: 1600, clientHeight: 800 }, true, "skirt"), Infinity);
+  assert.equal(minFor({ height: 1600, clientHeight: 800 }, true, "skirt"), 5.0);
   assert.ok(minFor({ height: 1600, clientHeight: 800 }, true, "region") >= 3.0);
 });
 
