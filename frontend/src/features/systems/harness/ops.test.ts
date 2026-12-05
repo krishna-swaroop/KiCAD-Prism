@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentHarness, SystemDocument } from "../api";
-import { addPortOps, arrangeViaOps, bindOps, coreOptions, innerId, newBlockOps, removeOps, shiftViaOps } from "./ops";
+import { addPortOps, arrangeViaOps, bindOps, coreOptions, innerId, newBlockOps, removeOps, shiftViaOps, spliceOps } from "./ops";
 
 const harness: DocumentHarness = {
   id: "h1",
@@ -94,5 +94,23 @@ describe("cable cores", () => {
 
   it("never hands out a retired or live cable id", () => {
     expect(innerId(cabled, "cb")).toBe("cb2");
+  });
+});
+
+describe("splices", () => {
+  const wired: DocumentHarness = {
+    ...harness,
+    wires: [{ id: "w1", a: { end: "e1", cavity: "1" }, b: { end: "e2", cavity: "4" }, awg: 24, colour: { base: "red" } }],
+  };
+
+  it("cuts a wire at a splice in its first bundle and carries its gauge and colour on", () => {
+    const ops = spliceOps(wired, "w1", "b1");
+    expect(ops[0]).toMatchObject({ op: "split-bundle", bundle: "b1", node: { id: "sp1", kind: "splice", name: "SP1" }, ids: ["b2", "b3"] });
+    expect(ops[1]).toEqual({ op: "set-wire", harness: "h1", id: "w1", b: { end: "sp1" } });
+    expect(ops[2]).toEqual({ op: "add-wire", harness: "h1", id: "w2", a: { end: "sp1" }, b: { end: "e2", cavity: "4" }, awg: 24, colour: { base: "red" } });
+  });
+
+  it("adds a free splice when the wire has no route", () => {
+    expect(spliceOps(wired, "w1", null)[0]).toMatchObject({ op: "add-harness-node", id: "sp1", kind: "splice" });
   });
 });

@@ -6,8 +6,8 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { SystemRecord, ViewFinding, ViewHarness } from "../api";
 import { destOps, pasteOps, type CavityRef } from "./destinations";
 import { findingItem } from "./harness-tables";
-import { addPortOps, addWireOp, removeOps } from "./ops";
-import { handleAt, nodeAt, placeOp, related, schematic, wireAt, type Point } from "./schematic";
+import { addPortOps, addWireOp, removeOps, spliceOps } from "./ops";
+import { handleAt, nodeAt, placeOp, related, schematic, spliceAt, wireAt, type Point } from "./schematic";
 import { SchematicSvg, type SchematicDisplay } from "./schematic-svg";
 
 type Op = Record<string, unknown>;
@@ -132,6 +132,11 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
   };
   /** Wire `from` to the free cavity under `at` on another card; true when it did. */
   const finishWire = (from: CavityRef, at: Point): boolean => {
+    const splice = spliceAt(sch, at);
+    if (splice) {
+      void onApply([addWireOp(harness, from, { end: splice.id })]);
+      return true;
+    }
     const hit = handleAt(sch, at) ?? (() => {
       const on = nodeAt(sch, at);
       return on?.row ? { node: on.node, row: on.row } : null;
@@ -160,6 +165,14 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     if (handle && canEdit && !handle.row.wire && !handle.row.dnc) {
       gesture.current = { kind: "wire", from: { end: handle.node.end, cavity: handle.row.cavity }, at };
       setWiring({ from: { end: handle.node.end, cavity: handle.row.cavity }, start: handle.row.handle, at });
+      return;
+    }
+    const splice = display.destinations ? null : spliceAt(sch, at);
+    if (splice) {
+      onSelect(splice.id);
+      gesture.current = canEdit
+        ? { kind: "move", end: splice.id, from: at, origin: { x: splice.x, y: splice.y }, moved: false }
+        : { kind: "pan", from: screen, camera, moved: true };
       return;
     }
     const wire = display.destinations ? null : wireAt(sch, at);
@@ -248,12 +261,13 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
         const at = world(event);
         const box = host.current?.getBoundingClientRect();
         if (!at || !box || !canEdit) return;
-        const card = nodeAt(sch, at);
-        const wire = card ? null : wireAt(sch, at);
-        const picked = wire?.id ?? card?.node.end;
+        const splice = spliceAt(sch, at);
+        const card = splice ? null : nodeAt(sch, at);
+        const wire = splice || card ? null : wireAt(sch, at);
+        const picked = splice?.id ?? wire?.id ?? card?.node.end;
         if (picked) onSelect(picked);
         setMenu({ screen: { x: event.clientX - box.left, y: event.clientY - box.top }, at,
-          target: wire ? { wire: wire.id } : card ? { end: card.node.end } : null });
+          target: wire ? { wire: wire.id } : splice ? { end: splice.id } : card ? { end: card.node.end } : null });
       }}
       onPaste={(event) => {
         // Spreadsheet rows pasted onto a selected card fill destinations from its first free row.
@@ -278,7 +292,11 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           {menuTarget && "wire" in menuTarget ? (
-            <DropdownMenuItem onSelect={() => void onApply(removeOps(harness, menuTarget.wire))}>{`Delete ${menuTarget.wire}`}</DropdownMenuItem>
+            <>
+              <DropdownMenuItem onSelect={() => void onApply(spliceOps(harness, menuTarget.wire,
+                shown.wires.find((w) => w.id === menuTarget.wire)?.route?.[0] ?? null))}>Add splice</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void onApply(removeOps(harness, menuTarget.wire))}>{`Delete ${menuTarget.wire}`}</DropdownMenuItem>
+            </>
           ) : null}
           {menuTarget && "end" in menuTarget ? (
             <DropdownMenuItem onSelect={() => void onApply(removeOps(harness, menuTarget.end))}>{`Remove ${menuTarget.end}`}</DropdownMenuItem>
