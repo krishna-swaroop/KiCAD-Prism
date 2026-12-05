@@ -20,6 +20,7 @@ import {
   unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
 import { HarnessInspector } from "./harness/harness-inspector";
+import { useHarnessHistory } from "./harness/history";
 import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
@@ -118,6 +119,9 @@ export function SystemPage({ user }: { user: User | null }) {
       return false;
     }
   };
+
+  // Edits inside an open harness go through its undo history (F23).
+  const history = useHarnessHistory(record, activeTab, apply);
 
   const harnessOf = (id: string) => (record?.document.harnesses ?? []).find((h) => h.id === id);
 
@@ -258,7 +262,7 @@ export function SystemPage({ user }: { user: User | null }) {
                 hidden={!harnessTabs.scene} />
             ) : null}
             {harnessTabs.scene ? null : activeTab ? (
-              <HarnessPage record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} onApply={apply} />
+              <HarnessPage record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} history={history} />
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1">
                 <SystemSheet
@@ -303,7 +307,8 @@ export function SystemPage({ user }: { user: User | null }) {
           </div>
           {harnessTabs.harness ? (
             <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
-              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} onApply={apply} />
+              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names}
+              onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
           ) : (
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
             onOpenHarness={openHarness}

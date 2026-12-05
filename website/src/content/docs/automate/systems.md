@@ -99,6 +99,7 @@ The Connections view is the wiring table: one row per wire with its colour, gaug
 |---|---|---|
 | `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check |
 | `set-harness`, `remove-harness` | `harness`, then `name` or `defaults` | changes or removes a harness |
+| `restore-harness` | `harness`, `snapshot` (the harness as the document held it), optional `layout` and `layout3d` (its `harness/…` entries) | puts the harness and its layout back as the snapshot had them, as a new revision: undo and redo; ids it brings back stop being retired, ids it drops retire |
 | `add-harness-end` | `harness`, `id`, optional `occ`, `conn`, `subport`, `side` (`left`, `right`) | adds a port, bound when `occ` and `conn` are given; a connector ends one harness unless every end on it binds a different sub-port, and it isn't also mated |
 | `bind-harness-end` | `harness`, `end`, `occ`, `conn`, optional `subport` | binds a port to a connector or sub-port; its wires keep their cavities |
 | `unbind-harness-end` | `harness`, `end` | leaves the port unbound; its wires stay |

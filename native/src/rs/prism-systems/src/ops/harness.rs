@@ -7,6 +7,7 @@ use crate::harness::{
 };
 use cables::{make_cable, remove_cable, set_cable, set_wire_cable};
 use parts::{set_bundle_covering, set_cavity_contact, set_end_accessory};
+use restore::restore_harness;
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use wiring::{autowire, colour_wires};
 mod cables;
 mod nodes;
 mod parts;
+mod restore;
 mod route;
 mod splices;
 mod wiring;
@@ -26,10 +28,11 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 30] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 31] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
+    ("restore-harness", restore_harness),
     ("add-harness-end", add_end),
     ("bind-harness-end", bind_end),
     ("unbind-harness-end", unbind_end),

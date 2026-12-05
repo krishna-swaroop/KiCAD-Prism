@@ -4,10 +4,10 @@ import { Box, Cable, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import type { SystemRecord, SystemView, ViewHarness } from "../api";
+import type { HarnessHistory } from "./history";
 import { HarnessDesigner } from "./harness-designer";
 import { HarnessOutputs } from "./harness-outputs";
 
-type Op = Record<string, unknown>;
 
 /**
  * The page tabs: the sheet, the 3D scene (D58) and the harness tabs (PHASE2-DESIGN §6). `active` is the open
@@ -91,13 +91,13 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
 }
 
 /** The open harness, in the designer (HB-3). */
-export function HarnessPage({ record, tabs, canEdit, onSelect, onApply }: {
+export function HarnessPage({ record, tabs, canEdit, onSelect, history }: {
   record: SystemRecord; tabs: HarnessTabs; canEdit: boolean;
-  onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>;
+  onSelect: (id: string | null) => void; history: HarnessHistory;
 }) {
   if (!tabs.active) return null;
   return (
-    <HarnessDesigner key={tabs.active} record={record} tabs={tabs} canEdit={canEdit} onSelect={onSelect} onApply={onApply}
+    <HarnessDesigner key={tabs.active} record={record} tabs={tabs} canEdit={canEdit} onSelect={onSelect} history={history}
       onBack={() => tabs.show(null)} />
   );
 }

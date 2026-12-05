@@ -481,3 +481,88 @@ fn a_wire_end_lands_on_a_backshell_or_stays_open_instead_of_a_cavity() {
         assert_eq!(refused(&doc, json!([op.clone()])), "invalid", "{op}");
     }
 }
+
+#[test]
+fn restoring_a_harness_snapshot_undoes_and_redoes_with_its_layout() {
+    let before = ok(
+        &base(),
+        json!([{ "op": "set-layout", "items": { "h1/e1": { "sch": { "x": 10, "y": 20 } } } }]),
+    );
+    let after = ok(
+        &before,
+        json!([
+            { "op": "remove-wire", "harness": "h1", "id": "w2" },
+            { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "5" },
+              "b": { "end": "e2", "cavity": "6" } },
+            { "op": "set-layout", "items": { "h1/e1": { "sch": { "x": 99, "y": 20 } }, "h1/w3": { "sch": { "points": [] } } } },
+        ]),
+    );
+    let snapshot = |doc: &Value| doc["harnesses"][0].clone();
+    let layout = |doc: &Value| {
+        let mut m = serde_json::Map::new();
+        for (k, v) in doc["layout"].as_object().unwrap() {
+            if k.starts_with("h1/") {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        Value::Object(m)
+    };
+    let undone = ok(
+        &after,
+        json!([{ "op": "restore-harness", "harness": "h1", "snapshot": snapshot(&before), "layout": layout(&before) }]),
+    );
+    let h = &undone["harnesses"][0];
+    let ids: Vec<&str> = h["wires"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["w1", "w2"]);
+    assert_eq!(undone["layout"]["h1/e1"]["sch"]["x"], 10);
+    assert!(undone["layout"].get("h1/w3").is_none());
+    let retired: Vec<&str> = h["retiredIds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert!(retired.contains(&"w3") && !retired.contains(&"w2"));
+    assert_eq!(
+        refused(
+            &undone,
+            json!([{ "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "7" },
+                                  "b": { "end": "e2", "cavity": "7" } }])
+        ),
+        "id-retired"
+    );
+
+    let redone = ok(
+        &undone,
+        json!([{ "op": "restore-harness", "harness": "h1", "snapshot": snapshot(&after), "layout": layout(&after) }]),
+    );
+    assert_eq!(
+        redone["harnesses"][0]["wires"],
+        after["harnesses"][0]["wires"]
+    );
+    assert_eq!(redone["layout"]["h1/e1"]["sch"]["x"], 99);
+
+    let mut other = snapshot(&before);
+    other["id"] = json!("h2");
+    for (op, reason) in [
+        (
+            json!({ "op": "restore-harness", "harness": "h1", "snapshot": other }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "restore-harness", "harness": "h1", "snapshot": snapshot(&before), "layout": { "h2/e1": {} } }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "restore-harness", "harness": "h9", "snapshot": snapshot(&before) }),
+            "unknown-harness",
+        ),
+    ] {
+        assert_eq!(refused(&after, json!([op.clone()])), reason, "{op}");
+    }
+}
