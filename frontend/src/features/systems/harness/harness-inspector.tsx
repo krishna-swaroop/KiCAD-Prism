@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
 import { PoseGrid } from "../pose-fields";
 import { CableFields } from "./cable-fields";
+import { BundleCovering, EndParts } from "./end-parts";
 import { Choice, Field, Heading } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
@@ -57,13 +58,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           { label: "Assembly", value: v?.assembly },
           { label: "Cavities", value: v ? `${v.cavities.filter((c) => c.wire).length} / ${v.cavities.length}` : null },
         ]} />
-        <Heading>Parts</Heading>
-        <Choice label="Housing" value={end.housing} options={v?.proposals.housing ?? []} disabled={!canEdit}
-          onChange={(housing) => apply({ op: "set-harness-end-parts", end: end.id, housing })} />
-        <Choice label="Contact" value={end.contact} options={v?.proposals.contact ?? []} disabled={!canEdit}
-          onChange={(contact) => apply({ op: "set-harness-end-parts", end: end.id, contact })} />
-        <Field label="Backshell" value={end.accessories?.find((a) => a.kind === "backshell")?.mpn} disabled={!canEdit}
-          onCommit={(backshell) => apply({ op: "set-harness-end-parts", end: end.id, backshell })} />
+        <EndParts end={end} shown={v} canEdit={canEdit} apply={apply} />
       </section>
     );
   } else if (node) {
@@ -136,6 +131,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         ]} />
         <Field label="Length (mm)" value={bundle.lengthMm} numeric disabled={!canEdit}
           onCommit={(mm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm: mm === null ? null : Number(mm) })} />
+        <BundleCovering bundle={bundle} canEdit={canEdit} apply={apply} />
       </section>
     );
   } else if (wire) {
