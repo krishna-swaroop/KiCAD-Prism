@@ -3,7 +3,7 @@
 //! per harness or per end, never one per pin.
 
 use super::findings::Findings;
-use super::nets::Union;
+use super::nets::{SPLICE, Union};
 use super::route::{self, Bodies, Lengths, Routed, lengths, source};
 use super::{Context, node};
 use crate::connector::{Connector, Pin};
@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 mod bom;
 mod cables;
 mod checks;
+mod splices;
 
 use bom::bom;
 use checks::{gauges, overlaps, subport_pins, untwisted};
@@ -633,11 +634,19 @@ impl Pass<'_, '_, '_> {
         pb: Option<&Pin>,
         tally: &mut Tally,
     ) -> Option<String> {
-        let (ea, eb) = (self.h.end(&wire.a.end)?, self.h.end(&wire.b.end)?);
-        let (pa, pb) = (pa?, pb?);
-        let ((oa, ca), (ob, cb)) = (ea.bound()?, eb.bound()?);
-        let (na, nb) = (node(oa, ca, pa), node(ob, cb, pb));
+        let h = self.h;
+        let side = |end: &WireEnd, pin: Option<&Pin>| -> Option<(String, bool)> {
+            if h.is_splice(&end.end) {
+                return Some((format!("{SPLICE}{}/{}", h.id, end.end), true));
+            }
+            let (occ, conn) = h.end(&end.end)?.bound()?;
+            Some((node(occ, conn, pin?), false))
+        };
+        let ((na, sa), (nb, _)) = (side(&wire.a, pa)?, side(&wire.b, pb)?);
         self.union.union(&na, &nb);
+        let (Some(pa), Some(pb)) = (pa, pb) else {
+            return Some(if sa { nb } else { na });
+        };
         let (xa, xb) = (pa.net.as_deref(), pb.net.as_deref());
         if connected(xa) && connected(xb) && short(xa.unwrap_or("")) != short(xb.unwrap_or("")) {
             tally
@@ -650,6 +659,7 @@ impl Pass<'_, '_, '_> {
     fn nodes(&mut self) -> Vec<HarnessNodeOut> {
         let h = self.h;
         let mut unset = Vec::new();
+        let mut splices = splices::Splices::default();
         let out = h
             .nodes
             .iter()
@@ -657,6 +667,14 @@ impl Pass<'_, '_, '_> {
                 let patch = n.kind == NodeKind::Patch;
                 if patch && (n.plug.is_none() || n.receptacle.is_none()) {
                     unset.push(n.name.clone());
+                }
+                let meeting = h
+                    .wires
+                    .iter()
+                    .filter(|w| w.a.end == n.id || w.b.end == n.id)
+                    .count();
+                if n.kind == NodeKind::Splice {
+                    splices.check(n, meeting);
                 }
                 let assemblies = if patch {
                     let mut sides: Vec<String> = h
@@ -673,16 +691,13 @@ impl Pass<'_, '_, '_> {
                 };
                 HarnessNodeOut {
                     id: n.id.clone(),
-                    kind: if patch { "patch" } else { "breakout" },
+                    kind: n.kind.name(),
                     name: n.name.clone(),
                     ways: n.ways,
                     plug: n.plug.clone(),
                     receptacle: n.receptacle.clone(),
-                    used: h
-                        .wires
-                        .iter()
-                        .filter(|w| w.via.iter().any(|v| v.node == n.id))
-                        .count(),
+                    mpn: n.mpn.clone(),
+                    used: splices::used(h, n, meeting),
                     assemblies,
                 }
             })
@@ -690,6 +705,18 @@ impl Pass<'_, '_, '_> {
         self.listed("harness.patch-unset", Severity::Warning, &unset, |l| {
             format!("no plug or receptacle part for {l}")
         });
+        self.listed(
+            "harness.splice-unset",
+            Severity::Warning,
+            &splices.unset,
+            |l| format!("no part for splice {l}"),
+        );
+        self.listed(
+            "harness.splice-open",
+            Severity::Warning,
+            &splices.open,
+            |l| format!("fewer than two wires meet at {l}"),
+        );
         out
     }
 

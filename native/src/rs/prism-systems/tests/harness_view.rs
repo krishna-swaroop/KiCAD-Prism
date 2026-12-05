@@ -283,3 +283,45 @@ fn a_document_written_before_cables_reads_its_twists_as_cables() {
     assert!(h["wires"][1].get("cable").is_none());
     assert!(h["wires"][0].get("twist").is_none());
 }
+
+#[test]
+fn a_splice_joins_its_wires_in_one_net_and_counts_in_the_bom() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "add-harness-node", "harness": "h1", "id": "s1", "kind": "splice", "name": "SP1" },
+        { "op": "add-bundle", "harness": "h1", "id": "b3", "a": "n1", "b": "s1", "lengthMm": 20 },
+        { "op": "set-wire", "harness": "h1", "id": "w1", "b": { "end": "s1" } },
+        { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "s1" }, "b": { "end": "e2", "cavity": "A01" } },
+        { "op": "add-wire", "harness": "h1", "id": "w4", "a": { "end": "s1" }, "b": { "end": "e2", "cavity": "A05" } },
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    let net = |i: usize| h["wires"][i]["net"].as_str().unwrap().to_owned();
+    assert_eq!(net(0), net(2));
+    assert_eq!(net(0), net(3));
+    assert!(!net(0).contains('~'));
+    let joined = v["nets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == net(0).as_str())
+        .unwrap();
+    assert!(
+        joined["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !p.as_str().unwrap().starts_with('~'))
+    );
+    assert_eq!(h["nodes"][1]["kind"], "splice");
+    assert_eq!(h["nodes"][1]["used"], 3);
+    assert!(finding(&v, "harness.splice-unset:h1").is_some());
+    assert!(finding(&v, "harness.splice-open:h1").is_none());
+    assert!(
+        h["bom"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["kind"] == "splice" && l["refs"] == json!(["s1"]))
+    );
+    assert!(finding(&v, "harness.cavity-unknown:h1/e1").is_none());
+}

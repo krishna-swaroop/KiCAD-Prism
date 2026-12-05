@@ -75,7 +75,7 @@ export interface DocumentHarness {
     housing?: string; contact?: string; backshell?: string;
   }[];
   nodes: {
-    id: string; kind: "breakout" | "patch"; name: string; ways?: number; plug?: string; receptacle?: string; pose?: FreePose;
+    id: string; kind: "breakout" | "patch" | "splice"; name: string; ways?: number; plug?: string; receptacle?: string; mpn?: string; pose?: FreePose;
   }[];
   /** `route`: 3D waypoints from `a` to `b`, mm in the root frame (D54); [] runs straight. */
   bundles: { id: string; a: string; b: string; lengthMm?: number; route?: Point3[] }[];
@@ -270,7 +270,7 @@ export interface ViewHarness {
   id: string;
   name: string;
   ends: ViewHarnessEnd[];
-  nodes: { id: string; kind: "breakout" | "patch"; name: string; ways: number | null; plug: string | null;
+  nodes: { id: string; kind: "breakout" | "patch" | "splice"; name: string; ways: number | null; plug: string | null; mpn?: string | null;
     receptacle: string | null; used: number; assemblies: string[] }[];
   bundles: {
     id: string; a: string; b: string; lengthMm: number | null; assembly: string | null; wires: string[];

@@ -1906,7 +1906,7 @@ pub struct SystemHarnessAssembly {
 ///      ]
 ///    },
 ///    "kind": {
-///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.",
+///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.",
 ///      "type": "string"
 ///    },
 ///    "mpn": {
@@ -1949,7 +1949,7 @@ pub struct SystemHarnessAssembly {
 pub struct SystemHarnessBomLine {
     ///The assembly; null when unknown.
     pub assembly: ::std::option::Option<::std::string::String>,
-    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.
+    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.
     pub kind: ::std::string::String,
     ///The part or wire type MPN; null when unset.
     pub mpn: ::std::option::Option<::std::string::String>,
@@ -2629,6 +2629,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
 ///    "assemblies",
 ///    "id",
 ///    "kind",
+///    "mpn",
 ///    "name",
 ///    "plug",
 ///    "receptacle",
@@ -2637,7 +2638,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
 ///  ],
 ///  "properties": {
 ///    "assemblies": {
-///      "description": "A patch's two assemblies, in order plug side first; a breakout's one.",
+///      "description": "A patch's two assemblies, in order plug side first; a breakout's or splice's one.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
@@ -2648,8 +2649,19 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
 ///      "type": "string"
 ///    },
 ///    "kind": {
-///      "description": "`breakout` or `patch`.",
+///      "description": "`breakout`, `patch` or `splice`.",
 ///      "type": "string"
+///    },
+///    "mpn": {
+///      "description": "A splice's MPN; null otherwise or when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "name": {
 ///      "description": "The node name.",
@@ -2678,7 +2690,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
 ///      ]
 ///    },
 ///    "used": {
-///      "description": "Wires through it.",
+///      "description": "Wires through it, or meeting at a splice.",
 ///      "$ref": "#/$defs/Count"
 ///    },
 ///    "ways": {
@@ -2702,7 +2714,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndStatus {
 pub struct SystemHarnessNode {
     ///The node id.
     pub id: ::std::string::String,
-    ///`breakout` or `patch`.
+    ///`breakout`, `patch` or `splice`.
     pub kind: ::std::string::String,
     ///The node name.
     pub name: ::std::string::String,
@@ -2712,9 +2724,11 @@ pub struct SystemHarnessNode {
     pub plug: ::std::option::Option<::std::string::String>,
     ///The patch receptacle MPN; null when unset.
     pub receptacle: ::std::option::Option<::std::string::String>,
-    ///Wires through it.
+    ///A splice's MPN; null otherwise or when unset.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Wires through it, or meeting at a splice.
     pub used: Count,
-    ///A patch's two assemblies, in order plug side first; a breakout's one.
+    ///A patch's two assemblies, in order plug side first; a breakout's or splice's one.
     pub assemblies: ::std::vec::Vec<::std::string::String>,
 }
 ///Parts the catalog proposes for an end.
@@ -3057,19 +3071,19 @@ pub struct SystemHarnessWire {
 ///  ],
 ///  "properties": {
 ///    "cavity": {
-///      "description": "The cavity: the mated connector's pin number.",
+///      "description": "The cavity: the mated connector's pin number; empty at a splice.",
 ///      "type": "string"
 ///    },
 ///    "conn": {
-///      "description": "The connector name.",
+///      "description": "The connector name; empty at a splice.",
 ///      "type": "string"
 ///    },
 ///    "end": {
-///      "description": "The end id.",
+///      "description": "The end id, or the splice node id.",
 ///      "type": "string"
 ///    },
 ///    "occ": {
-///      "description": "The occurrence id.",
+///      "description": "The occurrence id; empty at a splice.",
 ///      "type": "string"
 ///    },
 ///    "pin": {
@@ -3091,13 +3105,13 @@ pub struct SystemHarnessWire {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemHarnessWireEnd {
-    ///The end id.
+    ///The end id, or the splice node id.
     pub end: ::std::string::String,
-    ///The occurrence id.
+    ///The occurrence id; empty at a splice.
     pub occ: ::std::string::String,
-    ///The connector name.
+    ///The connector name; empty at a splice.
     pub conn: ::std::string::String,
-    ///The cavity: the mated connector's pin number.
+    ///The cavity: the mated connector's pin number; empty at a splice.
     pub cavity: ::std::string::String,
     ///The pin; null when the connector has no such pin.
     pub pin: ::std::option::Option<SystemPin>,

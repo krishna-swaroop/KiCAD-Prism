@@ -105,9 +105,9 @@ The Connections view is the wiring table: one row per wire with its colour, gaug
 | `set-harness-end` | `harness`, `end`, `side` (`left`, `right` or `null`) | moves the port to a side of the block; unset, the first end is left and the rest right |
 | `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one |
 | `remove-harness-end` | `harness`, `end` | refused while a wire or bundle uses it |
-| `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`), `name`, `ways` (patch only) | adds a node |
-| `set-harness-node` | `harness`, `node`, any of `name`, `ways`, `plug`, `receptacle` | changes a node; plug and receptacle are patch MPNs |
-| `remove-harness-node` | `harness`, `node` | a breakout on two bundles joins them into one, summing their lengths and joining their routes through its pose; any other node must be unused |
+| `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`, `splice`), `name`, `ways` (patch only) | adds a node; a wire end can name a splice, `{end}` with no cavity, and any number of wires may meet there |
+| `set-harness-node` | `harness`, `node`, any of `name`, `ways`, `plug`, `receptacle`, `mpn` | changes a node; plug and receptacle are patch MPNs, `mpn` a splice's |
+| `remove-harness-node` | `harness`, `node` | a breakout or splice on two bundles joins them into one, summing their lengths and joining their routes through its pose; a splice first merges the two wires that meet there (three or more are refused) and takes a dead-end bundle along; any other node must be unused |
 | `add-bundle` | `harness`, `id`, `a`, `b` (end or node ids), optional `lengthMm` | joins two points; bundles form a tree |
 | `set-bundle`, `remove-bundle` | `harness`, `bundle`, then `lengthMm` | sets a length (`null` clears it) or removes the bundle |
 | `set-bundle-route` | `harness`, `bundle`, `route` `[{x, y, z}]` or `null` | 3D waypoints from the bundle's `a` to its `b`, mm in the root frame, at most 1000; `[]` runs straight between them |
@@ -196,7 +196,7 @@ A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's l
 
 Harness findings come once per harness, or once per end, never once per pin:
 - `harness.end-missing`, `harness.cavity-unknown`, `harness.cavity-outside-subport`, `harness.subport-overlap` (two ends on one connector share a pin), `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
-- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset`, `harness.end-unbound`, `harness.shield-open` (a shielded cable with no `S` core) (warnings);
+- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset`, `harness.end-unbound`, `harness.shield-open`, `harness.splice-unset` (no part), `harness.splice-open` (fewer than two wires) (a shielded cable with no `S` core) (warnings);
 - `harness.pair-untwisted` (its action is a `make-cable` without a jacket), `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info), `harness.unplaced` (info: the ends and breakouts with no 3D position, so their bundles don't draw).
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.

@@ -2090,7 +2090,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`breakout` or `patch`."
+                    "description": "`breakout`, `patch` or `splice`."
                 },
                 "name": {
                     "type": "string",
@@ -2129,16 +2129,27 @@
                     ],
                     "description": "The patch receptacle MPN; null when unset."
                 },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "A splice's MPN; null otherwise or when unset."
+                },
                 "used": {
                     "$ref": "#/$defs/Count",
-                    "description": "Wires through it."
+                    "description": "Wires through it, or meeting at a splice."
                 },
                 "assemblies": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     },
-                    "description": "A patch's two assemblies, in order plug side first; a breakout's one."
+                    "description": "A patch's two assemblies, in order plug side first; a breakout's or splice's one."
                 }
             },
             "required": [
@@ -2148,6 +2159,7 @@
                 "ways",
                 "plug",
                 "receptacle",
+                "mpn",
                 "used",
                 "assemblies"
             ],
@@ -2516,7 +2528,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`."
+                    "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`."
                 },
                 "mpn": {
                     "anyOf": [
@@ -3093,19 +3105,19 @@
             "properties": {
                 "end": {
                     "type": "string",
-                    "description": "The end id."
+                    "description": "The end id, or the splice node id."
                 },
                 "occ": {
                     "type": "string",
-                    "description": "The occurrence id."
+                    "description": "The occurrence id; empty at a splice."
                 },
                 "conn": {
                     "type": "string",
-                    "description": "The connector name."
+                    "description": "The connector name; empty at a splice."
                 },
                 "cavity": {
                     "type": "string",
-                    "description": "The cavity: the mated connector's pin number."
+                    "description": "The cavity: the mated connector's pin number; empty at a splice."
                 },
                 "pin": {
                     "anyOf": [

@@ -332,3 +332,65 @@ fn cable_ops_guard_cores_and_the_shield() {
         "id-retired"
     );
 }
+
+/// [`base`] with w1 cut at a splice on n1's bundle: e1.1 → s1 → e2.3.
+fn spliced() -> Value {
+    ok(
+        &base(),
+        json!([
+            { "op": "add-harness-node", "harness": "h1", "id": "s1", "kind": "splice", "name": "SP1" },
+            { "op": "add-bundle", "harness": "h1", "id": "b3", "a": "n1", "b": "s1" },
+            { "op": "set-wire", "harness": "h1", "id": "w1", "b": { "end": "s1" } },
+            { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "s1" }, "b": { "end": "e2", "cavity": "3" } },
+            { "op": "set-harness-node", "harness": "h1", "node": "s1", "mpn": "SPLICE-1" },
+        ]),
+    )
+}
+
+#[test]
+fn wires_meet_at_a_splice_and_removing_it_merges_two() {
+    let doc = spliced();
+    let h = &doc["harnesses"][0];
+    assert_eq!(h["wires"][0]["b"], json!({ "end": "s1" }));
+    assert_eq!(h["nodes"][1]["mpn"], "SPLICE-1");
+    for (op, reason) in [
+        (
+            json!({ "op": "add-wire", "harness": "h1", "id": "w4", "a": { "end": "s1", "cavity": "1" },
+                 "b": { "end": "e2", "cavity": "5" } }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-harness-node", "harness": "h1", "node": "n1", "mpn": "X" }),
+            "not-a-splice",
+        ),
+    ] {
+        assert_eq!(refused(&doc, json!([op.clone()])), reason, "{op}");
+    }
+    let merged = ok(
+        &doc,
+        json!([{ "op": "remove-harness-node", "harness": "h1", "node": "s1" }]),
+    );
+    let h = &merged["harnesses"][0];
+    assert_eq!(h["wires"][0]["b"], json!({ "end": "e2", "cavity": "3" }));
+    assert_eq!(h["wires"].as_array().unwrap().len(), 2);
+    assert!(
+        h["retiredIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "w3")
+    );
+
+    let three = ok(
+        &doc,
+        json!([{ "op": "add-wire", "harness": "h1", "id": "w4", "a": { "end": "s1" },
+                                  "b": { "end": "e2", "cavity": "5" } }]),
+    );
+    assert_eq!(
+        refused(
+            &three,
+            json!([{ "op": "remove-harness-node", "harness": "h1", "node": "s1" }])
+        ),
+        "in-use"
+    );
+}

@@ -260,8 +260,9 @@ register(
             "share a connector through distinct sub-ports), bind-harness-end (harness, end, occ, conn, subport), "
             "unbind-harness-end (harness, end; wires stay), set-harness-end (harness, end, side), "
             "set-harness-end-parts (harness, end, housing, contact, backshell), remove-harness-end; add-harness-node "
-            "(harness, id, kind breakout|patch, name, ways), set-harness-node (name, ways, plug, receptacle), "
-            "remove-harness-node; add-bundle (harness, id, a, b: end or node ids, lengthMm), set-bundle, remove-bundle, "
+            "(harness, id, kind breakout|patch|splice, name, ways), set-harness-node (name, ways, plug, receptacle; "
+            "mpn for a splice), remove-harness-node (a splice merges the two wires meeting there); a wire end may "
+            "be {end: splice id} with no cavity; add-bundle (harness, id, a, b: end or node ids, lengthMm), set-bundle, remove-bundle, "
             "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles), set-bundle-route "
             "(harness, bundle, route [{x, y, z}] mm in the root frame or null), set-node-pose (harness, node, pose "
             "{x, y, z, rx, ry, rz} or null); add-wire (harness, "
@@ -437,7 +438,7 @@ register(_harness_read(
 register(_harness_read(
     "system_harness_bom", "Read a harness's BOM", "bom",
     "A harness's bill of materials per assembly (a patch connector splits a harness into assemblies): housings, "
-    "contacts, backshells, patch plugs and receptacles in pieces, wire in millimetres per gauge and colour, "
+    "contacts, backshells, patch plugs and receptacles and splices in pieces, wire in millimetres per gauge and colour, "
     "jacketed cables in millimetres (their cores are not counted as wire). "
     "unknown_length counts wires left out of the quantity because a bundle on their route has no length.",
 ))

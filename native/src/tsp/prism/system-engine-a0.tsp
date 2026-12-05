@@ -1645,7 +1645,7 @@ model SystemHarnessNode {
   /** The node id. */
   id: string;
 
-  /** `breakout` or `patch`. */
+  /** `breakout`, `patch` or `splice`. */
   kind: string;
 
   /** The node name. */
@@ -1660,10 +1660,13 @@ model SystemHarnessNode {
   /** The patch receptacle MPN; null when unset. */
   receptacle: string | null;
 
-  /** Wires through it. */
+  /** A splice's MPN; null otherwise or when unset. */
+  mpn: string | null;
+
+  /** Wires through it, or meeting at a splice. */
   used: Count;
 
-  /** A patch's two assemblies, in order plug side first; a breakout's one. */
+  /** A patch's two assemblies, in order plug side first; a breakout's or splice's one. */
   assemblies: string[];
 }
 
@@ -1702,16 +1705,16 @@ model SystemHarnessBundle {
 
 /** One end of a wire with the pin it lands on. */
 model SystemHarnessWireEnd {
-  /** The end id. */
+  /** The end id, or the splice node id. */
   end: string;
 
-  /** The occurrence id. */
+  /** The occurrence id; empty at a splice. */
   occ: string;
 
-  /** The connector name. */
+  /** The connector name; empty at a splice. */
   conn: string;
 
-  /** The cavity: the mated connector's pin number. */
+  /** The cavity: the mated connector's pin number; empty at a splice. */
   cavity: string;
 
   /** The pin; null when the connector has no such pin. */
@@ -1885,7 +1888,7 @@ model SystemHarnessBomLine {
   /** The assembly; null when unknown. */
   assembly: string | null;
 
-  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`. */
+  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`. */
   kind: string;
 
   /** The part or wire type MPN; null when unset. */

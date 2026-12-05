@@ -10,7 +10,9 @@ use serde_json::Value;
 use wiring::{autowire, colour_wires};
 
 mod cables;
+mod nodes;
 mod route;
+mod splices;
 mod wiring;
 
 /// The most ways a patch connector may have.
@@ -206,6 +208,18 @@ fn wire_end(harness: &Harness, value: Option<&Value>, field: &str) -> Step<WireE
         .get("end")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if harness.is_splice(end) {
+        if object.get("cavity").is_some_and(|c| !c.is_null()) {
+            return Err(reject(
+                "invalid",
+                format!("{field}: a splice has no cavities"),
+            ));
+        }
+        return Ok(WireEnd {
+            end: end.to_owned(),
+            cavity: String::new(),
+        });
+    }
     if harness.end(end).is_none() {
         return Err(reject(
             "unknown-end",
@@ -257,7 +271,7 @@ fn vias(harness: &Harness, value: &Value) -> Step<Vec<Via>> {
 fn free_cavities(harness: &Harness, wire: &Wire) -> Step {
     for other in harness.wires.iter().filter(|w| w.id != wire.id) {
         for mine in [&wire.a, &wire.b] {
-            if [&other.a, &other.b].contains(&mine) {
+            if !mine.cavity.is_empty() && [&other.a, &other.b].contains(&mine) {
                 return Err(reject(
                     "cavity-taken",
                     format!(
@@ -537,7 +551,11 @@ fn node_kind(op: &Op) -> Step<NodeKind> {
     match op.get("kind").and_then(Value::as_str) {
         Some("breakout") => Ok(NodeKind::Breakout),
         Some("patch") => Ok(NodeKind::Patch),
-        _ => Err(reject("invalid", "kind must be one of breakout, patch")),
+        Some("splice") => Ok(NodeKind::Splice),
+        _ => Err(reject(
+            "invalid",
+            "kind must be one of breakout, patch, splice",
+        )),
     }
 }
 
@@ -558,6 +576,7 @@ fn new_node(harness: &Harness, op: &Op) -> Step<Node> {
         ways,
         plug: None,
         receptacle: None,
+        mpn: None,
         pose: None,
     })
 }
@@ -590,41 +609,20 @@ fn node_at(harness: &Harness, op: &Op) -> Step<usize> {
 fn set_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = harness_at(b, op)?;
     let node = node_at(&b.doc.harnesses[at], op)?;
-    let patch = b.doc.harnesses[at].nodes[node].kind == NodeKind::Patch;
-    let new_name = op
-        .contains_key("name")
-        .then(|| name(op, "name"))
-        .transpose()?;
-    let new_ways = optional(op, "ways", ways)?;
-    let plug = optional(op, "plug", mpn("plug"))?;
-    let receptacle = optional(op, "receptacle", mpn("receptacle"))?;
-    if !patch && (new_ways.is_some() || plug.is_some() || receptacle.is_some()) {
-        return Err(reject(
-            "not-a-patch",
-            "only a patch connector has ways, a plug and a receptacle",
-        ));
-    }
-    let target = &mut b.doc.harnesses[at].nodes[node];
-    if let Some(v) = new_name {
-        target.name = v;
-    }
-    if let Some(v) = new_ways {
-        target.ways = v;
-    }
-    if let Some(v) = plug {
-        target.plug = v;
-    }
-    if let Some(v) = receptacle {
-        target.receptacle = v;
-    }
+    let edit = nodes::NodeEdit::read(op, b.doc.harnesses[at].nodes[node].kind)?;
+    edit.apply(&mut b.doc.harnesses[at].nodes[node]);
     within_ways(&b.doc.harnesses[at])
 }
 
-/// A breakout on exactly two bundles is dissolved: they become one, with the summed length
-/// when both have one. Any other node must be unused.
+/// A breakout or splice on exactly two bundles is dissolved: they become one, with the summed length
+/// when both have one; a splice at the end of one bundle takes it along. Any other node must
+/// be unused. A splice first merges the two wires that meet there.
 fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = harness_at(b, op)?;
     let node = node_at(&b.doc.harnesses[at], op)?;
+    if b.doc.harnesses[at].nodes[node].kind == NodeKind::Splice {
+        splices::merge_through(b, at, node)?;
+    }
     let harness = &b.doc.harnesses[at];
     let id = harness.nodes[node].id.clone();
     let touching: Vec<usize> = (0..harness.bundles.len())
@@ -634,35 +632,29 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
         .wires
         .iter()
         .any(|w| w.via.iter().any(|v| v.node == id));
-    let dissolve =
-        harness.nodes[node].kind == NodeKind::Breakout && touching.len() == 2 && !through;
+    let dissolve = harness.nodes[node].kind != NodeKind::Patch && touching.len() == 2 && !through;
+    let leaf = harness.nodes[node].kind == NodeKind::Splice && touching.len() == 1;
     if !dissolve {
-        in_use(&point_users(harness, &id))?;
+        let dead_end = leaf.then(|| harness.bundles[touching[0]].id.clone());
+        in_use(&nodes::users_but(
+            point_users(harness, &id),
+            dead_end.as_deref(),
+        ))?;
     }
     let harness_pose = harness.nodes[node].pose;
     let mut retired = vec![id.clone()];
     if dissolve {
-        let (keep, gone) = (touching[0], touching[1]);
-        let other = |bundle: &Bundle| {
-            if bundle.a == id {
-                bundle.b.clone()
-            } else {
-                bundle.a.clone()
-            }
-        };
-        let bundles = &mut b.doc.harnesses[at].bundles;
-        let far = other(&bundles[gone]);
-        let near = other(&bundles[keep]);
-        let length = bundles[keep]
-            .length_mm
-            .zip(bundles[gone].length_mm)
-            .map(|(x, y)| x + y);
-        let joined = route::joined(&bundles[keep], &bundles[gone], &id, harness_pose);
-        bundles[keep].a = near;
-        bundles[keep].b = far;
-        bundles[keep].length_mm = length;
-        bundles[keep].route = joined;
-        retired.push(bundles.remove(gone).id);
+        retired.push(nodes::join_through(
+            b,
+            at,
+            &id,
+            touching[0],
+            touching[1],
+            harness_pose,
+        ));
+    }
+    if leaf {
+        retired.push(b.doc.harnesses[at].bundles.remove(touching[0]).id);
     }
     b.doc.harnesses[at].nodes.retain(|n| n.id != id);
     for gone in retired {

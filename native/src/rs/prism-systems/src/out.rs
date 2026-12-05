@@ -448,9 +448,11 @@ pub struct HarnessNodeOut {
     pub ways: Option<u32>,
     pub plug: Option<String>,
     pub receptacle: Option<String>,
-    /// Wires through it (a patch's used cavities).
+    /// A splice's part.
+    pub mpn: Option<String>,
+    /// Wires through it (a patch's used cavities), or meeting at a splice.
     pub used: usize,
-    /// A patch's two assemblies, plug side first; a breakout's one.
+    /// A patch's two assemblies, plug side first; a breakout's or splice's one.
     pub assemblies: Vec<String>,
 }
 
@@ -544,7 +546,7 @@ pub struct AssemblyOut {
 #[serde(rename_all = "camelCase")]
 pub struct BomLine {
     pub assembly: Option<String>,
-    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.
+    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.
     pub kind: &'static str,
     pub mpn: Option<String>,
     pub quantity: f64,
