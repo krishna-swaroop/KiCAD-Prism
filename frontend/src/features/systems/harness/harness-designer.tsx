@@ -14,7 +14,9 @@ import type { SystemRecord, ViewHarness } from "../api";
 import { SchematicCanvas, type CanvasHandle } from "./schematic-canvas";
 import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
-import { BomTable, FindingsList, WiresTable } from "./harness-tables";
+import { BomTable } from "./bom-table";
+import { FindingsList } from "./harness-tables";
+import { WiresTable } from "./wires-table";
 
 type Op = Record<string, unknown>;
 type DesignerView = "schematic" | "layout" | "parts" | "connections";
@@ -174,8 +176,6 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBa
   useHotkeys([{ combo: "escape", handler: escape }], { enabled: shownView !== "schematic" });
 
   if (!id) return null;
-  const where = (e: { end: string; occ: string; conn: string; cavity: string }) =>
-    `${tabs.names.get(e.occ) ?? e.occ} ${e.conn}.${e.cavity}`;
   const errors = tabs.findings.filter((f) => f.severity === "error").length;
 
   return (
@@ -189,7 +189,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBa
       {shown && shownView === "layout" ? <TableView><BundlesTable shown={shown} selected={item} onSelect={select} /></TableView> : null}
       {shown && shownView === "parts" ? <TableView><BomTable shown={shown} /></TableView> : null}
       {shown && shownView === "connections" ? (
-        <TableView><WiresTable shown={shown} selected={item} where={where} onSelect={select} /></TableView>
+        <TableView><WiresTable shown={shown} selected={item} onSelect={select} /></TableView>
       ) : null}
 
       <div className={`absolute left-3 top-3 z-10 flex h-10 items-center gap-2 px-2 pr-3 ${PANEL}`}>
