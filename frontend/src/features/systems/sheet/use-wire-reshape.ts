@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ItemLayout } from "../api";
 import { itemAt, snap, wireHandleAt, type Point, type SheetGeometry, type WireLayout } from "./geometry";
 
-/** A press on a mate's mark or on the run where it turns across. */
+/** A press on a mate's mark, or on the run where a mate or harness link turns across. */
 export interface WireGesture {
   kind: "wire";
   id: string;
@@ -29,7 +29,7 @@ export function useWireReshape(revision: number, onReshape: (id: string, shape: 
     /** The gesture a press at `at` starts, if it is on a mate's handle. */
     start(geometry: SheetGeometry, at: Point): WireGesture | null {
       const handle = wireHandleAt(geometry, at);
-      const wire = handle ? geometry.wires.find((w) => w.id === handle.id) : undefined;
+      const wire = handle ? [...geometry.wires, ...geometry.links].find((w) => w.id === handle.id) : undefined;
       return handle && wire ? { kind: "wire", id: handle.id, part: handle.part, from: at, turnX: wire.turnX, moved: false } : null;
     },
     drag(g: WireGesture, at: Point) {
@@ -43,7 +43,7 @@ export function useWireReshape(revision: number, onReshape: (id: string, shape: 
     /** Double-click on a reshaped mate: back to the shape the sheet draws by itself. */
     reset(geometry: SheetGeometry, layout: Record<string, ItemLayout> | undefined, at: Point) {
       const id = wireHandleAt(geometry, at)?.id ?? itemAt(geometry, at);
-      if (id && layout?.[id] && geometry.wires.some((w) => w.id === id)) onReshape(id, null);
+      if (id && layout?.[id] && [...geometry.wires, ...geometry.links].some((w) => w.id === id)) onReshape(id, null);
     },
   };
 }

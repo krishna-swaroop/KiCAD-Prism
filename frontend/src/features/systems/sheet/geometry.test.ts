@@ -199,3 +199,54 @@ describe("suggested mates", () => {
     expect(itemAt(g, ghost.mark)).toBe(suggestion.key);
   });
 });
+
+describe("harness blocks", () => {
+  const harness = (ends: { id: string; occ?: string; conn?: string; subport?: string; side?: "left" | "right" }[]) => ({
+    id: "h1", name: "H1", ends, nodes: [], bundles: [], wires: [],
+  });
+  const boards = [occurrence("obc", ["J1"]), occurrence("eps", ["J1"])];
+
+  it("draws a block with its ports on the stored or default side and a plus under each side", () => {
+    const g = sheetGeometry({ layout: { ...layout, h1: { x: 76.2, y: 25.4 } }, harnesses: [harness([{ id: "e1" }, { id: "e2" }, { id: "e3", side: "left" }])] },
+      view(boards));
+    const block = g.blocks[0];
+    expect(block.ports.map((p) => [p.end, p.side, p.bound])).toEqual([["e1", "left", false], ["e3", "left", false], ["e2", "right", false]]);
+    expect(block.ports[0].at).toEqual({ x: 76.2, y: 25.4 + 2.54 });
+    expect(block.plus.map((p) => p.at.y)).toEqual([25.4 + 3 * 2.54, 25.4 + 2 * 2.54]);
+    expect(itemAt(g, { x: 80, y: 28 })).toBe("h1");
+    expect(g.links).toHaveLength(0);
+  });
+
+  it("links a bound port from its pin and follows the block when it moves", () => {
+    const doc = (x: number) => ({
+      layout: { ...layout, h1: { x, y: 25.4 } },
+      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
+    });
+    const before = sheetGeometry(doc(76.2), view(boards));
+    const pin = before.items[0].pins[0];
+    expect(before.links.map((l) => l.id)).toEqual(["h1/e1", "h1/e2"]);
+    expect(before.links[0].points[0]).toEqual(pin.end);
+    expect(before.links[0].points.at(-1)).toEqual(before.blocks[0].ports[0].at);
+    const after = sheetGeometry(doc(101.6), view(boards));
+    expect(after.links[0].points.at(-1)).toEqual(after.blocks[0].ports[0].at);
+    expect(after.links[0].points[0]).toEqual(pin.end);
+    for (const link of after.links) {
+      for (let i = 1; i < link.points.length; i += 1) {
+        const [p, q] = [link.points[i - 1], link.points[i]];
+        expect(p.x === q.x || p.y === q.y).toBe(true);
+      }
+    }
+  });
+
+  it("keeps a link's dragged turn and starts it at the export label when the binding is exported", () => {
+    const g = sheetGeometry({
+      layout: { ...layout, h1: { x: 76.2, y: 25.4 }, "h1/e1": { turnX: 63.5 } },
+      exports: [{ id: "x1", name: "BUS", end: { occ: "obc", conn: "J1" } }],
+      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }])],
+    }, view(boards));
+    const label = g.labels[0];
+    expect(g.links[0].points[0]).toEqual({ x: label.at.x + label.w, y: label.at.y });
+    expect(g.links[0].turnX).toBe(63.5);
+    expect(wireHandleAt(g, { x: 63.5, y: (g.links[0].points[0].y + g.links[0].points.at(-1)!.y) / 2 })?.id).toBe("h1/e1");
+  });
+});

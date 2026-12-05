@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentHarness, SystemDocument } from "../api";
-import { addEndOps, arrangeViaOps, innerId, newHarnessOps, removeOps, shiftViaOps, splitOps } from "./ops";
+import { addEndOps, addPortOps, arrangeViaOps, bindOps, innerId, newBlockOps, removeOps, shiftViaOps, splitOps } from "./ops";
 
 const harness: DocumentHarness = {
   id: "h1",
@@ -13,11 +13,28 @@ const harness: DocumentHarness = {
 };
 
 describe("harness ops", () => {
-  it("names a new harness after the document's ids, with two ends and one bundle", () => {
+  it("places a new block with one unbound port each side", () => {
     const document = { occurrences: [], connections: [], harnesses: [harness] } as unknown as SystemDocument;
-    const made = newHarnessOps(document, { occ: "a", conn: "J3" }, { occ: "b", conn: "J4" }, "J3 to J4");
+    const made = newBlockOps(document, { x: 50.8, y: 25.4 });
     expect(made.id).toBe("h2");
-    expect(made.ops.map((op) => op.op)).toEqual(["add-harness", "add-harness-end", "add-harness-end", "add-bundle"]);
+    expect(made.ops).toEqual([
+      { op: "add-harness", id: "h2", name: "H2" },
+      { op: "add-harness-end", harness: "h2", id: "e1", side: "left" },
+      { op: "add-harness-end", harness: "h2", id: "e2", side: "right" },
+      { op: "add-bundle", harness: "h2", id: "b1", a: "e1", b: "e2" },
+      { op: "set-layout", items: { h2: { x: 50.8, y: 25.4 } } },
+    ]);
+  });
+
+  it("adds a port bundled across, and rebinds a bound port", () => {
+    expect(addPortOps(harness, "right")).toEqual([
+      { op: "add-harness-end", harness: "h1", id: "e4", side: "right" },
+      { op: "add-bundle", harness: "h1", id: "b2", a: "e1", b: "e4" },
+    ]);
+    expect(bindOps(harness, "e2", { occ: "c", conn: "J9", subport: "sp1" })).toEqual([
+      { op: "unbind-harness-end", harness: "h1", end: "e2" },
+      { op: "bind-harness-end", harness: "h1", end: "e2", occ: "c", conn: "J9", subport: "sp1" },
+    ]);
   });
 
   it("skips retired ids inside a harness", () => {
