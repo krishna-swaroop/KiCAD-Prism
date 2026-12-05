@@ -444,3 +444,40 @@ fn accessory_contact_and_covering_ops_check_their_fields() {
     assert!(h["ends"][0].get("contacts").is_none());
     assert!(h["bundles"][0].get("covering").is_none());
 }
+
+#[test]
+fn a_wire_end_lands_on_a_backshell_or_stays_open_instead_of_a_cavity() {
+    let doc = ok(
+        &base(),
+        json!([
+            { "op": "set-wire", "harness": "h1", "id": "w1", "b": { "end": "e2", "termination": "backshell" } },
+            { "op": "set-wire", "harness": "h1", "id": "w2", "b": { "end": "e2", "termination": "backshell" } },
+            { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "termination": "open" },
+              "b": { "end": "e2", "cavity": "5" } },
+        ]),
+    );
+    let h = &doc["harnesses"][0];
+    assert_eq!(
+        h["wires"][0]["b"],
+        json!({ "end": "e2", "termination": "backshell" })
+    );
+    assert_eq!(
+        h["wires"][2]["a"],
+        json!({ "end": "e1", "termination": "open" })
+    );
+    let back = ok(
+        &doc,
+        json!([{ "op": "set-wire", "harness": "h1", "id": "w1", "b": { "end": "e2", "cavity": "3" } }]),
+    );
+    assert_eq!(
+        back["harnesses"][0]["wires"][0]["b"],
+        json!({ "end": "e2", "cavity": "3" })
+    );
+    for end in [
+        json!({ "end": "e2", "cavity": "6", "termination": "open" }),
+        json!({ "end": "e2", "termination": "shell" }),
+    ] {
+        let op = json!({ "op": "add-wire", "harness": "h1", "id": "w9", "a": { "end": "e1", "cavity": "9" }, "b": end });
+        assert_eq!(refused(&doc, json!([op.clone()])), "invalid", "{op}");
+    }
+}

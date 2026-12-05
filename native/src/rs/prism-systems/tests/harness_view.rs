@@ -413,3 +413,85 @@ fn a_document_written_before_accessories_reads_its_backshell_as_one() {
     );
     assert!(h["ends"][0].get("backshell").is_none());
 }
+
+#[test]
+fn a_shield_lands_on_a_backshell_or_floats_at_one_end() {
+    let shielded = |a: Value, b: Value, backshell: bool| {
+        let mut extra = vec![
+            json!({ "op": "make-cable", "harness": "h1", "id": "cb1", "name": "CB1", "wires": ["w1", "w2"],
+                    "jacket": true, "shield": true }),
+            json!({ "op": "add-wire", "harness": "h1", "id": "w3", "a": a, "b": b }),
+            json!({ "op": "set-wire-cable", "harness": "h1", "wire": "w3", "cable": "cb1", "core": "S" }),
+        ];
+        if backshell {
+            extra.push(json!({ "op": "set-end-accessory", "harness": "h1", "end": "e1", "kind": "backshell", "mpn": "BS-1" }));
+        }
+        harnessed(json!(extra))
+    };
+    let (doc, sources) = shielded(
+        json!({ "end": "e1", "termination": "backshell" }),
+        json!({ "end": "e2", "termination": "open" }),
+        true,
+    );
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    let w3 = &h["wires"][2];
+    assert_eq!(w3["a"]["termination"], "backshell");
+    assert_eq!(w3["b"]["termination"], "open");
+    assert!(w3["a"]["pin"].is_null());
+    assert_eq!(w3["lengthMm"], 320.0);
+    for key in [
+        "harness.shield-open:h1/cb1",
+        "harness.cavity-unknown:h1/e1",
+        "harness.cavity-unknown:h1/e2",
+        "harness.wire-open:h1",
+        "harness.wire-floating:h1",
+        "harness.backshell-missing:h1",
+    ] {
+        assert!(finding(&v, key).is_none(), "{key}");
+    }
+    let contacts: f64 = h["bom"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["kind"] == "contact")
+        .map(|l| l["quantity"].as_f64().unwrap())
+        .sum();
+    assert!(contacts <= 4.0);
+
+    let (doc, sources) = shielded(
+        json!({ "end": "e1", "termination": "open" }),
+        json!({ "end": "e2", "termination": "open" }),
+        false,
+    );
+    assert!(finding(&view(&doc, &sources), "harness.wire-floating:h1").is_some());
+
+    let (doc, sources) = shielded(
+        json!({ "end": "e1", "termination": "backshell" }),
+        json!({ "end": "e2", "cavity": "A04" }),
+        false,
+    );
+    assert!(finding(&view(&doc, &sources), "harness.backshell-missing:h1").is_some());
+}
+
+#[test]
+fn drains_on_one_backshell_share_a_net_and_a_loose_signal_wire_is_noted() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "set-end-accessory", "harness": "h1", "end": "e2", "kind": "backshell", "mpn": "BS-1" },
+        { "op": "set-wire", "harness": "h1", "id": "w1", "b": { "end": "e2", "termination": "backshell" } },
+        { "op": "set-wire", "harness": "h1", "id": "w2", "b": { "end": "e2", "termination": "backshell" } },
+        { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "A04" },
+          "b": { "end": "e2", "termination": "open" } },
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    let net = |i: usize| h["wires"][i]["net"].as_str().unwrap().to_owned();
+    assert_eq!(net(0), net(1));
+    assert!(!net(0).contains('~'));
+    assert!(
+        h["wires"][2]["net"]
+            .as_str()
+            .is_some_and(|n| !n.contains('~'))
+    );
+    assert!(finding(&v, "harness.wire-open:h1").is_some());
+}

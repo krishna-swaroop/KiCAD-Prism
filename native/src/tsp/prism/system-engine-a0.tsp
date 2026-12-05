@@ -1784,11 +1784,23 @@ model SystemHarnessWireEnd {
   /** The connector name; empty at a splice. */
   conn: string;
 
-  /** The cavity: the mated connector's pin number; empty at a splice. */
+  /** The cavity: the mated connector's pin number; empty at a splice or a termination. */
   cavity: string;
+
+  /** Where the end lands without a cavity; null when it takes a cavity or a splice. */
+  termination: SystemHarnessTermination | null;
 
   /** The pin; null when the connector has no such pin. */
   pin: SystemPin | null;
+}
+
+/** A wire end that takes no cavity. */
+enum SystemHarnessTermination {
+  /** On the connector's backshell: a shield or drain. */
+  backshell,
+
+  /** Cut back and left floating. */
+  open,
 }
 
 /** A point of a wire segment: an end or node, and the cavity there. */

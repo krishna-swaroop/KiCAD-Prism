@@ -507,6 +507,8 @@ pub struct WireEndOut {
     pub occ: String,
     pub conn: String,
     pub cavity: String,
+    /// Backshell or open when the end takes no cavity; null otherwise.
+    pub termination: Option<crate::harness::Termination>,
     /// The pin the cavity mates with; null when the connector has no such pin.
     pub pin: Option<PinOut>,
 }

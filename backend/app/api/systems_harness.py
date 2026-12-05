@@ -26,10 +26,12 @@ class SystemWireRow(BaseModel):
     signal: str
     from_occurrence: str
     from_connector: str
+    #: The cavity; ``backshell`` or ``open`` for an end that takes none.
     from_cavity: str
     from_pin_name: str
     to_occurrence: str
     to_connector: str
+    #: The cavity; ``backshell`` or ``open`` for an end that takes none.
     to_cavity: str
     to_pin_name: str
     awg: int | None

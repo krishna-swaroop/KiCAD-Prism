@@ -112,10 +112,12 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
             a: WireEnd {
                 end: from.clone(),
                 cavity: pin.number.clone(),
+                termination: None,
             },
             b: WireEnd {
                 end: to.clone(),
                 cavity: partner.remove(0),
+                termination: None,
             },
             awg: harness.defaults.awg,
             colour: None,

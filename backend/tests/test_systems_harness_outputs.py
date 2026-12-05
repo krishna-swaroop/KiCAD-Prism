@@ -83,6 +83,17 @@ class HarnessLayoutTests(unittest.TestCase):
         self.assertEqual((table[0]["route"], table[0]["length_mm"], table[1]["length_mm"]), ("b1 b2", "320", ""))
         self.assertEqual((table[0]["length_source"], table[1]["length_source"]), ("typed", "none"))
 
+    def test_a_terminated_end_lists_its_termination_for_the_cavity(self) -> None:
+        view = harness_view()
+        h = view["harnesses"][0]
+        h["wires"][1]["a"] |= {"cavity": "", "termination": "backshell", "pin": None}
+        h["wires"][1]["b"] |= {"cavity": "", "termination": "open"}
+        rows = harness_docs.wire_rows(harness_docs.harness(view, "h1"))
+        self.assertEqual((rows[1]["from_cavity"], rows[1]["to_cavity"]), ("backshell", "open"))
+        self.assertEqual(rows[0]["from_cavity"], "1")
+        table = harness_docs._wire_table_rows(harness_docs.harness(view, "h1"))
+        self.assertEqual(table[1][1:3], ("OBC J1 backshell", "EPS J4 open"))
+
     def test_a_routed_length_is_named_as_routed(self) -> None:
         view = harness_view()
         h = view["harnesses"][0]
