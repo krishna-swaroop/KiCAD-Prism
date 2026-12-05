@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { CircleDot, Maximize, MousePointer2, Plug, Plus, Spline, Wand2, Palette } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { CircleDot, MousePointer2, Plug, Plus, Spline, Wand2, Palette } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -43,10 +43,20 @@ interface HarnessEditorProps {
   selected: string | null;
   onSelect: (id: string | null) => void;
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  /** Esc with the Select tool already on: the designer steps back. */
+  onEscape: () => void;
+}
+
+/** What the designer's bottom toolbar drives. */
+export interface CanvasHandle {
+  zoom: (factor: number) => void;
+  fit: () => void;
 }
 
 /** A harness's formboard editor (PHASE2-DESIGN §6): ends, breakouts, patches and bundles; V W J P E F. */
-export function HarnessEditor({ record, view, harnessId, canEdit, selected, onSelect, onApply }: HarnessEditorProps) {
+export const HarnessEditor = forwardRef<CanvasHandle, HarnessEditorProps>(function HarnessEditor(
+  { record, view, harnessId, canEdit, selected, onSelect, onApply, onEscape }, ref,
+) {
   const harness = record.document.harnesses?.find((h) => h.id === harnessId);
   const shown = view?.harnesses?.find((h) => h.id === harnessId);
   const host = useRef<HTMLDivElement>(null);
@@ -80,6 +90,12 @@ export function HarnessEditor({ record, view, harnessId, canEdit, selected, onSe
     zoom: Math.min(size.w / board.bounds.w, size.h / board.bounds.h, 12) * 0.95,
   } : null;
   const camera = moved && moved.fit === fit ? moved.camera : fitted;
+  useImperativeHandle(ref, () => ({
+    zoom: (factor) => {
+      if (camera) setMoved({ camera: { ...camera, zoom: Math.min(80, Math.max(0.2, camera.zoom * factor)) }, fit });
+    },
+    fit: () => setFit((n) => n + 1),
+  }), [camera, fit]);
 
   useEffect(() => {
     const element = host.current;
@@ -113,7 +129,7 @@ export function HarnessEditor({ record, view, harnessId, canEdit, selected, onSe
   };
 
   useHotkeys([
-    { combo: "escape", handler: () => pick("select") },
+    { combo: "escape", handler: () => (tool === "select" ? onEscape() : pick("select")) },
     { combo: "v", handler: () => pick("select") },
     { combo: "w", handler: () => pick("wire") },
     { combo: "j", handler: () => pick("breakout") },
@@ -306,10 +322,7 @@ export function HarnessEditor({ record, view, harnessId, canEdit, selected, onSe
           onClick={() => void onApply([{ op: "colour-wires", harness: harnessId, policy: "function" }])}>
           <Palette className="h-4 w-4" />
         </Button>
-        <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={() => setFit((n) => n + 1)}>
-          <Maximize className="h-4 w-4" />
-        </Button>
       </nav>
     </div>
   );
-}
+});
