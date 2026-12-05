@@ -8,7 +8,7 @@ import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWi
 import { PoseGrid } from "../pose-fields";
 import { CableFields } from "./cable-fields";
 import { BundleCovering, EndParts } from "./end-parts";
-import { Choice, Field, Heading } from "./rail-fields";
+import { Choice, Field, Heading, LengthField } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 import { WireEnd } from "./wire-ends";
@@ -132,8 +132,8 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           { label: "Wires", value: String(v?.wires.length ?? 0) },
           { label: "Assembly", value: v?.assembly },
         ]} />
-        <Field label="Length (mm)" value={bundle.lengthMm} numeric disabled={!canEdit}
-          onCommit={(mm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm: mm === null ? null : Number(mm) })} />
+        <LengthField label="Length (mm)" value={bundle.lengthMm} disabled={!canEdit}
+          onCommit={(lengthMm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm })} />
         <BundleCovering bundle={bundle} canEdit={canEdit} apply={apply} />
       </section>
     );
@@ -176,6 +176,8 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onChange={(awg) => apply({ op: "set-harness", defaults: { ...harness.defaults, awg: awg === null ? undefined : Number(awg) } })} />
         <Field label="Wire type" value={harness.defaults?.type} disabled={!canEdit}
           onCommit={(type) => apply({ op: "set-harness", defaults: { ...harness.defaults, type: type ?? undefined } })} />
+        <LengthField label="End allowance (mm)" value={harness.defaults?.endAllowanceMm} disabled={!canEdit}
+          onCommit={(mm) => apply({ op: "set-harness", defaults: { ...harness.defaults, endAllowanceMm: mm ?? undefined } })} />
         <Heading>{`Assemblies · ${shown?.assemblies.length ?? 0}`}</Heading>
         <ul className="space-y-0.5 text-xs">
           {(shown?.assemblies ?? []).map((a) => (
