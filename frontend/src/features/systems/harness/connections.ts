@@ -1,0 +1,118 @@
+/**
+ * The Connections and Parts views' rows (HB-5), from `ViewHarness`: one row per wire with short
+ * endpoints, its twin wires, its group and one net; the BOM in harness.design's categories.
+ */
+import type { ViewHarness, ViewHarnessBomLine, ViewHarnessWireEnd, WireColour } from "../api";
+
+export interface Endpoint {
+  /** `J201.1` */
+  label: string;
+  /** The pin's net, short, or its name. */
+  signal: string;
+  /** The occurrence and connector, for the native tooltip. */
+  title: string;
+}
+
+export interface ConnRow {
+  id: string;
+  colour: WireColour | null;
+  awg: number | null;
+  part: string | null;
+  from: Endpoint;
+  to: Endpoint;
+  twisted: string[];
+  /** The assemblies its segments belong to, by name. */
+  group: string;
+  net: string | null;
+  /** Both pins have nets and their names differ. */
+  mismatch: string | null;
+  lengthMm: number | null;
+}
+
+function short(net: string | null): string | null {
+  return net ? net.slice(net.lastIndexOf("/") + 1) || net : null;
+}
+
+function key(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function endpoint(at: ViewHarnessWireEnd, occurrence: string): Endpoint {
+  return {
+    label: `${at.conn}.${at.cavity}`,
+    signal: short(at.pin?.net ?? null) ?? at.pin?.name ?? "",
+    title: `${occurrence} ${at.conn}.${at.cavity}`,
+  };
+}
+
+export function connRows(shown: ViewHarness): ConnRow[] {
+  const occurrence = new Map(shown.ends.map((e) => [e.id, e.occurrence]));
+  const assembly = new Map(shown.assemblies.map((a) => [a.id, a.name]));
+  return shown.wires.map((w) => {
+    const [na, nb] = [short(w.a.pin?.net ?? null), short(w.b.pin?.net ?? null)];
+    const groups = [...new Set(w.segments.flatMap((s) => (s.assembly ? [assembly.get(s.assembly) ?? s.assembly] : [])))];
+    return {
+      id: w.id, colour: w.colour, awg: w.awg, part: w.type,
+      from: endpoint(w.a, occurrence.get(w.a.end) ?? w.a.occ), to: endpoint(w.b, occurrence.get(w.b.end) ?? w.b.occ),
+      twisted: w.twist ? shown.wires.flatMap((t) => (t.twist === w.twist && t.id !== w.id ? [t.id] : [])) : [],
+      group: groups.join(" + "),
+      net: na ?? nb ?? short(w.net),
+      mismatch: na && nb && key(na) !== key(nb) ? `${na} / ${nb}` : null,
+      lengthMm: w.lengthMm,
+    };
+  });
+}
+
+export type ConnColumn = "id" | "conductor" | "part" | "from" | "to" | "twisted" | "group" | "net" | "length";
+export interface ConnSort {
+  column: ConnColumn;
+  descending: boolean;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function sortKey(row: ConnRow, column: ConnColumn): string | number | null {
+  switch (column) {
+    case "id": return row.id;
+    case "conductor": return row.colour ? `${row.colour.base} ${row.awg ?? ""}` : null;
+    case "part": return row.part;
+    case "from": return row.from.label;
+    case "to": return row.to.label;
+    case "twisted": return row.twisted.join(" ") || null;
+    case "group": return row.group || null;
+    case "net": return row.net;
+    case "length": return row.lengthMm;
+  }
+}
+
+/** Rows in `sort` order; blanks last either way. */
+export function sortRows(rows: ConnRow[], sort: ConnSort): ConnRow[] {
+  return [...rows].sort((p, q) => {
+    const [a, b] = [sortKey(p, sort.column), sortKey(q, sort.column)];
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+    const order = typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
+    return sort.descending ? -order : order;
+  });
+}
+
+export const BOM_CATEGORIES = ["Connectors", "Terminals", "Wires", "Cables", "Splices", "Other"] as const;
+export type BomCategory = (typeof BOM_CATEGORIES)[number];
+
+const CATEGORY: Record<string, BomCategory> = {
+  housing: "Connectors", backshell: "Connectors", plug: "Connectors", receptacle: "Connectors",
+  "patch-plug": "Connectors", "patch-receptacle": "Connectors",
+  contact: "Terminals", wire: "Wires", cable: "Cables", splice: "Splices",
+};
+
+/** The BOM by category, in harness.design's order; empty categories left out. */
+export function bomGroups(bom: ViewHarnessBomLine[]): [BomCategory, ViewHarnessBomLine[]][] {
+  const by = new Map<BomCategory, ViewHarnessBomLine[]>();
+  for (const line of bom) {
+    const category = CATEGORY[line.kind] ?? "Other";
+    by.set(category, [...(by.get(category) ?? []), line]);
+  }
+  return BOM_CATEGORIES.flatMap((c) => {
+    const lines = by.get(c);
+    return lines ? [[c, lines] as [BomCategory, ViewHarnessBomLine[]]] : [];
+  });
+}
