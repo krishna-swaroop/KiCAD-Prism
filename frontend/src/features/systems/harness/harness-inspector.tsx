@@ -198,7 +198,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
         <Field label="Type" value={wire.type} disabled={!canEdit}
           onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
-        {wire.twist ? <DefinitionRows rows={[{ label: "Twist", value: wire.twist }]} /> : null}
+        {v?.cable ? <DefinitionRows rows={[{ label: "Cable", value: v.cable.label }]} /> : null}
       </section>
     );
   } else {

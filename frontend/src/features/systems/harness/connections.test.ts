@@ -6,7 +6,7 @@ import { bomGroups, connRows, sortRows } from "./connections";
 const pin = (number: string, net: string | null) => ({ number, name: null, type: null, net });
 const at = (end: string, conn: string, cavity: string, net: string | null) => ({ end, occ: end, conn, cavity, pin: pin(cavity, net) });
 const wire = (id: string, a: ReturnType<typeof at>, b: ReturnType<typeof at>, extra: Partial<ViewHarness["wires"][number]> = {}) => ({
-  id, a, b, signal: "", net: null, awg: 24, colour: null, type: null, twist: null, route: null, segments: [], lengthMm: null, ...extra,
+  id, a, b, signal: "", net: null, awg: 24, colour: null, type: null, cable: null, route: null, segments: [], lengthMm: null, ...extra,
 });
 
 const shown = {
@@ -15,8 +15,8 @@ const shown = {
   assemblies: [{ id: "a1", name: "Assembly 1", ends: [], nodes: [], segments: [] }, { id: "a2", name: "Assembly 2", ends: [], nodes: [], segments: [] }],
   wires: [
     wire("w10", at("e1", "J1", "1", "/P/CAN_H"), at("e2", "J4", "2", "/Q/CAN_H"),
-      { twist: "t1", colour: { base: "yellow" }, lengthMm: 410, segments: [{ id: "s1", assembly: "a1", lengthMm: 200 }, { id: "s2", assembly: "a2", lengthMm: 210 }] }),
-    wire("w2", at("e1", "J1", "2", "/P/CAN_L"), at("e2", "J4", "3", "/Q/CAN_L"), { twist: "t1", colour: { base: "green" }, lengthMm: 90 }),
+      { cable: { id: "t1", name: "TP1", core: "1", label: "TP1.1", jacket: false }, colour: { base: "yellow" }, lengthMm: 410, segments: [{ id: "s1", assembly: "a1", lengthMm: 200 }, { id: "s2", assembly: "a2", lengthMm: 210 }] }),
+    wire("w2", at("e1", "J1", "2", "/P/CAN_L"), at("e2", "J4", "3", "/Q/CAN_L"), { cable: { id: "t1", name: "TP1", core: "1", label: "TP1.1", jacket: false }, colour: { base: "green" }, lengthMm: 90 }),
     wire("w3", at("e1", "J1", "3", "/P/+5V"), at("e2", "J4", "1", "/Q/VBAT"), { awg: 20 }),
   ],
 } as unknown as ViewHarness;
@@ -25,6 +25,7 @@ describe("connections rows", () => {
   it("gives short endpoints with the pin's net, twins, groups and a net mismatch", () => {
     const [w10, w2, w3] = connRows(shown);
     expect(w10.from).toEqual({ label: "J1.1", signal: "CAN_H", title: "OBC J1.1" });
+    expect(w10.cable).toBe("TP1.1");
     expect(w10.twisted).toEqual(["w2"]);
     expect(w2.twisted).toEqual(["w10"]);
     expect(w10.group).toBe("Assembly 1 + Assembly 2");

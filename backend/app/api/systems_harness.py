@@ -35,7 +35,8 @@ class SystemWireRow(BaseModel):
     awg: int | None
     colour: str
     type: str | None
-    twist: str | None
+    #: ``CB1.2``: the cable and core; null when the wire is loose.
+    cable: str | None
     #: Null until every bundle on the wire's route has a length.
     length_mm: float | None
     #: Bundle ids from the wire's first end to its second.

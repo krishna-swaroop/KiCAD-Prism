@@ -20,6 +20,9 @@ pub struct Harness {
     pub bundles: Vec<Bundle>,
     #[serde(default)]
     pub wires: Vec<Wire>,
+    /// Cables and twisted groups (F7); a wire names its cable and core.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cables: Vec<Cable>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired_ids: Vec<String>,
 }
@@ -33,6 +36,76 @@ impl Harness {
             .chain(self.nodes.iter().map(|n| n.id.as_str()))
             .chain(self.bundles.iter().map(|b| b.id.as_str()))
             .chain(self.wires.iter().map(|w| w.id.as_str()))
+            .chain(self.cables.iter().map(|c| c.id.as_str()))
+    }
+
+    /// The cable with this id.
+    pub fn cable(&self, id: &str) -> Option<&Cable> {
+        self.cables.iter().find(|c| c.id == id)
+    }
+
+    /// An unused id with this prefix: not live, never retired, not in `taken`.
+    #[must_use]
+    pub fn free_id(&self, prefix: &str, taken: &[String]) -> String {
+        (1..)
+            .map(|n| format!("{prefix}{n}"))
+            .find(|id| {
+                !self.ids().any(|x| x == id)
+                    && !self.retired_ids.contains(id)
+                    && !taken.contains(id)
+            })
+            .expect("an unused id")
+    }
+
+    /// Turn the twist groups of documents written before cables (`wire.twist`) into
+    /// unjacketed cables, cores numbered in wire order.
+    pub fn upgrade(&mut self) {
+        let mut groups: Vec<(String, String)> = Vec::new();
+        for i in 0..self.wires.len() {
+            let Some(twist) = self.wires[i].twist.take() else {
+                continue;
+            };
+            let id = match groups.iter().find(|(name, _)| *name == twist) {
+                Some((_, id)) => id.clone(),
+                None => {
+                    let id = self.free_id("cb", &[]);
+                    self.cables.push(Cable {
+                        id: id.clone(),
+                        name: twist.clone(),
+                        jacket: false,
+                        shield: false,
+                        mpn: None,
+                    });
+                    groups.push((twist, id.clone()));
+                    id
+                }
+            };
+            let core = self.next_core(&id);
+            self.wires[i].cable = Some(Core { cable: id, core });
+        }
+    }
+
+    /// The next free numbered core of a cable.
+    #[must_use]
+    pub fn next_core(&self, cable: &str) -> String {
+        let used = |n: &String| {
+            self.wires.iter().any(|w| {
+                w.cable
+                    .as_ref()
+                    .is_some_and(|c| c.cable == cable && &c.core == n)
+            })
+        };
+        (1..)
+            .map(|n: u32| n.to_string())
+            .find(|n| !used(n))
+            .expect("a free core")
+    }
+
+    /// The wires of a cable, in document order.
+    pub fn cores<'a>(&'a self, cable: &'a str) -> impl Iterator<Item = &'a Wire> + 'a {
+        self.wires
+            .iter()
+            .filter(move |w| w.cable.as_ref().is_some_and(|c| c.cable == cable))
     }
 
     /// The end with this id.
@@ -217,10 +290,38 @@ pub struct Wire {
     pub colour: Option<Colour>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub wire_type: Option<String>,
+    /// The cable and core the wire is (F7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cable: Option<Core>,
+    /// Read only, from documents written before cables; [`Harness::upgrade`] moves it.
+    #[serde(default, skip_serializing)]
     pub twist: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<Via>,
+}
+
+/// The shield's core name: the shield is a conductor of its cable, wired like a core.
+pub const SHIELD_CORE: &str = "S";
+
+/// A cable (F7): a jacketed bundle of cores with an optional shield, or, without a jacket,
+/// wires twisted together. Its cores are the wires that name it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Cable {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub jacket: bool,
+    #[serde(default)]
+    pub shield: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mpn: Option<String>,
+}
+
+/// A wire's place in a cable: `1`, `2`… or [`SHIELD_CORE`].
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Core {
+    pub cable: String,
+    pub core: String,
 }
 
 /// The bundle path between two points of a bundle forest, as bundle ids in order; `None`

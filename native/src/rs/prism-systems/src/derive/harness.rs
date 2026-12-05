@@ -9,7 +9,7 @@ use super::{Context, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
-    Action, AssemblyOut, BomLine, BundleOut, CavityOut, EndPoseOut, HarnessEndOut, HarnessNodeOut,
+    Action, AssemblyOut, BundleOut, CavityOut, EndPoseOut, HarnessEndOut, HarnessNodeOut,
     HarnessOut, OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut,
     WireOut,
 };
@@ -18,8 +18,11 @@ use crate::text::{connected, short};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
+mod bom;
+mod cables;
 mod checks;
 
+use bom::bom;
 use checks::{gauges, overlaps, subport_pins, untwisted};
 
 /// Examples a grouped finding names before counting the rest.
@@ -614,7 +617,7 @@ impl Pass<'_, '_, '_> {
             awg: wire.awg,
             colour: wire.colour.clone(),
             wire_type: wire.wire_type.clone(),
-            twist: wire.twist.clone(),
+            cable: cables::wire_cable(h, wire),
             length_source: source(&self.lengths, path.as_deref()),
             route: path,
             segments,
@@ -791,6 +794,7 @@ fn harness(
             a.segments.push(s.id.clone());
         }
     }
+    let cables = cables::cables(h, &wires, pass.findings);
     let bom = bom(h, &ends, &nodes, &wires);
     HarnessOut {
         id: h.id.clone(),
@@ -800,6 +804,7 @@ fn harness(
         bundles,
         wires,
         assemblies,
+        cables,
         bom,
     }
 }
@@ -823,140 +828,6 @@ pub(crate) fn leg(signal: &str) -> Option<(String, usize)> {
             upper.strip_suffix(n).map(|stem| (stem.to_owned(), 1))
         }
     })
-}
-
-/// One BOM line's identity and amount.
-struct Item {
-    assembly: Option<String>,
-    kind: &'static str,
-    mpn: Option<String>,
-    quantity: f64,
-    unit: &'static str,
-    awg: Option<u32>,
-    colour: Option<String>,
-    reference: String,
-    known: bool,
-}
-
-impl Item {
-    fn part(
-        assembly: Option<String>,
-        kind: &'static str,
-        mpn: Option<String>,
-        quantity: f64,
-        reference: &str,
-    ) -> Self {
-        Self {
-            assembly,
-            kind,
-            mpn,
-            quantity,
-            unit: "pcs",
-            awg: None,
-            colour: None,
-            reference: reference.to_owned(),
-            known: true,
-        }
-    }
-}
-
-fn tally(lines: &mut Vec<BomLine>, item: Item) {
-    let same = |l: &&mut BomLine| {
-        l.assembly == item.assembly
-            && l.kind == item.kind
-            && l.mpn == item.mpn
-            && l.awg == item.awg
-            && l.colour == item.colour
-    };
-    let unknown = usize::from(!item.known);
-    if let Some(line) = lines.iter_mut().find(same) {
-        line.quantity += item.quantity;
-        line.refs.push(item.reference);
-        line.unknown_length += unknown;
-        return;
-    }
-    lines.push(BomLine {
-        assembly: item.assembly,
-        kind: item.kind,
-        mpn: item.mpn,
-        quantity: item.quantity,
-        unit: item.unit,
-        awg: item.awg,
-        colour: item.colour,
-        refs: vec![item.reference],
-        unknown_length: unknown,
-    });
-}
-
-/// Parts per assembly: one housing and backshell per end, a contact per wired cavity, patch
-/// halves (the plug on the first side), and wire by type, gauge and colour in millimetres.
-fn bom(
-    h: &Harness,
-    ends: &[HarnessEndOut],
-    nodes: &[HarnessNodeOut],
-    wires: &[WireOut],
-) -> Vec<BomLine> {
-    let mut lines = Vec::new();
-    for end in ends {
-        let Some(source) = h.end(&end.id) else {
-            continue;
-        };
-        let wired = end.cavities.iter().filter(|c| c.wire.is_some()).count();
-        #[allow(clippy::cast_precision_loss, reason = "a cavity count")]
-        let contacts = wired as f64;
-        for (kind, mpn, qty) in [
-            ("housing", &source.housing, 1.0),
-            ("contact", &source.contact, contacts),
-            ("backshell", &source.backshell, 1.0),
-        ] {
-            if mpn.is_some() {
-                tally(
-                    &mut lines,
-                    Item::part(Some(end.assembly.clone()), kind, mpn.clone(), qty, &end.id),
-                );
-            }
-        }
-    }
-    for n in nodes.iter().filter(|n| n.kind == "patch") {
-        let side = |i: usize| n.assemblies.get(i).cloned();
-        tally(
-            &mut lines,
-            Item::part(side(0), "patch-plug", n.plug.clone(), 1.0, &n.id),
-        );
-        tally(
-            &mut lines,
-            Item::part(
-                side(1),
-                "patch-receptacle",
-                n.receptacle.clone(),
-                1.0,
-                &n.id,
-            ),
-        );
-    }
-    for w in wires {
-        let colour = w.colour.as_ref().map(|c| match &c.stripe {
-            Some(s) => format!("{}/{s}", c.base),
-            None => c.base.clone(),
-        });
-        for s in &w.segments {
-            tally(
-                &mut lines,
-                Item {
-                    assembly: s.assembly.clone(),
-                    kind: "wire",
-                    mpn: w.wire_type.clone(),
-                    quantity: s.length_mm.unwrap_or(0.0),
-                    unit: "mm",
-                    awg: w.awg,
-                    colour: colour.clone(),
-                    reference: s.id.clone(),
-                    known: s.length_mm.is_some(),
-                },
-            );
-        }
-    }
-    lines
 }
 
 #[cfg(test)]

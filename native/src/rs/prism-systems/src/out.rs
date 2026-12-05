@@ -197,7 +197,7 @@ pub enum Action {
     Op(OpAction),
 }
 
-/// One op that resolves a finding; `kind` names the op (`set-harness-end-parts`, `twist-wires`).
+/// One op that resolves a finding; `kind` names the op (`set-harness-end-parts`, `make-cable`).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct OpAction {
     pub kind: &'static str,
@@ -351,7 +351,41 @@ pub struct HarnessOut {
     pub bundles: Vec<BundleOut>,
     pub wires: Vec<WireOut>,
     pub assemblies: Vec<AssemblyOut>,
+    pub cables: Vec<CableOut>,
     pub bom: Vec<BomLine>,
+}
+
+/// A cable or twisted group (F7) and its cores.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CableOut {
+    pub id: String,
+    pub name: String,
+    pub jacket: bool,
+    pub shield: bool,
+    pub mpn: Option<String>,
+    /// Core name (`1`… or `S`) and wire id, cores in number order, the shield last.
+    pub cores: Vec<CoreOut>,
+    /// The longest core's length; null while no core's length is known.
+    pub length_mm: Option<f64>,
+}
+
+/// One core of a cable.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct CoreOut {
+    pub core: String,
+    pub wire: String,
+}
+
+/// A wire's cable and core.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct WireCableOut {
+    pub id: String,
+    pub name: String,
+    pub core: String,
+    /// `CB1.2`: the cable's name and the core.
+    pub label: String,
+    pub jacket: bool,
 }
 
 /// A harness end with the connector it mates with.
@@ -484,7 +518,8 @@ pub struct WireOut {
     pub colour: Option<crate::harness::Colour>,
     #[serde(rename = "type")]
     pub wire_type: Option<String>,
-    pub twist: Option<String>,
+    /// The cable it is a core of; null when loose.
+    pub cable: Option<WireCableOut>,
     /// Bundle ids from a to b; null when the ends are not joined.
     pub route: Option<Vec<String>>,
     pub segments: Vec<SegmentOut>,
@@ -509,15 +544,15 @@ pub struct AssemblyOut {
 #[serde(rename_all = "camelCase")]
 pub struct BomLine {
     pub assembly: Option<String>,
-    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.
+    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.
     pub kind: &'static str,
     pub mpn: Option<String>,
     pub quantity: f64,
-    /// `pcs`, or `mm` for wire.
+    /// `pcs`, or `mm` for wire and cable.
     pub unit: &'static str,
     pub awg: Option<u32>,
     pub colour: Option<String>,
-    /// Where it goes: end ids for parts, segment ids for wire.
+    /// Where it goes: end ids for parts, segment ids for wire, cable ids for cable.
     pub refs: Vec<String>,
     /// Wire whose length is still unknown is counted here, not in `quantity`.
     pub unknown_length: usize,

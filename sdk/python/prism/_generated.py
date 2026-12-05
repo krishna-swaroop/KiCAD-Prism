@@ -7324,6 +7324,7 @@ class SystemWireList(TypedDict, total=True):
 
 class SystemWireRow(TypedDict, total=True):
     awg: int | None
+    cable: str | None
     colour: str
     from_cavity: str
     from_connector: str
@@ -7337,7 +7338,6 @@ class SystemWireRow(TypedDict, total=True):
     to_connector: str
     to_occurrence: str
     to_pin_name: str
-    twist: str | None
     type: str | None
     wire: str
 

@@ -456,6 +456,40 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemAuthoredMappingKin
         value.parse()
     }
 }
+///One core of a cable.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One core of a cable.",
+///  "type": "object",
+///  "required": [
+///    "core",
+///    "wire"
+///  ],
+///  "properties": {
+///    "core": {
+///      "description": "`1`, `2`… or `S` for the shield.",
+///      "type": "string"
+///    },
+///    "wire": {
+///      "description": "The wire.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCableCore {
+    ///`1`, `2`… or `S` for the shield.
+    pub core: ::std::string::String,
+    ///The wire.
+    pub wire: ::std::string::String,
+}
 ///One available change.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1578,7 +1612,7 @@ pub struct SystemFinding {
 ///    },
 ///    {
 ///      "description": "Twist a pair.",
-///      "$ref": "#/$defs/SystemTwistAction"
+///      "$ref": "#/$defs/SystemMakeCableAction"
 ///    }
 ///  ]
 ///}
@@ -1593,7 +1627,7 @@ pub struct SystemFinding {
 pub enum SystemFindingAction {
     ImportAction(SystemImportAction),
     EndPartsAction(SystemEndPartsAction),
-    TwistAction(SystemTwistAction),
+    MakeCableAction(SystemMakeCableAction),
 }
 impl ::std::convert::From<SystemImportAction> for SystemFindingAction {
     fn from(value: SystemImportAction) -> Self {
@@ -1605,9 +1639,9 @@ impl ::std::convert::From<SystemEndPartsAction> for SystemFindingAction {
         Self::EndPartsAction(value)
     }
 }
-impl ::std::convert::From<SystemTwistAction> for SystemFindingAction {
-    fn from(value: SystemTwistAction) -> Self {
-        Self::TwistAction(value)
+impl ::std::convert::From<SystemMakeCableAction> for SystemFindingAction {
+    fn from(value: SystemMakeCableAction) -> Self {
+        Self::MakeCableAction(value)
     }
 }
 ///Findings raised and cleared.
@@ -1662,6 +1696,7 @@ pub struct SystemFindingsDelta {
 ///    "assemblies",
 ///    "bom",
 ///    "bundles",
+///    "cables",
 ///    "ends",
 ///    "id",
 ///    "name",
@@ -1688,6 +1723,13 @@ pub struct SystemFindingsDelta {
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemHarnessBundle"
+///      }
+///    },
+///    "cables": {
+///      "description": "Cables and twisted groups (F7), in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessCable"
 ///      }
 ///    },
 ///    "ends": {
@@ -1741,6 +1783,8 @@ pub struct SystemHarness {
     pub wires: ::std::vec::Vec<SystemHarnessWire>,
     ///Assemblies: the bundle graph cut at patch connectors, in number order from 1.
     pub assemblies: ::std::vec::Vec<SystemHarnessAssembly>,
+    ///Cables and twisted groups (F7), in document order.
+    pub cables: ::std::vec::Vec<SystemHarnessCable>,
     ///Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments.
     pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
 }
@@ -1862,7 +1906,7 @@ pub struct SystemHarnessAssembly {
 ///      ]
 ///    },
 ///    "kind": {
-///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.",
+///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.",
 ///      "type": "string"
 ///    },
 ///    "mpn": {
@@ -1877,7 +1921,7 @@ pub struct SystemHarnessAssembly {
 ///      ]
 ///    },
 ///    "quantity": {
-///      "description": "Pieces, or millimetres of wire.",
+///      "description": "Pieces, or millimetres of wire or cable.",
 ///      "type": "number"
 ///    },
 ///    "refs": {
@@ -1905,11 +1949,11 @@ pub struct SystemHarnessAssembly {
 pub struct SystemHarnessBomLine {
     ///The assembly; null when unknown.
     pub assembly: ::std::option::Option<::std::string::String>,
-    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`.
+    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`.
     pub kind: ::std::string::String,
     ///The part or wire type MPN; null when unset.
     pub mpn: ::std::option::Option<::std::string::String>,
-    ///Pieces, or millimetres of wire.
+    ///Pieces, or millimetres of wire or cable.
     pub quantity: f64,
     ///`pcs` or `mm`.
     pub unit: ::std::string::String,
@@ -2061,6 +2105,93 @@ pub struct SystemHarnessBundle {
     pub assembly: ::std::option::Option<::std::string::String>,
     ///Wires routed through it, in document order.
     pub wires: ::std::vec::Vec<::std::string::String>,
+}
+///A cable or twisted group (F7) and its cores.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A cable or twisted group (F7) and its cores.",
+///  "type": "object",
+///  "required": [
+///    "cores",
+///    "id",
+///    "jacket",
+///    "lengthMm",
+///    "mpn",
+///    "name",
+///    "shield"
+///  ],
+///  "properties": {
+///    "cores": {
+///      "description": "Cores in number order, the shield last.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemCableCore"
+///      }
+///    },
+///    "id": {
+///      "description": "The cable id.",
+///      "type": "string"
+///    },
+///    "jacket": {
+///      "description": "Jacketed; false for wires twisted together.",
+///      "type": "boolean"
+///    },
+///    "lengthMm": {
+///      "description": "The longest core's length; null while no core's length is known.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "The cable MPN; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "name": {
+///      "description": "The cable name.",
+///      "type": "string"
+///    },
+///    "shield": {
+///      "description": "It has a shield, wired as core `S`.",
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessCable {
+    ///The cable id.
+    pub id: ::std::string::String,
+    ///The cable name.
+    pub name: ::std::string::String,
+    ///Jacketed; false for wires twisted together.
+    pub jacket: bool,
+    ///It has a shield, wired as core `S`.
+    pub shield: bool,
+    ///The cable MPN; null when unset.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Cores in number order, the shield last.
+    pub cores: ::std::vec::Vec<SystemCableCore>,
+    ///The longest core's length; null while no core's length is known.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
 }
 ///A cavity: the pin it mates with, and the wire on it.
 ///
@@ -2752,6 +2883,7 @@ pub struct SystemHarnessSegmentPoint {
 ///    "a",
 ///    "awg",
 ///    "b",
+///    "cable",
 ///    "colour",
 ///    "id",
 ///    "lengthMm",
@@ -2760,7 +2892,6 @@ pub struct SystemHarnessSegmentPoint {
 ///    "route",
 ///    "segments",
 ///    "signal",
-///    "twist",
 ///    "type"
 ///  ],
 ///  "properties": {
@@ -2782,6 +2913,17 @@ pub struct SystemHarnessSegmentPoint {
 ///    "b": {
 ///      "description": "The B end.",
 ///      "$ref": "#/$defs/SystemHarnessWireEnd"
+///    },
+///    "cable": {
+///      "description": "The cable it is a core of; null when loose.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemWireCable"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "colour": {
 ///      "description": "The colour; null when unset.",
@@ -2849,17 +2991,6 @@ pub struct SystemHarnessSegmentPoint {
 ///      "description": "The nets' shared short name, else both, else the pin names.",
 ///      "type": "string"
 ///    },
-///    "twist": {
-///      "description": "The twist group; null when untwisted.",
-///      "oneOf": [
-///        {
-///          "type": "string"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    },
 ///    "type": {
 ///      "description": "The wire type MPN; null when unset.",
 ///      "oneOf": [
@@ -2896,8 +3027,8 @@ pub struct SystemHarnessWire {
     ///The wire type MPN; null when unset.
     #[serde(rename = "type")]
     pub type_: ::std::option::Option<::std::string::String>,
-    ///The twist group; null when untwisted.
-    pub twist: ::std::option::Option<::std::string::String>,
+    ///The cable it is a core of; null when loose.
+    pub cable: ::std::option::Option<SystemWireCable>,
     ///Bundle ids, in order from A to B; null when the ends are not joined.
     pub route: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     ///Its pieces per assembly, in order from A to B.
@@ -3299,6 +3430,93 @@ pub struct SystemLocalNet {
     pub occ: ::std::string::String,
     ///The board net.
     pub net: ::std::string::String,
+}
+///Twist a differential pair's two wires together as an unjacketed cable (F7).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Twist a differential pair's two wires together as an unjacketed cable (F7).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "op"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`make-cable`: apply `op` as it is.",
+///      "type": "string",
+///      "const": "make-cable"
+///    },
+///    "op": {
+///      "description": "The op to apply.",
+///      "$ref": "#/$defs/SystemMakeCableOp"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMakeCableAction {
+    ///`make-cable`: apply `op` as it is.
+    pub kind: ::std::string::String,
+    ///The op to apply.
+    pub op: SystemMakeCableOp,
+}
+///The `make-cable` op a twist action carries.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The `make-cable` op a twist action carries.",
+///  "type": "object",
+///  "required": [
+///    "harness",
+///    "name",
+///    "op",
+///    "wires"
+///  ],
+///  "properties": {
+///    "harness": {
+///      "description": "The harness.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The new cable's name, the pair's signal stem.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "The op.",
+///      "type": "string",
+///      "const": "make-cable"
+///    },
+///    "wires": {
+///      "description": "The pair's wires, in order: positive leg, then negative.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMakeCableOp {
+    ///The op.
+    pub op: ::std::string::String,
+    ///The harness.
+    pub harness: ::std::string::String,
+    ///The pair's wires, in order: positive leg, then negative.
+    pub wires: ::std::vec::Vec<::std::string::String>,
+    ///The new cable's name, the pair's signal stem.
+    pub name: ::std::string::String,
 }
 ///Where a connection's mapping came from.
 ///
@@ -5632,93 +5850,6 @@ pub struct SystemTraceResult {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub trace: ::std::option::Option<SystemTrace>,
 }
-///Twist a differential pair's two wires together (PHASE2-DESIGN §5).
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "description": "Twist a differential pair's two wires together (PHASE2-DESIGN §5).",
-///  "type": "object",
-///  "required": [
-///    "kind",
-///    "op"
-///  ],
-///  "properties": {
-///    "kind": {
-///      "description": "`twist-wires`: apply `op` as it is.",
-///      "type": "string",
-///      "const": "twist-wires"
-///    },
-///    "op": {
-///      "description": "The op to apply.",
-///      "$ref": "#/$defs/SystemTwistOp"
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct SystemTwistAction {
-    ///`twist-wires`: apply `op` as it is.
-    pub kind: ::std::string::String,
-    ///The op to apply.
-    pub op: SystemTwistOp,
-}
-///The `twist-wires` op a twist action carries.
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "description": "The `twist-wires` op a twist action carries.",
-///  "type": "object",
-///  "required": [
-///    "harness",
-///    "op",
-///    "twist",
-///    "wires"
-///  ],
-///  "properties": {
-///    "harness": {
-///      "description": "The harness.",
-///      "type": "string"
-///    },
-///    "op": {
-///      "description": "The op.",
-///      "type": "string",
-///      "const": "twist-wires"
-///    },
-///    "twist": {
-///      "description": "The twist group name, the pair's signal stem.",
-///      "type": "string"
-///    },
-///    "wires": {
-///      "description": "The pair's wires, in order: positive leg, then negative.",
-///      "type": "array",
-///      "items": {
-///        "type": "string"
-///      }
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct SystemTwistOp {
-    ///The op.
-    pub op: ::std::string::String,
-    ///The harness.
-    pub harness: ::std::string::String,
-    ///The pair's wires, in order: positive leg, then negative.
-    pub wires: ::std::vec::Vec<::std::string::String>,
-    ///The twist group name, the pair's signal stem.
-    pub twist: ::std::string::String,
-}
 ///A pin the mapping gives no partner.
 ///
 /// <details><summary>JSON schema</summary>
@@ -6186,6 +6317,61 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
         value.parse()
     }
 }
+///A wire's cable and core.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire's cable and core.",
+///  "type": "object",
+///  "required": [
+///    "core",
+///    "id",
+///    "jacket",
+///    "label",
+///    "name"
+///  ],
+///  "properties": {
+///    "core": {
+///      "description": "The core.",
+///      "type": "string"
+///    },
+///    "id": {
+///      "description": "The cable id.",
+///      "type": "string"
+///    },
+///    "jacket": {
+///      "description": "The cable is jacketed.",
+///      "type": "boolean"
+///    },
+///    "label": {
+///      "description": "The cable name and core, `CB1.2`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The cable name.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemWireCable {
+    ///The cable id.
+    pub id: ::std::string::String,
+    ///The cable name.
+    pub name: ::std::string::String,
+    ///The core.
+    pub core: ::std::string::String,
+    ///The cable name and core, `CB1.2`.
+    pub label: ::std::string::String,
+    ///The cable is jacketed.
+    pub jacket: bool,
+}
 ///Insulation colour.
 ///
 /// <details><summary>JSON schema</summary>
@@ -6260,9 +6446,9 @@ impl<'de> ::serde::Deserialize<'de> for SystemFindingAction {
                 .map(Self::EndPartsAction)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
-        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("twist-wires") {
-            return ::serde_json::from_value::<SystemTwistAction>(value)
-                .map(Self::TwistAction)
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("make-cable") {
+            return ::serde_json::from_value::<SystemMakeCableAction>(value)
+                .map(Self::MakeCableAction)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

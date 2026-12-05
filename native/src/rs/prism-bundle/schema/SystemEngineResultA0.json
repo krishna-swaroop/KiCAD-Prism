@@ -941,6 +941,13 @@
                     },
                     "description": "Assemblies: the bundle graph cut at patch connectors, in number order from 1."
                 },
+                "cables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessCable"
+                    },
+                    "description": "Cables and twisted groups (F7), in document order."
+                },
                 "bom": {
                     "type": "array",
                     "items": {
@@ -957,6 +964,7 @@
                 "bundles",
                 "wires",
                 "assemblies",
+                "cables",
                 "bom"
             ],
             "unevaluatedProperties": {
@@ -2316,16 +2324,16 @@
                     ],
                     "description": "The wire type MPN; null when unset."
                 },
-                "twist": {
+                "cable": {
                     "anyOf": [
                         {
-                            "type": "string"
+                            "$ref": "#/$defs/SystemWireCable"
                         },
                         {
                             "type": "null"
                         }
                     ],
-                    "description": "The twist group; null when untwisted."
+                    "description": "The cable it is a core of; null when loose."
                 },
                 "route": {
                     "anyOf": [
@@ -2373,7 +2381,7 @@
                 "awg",
                 "colour",
                 "type",
-                "twist",
+                "cable",
                 "route",
                 "segments",
                 "lengthMm",
@@ -2429,6 +2437,69 @@
             },
             "description": "An assembly: what is built and tested as one piece."
         },
+        "SystemHarnessCable": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The cable id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The cable name."
+                },
+                "jacket": {
+                    "type": "boolean",
+                    "description": "Jacketed; false for wires twisted together."
+                },
+                "shield": {
+                    "type": "boolean",
+                    "description": "It has a shield, wired as core `S`."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The cable MPN; null when unset."
+                },
+                "cores": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCableCore"
+                    },
+                    "description": "Cores in number order, the shield last."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The longest core's length; null while no core's length is known."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "jacket",
+                "shield",
+                "mpn",
+                "cores",
+                "lengthMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A cable or twisted group (F7) and its cores."
+        },
         "SystemHarnessBomLine": {
             "type": "object",
             "properties": {
@@ -2445,7 +2516,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`."
+                    "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`."
                 },
                 "mpn": {
                     "anyOf": [
@@ -2460,7 +2531,7 @@
                 },
                 "quantity": {
                     "type": "number",
-                    "description": "Pieces, or millimetres of wire."
+                    "description": "Pieces, or millimetres of wire or cable."
                 },
                 "unit": {
                     "type": "string",
@@ -2592,7 +2663,7 @@
                     "description": "Set an end's parts."
                 },
                 {
-                    "$ref": "#/$defs/SystemTwistAction",
+                    "$ref": "#/$defs/SystemMakeCableAction",
                     "description": "Twist a pair."
                 }
             ],
@@ -3080,6 +3151,42 @@
             },
             "description": "Insulation colour."
         },
+        "SystemWireCable": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The cable id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The cable name."
+                },
+                "core": {
+                    "type": "string",
+                    "description": "The core."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The cable name and core, `CB1.2`."
+                },
+                "jacket": {
+                    "type": "boolean",
+                    "description": "The cable is jacketed."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "core",
+                "label",
+                "jacket"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire's cable and core."
+        },
         "SystemHarnessSegment": {
             "type": "object",
             "properties": {
@@ -3137,6 +3244,27 @@
                 "not": {}
             },
             "description": "A wire's piece inside one assembly."
+        },
+        "SystemCableCore": {
+            "type": "object",
+            "properties": {
+                "core": {
+                    "type": "string",
+                    "description": "`1`, `2`… or `S` for the shield."
+                },
+                "wire": {
+                    "type": "string",
+                    "description": "The wire."
+                }
+            },
+            "required": [
+                "core",
+                "wire"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One core of a cable."
         },
         "Degrees": {
             "type": "number",
@@ -3202,16 +3330,16 @@
             },
             "description": "Set an end's housing and contact to the catalog's first proposals (PHASE2-DESIGN §5)."
         },
-        "SystemTwistAction": {
+        "SystemMakeCableAction": {
             "type": "object",
             "properties": {
                 "kind": {
                     "type": "string",
-                    "const": "twist-wires",
-                    "description": "`twist-wires`: apply `op` as it is."
+                    "const": "make-cable",
+                    "description": "`make-cable`: apply `op` as it is."
                 },
                 "op": {
-                    "$ref": "#/$defs/SystemTwistOp",
+                    "$ref": "#/$defs/SystemMakeCableOp",
                     "description": "The op to apply."
                 }
             },
@@ -3222,7 +3350,7 @@
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "Twist a differential pair's two wires together (PHASE2-DESIGN §5)."
+            "description": "Twist a differential pair's two wires together as an unjacketed cable (F7)."
         },
         "SystemPinChange": {
             "type": "object",
@@ -3371,12 +3499,12 @@
             },
             "description": "The `set-harness-end-parts` op an end-parts action carries."
         },
-        "SystemTwistOp": {
+        "SystemMakeCableOp": {
             "type": "object",
             "properties": {
                 "op": {
                     "type": "string",
-                    "const": "twist-wires",
+                    "const": "make-cable",
                     "description": "The op."
                 },
                 "harness": {
@@ -3390,21 +3518,21 @@
                     },
                     "description": "The pair's wires, in order: positive leg, then negative."
                 },
-                "twist": {
+                "name": {
                     "type": "string",
-                    "description": "The twist group name, the pair's signal stem."
+                    "description": "The new cable's name, the pair's signal stem."
                 }
             },
             "required": [
                 "op",
                 "harness",
                 "wires",
-                "twist"
+                "name"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "The `twist-wires` op a twist action carries."
+            "description": "The `make-cable` op a twist action carries."
         }
     }
 }
