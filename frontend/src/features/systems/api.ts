@@ -60,8 +60,9 @@ export interface WireColour {
 }
 
 export interface HarnessWireEnd {
+  /** A port id, or a splice node id with no cavity. */
   end: string;
-  cavity: string;
+  cavity?: string;
 }
 
 /** A harness (PHASE2-DESIGN §2): its ids are its own and never reused. */

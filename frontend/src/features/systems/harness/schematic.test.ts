@@ -86,3 +86,20 @@ describe("destinations", () => {
     expect(ops.map((o) => [o.op, o.id])).toEqual([["add-wire", "w3"], ["add-wire", "w4"]]);
   });
 });
+
+describe("harness schematic splices", () => {
+  const spliced: ViewHarness = {
+    ...shown,
+    nodes: [{ id: "sp1", kind: "splice", name: "SP1" } as ViewHarness["nodes"][number]],
+    wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "2"])],
+  };
+
+  it("puts a splice between the cavities its wires come from and runs the wires to it", () => {
+    const sch = schematic({}, harness, spliced);
+    const [left, right] = sch.nodes;
+    const [a, b] = [left.rows[0].handle, right.rows[1].handle];
+    expect(sch.splices).toEqual([{ id: "sp1", name: "SP1", x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }]);
+    expect(sch.wires.map((w) => w.points.at(-1))).toEqual([{ x: sch.splices[0].x, y: sch.splices[0].y }, b]);
+    expect([...(related(sch, "sp1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
+  });
+});

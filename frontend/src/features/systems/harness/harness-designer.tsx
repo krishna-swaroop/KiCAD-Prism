@@ -65,7 +65,7 @@ function targetsOf(shown: ViewHarness): Target[] {
 
 /** The facts of what is selected, for the bottom-left of the designer. */
 function selectionInfo(shown: ViewHarness, item: string | null): string[] {
-  const where = (e: { end: string; cavity: string }) => `${e.end}.${e.cavity}`;
+  const where = (e: { end: string; cavity: string }) => (e.cavity ? `${e.end}.${e.cavity}` : e.end);
   const wire = shown.wires.find((w) => w.id === item);
   if (wire) {
     return [wire.id, wire.signal, `${where(wire.a)} → ${where(wire.b)}`, wire.awg ? `${wire.awg} AWG` : "", mm(wire.lengthMm)].filter(Boolean);

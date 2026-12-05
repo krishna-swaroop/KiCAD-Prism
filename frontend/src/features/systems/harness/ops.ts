@@ -50,7 +50,7 @@ export function bindOps(harness: DocumentHarness, end: string, to: { occ: string
 }
 
 /** A wire from one end cavity to another. */
-export function addWireOp(harness: DocumentHarness, a: { end: string; cavity: string }, b: { end: string; cavity: string }): Op {
+export function addWireOp(harness: DocumentHarness, a: { end: string; cavity?: string }, b: { end: string; cavity?: string }): Op {
   return { op: "add-wire", harness: harness.id, id: innerId(harness, "w"), a, b };
 }
 
@@ -108,7 +108,7 @@ export function shiftViaOps(harness: DocumentHarness, node: string, wire: string
  */
 export function arrangeViaOps(harness: DocumentHarness, node: string): Op[] {
   const seats = patchWires(harness, node).map((s) => s.wire)
-    .sort((x, y) => x.a.end.localeCompare(y.a.end) || cavityOrder(x.a.cavity, y.a.cavity))
+    .sort((x, y) => x.a.end.localeCompare(y.a.end) || cavityOrder(x.a.cavity ?? "", y.a.cavity ?? ""))
     .map((wire, i) => ({ wire, cavity: String(i + 1) }));
   return reseat(harness, node, seats);
 }
@@ -120,4 +120,30 @@ export function coreOptions(harness: DocumentHarness, cable: string, wire: strin
   const count = harness.wires.filter((w) => w.cable?.cable === cable).length + 1;
   const numbers = Array.from({ length: count }, (_, i) => String(i + 1)).filter((n) => !taken.has(n));
   return shielded && !taken.has("S") ? [...numbers, "S"] : numbers;
+}
+
+/**
+ * Cut a wire at a new splice (F8): the splice goes in `bundle` (the first of the wire's route)
+ * when it has one, the wire runs to it, and a new wire of the same gauge, colour and type runs on.
+ */
+export function spliceOps(harness: DocumentHarness, wireId: string, bundle: string | null): Op[] {
+  const wire = harness.wires.find((w) => w.id === wireId);
+  if (!wire) return [];
+  const id = innerId(harness, "sp");
+  const node = { id, kind: "splice" as const, name: `SP${harness.nodes.filter((n) => n.kind === "splice").length + 1}` };
+  const withNode = { ...harness, nodes: [...harness.nodes, node] };
+  const ops: Op[] = [];
+  if (bundle) {
+    const first = innerId(withNode, "b");
+    const second = innerId({ ...withNode, bundles: [...withNode.bundles, { id: first, a: "", b: "" }] }, "b");
+    ops.push({ op: "split-bundle", harness: harness.id, bundle, node, ids: [first, second] });
+  } else {
+    ops.push({ op: "add-harness-node", harness: harness.id, ...node });
+  }
+  ops.push({ op: "set-wire", harness: harness.id, id: wire.id, b: { end: id } });
+  ops.push({
+    op: "add-wire", harness: harness.id, id: innerId(withNode, "w"), a: { end: id }, b: wire.b,
+    ...(wire.awg ? { awg: wire.awg } : {}), ...(wire.colour ? { colour: wire.colour } : {}), ...(wire.type ? { type: wire.type } : {}),
+  });
+  return ops;
 }

@@ -12,6 +12,7 @@ import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 
 type Op = Record<string, unknown>;
+const NODE_KIND: Record<string, string> = { patch: "Patch", splice: "Splice" };
 const GAUGES = [16, 18, 20, 22, 24, 26, 28, 30];
 const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
 
@@ -20,6 +21,7 @@ function length(mm: number | null | undefined): string {
 }
 
 function wireEnd(end: ViewHarnessWire["a"], names: Map<string, string>): string {
+  if (!end.cavity) return end.end.toUpperCase();
   return `${end.end.toUpperCase()} ${names.get(end.occ) ?? end.occ} ${end.conn}.${end.cavity}`;
 }
 
@@ -71,6 +73,10 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
       <section className="space-y-2">
         <Field label="Name" value={node.name} disabled={!canEdit}
           onCommit={(name) => apply({ op: "set-harness-node", node: node.id, name: name ?? "" })} />
+        {node.kind === "splice" ? (
+          <Field label="MPN" value={node.mpn} disabled={!canEdit}
+            onCommit={(mpn) => apply({ op: "set-harness-node", node: node.id, mpn })} />
+        ) : null}
         {node.kind === "patch" ? (
           <>
             <Field label="Ways" value={node.ways} numeric disabled={!canEdit}
@@ -185,7 +191,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     <aside className="flex w-80 shrink-0 flex-col border-l bg-card" aria-label="Harness properties">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        {node ? <Badge variant="outline">{node.kind === "patch" ? "Patch" : "Breakout"}</Badge> : null}
+        {node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
         {body}

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 import type { ViewHarness } from "../api";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
-import { DEST_W, HEAD, NODE_W, ROW, roundedPath, type Point, type SchNode, type Schematic, type SchTwist, type SchWire } from "./schematic";
+import { DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
 /** What the bottom toolbar shows or hides (HB-4). */
 export interface SchematicDisplay {
@@ -33,6 +33,18 @@ function WireMark({ wire, selected, dim, dashed, ids }: { wire: SchWire; selecte
       {ids ? (
         <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{wire.id}</text>
       ) : null}
+    </g>
+  );
+}
+
+function SpliceMark({ splice, selected, dim, warn }: { splice: SchSplice; selected: boolean; dim: boolean; warn: "error" | "warning" | null }) {
+  return (
+    <g data-splice={splice.id} opacity={dim ? 0.25 : 1}>
+      <circle cx={splice.x} cy={splice.y} r={SPLICE_R} strokeWidth={selected ? 3 : 1.5}
+        className={`fill-foreground ${selected ? "stroke-primary" : warn === "warning" ? "stroke-amber-500" : warn ? "stroke-destructive" : "stroke-background"}`} />
+      <text x={splice.x} y={splice.y - SPLICE_R - 5} textAnchor="middle" fontSize={11} className="fill-muted-foreground font-mono">
+        {splice.name}
+      </text>
     </g>
   );
 }
@@ -174,6 +186,9 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
           {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
         </>
       )}
+      {display.destinations ? null : sch.splices.map((s) => (
+        <SpliceMark key={s.id} splice={s} selected={item === s.id} dim={dim(s.id)} warn={warnings.get(s.id) ?? null} />
+      ))}
       {sch.nodes.map((node) => (
         <Card key={node.end} node={node} shown={shown} selected={item === node.end} dim={dim(node.end)}
           warn={warnings.get(node.end) ?? null} display={display} hotRow={hotRow} canEdit={canEdit} onDest={onDest} />

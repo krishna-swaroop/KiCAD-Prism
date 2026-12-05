@@ -69,8 +69,19 @@ export interface SchTwist {
   wires: [string, string];
 }
 
+/** A splice (F8): a dot the wires meeting there run to. */
+export interface SchSplice {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+export const SPLICE_R = 6;
+
 export interface Schematic {
   nodes: SchNode[];
+  splices: SchSplice[];
   wires: SchWire[];
   twists: SchTwist[];
   bounds: { x: number; y: number; w: number; h: number };
@@ -137,10 +148,31 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
 
   const byEnd = new Map(nodes.map((n) => [n.end, n]));
   const handleOf = (end: string, cavity: string) => byEnd.get(end)?.rows.find((r) => r.cavity === cavity)?.handle;
+  // A splice sits where it was dragged, else at the middle of the cavities its wires come from.
+  let free = 0;
+  const splices: SchSplice[] = shown.nodes.flatMap((n) => {
+    if (n.kind !== "splice") return [];
+    const far = shown.wires.flatMap((w) => {
+      const other = w.a.end === n.id ? w.b : w.b.end === n.id ? w.a : null;
+      const at = other ? handleOf(other.end, other.cavity) : undefined;
+      return at ? [at] : [];
+    });
+    const fallback = far.length
+      ? { x: far.reduce((s, p) => s + p.x, 0) / far.length, y: far.reduce((s, p) => s + p.y, 0) / far.length }
+      : { x: 520, y: 140 + free++ * 40 };
+    const at = options.moved?.end === n.id ? options.moved.at : schematicPlace(document, harness.id, n.id) ?? fallback;
+    return [{ id: n.id, name: n.name, x: at.x, y: at.y }];
+  });
+  const bySplice = new Map(splices.map((s) => [s.id, s]));
+  const pointOf = (end: string, cavity: string): Point | undefined => {
+    const splice = bySplice.get(end);
+    return splice ? { x: splice.x, y: splice.y } : handleOf(end, cavity);
+  };
+  const sideOf = (end: string) => byEnd.get(end)?.side ?? "splice";
   const pairs = shown.wires.flatMap((wire) => {
-    const a = handleOf(wire.a.end, wire.a.cavity);
-    const b = handleOf(wire.b.end, wire.b.cavity);
-    return a && b ? [{ wire, a, b, sa: byEnd.get(wire.a.end)!.side, sb: byEnd.get(wire.b.end)!.side }] : [];
+    const a = pointOf(wire.a.end, wire.a.cavity);
+    const b = pointOf(wire.b.end, wire.b.cavity);
+    return a && b ? [{ wire, a, b, sa: sideOf(wire.a.end), sb: sideOf(wire.b.end) }] : [];
   });
   // Each wire's vertical run on its own lane, so every wire stays traceable end to end.
   const wires: SchWire[] = pairs.map(({ wire, a, b, sa, sb }, i) => {
@@ -169,13 +201,13 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     twists.push({ id, x: p.points[0].x + dir * 24 - (dir < 0 ? 40 : 0), y1, y2, colours: [p.colour, q.colour], wires: [p.id, q.id] });
   }
 
-  const xs = nodes.flatMap((n) => [n.x, n.x + n.w]);
-  const ys = nodes.flatMap((n) => [n.y, n.y + n.h]);
+  const xs = [...nodes.flatMap((n) => [n.x, n.x + n.w]), ...splices.map((s) => s.x)];
+  const ys = [...nodes.flatMap((n) => [n.y, n.y + n.h]), ...splices.map((s) => s.y)];
   const [x0, x1, y0, y1] = xs.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [0, 800, 0, 600];
-  return { nodes, wires, twists, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
+  return { nodes, splices, wires, twists, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
 }
 
-/** The ids the selection lights: a card lights its wires and their far cards; a wire lights itself, its cable's other cores and its cards. */
+/** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores and its cards. */
 export function related(sch: Schematic, item: string | null): Set<string> | null {
   if (!item) return null;
   const lit = new Set<string>([item]);
@@ -186,7 +218,7 @@ export function related(sch: Schematic, item: string | null): Set<string> | null
     for (const twin of sch.wires) if (wire.cable && twin.cable === wire.cable) lit.add(twin.id);
     return lit;
   }
-  if (!sch.nodes.some((n) => n.end === item)) return null;
+  if (!sch.nodes.some((n) => n.end === item) && !sch.splices.some((s) => s.id === item)) return null;
   for (const w of sch.wires) {
     if (w.a === item || w.b === item) [w.id, w.a, w.b].forEach((id) => lit.add(id));
   }
@@ -200,6 +232,11 @@ export function nodeAt(sch: Schematic, at: Point): { node: SchNode; row: SchRow 
     return { node, row: node.rows.find((r) => at.y >= r.y && at.y < r.y + ROW) ?? null };
   }
   return null;
+}
+
+/** The splice under `at`. */
+export function spliceAt(sch: Schematic, at: Point): SchSplice | null {
+  return sch.splices.find((s) => Math.hypot(s.x - at.x, s.y - at.y) <= SPLICE_R + 4) ?? null;
 }
 
 /** The cavity handle within `radius` of `at`. */
