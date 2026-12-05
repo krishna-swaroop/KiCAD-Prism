@@ -87,6 +87,8 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 
 A harness is a block on the system sheet. Its ends are the block's ports: each one binds an occurrence's connector, or one sub-port of it, and can start unbound. Several harnesses can share a connector when each binds its own sub-port. A harness also has nodes (breakouts and patch connectors), bundles between them, and wires between end cavities. A cavity is the pin number of the connector the housing mates with. Ids inside a harness belong to that harness and are never reused there.
 
+On the sheet, the Harness tool (W) places a block where you click, with one unbound port on each side. The `+` under a side adds a port (`add-harness-end`). Click a connector pin, a sub-port branch or an export label, then a port (in either order, or drag between them), to bind that port (`bind-harness-end`). Delete on a selected port unbinds it, or removes it when it is already unbound. Double-click a block to open the harness. Links into ports re-route when you move a block, and a link's vertical run can be dragged like a mate's.
+
 | Op | Fields | What it does |
 |---|---|---|
 | `add-harness` | `id`, `name`, optional `defaults` `{awg, type, endAllowanceMm, bendRatio}` | adds a harness; new wires take the defaults; `bendRatio` turns on the bend check |

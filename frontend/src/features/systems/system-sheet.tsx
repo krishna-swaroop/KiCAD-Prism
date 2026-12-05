@@ -5,8 +5,13 @@ import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView } from "./api";
-import { annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetGeometry, type SheetPin, type WireLayout } from "./sheet/geometry";
+import { blockAt, plusAt, portAt, type Source } from "./sheet/blocks";
+import {
+  annotationAt, entryAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetGeometry, type SheetPin, type Side,
+  type WireLayout,
+} from "./sheet/geometry";
 import { SheetSvg } from "./sheet/sheet-svg";
+import { pinKey, useHarnessLink } from "./sheet/use-harness-link";
 import { useWireReshape, type WireGesture } from "./sheet/use-wire-reshape";
 import { SCH } from "./sheet/theme";
 
@@ -50,8 +55,14 @@ interface SystemSheetProps {
   /** Store a mate's drawn shape (cosmetic), or with null go back to the drawn default. */
   onReshape: (id: string, shape: WireLayout | null) => void;
   onMate: (a: SheetPin, b: SheetPin) => void;
-  /** A new harness between two connectors (cable connectors too). */
-  onHarness: (a: SheetPin, b: SheetPin) => void;
+  /** A new harness block at `at` (D-H1). */
+  onAddHarness: (at: Point) => void;
+  /** A new port on one side of a harness block. */
+  onAddPort: (harness: string, side: Side) => void;
+  /** Bind a harness port to a connector, sub-port or export. */
+  onBind: (harness: string, end: string, source: Source) => void;
+  /** Open a harness in the designer. */
+  onOpenHarness: (id: string) => void;
   /** Unfold a connector into a bus, or fold it again. */
   onUnfold: (occ: string, conn: string) => void;
   /** Store picked entries as a sub-port; true when it was stored. */
@@ -79,7 +90,7 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onReshape, onMate, onHarness, onUnfold, onGroup, onExport, findOpen,
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onExport, findOpen,
     onFindOpenChange, fitRequest } = props;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -89,8 +100,9 @@ export function SystemSheet(props: SystemSheetProps) {
   const [drag, setDrag] = useState<{ id: string; at: Point; revision: number } | null>(null);
   const wires = useWireReshape(record.revision, onReshape);
   const [heldPin, setMateFrom] = useState<SheetPin | null>(null);
-  // A wire in progress belongs to the Mate or Harness tool; switching tools drops it.
-  const mateFrom = tool === "mate" || tool === "harness" ? heldPin : null;
+  // A wire in progress belongs to its tool (Mate, or Harness from a source or port); switching tools drops it.
+  const mateFrom = tool === "mate" ? heldPin : null;
+  const harness = useHarnessLink(tool === "harness", canEdit, onBind, onAddHarness);
   const [cursor, setCursor] = useState<Point | null>(null);
   // Entries picked with Group, and the end the Export tool is naming; each belongs to its tool.
   const [heldPick, setPicked] = useState<{ occ: string; conn: string; pins: string[]; last: string } | null>(null);
@@ -186,6 +198,11 @@ export function SystemSheet(props: SystemSheetProps) {
       onPlace({ x: snap(at.x), y: snap(at.y) });
       return;
     }
+    const plus = canEdit && (tool === "select" || tool === "harness") ? plusAt(geometry.blocks, at) : null;
+    if (plus) {
+      onAddPort(plus.harness, plus.side);
+      return;
+    }
     if (tool === "unfold" && canEdit) {
       const pin = pinAt(geometry, at);
       if (pin) {
@@ -208,18 +225,7 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
     }
-    if (tool === "harness") {
-      const pin = pinAt(geometry, at);
-      if (mateFrom) {
-        if (pin && !(pin.occ === mateFrom.occ && pin.conn === mateFrom.conn)) onHarness(mateFrom, pin);
-        setMateFrom(null);
-        return;
-      }
-      if (pin && canEdit) {
-        setMateFrom(pin);
-        return;
-      }
-    }
+    if (harness.press(geometry, at)) return;
     if (tool === "mate") {
       const pin = pinAt(geometry, at);
       if (mateFrom) {
@@ -234,6 +240,12 @@ export function SystemSheet(props: SystemSheetProps) {
       }
     }
     if (tool === "select") {
+      const port = portAt(geometry.blocks, at);
+      if (port) {
+        onSelect(`${port.harness}/${port.end}`);
+        gesture.current = { kind: "pan", from: screen, camera, moved: true };
+        return;
+      }
       const annotation = annotationAt(geometry, at);
       const pin = annotation ? null : pinAt(geometry, at);
       if (annotation || pin) {
@@ -249,7 +261,7 @@ export function SystemSheet(props: SystemSheetProps) {
       return;
     }
     const hit = tool === "select" ? itemAt(geometry, at) : null;
-    const item = hit ? geometry.items.find((i) => i.id === hit) : undefined;
+    const item = hit ? geometry.items.find((i) => i.id === hit) ?? geometry.blocks.find((b) => b.id === hit) : undefined;
     if (hit) onSelect(hit);
     gesture.current = item && canEdit
       ? { kind: "move", id: item.id, from: at, origin: { x: item.x, y: item.y }, moved: false }
@@ -279,18 +291,14 @@ export function SystemSheet(props: SystemSheetProps) {
   };
 
   const up = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // Mate by dragging from one pin to another, as well as click, click.
+    // Mate or link by dragging from one end to the other, as well as click, click.
     const at = world(event);
     const target = mateFrom && at ? pinAt(geometry, at) : null;
-    if (target && mateFrom && !(target.occ === mateFrom.occ && target.conn === mateFrom.conn)) {
-      if (tool === "harness") {
-        onHarness(mateFrom, target);
-        setMateFrom(null);
-      } else if (target.mount !== "cable") {
-        onMate(mateFrom, target);
-        setMateFrom(null);
-      }
+    if (target && mateFrom && !(target.occ === mateFrom.occ && target.conn === mateFrom.conn) && target.mount !== "cable") {
+      onMate(mateFrom, target);
+      setMateFrom(null);
     }
+    if (at) harness.release(geometry, at);
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
@@ -299,9 +307,12 @@ export function SystemSheet(props: SystemSheetProps) {
     if (g.kind === "wire") wires.finish(g);
   };
 
-  const hotPin = (tool === "mate" || tool === "harness" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
-  const drawing = mateFrom && cursor
-    ? route(mateFrom, { end: hotPin?.end ?? cursor, side: hotPin?.side ?? (cursor.x >= mateFrom.end.x ? "left" : "right") })
+  const linking = harness.hover(geometry, cursor);
+  const hotPin = (tool === "mate" || tool === "unfold" || tool === "export") && cursor ? pinAt(geometry, cursor) : null;
+  const held = mateFrom ?? linking.start;
+  const hot = hotPin ?? linking.target;
+  const drawing = held && cursor
+    ? route(held, { end: hot?.end ?? cursor, side: hot?.side ?? (cursor.x >= held.end.x ? "left" : "right") })
     : null;
   const viewBox = camera && size.w > 0
     ? `${camera.cx - size.w / 2 / camera.zoom} ${camera.cy - size.h / 2 / camera.zoom} ${size.w / camera.zoom} ${size.h / camera.zoom}`
@@ -319,7 +330,10 @@ export function SystemSheet(props: SystemSheetProps) {
       onPointerUp={up}
       onDoubleClick={(event) => {
         const at = world(event);
-        if (at && tool === "select" && canEdit) wires.reset(geometry, record.document.layout, at);
+        if (!at || tool !== "select") return;
+        const block = blockAt(geometry.blocks, at);
+        if (block) onOpenHarness(block.id);
+        else if (canEdit) wires.reset(geometry, record.document.layout, at);
       }}
       onPointerCancel={() => { gesture.current = null; }}
       onPointerLeave={() => setCursor(null)}
@@ -328,7 +342,9 @@ export function SystemSheet(props: SystemSheetProps) {
     >
       <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="block">
         <SheetSvg geometry={geometry} title={record.name} revision={`rev ${record.revision}`} selected={selected}
-          hotPin={hotPin ? `${hotPin.occ}/${hotPin.conn}` : mateFrom ? `${mateFrom.occ}/${mateFrom.conn}` : null}
+          hotPin={pinKey(hotPin) ?? pinKey(mateFrom) ?? linking.hotPin}
+          hotPort={linking.hotPort}
+          editable={canEdit}
           drawing={drawing}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
       </svg>

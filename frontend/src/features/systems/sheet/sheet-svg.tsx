@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
+import type { BlockPort, SheetBlock, SheetLink } from "./blocks";
 import {
   GRID, PIN_LENGTH, TEXT, type Point, type SheetBus, type SheetGeometry, type SheetGroup, type SheetItem, type SheetLabel,
-  type SheetCable, type SheetPin, type SheetWire,
+  type SheetPin, type SheetWire,
 } from "./geometry";
 import { SCH } from "./theme";
 
@@ -179,22 +180,65 @@ function Wire({ wire, selected, ghost = false }: { wire: Pick<SheetWire, "points
   );
 }
 
-/** A harness: a thick cable from each end's connector to its name mark. */
-function Cable({ cable, selected }: { cable: SheetCable; selected: boolean }) {
-  const { x, y } = cable.mark;
+/** A harness port: a sheet pin on the block edge, named by what it binds. */
+function Port({ port, hot, selected }: { port: BlockPort; hot: boolean; selected: boolean }) {
+  const { x, y } = port.at;
+  const dir = port.side === "right" ? 1 : -1;
+  const s = 0.635;
+  const d = port.side === "right"
+    ? `M${x} ${y - s} h${-2 * s} l${-s} ${s} l${s} ${s} h${2 * s} z`
+    : `M${x} ${y - s} h${2 * s} l${s} ${s} l${-s} ${s} h${-2 * s} z`;
+  const colour = port.bound ? SCH.labelHier : SCH.hidden;
+  const w = port.label.length * 0.8 + 3.6;
   return (
-    <g data-cable={cable.id}>
-      {cable.legs.map((leg, i) => {
-        const points = leg.map((p) => `${p.x},${p.y}`).join(" ");
+    <g data-port={`${port.harness}/${port.end}`}>
+      {selected ? <rect x={dir > 0 ? x - w : x} y={y - GRID / 2 - 0.2} width={w} height={GRID + 0.4} fill={SCH.shadow} rx={0.3} /> : null}
+      <path d={d} fill="none" stroke={colour} strokeWidth={STROKE} />
+      <Text at={{ x: x - dir * 3.3, y: y + TEXT * 0.35 }} fill={colour} anchor={dir > 0 ? "end" : "start"}>{port.label}</Text>
+      {hot ? <circle cx={x} cy={y} r={0.5} fill="none" stroke={SCH.wire} strokeWidth={STROKE} /> : null}
+    </g>
+  );
+}
+
+/** A harness block (D-H1): a hierarchical sheet whose sheet pins are its ports, `+` under each side. */
+function Block({ block, selected, hotPort, selectedId, editable }: {
+  block: SheetBlock; selected: boolean; hotPort: string | null; selectedId: string | null; editable: boolean;
+}) {
+  const { x, y, w, h } = block;
+  const gx = x + w - 3.2;
+  const gy = y + 1.1;
+  return (
+    <g data-block={block.id}>
+      {selected ? <Shadow x={x} y={y} w={w} h={h} /> : null}
+      <rect x={x} y={y} width={w} height={h} fill={SCH.sheetBackground} stroke={SCH.sheet} strokeWidth={STROKE * 2} />
+      <path d={`M${gx} ${gy} h2.2 M${gx} ${gy + 0.7} q1.1 -0.7 2.2 0 M${gx} ${gy + 0.7} q1.1 0.7 2.2 0`}
+        fill="none" stroke={SCH.bus} strokeWidth={STROKE} />
+      <Text at={{ x, y: y - 0.8 }} fill={SCH.sheetName} weight={500}>{block.name}</Text>
+      <Text at={{ x, y: y + h + TEXT + 0.4 }} fill={SCH.sheetFilename} size={TEXT * 0.85}>{block.value}</Text>
+      {block.ports.map((port) => {
+        const key = `${port.harness}/${port.end}`;
+        return <Port key={port.end} port={port} hot={hotPort === key} selected={selectedId === key} />;
+      })}
+      {editable ? block.plus.map((p) => {
+        const cx = p.at.x + (p.side === "left" ? 1.6 : -1.6);
         return (
-          <g key={i}>
-            {selected ? <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={2} strokeLinejoin="round" /> : null}
-            <polyline points={points} fill="none" stroke={SCH.bus} strokeWidth={BUS} strokeLinejoin="round" />
+          <g key={p.side} data-add-port={p.side}>
+            <circle cx={cx} cy={p.at.y} r={0.8} fill={SCH.sheetBackground} stroke={SCH.hidden} strokeWidth={STROKE} />
+            <path d={`M${cx - 0.45} ${p.at.y} h0.9 M${cx} ${p.at.y - 0.45} v0.9`} stroke={SCH.hidden} strokeWidth={STROKE} />
           </g>
         );
-      })}
-      <circle cx={x} cy={y} r={1.1} fill={SCH.sheetBackground} stroke={SCH.bus} strokeWidth={STROKE * 2} />
-      <Text at={{ x: x + 1.8, y: y - 1.4 }} fill={SCH.fields} size={TEXT}>{cable.name}</Text>
+      }) : null}
+    </g>
+  );
+}
+
+/** A link into a harness port: a bus-weight line from what the port binds. */
+function Link({ link, selected }: { link: SheetLink; selected: boolean }) {
+  const points = link.points.map((p) => `${p.x},${p.y}`).join(" ");
+  return (
+    <g data-link={link.id}>
+      {selected ? <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" /> : null}
+      <polyline points={points} fill="none" stroke={SCH.bus} strokeWidth={BUS} strokeLinejoin="round" />
     </g>
   );
 }
@@ -234,7 +278,11 @@ export interface SheetSvgProps {
   revision: string;
   selected: string | null;
   hotPin: string | null;
-  /** The wire being drawn with the Mate tool. */
+  /** The harness port under the cursor or held, as `harness/end`. */
+  hotPort: string | null;
+  /** Whether add-port buttons show. */
+  editable: boolean;
+  /** The wire being drawn with the Mate or Harness tool. */
   drawing: Point[] | null;
   /** Entries picked with the Group tool: `occ/conn` and pin numbers. */
   picked: { key: string; pins: ReadonlySet<string> } | null;
@@ -243,7 +291,7 @@ export interface SheetSvgProps {
 const NONE: ReadonlySet<string> = new Set();
 
 /** Everything on the sheet, in millimetres; the caller wraps it in the camera's transform. */
-export function SheetSvg({ geometry, title, revision, selected, hotPin, drawing, picked }: SheetSvgProps) {
+export function SheetSvg({ geometry, title, revision, selected, hotPin, hotPort, editable, drawing, picked }: SheetSvgProps) {
   return (
     <g>
       <Worksheet page={geometry.page} title={title} revision={revision} />
@@ -253,7 +301,7 @@ export function SheetSvg({ geometry, title, revision, selected, hotPin, drawing,
         </g>
       ))}
       {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} />)}
-      {geometry.cables.map((cable) => <Cable key={cable.id} cable={cable} selected={selected === cable.id} />)}
+      {geometry.links.map((link) => <Link key={link.id} link={link} selected={selected === link.id} />)}
       {geometry.buses.map((bus) => {
         const key = `${bus.occ}/${bus.conn}`;
         return <Bus key={key} bus={bus} picked={picked?.key === key ? picked.pins : NONE} />;
@@ -262,6 +310,10 @@ export function SheetSvg({ geometry, title, revision, selected, hotPin, drawing,
       {geometry.labels.map((label) => <HierLabel key={label.id} label={label} selected={selected === label.id} />)}
       {geometry.items.map((item) => (
         <Item key={item.id} item={item} selected={selected === item.id} hotPin={hotPin} selectedPin={selected} />
+      ))}
+      {geometry.blocks.map((block) => (
+        <Block key={block.id} block={block} selected={selected === block.id} hotPort={hotPort} selectedId={selected}
+          editable={editable} />
       ))}
       {geometry.markers.map((marker) => <Marker key={`${marker.item}`} at={marker.at} severity={marker.severity} />)}
       {drawing ? <Wire wire={{ points: drawing, mark: drawing[0] }} selected={false} ghost /> : null}

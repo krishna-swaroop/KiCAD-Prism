@@ -21,7 +21,7 @@ import {
 } from "./api";
 import { HarnessInspector } from "./harness/harness-inspector";
 import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
-import { newHarnessOps } from "./harness/ops";
+import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
 import type { SheetPin } from "./sheet/geometry";
@@ -114,8 +114,17 @@ export function SystemPage({ user }: { user: User | null }) {
     }
   };
 
+  const harnessOf = (id: string) => (record?.document.harnesses ?? []).find((h) => h.id === id);
+
   const remove = () => {
     if (!record || !selected || !canEdit) return;
+    const [hid, end] = selected.split("/");
+    const port = end ? harnessOf(hid)?.ends.find((e) => e.id === end) : undefined;
+    if (port) {
+      const op = port.occ ? "unbind-harness-end" : "remove-harness-end";
+      void apply([{ op, harness: hid, end }]).then((done) => done && setSelected(op === "unbind-harness-end" ? selected : hid));
+      return;
+    }
     if ((record.document.harnesses ?? []).some((h) => h.id === selected)) {
       void apply([{ op: "remove-harness", harness: selected }]).then((done) => done && setSelected(null));
       return;
@@ -164,13 +173,10 @@ export function SystemPage({ user }: { user: User | null }) {
     }
   };
 
-  const harness = async (a: SheetPin, b: SheetPin) => {
+  const addHarness = async (at: { x: number; y: number }) => {
     if (!record) return;
-    const made = newHarnessOps(record.document, a, b, `${a.conn} to ${b.conn}`);
-    if (await apply(made.ops)) {
-      pick("select");
-      openHarness(made.id);
-    }
+    const made = newBlockOps(record.document, at);
+    if (await apply(made.ops)) setSelected(made.id);
   };
 
   const group = async (occ: string, conn: string, pins: string[], name: string) => {
@@ -263,7 +269,16 @@ export function SystemPage({ user }: { user: User | null }) {
                   onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
                   onReshape={(id, shape) => void apply(reshapeOps(record.document, id, shape))}
                   onMate={(a, b) => void mate(a, b)}
-                  onHarness={(a, b) => void harness(a, b)}
+                  onAddHarness={(at) => void addHarness(at)}
+                  onAddPort={(id, side) => {
+                    const h = harnessOf(id);
+                    if (h) void apply(addPortOps(h, side));
+                  }}
+                  onBind={(id, end, source) => {
+                    const h = harnessOf(id);
+                    if (h) void apply(bindOps(h, end, source)).then((done) => done && setSelected(`${id}/${end}`));
+                  }}
+                  onOpenHarness={openHarness}
                   onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
                   onGroup={group}
                   onExport={exportEnd}

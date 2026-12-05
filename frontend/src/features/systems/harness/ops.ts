@@ -11,19 +11,42 @@ export function innerId(harness: DocumentHarness, prefix: string): string {
   return nextId(prefix, used);
 }
 
-/** A new harness between two connectors: two ends and one bundle. */
-export function newHarnessOps(document: SystemDocument, a: { occ: string; conn: string }, b: { occ: string; conn: string },
-  name: string): { id: string; ops: Op[] } {
+/** A new harness block at `at` (D-H1): one unbound port each side and a bundle between them. */
+export function newBlockOps(document: SystemDocument, at: { x: number; y: number }): { id: string; ops: Op[] } {
   const id = nextId("h", usedIds(document));
+  const names = new Set((document.harnesses ?? []).map((h) => h.name));
+  let n = (document.harnesses ?? []).length + 1;
+  while (names.has(`H${n}`)) n += 1;
   return {
     id,
     ops: [
-      { op: "add-harness", id, name },
-      { op: "add-harness-end", harness: id, id: "e1", occ: a.occ, conn: a.conn },
-      { op: "add-harness-end", harness: id, id: "e2", occ: b.occ, conn: b.conn },
+      { op: "add-harness", id, name: `H${n}` },
+      { op: "add-harness-end", harness: id, id: "e1", side: "left" },
+      { op: "add-harness-end", harness: id, id: "e2", side: "right" },
       { op: "add-bundle", harness: id, id: "b1", a: "e1", b: "e2" },
+      { op: "set-layout", items: { [id]: { x: at.x, y: at.y } } },
     ],
   };
+}
+
+/** A new unbound port on one side, bundled to the first port on the other side when there is one. */
+export function addPortOps(harness: DocumentHarness, side: "left" | "right"): Op[] {
+  const id = innerId(harness, "e");
+  const ops: Op[] = [{ op: "add-harness-end", harness: harness.id, id, side }];
+  const other = harness.ends.find((e, i) => (e.side ?? (i === 0 ? "left" : "right")) !== side);
+  if (other) {
+    const withEnd = { ...harness, ends: [...harness.ends, { id }] };
+    ops.push({ op: "add-bundle", harness: harness.id, id: innerId(withEnd, "b"), a: other.id, b: id });
+  }
+  return ops;
+}
+
+/** Bind a port to a connector, sub-port or export end; a bound port is unbound first. */
+export function bindOps(harness: DocumentHarness, end: string, to: { occ: string; conn: string; subport?: string | null }): Op[] {
+  const bound = harness.ends.find((e) => e.id === end)?.occ;
+  const bind: Op = { op: "bind-harness-end", harness: harness.id, end, occ: to.occ, conn: to.conn };
+  if (to.subport) bind.subport = to.subport;
+  return bound ? [{ op: "unbind-harness-end", harness: harness.id, end }, bind] : [bind];
 }
 
 /** A new end on a connector, bundled to `attach` (an end or node of the harness). */
