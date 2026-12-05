@@ -11,7 +11,7 @@ function Conductor({ row }: { row: ConnRow }) {
   return (
     <span className="flex items-center gap-2">
       <WireChip base={base} stripe={row.colour?.stripe} />
-      <span className="rounded border px-1 font-mono text-xs">{row.id}</span>
+      <span className="rounded border px-1 font-mono text-xs">{row.ref}</span>
       <span className="capitalize">{row.colour ? (row.colour.stripe ? `${row.colour.base}/${row.colour.stripe}` : row.colour.base) : "—"}</span>
       <span className="text-muted-foreground">{row.awg ? `${row.awg} AWG` : ""}</span>
     </span>

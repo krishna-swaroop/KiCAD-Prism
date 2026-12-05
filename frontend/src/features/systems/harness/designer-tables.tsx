@@ -4,7 +4,7 @@ import { Network, Package, Share2, Waypoints } from "lucide-react";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-import type { DocumentHarness, ViewHarness } from "../api";
+import { designator, type DocumentHarness, type ViewHarness } from "../api";
 import { BomTable } from "./bom-table";
 import { WiresTable } from "./wires-table";
 
@@ -58,10 +58,10 @@ function BundlesTable({ shown, selected, onSelect }: { shown: ViewHarness; selec
         {shown.bundles.map((b) => (
           <tr key={b.id} aria-selected={selected === b.id} className="border-b hover:bg-accent/60 aria-selected:bg-accent">
             <td className={`${TD} font-mono`}>
-              <button type="button" className="hover:underline" onClick={() => onSelect(b.id)}>{b.id}</button>
+              <button type="button" className="hover:underline" onClick={() => onSelect(b.id)}>{designator(shown, b.id)}</button>
             </td>
-            <td className={`${TD} font-mono`}>{b.a}</td>
-            <td className={`${TD} font-mono`}>{b.b}</td>
+            <td className={`${TD} font-mono`}>{designator(shown, b.a)}</td>
+            <td className={`${TD} font-mono`}>{designator(shown, b.b)}</td>
             <td className={`${TD} text-right font-mono`}>{b.wires.length}</td>
             <td className={`${TD} text-right font-mono`}>{b.section ? `${b.section.packedMm.toFixed(2)} mm` : "—"}</td>
             <td className={`${TD} text-right font-mono`}>{mm(b.lengthMm)}</td>

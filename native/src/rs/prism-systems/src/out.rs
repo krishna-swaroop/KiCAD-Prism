@@ -346,6 +346,10 @@ pub struct NetAgreement {
 pub struct HarnessOut {
     pub id: String,
     pub name: String,
+    /// How the designators are numbered (F16).
+    pub numbering: crate::harness::Numbering,
+    /// Each port, node, bundle, wire and cable's designator (`C1`, `W3`, `CB1`…), by id (F16).
+    pub designators: std::collections::BTreeMap<String, String>,
     pub ends: Vec<HarnessEndOut>,
     pub nodes: Vec<HarnessNodeOut>,
     pub bundles: Vec<BundleOut>,

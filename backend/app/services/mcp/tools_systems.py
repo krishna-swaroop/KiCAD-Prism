@@ -255,7 +255,7 @@ register(
             "system_view plus a new id), dismiss-subport-suggestion, accept-finding (key, "
             "note), unaccept-finding, set-layout (items). 3D (phase 3): set-root (id or null), set-pose (id, pose {x, y, z, "
             "rx, ry, rz}: mm, degrees; omitted fields kept), clear-pose (id). Harnesses (phase 2): add-harness (id, name, defaults {awg, type, "
-            "endAllowanceMm, bendRatio}), set-harness, remove-harness, restore-harness (harness, snapshot: the harness as read, layout and "
+            "endAllowanceMm, bendRatio}, numbering: static|position for the C1/W3 designators), set-harness, remove-harness, restore-harness (harness, snapshot: the harness as read, layout and "
             "layout3d: its harness/… entries; puts them back as a new revision, for undo); add-harness-end (harness, id, optional occ, conn, "
             "subport, side left|right: a port of the harness block, unbound until occ and conn are given; harnesses "
             "share a connector through distinct sub-ports), bind-harness-end (harness, end, occ, conn, subport), "
