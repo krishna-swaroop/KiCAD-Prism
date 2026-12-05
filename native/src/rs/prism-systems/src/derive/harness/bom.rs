@@ -97,6 +97,13 @@ pub(super) fn bom(
             }
         }
     }
+    for n in nodes.iter().filter(|n| n.kind == "splice") {
+        let assembly = n.assemblies.first().cloned();
+        tally(
+            &mut lines,
+            Item::part(assembly, "splice", n.mpn.clone(), 1.0, &n.id),
+        );
+    }
     for n in nodes.iter().filter(|n| n.kind == "patch") {
         let side = |i: usize| n.assemblies.get(i).cloned();
         tally(

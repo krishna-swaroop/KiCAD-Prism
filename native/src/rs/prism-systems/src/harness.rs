@@ -126,6 +126,11 @@ impl Harness {
             .unwrap_or(if index == 0 { Side::Left } else { Side::Right })
     }
 
+    /// Whether `id` is a splice.
+    pub fn is_splice(&self, id: &str) -> bool {
+        self.node(id).is_some_and(|n| n.kind == NodeKind::Splice)
+    }
+
     /// Whether `id` is an end or a node, the things a bundle joins.
     pub fn is_point(&self, id: &str) -> bool {
         self.end(id).is_some() || self.node(id).is_some()
@@ -206,6 +211,8 @@ pub enum NodeKind {
     Breakout,
     /// A plug and receptacle pair that splits the harness into assemblies (D39).
     Patch,
+    /// Where wires join (F8): a wire end may name it instead of a port's cavity.
+    Splice,
 }
 
 /// A breakout or a patch connector.
@@ -220,6 +227,9 @@ pub struct Node {
     pub plug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receptacle: Option<String>,
+    /// A splice's part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mpn: Option<String>,
     /// Where the node sits in 3D, in the root body frame (phase 3, D54).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose: Option<crate::document::FreePose>,
@@ -256,10 +266,12 @@ impl Point {
     }
 }
 
-/// One end of a wire: a harness end and the cavity (the mated connector's pin number).
+/// One end of a wire: a harness end and the cavity (the mated connector's pin number), or a
+/// splice node and no cavity.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WireEnd {
     pub end: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cavity: String,
 }
 

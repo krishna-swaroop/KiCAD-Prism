@@ -11,6 +11,7 @@ use wiring::{autowire, colour_wires};
 
 mod cables;
 mod route;
+mod splices;
 mod wiring;
 
 /// The most ways a patch connector may have.
@@ -206,6 +207,18 @@ fn wire_end(harness: &Harness, value: Option<&Value>, field: &str) -> Step<WireE
         .get("end")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if harness.is_splice(end) {
+        if object.get("cavity").is_some_and(|c| !c.is_null()) {
+            return Err(reject(
+                "invalid",
+                format!("{field}: a splice has no cavities"),
+            ));
+        }
+        return Ok(WireEnd {
+            end: end.to_owned(),
+            cavity: String::new(),
+        });
+    }
     if harness.end(end).is_none() {
         return Err(reject(
             "unknown-end",
@@ -257,7 +270,7 @@ fn vias(harness: &Harness, value: &Value) -> Step<Vec<Via>> {
 fn free_cavities(harness: &Harness, wire: &Wire) -> Step {
     for other in harness.wires.iter().filter(|w| w.id != wire.id) {
         for mine in [&wire.a, &wire.b] {
-            if [&other.a, &other.b].contains(&mine) {
+            if !mine.cavity.is_empty() && [&other.a, &other.b].contains(&mine) {
                 return Err(reject(
                     "cavity-taken",
                     format!(
@@ -537,7 +550,11 @@ fn node_kind(op: &Op) -> Step<NodeKind> {
     match op.get("kind").and_then(Value::as_str) {
         Some("breakout") => Ok(NodeKind::Breakout),
         Some("patch") => Ok(NodeKind::Patch),
-        _ => Err(reject("invalid", "kind must be one of breakout, patch")),
+        Some("splice") => Ok(NodeKind::Splice),
+        _ => Err(reject(
+            "invalid",
+            "kind must be one of breakout, patch, splice",
+        )),
     }
 }
 
@@ -558,6 +575,7 @@ fn new_node(harness: &Harness, op: &Op) -> Step<Node> {
         ways,
         plug: None,
         receptacle: None,
+        mpn: None,
         pose: None,
     })
 }
@@ -598,6 +616,10 @@ fn set_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let new_ways = optional(op, "ways", ways)?;
     let plug = optional(op, "plug", mpn("plug"))?;
     let receptacle = optional(op, "receptacle", mpn("receptacle"))?;
+    let part = optional(op, "mpn", mpn("mpn"))?;
+    if part.is_some() && b.doc.harnesses[at].nodes[node].kind != NodeKind::Splice {
+        return Err(reject("not-a-splice", "only a splice has an mpn"));
+    }
     if !patch && (new_ways.is_some() || plug.is_some() || receptacle.is_some()) {
         return Err(reject(
             "not-a-patch",
@@ -617,14 +639,21 @@ fn set_node(b: &mut Batch<'_>, op: &Op) -> Step {
     if let Some(v) = receptacle {
         target.receptacle = v;
     }
+    if let Some(v) = part {
+        target.mpn = v;
+    }
     within_ways(&b.doc.harnesses[at])
 }
 
-/// A breakout on exactly two bundles is dissolved: they become one, with the summed length
-/// when both have one. Any other node must be unused.
+/// A breakout or splice on exactly two bundles is dissolved: they become one, with the summed length
+/// when both have one; a splice at the end of one bundle takes it along. Any other node must
+/// be unused. A splice first merges the two wires that meet there.
 fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = harness_at(b, op)?;
     let node = node_at(&b.doc.harnesses[at], op)?;
+    if b.doc.harnesses[at].nodes[node].kind == NodeKind::Splice {
+        splices::merge_through(b, at, node)?;
+    }
     let harness = &b.doc.harnesses[at];
     let id = harness.nodes[node].id.clone();
     let touching: Vec<usize> = (0..harness.bundles.len())
@@ -634,10 +663,15 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
         .wires
         .iter()
         .any(|w| w.via.iter().any(|v| v.node == id));
-    let dissolve =
-        harness.nodes[node].kind == NodeKind::Breakout && touching.len() == 2 && !through;
+    let dissolve = harness.nodes[node].kind != NodeKind::Patch && touching.len() == 2 && !through;
+    let leaf = harness.nodes[node].kind == NodeKind::Splice && touching.len() == 1;
     if !dissolve {
-        in_use(&point_users(harness, &id))?;
+        in_use(
+            &point_users(harness, &id)
+                .into_iter()
+                .filter(|u| !leaf || *u != harness.bundles[touching[0]].id)
+                .collect::<Vec<_>>(),
+        )?;
     }
     let harness_pose = harness.nodes[node].pose;
     let mut retired = vec![id.clone()];
@@ -663,6 +697,9 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
         bundles[keep].length_mm = length;
         bundles[keep].route = joined;
         retired.push(bundles.remove(gone).id);
+    }
+    if leaf {
+        retired.push(b.doc.harnesses[at].bundles.remove(touching[0]).id);
     }
     b.doc.harnesses[at].nodes.retain(|n| n.id != id);
     for gone in retired {

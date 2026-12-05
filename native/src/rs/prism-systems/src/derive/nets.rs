@@ -4,6 +4,10 @@ use crate::out::{ConnectionOut, HarnessOut, LocalNet, Net};
 use crate::text::{casefold, short};
 use std::collections::{BTreeMap, HashMap};
 
+/// A harness splice's union-find node, `~harness/node`: it sorts after every pin and local
+/// net, so it never names a net, and it is not a pin.
+pub(crate) const SPLICE: char = '~';
+
 /// Union-find over nodes (`occ#net` or `occ/conn/pin`); a set's root is its smallest node.
 #[derive(Default)]
 pub(crate) struct Union {
@@ -104,7 +108,11 @@ fn net(id: String, nodes: &[String]) -> Net {
         name,
         label,
         nets: local,
-        pins: nodes.iter().filter(|n| !n.contains('#')).cloned().collect(),
+        pins: nodes
+            .iter()
+            .filter(|n| !n.contains('#') && !n.starts_with(SPLICE))
+            .cloned()
+            .collect(),
     }
 }
 
