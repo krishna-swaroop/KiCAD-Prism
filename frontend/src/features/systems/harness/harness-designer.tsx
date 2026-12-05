@@ -1,5 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, CircleAlert, Maximize, Minus, Network, Package, Plus, Search, Share2, Waypoints } from "lucide-react";
+import {
+  ChevronLeft, CircleAlert, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
+  TableProperties, TriangleAlert, Waypoints,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,8 +10,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
-import type { SystemRecord, SystemView, ViewHarness } from "../api";
-import { HarnessEditor, type CanvasHandle } from "./harness-editor";
+import type { SystemRecord, ViewHarness } from "../api";
+import { SchematicCanvas, type CanvasHandle } from "./schematic-canvas";
+import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
 import { BomTable, FindingsList, WiresTable } from "./harness-tables";
 
@@ -20,6 +24,15 @@ const VIEWS: { view: DesignerView; label: string; icon: typeof Network; tint: st
   { view: "layout", label: "Layout", icon: Share2, tint: "text-green-500" },
   { view: "parts", label: "Parts", icon: Package, tint: "text-sky-500" },
   { view: "connections", label: "Connections", icon: Waypoints, tint: "text-violet-500" },
+];
+
+const TOGGLES: { key: keyof SchematicDisplay; title: string; icon: typeof Network }[] = [
+  { key: "highlight", title: "Highlight nets", icon: Highlighter },
+  { key: "dashUnrouted", title: "Dash unrouted", icon: SeparatorHorizontal },
+  { key: "parts", title: "Show parts", icon: Package },
+  { key: "destinations", title: "Destinations", icon: TableProperties },
+  { key: "ids", title: "Show IDs", icon: Hash },
+  { key: "warnings", title: "Show warnings", icon: TriangleAlert },
 ];
 
 const PANEL = "rounded-lg border bg-card shadow-sm";
@@ -143,11 +156,14 @@ function TableView({ children }: { children: ReactNode }) {
  * tabs, with the selection kept across them. Name and back at the top left, search and views at
  * the top right, the selection's facts at the bottom left and the canvas toolbar at the bottom right.
  */
-export function HarnessDesigner({ record, view, tabs, canEdit, selected, onSelect, onApply, onBack }: {
-  record: SystemRecord; view: SystemView | undefined; tabs: HarnessTabs; canEdit: boolean; selected: string | null;
+export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBack }: {
+  record: SystemRecord; tabs: HarnessTabs; canEdit: boolean;
   onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>; onBack: () => void;
 }) {
   const [shownView, setView] = useState<DesignerView>("schematic");
+  const [display, setDisplay] = useState<SchematicDisplay>({
+    highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
+  });
   const canvas = useRef<CanvasHandle>(null);
   const id = tabs.active;
   const shown = tabs.shown;
@@ -161,15 +177,13 @@ export function HarnessDesigner({ record, view, tabs, canEdit, selected, onSelec
   const where = (e: { end: string; occ: string; conn: string; cavity: string }) =>
     `${tabs.names.get(e.occ) ?? e.occ} ${e.conn}.${e.cavity}`;
   const errors = tabs.findings.filter((f) => f.severity === "error").length;
-  // The Schematic canvas keeps its tool rail on the right edge; the overlays sit clear of it.
-  const rail = shownView === "schematic" ? "right-14" : "right-3";
 
   return (
     <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/40" data-testid="harness-designer">
-      {shownView === "schematic" ? (
+      {shown && shownView === "schematic" ? (
         <div className="absolute inset-0 flex">
-          <HarnessEditor ref={canvas} record={record} view={view} harnessId={id} canEdit={canEdit} selected={selected}
-            onSelect={onSelect} onApply={onApply} onEscape={escape} />
+          <SchematicCanvas ref={canvas} record={record} shown={shown} harnessId={id} item={item} canEdit={canEdit}
+            findings={tabs.findings} display={display} onSelect={select} onApply={onApply} onEscape={escape} />
         </div>
       ) : null}
       {shown && shownView === "layout" ? <TableView><BundlesTable shown={shown} selected={item} onSelect={select} /></TableView> : null}
@@ -186,7 +200,7 @@ export function HarnessDesigner({ record, view, tabs, canEdit, selected, onSelec
         {shown ? <span className="text-xs text-muted-foreground">{count(shown.ends.length, "port")}</span> : null}
       </div>
 
-      <div className={`absolute top-3 z-10 flex items-center gap-2 ${rail}`}>
+      <div className={`absolute top-3 z-10 flex items-center gap-2 right-3`}>
         {shown ? <SearchBox shown={shown} onPick={select} /> : null}
         <Tabs value={shownView} onValueChange={(v) => setView(v as DesignerView)}>
           <TabsList className={`h-10 ${PANEL} p-1`} aria-label="Views">
@@ -209,7 +223,7 @@ export function HarnessDesigner({ record, view, tabs, canEdit, selected, onSelec
         </div>
       ) : null}
 
-      <div className={`absolute bottom-2.5 z-10 flex items-center gap-0.5 p-0.5 ${PANEL} ${rail}`} aria-label="Canvas">
+      <div className={`absolute bottom-2.5 z-10 flex items-center gap-0.5 p-0.5 ${PANEL} right-3`} aria-label="Canvas">
         {shownView === "schematic" ? (
           <>
             <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => canvas.current?.zoom(1.25)}>
@@ -221,6 +235,12 @@ export function HarnessDesigner({ record, view, tabs, canEdit, selected, onSelec
             <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={() => canvas.current?.fit()}>
               <Maximize className="h-4 w-4" />
             </Button>
+            {TOGGLES.map(({ key, title, icon: Icon }) => (
+              <Button key={key} variant={display[key] ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={title}
+                aria-pressed={display[key]} onClick={() => setDisplay((d) => ({ ...d, [key]: !d[key] }))}>
+                <Icon className="h-4 w-4" />
+              </Button>
+            ))}
           </>
         ) : null}
         <Popover>

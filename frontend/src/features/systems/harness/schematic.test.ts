@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+
+import type { DocumentHarness, ViewHarness, ViewHarnessEnd } from "../api";
+import { destOf, destOps, pasteOps, pinOptions } from "./destinations";
+import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic } from "./schematic";
+
+function end(id: string, side: "left" | "right", nets: [string, string | null, string | null][]): ViewHarnessEnd {
+  return {
+    id, occ: id === "e1" ? "obc" : "eps", occurrence: id === "e1" ? "OBC" : "EPS", conn: "J1", subport: null, side, status: "ok",
+    mpn: null, mount: "board", housing: null, contact: null, backshell: null, proposals: { housing: [], contact: [] }, assembly: "a1",
+    cavities: nets.map(([number, net, wire]) => ({ number, name: net === null ? "DNC" : null, type: null, net, wire })),
+  };
+}
+
+const wire = (id: string, a: [string, string], b: [string, string], extra: Partial<ViewHarness["wires"][number]> = {}) => ({
+  id, a: { end: a[0], occ: "", conn: "J1", cavity: a[1], pin: null }, b: { end: b[0], occ: "", conn: "J1", cavity: b[1], pin: null },
+  signal: "", net: null, awg: 24, colour: null, type: null, twist: null, route: null, segments: [], lengthMm: null, ...extra,
+});
+
+const shown: ViewHarness = {
+  id: "h1", name: "W1", nodes: [], bundles: [], assemblies: [], bom: [],
+  ends: [
+    end("e1", "left", [["1", "/P/CAN_H", "w1"], ["2", "/P/CAN_L", "w2"], ["3", "/P/GND", null], ["4", null, null]]),
+    end("e2", "right", [["1", "/Q/GND", null], ["2", "/Q/CAN_H", "w1"], ["3", "/Q/CAN_L", "w2"]]),
+  ],
+  wires: [
+    wire("w1", ["e1", "1"], ["e2", "2"], { colour: { base: "yellow" }, twist: "t1" }),
+    wire("w2", ["e1", "2"], ["e2", "3"], { colour: { base: "black" }, twist: "t1" }),
+  ],
+};
+const harness = { id: "h1", name: "W1", ends: [{ id: "e1" }, { id: "e2" }], nodes: [], bundles: [], wires: [{ id: "w1" }, { id: "w2" }] } as unknown as DocumentHarness;
+
+describe("harness schematic", () => {
+  it("draws a card per port with a row per cavity and handles facing the other side", () => {
+    const sch = schematic({}, harness, shown);
+    const [left, right] = sch.nodes;
+    expect(left.rows.map((r) => r.signal)).toEqual(["CAN_H", "CAN_L", "GND", "DNC"]);
+    expect(left.rows[3].dnc).toBe(true);
+    expect(left.rows[0].handle).toEqual({ x: left.x + NODE_W, y: left.y + HEAD + ROW / 2 });
+    expect(right.rows[0].handle.x).toBe(right.x);
+    expect(left.h).toBe(HEAD + 4 * ROW);
+  });
+
+  it("routes each wire on its own lane, black as an outlined core, and marks a twisted pair", () => {
+    const sch = schematic({}, harness, shown);
+    const lanes = sch.wires.map((w) => w.points[1].x);
+    expect(new Set(lanes).size).toBe(2);
+    expect(sch.wires[1].black).toBe(true);
+    expect(sch.twists).toEqual([expect.objectContaining({ id: "t1", wires: ["w1", "w2"] })]);
+  });
+
+  it("widens cards for destinations and keeps a stored place beside the item's other layout", () => {
+    const document = { layout: { "h1/e1": { x: 5, y: 6, turnX: 40, sch: { x: 300, y: 200 } } } };
+    const sch = schematic(document, harness, shown, { destinations: true });
+    expect(sch.nodes[0]).toMatchObject({ x: 300, y: 200, w: NODE_W + DEST_W });
+    expect(placeOp(document, "h1", "e1", { x: 410.4, y: 90 })).toEqual({
+      op: "set-layout", items: { "h1/e1": { x: 5, y: 6, turnX: 40, sch: { x: 410, y: 90 } } },
+    });
+  });
+
+  it("lights a card's wires and their far cards, and a wire's twin", () => {
+    const sch = schematic({}, harness, shown);
+    expect([...related(sch, "w1")!].sort()).toEqual(["e1", "e2", "w1", "w2"]);
+    expect(related(sch, null)).toBeNull();
+  });
+});
+
+describe("destinations", () => {
+  it("names a row's far end and ranks free net matches first, taken and DNC pins disabled", () => {
+    expect(destOf(shown, { end: "e1", cavity: "1" })).toEqual({ end: "e2", cavity: "2", wire: "w1" });
+    const options = pinOptions(shown, { end: "e1", cavity: "3" }, "e2");
+    expect(options[0]).toEqual({ cavity: "1", label: "1 GND", disabled: false });
+    expect(options.filter((o) => o.disabled).map((o) => o.cavity)).toEqual(["2", "3"]);
+  });
+
+  it("writes add-wire, set-wire or remove-wire", () => {
+    expect(destOps(harness, shown, { end: "e1", cavity: "3" }, { end: "e2", cavity: "1" }))
+      .toEqual([{ op: "add-wire", harness: "h1", id: "w3", a: { end: "e1", cavity: "3" }, b: { end: "e2", cavity: "1" } }]);
+    expect(destOps(harness, shown, { end: "e1", cavity: "1" }, { end: "e2", cavity: "1" }))
+      .toEqual([{ op: "set-wire", harness: "h1", id: "w1", a: { end: "e1", cavity: "1" }, b: { end: "e2", cavity: "1" } }]);
+    expect(destOps(harness, shown, { end: "e1", cavity: "1" }, null)).toEqual([{ op: "remove-wire", harness: "h1", id: "w1" }]);
+  });
+
+  it("fills rows from pasted spreadsheet lines with fresh wire ids", () => {
+    const ops = pasteOps(harness, shown, "e1", "3", "EPS J1\t1\ne2\t1\n");
+    expect(ops.map((o) => [o.op, o.id])).toEqual([["add-wire", "w3"], ["add-wire", "w4"]]);
+  });
+});

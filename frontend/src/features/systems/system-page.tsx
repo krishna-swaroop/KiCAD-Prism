@@ -258,8 +258,7 @@ export function SystemPage({ user }: { user: User | null }) {
                 hidden={!harnessTabs.scene} />
             ) : null}
             {harnessTabs.scene ? null : activeTab ? (
-              <HarnessPage record={record} view={view.data} tabs={harnessTabs} canEdit={canEdit} selected={selected}
-                onSelect={setSelected} onApply={apply} />
+              <HarnessPage record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} onApply={apply} />
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1">
                 <SystemSheet
