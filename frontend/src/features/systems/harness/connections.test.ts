@@ -45,9 +45,10 @@ describe("connections rows", () => {
 describe("parts groups", () => {
   it("puts the BOM in harness.design's categories and leaves empty ones out", () => {
     const line = (kind: string): ViewHarnessBomLine => ({ assembly: null, kind, mpn: kind, quantity: 1, unit: "pcs", awg: null, colour: null, refs: [], unknownLength: 0 });
-    const groups = bomGroups([line("wire"), line("contact"), line("housing"), line("backshell"), line("patch-plug"), line("label")]);
+    const groups = bomGroups([line("wire"), line("contact"), line("housing"), line("backshell"), line("patch-plug"), line("seal"), line("covering"), line("label")]);
     expect(groups.map(([c, lines]) => [c, lines.map((l) => l.kind)])).toEqual([
-      ["Connectors", ["housing", "backshell", "patch-plug"]], ["Terminals", ["contact"]], ["Wires", ["wire"]], ["Other", ["label"]],
+      ["Connectors", ["housing", "backshell", "patch-plug"]], ["Terminals", ["contact"]], ["Accessories", ["seal"]], ["Wires", ["wire"]],
+      ["Coverings", ["covering"]], ["Other", ["label"]],
     ]);
   });
 });

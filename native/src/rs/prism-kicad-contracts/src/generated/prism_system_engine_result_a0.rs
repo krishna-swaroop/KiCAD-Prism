@@ -310,6 +310,99 @@ pub struct SystemAcceptance {
     ///When.
     pub at: ::std::string::String,
 }
+///What a connector accessory is.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a connector accessory is.",
+///  "type": "string",
+///  "enum": [
+///    "backshell",
+///    "boot",
+///    "dust-cover",
+///    "lock",
+///    "seal",
+///    "cavity-plug"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemAccessoryKind {
+    #[serde(rename = "backshell")]
+    Backshell,
+    #[serde(rename = "boot")]
+    Boot,
+    #[serde(rename = "dust-cover")]
+    DustCover,
+    #[serde(rename = "lock")]
+    Lock,
+    #[serde(rename = "seal")]
+    Seal,
+    #[serde(rename = "cavity-plug")]
+    CavityPlug,
+}
+impl ::std::fmt::Display for SystemAccessoryKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Backshell => f.write_str("backshell"),
+            Self::Boot => f.write_str("boot"),
+            Self::DustCover => f.write_str("dust-cover"),
+            Self::Lock => f.write_str("lock"),
+            Self::Seal => f.write_str("seal"),
+            Self::CavityPlug => f.write_str("cavity-plug"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemAccessoryKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "backshell" => Ok(Self::Backshell),
+            "boot" => Ok(Self::Boot),
+            "dust-cover" => Ok(Self::DustCover),
+            "lock" => Ok(Self::Lock),
+            "seal" => Ok(Self::Seal),
+            "cavity-plug" => Ok(Self::CavityPlug),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemAccessoryKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemAccessoryKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemAccessoryKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///An op batch was applied.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1072,6 +1165,94 @@ pub struct SystemCountsChange {
     ///After.
     pub after: SystemCounts,
 }
+///What a bundle covering is.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a bundle covering is.",
+///  "type": "string",
+///  "enum": [
+///    "sleeve",
+///    "heat-shrink",
+///    "tape",
+///    "conduit",
+///    "braid"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemCoveringKind {
+    #[serde(rename = "sleeve")]
+    Sleeve,
+    #[serde(rename = "heat-shrink")]
+    HeatShrink,
+    #[serde(rename = "tape")]
+    Tape,
+    #[serde(rename = "conduit")]
+    Conduit,
+    #[serde(rename = "braid")]
+    Braid,
+}
+impl ::std::fmt::Display for SystemCoveringKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sleeve => f.write_str("sleeve"),
+            Self::HeatShrink => f.write_str("heat-shrink"),
+            Self::Tape => f.write_str("tape"),
+            Self::Conduit => f.write_str("conduit"),
+            Self::Braid => f.write_str("braid"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemCoveringKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sleeve" => Ok(Self::Sleeve),
+            "heat-shrink" => Ok(Self::HeatShrink),
+            "tape" => Ok(Self::Tape),
+            "conduit" => Ok(Self::Conduit),
+            "braid" => Ok(Self::Braid),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemCoveringKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemCoveringKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemCoveringKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///A connector datum (D15): origin, mating normal and key direction, mm.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1788,6 +1969,49 @@ pub struct SystemHarness {
     ///Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments.
     pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
 }
+///A connector accessory (F6).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector accessory (F6).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "mpn",
+///    "qty"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "What it is.",
+///      "$ref": "#/$defs/SystemAccessoryKind"
+///    },
+///    "mpn": {
+///      "description": "The part.",
+///      "type": "string"
+///    },
+///    "qty": {
+///      "description": "How many: as typed, one by default; a cavity plug's is the end's unwired cavities.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessAccessory {
+    ///What it is.
+    pub kind: SystemAccessoryKind,
+    ///The part.
+    pub mpn: ::std::string::String,
+    ///How many: as typed, one by default; a cavity plug's is the end's unwired cavities.
+    pub qty: i64,
+}
 ///An assembly: what is built and tested as one piece.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1906,7 +2130,7 @@ pub struct SystemHarnessAssembly {
 ///      ]
 ///    },
 ///    "kind": {
-///      "description": "`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.",
+///      "description": "`housing`, `contact`, an accessory kind (`backshell`, `boot`, `dust-cover`, `lock`, `seal`, `cavity-plug`), `patch-plug`, `patch-receptacle`, `splice`, `wire`, `cable` or `covering`.",
 ///      "type": "string"
 ///    },
 ///    "mpn": {
@@ -1949,7 +2173,7 @@ pub struct SystemHarnessAssembly {
 pub struct SystemHarnessBomLine {
     ///The assembly; null when unknown.
     pub assembly: ::std::option::Option<::std::string::String>,
-    ///`housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.
+    ///`housing`, `contact`, an accessory kind (`backshell`, `boot`, `dust-cover`, `lock`, `seal`, `cavity-plug`), `patch-plug`, `patch-receptacle`, `splice`, `wire`, `cable` or `covering`.
     pub kind: ::std::string::String,
     ///The part or wire type MPN; null when unset.
     pub mpn: ::std::option::Option<::std::string::String>,
@@ -1979,6 +2203,7 @@ pub struct SystemHarnessBomLine {
 ///    "a",
 ///    "assembly",
 ///    "b",
+///    "covering",
 ///    "id",
 ///    "lengthMm",
 ///    "lengthSource",
@@ -2006,6 +2231,17 @@ pub struct SystemHarnessBomLine {
 ///    "b": {
 ///      "description": "The other end or node id.",
 ///      "type": "string"
+///    },
+///    "covering": {
+///      "description": "Its covering (F6); null when bare.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemHarnessCovering"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "id": {
 ///      "description": "The bundle id.",
@@ -2105,6 +2341,8 @@ pub struct SystemHarnessBundle {
     pub assembly: ::std::option::Option<::std::string::String>,
     ///Wires routed through it, in document order.
     pub wires: ::std::vec::Vec<::std::string::String>,
+    ///Its covering (F6); null when bare.
+    pub covering: ::std::option::Option<SystemHarnessCovering>,
 }
 ///A cable or twisted group (F7) and its cores.
 ///
@@ -2202,6 +2440,7 @@ pub struct SystemHarnessCable {
 ///  "description": "A cavity: the pin it mates with, and the wire on it.",
 ///  "type": "object",
 ///  "required": [
+///    "contact",
 ///    "name",
 ///    "net",
 ///    "number",
@@ -2209,6 +2448,17 @@ pub struct SystemHarnessCable {
 ///    "wire"
 ///  ],
 ///  "properties": {
+///    "contact": {
+///      "description": "The cavity's own contact MPN (F6); null when it takes the end's.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "name": {
 ///      "description": "The pin name; null when the source has none.",
 ///      "oneOf": [
@@ -2276,6 +2526,49 @@ pub struct SystemHarnessCavity {
     pub net: ::std::option::Option<::std::string::String>,
     ///The wire id; null when the cavity is empty.
     pub wire: ::std::option::Option<::std::string::String>,
+    ///The cavity's own contact MPN (F6); null when it takes the end's.
+    pub contact: ::std::option::Option<::std::string::String>,
+}
+///A bundle's covering along its length (F6).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle's covering along its length (F6).",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "mpn"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "What it is.",
+///      "$ref": "#/$defs/SystemCoveringKind"
+///    },
+///    "mpn": {
+///      "description": "The part; null until chosen.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessCovering {
+    ///What it is.
+    pub kind: SystemCoveringKind,
+    ///The part; null until chosen.
+    pub mpn: ::std::option::Option<::std::string::String>,
 }
 ///A harness end and the connector it mates with.
 ///
@@ -2286,6 +2579,7 @@ pub struct SystemHarnessCavity {
 ///  "description": "A harness end and the connector it mates with.",
 ///  "type": "object",
 ///  "required": [
+///    "accessories",
 ///    "assembly",
 ///    "backshell",
 ///    "cavities",
@@ -2304,12 +2598,19 @@ pub struct SystemHarnessCavity {
 ///    "subport"
 ///  ],
 ///  "properties": {
+///    "accessories": {
+///      "description": "The connector's other parts (F6), in kind order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessAccessory"
+///      }
+///    },
 ///    "assembly": {
 ///      "description": "The assembly the end belongs to.",
 ///      "type": "string"
 ///    },
 ///    "backshell": {
-///      "description": "The backshell MPN; null when none.",
+///      "description": "The backshell accessory's MPN; null when none.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -2450,8 +2751,10 @@ pub struct SystemHarnessEnd {
     pub housing: ::std::option::Option<::std::string::String>,
     ///The contact MPN; null until chosen.
     pub contact: ::std::option::Option<::std::string::String>,
-    ///The backshell MPN; null when none.
+    ///The backshell accessory's MPN; null when none.
     pub backshell: ::std::option::Option<::std::string::String>,
+    ///The connector's other parts (F6), in kind order.
+    pub accessories: ::std::vec::Vec<SystemHarnessAccessory>,
     ///Parts the catalog proposes, best first.
     pub proposals: SystemHarnessProposals,
     ///The assembly the end belongs to.

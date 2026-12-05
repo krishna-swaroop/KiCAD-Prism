@@ -53,11 +53,12 @@ class SystemWireList(BaseModel):
 
 class SystemBomRow(BaseModel):
     assembly: str | None
-    #: ``housing``, ``contact``, ``backshell``, ``patch-plug``, ``patch-receptacle`` or ``wire``.
+    #: ``housing``, ``contact``, an accessory kind (``backshell``, ``boot``, ``dust-cover``, ``lock``, ``seal``,
+    #: ``cavity-plug``), ``patch-plug``, ``patch-receptacle``, ``splice``, ``wire``, ``cable`` or ``covering``.
     kind: str
     mpn: str | None
     quantity: float
-    #: ``pcs``, or ``mm`` for wire.
+    #: ``pcs``, or ``mm`` for wire, cable and covering.
     unit: str
     awg: int | None
     colour: str | None
@@ -85,6 +86,16 @@ class SystemNxCavity(BaseModel):
     pin_name: str | None
     net: str | None
     wire: str | None
+    #: The wired cavity's contact part: its own, else the end's.
+    contact: str | None
+
+
+class SystemNxAccessory(BaseModel):
+    #: ``backshell``, ``boot``, ``dust-cover``, ``lock``, ``seal`` or ``cavity-plug``.
+    kind: str
+    mpn: str
+    #: A cavity plug's is the end's unwired cavities.
+    qty: int
 
 
 class SystemNxConnector(BaseModel):
@@ -99,6 +110,7 @@ class SystemNxConnector(BaseModel):
     housing: str | None
     contact: str | None
     backshell: str | None
+    accessories: list[SystemNxAccessory]
     assembly: str | None
     #: The board connector's mating datum in the system root frame (mm); null while unplaced or without a datum.
     pose: SystemNxPose | None

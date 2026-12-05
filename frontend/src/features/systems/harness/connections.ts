@@ -99,13 +99,14 @@ export function sortRows(rows: ConnRow[], sort: ConnSort): ConnRow[] {
   });
 }
 
-export const BOM_CATEGORIES = ["Connectors", "Terminals", "Wires", "Cables", "Splices", "Other"] as const;
+export const BOM_CATEGORIES = ["Connectors", "Terminals", "Accessories", "Wires", "Cables", "Coverings", "Splices", "Other"] as const;
 export type BomCategory = (typeof BOM_CATEGORIES)[number];
 
 const CATEGORY: Record<string, BomCategory> = {
   housing: "Connectors", backshell: "Connectors", plug: "Connectors", receptacle: "Connectors",
   "patch-plug": "Connectors", "patch-receptacle": "Connectors",
-  contact: "Terminals", wire: "Wires", cable: "Cables", splice: "Splices",
+  contact: "Terminals", wire: "Wires", cable: "Cables", splice: "Splices", covering: "Coverings",
+  boot: "Accessories", "dust-cover": "Accessories", lock: "Accessories", seal: "Accessories", "cavity-plug": "Accessories",
 };
 
 /** The BOM by category, in harness.design's order; empty categories left out. */

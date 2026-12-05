@@ -1,8 +1,8 @@
 //! The harness BOM (D39): parts per assembly, wire by type, gauge and colour, and jacketed
 //! cables (F7) by length.
 
-use crate::harness::Harness;
-use crate::out::{BomLine, HarnessEndOut, HarnessNodeOut, WireOut};
+use crate::harness::{Harness, HarnessEnd};
+use crate::out::{BomLine, BundleOut, HarnessEndOut, HarnessNodeOut, WireOut};
 use std::collections::BTreeMap;
 
 /// One BOM line's identity and amount.
@@ -68,33 +68,20 @@ fn tally(lines: &mut Vec<BomLine>, item: Item) {
     });
 }
 
-/// Parts per assembly: one housing and backshell per end, a contact per wired cavity, patch
-/// halves (the plug on the first side), and wire by type, gauge and colour in millimetres.
+/// Parts per assembly: a housing and the accessories per end, a contact per wired cavity
+/// (its own part, else the end's), patch halves (the plug on the first side), wire by type,
+/// gauge and colour in millimetres, and coverings by bundle length.
 pub(super) fn bom(
     h: &Harness,
     ends: &[HarnessEndOut],
     nodes: &[HarnessNodeOut],
+    bundles: &[BundleOut],
     wires: &[WireOut],
 ) -> Vec<BomLine> {
     let mut lines = Vec::new();
     for end in ends {
-        let Some(source) = h.end(&end.id) else {
-            continue;
-        };
-        let wired = end.cavities.iter().filter(|c| c.wire.is_some()).count();
-        #[allow(clippy::cast_precision_loss, reason = "a cavity count")]
-        let contacts = wired as f64;
-        for (kind, mpn, qty) in [
-            ("housing", &source.housing, 1.0),
-            ("contact", &source.contact, contacts),
-            ("backshell", &source.backshell, 1.0),
-        ] {
-            if mpn.is_some() {
-                tally(
-                    &mut lines,
-                    Item::part(Some(end.assembly.clone()), kind, mpn.clone(), qty, &end.id),
-                );
-            }
+        if let Some(source) = h.end(&end.id) {
+            end_lines(source, end, &mut lines);
         }
     }
     for n in nodes.iter().filter(|n| n.kind == "splice") {
@@ -145,6 +132,7 @@ pub(super) fn bom(
         }
     }
     cable_lines(h, wires, &mut lines);
+    covering_lines(bundles, &mut lines);
     lines
 }
 
@@ -180,5 +168,51 @@ fn cable_lines(h: &Harness, wires: &[WireOut], lines: &mut Vec<BomLine>) {
                 },
             );
         }
+    }
+}
+
+/// An end's housing, a contact per wired cavity, and its accessories.
+fn end_lines(source: &HarnessEnd, end: &HarnessEndOut, lines: &mut Vec<BomLine>) {
+    let part = |kind, mpn: Option<&String>, qty| {
+        Item::part(Some(end.assembly.clone()), kind, mpn.cloned(), qty, &end.id)
+    };
+    if source.housing.is_some() {
+        tally(lines, part("housing", source.housing.as_ref(), 1.0));
+    }
+    for cavity in end.cavities.iter().filter(|c| c.wire.is_some()) {
+        if let Some(contact) = source.contact_of(&cavity.pin.number) {
+            tally(lines, part("contact", Some(contact), 1.0));
+        }
+    }
+    for a in end.accessories.iter().filter(|a| a.qty > 0) {
+        tally(lines, part(a.kind, Some(&a.mpn), f64::from(a.qty)));
+    }
+}
+
+/// A covering per bundle, as long as the bundle.
+fn covering_lines(bundles: &[BundleOut], lines: &mut Vec<BomLine>) {
+    for b in bundles {
+        let Some(covering) = &b.covering else {
+            continue;
+        };
+        let length = match b.length_source {
+            "typed" => b.length_mm,
+            "routed" => b.routed_mm,
+            _ => None,
+        };
+        tally(
+            lines,
+            Item {
+                assembly: b.assembly.clone(),
+                kind: "covering",
+                mpn: covering.mpn.clone(),
+                quantity: length.unwrap_or(0.0),
+                unit: "mm",
+                awg: None,
+                colour: None,
+                reference: b.id.clone(),
+                known: length.is_some(),
+            },
+        );
     }
 }

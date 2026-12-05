@@ -406,7 +406,10 @@ pub struct HarnessEndOut {
     pub mount: Option<String>,
     pub housing: Option<String>,
     pub contact: Option<String>,
+    /// The backshell accessory's part, for readers written before accessories.
     pub backshell: Option<String>,
+    /// The connector's other parts (F6), in kind order.
+    pub accessories: Vec<AccessoryOut>,
     /// Catalog proposals for the parts (D40), best first.
     pub proposals: PartProposals,
     pub assembly: String,
@@ -438,6 +441,26 @@ pub struct CavityOut {
     #[serde(flatten)]
     pub pin: PinOut,
     pub wire: Option<String>,
+    /// The cavity's own contact part (F6); null when it takes the end's.
+    pub contact: Option<String>,
+}
+
+/// An end's accessory (F6).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AccessoryOut {
+    /// `backshell`, `boot`, `dust-cover`, `lock`, `seal` or `cavity-plug`.
+    pub kind: &'static str,
+    pub mpn: String,
+    /// How many: as typed, one by default, and a cavity plug's the end's unwired cavities.
+    pub qty: u32,
+}
+
+/// A bundle's covering (F6).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct CoveringOut {
+    /// `sleeve`, `heat-shrink`, `tape`, `conduit` or `braid`.
+    pub kind: &'static str,
+    pub mpn: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -474,6 +497,7 @@ pub struct BundleOut {
     pub length_source: &'static str,
     pub assembly: Option<String>,
     pub wires: Vec<String>,
+    pub covering: Option<CoveringOut>,
 }
 
 /// One end of a wire with the pin it lands on.
@@ -546,7 +570,8 @@ pub struct AssemblyOut {
 #[serde(rename_all = "camelCase")]
 pub struct BomLine {
     pub assembly: Option<String>,
-    /// `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `splice`, `wire` or `cable`.
+    /// `housing`, `contact`, an accessory kind (`backshell`, `boot`, `dust-cover`, `lock`, `seal`,
+    /// `cavity-plug`), `patch-plug`, `patch-receptacle`, `splice`, `wire`, `cable` or `covering`.
     pub kind: &'static str,
     pub mpn: Option<String>,
     pub quantity: f64,

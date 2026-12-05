@@ -7144,14 +7144,22 @@ class SystemListed(TypedDict, total=False):
     updatedBy: str
 
 
+class SystemNxAccessory(TypedDict, total=True):
+    kind: str
+    mpn: str
+    qty: int
+
+
 class SystemNxCavity(TypedDict, total=True):
     cavity: str
+    contact: str | None
     net: str | None
     pin_name: str | None
     wire: str | None
 
 
 class SystemNxConnector(TypedDict, total=True):
+    accessories: list[SystemNxAccessory]
     assembly: str | None
     backshell: str | None
     board_mpn: str | None

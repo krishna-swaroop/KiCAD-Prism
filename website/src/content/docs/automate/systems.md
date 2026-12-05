@@ -103,13 +103,16 @@ The Connections view is the wiring table: one row per wire with its colour, gaug
 | `bind-harness-end` | `harness`, `end`, `occ`, `conn`, optional `subport` | binds a port to a connector or sub-port; its wires keep their cavities |
 | `unbind-harness-end` | `harness`, `end` | leaves the port unbound; its wires stay |
 | `set-harness-end` | `harness`, `end`, `side` (`left`, `right` or `null`) | moves the port to a side of the block; unset, the first end is left and the rest right |
-| `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one |
+| `set-harness-end-parts` | `harness`, `end`, any of `housing`, `contact`, `backshell` | sets the end's parts by MPN; `null` clears one; `backshell` sets the backshell accessory |
+| `set-end-accessory` | `harness`, `end`, `kind` (`backshell`, `boot`, `dust-cover`, `lock`, `seal`, `cavity-plug`), `mpn`, optional `qty` | puts one accessory of that kind on the end; `mpn: null` takes it off. `qty` defaults to 1; a cavity plug takes none, its count is the end's unwired cavities |
+| `set-cavity-contact` | `harness`, `end`, `cavity`, `contact` | gives one cavity its own contact part over the end's, such as a heavier contact for a power wire; `null` goes back to the end's |
 | `remove-harness-end` | `harness`, `end` | refused while a wire or bundle uses it |
 | `add-harness-node` | `harness`, `id`, `kind` (`breakout`, `patch`, `splice`), `name`, `ways` (patch only) | adds a node; a wire end can name a splice, `{end}` with no cavity, and any number of wires may meet there |
 | `set-harness-node` | `harness`, `node`, any of `name`, `ways`, `plug`, `receptacle`, `mpn` | changes a node; plug and receptacle are patch MPNs, `mpn` a splice's |
 | `remove-harness-node` | `harness`, `node` | a breakout or splice on two bundles joins them into one, summing their lengths and joining their routes through its pose; a splice first merges the two wires that meet there (three or more are refused) and takes a dead-end bundle along; any other node must be unused |
 | `add-bundle` | `harness`, `id`, `a`, `b` (end or node ids), optional `lengthMm` | joins two points; bundles form a tree |
 | `set-bundle`, `remove-bundle` | `harness`, `bundle`, then `lengthMm` | sets a length (`null` clears it) or removes the bundle |
+| `set-bundle-covering` | `harness`, `bundle`, `covering` `{kind, mpn}` or `null` | covers the bundle along its length; `kind` is `sleeve`, `heat-shrink`, `tape`, `conduit` or `braid`. Splitting a bundle keeps the covering on both halves |
 | `set-bundle-route` | `harness`, `bundle`, `route` `[{x, y, z}]` or `null` | 3D waypoints from the bundle's `a` to its `b`, mm in the root frame, at most 1000; `[]` runs straight between them |
 | `set-node-pose` | `harness`, `node`, `pose` `{x, y, z, rx, ry, rz}` or `null` | where a breakout or patch sits in 3D |
 | `split-bundle` | `harness`, `bundle`, `node` `{id, kind, name, ways?}`, `ids` (the two new bundles) | inserts a node in a bundle; a patch gives each wire crossing it a cavity from 1 |
@@ -196,7 +199,7 @@ A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's l
 
 Harness findings come once per harness, or once per end, never once per pin:
 - `harness.end-missing`, `harness.cavity-unknown`, `harness.cavity-outside-subport`, `harness.subport-overlap` (two ends on one connector share a pin), `harness.dnc-wired`, `harness.via-missing`, `harness.gauge-out-of-range` (errors);
-- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset`, `harness.end-unbound`, `harness.shield-open`, `harness.splice-unset` (no part), `harness.splice-open` (fewer than two wires) (a shielded cable with no `S` core) (warnings);
+- `harness.net-name-differs`, `harness.route-missing`, `harness.tight-bend` (per bundle), `harness.housing-missing`, `harness.contact-missing`, `harness.housing-cavities`, `harness.patch-unset`, `harness.end-unbound`, `harness.shield-open`, `harness.splice-unset` (no part), `harness.splice-open` (fewer than two wires), `harness.plug-missing` (an end with a seal and unwired cavities but no cavity plug) (a shielded cable with no `S` core) (warnings);
 - `harness.pair-untwisted` (its action is a `make-cable` without a jacket), `harness.length-missing`, `harness.length-mismatch` (a typed length more than 5 % from the routed one, per bundle), `harness.od-missing` (info), `harness.unplaced` (info: the ends and breakouts with no 3D position, so their bundles don't draw).
 
 Each end lists `proposals`: housings the catalog pairs with the board connector, then the device's mating parts, and contacts in the housing's contact family. The housing's family comes from its catalog harness fields. `harness.housing-missing` and `harness.contact-missing` carry a `set-harness-end-parts` action with the first proposals. `harness.pair-untwisted` comes once per pair and carries a `twist-wires` action. Apply an action's `op` as it is.
@@ -206,9 +209,9 @@ Each end lists `proposals`: housings the catalog pairs with the board connector,
 | Route | Gives |
 | --- | --- |
 | `GET /api/v1/systems/{id}/harnesses/{hid}/wirelist?format=json\|csv&release=N` | one row per wire: both ends with their pin names, signal, gauge, colour, type, cable (`CB1.2`), route, segments, length and its source |
-| `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it; a jacketed cable is one line per assembly as long as its longest core there, and its cores aren't counted as wire |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/bom?format=json\|csv&release=N` | the BOM per assembly, as the view counts it; a jacketed cable is one line per assembly as long as its longest core there, and its cores aren't counted as wire; contacts are counted per wired cavity by part; accessories are one line per part; a covering is as long as its bundle |
 | `POST /api/v1/systems/{id}/harnesses/{hid}/drawing` `{release?}` | queues a PDF: the formboard (each bundle with the length used and its source), a connector table per end, the wire list and the BOM. Poll the job, then download its artifact |
-| `GET /api/v1/systems/{id}/harnesses/{hid}/nx?format=json\|zip&release=N` | the exchange package for NX: each port's connector with its board part, housing, contact, backshell, cavities and pose, plus the wire list and BOM. `zip` holds `harness.json`, `connections.csv` and `components.csv` |
+| `GET /api/v1/systems/{id}/harnesses/{hid}/nx?format=json\|zip&release=N` | the exchange package for NX: each port's connector with its board part, housing, contact, backshell, accessories, cavities (with each wired cavity's contact) and pose, plus the wire list and BOM. `zip` holds `harness.json`, `connections.csv` and `components.csv` |
 
 Without `release` they describe the current revision; a board still being prepared answers 202 with `Retry-After`. The ICD also has one wire table per harness.
 

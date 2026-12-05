@@ -2,15 +2,19 @@
 
 use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
-    Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side, Via, Wire, WireEnd, route,
+    Accessory, AccessoryKind, Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side,
+    Via, Wire, WireEnd, route,
 };
 use cables::{make_cable, remove_cable, set_cable, set_wire_cable};
+use parts::{set_bundle_covering, set_cavity_contact, set_end_accessory};
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use wiring::{autowire, colour_wires};
 
 mod cables;
 mod nodes;
+mod parts;
 mod route;
 mod splices;
 mod wiring;
@@ -22,7 +26,7 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 27] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 30] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
@@ -31,12 +35,15 @@ pub(super) const HANDLERS: [(&str, super::Handler); 27] = [
     ("unbind-harness-end", unbind_end),
     ("set-harness-end", set_end),
     ("set-harness-end-parts", set_end_parts),
+    ("set-end-accessory", set_end_accessory),
+    ("set-cavity-contact", set_cavity_contact),
     ("remove-harness-end", remove_end),
     ("add-harness-node", add_node),
     ("set-harness-node", set_node),
     ("remove-harness-node", remove_node),
     ("add-bundle", add_bundle),
     ("set-bundle", set_bundle),
+    ("set-bundle-covering", set_bundle_covering),
     ("remove-bundle", remove_bundle),
     ("split-bundle", split_bundle),
     ("set-bundle-route", set_bundle_route),
@@ -450,6 +457,8 @@ fn add_end(b: &mut Batch<'_>, op: &Op) -> Step {
         housing: None,
         contact: None,
         backshell: None,
+        contacts: BTreeMap::new(),
+        accessories: Vec::new(),
     });
     Ok(())
 }
@@ -529,8 +538,16 @@ fn set_end_parts(b: &mut Batch<'_>, op: &Op) -> Step {
     if let Some(v) = contact {
         target.contact = v;
     }
-    if let Some(v) = backshell {
-        target.backshell = v;
+    match backshell {
+        Some(Some(mpn)) => target.put_accessory(Accessory {
+            kind: AccessoryKind::Backshell,
+            mpn,
+            qty: None,
+        }),
+        Some(None) => target
+            .accessories
+            .retain(|a| a.kind != AccessoryKind::Backshell),
+        None => {}
     }
     Ok(())
 }
@@ -707,6 +724,7 @@ fn add_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
         b: pb,
         length_mm,
         route: None,
+        covering: None,
     });
     Ok(())
 }
@@ -807,6 +825,7 @@ fn split_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
         b: node_id.clone(),
         length_mm: None,
         route: None,
+        covering: old.covering.clone(),
     });
     target.bundles.push(Bundle {
         id: second,
@@ -814,6 +833,7 @@ fn split_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
         b: old.b.clone(),
         length_mm: None,
         route: None,
+        covering: old.covering.clone(),
     });
     if patch {
         for (n, wire) in crossing.into_iter().enumerate() {

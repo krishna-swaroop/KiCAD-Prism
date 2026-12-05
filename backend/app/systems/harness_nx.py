@@ -39,7 +39,8 @@ def _pose(end: Mapping[str, Any]) -> dict[str, list[float]] | None:
 
 
 def connectors(h: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """One entry per port: its connector, parts, pose and cavities with their wires."""
+    """One entry per port: its connector, parts and accessories, pose, and cavities with their wires and
+    each wired cavity's contact."""
 
     out = []
     for end in h.get("ends") or []:
@@ -56,8 +57,11 @@ def connectors(h: Mapping[str, Any]) -> list[dict[str, Any]]:
             "backshell": end.get("backshell"),
             "assembly": end.get("assembly") or None,
             "pose": _pose(end),
+            "accessories": [{"kind": a["kind"], "mpn": a["mpn"], "qty": a["qty"]}
+                            for a in end.get("accessories") or []],
             "cavities": [{
                 "cavity": c["number"], "pin_name": c.get("name"), "net": c.get("net"), "wire": c.get("wire"),
+                "contact": (c.get("contact") or end.get("contact")) if c.get("wire") else None,
             } for c in end.get("cavities") or []],
         })
     return out
