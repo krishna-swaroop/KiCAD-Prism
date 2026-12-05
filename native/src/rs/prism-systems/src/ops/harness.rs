@@ -885,6 +885,7 @@ fn add_wire(b: &mut Batch<'_>, op: &Op) -> Step {
         wire_type: optional(op, "type", mpn("type"))?
             .flatten()
             .or_else(|| harness.defaults.wire_type.clone()),
+        signal: optional(op, "signal", mpn("signal"))?.flatten(),
         cable: None,
         twist: None,
         via: optional(op, "via", |v| vias(harness, v))?
@@ -933,6 +934,9 @@ fn set_wire(b: &mut Batch<'_>, op: &Op) -> Step {
     }
     if let Some(v) = optional(op, "type", mpn("type"))? {
         wire.wire_type = v;
+    }
+    if let Some(v) = optional(op, "signal", mpn("signal"))? {
+        wire.signal = v;
     }
     if let Some(v) = optional(op, "via", |v| vias(harness, v))? {
         wire.via = v.unwrap_or_default();

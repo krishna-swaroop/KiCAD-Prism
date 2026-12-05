@@ -3327,6 +3327,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///    "route",
 ///    "segments",
 ///    "signal",
+///    "signalTyped",
 ///    "type"
 ///  ],
 ///  "properties": {
@@ -3423,8 +3424,12 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///      }
 ///    },
 ///    "signal": {
-///      "description": "The nets' shared short name, else both, else the pin names.",
+///      "description": "The typed signal, else the nets' shared short name, else both, else the pin names.",
 ///      "type": "string"
+///    },
+///    "signalTyped": {
+///      "description": "The signal was typed on the wire (F10).",
+///      "type": "boolean"
 ///    },
 ///    "type": {
 ///      "description": "The wire type MPN; null when unset.",
@@ -3451,8 +3456,11 @@ pub struct SystemHarnessWire {
     pub a: SystemHarnessWireEnd,
     ///The B end.
     pub b: SystemHarnessWireEnd,
-    ///The nets' shared short name, else both, else the pin names.
+    ///The typed signal, else the nets' shared short name, else both, else the pin names.
     pub signal: ::std::string::String,
+    ///The signal was typed on the wire (F10).
+    #[serde(rename = "signalTyped")]
+    pub signal_typed: bool,
     ///The system net id; null when a pin is missing.
     pub net: ::std::option::Option<::std::string::String>,
     ///The gauge; null when unset.

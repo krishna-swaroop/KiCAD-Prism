@@ -7,7 +7,7 @@ import type { ViewHarness, ViewHarnessBomLine, ViewHarnessWireEnd, WireColour } 
 export interface Endpoint {
   /** `J201.1` */
   label: string;
-  /** The pin's net, short, or its name. */
+  /** The wire's typed signal, else the pin's net, short, or its name. */
   signal: string;
   /** The occurrence and connector, for the native tooltip. */
   title: string;
@@ -40,11 +40,11 @@ function key(name: string): string {
   return name.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-function endpoint(at: ViewHarnessWireEnd, occurrence: string): Endpoint {
+function endpoint(at: ViewHarnessWireEnd, occurrence: string, typed: string | null): Endpoint {
   const place = at.termination ? `${at.conn} ${at.termination}` : `${at.conn}.${at.cavity}`;
   return {
     label: place,
-    signal: short(at.pin?.net ?? null) ?? at.pin?.name ?? "",
+    signal: typed ?? short(at.pin?.net ?? null) ?? at.pin?.name ?? "",
     title: `${occurrence} ${place}`,
   };
 }
@@ -54,10 +54,11 @@ export function connRows(shown: ViewHarness): ConnRow[] {
   const assembly = new Map(shown.assemblies.map((a) => [a.id, a.name]));
   return shown.wires.map((w) => {
     const [na, nb] = [short(w.a.pin?.net ?? null), short(w.b.pin?.net ?? null)];
+    const typed = w.signalTyped ? w.signal : null;
     const groups = [...new Set(w.segments.flatMap((s) => (s.assembly ? [assembly.get(s.assembly) ?? s.assembly] : [])))];
     return {
       id: w.id, colour: w.colour, awg: w.awg, part: w.type,
-      from: endpoint(w.a, occurrence.get(w.a.end) ?? w.a.occ), to: endpoint(w.b, occurrence.get(w.b.end) ?? w.b.occ),
+      from: endpoint(w.a, occurrence.get(w.a.end) ?? w.a.occ, typed), to: endpoint(w.b, occurrence.get(w.b.end) ?? w.b.occ, typed),
       cable: w.cable?.label ?? "",
       twisted: w.cable ? shown.wires.flatMap((t) => (t.cable?.id === w.cable?.id && t.id !== w.id ? [t.id] : [])) : [],
       group: groups.join(" + "),

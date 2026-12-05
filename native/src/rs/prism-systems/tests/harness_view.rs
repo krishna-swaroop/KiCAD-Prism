@@ -74,6 +74,25 @@ fn wires_carry_their_pins_signal_route_and_length() {
 }
 
 #[test]
+fn a_typed_signal_names_the_wire_until_it_is_cleared() {
+    let typed = json!([{ "op": "set-wire", "harness": "h1", "id": "w2", "signal": "SENSE" }]);
+    let (doc, sources) = harnessed(typed);
+    assert_eq!(doc["harnesses"][0]["wires"][1]["signal"], "SENSE");
+    let v = view(&doc, &sources);
+    assert_eq!(v["harnesses"][0]["wires"][1]["signal"], "SENSE");
+    assert_eq!(v["harnesses"][0]["wires"][1]["signalTyped"], true);
+    assert_eq!(v["harnesses"][0]["wires"][0]["signalTyped"], false);
+    assert_eq!(v["harnesses"][0]["wires"][0]["signal"], "A_A01");
+    let cleared = json!([
+        { "op": "set-wire", "harness": "h1", "id": "w2", "signal": "SENSE" },
+        { "op": "set-wire", "harness": "h1", "id": "w2", "signal": null },
+    ]);
+    let (doc, sources) = harnessed(cleared);
+    assert!(doc["harnesses"][0]["wires"][1].get("signal").is_none());
+    assert_eq!(view(&doc, &sources)["harnesses"][0]["wires"][1]["signal"], "A_A02 / A_A03");
+}
+
+#[test]
 fn trace_follows_a_net_through_the_harness() {
     let (doc, sources) = harnessed(json!([]));
     let found =

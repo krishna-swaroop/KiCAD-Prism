@@ -14,8 +14,8 @@ export function Heading({ children }: { children: React.ReactNode }) {
 }
 
 /** A text field that applies on Enter or blur when its value changed. */
-export function Field({ label, value, disabled, numeric, onCommit }: {
-  label: string; value: string | number | null | undefined; disabled: boolean; numeric?: boolean;
+export function Field({ label, value, disabled, numeric, placeholder, onCommit }: {
+  label: string; value: string | number | null | undefined; disabled: boolean; numeric?: boolean; placeholder?: string;
   onCommit: (value: string | null) => void;
 }) {
   const shown = value === null || value === undefined ? "" : String(value);
@@ -26,7 +26,7 @@ export function Field({ label, value, disabled, numeric, onCommit }: {
   return (
     <label className="grid grid-cols-3 items-center gap-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <Input key={shown} defaultValue={shown} disabled={disabled} inputMode={numeric ? "decimal" : undefined}
+      <Input key={shown} defaultValue={shown} disabled={disabled} inputMode={numeric ? "decimal" : undefined} placeholder={placeholder}
         className="col-span-2 h-7 text-xs" aria-label={label}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />

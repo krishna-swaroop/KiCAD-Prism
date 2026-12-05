@@ -94,6 +94,8 @@ export interface DocumentHarness {
     awg?: number;
     colour?: WireColour;
     type?: string;
+    /** A typed signal, in place of the one taken from the board nets (F10). */
+    signal?: string;
     /** Its cable and core: `1`… or `S` for the shield (F7). */
     cable?: { cable: string; core: string };
     via?: { node: string; cavity: string }[];
@@ -266,6 +268,8 @@ export interface ViewHarnessWire {
   a: ViewHarnessWireEnd;
   b: ViewHarnessWireEnd;
   signal: string;
+  /** The signal was typed on the wire (F10). */
+  signalTyped?: boolean;
   net: string | null;
   awg: number | null;
   colour: WireColour | null;
