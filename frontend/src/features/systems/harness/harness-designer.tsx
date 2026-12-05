@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import {
-  ChevronLeft, CircleAlert, CircleDot, FlipHorizontal2, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
+  ChevronLeft, CircleAlert, CircleDot, FlipHorizontal2, Group, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
   TableProperties, TriangleAlert, Redo2, Undo2, Waypoints,
 } from "lucide-react";
 
@@ -36,6 +36,7 @@ const TOGGLES: { key: keyof SchematicDisplay; title: string; icon: typeof Networ
   { key: "ids", title: "Show IDs", icon: Hash },
   { key: "warnings", title: "Show warnings", icon: TriangleAlert },
   { key: "pinouts", title: "Pinouts", icon: CircleDot },
+  { key: "groups", title: "Groups", icon: Group },
 ];
 
 const PANEL = "rounded-lg border bg-card shadow-sm";
@@ -167,7 +168,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
   const onApply = history.apply;
   const [shownView, setView] = useState<DesignerView>("schematic");
   const [display, setDisplay] = useState<SchematicDisplay>({
-    pinouts: false, boardSide: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
+    pinouts: false, boardSide: false, groups: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
   });
   const canvas = useRef<CanvasHandle>(null);
   const id = tabs.active;

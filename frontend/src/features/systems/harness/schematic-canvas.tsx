@@ -7,6 +7,7 @@ import { destOps, pasteOps, type CavityRef } from "./destinations";
 import { findingItem } from "./harness-tables";
 import { CanvasMenu, type Menu } from "./canvas-menu";
 import { addWireOp, removeOps } from "./ops";
+import { groupAt } from "./groups";
 import { handleAt, nodeAt, placeOp, related, schematic, spliceAt, waypointAt, wireAt, type Point } from "./schematic";
 import { GRID, insertIndex, nearestSegment, snap, waypointsOp } from "./waypoints";
 import { SchematicSvg, type SchematicDisplay } from "./schematic-svg";
@@ -29,7 +30,7 @@ const CLICK_SLOP = 4;
 
 type Gesture =
   | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
-  | { kind: "move"; end: string; from: Point; origin: Point; moved: boolean }
+  | { kind: "move"; ends: { id: string; origin: Point }[]; from: Point; moved: boolean }
   | { kind: "wire"; from: CavityRef; at: Point }
   | { kind: "bend"; wire: string; index: number; from: Point; origin: Point[]; moved: boolean };
 
@@ -65,19 +66,20 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
   const [fit, setFit] = useState(0);
   const [moved, setMoved] = useState<{ camera: Camera; fit: number } | null>(null);
   const gesture = useRef<Gesture | null>(null);
-  const [drag, setDrag] = useState<{ end: string; at: Point; revision: number } | null>(null);
+  const [drag, setDrag] = useState<{ at: Record<string, Point>; revision: number } | null>(null);
   const [wiring, setWiring] = useState<{ from: CavityRef; start: Point; at: Point } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [bend, setBend] = useState<{ wire: string; points: Point[]; revision: number } | null>(null);
 
-  const movedCard = drag && drag.revision === record.revision ? drag : null;
+  const movedCard = drag && drag.revision === record.revision ? drag.at : null;
   const bent = bend && bend.revision === record.revision ? bend : null;
   const sch = useMemo(() => (harness ? schematic(record.document, harness, shown, {
     destinations: display.destinations, moved: movedCard, bent,
     pinouts: display.pinouts && !display.destinations ? (display.boardSide ? "board" : "mating") : null,
+    groups: display.groups && !display.destinations,
   }) : null),
-    [record.document, harness, shown, display.destinations, display.pinouts, display.boardSide, movedCard, bent]);
+    [record.document, harness, shown, display.destinations, display.pinouts, display.boardSide, display.groups, movedCard, bent]);
   const warnings = useMemo(() => warningsOf(findings, harnessId), [findings, harnessId]);
 
   useEffect(() => {
@@ -196,16 +198,23 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     if (splice) {
       onSelect(splice.id);
       gesture.current = canEdit
-        ? { kind: "move", end: splice.id, from: at, origin: { x: splice.x, y: splice.y }, moved: false }
+        ? { kind: "move", ends: [{ id: splice.id, origin: { x: splice.x, y: splice.y } }], from: at, moved: false }
         : { kind: "pan", from: screen, camera, moved: true };
       return;
     }
     const wire = display.destinations ? null : wireAt(sch, at);
+    const group = canEdit ? groupAt(sch.groups, at) : null;
+    if (group) {
+      const members = new Set(group.ends);
+      const origins = sch.nodes.flatMap((n) => (members.has(n.end) ? [{ id: n.end, origin: { x: n.x, y: n.y } }] : []));
+      gesture.current = { kind: "move", ends: origins, from: at, moved: false };
+      return;
+    }
     const card = nodeAt(sch, at);
     if (card) {
       onSelect(card.row?.wire && !display.destinations && handle ? card.row.wire : card.node.end);
       gesture.current = canEdit
-        ? { kind: "move", end: card.node.end, from: at, origin: { x: card.node.x, y: card.node.y }, moved: false }
+        ? { kind: "move", ends: [{ id: card.node.end, origin: { x: card.node.x, y: card.node.y } }], from: at, moved: false }
         : { kind: "pan", from: screen, camera, moved: true };
       return;
     }
@@ -238,7 +247,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       const dy = at.y - g.from.y;
       if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
       g.moved = true;
-      setDrag({ end: g.end, at: { x: Math.round((g.origin.x + dx) / 10) * 10, y: Math.round((g.origin.y + dy) / 10) * 10 }, revision: record.revision });
+      setDrag({ at: Object.fromEntries(g.ends.map((e) => [e.id, snap({ x: e.origin.x + dx, y: e.origin.y + dy })])), revision: record.revision });
     } else if (g.kind === "bend" && camera) {
       const dx = at.x - g.from.x;
       const dy = at.y - g.from.y;
@@ -262,7 +271,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       return;
     }
     if (g.kind === "pan" && !g.moved) onSelect(null);
-    if (g.kind === "move" && g.moved && drag) void onApply([placeOp(record.document, harnessId, g.end, drag.at)]);
+    if (g.kind === "move" && g.moved && drag) void onApply(Object.entries(drag.at).map(([id, to]) => placeOp(record.document, harnessId, id, to)));
     if (g.kind === "bend" && g.moved && bend) void onApply([waypointsOp(record.document, harnessId, g.wire, bend.points)]);
   };
 
