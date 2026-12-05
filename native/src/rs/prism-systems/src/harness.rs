@@ -215,7 +215,19 @@ pub enum NodeKind {
     Splice,
 }
 
-/// A breakout or a patch connector.
+impl NodeKind {
+    /// As the view names it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Breakout => "breakout",
+            Self::Patch => "patch",
+            Self::Splice => "splice",
+        }
+    }
+}
+
+/// A breakout, a patch connector or a splice.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Node {
     pub id: String,

@@ -691,24 +691,13 @@ impl Pass<'_, '_, '_> {
                 };
                 HarnessNodeOut {
                     id: n.id.clone(),
-                    kind: match n.kind {
-                        NodeKind::Patch => "patch",
-                        NodeKind::Breakout => "breakout",
-                        NodeKind::Splice => "splice",
-                    },
+                    kind: n.kind.name(),
                     name: n.name.clone(),
                     ways: n.ways,
                     plug: n.plug.clone(),
                     receptacle: n.receptacle.clone(),
                     mpn: n.mpn.clone(),
-                    used: if n.kind == NodeKind::Splice {
-                        meeting
-                    } else {
-                        h.wires
-                            .iter()
-                            .filter(|w| w.via.iter().any(|v| v.node == n.id))
-                            .count()
-                    },
+                    used: splices::used(h, n, meeting),
                     assemblies,
                 }
             })

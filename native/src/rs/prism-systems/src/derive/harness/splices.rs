@@ -19,3 +19,15 @@ impl Splices {
         }
     }
 }
+
+/// Wires meeting at a splice, else wires through the node (a patch's used cavities).
+pub(super) fn used(h: &crate::harness::Harness, n: &Node, meeting: usize) -> usize {
+    if n.kind == crate::harness::NodeKind::Splice {
+        meeting
+    } else {
+        h.wires
+            .iter()
+            .filter(|w| w.via.iter().any(|v| v.node == n.id))
+            .count()
+    }
+}

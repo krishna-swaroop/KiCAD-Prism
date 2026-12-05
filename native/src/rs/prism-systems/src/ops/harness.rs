@@ -10,6 +10,7 @@ use serde_json::Value;
 use wiring::{autowire, colour_wires};
 
 mod cables;
+mod nodes;
 mod route;
 mod splices;
 mod wiring;
@@ -608,40 +609,8 @@ fn node_at(harness: &Harness, op: &Op) -> Step<usize> {
 fn set_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = harness_at(b, op)?;
     let node = node_at(&b.doc.harnesses[at], op)?;
-    let patch = b.doc.harnesses[at].nodes[node].kind == NodeKind::Patch;
-    let new_name = op
-        .contains_key("name")
-        .then(|| name(op, "name"))
-        .transpose()?;
-    let new_ways = optional(op, "ways", ways)?;
-    let plug = optional(op, "plug", mpn("plug"))?;
-    let receptacle = optional(op, "receptacle", mpn("receptacle"))?;
-    let part = optional(op, "mpn", mpn("mpn"))?;
-    if part.is_some() && b.doc.harnesses[at].nodes[node].kind != NodeKind::Splice {
-        return Err(reject("not-a-splice", "only a splice has an mpn"));
-    }
-    if !patch && (new_ways.is_some() || plug.is_some() || receptacle.is_some()) {
-        return Err(reject(
-            "not-a-patch",
-            "only a patch connector has ways, a plug and a receptacle",
-        ));
-    }
-    let target = &mut b.doc.harnesses[at].nodes[node];
-    if let Some(v) = new_name {
-        target.name = v;
-    }
-    if let Some(v) = new_ways {
-        target.ways = v;
-    }
-    if let Some(v) = plug {
-        target.plug = v;
-    }
-    if let Some(v) = receptacle {
-        target.receptacle = v;
-    }
-    if let Some(v) = part {
-        target.mpn = v;
-    }
+    let edit = nodes::NodeEdit::read(op, b.doc.harnesses[at].nodes[node].kind)?;
+    edit.apply(&mut b.doc.harnesses[at].nodes[node]);
     within_ways(&b.doc.harnesses[at])
 }
 
@@ -666,37 +635,23 @@ fn remove_node(b: &mut Batch<'_>, op: &Op) -> Step {
     let dissolve = harness.nodes[node].kind != NodeKind::Patch && touching.len() == 2 && !through;
     let leaf = harness.nodes[node].kind == NodeKind::Splice && touching.len() == 1;
     if !dissolve {
-        in_use(
-            &point_users(harness, &id)
-                .into_iter()
-                .filter(|u| !leaf || *u != harness.bundles[touching[0]].id)
-                .collect::<Vec<_>>(),
-        )?;
+        let dead_end = leaf.then(|| harness.bundles[touching[0]].id.clone());
+        in_use(&nodes::users_but(
+            point_users(harness, &id),
+            dead_end.as_deref(),
+        ))?;
     }
     let harness_pose = harness.nodes[node].pose;
     let mut retired = vec![id.clone()];
     if dissolve {
-        let (keep, gone) = (touching[0], touching[1]);
-        let other = |bundle: &Bundle| {
-            if bundle.a == id {
-                bundle.b.clone()
-            } else {
-                bundle.a.clone()
-            }
-        };
-        let bundles = &mut b.doc.harnesses[at].bundles;
-        let far = other(&bundles[gone]);
-        let near = other(&bundles[keep]);
-        let length = bundles[keep]
-            .length_mm
-            .zip(bundles[gone].length_mm)
-            .map(|(x, y)| x + y);
-        let joined = route::joined(&bundles[keep], &bundles[gone], &id, harness_pose);
-        bundles[keep].a = near;
-        bundles[keep].b = far;
-        bundles[keep].length_mm = length;
-        bundles[keep].route = joined;
-        retired.push(bundles.remove(gone).id);
+        retired.push(nodes::join_through(
+            b,
+            at,
+            &id,
+            touching[0],
+            touching[1],
+            harness_pose,
+        ));
     }
     if leaf {
         retired.push(b.doc.harnesses[at].bundles.remove(touching[0]).id);
