@@ -7,14 +7,18 @@ use super::nets::Union;
 use super::route::{self, Bodies, Lengths, Routed, lengths, source};
 use super::{Context, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{Harness, HarnessEnd, NodeKind, Wire, WireEnd, route};
+use crate::harness::{Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
     Action, AssemblyOut, BomLine, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut,
     OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
 };
-use crate::text::{connected, short, token};
+use crate::text::{connected, short};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
+
+mod checks;
+
+use checks::{gauges, overlaps, subport_pins, untwisted};
 
 /// Examples a grouped finding names before counting the rest.
 const EXAMPLES: usize = 3;
@@ -26,6 +30,7 @@ pub(crate) fn harnesses(
     union: &mut Union,
     bodies: &Bodies,
 ) -> Vec<HarnessOut> {
+    overlaps(cx, findings);
     cx.document
         .harnesses
         .iter()
@@ -271,8 +276,8 @@ fn wire_end(
     let e = h.end(&end.end);
     WireEndOut {
         end: end.end.clone(),
-        occ: e.map(|e| e.occ.clone()).unwrap_or_default(),
-        conn: e.map(|e| e.conn.clone()).unwrap_or_default(),
+        occ: e.and_then(|e| e.occ.clone()).unwrap_or_default(),
+        conn: e.and_then(|e| e.conn.clone()).unwrap_or_default(),
         cavity: end.cavity.clone(),
         pin: pin(connectors.get(&end.end).copied().flatten(), &end.cavity).map(PinOut::from),
     }
@@ -285,6 +290,8 @@ struct Pass<'a, 'f, 'u> {
     findings: &'a mut Findings<'f>,
     union: &'u mut Union,
     connectors: HashMap<String, Option<&'a Connector>>,
+    /// Per end bound to a sub-port, the pins its cavities may use.
+    subpins: HashMap<String, &'a [String]>,
     asm: Assemblies,
     routed: HashMap<String, Routed>,
     lengths: Lengths,
@@ -314,16 +321,27 @@ impl Pass<'_, '_, '_> {
     fn ends(&mut self) -> Vec<HarnessEndOut> {
         let (cx, h) = (self.cx, self.h);
         let mut out = Vec::new();
-        for end in &h.ends {
-            let (conn, status) = connector(cx, &end.occ, &end.conn);
+        for (index, end) in h.ends.iter().enumerate() {
+            let side = h.side(index);
+            let Some((occ, conn_name)) = end.bound() else {
+                self.connectors.insert(end.id.clone(), None);
+                let message = format!("{}: {} is not bound to a connector", h.name, end.id);
+                self.add(
+                    "harness.end-unbound",
+                    Severity::Warning,
+                    &format!("{}/{}", h.id, end.id),
+                    message,
+                );
+                out.push(self.end_out(end, side, None, "unbound", PartProposals::default()));
+                continue;
+            };
+            if let Some(pins) = end.subport.as_deref().and_then(|s| subport_pins(cx, s)) {
+                self.subpins.insert(end.id.clone(), pins);
+            }
+            let (conn, status) = connector(cx, occ, conn_name);
             self.connectors.insert(end.id.clone(), conn);
             if status == "missing" {
-                let message = format!(
-                    "{}: {} has no connector {}",
-                    h.name,
-                    cx.name(&end.occ),
-                    end.conn
-                );
+                let message = format!("{}: {} has no connector {conn_name}", h.name, cx.name(occ),);
                 self.add(
                     "harness.end-missing",
                     Severity::Error,
@@ -333,7 +351,7 @@ impl Pass<'_, '_, '_> {
             }
             let proposals = proposals(cx, end, conn);
             self.part_findings(end, conn, &proposals);
-            out.push(self.end_out(end, conn, status, proposals));
+            out.push(self.end_out(end, side, conn, status, proposals));
         }
         out
     }
@@ -347,7 +365,8 @@ impl Pass<'_, '_, '_> {
         proposals: &PartProposals,
     ) {
         let h = self.h;
-        let label = format!("{} {}", self.cx.name(&end.occ), end.conn);
+        let (occ, conn_name) = end.bound().unwrap_or_default();
+        let label = format!("{} {conn_name}", self.cx.name(occ));
         let subject = format!("{}/{}", h.id, end.id);
         let fix = |housing: Option<&String>, contact: Option<&String>| {
             let mut op = json!({ "op": "set-harness-end-parts", "harness": h.id, "end": end.id });
@@ -410,10 +429,12 @@ impl Pass<'_, '_, '_> {
     fn end_out(
         &self,
         end: &HarnessEnd,
+        side: Side,
         conn: Option<&Connector>,
         status: &'static str,
         proposals: PartProposals,
     ) -> HarnessEndOut {
+        let allowed = self.subpins.get(&end.id).copied();
         let part = conn.and_then(|c| self.cx.part(c));
         let wire_on = |cavity: &str| {
             self.h
@@ -428,9 +449,15 @@ impl Pass<'_, '_, '_> {
         };
         HarnessEndOut {
             id: end.id.clone(),
-            occ: end.occ.clone(),
-            occurrence: self.cx.name(&end.occ),
-            conn: end.conn.clone(),
+            occ: end.occ.clone().unwrap_or_default(),
+            occurrence: end
+                .occ
+                .as_deref()
+                .map(|o| self.cx.name(o))
+                .unwrap_or_default(),
+            conn: end.conn.clone().unwrap_or_default(),
+            subport: end.subport.clone(),
+            side: side.name(),
             status,
             mpn: conn.and_then(|c| c.mpn.clone()).filter(|m| !m.is_empty()),
             mount: conn
@@ -445,6 +472,7 @@ impl Pass<'_, '_, '_> {
                 .map(|c| {
                     c.pins
                         .iter()
+                        .filter(|p| allowed.is_none_or(|a| a.contains(&p.number)))
                         .map(|p| CavityOut {
                             pin: p.into(),
                             wire: wire_on(&p.number),
@@ -468,6 +496,19 @@ impl Pass<'_, '_, '_> {
             let message = format!("{}: {end} has no pin {}", self.h.name, listed(cavities));
             self.add(
                 "harness.cavity-unknown",
+                Severity::Error,
+                &format!("{hid}/{end}"),
+                message,
+            );
+        }
+        for (end, cavities) in &tally.outside {
+            let message = format!(
+                "{}: {end} pin {} is outside its sub-port",
+                self.h.name,
+                listed(cavities)
+            );
+            self.add(
+                "harness.cavity-outside-subport",
                 Severity::Error,
                 &format!("{hid}/{end}"),
                 message,
@@ -514,6 +555,19 @@ impl Pass<'_, '_, '_> {
         let (ca, cb) = (conn(&wire.a.end), conn(&wire.b.end));
         let (pa, pb) = (pin(ca, &wire.a.cavity), pin(cb, &wire.b.cavity));
         tally.pins([(&wire.a, ca, pa), (&wire.b, cb, pb)]);
+        for end in [&wire.a, &wire.b] {
+            if self
+                .subpins
+                .get(&end.end)
+                .is_some_and(|pins| !pins.contains(&end.cavity))
+            {
+                tally
+                    .outside
+                    .entry(end.end.clone())
+                    .or_default()
+                    .push(end.cavity.clone());
+            }
+        }
         let net = self.join(wire, pa, pb, tally);
         let path = route(&h.bundles, &wire.a.end, &wire.b.end);
         let segments = match path.as_deref() {
@@ -564,7 +618,8 @@ impl Pass<'_, '_, '_> {
     ) -> Option<String> {
         let (ea, eb) = (self.h.end(&wire.a.end)?, self.h.end(&wire.b.end)?);
         let (pa, pb) = (pa?, pb?);
-        let (na, nb) = (node(&ea.occ, &ea.conn, pa), node(&eb.occ, &eb.conn, pb));
+        let ((oa, ca), (ob, cb)) = (ea.bound()?, eb.bound()?);
+        let (na, nb) = (node(oa, ca, pa), node(ob, cb, pb));
         self.union.union(&na, &nb);
         let (xa, xb) = (pa.net.as_deref(), pb.net.as_deref());
         if connected(xa) && connected(xb) && short(xa.unwrap_or("")) != short(xb.unwrap_or("")) {
@@ -659,6 +714,7 @@ impl Pass<'_, '_, '_> {
 #[derive(Default)]
 struct Tally {
     unknown: BTreeMap<String, Vec<String>>,
+    outside: BTreeMap<String, Vec<String>>,
     dnc: BTreeMap<String, Vec<String>>,
     renamed: Vec<String>,
     unrouted: Vec<String>,
@@ -699,6 +755,7 @@ fn harness(
         findings,
         union,
         connectors: HashMap::new(),
+        subpins: HashMap::new(),
         asm: assemblies(h),
         routed,
         lengths,
@@ -751,79 +808,6 @@ pub(crate) fn leg(signal: &str) -> Option<(String, usize)> {
             upper.strip_suffix(n).map(|stem| (stem.to_owned(), 1))
         }
     })
-}
-
-fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<'_>) {
-    let mut legs: BTreeMap<(String, String, String), [Option<&WireOut>; 2]> = BTreeMap::new();
-    for w in wires {
-        let Some((stem, side)) = leg(&w.signal) else {
-            continue;
-        };
-        let (x, y) = if w.a.end <= w.b.end {
-            (w.a.end.clone(), w.b.end.clone())
-        } else {
-            (w.b.end.clone(), w.a.end.clone())
-        };
-        legs.entry((stem, x, y)).or_default()[side] = Some(w);
-    }
-    let hid = h.id.as_str();
-    for ((stem, _, _), pair) in legs {
-        let [Some(p), Some(n)] = pair else {
-            continue;
-        };
-        if p.twist.is_some() && p.twist == n.twist {
-            continue;
-        }
-        let op =
-            json!({ "op": "twist-wires", "harness": hid, "wires": [p.id, n.id], "twist": stem });
-        findings.add_with(
-            ("harness.pair-untwisted", Severity::Info),
-            &format!("{hid}/{}", token(&stem)),
-            format!("{}: {stem} ({}, {}) is not twisted", h.name, p.id, n.id),
-            [hid],
-            Some(Action::Op(OpAction {
-                kind: "twist-wires",
-                op,
-            })),
-        );
-    }
-}
-
-/// Per end, the wires whose gauge is outside the end's contact's range.
-fn gauges(cx: &Context<'_>, h: &Harness, wires: &[WireOut], findings: &mut Findings<'_>) {
-    for end in &h.ends {
-        let Some((thick, thin)) = end
-            .contact
-            .as_deref()
-            .and_then(|c| cx.catalog.by_mpn(c))
-            .and_then(|p| p.harness.as_ref()?.gauges())
-        else {
-            continue;
-        };
-        let outside: Vec<String> = wires
-            .iter()
-            .filter(|w| w.a.end == end.id || w.b.end == end.id)
-            .filter_map(|w| {
-                w.awg
-                    .filter(|g| !(thick..=thin).contains(g))
-                    .map(|g| format!("{} {g} AWG", w.id))
-            })
-            .collect();
-        if !outside.is_empty() {
-            let contact = end.contact.as_deref().unwrap_or_default();
-            findings.add(
-                "harness.gauge-out-of-range",
-                Severity::Error,
-                &format!("{}/{}", h.id, end.id),
-                format!(
-                    "{}: {contact} takes {thick}–{thin} AWG: {}",
-                    h.name,
-                    listed(&outside)
-                ),
-                [h.id.as_str()],
-            );
-        }
-    }
 }
 
 /// One BOM line's identity and amount.

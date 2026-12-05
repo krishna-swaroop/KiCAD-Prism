@@ -88,7 +88,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
   const node = harness.nodes.find((n) => n.id === item);
   const bundle = harness.bundles.find((b) => b.id === item);
   const wire = harness.wires.find((w) => w.id === item);
-  const title = end ? `${end.id.toUpperCase()} · ${names.get(end.occ) ?? end.occ} ${end.conn}`
+  const title = end ? (end.occ ? `${end.id.toUpperCase()} · ${names.get(end.occ) ?? end.occ} ${end.conn}` : end.id.toUpperCase())
     : node ? node.name || node.id : bundle ? bundle.id : wire ? wire.id : harness.name;
 
   let body: React.ReactNode;

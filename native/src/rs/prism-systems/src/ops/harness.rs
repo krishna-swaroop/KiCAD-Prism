@@ -2,7 +2,7 @@
 
 use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
-    Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Via, Wire, WireEnd, route,
+    Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side, Via, Wire, WireEnd, route,
 };
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
@@ -18,11 +18,14 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 22] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 25] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
     ("add-harness-end", add_end),
+    ("bind-harness-end", bind_end),
+    ("unbind-harness-end", unbind_end),
+    ("set-harness-end", set_end),
     ("set-harness-end-parts", set_end_parts),
     ("remove-harness-end", remove_end),
     ("add-harness-node", add_node),
@@ -362,43 +365,111 @@ fn remove_harness(b: &mut Batch<'_>, op: &Op) -> Step {
 
 // ------------------------------------------------------------------ ends
 
-fn add_end(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = harness_at(b, op)?;
-    let id = inner_id(&b.doc.harnesses[at], op.get("id"))?;
-    let occ = b.doc.occurrences[super::position(&b.doc.occurrences, op.get("occ"), "occurrence")?]
-        .id
-        .clone();
-    let conn = text(op.get("conn"), "conn", MAX_NAME)?;
-    let taken = b.doc.harnesses.iter().find_map(|h| {
-        h.ends
-            .iter()
-            .find(|e| e.occ == occ && e.conn == conn)
-            .map(|e| format!("{}/{}", h.id, e.id))
-    });
-    if let Some(user) = taken {
-        return Err(reject(
-            "conn-used",
-            format!("{occ}/{conn} already ends harness {user}"),
-        ));
+/// `{occ, conn, subport?}` of `op` as a binding for end `end` of harness `at` (D-H1).
+/// A connector ends one harness end, unless every end on it binds its own sub-port
+/// (D-H11); a B2B-mated connector ends none.
+fn binding(b: &Batch<'_>, at: usize, end: Option<&str>, op: &Op) -> Step<super::End> {
+    let wanted = b.end(Some(&Value::Object(op.clone())), "end", false)?;
+    let me = (b.doc.harnesses[at].id.as_str(), end);
+    for h in &b.doc.harnesses {
+        for e in &h.ends {
+            if (h.id.as_str(), Some(e.id.as_str())) == me
+                || e.bound() != Some((wanted.occ.as_str(), wanted.conn.as_str()))
+            {
+                continue;
+            }
+            let shared = matches!((&e.subport, &wanted.subport), (Some(x), Some(y)) if x != y);
+            if !shared {
+                return Err(reject(
+                    "conn-used",
+                    format!(
+                        "{}/{} already ends harness {}/{}; harnesses share a connector through distinct sub-ports",
+                        wanted.occ, wanted.conn, h.id, e.id
+                    ),
+                ));
+            }
+        }
     }
-    let mated =
-        b.doc.connections.iter().find(|c| {
-            c.kind == "b2b" && [&c.a, &c.b].iter().any(|e| e.occ == occ && e.conn == conn)
-        });
+    let mated = b.doc.connections.iter().find(|c| {
+        c.kind == "b2b"
+            && [&c.a, &c.b]
+                .iter()
+                .any(|e| (&e.occ, &e.conn) == (&wanted.occ, &wanted.conn))
+    });
     if let Some(mate) = mated {
         return Err(reject(
             "conn-used",
-            format!("{occ}/{conn} is mated by {}", mate.id),
+            format!("{}/{} is mated by {}", wanted.occ, wanted.conn, mate.id),
         ));
     }
+    Ok(wanted)
+}
+
+fn side(op: &Op) -> Step<Option<Option<Side>>> {
+    optional(op, "side", |v| match v.as_str() {
+        Some("left") => Ok(Side::Left),
+        Some("right") => Ok(Side::Right),
+        _ => Err(reject("invalid", "side must be left or right")),
+    })
+}
+
+fn add_end(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = harness_at(b, op)?;
+    let id = inner_id(&b.doc.harnesses[at], op.get("id"))?;
+    let bound = if op.get("occ").is_some_and(|v| !v.is_null()) {
+        Some(binding(b, at, None, op)?)
+    } else {
+        None
+    };
+    let side = side(op)?.flatten();
     b.doc.harnesses[at].ends.push(HarnessEnd {
         id,
-        occ,
-        conn,
+        occ: bound.as_ref().map(|e| e.occ.clone()),
+        conn: bound.as_ref().map(|e| e.conn.clone()),
+        subport: bound.and_then(|e| e.subport),
+        side,
         housing: None,
         contact: None,
         backshell: None,
     });
+    Ok(())
+}
+
+/// Wire a port to a connector or sub-port (D-H1). Wires keep their cavities; a cavity the
+/// new connector lacks is a finding.
+fn bind_end(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = harness_at(b, op)?;
+    let end = end_at(&b.doc.harnesses[at], op)?;
+    let id = b.doc.harnesses[at].ends[end].id.clone();
+    let wanted = binding(b, at, Some(&id), op)?;
+    let target = &mut b.doc.harnesses[at].ends[end];
+    target.occ = Some(wanted.occ);
+    target.conn = Some(wanted.conn);
+    target.subport = wanted.subport;
+    Ok(())
+}
+
+/// Leave a port unwired. Its wires stay, waiting for the next binding.
+fn unbind_end(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = harness_at(b, op)?;
+    let end = end_at(&b.doc.harnesses[at], op)?;
+    let target = &mut b.doc.harnesses[at].ends[end];
+    if target.bound().is_none() {
+        return Err(reject("not-bound", format!("{} is not bound", target.id)));
+    }
+    target.occ = None;
+    target.conn = None;
+    target.subport = None;
+    Ok(())
+}
+
+fn set_end(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = harness_at(b, op)?;
+    let end = end_at(&b.doc.harnesses[at], op)?;
+    let Some(side) = side(op)? else {
+        return Err(reject("invalid", "name side: left, right or null"));
+    };
+    b.doc.harnesses[at].ends[end].side = side;
     Ok(())
 }
 
@@ -880,7 +951,7 @@ pub(super) fn ends_on(b: &Batch<'_>, occ: &str) -> Vec<String> {
         .flat_map(|h| {
             h.ends
                 .iter()
-                .filter(|e| e.occ == occ)
+                .filter(|e| e.occ.as_deref() == Some(occ))
                 .map(move |e| format!("{}/{}", h.id, e.id))
         })
         .collect()

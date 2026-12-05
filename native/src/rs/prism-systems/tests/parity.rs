@@ -263,7 +263,9 @@ fn run_apply(case: &Value, failures: &mut Vec<String>) {
 /// connector; D35 makes a named end a connector, so `mate.end-missing` is gone. `ops-47`
 /// (P1-14, `tests/suggestions.rs`): `accept-suggestions` was refused until P1-14. `ops-48`
 /// (P1-15, `tests/subports.rs`): `accept-subport-suggestion` was refused until P1-15.
-const SUPERSEDED: [&str; 3] = ["not-a-connector", "ops-47", "ops-48"];
+/// `ops-54` (HB-1, `tests/harness_ports.rs`): `connect` kind `harness` is gone (D-H2), so
+/// its refusal names the harness block instead.
+const SUPERSEDED: [&str; 4] = ["not-a-connector", "ops-47", "ops-48", "ops-54"];
 
 #[test]
 fn every_python_case_gives_the_same_answer() {

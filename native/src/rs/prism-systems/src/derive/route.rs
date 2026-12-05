@@ -132,7 +132,8 @@ fn round(v: f64) -> f64 {
 /// node at its pose.
 fn anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option<Vec3> {
     if let Some(end) = h.end(point) {
-        return bodies.connector_origin(cx, &end.occ, &end.conn);
+        let (occ, conn) = end.bound()?;
+        return bodies.connector_origin(cx, occ, conn);
     }
     h.node(point)?.pose.map(|p| [p.x, p.y, p.z])
 }
@@ -148,7 +149,10 @@ fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
     }
     ids.into_iter()
         .map(|id| match (h.end(id), h.node(id)) {
-            (Some(end), _) => format!("{} {}", cx.name(&end.occ), end.conn),
+            (Some(end), _) => match end.bound() {
+                Some((occ, conn)) => format!("{} {conn}", cx.name(occ)),
+                None => end.id.clone(),
+            },
             (None, Some(node)) if !node.name.is_empty() => node.name.clone(),
             _ => id.to_owned(),
         })

@@ -361,7 +361,12 @@ pub struct HarnessEndOut {
     pub occ: String,
     pub occurrence: String,
     pub conn: String,
-    /// `ok`, `missing` (no such connector) or `unknown` (the source is not ready).
+    /// The sub-port the end binds, when it binds one (D-H11).
+    pub subport: Option<String>,
+    /// The block side the port sits on: `left` or `right`.
+    pub side: &'static str,
+    /// `ok`, `missing` (no such connector), `unknown` (the source is not ready) or
+    /// `unbound` (a port wired to nothing, D-H1).
     pub status: &'static str,
     pub mpn: Option<String>,
     pub mount: Option<String>,
@@ -371,7 +376,7 @@ pub struct HarnessEndOut {
     /// Catalog proposals for the parts (D40), best first.
     pub proposals: PartProposals,
     pub assembly: String,
-    /// Every pin of the connector, with the wire on its cavity.
+    /// Every pin of the connector, or of its sub-port, with the wire on its cavity.
     pub cavities: Vec<CavityOut>,
 }
 

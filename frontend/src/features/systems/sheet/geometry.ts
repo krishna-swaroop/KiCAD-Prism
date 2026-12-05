@@ -428,7 +428,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
   const cables: SheetCable[] = [];
   for (const harness of document.harnesses ?? []) {
-    const ends = harness.ends.flatMap((e) => pins.get(connectorKey(e.occ, e.conn)) ?? []);
+    const ends = harness.ends.flatMap((e) => (e.occ && e.conn ? pins.get(connectorKey(e.occ, e.conn)) : null) ?? []);
     if (!ends.length) continue;
     const mark = {
       x: snap(ends.reduce((sum, p) => sum + p.end.x, 0) / ends.length),
