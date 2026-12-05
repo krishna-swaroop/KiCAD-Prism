@@ -3,7 +3,7 @@
 use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
     Accessory, AccessoryKind, Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side,
-    Via, Wire, WireEnd, route,
+    Termination, Via, Wire, WireEnd, route,
 };
 use cables::{make_cable, remove_cable, set_cable, set_wire_cable};
 use parts::{set_bundle_covering, set_cavity_contact, set_end_accessory};
@@ -224,7 +224,7 @@ fn wire_end(harness: &Harness, value: Option<&Value>, field: &str) -> Step<WireE
         }
         return Ok(WireEnd {
             end: end.to_owned(),
-            cavity: String::new(),
+            ..WireEnd::default()
         });
     }
     if harness.end(end).is_none() {
@@ -233,9 +233,29 @@ fn wire_end(harness: &Harness, value: Option<&Value>, field: &str) -> Step<WireE
             format!("{} has no end {end:?}", harness.id),
         ));
     }
+    if let Some(term) = object.get("termination").filter(|t| !t.is_null()) {
+        let termination = term.as_str().and_then(Termination::parse).ok_or_else(|| {
+            reject(
+                "invalid",
+                format!("{field}.termination must be backshell or open"),
+            )
+        })?;
+        if object.get("cavity").is_some_and(|c| !c.is_null()) {
+            return Err(reject(
+                "invalid",
+                format!("{field}: name a cavity or a termination, not both"),
+            ));
+        }
+        return Ok(WireEnd {
+            end: end.to_owned(),
+            cavity: String::new(),
+            termination: Some(termination),
+        });
+    }
     Ok(WireEnd {
         end: end.to_owned(),
         cavity: cavity_text(object.get("cavity"), &format!("{field}.cavity"))?,
+        termination: None,
     })
 }
 

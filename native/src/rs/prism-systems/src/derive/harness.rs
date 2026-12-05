@@ -2,10 +2,10 @@
 //! and length; assemblies cut at patch connectors; the BOM; and the findings, at most one
 //! per harness or per end, never one per pin.
 
+use super::Context;
 use super::findings::Findings;
-use super::nets::{SPLICE, Union};
+use super::nets::Union;
 use super::route::{self, Bodies, Lengths, Routed, lengths, source};
-use super::{Context, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{AccessoryKind, Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
@@ -23,6 +23,7 @@ mod cables;
 mod checks;
 mod parts;
 mod splices;
+mod terminations;
 
 use bom::bom;
 use checks::{gauges, overlaps, subport_pins, untwisted};
@@ -286,6 +287,7 @@ fn wire_end(
         occ: e.and_then(|e| e.occ.clone()).unwrap_or_default(),
         conn: e.and_then(|e| e.conn.clone()).unwrap_or_default(),
         cavity: end.cavity.clone(),
+        termination: end.termination,
         pin: pin(connectors.get(&end.end).copied().flatten(), &end.cavity).map(PinOut::from),
     }
 }
@@ -571,6 +573,22 @@ impl Pass<'_, '_, '_> {
             &tally.bypassed,
             |l| format!("{l} pass a patch connector without a cavity"),
         );
+        let ends = terminations::check(self.h);
+        self.listed(
+            "harness.wire-floating",
+            Severity::Warning,
+            &ends.floating,
+            |l| format!("{l} float at both ends"),
+        );
+        self.listed("harness.wire-open", Severity::Info, &ends.loose, |l| {
+            format!("{l} end open")
+        });
+        self.listed(
+            "harness.backshell-missing",
+            Severity::Warning,
+            &ends.bare,
+            |l| format!("{l} land on a backshell with no part"),
+        );
         wires
     }
 
@@ -580,7 +598,10 @@ impl Pass<'_, '_, '_> {
         let (ca, cb) = (conn(&wire.a.end), conn(&wire.b.end));
         let (pa, pb) = (pin(ca, &wire.a.cavity), pin(cb, &wire.b.cavity));
         tally.pins([(&wire.a, ca, pa), (&wire.b, cb, pb)]);
-        for end in [&wire.a, &wire.b] {
+        for end in [&wire.a, &wire.b]
+            .into_iter()
+            .filter(|e| e.termination.is_none())
+        {
             if self
                 .subpins
                 .get(&end.end)
@@ -642,13 +663,12 @@ impl Pass<'_, '_, '_> {
         tally: &mut Tally,
     ) -> Option<String> {
         let h = self.h;
-        let side = |end: &WireEnd, pin: Option<&Pin>| -> Option<(String, bool)> {
-            if h.is_splice(&end.end) {
-                return Some((format!("{SPLICE}{}/{}", h.id, end.end), true));
-            }
-            let (occ, conn) = h.end(&end.end)?.bound()?;
-            Some((node(occ, conn, pin?), false))
-        };
+        let side = |end: &WireEnd, pin: Option<&Pin>| terminations::net_node(h, end, pin);
+        if let Some((end, pin)) = terminations::open_far(wire, pa, pb) {
+            let (node, _) = side(end, pin).filter(|(_, v)| !v)?;
+            self.union.find(&node);
+            return Some(node);
+        }
         let ((na, sa), (nb, _)) = (side(&wire.a, pa)?, side(&wire.b, pb)?);
         self.union.union(&na, &nb);
         let (Some(pa), Some(pb)) = (pa, pb) else {
@@ -775,7 +795,7 @@ struct Tally {
 
 impl Tally {
     fn pins(&mut self, ends: [(&WireEnd, Option<&Connector>, Option<&Pin>); 2]) {
-        for (end, conn, p) in ends {
+        for (end, conn, p) in ends.into_iter().filter(|(e, ..)| e.termination.is_none()) {
             if conn.is_some() && p.is_none() {
                 self.unknown
                     .entry(end.end.clone())

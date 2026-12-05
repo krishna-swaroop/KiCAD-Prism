@@ -3188,6 +3188,79 @@ pub struct SystemHarnessSegmentPoint {
     ///The cavity.
     pub cavity: ::std::string::String,
 }
+///A wire end that takes no cavity.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire end that takes no cavity.",
+///  "type": "string",
+///  "enum": [
+///    "backshell",
+///    "open"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessTermination {
+    #[serde(rename = "backshell")]
+    Backshell,
+    #[serde(rename = "open")]
+    Open,
+}
+impl ::std::fmt::Display for SystemHarnessTermination {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Backshell => f.write_str("backshell"),
+            Self::Open => f.write_str("open"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessTermination {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "backshell" => Ok(Self::Backshell),
+            "open" => Ok(Self::Open),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///A wire from cavity to cavity.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3370,11 +3443,12 @@ pub struct SystemHarnessWire {
 ///    "conn",
 ///    "end",
 ///    "occ",
-///    "pin"
+///    "pin",
+///    "termination"
 ///  ],
 ///  "properties": {
 ///    "cavity": {
-///      "description": "The cavity: the mated connector's pin number; empty at a splice.",
+///      "description": "The cavity: the mated connector's pin number; empty at a splice or a termination.",
 ///      "type": "string"
 ///    },
 ///    "conn": {
@@ -3399,6 +3473,17 @@ pub struct SystemHarnessWire {
 ///          "type": "null"
 ///        }
 ///      ]
+///    },
+///    "termination": {
+///      "description": "Where the end lands without a cavity; null when it takes a cavity or a splice.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemHarnessTermination"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3414,8 +3499,10 @@ pub struct SystemHarnessWireEnd {
     pub occ: ::std::string::String,
     ///The connector name; empty at a splice.
     pub conn: ::std::string::String,
-    ///The cavity: the mated connector's pin number; empty at a splice.
+    ///The cavity: the mated connector's pin number; empty at a splice or a termination.
     pub cavity: ::std::string::String,
+    ///Where the end lands without a cavity; null when it takes a cavity or a splice.
+    pub termination: ::std::option::Option<SystemHarnessTermination>,
     ///The pin; null when the connector has no such pin.
     pub pin: ::std::option::Option<SystemPin>,
 }

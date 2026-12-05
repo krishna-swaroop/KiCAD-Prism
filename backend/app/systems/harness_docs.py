@@ -142,6 +142,12 @@ def bundle_length(bundle: Mapping[str, Any]) -> float | None:
     return typed if typed is not None else bundle.get("routedMm")
 
 
+def _cavity(end: Mapping[str, Any]) -> str:
+    """The cavity, else where the end lands without one (``backshell``, ``open``)."""
+
+    return end["cavity"] or end.get("termination") or ""
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     """One row per wire, in the harness's order, with both ends' pins and its derived length."""
 
@@ -152,9 +158,9 @@ def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
         rows.append({
             "wire": wire["id"], "signal": wire.get("signal") or "",
             "from_occurrence": names.get(a["occ"], a["occ"]), "from_connector": a["conn"],
-            "from_cavity": a["cavity"], "from_pin_name": _pin_name(a),
+            "from_cavity": _cavity(a), "from_pin_name": _pin_name(a),
             "to_occurrence": names.get(b["occ"], b["occ"]), "to_connector": b["conn"],
-            "to_cavity": b["cavity"], "to_pin_name": _pin_name(b),
+            "to_cavity": _cavity(b), "to_pin_name": _pin_name(b),
             "awg": wire.get("awg"), "colour": colour_name(wire.get("colour")), "type": wire.get("type"),
             "cable": (wire.get("cable") or {}).get("label"), "length_mm": wire.get("lengthMm"),
             "length_source": length_source(wire),
@@ -204,6 +210,8 @@ def _end_label(h: Mapping[str, Any], end_id: str) -> str:
 
 
 def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
+    if end.get("termination"):
+        return f"{names.get(end['occ'], end['occ'])} {end['conn']} {end['termination']}"
     if not end.get("cavity"):
         return str(end["end"]).upper()
     return f"{names.get(end['occ'], end['occ'])} {end['conn']}.{end['cavity']}"

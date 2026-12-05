@@ -3205,7 +3205,18 @@
                 },
                 "cavity": {
                     "type": "string",
-                    "description": "The cavity: the mated connector's pin number; empty at a splice."
+                    "description": "The cavity: the mated connector's pin number; empty at a splice or a termination."
+                },
+                "termination": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemHarnessTermination"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where the end lands without a cavity; null when it takes a cavity or a splice."
                 },
                 "pin": {
                     "anyOf": [
@@ -3224,6 +3235,7 @@
                 "occ",
                 "conn",
                 "cavity",
+                "termination",
                 "pin"
             ],
             "unevaluatedProperties": {
@@ -3549,6 +3561,14 @@
                 "braid"
             ],
             "description": "What a bundle covering is."
+        },
+        "SystemHarnessTermination": {
+            "type": "string",
+            "enum": [
+                "backshell",
+                "open"
+            ],
+            "description": "A wire end that takes no cavity."
         },
         "SystemHarnessSegmentPoint": {
             "type": "object",

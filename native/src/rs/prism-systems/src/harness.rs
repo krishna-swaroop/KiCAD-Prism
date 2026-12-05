@@ -413,13 +413,41 @@ impl Point {
     }
 }
 
-/// One end of a wire: a harness end and the cavity (the mated connector's pin number), or a
-/// splice node and no cavity.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+/// Where a wire end lands at a harness end without a cavity: on the backshell (a shield or
+/// drain), or nowhere (a cut-back, floating end).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Termination {
+    Backshell,
+    Open,
+}
+
+impl Termination {
+    pub const ALL: [Self; 2] = [Self::Backshell, Self::Open];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Backshell => "backshell",
+            Self::Open => "open",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.name() == text)
+    }
+}
+
+/// One end of a wire: a harness end and the cavity (the mated connector's pin number), a
+/// harness end and a [`Termination`], or a splice node and no cavity.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WireEnd {
     pub end: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cavity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination: Option<Termination>,
 }
 
 /// A wire's cavity in a patch connector it passes through.
