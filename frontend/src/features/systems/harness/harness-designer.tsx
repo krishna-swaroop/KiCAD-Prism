@@ -187,7 +187,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, onApply, onBa
         </div>
       ) : null}
       {shown && shownView === "layout" ? <TableView><BundlesTable shown={shown} selected={item} onSelect={select} /></TableView> : null}
-      {shown && shownView === "parts" ? <TableView><BomTable shown={shown} /></TableView> : null}
+      {shown && shownView === "parts" ? <TableView><BomTable harness={record.document.harnesses?.find((x) => x.id === id)} shown={shown} canEdit={canEdit} onApply={onApply} /></TableView> : null}
       {shown && shownView === "connections" ? (
         <TableView><WiresTable shown={shown} selected={item} onSelect={select} /></TableView>
       ) : null}
