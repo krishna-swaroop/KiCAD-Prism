@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
-import type { SystemRecord, ViewHarness } from "../api";
+import { designator, type SystemRecord, type ViewHarness } from "../api";
 import { SchematicCanvas, type CanvasHandle } from "./schematic-canvas";
 import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
@@ -48,28 +48,30 @@ interface Target {
 
 /** Everything in a harness search can jump to: ends, nodes, bundles and wires. */
 function targetsOf(shown: ViewHarness): Target[] {
+  const ref = (id: string) => designator(shown, id);
   return [
-    ...shown.ends.map((e) => ({ id: e.id, label: e.id, detail: `${e.occurrence} ${e.conn}` })),
-    ...shown.nodes.map((n) => ({ id: n.id, label: n.name || n.id, detail: n.kind })),
-    ...shown.bundles.map((b) => ({ id: b.id, label: b.id, detail: `${b.a} – ${b.b}` })),
-    ...shown.wires.map((w) => ({ id: w.id, label: w.id, detail: w.signal })),
+    ...shown.ends.map((e) => ({ id: e.id, label: ref(e.id), detail: `${e.occurrence} ${e.conn}` })),
+    ...shown.nodes.map((n) => ({ id: n.id, label: n.name || ref(n.id), detail: n.kind })),
+    ...shown.bundles.map((b) => ({ id: b.id, label: ref(b.id), detail: `${ref(b.a)} – ${ref(b.b)}` })),
+    ...shown.wires.map((w) => ({ id: w.id, label: ref(w.id), detail: w.signal })),
   ];
 }
 
 /** The facts of what is selected, for the bottom-left of the designer. */
 function selectionInfo(shown: ViewHarness, item: string | null): string[] {
+  const ref = (id: string) => designator(shown, id);
   const where = (e: { end: string; cavity: string; termination?: string | null }) =>
-    (e.termination ? `${e.end} ${e.termination}` : e.cavity ? `${e.end}.${e.cavity}` : e.end);
+    (e.termination ? `${ref(e.end)} ${e.termination}` : e.cavity ? `${ref(e.end)}.${e.cavity}` : ref(e.end));
   const wire = shown.wires.find((w) => w.id === item);
   if (wire) {
-    return [wire.id, wire.signal, `${where(wire.a)} → ${where(wire.b)}`, wire.awg ? `${wire.awg} AWG` : "", mm(wire.lengthMm)].filter(Boolean);
+    return [ref(wire.id), wire.signal, `${where(wire.a)} → ${where(wire.b)}`, wire.awg ? `${wire.awg} AWG` : "", mm(wire.lengthMm)].filter(Boolean);
   }
   const end = shown.ends.find((e) => e.id === item);
-  if (end) return [end.id, `${end.occurrence} ${end.conn}`, end.subport ?? "", `${end.cavities.length} ${end.cavities.length === 1 ? "cavity" : "cavities"}`, end.status].filter(Boolean);
+  if (end) return [ref(end.id), `${end.occurrence} ${end.conn}`, end.subport ?? "", `${end.cavities.length} ${end.cavities.length === 1 ? "cavity" : "cavities"}`, end.status].filter(Boolean);
   const node = shown.nodes.find((n) => n.id === item);
-  if (node) return [node.name || node.id, node.kind, node.ways ? `${node.used}/${node.ways}` : ""].filter(Boolean);
+  if (node) return [node.name || ref(node.id), node.kind, node.ways ? `${node.used}/${node.ways}` : ""].filter(Boolean);
   const bundle = shown.bundles.find((b) => b.id === item);
-  if (bundle) return [bundle.id, `${bundle.a} – ${bundle.b}`, count(bundle.wires.length, "wire"), mm(bundle.lengthMm)];
+  if (bundle) return [ref(bundle.id), `${ref(bundle.a)} – ${ref(bundle.b)}`, count(bundle.wires.length, "wire"), mm(bundle.lengthMm)];
   return [count(shown.ends.length, "port"), count(shown.wires.length, "wire"), count(shown.bundles.length, "bundle")];
 }
 
@@ -78,7 +80,7 @@ function SearchBox({ shown, onPick }: { shown: ViewHarness; onPick: (id: string)
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const hits = needle
-    ? targetsOf(shown).filter((t) => t.label.toLowerCase().includes(needle) || t.detail.toLowerCase().includes(needle)).slice(0, 12)
+    ? targetsOf(shown).filter((t) => t.label.toLowerCase().includes(needle) || t.id.toLowerCase().includes(needle) || t.detail.toLowerCase().includes(needle)).slice(0, 12)
     : [];
   const pick = (id: string) => {
     onPick(id);
