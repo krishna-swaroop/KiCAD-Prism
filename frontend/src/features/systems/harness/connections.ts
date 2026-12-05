@@ -41,10 +41,11 @@ function key(name: string): string {
 }
 
 function endpoint(at: ViewHarnessWireEnd, occurrence: string): Endpoint {
+  const place = at.termination ? `${at.conn} ${at.termination}` : `${at.conn}.${at.cavity}`;
   return {
-    label: `${at.conn}.${at.cavity}`,
+    label: place,
     signal: short(at.pin?.net ?? null) ?? at.pin?.name ?? "",
-    title: `${occurrence} ${at.conn}.${at.cavity}`,
+    title: `${occurrence} ${place}`,
   };
 }
 

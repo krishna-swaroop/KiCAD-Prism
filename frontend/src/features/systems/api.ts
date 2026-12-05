@@ -59,10 +59,14 @@ export interface WireColour {
   stripe?: string;
 }
 
+/** Where a wire end lands at a port without a cavity: the backshell, or nowhere. */
+export type WireTermination = "backshell" | "open";
+
 export interface HarnessWireEnd {
   /** A port id, or a splice node id with no cavity. */
   end: string;
   cavity?: string;
+  termination?: WireTermination;
 }
 
 /** A harness (PHASE2-DESIGN §2): its ids are its own and never reused. */
@@ -251,6 +255,7 @@ export interface ViewHarnessWireEnd {
   occ: string;
   conn: string;
   cavity: string;
+  termination?: WireTermination | null;
   pin: ViewPin | null;
 }
 
