@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentHarness, SystemDocument } from "../api";
-import { addEndOps, addPortOps, arrangeViaOps, bindOps, innerId, newBlockOps, removeOps, shiftViaOps, splitOps } from "./ops";
+import { addPortOps, arrangeViaOps, bindOps, innerId, newBlockOps, removeOps, shiftViaOps } from "./ops";
 
 const harness: DocumentHarness = {
   id: "h1",
@@ -39,21 +39,6 @@ describe("harness ops", () => {
 
   it("skips retired ids inside a harness", () => {
     expect(innerId(harness, "e")).toBe("e4");
-  });
-
-  it("bundles a new end to the attach point", () => {
-    const made = addEndOps(harness, "c", "J5", "e1");
-    expect(made.ops).toEqual([
-      { op: "add-harness-end", harness: "h1", id: "e4", occ: "c", conn: "J5" },
-      { op: "add-bundle", harness: "h1", id: "b2", a: "e1", b: "e4" },
-    ]);
-    expect(addEndOps(harness, "c", "J5", null).ops).toHaveLength(1);
-  });
-
-  it("splits a bundle into two fresh bundles around a named node", () => {
-    const made = splitOps(harness, "b1", "patch");
-    expect(made.ops[0]).toMatchObject({ op: "split-bundle", bundle: "b1", node: { id: "pc1", kind: "patch", name: "PC1" },
-      ids: ["b2", "b3"] });
   });
 
   it("removes an item by its kind", () => {
