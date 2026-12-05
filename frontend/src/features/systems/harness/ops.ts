@@ -6,7 +6,7 @@ type Op = Record<string, unknown>;
 export function innerId(harness: DocumentHarness, prefix: string): string {
   const used = new Set([
     ...harness.ends.map((e) => e.id), ...harness.nodes.map((n) => n.id), ...harness.bundles.map((b) => b.id),
-    ...harness.wires.map((w) => w.id), ...(harness.retiredIds ?? []),
+    ...harness.wires.map((w) => w.id), ...(harness.cables ?? []).map((c) => c.id), ...(harness.retiredIds ?? []),
   ]);
   return nextId(prefix, used);
 }
@@ -111,4 +111,13 @@ export function arrangeViaOps(harness: DocumentHarness, node: string): Op[] {
     .sort((x, y) => x.a.end.localeCompare(y.a.end) || cavityOrder(x.a.cavity, y.a.cavity))
     .map((wire, i) => ({ wire, cavity: String(i + 1) }));
   return reseat(harness, node, seats);
+}
+
+/** The cores a wire may take in `cable`: its own, the free numbers up to one past the last, and `S` when shielded. */
+export function coreOptions(harness: DocumentHarness, cable: string, wire: string): string[] {
+  const shielded = harness.cables?.find((c) => c.id === cable)?.shield ?? false;
+  const taken = new Set(harness.wires.flatMap((w) => (w.id !== wire && w.cable?.cable === cable ? [w.cable.core] : [])));
+  const count = harness.wires.filter((w) => w.cable?.cable === cable).length + 1;
+  const numbers = Array.from({ length: count }, (_, i) => String(i + 1)).filter((n) => !taken.has(n));
+  return shielded && !taken.has("S") ? [...numbers, "S"] : numbers;
 }

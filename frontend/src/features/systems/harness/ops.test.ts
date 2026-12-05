@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentHarness, SystemDocument } from "../api";
-import { addPortOps, arrangeViaOps, bindOps, innerId, newBlockOps, removeOps, shiftViaOps } from "./ops";
+import { addPortOps, arrangeViaOps, bindOps, coreOptions, innerId, newBlockOps, removeOps, shiftViaOps } from "./ops";
 
 const harness: DocumentHarness = {
   id: "h1",
@@ -73,5 +73,26 @@ describe("patch cavities", () => {
       { ...patched.wires[1], via: [{ node: "pc1", cavity: "1" }] },
     ] };
     expect(arrangeViaOps(arranged, "pc1")).toEqual([]);
+  });
+});
+
+describe("cable cores", () => {
+  const cabled: DocumentHarness = {
+    ...harness,
+    cables: [{ id: "cb1", name: "CB1", jacket: true, shield: true }],
+    wires: [
+      { id: "w1", a: { end: "e1", cavity: "1" }, b: { end: "e2", cavity: "1" }, cable: { cable: "cb1", core: "1" } },
+      { id: "w2", a: { end: "e1", cavity: "2" }, b: { end: "e2", cavity: "2" } },
+    ],
+  };
+
+  it("offers a wire its own core, the next free number and the shield", () => {
+    const [first, second] = cabled.wires;
+    expect(coreOptions(cabled, "cb1", first.id)).toEqual(["1", "2", "S"]);
+    expect(coreOptions(cabled, "cb1", second.id)).toEqual(["2", "S"]);
+  });
+
+  it("never hands out a retired or live cable id", () => {
+    expect(innerId(cabled, "cb")).toBe("cb2");
   });
 });

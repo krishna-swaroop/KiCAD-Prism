@@ -3,63 +3,17 @@ import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { DocumentHarness, FreePose, ViewFinding, ViewHarness, ViewHarnessWire } from "../api";
 import { PoseGrid } from "../pose-fields";
+import { CableFields } from "./cable-fields";
+import { Choice, Field, Heading } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 
 type Op = Record<string, unknown>;
-const NONE = "__none";
 const GAUGES = [16, 18, 20, 22, 24, 26, 28, 30];
 const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
-}
-
-/** A text field that applies on Enter or blur when its value changed. */
-function Field({ label, value, disabled, numeric, onCommit }: {
-  label: string; value: string | number | null | undefined; disabled: boolean; numeric?: boolean;
-  onCommit: (value: string | null) => void;
-}) {
-  const shown = value === null || value === undefined ? "" : String(value);
-  const commit = (text: string) => {
-    const next = text.trim();
-    if (next !== shown) onCommit(next === "" ? null : next);
-  };
-  return (
-    <label className="grid grid-cols-3 items-center gap-2 text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <Input key={shown} defaultValue={shown} disabled={disabled} inputMode={numeric ? "decimal" : undefined}
-        className="col-span-2 h-7 text-xs" aria-label={label}
-        onBlur={(event) => commit(event.currentTarget.value)}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-    </label>
-  );
-}
-
-/** A select over `options` with a "—" choice for none. */
-function Choice({ label, value, options, disabled, onChange }: {
-  label: string; value: string | null | undefined; options: string[]; disabled: boolean;
-  onChange: (value: string | null) => void;
-}) {
-  const all = value && !options.includes(value) ? [value, ...options] : options;
-  return (
-    <label className="grid grid-cols-3 items-center gap-2 text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <Select value={value ?? NONE} disabled={disabled} onValueChange={(v) => onChange(v === NONE ? null : v)}>
-        <SelectTrigger className="col-span-2 h-7 w-full text-xs" aria-label={label}><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NONE}>—</SelectItem>
-          {all.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </label>
-  );
-}
 
 function length(mm: number | null | undefined): string {
   return mm === null || mm === undefined ? "—" : `${Math.round(mm)} mm`;
@@ -198,7 +152,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
         <Field label="Type" value={wire.type} disabled={!canEdit}
           onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
-        {v?.cable ? <DefinitionRows rows={[{ label: "Cable", value: v.cable.label }]} /> : null}
+        <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
       </section>
     );
   } else {
