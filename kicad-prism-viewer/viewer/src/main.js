@@ -436,6 +436,9 @@ function beginViewerSession() {
   resetObject(compareTransition, initialCompareTransition());
   resetObject(schematicScene, initialSchematicScene());
   gizmoHits = [];
+  lastGizmoAzimuth = NaN;
+  lastGizmoPolar = NaN;
+  lastFrameInputs = null;
   camera = null;
   panel = null;
   compareOffsets = new Map();
@@ -450,8 +453,11 @@ function disposeViewerSession(token) {
 }
 
 function scheduleFrame(token) {
-  if (token !== activeViewerToken) return;
-  animationFrameId = requestAnimationFrame((now) => frame(now, token));
+  if (token !== activeViewerToken || animationFrameId) return;
+  animationFrameId = requestAnimationFrame((now) => {
+    animationFrameId = 0;
+    frame(now, token);
+  });
 }
 
 function viewerSessionActive(token) {
@@ -2971,7 +2977,7 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
     void components.then(() => {
       if (!viewerSessionActive(token)) return;
       addFootprintPlaceholders(boardBounds);
-      scheduleFrame(token);
+      board.renderer?.invalidate?.();
       onPerformanceEvent?.({
         schema: "prism.semantic_viewer_performance.a0",
         milestone: "components-loaded",
@@ -3570,6 +3576,14 @@ function frame(now, token = activeViewerToken) {
     return;
   }
   if (token !== activeViewerToken || !board.renderer || !camera) return;
+  // Pause WebGPU rendering while the 3D tab is hidden (after the initial frame
+  // has populated lastFrameInputs for any inset views) so hidden tabs consume
+  // zero GPU and negligible CPU.
+  if (!viewerIsActive() && lastFrameInputs) {
+    lastFrame = now;
+    scheduleFrame(token);
+    return;
+  }
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
   if (state.workspace === "schematic" && schematicRenderer) {
@@ -5890,7 +5904,24 @@ function openTab(tab) {
   });
 }
 
+let lastGizmoAzimuth = NaN;
+let lastGizmoPolar = NaN;
+let lastGizmoWidth = 0;
+let lastGizmoHeight = 0;
+
 function drawGizmo() {
+  if (
+    camera.azimuth === lastGizmoAzimuth
+    && camera.polar === lastGizmoPolar
+    && gizmo.width === lastGizmoWidth
+    && gizmo.height === lastGizmoHeight
+  ) {
+    return;
+  }
+  lastGizmoAzimuth = camera.azimuth;
+  lastGizmoPolar = camera.polar;
+  lastGizmoWidth = gizmo.width;
+  lastGizmoHeight = gizmo.height;
   const context = gizmo.getContext("2d");
   context.clearRect(0, 0, gizmo.width, gizmo.height);
   const center = [gizmo.width / 2, gizmo.height / 2];
@@ -5965,7 +5996,7 @@ function bindGizmoInteraction() {
 
 function updateLayerLabels() {
   if (state.mode !== "layer" || !panel) {
-    labelsEl.innerHTML = "";
+    if (labelsEl.firstChild) labelsEl.textContent = "";
     return;
   }
   const bounds = sceneRuntimeBounds();

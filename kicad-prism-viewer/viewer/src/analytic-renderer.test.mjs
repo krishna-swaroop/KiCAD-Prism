@@ -461,3 +461,35 @@ test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never ini
     "emptyClip",
   ]);
 });
+
+test("writeView deduplicates identical per-frame calls and skips unchanged layerOffsets uploads", () => {
+  const writes = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = { queue: { writeBuffer(buf) { writes.push(buf); } } };
+  renderer.renderer = { barrelColor: [0.5, 0.3, 0.2, 1], entries: [], innerCopperMode: "lit" };
+  renderer.slices = [];
+  renderer.overlay = { mode: 0, range: [0, 1] };
+  renderer.valuesBuffer = {};
+  renderer.emptyValues = renderer.valuesBuffer;
+  renderer.layerOffsets = "layerOffsets";
+  renderer.barrelView = "barrelView";
+  renderer.viewScratch = new ArrayBuffer(112);
+  renderer.layerOffsetsScratch = new Float32Array(256);
+  renderer.lastLayerOffsets = new Float32Array(256);
+  renderer.layerOffsetsUploaded = false;
+  renderer._wallPixelsCache = new Map();
+
+  const matrix1 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const matrix2 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.1, 0, 0, 1]);
+  const offsets = new Float32Array(256);
+  const ctx = { showBoard: true, boardOpacity: 1 };
+
+  renderer.writeView(matrix1, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView"]);
+  // Exact same frame (encodeBarrels right after encodeInto): zero writes.
+  renderer.writeView(matrix1, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView"]);
+  // Camera moved, layerOffsets unchanged: only barrelView updates.
+  renderer.writeView(matrix2, offsets, ctx);
+  assert.deepEqual(writes, ["layerOffsets", "barrelView", "barrelView"]);
+});

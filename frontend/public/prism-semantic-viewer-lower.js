@@ -1,4 +1,4 @@
-var O=class{__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,de.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_analyticpack_free(e,0)}barrelRecords(){let e=n.analyticpack_barrelRecords(this.__wbg_ptr);return M.__wrap(e)}bindingJson(e){let r,a;try{let s=n.analyticpack_bindingJson(this.__wbg_ptr,e);var o=s[0],l=s[1];if(s[3])throw o=0,l=0,G(s[2]);return r=o,a=l,F(o,l)}finally{n.__wbindgen_free(r,a,1)}}headerJson(){let e,r;try{let l=n.analyticpack_headerJson(this.__wbg_ptr);var a=l[0],o=l[1];if(l[3])throw a=0,o=0,G(l[2]);return e=a,r=o,F(a,o)}finally{n.__wbindgen_free(e,r,1)}}lowerSlice(e,r){let a=Ce(e,n.__wbindgen_malloc,n.__wbindgen_realloc),o=B,l=n.analyticpack_lowerSlice(this.__wbg_ptr,a,o,r);if(l[2])throw G(l[1]);return I.__wrap(l[0])}constructor(e){let r=Te(e,n.__wbindgen_malloc),a=B,o=n.analyticpack_new(r,a);if(o[2])throw G(o[1]);return this.__wbg_ptr=o[0],de.register(this,this.__wbg_ptr,this),this}operationNetIndices(e){let r=n.analyticpack_operationNetIndices(this.__wbg_ptr,e);var a=x(r[0],r[1]).slice();return n.__wbindgen_free(r[0],r[1]*4,4),a}};Symbol.dispose&&(O.prototype[Symbol.dispose]=O.prototype.free);var M=class t{static __wrap(e){let r=Object.create(t.prototype);return r.__wbg_ptr=e,ue.register(r,r.__wbg_ptr,r),r}__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,ue.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_barrelrecords_free(e,0)}floats(){let e=n.barrelrecords_floats(this.__wbg_ptr);var r=j(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}skipped(){return n.barrelrecords_skipped(this.__wbg_ptr)>>>0}words(){let e=n.barrelrecords_words(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}};Symbol.dispose&&(M.prototype[Symbol.dispose]=M.prototype.free);var I=class t{static __wrap(e){let r=Object.create(t.prototype);return r.__wbg_ptr=e,fe.register(r,r.__wbg_ptr,r),r}__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,fe.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_loweredslicerecords_free(e,0)}batches(){let e=n.loweredslicerecords_batches(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}contourEdgeOperations(){let e=n.loweredslicerecords_contourEdgeOperations(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}contourEdges(){let e=n.loweredslicerecords_contourEdges(this.__wbg_ptr);var r=j(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}covers(){let e=n.loweredslicerecords_covers(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}cutIndices(){let e=n.loweredslicerecords_cutIndices(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}edgeCuts(){let e=n.loweredslicerecords_edgeCuts(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}fanVertices(){let e=n.loweredslicerecords_fanVertices(this.__wbg_ptr);var r=j(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}outlineEdges(){let e=n.loweredslicerecords_outlineEdges(this.__wbg_ptr);var r=j(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}outlineShapes(){let e=n.loweredslicerecords_outlineShapes(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}shapeCuts(){let e=n.loweredslicerecords_shapeCuts(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}shapes(){let e=n.loweredslicerecords_shapes(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}statsJson(){let e,r;try{let a=n.loweredslicerecords_statsJson(this.__wbg_ptr);return e=a[0],r=a[1],F(a[0],a[1])}finally{n.__wbindgen_free(e,r,1)}}subtractShapes(){return n.loweredslicerecords_subtractShapes(this.__wbg_ptr)>>>0}};Symbol.dispose&&(I.prototype[Symbol.dispose]=I.prototype.free);function Oe(){return{__proto__:null,"./prism_kicad_analytic_bg.js":{__proto__:null,__wbg___wbindgen_throw_bb96b2010945f0bc:function(e,r){throw new Error(F(e,r))},__wbindgen_cast_0000000000000001:function(e,r){return F(e,r)},__wbindgen_init_externref_table:function(){let e=n.__wbindgen_externrefs,r=e.grow(4);e.set(0,void 0),e.set(r+0,void 0),e.set(r+1,null),e.set(r+2,!0),e.set(r+3,!1)}}}}var de=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_analyticpack_free(t,1)),ue=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_barrelrecords_free(t,1)),fe=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_loweredslicerecords_free(t,1));function j(t,e){return t=t>>>0,Se().subarray(t/4,t/4+e)}function x(t,e){return t=t>>>0,ze().subarray(t/4,t/4+e)}var C=null;function Se(){return(C===null||C.byteLength===0)&&(C=new Float32Array(n.memory.buffer)),C}function F(t,e){return Re(t>>>0,e)}var L=null;function ze(){return(L===null||L.byteLength===0)&&(L=new Uint32Array(n.memory.buffer)),L}var R=null;function N(){return(R===null||R.byteLength===0)&&(R=new Uint8Array(n.memory.buffer)),R}function Te(t,e){let r=e(t.length*1,1)>>>0;return N().set(t,r/1),B=t.length,r}function Ce(t,e,r){if(r===void 0){let c=D.encode(t),g=e(c.length,1)>>>0;return N().subarray(g,g+c.length).set(c),B=c.length,g}let a=t.length,o=e(a,1)>>>0,l=N(),s=0;for(;s<a;s++){let c=t.charCodeAt(s);if(c>127)break;l[o+s]=c}if(s!==a){s!==0&&(t=t.slice(s)),o=r(o,a,a=s+t.length*3,1)>>>0;let c=N().subarray(o+s,o+a),g=D.encodeInto(t,c);s+=g.written,o=r(o,a,s,1)>>>0}return B=s,o}function G(t){let e=n.__wbindgen_externrefs.get(t);return n.__externref_table_dealloc(t),e}var H=new TextDecoder("utf-8",{ignoreBOM:!0,fatal:!0});H.decode();var Le=2146435072,X=0;function Re(t,e){return X+=e,X>=Le&&(H=new TextDecoder("utf-8",{ignoreBOM:!0,fatal:!0}),H.decode(),X=e),H.decode(N().subarray(t,t+e))}var D=new TextEncoder;"encodeInto"in D||(D.encodeInto=function(t,e){let r=D.encode(t);return e.set(r),{read:t.length,written:r.length}});var B=0,Ne,De,n;function Me(t,e){return De=t,n=t.exports,Ne=e,C=null,L=null,R=null,n.__wbindgen_start(),n}async function Ie(t,e){if(typeof Response=="function"&&t instanceof Response){if(!t.ok)throw new Error(`failed to fetch Wasm: ${t.status} ${t.statusText} fetching '${t.url}'`);if(typeof WebAssembly.instantiateStreaming=="function")try{return await WebAssembly.instantiateStreaming(t,e)}catch(o){if(r(t.type)&&t.headers.get("Content-Type")!=="application/wasm")console.warn("`WebAssembly.instantiateStreaming` failed because your server does not serve Wasm with `application/wasm` MIME type. Falling back to `WebAssembly.instantiate` which is slower. Original error:\n",o);else throw o}let a=await t.arrayBuffer();return await WebAssembly.instantiate(a,e)}else{let a=await WebAssembly.instantiate(t,e);return a instanceof WebAssembly.Instance?{instance:a,module:t}:a}function r(a){switch(a){case"basic":case"cors":case"default":return!0}return!1}}async function Q(t){if(n!==void 0)return n;t!==void 0&&(Object.getPrototypeOf(t)===Object.prototype?{module_or_path:t}=t:console.warn("using deprecated parameters for the initialization function; pass a single object instead")),t===void 0&&(t=new URL("prism_kicad_analytic_bg.wasm",import.meta.url));let e=Oe();(typeof t=="string"||typeof Request=="function"&&t instanceof Request||typeof URL=="function"&&t instanceof URL)&&(t=fetch(t));let{instance:r,module:a}=await Ie(await t,e);return Me(r,a)}var Je=Object.freeze(["kicad_monkey.materialization.a1","kicad_monkey.materialization.a0"]),Fe=1e3;function pe(t,e,r=Fe){let a=t.lowerSlice(e,r);try{return{shapes:new Uint32Array(a.shapes()),subtractShapes:a.subtractShapes(),fanVertices:new Float32Array(a.fanVertices()),covers:new Uint32Array(a.covers()),batches:new Uint32Array(a.batches()),contourEdges:new Float32Array(a.contourEdges()),contourEdgeOperations:new Uint32Array(a.contourEdgeOperations()),shapeCuts:new Uint32Array(a.shapeCuts()),edgeCuts:new Uint32Array(a.edgeCuts()),cutIndices:new Uint32Array(a.cutIndices()),outlineEdges:new Float32Array(a.outlineEdges()),outlineShapes:new Uint32Array(a.outlineShapes()),stats:JSON.parse(a.statsJson())}}finally{a.free()}}var Xe=Object.freeze({unplated:2,tentedFront:4,tentedBack:8,coveredFront:16,coveredBack:32,pluggedFront:64,pluggedBack:128,filled:256,capped:512,castellated:1024});var Be="prism-bundle-cache-a0",he=Be;var Ze=600*1e3,et=720*60*60*1e3,tt=2*1024*1024*1024;function we(t){return`a_${encodeURIComponent(t)}`}var We={Uint32Array,Float32Array};function be(t,e,r,a){return`analytic-lowered-a1/${t}/${e}/${r}/${a}`}function Z(t){let e=[],r=[];for(let[w,u]of Object.entries(t)){if(!ArrayBuffer.isView(u))continue;let b=u.constructor.name;if(!We[b])throw new TypeError(`cannot cache a ${b} (${w})`);e.push({name:w,kind:b,length:u.length}),r.push(new Uint8Array(u.buffer,u.byteOffset,u.byteLength))}let a=Object.fromEntries(Object.entries(t).filter(([,w])=>!ArrayBuffer.isView(w))),o=new TextEncoder().encode(JSON.stringify({fields:e,rest:a})),l=Math.ceil(o.length/4)*4,s=8+l+r.reduce((w,u)=>w+Math.ceil(u.length/4)*4,0),c=new Uint8Array(s),g=new DataView(c.buffer);g.setUint32(0,1280527440,!0),g.setUint32(4,o.length,!0),c.set(o,8);let h=8+l;for(let w of r)c.set(w,h),h+=Math.ceil(w.length/4)*4;return c}var ee=t=>`
+var S=class{__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,de.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_analyticpack_free(e,0)}barrelRecords(){let e=n.analyticpack_barrelRecords(this.__wbg_ptr);return M.__wrap(e)}bindingJson(e){let r,a;try{let s=n.analyticpack_bindingJson(this.__wbg_ptr,e);var o=s[0],l=s[1];if(s[3])throw o=0,l=0,G(s[2]);return r=o,a=l,F(o,l)}finally{n.__wbindgen_free(r,a,1)}}headerJson(){let e,r;try{let l=n.analyticpack_headerJson(this.__wbg_ptr);var a=l[0],o=l[1];if(l[3])throw a=0,o=0,G(l[2]);return e=a,r=o,F(a,o)}finally{n.__wbindgen_free(e,r,1)}}lowerSlice(e,r){let a=Ce(e,n.__wbindgen_malloc,n.__wbindgen_realloc),o=B,l=n.analyticpack_lowerSlice(this.__wbg_ptr,a,o,r);if(l[2])throw G(l[1]);return I.__wrap(l[0])}constructor(e){let r=Te(e,n.__wbindgen_malloc),a=B,o=n.analyticpack_new(r,a);if(o[2])throw G(o[1]);return this.__wbg_ptr=o[0],de.register(this,this.__wbg_ptr,this),this}operationNetIndices(e){let r=n.analyticpack_operationNetIndices(this.__wbg_ptr,e);var a=x(r[0],r[1]).slice();return n.__wbindgen_free(r[0],r[1]*4,4),a}};Symbol.dispose&&(S.prototype[Symbol.dispose]=S.prototype.free);var M=class t{static __wrap(e){let r=Object.create(t.prototype);return r.__wbg_ptr=e,ue.register(r,r.__wbg_ptr,r),r}__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,ue.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_barrelrecords_free(e,0)}floats(){let e=n.barrelrecords_floats(this.__wbg_ptr);var r=H(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}skipped(){return n.barrelrecords_skipped(this.__wbg_ptr)>>>0}words(){let e=n.barrelrecords_words(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}};Symbol.dispose&&(M.prototype[Symbol.dispose]=M.prototype.free);var I=class t{static __wrap(e){let r=Object.create(t.prototype);return r.__wbg_ptr=e,fe.register(r,r.__wbg_ptr,r),r}__destroy_into_raw(){let e=this.__wbg_ptr;return this.__wbg_ptr=0,fe.unregister(this),e}free(){let e=this.__destroy_into_raw();n.__wbg_loweredslicerecords_free(e,0)}batches(){let e=n.loweredslicerecords_batches(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}contourEdgeOperations(){let e=n.loweredslicerecords_contourEdgeOperations(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}contourEdges(){let e=n.loweredslicerecords_contourEdges(this.__wbg_ptr);var r=H(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}covers(){let e=n.loweredslicerecords_covers(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}cutIndices(){let e=n.loweredslicerecords_cutIndices(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}edgeCuts(){let e=n.loweredslicerecords_edgeCuts(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}fanVertices(){let e=n.loweredslicerecords_fanVertices(this.__wbg_ptr);var r=H(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}outlineEdges(){let e=n.loweredslicerecords_outlineEdges(this.__wbg_ptr);var r=H(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}outlineShapes(){let e=n.loweredslicerecords_outlineShapes(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}shapeCuts(){let e=n.loweredslicerecords_shapeCuts(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}shapes(){let e=n.loweredslicerecords_shapes(this.__wbg_ptr);var r=x(e[0],e[1]).slice();return n.__wbindgen_free(e[0],e[1]*4,4),r}statsJson(){let e,r;try{let a=n.loweredslicerecords_statsJson(this.__wbg_ptr);return e=a[0],r=a[1],F(a[0],a[1])}finally{n.__wbindgen_free(e,r,1)}}subtractShapes(){return n.loweredslicerecords_subtractShapes(this.__wbg_ptr)>>>0}};Symbol.dispose&&(I.prototype[Symbol.dispose]=I.prototype.free);function Se(){return{__proto__:null,"./prism_kicad_analytic_bg.js":{__proto__:null,__wbg___wbindgen_throw_bb96b2010945f0bc:function(e,r){throw new Error(F(e,r))},__wbindgen_cast_0000000000000001:function(e,r){return F(e,r)},__wbindgen_init_externref_table:function(){let e=n.__wbindgen_externrefs,r=e.grow(4);e.set(0,void 0),e.set(r+0,void 0),e.set(r+1,null),e.set(r+2,!0),e.set(r+3,!1)}}}}var de=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_analyticpack_free(t,1)),ue=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_barrelrecords_free(t,1)),fe=typeof FinalizationRegistry>"u"?{register:()=>{},unregister:()=>{}}:new FinalizationRegistry(t=>n.__wbg_loweredslicerecords_free(t,1));function H(t,e){return t=t>>>0,Oe().subarray(t/4,t/4+e)}function x(t,e){return t=t>>>0,ze().subarray(t/4,t/4+e)}var C=null;function Oe(){return(C===null||C.byteLength===0)&&(C=new Float32Array(n.memory.buffer)),C}function F(t,e){return Re(t>>>0,e)}var L=null;function ze(){return(L===null||L.byteLength===0)&&(L=new Uint32Array(n.memory.buffer)),L}var R=null;function N(){return(R===null||R.byteLength===0)&&(R=new Uint8Array(n.memory.buffer)),R}function Te(t,e){let r=e(t.length*1,1)>>>0;return N().set(t,r/1),B=t.length,r}function Ce(t,e,r){if(r===void 0){let c=D.encode(t),g=e(c.length,1)>>>0;return N().subarray(g,g+c.length).set(c),B=c.length,g}let a=t.length,o=e(a,1)>>>0,l=N(),s=0;for(;s<a;s++){let c=t.charCodeAt(s);if(c>127)break;l[o+s]=c}if(s!==a){s!==0&&(t=t.slice(s)),o=r(o,a,a=s+t.length*3,1)>>>0;let c=N().subarray(o+s,o+a),g=D.encodeInto(t,c);s+=g.written,o=r(o,a,s,1)>>>0}return B=s,o}function G(t){let e=n.__wbindgen_externrefs.get(t);return n.__externref_table_dealloc(t),e}var j=new TextDecoder("utf-8",{ignoreBOM:!0,fatal:!0});j.decode();var Le=2146435072,X=0;function Re(t,e){return X+=e,X>=Le&&(j=new TextDecoder("utf-8",{ignoreBOM:!0,fatal:!0}),j.decode(),X=e),j.decode(N().subarray(t,t+e))}var D=new TextEncoder;"encodeInto"in D||(D.encodeInto=function(t,e){let r=D.encode(t);return e.set(r),{read:t.length,written:r.length}});var B=0,Ne,De,n;function Me(t,e){return De=t,n=t.exports,Ne=e,C=null,L=null,R=null,n.__wbindgen_start(),n}async function Ie(t,e){if(typeof Response=="function"&&t instanceof Response){if(!t.ok)throw new Error(`failed to fetch Wasm: ${t.status} ${t.statusText} fetching '${t.url}'`);if(typeof WebAssembly.instantiateStreaming=="function")try{return await WebAssembly.instantiateStreaming(t,e)}catch(o){if(r(t.type)&&t.headers.get("Content-Type")!=="application/wasm")console.warn("`WebAssembly.instantiateStreaming` failed because your server does not serve Wasm with `application/wasm` MIME type. Falling back to `WebAssembly.instantiate` which is slower. Original error:\n",o);else throw o}let a=await t.arrayBuffer();return await WebAssembly.instantiate(a,e)}else{let a=await WebAssembly.instantiate(t,e);return a instanceof WebAssembly.Instance?{instance:a,module:t}:a}function r(a){switch(a){case"basic":case"cors":case"default":return!0}return!1}}async function Q(t){if(n!==void 0)return n;t!==void 0&&(Object.getPrototypeOf(t)===Object.prototype?{module_or_path:t}=t:console.warn("using deprecated parameters for the initialization function; pass a single object instead")),t===void 0&&(t=new URL("prism_kicad_analytic_bg.wasm",import.meta.url));let e=Se();(typeof t=="string"||typeof Request=="function"&&t instanceof Request||typeof URL=="function"&&t instanceof URL)&&(t=fetch(t));let{instance:r,module:a}=await Ie(await t,e);return Me(r,a)}var Je=Object.freeze(["kicad_monkey.materialization.a1","kicad_monkey.materialization.a0"]),Fe=1e3;function pe(t,e,r=Fe){let a=t.lowerSlice(e,r);try{return{shapes:new Uint32Array(a.shapes()),subtractShapes:a.subtractShapes(),fanVertices:new Float32Array(a.fanVertices()),covers:new Uint32Array(a.covers()),batches:new Uint32Array(a.batches()),contourEdges:new Float32Array(a.contourEdges()),contourEdgeOperations:new Uint32Array(a.contourEdgeOperations()),shapeCuts:new Uint32Array(a.shapeCuts()),edgeCuts:new Uint32Array(a.edgeCuts()),cutIndices:new Uint32Array(a.cutIndices()),outlineEdges:new Float32Array(a.outlineEdges()),outlineShapes:new Uint32Array(a.outlineShapes()),stats:JSON.parse(a.statsJson())}}finally{a.free()}}var Xe=Object.freeze({unplated:2,tentedFront:4,tentedBack:8,coveredFront:16,coveredBack:32,pluggedFront:64,pluggedBack:128,filled:256,capped:512,castellated:1024});var Be="prism-bundle-cache-a0",he=Be;var Ze=600*1e3,et=720*60*60*1e3,tt=2*1024*1024*1024;function we(t){return`a_${encodeURIComponent(t)}`}var We={Uint32Array,Float32Array};function be(t,e,r,a){return`analytic-lowered-a1/${t}/${e}/${r}/${a}`}function Z(t){let e=[],r=[];for(let[w,u]of Object.entries(t)){if(!ArrayBuffer.isView(u))continue;let b=u.constructor.name;if(!We[b])throw new TypeError(`cannot cache a ${b} (${w})`);e.push({name:w,kind:b,length:u.length}),r.push(new Uint8Array(u.buffer,u.byteOffset,u.byteLength))}let a=Object.fromEntries(Object.entries(t).filter(([,w])=>!ArrayBuffer.isView(w))),o=new TextEncoder().encode(JSON.stringify({fields:e,rest:a})),l=Math.ceil(o.length/4)*4,s=8+l+r.reduce((w,u)=>w+Math.ceil(u.length/4)*4,0),c=new Uint8Array(s),g=new DataView(c.buffer);g.setUint32(0,1280527440,!0),g.setUint32(4,o.length,!0),c.set(o,8);let h=8+l;for(let w of r)c.set(w,h),h+=Math.ceil(w.length/4)*4;return c}var ee=t=>`
 struct Palette {
   ramps: array<vec4f, 512>,
   outline: vec4f,
@@ -106,6 +106,8 @@ const EDGE_WORDS = 7u;
 const EDGE_SKIRT = 1073741824u;
 const PICK_TAG = ${2147483648}u;
 const TAU = 6.283185307179586;
+// Off the clip volume: a culled quad draws nothing.
+const CULLED = vec4f(0.0, 0.0, 2.0, 1.0);
 ${ge}
 
 const ABSENT = 3e38;
@@ -177,7 +179,7 @@ fn sdQuad(p: vec2f, v: array<vec2f, 4>) -> f32 {
   return s * sqrt(d);
 }
 
-fn sdArc(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32) -> f32 {
+fn sdArcPrecomputed(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32, endA: vec2f, endB: vec2f) -> f32 {
   let q = p - center;
   let angle = atan2(q.y, q.x);
   var t = select(start - angle, angle - start, sweep >= 0.0);
@@ -185,40 +187,89 @@ fn sdArc(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32
   if (t <= abs(sweep)) {
     return abs(length(q) - radius) - half;
   }
-  let a = center + radius * vec2f(cos(start), sin(start));
-  let b = center + radius * vec2f(cos(start + sweep), sin(start + sweep));
-  return min(length(p - a), length(p - b)) - half;
+  return min(length(p - endA), length(p - endB)) - half;
+}
+
+struct ShapeParams {
+  kind: u32,
+  corners: u32,
+  a: vec2f,
+  b: vec2f,
+  c: f32,
+  d: f32,
+  expand: f32,
+  aux0: vec2f,
+  aux1: vec2f,
+};
+
+// Load a shape record once into registers and precompute per-kind invariants
+// so 4x MSAA coverage and 48-step wall raymarching avoid repeated storage reads
+// and redundant vector/trig setup.
+fn loadShape(r: u32) -> ShapeParams {
+  var s: ShapeParams;
+  s.kind = word(r, 0u);
+  s.corners = (word(r, 2u) >> 8u) & 15u;
+  s.a = vec2f(fword(r, 14u), fword(r, 15u));
+  s.b = vec2f(fword(r, 16u), fword(r, 17u));
+  s.c = fword(r, 18u);
+  s.d = fword(r, 19u);
+  s.expand = fword(r, 3u);
+  s.aux0 = vec2f(0.0);
+  s.aux1 = vec2f(0.0);
+  if (s.kind == 4u) {
+    let ba = s.b - s.a;
+    s.aux0 = ba;
+    s.aux1 = vec2f(1.0 / max(dot(ba, ba), 1e-12), 0.0);
+  } else if (s.kind == 5u) {
+    let span = s.b - s.a;
+    let len = length(span);
+    s.aux0 = (s.a + s.b) * 0.5;
+    s.aux1 = span / max(len, 1e-12);
+    s.d = len * 0.5;
+  } else if (s.kind == 6u) {
+    s.aux0 = s.a + s.b.x * vec2f(cos(s.b.y), sin(s.b.y));
+    s.aux1 = s.a + s.b.x * vec2f(cos(s.b.y + s.c), sin(s.b.y + s.c));
+  }
+  return s;
+}
+
+fn evalShape(s: ShapeParams, p: vec2f) -> f32 {
+  var distance = 1e30;
+  switch s.kind {
+    case 1u: {
+      let length_ = length(p - s.a);
+      distance = length_ - s.b.x;
+      if (s.b.y > 0.0) { distance = max(distance, s.b.y - length_); }
+    }
+    case 2u: {
+      distance = sdPadBox(p - s.a, s.b, s.c, s.d, s.corners);
+    }
+    case 3u: {
+      let q = p - s.a;
+      let v = array<vec2f, 4>(
+        vec2f(-s.b.x + s.d, -s.b.y - s.c), vec2f(s.b.x - s.d, -s.b.y + s.c),
+        vec2f(s.b.x + s.d, s.b.y - s.c), vec2f(-s.b.x - s.d, s.b.y + s.c));
+      distance = sdQuad(q, v);
+    }
+    case 4u: {
+      let pa = p - s.a;
+      let h = clamp(dot(pa, s.aux0) * s.aux1.x, 0.0, 1.0);
+      distance = length(pa - s.aux0 * h) - s.c;
+    }
+    case 5u: {
+      let q = p - s.aux0;
+      distance = sdBox(vec2f(dot(q, s.aux1), dot(q, vec2f(-s.aux1.y, s.aux1.x))), vec2f(s.d, s.c));
+    }
+    case 6u: {
+      distance = sdArcPrecomputed(p, s.a, s.b.x, s.b.y, s.c, s.d, s.aux0, s.aux1);
+    }
+    default: {}
+  }
+  return distance - s.expand;
 }
 
 fn shapeDistance(r: u32, p: vec2f) -> f32 {
-  let kind = word(r, 0u);
-  let a = vec2f(fword(r, 14u), fword(r, 15u));
-  let b = vec2f(fword(r, 16u), fword(r, 17u));
-  let c = fword(r, 18u);
-  let d = fword(r, 19u);
-  var distance = 1e30;
-  switch kind {
-    case 1u: {
-      let length_ = length(p - a);
-      distance = length_ - b.x;
-      if (b.y > 0.0) { distance = max(distance, b.y - length_); }
-    }
-    case 2u: {
-      distance = sdPadBox(p - a, b, c, d, (word(r, 2u) >> 8u) & 15u);
-    }
-    case 3u: {
-      let q = p - a;
-      let v = array<vec2f, 4>(
-        vec2f(-b.x + d, -b.y - c), vec2f(b.x - d, -b.y + c),
-        vec2f(b.x + d, b.y - c), vec2f(-b.x - d, b.y + c));
-      distance = sdQuad(q, v);
-    }
-    case 4u: { distance = sdSegment(p, a, b) - c; }
-    case 5u: { distance = sdFlatSegment(p, a, b, c); }
-    case 6u: { distance = sdArc(p, a, b.x, b.y, c, d); }
-    default: {}
-  }
-  return distance - fword(r, 3u);
+  return evalShape(loadShape(r), p);
 }
 
 ${ee(10)}
@@ -325,12 +376,20 @@ struct ShapeOut {
 };
 
 @vertex fn vs_shape(@builtin(vertex_index) vertex: u32, @builtin(instance_index) record: u32) -> ShapeOut {
+  var out: ShapeOut;
+  // Cull hidden-net add shapes before rasterization (never cull subtract masks).
+  if (record >= slice.subtracts && netHidden(word(record, 1u))) {
+    out.position = CULLED;
+    out.local = vec2f(0.0);
+    out.board = vec2f(0.0);
+    out.record = record;
+    return out;
+  }
   let lo = vec2f(fword(record, 10u), fword(record, 11u));
   let hi = vec2f(fword(record, 12u), fword(record, 13u));
   let local = mix(lo, hi, corner(vertex));
   let linear = mat2x2f(fword(record, 4u), fword(record, 6u), fword(record, 5u), fword(record, 7u));
   let board = linear * local + vec2f(fword(record, 8u), fword(record, 9u));
-  var out: ShapeOut;
   out.position = clip(board);
   out.local = local;
   out.board = board;
@@ -345,17 +404,18 @@ override SAMPLES: u32 = 1u;
 // standard 4x sample positions (offsets from the pixel's centre), so its
 // edges anti-alias with exact coverage. Stencil and depth follow the same
 // samples. A pixel clear of the edge is all in or all out.
-fn coverage(record: u32, local: vec2f) -> u32 {
-  let dx = dpdx(local);
-  let dy = dpdy(local);
-  let centre = shapeDistance(record, local) - slice.dilate;
+fn coverage(record: u32, local: vec2f, dx: vec2f, dy: vec2f) -> u32 {
+  let s = loadShape(record);
+  let centre = evalShape(s, local) - slice.dilate;
   if (SAMPLES == 1u) { return select(1u, 0u, centre > 0.0); }
   let all = (1u << SAMPLES) - 1u;
-  if (abs(centre) > length(dx) + length(dy)) { return select(all, 0u, centre > 0.0); }
+  // Standard 4x MSAA sample offsets (+/-0.125, +/-0.375) lie within 0.375*(|dx|+|dy|)
+  // of the pixel centre; 0.38 keeps a conservative margin for 1-Lipschitz SDFs.
+  if (abs(centre) > 0.38 * (length(dx) + length(dy))) { return select(all, 0u, centre > 0.0); }
   var offsets = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(-0.375, 0.125), vec2f(0.125, 0.375));
   var mask = 0u;
   for (var i = 0u; i < 4u; i += 1u) {
-    if (shapeDistance(record, local + dx * offsets[i].x + dy * offsets[i].y) - slice.dilate <= 0.0) { mask |= 1u << i; }
+    if (evalShape(s, local + dx * offsets[i].x + dy * offsets[i].y) - slice.dilate <= 0.0) { mask |= 1u << i; }
   }
   return mask;
 }
@@ -366,19 +426,27 @@ struct Covered {
 };
 
 @fragment fn fs_shape(input: ShapeOut) -> Covered {
-  let mask = coverage(input.record, input.local);
-  if (mask == 0u || netHidden(word(input.record, 1u)) || outsideBoard(input.board)) { discard; }
-  return Covered(shade(word(input.record, 1u), input.board), mask);
+  let dx = dpdx(input.local);
+  let dy = dpdy(input.local);
+  let operation = word(input.record, 1u);
+  if (netHidden(operation) || outsideBoard(input.board)) { discard; }
+  let mask = coverage(input.record, input.local, dx, dy);
+  if (mask == 0u) { discard; }
+  return Covered(shade(operation, input.board), mask);
 }
 
 @fragment fn fs_shape_pick(input: ShapeOut) -> @location(0) vec4u {
-  if (shapeDistance(input.record, input.local) > 0.0 || netHidden(word(input.record, 1u)) || outsideBoard(input.board)) { discard; }
-  return vec4u(PICK_TAG, word(input.record, 1u) + 1u, 0u, 0u);
+  let operation = word(input.record, 1u);
+  if (netHidden(operation) || outsideBoard(input.board) || shapeDistance(input.record, input.local) > 0.0) { discard; }
+  return vec4u(PICK_TAG, operation + 1u, 0u, 0u);
 }
 
 @fragment fn fs_shape_mask(input: ShapeOut) -> Covered {
-  let mask = coverage(input.record, input.local);
-  if (mask == 0u || outsideBoard(input.board)) { discard; }
+  let dx = dpdx(input.local);
+  let dy = dpdy(input.local);
+  if (outsideBoard(input.board)) { discard; }
+  let mask = coverage(input.record, input.local, dx, dy);
+  if (mask == 0u) { discard; }
   return Covered(vec4f(0.0), mask);
 }
 
@@ -542,15 +610,17 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   var result: WallHit;
   result.hit = false;
   if (!ray.ok || ray.speed < 1e-7) { return result; }
+  let shape = loadShape(record);
+  let invSpeed = 1.0 / ray.speed;
   var s = ray.s0;
   // A dilated shape (a mask step) is its outline grown by \`slice.dilate\`.
-  var distance = shapeDistance(record, ray.local0 + ray.localDir * s) - slice.dilate;
+  var distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
   // Starting inside the shape: the ray came through a face, not a wall.
   if (distance <= 0.0) { return result; }
   for (var i = 0u; i < 48u; i += 1u) {
-    s += distance / ray.speed;
+    s += distance * invSpeed;
     if (s > ray.s1) { return result; }
-    distance = shapeDistance(record, ray.local0 + ray.localDir * s) - slice.dilate;
+    distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
     if (distance < 1e-4) { break; }
   }
   if (distance >= 1e-4) { return result; }
@@ -560,8 +630,8 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   if (inHole(cuts[add], cuts[add + 1u], board)) { return result; }
   let e = 1e-3;
   let gradient = vec2f(
-    shapeDistance(record, local + vec2f(e, 0.0)) - shapeDistance(record, local - vec2f(e, 0.0)),
-    shapeDistance(record, local + vec2f(0.0, e)) - shapeDistance(record, local - vec2f(0.0, e)));
+    evalShape(shape, local + vec2f(e, 0.0)) - evalShape(shape, local - vec2f(e, 0.0)),
+    evalShape(shape, local + vec2f(0.0, e)) - evalShape(shape, local - vec2f(0.0, e)));
   let normalBoard = normalize(shapeLinear(record) * gradient);
   result.hit = true;
   result.board = board;
@@ -625,9 +695,6 @@ fn facesEye(edge: u32) -> bool {
   return dot(edgeOutward(edge), viewDirection(middle)) < 0.0;
 }
 
-// Off the clip volume: a culled wall's quad draws nothing.
-const CULLED = vec4f(0.0, 0.0, 2.0, 1.0);
-
 struct EdgeOut {
   @builtin(position) position: vec4f,
   @location(0) world: vec3f,
@@ -635,9 +702,16 @@ struct EdgeOut {
 };
 
 @vertex fn vs_region_wall(@builtin(vertex_index) vertex: u32, @builtin(instance_index) edge: u32) -> EdgeOut {
-  let world = wallCorner(vertex, edge);
+  let operation = edges[edge * EDGE_WORDS + 4u];
   var out: EdgeOut;
-  out.position = select(CULLED, globals.viewProjection * vec4f(world, 1.0), facesEye(edge));
+  if (netHidden(operation) || !facesEye(edge)) {
+    out.position = CULLED;
+    out.world = vec3f(0.0);
+    out.edge = edge;
+    return out;
+  }
+  let world = wallCorner(vertex, edge);
+  out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.edge = edge;
   return out;
@@ -698,11 +772,18 @@ fn skirtCorner(vertex: u32, edge: u32) -> vec3f {
 }
 
 @vertex fn vs_skirt(@builtin(vertex_index) vertex: u32, @builtin(instance_index) edge: u32) -> SkirtOut {
-  let world = skirtCorner(vertex, edge);
+  let record = slice.subtracts + (edges[edge * EDGE_WORDS + 4u] & ~EDGE_SKIRT);
   var out: SkirtOut;
-  out.position = select(CULLED, globals.viewProjection * vec4f(world, 1.0), facesEye(edge));
+  if (netHidden(word(record, 1u)) || !facesEye(edge)) {
+    out.position = CULLED;
+    out.world = vec3f(0.0);
+    out.record = record;
+    return out;
+  }
+  let world = skirtCorner(vertex, edge);
+  out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
-  out.record = slice.subtracts + (edges[edge * EDGE_WORDS + 4u] & ~EDGE_SKIRT);
+  out.record = record;
   return out;
 }
 
@@ -872,9 +953,7 @@ fn normalized(value: f32) -> f32 {
 fn span(b: Barrel) -> vec2f {
   return vec2f(b.size.z + layerOffsets[b.ids.y], b.size.w + layerOffsets[b.ids.z]);
 }
-fn turn(v: vec2f, angle: f32) -> vec2f {
-  let c = cos(angle);
-  let s = sin(angle);
+fn turnCS(v: vec2f, c: f32, s: f32) -> vec2f {
   return vec2f(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
@@ -892,28 +971,38 @@ struct BarrelOut {
   // depth anti-alias exactly.
   @location(0) @interpolate(perspective, sample) world: vec3f,
   @location(1) @interpolate(flat) barrel: u32,
+  // Precomputed (cos(angle), sin(angle)) for the barrel's axis so fs_barrel runs zero trig.
+  @location(2) @interpolate(flat) rot: vec2f,
 };
 
 @vertex fn vs_barrel(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> BarrelOut {
   let b = barrels[index];
+  var out: BarrelOut;
+  // A separated stack draws only the lit nets' barrels exact: the rest are
+  // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
+  // Net isolation and hidden-board unplated holes also collapse before rasterization.
+  let unlit = !netLit(b.ids.x);
+  if ((PICK_PASS == 0u && ghosted(b)) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+    out.position = vec4f(0.0);
+    out.world = vec3f(0.0);
+    out.barrel = index;
+    out.rot = vec2f(1.0, 0.0);
+    return out;
+  }
+  let cs = vec2f(cos(b.shape.w), sin(b.shape.w));
   let corner = cubeCorner(vertex);
   // A little over the tube, so its silhouette never touches the box's edges.
   let half = vec2f(b.shape.z + b.size.x, b.size.x) * 1.01 + vec2f(1e-7);
   let z = span(b);
   let lift = 1e-7 * sign(z.x - z.y + 1e-12);
   let world = vec3f(
-    b.shape.xy + turn((corner.xy * 2.0 - 1.0) * half, b.shape.w),
+    b.shape.xy + turnCS((corner.xy * 2.0 - 1.0) * half, cs.x, cs.y),
     mix(z.y - lift, z.x + lift, corner.z)
   );
-  var out: BarrelOut;
   out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.barrel = index;
-  // A separated stack draws only the lit nets' barrels exact: the rest are
-  // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
-  // Net isolation hides the unlit ones in every pass.
-  let unlit = !netLit(b.ids.x);
-  if ((PICK_PASS == 0u && ghosted(b)) || (view.isolate == 1u && unlit)) { out.position = vec4f(0.0); }
+  out.rot = cs;
   return out;
 }
 
@@ -977,43 +1066,51 @@ fn prism(o: vec2f, d: vec2f, half: f32, r: f32) -> vec2f {
     let q = vec2f(max(abs(o.x) - half, 0.0), o.y);
     return select(vec2f(FAR, -FAR), vec2f(-FAR, FAR), dot(q, q) <= r * r);
   }
+  // Fast path for circular vias and drills (>99% of barrels): one circle solve instead of two.
+  if (half <= 0.0) {
+    let b = dot(o, d);
+    let disc = b * b - dd * (dot(o, o) - r * r);
+    if (disc < 0.0) { return vec2f(FAR, -FAR); }
+    let root = sqrt(disc);
+    let inv = 1.0 / dd;
+    return vec2f((-b - root) * inv, (-b + root) * inv);
+  }
   var lo = FAR;
   var hi = -FAR;
+  let inv = 1.0 / dd;
   for (var end = 0u; end < 2u; end += 1u) {
     let oc = o - vec2f(select(-half, half, end == 1u), 0.0);
     let b = dot(oc, d);
     let disc = b * b - dd * (dot(oc, oc) - r * r);
     if (disc >= 0.0) {
       let root = sqrt(disc);
-      lo = min(lo, (-b - root) / dd);
-      hi = max(hi, (-b + root) / dd);
+      lo = min(lo, (-b - root) * inv);
+      hi = max(hi, (-b + root) * inv);
     }
   }
-  if (half > 0.0) {
-    var enter = -FAR;
-    var exit = FAR;
-    let bounds = vec2f(half, r);
-    for (var axis = 0u; axis < 2u; axis += 1u) {
-      if (abs(d[axis]) < 1e-24) {
-        if (abs(o[axis]) > bounds[axis]) { enter = FAR; exit = -FAR; }
-      } else {
-        let a = (-bounds[axis] - o[axis]) / d[axis];
-        let c = (bounds[axis] - o[axis]) / d[axis];
-        enter = max(enter, min(a, c));
-        exit = min(exit, max(a, c));
-      }
+  var enter = -FAR;
+  var exit = FAR;
+  let bounds = vec2f(half, r);
+  for (var axis = 0u; axis < 2u; axis += 1u) {
+    if (abs(d[axis]) < 1e-24) {
+      if (abs(o[axis]) > bounds[axis]) { enter = FAR; exit = -FAR; }
+    } else {
+      let a = (-bounds[axis] - o[axis]) / d[axis];
+      let c = (bounds[axis] - o[axis]) / d[axis];
+      enter = max(enter, min(a, c));
+      exit = min(exit, max(a, c));
     }
-    if (enter <= exit) {
-      lo = min(lo, enter);
-      hi = max(hi, exit);
-    }
+  }
+  if (enter <= exit) {
+    lo = min(lo, enter);
+    hi = max(hi, exit);
   }
   return vec2f(lo, hi);
 }
 
 // A point of the tube's frame (xy) in the world.
-fn toWorld(b: Barrel, p: vec2f) -> vec2f {
-  return b.shape.xy + turn(p, b.shape.w);
+fn toWorldCS(b: Barrel, p: vec2f, cs: vec2f) -> vec2f {
+  return b.shape.xy + turnCS(p, cs.x, cs.y);
 }
 
 fn segmentDistance(p: vec2f, half: f32) -> f32 {
@@ -1044,6 +1141,7 @@ struct Surface {
   t: f32,
   normal: vec3f,
   meets: u32,
+  dir: vec3f,
 };
 
 // Whether a world point lies on the board's side of a castellated hole's edge.
@@ -1054,6 +1152,7 @@ fn onBoard(b: Barrel, world: vec2f) -> bool {
 // The nearest tube surface along the fragment's view ray, or t = FAR.
 fn surface(input: BarrelOut) -> Surface {
   let b = barrels[input.barrel];
+  let cs = input.rot;
   var dir: vec3f;
   var near = -FAR;
   if (abs(view.eye.w) > 1e-12) {
@@ -1063,74 +1162,73 @@ fn surface(input: BarrelOut) -> Surface {
   } else {
     dir = view.eye.xyz;
   }
-  // The tube's frame: centred, its long axis along x.
-  let o = vec3f(turn(input.world.xy - b.shape.xy, -b.shape.w), input.world.z);
-  let d = vec3f(turn(dir.xy, -b.shape.w), dir.z);
+  // The tube's frame: centred, its long axis along x (zero trig: reuse cs from vs_barrel).
+  let o = vec3f(turnCS(input.world.xy - b.shape.xy, cs.x, -cs.y), input.world.z);
+  let d = vec3f(turnCS(dir.xy, cs.x, -cs.y), dir.z);
   let z = span(b);
   let top = max(z.x, z.y);
   let bottom = min(z.x, z.y);
   let half = b.shape.z;
   let outer = b.size.x;
   let inner = max(outer - b.size.y, outer * 0.5);
-  var best = Surface(FAR, vec3f(0.0, 0.0, 1.0), MEETS_PLATING);
+  var best = Surface(FAR, vec3f(0.0, 0.0, 1.0), MEETS_PLATING, dir);
   let flags = b.ids.w;
+  let castellated = b.edge.x != 0.0 || b.edge.y != 0.0;
   // A castellated hole is cut by the board's edge: only its board side stands.
   let walls = array<vec2f, 2>(prism(o.xy, d.xy, half, outer), prism(o.xy, d.xy, half, inner));
   // The outer wall where the ray enters it; the plating's inner wall where it leaves the bore.
   for (var wall = 0u; wall < 2u; wall += 1u) {
     let t = select(walls[0].x, walls[1].y, wall == 1u);
     let p = o + d * t;
-    if (abs(t) < FAR && t > near && t < best.t && p.z <= top && p.z >= bottom && onBoard(b, toWorld(b, p.xy))) {
+    if (abs(t) < FAR && t > near && t < best.t && p.z <= top && p.z >= bottom && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
       let n = outward(p.xy, half) * select(1.0, -1.0, wall == 1u);
-      best = Surface(t, vec3f(n, 0.0), MEETS_PLATING);
+      best = Surface(t, vec3f(n, 0.0), MEETS_PLATING, dir);
     }
   }
   if (abs(d.z) > 1e-24) {
+    let invDz = 1.0 / d.z;
     // The caps: the ring between the bore and the drill at each end.
     for (var end = 0u; end < 2u; end += 1u) {
       let plane = select(bottom, top, end == 1u);
-      let t = (plane - o.z) / d.z;
+      let t = (plane - o.z) * invDz;
       let p = o + d * t;
       let reach = segmentDistance(p.xy, half);
-      if (t > near && t < best.t && reach <= outer && reach >= inner && onBoard(b, toWorld(b, p.xy))) {
-        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING);
+      if (t > near && t < best.t && reach <= outer && reach >= inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING, dir);
       }
     }
-    // Across the bore (IPC-4761): a copper cap over a filled via, else
-    // resin flush with each end when filled, or recessed from a plugged
-    // side; a cover over the end of a covered side.
-    let recess = (top - bottom) * PLUG_RECESS;
-    for (var end = 0u; end < 2u; end += 1u) {
-      let front = end == 1u;
-      let covered = (flags & select(COVERED_BACK, COVERED_FRONT, front)) != 0u;
-      let plugged = (flags & select(PLUGGED_BACK, PLUGGED_FRONT, front)) != 0u;
-      let filled = (flags & FILLED) != 0u;
-      let capped = (flags & CAPPED) != 0u;
-      if (!(covered || plugged || filled || capped)) { continue; }
-      let face = select(bottom, top, front);
-      var plane = face;
-      var meets = MEETS_RESIN;
-      if (capped) { meets = MEETS_PLATING; }
-      else if (covered) { meets = MEETS_COVER; }
-      else if (!filled) { plane = face + select(recess, -recess, front); }
-      let t = (plane - o.z) / d.z;
-      let p = o + d * t;
-      if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && onBoard(b, toWorld(b, p.xy))) {
-        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets);
+    // Across the bore (IPC-4761): skip completely when none of the fill/cover flags are set.
+    if ((flags & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) {
+      let recess = (top - bottom) * PLUG_RECESS;
+      for (var end = 0u; end < 2u; end += 1u) {
+        let front = end == 1u;
+        let covered = (flags & select(COVERED_BACK, COVERED_FRONT, front)) != 0u;
+        let plugged = (flags & select(PLUGGED_BACK, PLUGGED_FRONT, front)) != 0u;
+        let filled = (flags & FILLED) != 0u;
+        let capped = (flags & CAPPED) != 0u;
+        if (!(covered || plugged || filled || capped)) { continue; }
+        let face = select(bottom, top, front);
+        var plane = face;
+        var meets = MEETS_RESIN;
+        if (capped) { meets = MEETS_PLATING; }
+        else if (covered) { meets = MEETS_COVER; }
+        else if (!filled) { plane = face + select(recess, -recess, front); }
+        let t = (plane - o.z) * invDz;
+        let p = o + d * t;
+        if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+          best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets, dir);
+        }
       }
     }
   }
   if (best.t < FAR) {
-    best.normal = vec3f(turn(best.normal.xy, b.shape.w), best.normal.z);
+    best.normal = vec3f(turnCS(best.normal.xy, cs.x, cs.y), best.normal.z);
   }
   return best;
 }
 
-fn hitDepth(input: BarrelOut, t: f32) -> f32 {
-  let b = barrels[input.barrel];
-  var dir = view.eye.xyz;
-  if (abs(view.eye.w) > 1e-12) { dir = input.world - view.eye.xyz / view.eye.w; }
-  let clip = globals.viewProjection * vec4f(input.world + dir * t, 1.0);
+fn hitDepth(world: vec3f, dir: vec3f, t: f32) -> f32 {
+  let clip = globals.viewProjection * vec4f(world + dir * t, 1.0);
   return clip.z / clip.w;
 }
 
@@ -1148,8 +1246,7 @@ struct PickOut {
   if (hit.t >= FAR) { discard; }
   let b = barrels[input.barrel];
   var out: ColorOut;
-  out.depth = hitDepth(input, hit.t);
-  let value = values[b.ids.x];
+  out.depth = hitDepth(input.world, hit.dir, hit.t);
   // An unplated hole is a bare drill wall in the substrate's colour, shown with the board.
   if ((b.ids.w & UNPLATED) != 0u) {
     if (view.board == 0u) { discard; }
@@ -1160,9 +1257,12 @@ struct PickOut {
   let lit = netLit(b.ids.x);
   // Net isolation draws only the lit nets' barrels.
   if (view.isolate == 1u && !lit) { discard; }
-  if (view.overlay == 1u && present(value)) {
-    out.color = vec4f(fieldColor(normalized(value)), 1.0);
-    return out;
+  if (view.overlay == 1u) {
+    let value = values[b.ids.x];
+    if (present(value)) {
+      out.color = vec4f(fieldColor(normalized(value)), 1.0);
+      return out;
+    }
   }
   let light = normalize(globals.lightDirection.xyz);
   // Resin and covers are not the net's copper: they keep their own colour.
@@ -1186,7 +1286,7 @@ struct PickOut {
   let b = barrels[input.barrel];
   if (hit.t >= FAR || (view.isolate == 1u && !netLit(b.ids.x)) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) { discard; }
   var out: PickOut;
-  out.depth = hitDepth(input, hit.t);
+  out.depth = hitDepth(input.world, hit.dir, hit.t);
   out.pick = vec4u(PICK_TAG, b.ids.x + 1u, 0u, 0u);
   return out;
 }
@@ -1256,4 +1356,4 @@ struct ArrowOut {
 @fragment fn fs_arrow(input: ArrowOut) -> @location(0) vec4f {
   return select(vec4f(ramp(input.share, 1u), 1.0), palette.outline, input.outline == 1u);
 }
-`;function ye(t,e){let r=new Float32Array(t.buffer,t.byteOffset+e*20*4,20),[a,o,l,s,c,g]=[r[4],r[5],r[6],r[7],r[8],r[9]],h=[1/0,1/0,-1/0,-1/0];for(let[w,u]of[[r[10],r[11]],[r[12],r[11]],[r[10],r[13]],[r[12],r[13]]]){let b=a*w+o*u+c,y=l*w+s*u+g;h[0]=Math.min(h[0],b),h[1]=Math.min(h[1],y),h[2]=Math.max(h[2],b),h[3]=Math.max(h[3],y)}return h}function re(t){let e=t.contourEdges||new Float32Array(0),r=t.contourEdgeOperations||new Uint32Array(0),a=t.shapeCuts||new Uint32Array(0),o=t.edgeCuts||new Uint32Array(0),l=t.cutIndices||new Uint32Array(0),s=a.length,c=new Uint32Array(Math.max(1,s+l.length));for(let d=0;d<s;d+=2)c[d]=a[d]+s,c[d+1]=a[d+1];c.set(l,s);let g=t.outlineEdges||new Float32Array(0),h=t.outlineShapes||new Uint32Array(0),w=Math.min(e.length/4,r.length),u=new Uint32Array(Math.max(1,w+h.length)*7),b=new Uint32Array(e.buffer,e.byteOffset,e.length),y=0;for(let d=0;d<w;d+=1){if(r[d]&2147483648)continue;let p=y*7;u[p]=b[d*4],u[p+1]=b[d*4+1],u[p+2]=b[d*4+2],u[p+3]=b[d*4+3],u[p+4]=r[d],u[p+5]=(o[d*2]??0)+s,u[p+6]=o[d*2+1]??0,y+=1}let m=y,v=new Uint32Array(g.buffer,g.byteOffset,g.length);for(let d=0;d<h.length;d+=1){let p=y*7;u[p]=v[d*4],u[p+1]=v[d*4+1],u[p+2]=v[d*4+2],u[p+3]=v[d*4+3],u[p+4]=(1073741824|h[d])>>>0,y+=1}return{edgeWords:u,cutWords:c,regionEdges:m,skirtEdges:y-m}}function ve(t,e,r=.05){let a=e.shapes.subarray(0,e.subtractShapes*20),o=t.shapes.length/20,l=new Uint32Array(t.shapes.length+a.length);l.set(t.shapes),l.set(a,t.shapes.length);let s=a.length/20,c=new Float64Array(s*4),[g,h,w,u]=[1/0,1/0,-1/0,-1/0];for(let i=0;i<s;i+=1){let f=ye(a,i);c.set(f,i*4),g=Math.min(g,f[0]),h=Math.min(h,f[1]),w=Math.max(w,f[2]),u=Math.max(u,f[3])}let[b,y]=[Math.floor(g),Math.floor(h)],m=s?Math.floor(w)-b+1:0,v=s?Math.floor(u)-y+1:0,d=(i,f,E)=>Math.min(E-1,Math.max(0,Math.floor(i)-f)),p=new Uint32Array(m*v+1),oe=(i,f)=>{let[E,S]=[d(c[i*4],b,m),d(c[i*4+2],b,m)],[U,V]=[d(c[i*4+1],y,v),d(c[i*4+3],y,v)];for(let z=E;z<=S;z+=1)for(let T=U;T<=V;T+=1)f(z*v+T)};for(let i=0;i<s;i+=1)oe(i,f=>{p[f+1]+=1});for(let i=0;i<m*v;i+=1)p[i+1]+=p[i];let ne=new Uint32Array(p[m*v]),Ae=p.slice(0,m*v);for(let i=0;i<s;i+=1)oe(i,f=>{ne[Ae[f]++]=i});let P=[],$=[],se=new Uint32Array(s),q=0,ie=(i,f,E,S)=>{let U=P.length;if(q+=1,s&&Math.floor(E)>=b&&Math.floor(i)<=b+m-1&&Math.floor(S)>=y&&Math.floor(f)<=y+v-1){let[V,z]=[d(i,b,m),d(E,b,m)],[T,ke]=[d(f,y,v),d(S,y,v)];for(let K=V;K<=z;K+=1)for(let Y=T;Y<=ke;Y+=1){let ce=K*v+Y;for(let J=p[ce];J<p[ce+1];J+=1){let k=ne[J];se[k]!==q&&(se[k]=q,c[k*4]<=E&&i<=c[k*4+2]&&c[k*4+1]<=S&&f<=c[k*4+3]&&P.push(o+k))}}}$.push(U,P.length-U)};for(let i=t.subtractShapes;i<o;i+=1){let f=ye(t.shapes,i);ie(f[0]-r,f[1]-r,f[2]+r,f[3]+r)}let le=o-t.subtractShapes,_=t.contourEdges||new Float32Array(0);for(let i=0;i+3<_.length;i+=4)ie(Math.min(_[i],_[i+2])-r,Math.min(_[i+1],_[i+3])-r,Math.max(_[i],_[i+2])+r,Math.max(_[i+1],_[i+3])+r);let Ee=re({...t,shapeCuts:new Uint32Array($.slice(0,le*2)),edgeCuts:new Uint32Array($.slice(le*2)),cutIndices:new Uint32Array(P)});return{shapes:l,...Ee}}var me=null,A=null,ae=null;async function $e(t,e,r){return me??=Q({module_or_path:r||e}),await me,A=new O(new Uint8Array(t)),JSON.parse(A.headerJson())}var xe=null;async function qe(t,e,r){if(!t||typeof navigator>"u"||!navigator.storage?.getDirectory)return!1;try{xe??=navigator.storage.getDirectory().then(s=>s.getDirectoryHandle(he,{create:!0}));let a=we(be(t.cacheKey,t.wasmKey,t.toleranceNm,e)),l=await(await(await xe).getFileHandle(a,{create:!0})).createSyncAccessHandle();try{l.truncate(0);let s=l.write(r,{at:0});return l.flush(),s===r.byteLength}finally{l.close()}}catch{return!1}}async function _e(t,e){let r=[];for(let[a,o]of e)await qe(t,a,o)&&r.push([a,o.byteLength]);return r}var Ve={lower({keys:t,toleranceNm:e,store:r}){let a={},o=[];for(let s of t){let c=pe(A,s,e);a[s]=Z(Object.assign(c,re(c))),o.push(a[s].buffer)}let l=r?t.map(s=>[s,a[s].slice()]):[];return[{lowered:a},o,()=>_e(r,l)]},step({key:t,copper:e,mask:r,store:a}){let o=Z(ve(e,r)),l=a?[[t,o.slice()]]:[];return[{step:o},[o.buffer],()=>_e(a,l)]},barrels(){let t=A.barrelRecords();try{let e={floats:new Float32Array(t.floats()),words:new Uint32Array(t.words()),skipped:t.skipped()};return[{barrels:e},[e.floats.buffer,e.words.buffer]]}finally{t.free()}},netIndices({count:t}){let e=new Uint32Array(A.operationNetIndices(t));return[{indices:e},[e.buffer]]},binding({index:t}){return[{binding:JSON.parse(A.bindingJson(t))},[]]}};self.onmessage=async({data:t})=>{if(t.type==="open"){ae=$e(t.bytes,t.wasmUrl,t.wasmModule);try{self.postMessage({id:0,header:await ae})}catch(o){self.postMessage({id:0,error:o instanceof Error?o.message:String(o)})}return}if(t.type==="close"){A?.free(),A=null;return}let{id:e}=t,r=!1,a=[];try{if(t.type!=="step"&&(await ae,!A))throw new Error("no pack is open");let o=Ve[t.type];if(!o)throw new Error(`unknown message ${t.type}`);let[l,s,c]=await o(t);self.postMessage({id:e,...l},s),r=!0,c&&(a=await c())}catch(o){r||self.postMessage({id:e,error:o instanceof Error?o.message:String(o)})}finally{t.store&&self.postMessage({id:-e,stored:a})}};
+`;function ve(t,e){let r=new Float32Array(t.buffer,t.byteOffset+e*20*4,20),[a,o,l,s,c,g]=[r[4],r[5],r[6],r[7],r[8],r[9]],h=[1/0,1/0,-1/0,-1/0];for(let[w,u]of[[r[10],r[11]],[r[12],r[11]],[r[10],r[13]],[r[12],r[13]]]){let b=a*w+o*u+c,v=l*w+s*u+g;h[0]=Math.min(h[0],b),h[1]=Math.min(h[1],v),h[2]=Math.max(h[2],b),h[3]=Math.max(h[3],v)}return h}function re(t){let e=t.contourEdges||new Float32Array(0),r=t.contourEdgeOperations||new Uint32Array(0),a=t.shapeCuts||new Uint32Array(0),o=t.edgeCuts||new Uint32Array(0),l=t.cutIndices||new Uint32Array(0),s=a.length,c=new Uint32Array(Math.max(1,s+l.length));for(let d=0;d<s;d+=2)c[d]=a[d]+s,c[d+1]=a[d+1];c.set(l,s);let g=t.outlineEdges||new Float32Array(0),h=t.outlineShapes||new Uint32Array(0),w=Math.min(e.length/4,r.length),u=new Uint32Array(Math.max(1,w+h.length)*7),b=new Uint32Array(e.buffer,e.byteOffset,e.length),v=0;for(let d=0;d<w;d+=1){if(r[d]&2147483648)continue;let p=v*7;u[p]=b[d*4],u[p+1]=b[d*4+1],u[p+2]=b[d*4+2],u[p+3]=b[d*4+3],u[p+4]=r[d],u[p+5]=(o[d*2]??0)+s,u[p+6]=o[d*2+1]??0,v+=1}let m=v,y=new Uint32Array(g.buffer,g.byteOffset,g.length);for(let d=0;d<h.length;d+=1){let p=v*7;u[p]=y[d*4],u[p+1]=y[d*4+1],u[p+2]=y[d*4+2],u[p+3]=y[d*4+3],u[p+4]=(1073741824|h[d])>>>0,v+=1}return{edgeWords:u,cutWords:c,regionEdges:m,skirtEdges:v-m}}function ye(t,e,r=.05){let a=e.shapes.subarray(0,e.subtractShapes*20),o=t.shapes.length/20,l=new Uint32Array(t.shapes.length+a.length);l.set(t.shapes),l.set(a,t.shapes.length);let s=a.length/20,c=new Float64Array(s*4),[g,h,w,u]=[1/0,1/0,-1/0,-1/0];for(let i=0;i<s;i+=1){let f=ve(a,i);c.set(f,i*4),g=Math.min(g,f[0]),h=Math.min(h,f[1]),w=Math.max(w,f[2]),u=Math.max(u,f[3])}let[b,v]=[Math.floor(g),Math.floor(h)],m=s?Math.floor(w)-b+1:0,y=s?Math.floor(u)-v+1:0,d=(i,f,E)=>Math.min(E-1,Math.max(0,Math.floor(i)-f)),p=new Uint32Array(m*y+1),oe=(i,f)=>{let[E,O]=[d(c[i*4],b,m),d(c[i*4+2],b,m)],[U,V]=[d(c[i*4+1],v,y),d(c[i*4+3],v,y)];for(let z=E;z<=O;z+=1)for(let T=U;T<=V;T+=1)f(z*y+T)};for(let i=0;i<s;i+=1)oe(i,f=>{p[f+1]+=1});for(let i=0;i<m*y;i+=1)p[i+1]+=p[i];let ne=new Uint32Array(p[m*y]),Ae=p.slice(0,m*y);for(let i=0;i<s;i+=1)oe(i,f=>{ne[Ae[f]++]=i});let P=[],$=[],se=new Uint32Array(s),q=0,ie=(i,f,E,O)=>{let U=P.length;if(q+=1,s&&Math.floor(E)>=b&&Math.floor(i)<=b+m-1&&Math.floor(O)>=v&&Math.floor(f)<=v+y-1){let[V,z]=[d(i,b,m),d(E,b,m)],[T,ke]=[d(f,v,y),d(O,v,y)];for(let K=V;K<=z;K+=1)for(let Y=T;Y<=ke;Y+=1){let ce=K*y+Y;for(let J=p[ce];J<p[ce+1];J+=1){let k=ne[J];se[k]!==q&&(se[k]=q,c[k*4]<=E&&i<=c[k*4+2]&&c[k*4+1]<=O&&f<=c[k*4+3]&&P.push(o+k))}}}$.push(U,P.length-U)};for(let i=t.subtractShapes;i<o;i+=1){let f=ve(t.shapes,i);ie(f[0]-r,f[1]-r,f[2]+r,f[3]+r)}let le=o-t.subtractShapes,_=t.contourEdges||new Float32Array(0);for(let i=0;i+3<_.length;i+=4)ie(Math.min(_[i],_[i+2])-r,Math.min(_[i+1],_[i+3])-r,Math.max(_[i],_[i+2])+r,Math.max(_[i+1],_[i+3])+r);let Ee=re({...t,shapeCuts:new Uint32Array($.slice(0,le*2)),edgeCuts:new Uint32Array($.slice(le*2)),cutIndices:new Uint32Array(P)});return{shapes:l,...Ee}}var me=null,A=null,ae=null;async function $e(t,e,r){return me??=Q({module_or_path:r||e}),await me,A=new S(new Uint8Array(t)),JSON.parse(A.headerJson())}var xe=null;async function qe(t,e,r){if(!t||typeof navigator>"u"||!navigator.storage?.getDirectory)return!1;try{xe??=navigator.storage.getDirectory().then(s=>s.getDirectoryHandle(he,{create:!0}));let a=we(be(t.cacheKey,t.wasmKey,t.toleranceNm,e)),l=await(await(await xe).getFileHandle(a,{create:!0})).createSyncAccessHandle();try{l.truncate(0);let s=l.write(r,{at:0});return l.flush(),s===r.byteLength}finally{l.close()}}catch{return!1}}async function _e(t,e){let r=[];for(let[a,o]of e)await qe(t,a,o)&&r.push([a,o.byteLength]);return r}var Ve={lower({keys:t,toleranceNm:e,store:r}){let a={},o=[];for(let s of t){let c=pe(A,s,e);a[s]=Z(Object.assign(c,re(c))),o.push(a[s].buffer)}let l=r?t.map(s=>[s,a[s].slice()]):[];return[{lowered:a},o,()=>_e(r,l)]},step({key:t,copper:e,mask:r,store:a}){let o=Z(ye(e,r)),l=a?[[t,o.slice()]]:[];return[{step:o},[o.buffer],()=>_e(a,l)]},barrels(){let t=A.barrelRecords();try{let e={floats:new Float32Array(t.floats()),words:new Uint32Array(t.words()),skipped:t.skipped()};return[{barrels:e},[e.floats.buffer,e.words.buffer]]}finally{t.free()}},netIndices({count:t}){let e=new Uint32Array(A.operationNetIndices(t));return[{indices:e},[e.buffer]]},binding({index:t}){return[{binding:JSON.parse(A.bindingJson(t))},[]]}};self.onmessage=async({data:t})=>{if(t.type==="open"){ae=$e(t.bytes,t.wasmUrl,t.wasmModule);try{self.postMessage({id:0,header:await ae})}catch(o){self.postMessage({id:0,error:o instanceof Error?o.message:String(o)})}return}if(t.type==="close"){A?.free(),A=null;return}let{id:e}=t,r=!1,a=[];try{if(t.type!=="step"&&(await ae,!A))throw new Error("no pack is open");let o=Ve[t.type];if(!o)throw new Error(`unknown message ${t.type}`);let[l,s,c]=await o(t);self.postMessage({id:e,...l},s),r=!0,c&&(a=await c())}catch(o){r||self.postMessage({id:e,error:o instanceof Error?o.message:String(o)})}finally{t.store&&self.postMessage({id:-e,stored:a})}};

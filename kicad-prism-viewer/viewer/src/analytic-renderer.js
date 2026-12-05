@@ -156,8 +156,8 @@ function sharedFor(device) {
           { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
           { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-          { binding: 6, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
-          { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+          { binding: 6, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
+          { binding: 7, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 8, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 9, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 10, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -384,6 +384,18 @@ export class AnalyticRenderer {
     this.valuesBuffer = this.emptyValues;
     this.emptyField = this.fieldTexture(1, 1, new Float32Array([ABSENT_VALUE]));
     this.uniformScratch = new ArrayBuffer(SLICE_UNIFORM_BYTES);
+    this.uniformF32 = new Float32Array(this.uniformScratch);
+    this.uniformU32 = new Uint32Array(this.uniformScratch);
+    this.layerOffsetsScratch = new Float32Array(256);
+    this.lastLayerOffsets = new Float32Array(256);
+    this.layerOffsetsUploaded = false;
+    this._lastViewMatrix = null;
+    this._lastViewLayerOffsets = null;
+    this._lastViewContext = null;
+    this._frameCopperLooks = null;
+    this._frameBoardLooks = null;
+    this._wallPixelsMatrix = null;
+    this._wallPixelsCache = new Map();
     // Each operation's viewer net id (0 for none), for net glow and isolation.
     this.netsBuffer = this.buffer(new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.fieldCache = new FieldTextureCache(FIELD_CACHE_BYTES);
@@ -486,6 +498,8 @@ export class AnalyticRenderer {
     this.barrelView = this.device.createBuffer({ label: "analytic-barrel-view", size: BARREL_VIEW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.layerOffsets = this.device.createBuffer({ label: "analytic-layer-offsets", size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.viewScratch = new ArrayBuffer(BARREL_VIEW_BYTES);
+    this.viewF32 = new Float32Array(this.viewScratch);
+    this.viewU32 = new Uint32Array(this.viewScratch);
     this.barrels = null;
     this.wallPipelines = { opaque: aux.wallOpaque, blend: aux.wallBlend };
     this.walls = null;
@@ -528,20 +542,56 @@ export class AnalyticRenderer {
    * layers' exploded offsets, for the barrel and wall pipelines.
    */
   writeView(matrix, layerOffsets, context = {}) {
-    const offsets = new Float32Array(256);
-    if (layerOffsets) offsets.set(layerOffsets.subarray ? layerOffsets.subarray(0, 256) : layerOffsets.slice(0, 256));
-    this.device.queue.writeBuffer(this.layerOffsets, 0, offsets);
-    const floats = new Float32Array(this.viewScratch);
-    const words = new Uint32Array(this.viewScratch);
+    // encodeInto() and encodeBarrels() share the exact same frame view; skip the duplicate upload.
+    if (
+      matrix
+      && matrix === this._lastViewMatrix
+      && layerOffsets === this._lastViewLayerOffsets
+      && context === this._lastViewContext
+    ) {
+      return;
+    }
+    this._lastViewMatrix = matrix;
+    this._lastViewLayerOffsets = layerOffsets;
+    this._lastViewContext = context;
+    const offsets = this.layerOffsetsScratch || (this.layerOffsetsScratch = new Float32Array(256));
+    offsets.fill(0);
+    if (layerOffsets) {
+      const len = Math.min(256, layerOffsets.length || 0);
+      for (let i = 0; i < len; i += 1) offsets[i] = layerOffsets[i] || 0;
+    }
+    let offsetsChanged = !this.layerOffsetsUploaded;
+    if (!offsetsChanged) {
+      for (let i = 0; i < 256; i += 1) {
+        if (offsets[i] !== this.lastLayerOffsets[i]) {
+          offsetsChanged = true;
+          break;
+        }
+      }
+    }
+    if (offsetsChanged) {
+      this.lastLayerOffsets.set(offsets);
+      this.layerOffsetsUploaded = true;
+      this.device.queue.writeBuffer(this.layerOffsets, 0, offsets);
+    }
+    const floats = this.viewF32 || (this.viewF32 = new Float32Array(this.viewScratch));
+    const words = this.viewU32 || (this.viewU32 = new Uint32Array(this.viewScratch));
     floats.fill(0);
     this.eye = viewEye(matrix);
     this.viewMatrix = matrix;
+    this._wallPixelsMatrix = null;
+    this._wallPixelsCache?.clear();
     floats.set(this.eye, 0);
-    floats.set(this.renderer.barrelColor || [0.55, 0.35, 0.16, 1], 4);
+    const barrelColor = this.renderer.barrelColor || [0.55, 0.35, 0.16, 1];
+    floats.set(barrelColor, 4);
+    const boardLooks = this._frameBoardLooks || this.boardLooks();
     // The board's edge in its laminate's stackup colour.
-    const laminate = this.laminateColor() || this.boardLooks().substrate?.color || [0.3, 0.32, 0.25, 1];
+    const laminate = this.laminateColor() || boardLooks.substrate?.color || [0.3, 0.32, 0.25, 1];
     const wallOpacity = (context.boardOpacity ?? 1) * (0.15 + 0.85 * (context.assemblyOpacity ?? 1));
-    floats.set([...laminate.slice(0, 3), wallOpacity], 8);
+    floats[8] = laminate[0];
+    floats[9] = laminate[1];
+    floats[10] = laminate[2];
+    floats[11] = wallOpacity;
     const barrelValues = this.overlay.mode === OVERLAY_VALUES
       || (this.overlay.mode === OVERLAY_FIELD && this.valuesBuffer !== this.emptyValues);
     words[12] = barrelValues ? 1 : 0;
@@ -550,13 +600,29 @@ export class AnalyticRenderer {
     words[14] = this.boardShown(context) ? 1 : 0;
     // Solid: shown, opaque, and not separated (the viewer then hides inner copper).
     words[15] = this.boardShown(context) && (context.boardOpacity ?? 1) >= 0.999 && this.renderer.innerCopperMode !== "all" ? 1 : 0;
-    floats.set(this.overlay.range, 16);
+    floats[16] = this.overlay.range[0];
+    floats[17] = this.overlay.range[1];
     // Separated: any layer lifted off its place (see `ghosted` in the barrel shader).
-    this.separated = Boolean(layerOffsets) && Array.prototype.some.call(layerOffsets, (offset) => Math.abs(offset) > 1e-12);
+    let separated = false;
+    if (layerOffsets) {
+      const len = layerOffsets.length || 0;
+      for (let i = 0; i < len; i += 1) {
+        if (Math.abs(layerOffsets[i]) > 1e-12) { separated = true; break; }
+      }
+    }
+    this.separated = separated;
     words[18] = this.separated ? 1 : 0;
     // A plated edge (the stackup's edge_plating) is copper, as the barrels are.
-    floats.set(this.edgePlated ? [...(this.renderer.barrelColor || [0.55, 0.35, 0.16]).slice(0, 3), wallOpacity] : [...laminate.slice(0, 3), wallOpacity], 20);
-    floats.set([...(this.boardLooks().soldermask?.color || [0.06, 0.16, 0.11]).slice(0, 3), 1], 24);
+    const edgeRgb = this.edgePlated ? barrelColor : laminate;
+    floats[20] = edgeRgb[0];
+    floats[21] = edgeRgb[1];
+    floats[22] = edgeRgb[2];
+    floats[23] = wallOpacity;
+    const maskRgb = boardLooks.soldermask?.color || [0.06, 0.16, 0.11];
+    floats[24] = maskRgb[0];
+    floats[25] = maskRgb[1];
+    floats[26] = maskRgb[2];
+    floats[27] = 1;
     this.device.queue.writeBuffer(this.barrelView, 0, this.viewScratch);
   }
 
@@ -921,11 +987,17 @@ export class AnalyticRenderer {
   }
 
   writeSlice(slice, layerOffsets, look = null) {
-    const floats = new Float32Array(this.uniformScratch);
-    const words = new Uint32Array(this.uniformScratch);
+    const floats = this.uniformF32 || (this.uniformF32 = new Float32Array(this.uniformScratch));
+    const words = this.uniformU32 || (this.uniformU32 = new Uint32Array(this.uniformScratch));
     floats.fill(0);
-    floats.set(look?.color || slice.color, 0);
-    const [a, b] = slice.offsetLayers || [slice.layerId, slice.layerId];
+    const color = look?.color || slice.color;
+    floats[0] = color[0];
+    floats[1] = color[1];
+    floats[2] = color[2];
+    floats[3] = color.length > 3 ? color[3] : 1;
+    const offsetLayers = slice.offsetLayers;
+    const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+    const b = offsetLayers ? offsetLayers[1] : slice.layerId;
     floats[4] = slice.z + 0.5 * ((layerOffsets?.[a] || 0) + (layerOffsets?.[b] || 0));
     // The 2D view: the layer laid flat (z to 0) at its place in the grid.
     const flat = this.context?.flat?.get(slice.layerId);
@@ -944,26 +1016,43 @@ export class AnalyticRenderer {
     const field = copper ? slice.field : null;
     words[6] = field ? 1 : 0;
     if (field) {
-      floats.set(field.originMm, 8);
-      const [pitchX, pitchY] = Array.isArray(field.pitchMm) ? field.pitchMm : [field.pitchMm, field.pitchMm];
-      floats[10] = pitchX;
-      floats[11] = pitchY;
+      floats[8] = field.originMm[0];
+      floats[9] = field.originMm[1];
+      const pitch = field.pitchMm;
+      const isArr = Array.isArray(pitch);
+      floats[10] = isArr ? pitch[0] : pitch;
+      floats[11] = isArr ? pitch[1] : pitch;
       words[12] = field.width;
       words[13] = field.height;
     }
-    floats.set(this.overlay.range, 16);
-    floats.set(slice.bounds, 20);
-    floats.set([look?.metallic ?? 0, look?.roughness ?? 0.72, slice.faceDown ?? slice.bottom ? -1 : 1, copper ? 1 : 0], 24);
+    floats[16] = this.overlay.range[0];
+    floats[17] = this.overlay.range[1];
+    const bounds = slice.bounds;
+    floats[20] = bounds[0];
+    floats[21] = bounds[1];
+    floats[22] = bounds[2];
+    floats[23] = bounds[3];
+    floats[24] = look?.metallic ?? 0;
+    floats[25] = look?.roughness ?? 0.72;
+    floats[26] = slice.faceDown ?? slice.bottom ? -1 : 1;
+    floats[27] = copper ? 1 : 0;
     if (slice.zTop !== undefined) {
       const lift = floats[4] - slice.z;
-      floats.set([slice.zBottom + lift, slice.zTop + lift], 28);
+      floats[28] = slice.zBottom + lift;
+      floats[29] = slice.zTop + lift;
     }
     words[30] = slice.subtractShapes || 0;
     floats[31] = slice.dilate || 0;
-    if (this.eye) floats.set(this.eye, 32);
+    if (this.eye) {
+      floats[32] = this.eye[0];
+      floats[33] = this.eye[1];
+      floats[34] = this.eye[2];
+      floats[35] = this.eye[3];
+    }
     const clip = slice.role !== "dielectric" ? this.boardClip : null;
     if (clip) {
-      floats.set(clip.originMm, 36);
+      floats[36] = clip.originMm[0];
+      floats[37] = clip.originMm[1];
       floats[38] = clip.pitchMm;
       floats[39] = clip.pitchMm;
       words[40] = clip.width;
@@ -1058,10 +1147,12 @@ export class AnalyticRenderer {
     this.context = context;
     // The renderer replaces its emphasis mask buffer when it grows.
     if (this.renderer.netMaskBuffer !== this.boundNetMask) this.rebind();
-    if (context.matrix) this.writeView(context.matrix, layerOffsets, context);
-    const pipelines = pick ? this.pipelines.pick : this.pipelines.color;
     const copper = this.copperLooks();
     const board = this.boardLooks();
+    this._frameCopperLooks = copper;
+    this._frameBoardLooks = board;
+    if (context.matrix) this.writeView(context.matrix, layerOffsets, context);
+    const pipelines = pick ? this.pipelines.pick : this.pipelines.color;
     const boardShown = this.boardShown(context);
     const solid = boardShown && (context.boardOpacity ?? 1) >= 0.999;
     let drawn = 0;
@@ -1123,8 +1214,8 @@ export class AnalyticRenderer {
   encodeBlended(pass, layerOffsets, visibleLayers, context = {}) {
     if (!this.stencil) return 0;
     this.context = context;
-    const copper = this.copperLooks();
-    const board = this.boardLooks();
+    const copper = (context === this._lastViewContext && this._frameCopperLooks) ? this._frameCopperLooks : this.copperLooks();
+    const board = (context === this._lastViewContext && this._frameBoardLooks) ? this._frameBoardLooks : this.boardLooks();
     const boardShown = this.boardShown(context);
     const fading = boardShown && (context.boardOpacity ?? 1) < 0.999;
     let drawn = 0;
@@ -1352,29 +1443,45 @@ export class AnalyticRenderer {
     const matrix = this.viewMatrix;
     // A flat (2D) layer is moved in the shader; it takes the whole viewport.
     if (!viewport || !matrix || !slice.bounds || this.context?.flat) return undefined;
-    const [a, b] = slice.offsetLayers || [slice.layerId, slice.layerId];
+    const offsetLayers = slice.offsetLayers;
+    const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+    const b = offsetLayers ? offsetLayers[1] : slice.layerId;
     const lift = 0.5 * ((layerOffsets?.[a] || 0) + (layerOffsets?.[b] || 0));
-    const zs = [slice.z, slice.zBottom ?? slice.z, slice.zTop ?? slice.z, slice.zLow ?? slice.z].map((z) => z + lift);
-    const [x0, y0, x1, y1] = slice.bounds;
-    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const x of [x0 / 1000, x1 / 1000]) {
-      for (const y of [-y0 / 1000, -y1 / 1000]) {
-        for (const z of [Math.min(...zs), Math.max(...zs)]) {
-          const w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
-          if (!(w > 1e-9)) return undefined;
-          const px = viewport.x + ((matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / w + 1) * 0.5 * viewport.width;
-          const py = viewport.y + (1 - (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / w) * 0.5 * viewport.height;
-          left = Math.min(left, px);
-          right = Math.max(right, px);
-          top = Math.min(top, py);
-          bottom = Math.max(bottom, py);
-        }
-      }
+    const z0 = slice.z + lift;
+    const z1 = (slice.zBottom ?? slice.z) + lift;
+    const z2 = (slice.zTop ?? slice.z) + lift;
+    const z3 = (slice.zLow ?? slice.z) + lift;
+    const zMin = Math.min(z0, z1, z2, z3);
+    const zMax = Math.max(z0, z1, z2, z3);
+    const bounds = slice.bounds;
+    const xLo = bounds[0] * 0.001;
+    const xHi = bounds[2] * 0.001;
+    const yLo = -bounds[1] * 0.001;
+    const yHi = -bounds[3] * 0.001;
+    const m0 = matrix[0], m1 = matrix[1], m3 = matrix[3];
+    const m4 = matrix[4], m5 = matrix[5], m7 = matrix[7];
+    const m8 = matrix[8], m9 = matrix[9], m11 = matrix[11];
+    const m12 = matrix[12], m13 = matrix[13], m15 = matrix[15];
+    const vx = viewport.x, vy = viewport.y, halfW = 0.5 * viewport.width, halfH = 0.5 * viewport.height;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (let c = 0; c < 8; c += 1) {
+      const x = (c & 1) ? xHi : xLo;
+      const y = (c & 2) ? yHi : yLo;
+      const z = (c & 4) ? zMax : zMin;
+      const w = m3 * x + m7 * y + m11 * z + m15;
+      if (!(w > 1e-9)) return undefined;
+      const invW = 1 / w;
+      const px = vx + ((m0 * x + m4 * y + m8 * z + m12) * invW + 1) * halfW;
+      const py = vy + (1 - (m1 * x + m5 * y + m9 * z + m13) * invW) * halfH;
+      if (px < left) left = px;
+      if (px > right) right = px;
+      if (py < top) top = py;
+      if (py > bottom) bottom = py;
     }
-    const x = Math.max(viewport.x, Math.floor(left - SCISSOR_MARGIN_PX));
-    const y = Math.max(viewport.y, Math.floor(top - SCISSOR_MARGIN_PX));
-    const xEnd = Math.min(viewport.x + viewport.width, Math.ceil(right + SCISSOR_MARGIN_PX));
-    const yEnd = Math.min(viewport.y + viewport.height, Math.ceil(bottom + SCISSOR_MARGIN_PX));
+    const x = Math.max(vx, Math.floor(left - SCISSOR_MARGIN_PX));
+    const y = Math.max(vy, Math.floor(top - SCISSOR_MARGIN_PX));
+    const xEnd = Math.min(vx + viewport.width, Math.ceil(right + SCISSOR_MARGIN_PX));
+    const yEnd = Math.min(vy + viewport.height, Math.ceil(bottom + SCISSOR_MARGIN_PX));
     if (xEnd <= x || yEnd <= y) return null;
     return { x, y, width: xEnd - x, height: yEnd - y };
   }
@@ -1396,20 +1503,49 @@ export class AnalyticRenderer {
     const matrix = this.viewMatrix;
     const canvas = this.renderer.canvas;
     if (!matrix || !this.extent || !canvas) return Infinity;
+    if (this._wallPixelsMatrix === matrix && this._wallPixelsCache?.has(height)) {
+      return this._wallPixelsCache.get(height);
+    }
     const [lo, hi] = this.extent;
-    const points = [];
-    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) points.push([x, y, z]);
-    if (this.eye?.[3]) points.push(this.eye.slice(0, 3).map((value, axis) => Math.min(hi[axis], Math.max(lo[axis], value / this.eye[3]))));
-    const project = ([x, y, z]) => {
-      const clip = [0, 1, 2, 3].map((row) => matrix[row] * x + matrix[4 + row] * y + matrix[8 + row] * z + matrix[12 + row]);
-      return clip[3] > 1e-9 ? [clip[0] / clip[3], clip[1] / clip[3]] : null;
-    };
+    const m0 = matrix[0], m1 = matrix[1], m3 = matrix[3];
+    const m4 = matrix[4], m5 = matrix[5], m7 = matrix[7];
+    const m8 = matrix[8], m9 = matrix[9], m11 = matrix[11];
+    const m12 = matrix[12], m13 = matrix[13], m15 = matrix[15];
+    const halfW = canvas.width * 0.5;
+    const halfH = canvas.height * 0.5;
     let most = 0;
-    for (const point of points) {
-      const a = project(point);
-      const b = project([point[0], point[1], point[2] + height]);
-      if (!a || !b) return Infinity;
-      most = Math.max(most, Math.hypot((b[0] - a[0]) * canvas.width / 2, (b[1] - a[1]) * canvas.height / 2));
+    const testPoint = (x, y, z) => {
+      const wa = m3 * x + m7 * y + m11 * z + m15;
+      const zb = z + height;
+      const wb = m3 * x + m7 * y + m11 * zb + m15;
+      if (!(wa > 1e-9) || !(wb > 1e-9)) return false;
+      const ax = (m0 * x + m4 * y + m8 * z + m12) / wa;
+      const ay = (m1 * x + m5 * y + m9 * z + m13) / wa;
+      const bx = (m0 * x + m4 * y + m8 * zb + m12) / wb;
+      const by = (m1 * x + m5 * y + m9 * zb + m13) / wb;
+      const px = Math.hypot((bx - ax) * halfW, (by - ay) * halfH);
+      if (px > most) most = px;
+      return true;
+    };
+    for (let c = 0; c < 8; c += 1) {
+      if (!testPoint((c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2])) {
+        most = Infinity;
+        break;
+      }
+    }
+    if (most !== Infinity && this.eye?.[3]) {
+      const invW = 1 / this.eye[3];
+      const ex = Math.min(hi[0], Math.max(lo[0], this.eye[0] * invW));
+      const ey = Math.min(hi[1], Math.max(lo[1], this.eye[1] * invW));
+      const ez = Math.min(hi[2], Math.max(lo[2], this.eye[2] * invW));
+      if (!testPoint(ex, ey, ez)) most = Infinity;
+    }
+    if (this._wallPixelsCache) {
+      if (this._wallPixelsMatrix !== matrix) {
+        this._wallPixelsMatrix = matrix;
+        this._wallPixelsCache.clear();
+      }
+      this._wallPixelsCache.set(height, most);
     }
     return most;
   }
