@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Box, Cable, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import type { SystemRecord, SystemView, ViewHarness } from "../api";
 import type { HarnessHistory } from "./history";
@@ -54,11 +55,12 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
 
 export type HarnessTabs = ReturnType<typeof useHarnessTabs>;
 
-/** The page tab strip: the sheet, the 3D scene, then each open harness, then the open harness's outputs. */
 /** The nets a harness's wires carry, sorted. */
 function harnessNets(shown: ViewHarness | undefined): string[] {
   return [...new Set((shown?.wires ?? []).flatMap((w) => (w.net ? [w.net] : [])))].sort();
 }
+
+/** The page tab strip: the sheet, the 3D scene, then each open harness, then the open harness's outputs. */
 
 export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: HarnessTabs }) {
   const names = new Map((record.document.harnesses ?? []).map((h) => [h.id, h.name]));
@@ -73,14 +75,15 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
         3D
       </Button>
       {tabs.open.map((id) => (
-        <div key={id} className="flex items-center">
-          <Button variant={tabs.active === id ? "secondary" : "ghost"} size="sm" role="tab" aria-selected={tabs.active === id}
-            className="gap-1.5 pr-1" onClick={() => tabs.show(id)}>
+        <div key={id} className={cn("flex items-center rounded-md", tabs.active === id ? "bg-secondary text-secondary-foreground" : "hover:bg-accent")}>
+          <Button variant="ghost" size="sm" role="tab" aria-selected={tabs.active === id}
+            className="gap-1.5 pr-1 hover:bg-transparent" onClick={() => tabs.show(id)}>
             <Cable className="h-3.5 w-3.5" />
             {names.get(id) ?? id}
           </Button>
-          <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" onClick={() => tabs.close(id)}>
-            <X className="h-3.5 w-3.5" />
+          <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close"
+            className="mr-1 size-5 rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => tabs.close(id)}>
+            <X className="h-3 w-3" />
           </Button>
         </div>
       ))}

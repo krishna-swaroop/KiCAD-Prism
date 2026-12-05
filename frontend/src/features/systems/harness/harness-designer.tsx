@@ -18,6 +18,7 @@ import type { HarnessHistory } from "./history";
 import { BomTable } from "./bom-table";
 import { FindingsList } from "./harness-tables";
 import { WiresTable } from "./wires-table";
+import { useNarrow } from "./use-narrow";
 
 type DesignerView = "schematic" | "layout" | "parts" | "connections";
 
@@ -171,6 +172,8 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
     pinouts: false, boardSide: false, groups: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
   });
   const canvas = useRef<CanvasHandle>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const compact = useNarrow(root, 820);
   const id = tabs.active;
   const shown = tabs.shown;
   const item = tabs.item;
@@ -188,7 +191,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
   const errors = tabs.findings.filter((f) => f.severity === "error").length;
 
   return (
-    <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/40" data-testid="harness-designer">
+    <div ref={root} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/40" data-testid="harness-designer">
       {shown && shownView === "schematic" ? (
         <div className="absolute inset-0 flex">
           <SchematicCanvas ref={canvas} record={record} shown={shown} harnessId={id} item={item} canEdit={canEdit}
@@ -201,38 +204,40 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
         <TableView><WiresTable shown={shown} selected={item} onSelect={select} /></TableView>
       ) : null}
 
-      <div className={`absolute left-3 top-3 z-10 flex h-10 items-center gap-2 px-2 pr-3 ${PANEL}`}>
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center gap-2 *:pointer-events-auto">
+      <div className={`flex h-10 min-w-24 items-center gap-2 px-2 pr-3 ${PANEL}`}>
         <Button variant="ghost" size="icon-sm" title="Sheet (Esc)" aria-label="Sheet" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        <span className="font-medium">{tabs.harness?.name ?? id}</span>
-        {shown ? <span className="text-xs text-muted-foreground">{count(shown.ends.length, "port")}</span> : null}
+        <span className="truncate font-medium" title={tabs.harness?.name ?? id}>{tabs.harness?.name ?? id}</span>
+        {shown ? <span className="shrink-0 text-xs text-muted-foreground">{count(shown.ends.length, "port")}</span> : null}
       </div>
-
-      <div className={`absolute top-3 z-10 flex items-center gap-2 right-3`}>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {shown ? <SearchBox shown={shown} onPick={select} /> : null}
         <Tabs value={shownView} onValueChange={(v) => setView(v as DesignerView)}>
           <TabsList className={`h-10 ${PANEL} p-1`} aria-label="Views">
             {VIEWS.map(({ view: v, label, icon: Icon, tint }) => (
-              <TabsTrigger key={v} value={v} className="h-full gap-1.5 px-3">
+              <TabsTrigger key={v} value={v} className={`h-full gap-1.5 ${compact ? "px-2" : "px-3"}`}
+                title={compact ? label : undefined} aria-label={label}>
                 <Icon className={`h-4 w-4 ${tint}`} />
-                {label}
+                {compact ? null : label}
               </TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
       </div>
+      </div>
 
+      <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-10 flex items-center gap-2 *:pointer-events-auto">
       {shown ? (
-        <div className={`absolute bottom-2.5 left-3 z-10 flex h-9 items-center gap-4 px-3 text-xs text-muted-foreground ${PANEL}`}
+        <div className={`flex h-9 min-w-0 items-center gap-4 overflow-hidden px-3 text-xs text-muted-foreground ${PANEL}`}
           aria-label="Selection">
-          {selectionInfo(shown, item).map((fact, i) => (
-            <span key={`${i}-${fact}`} className={i === 0 ? "font-mono text-foreground" : undefined}>{fact}</span>
+          {selectionInfo(shown, item).slice(0, compact ? 1 : undefined).map((fact, i) => (
+            <span key={`${i}-${fact}`} className={i === 0 ? "truncate font-mono text-foreground" : "shrink-0 whitespace-nowrap"}>{fact}</span>
           ))}
         </div>
       ) : null}
-
-      <div className={`absolute bottom-2.5 z-10 flex items-center gap-0.5 p-0.5 ${PANEL} right-3`} aria-label="Canvas">
+      <div className={`ml-auto flex shrink-0 items-center gap-0.5 p-0.5 ${PANEL}`} aria-label="Canvas">
         {canEdit ? (
           <>
             <Button variant="ghost" size="icon-sm" title="Undo (⌘Z)" aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
@@ -282,6 +287,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
             </PopoverContent>
           ) : null}
         </Popover>
+      </div>
       </div>
     </div>
   );
