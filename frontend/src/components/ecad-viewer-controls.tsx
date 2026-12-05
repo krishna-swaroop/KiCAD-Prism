@@ -374,11 +374,17 @@ export function RailSlider({
     label,
     value,
     onChange,
+    min = 0,
+    max = 1,
+    step = 0.01,
 }: {
     label: string;
-    /** 0..1, shown as a percentage. */
+    /** Shown as a percentage (defaults to 0..1). */
     value: number;
     onChange: (value: number) => void;
+    min?: number;
+    max?: number;
+    step?: number;
 }) {
     return (
         <div className="space-y-2">
@@ -389,11 +395,11 @@ export function RailSlider({
                 </span>
             </div>
             <Slider
-                min={0}
-                max={1}
-                step={0.01}
+                min={min}
+                max={max}
+                step={step}
                 value={[value]}
-                onValueChange={([next]) => onChange(next ?? 1)}
+                onValueChange={([next]) => onChange(next ?? value)}
             />
         </div>
     );

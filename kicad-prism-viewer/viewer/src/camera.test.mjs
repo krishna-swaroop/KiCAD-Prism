@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CameraController } from "./camera.js";
+import { CameraController, DEFAULT_NAVIGATION_SENSITIVITY } from "./camera.js";
 
 test("the camera's easing lands on its target instead of creeping on", () => {
   const camera = new CameraController([-0.05, -0.04, -0.001, 0.05, 0.04, 0.001]);
@@ -102,4 +102,35 @@ test("setOrthographic preserves apparent scale across projection toggles", () =>
   camera.setOrthographic(false);
   assert.equal(camera.orthographic, false);
   assert.ok(Math.abs(camera.distance - d0) < 1e-9);
+});
+
+test("navigationSensitivity defaults below 1, clamps bounds, and scales orbit and pan proportionally", () => {
+  const bounds = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.001];
+  const camDefault = new CameraController(bounds);
+  const camFull = new CameraController(bounds);
+  assert.equal(camDefault.navigationSensitivity, DEFAULT_NAVIGATION_SENSITIVITY);
+  assert.ok(DEFAULT_NAVIGATION_SENSITIVITY < 1);
+  assert.equal(camDefault.setNavigationSensitivity(0.01), 0.2);
+  assert.equal(camDefault.setNavigationSensitivity(5), 2.0);
+  assert.equal(camDefault.setNavigationSensitivity(Number.NaN), DEFAULT_NAVIGATION_SENSITIVITY);
+
+  camDefault.setNavigationSensitivity(0.5);
+  camFull.setNavigationSensitivity(1.0);
+  const az0 = camDefault.targetAzimuth;
+  const pol0 = camDefault.targetPolar;
+  camDefault.orbit(100, -40);
+  camFull.orbit(100, -40);
+  assert.ok(Math.abs((camDefault.targetAzimuth - az0) - 0.5 * (camFull.targetAzimuth - az0)) < 1e-9);
+  assert.ok(Math.abs((camDefault.targetPolar - pol0) - 0.5 * (camFull.targetPolar - pol0)) < 1e-9);
+
+  const panHalf = new CameraController(bounds);
+  const panFull = new CameraController(bounds);
+  panHalf.setNavigationSensitivity(0.5);
+  panFull.setNavigationSensitivity(1.0);
+  const focus0 = [...panHalf.targetFocus];
+  panHalf.pan(80, -30, 800, false);
+  panFull.pan(80, -30, 800, false);
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(Math.abs((panHalf.targetFocus[i] - focus0[i]) - 0.5 * (panFull.targetFocus[i] - focus0[i])) < 1e-9);
+  }
 });

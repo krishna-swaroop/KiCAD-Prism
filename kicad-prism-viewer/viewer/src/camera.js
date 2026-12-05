@@ -15,6 +15,16 @@ import {
   sub,
 } from "./math.js";
 
+export const DEFAULT_NAVIGATION_SENSITIVITY = 0.65;
+export const MIN_NAVIGATION_SENSITIVITY = 0.2;
+export const MAX_NAVIGATION_SENSITIVITY = 2.0;
+
+export function clampNavigationSensitivity(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_NAVIGATION_SENSITIVITY;
+  return clamp(num, MIN_NAVIGATION_SENSITIVITY, MAX_NAVIGATION_SENSITIVITY);
+}
+
 export class CameraController {
   constructor(bounds) {
     const center = boundsCenter(bounds);
@@ -32,7 +42,13 @@ export class CameraController {
     this.targetOrthoScale = this.orthoScale;
     this.sceneRadius = radius;
     this.orthographic = false;
+    this.navigationSensitivity = DEFAULT_NAVIGATION_SENSITIVITY;
     this._orbitPivot = null;
+  }
+
+  setNavigationSensitivity(value) {
+    this.navigationSensitivity = clampNavigationSensitivity(value);
+    return this.navigationSensitivity;
   }
 
   update(dt) {
@@ -242,8 +258,9 @@ export class CameraController {
   orbit(dx, dy) {
     // Upside down, turning about the board normal reads mirrored; follow the mouse.
     const sign = Math.sin(this.targetPolar) < 0 ? -1 : 1;
-    this.targetAzimuth -= sign * dx * 0.006;
-    this.targetPolar = wrapAngle(this.targetPolar - dy * 0.006);
+    const step = 0.006 * this.navigationSensitivity;
+    this.targetAzimuth -= sign * dx * step;
+    this.targetPolar = wrapAngle(this.targetPolar - dy * step);
     if (this._orbitPivot) {
       const { right, up, back } = this.targetBasis();
       const [lx, ly, lz] = this._orbitPivot.local;
@@ -263,9 +280,10 @@ export class CameraController {
     this._orbitPivot = null;
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const { right, up } = this.targetBasis();
-    const worldPerPixel = useOrtho
+    const worldPerPixel = (useOrtho
       ? this.targetOrthoScale / Math.max(1, viewportHeight)
-      : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight);
+      : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))
+      * this.navigationSensitivity;
     const movement = add(scale(right, -dx * worldPerPixel), scale(up, dy * worldPerPixel));
     this.targetFocus = add(this.targetFocus, movement);
   }

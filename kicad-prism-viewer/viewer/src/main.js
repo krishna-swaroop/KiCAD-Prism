@@ -1,4 +1,8 @@
-import { CameraController } from "./camera.js";
+import {
+  CameraController,
+  DEFAULT_NAVIGATION_SENSITIVITY,
+  clampNavigationSensitivity,
+} from "./camera.js";
 import { BomViewer } from "./bom-viewer.js";
 import {
   boardRole,
@@ -158,6 +162,26 @@ const BOARD_LAYERS = Object.freeze([
 ]);
 const BOARD_LAYER_COLORS = { soldermask: "#1f6b45", silkscreen: "#f2f2f2", paste: "#a0a3a8" };
 
+const NAVIGATION_SENSITIVITY_STORAGE_KEY = "prism.3d.navigationSensitivity";
+
+function readStoredNavigationSensitivity() {
+  try {
+    const raw = globalThis.localStorage?.getItem(NAVIGATION_SENSITIVITY_STORAGE_KEY);
+    if (raw == null) return DEFAULT_NAVIGATION_SENSITIVITY;
+    return clampNavigationSensitivity(raw);
+  } catch {
+    return DEFAULT_NAVIGATION_SENSITIVITY;
+  }
+}
+
+function writeStoredNavigationSensitivity(value) {
+  try {
+    globalThis.localStorage?.setItem(NAVIGATION_SENSITIVITY_STORAGE_KEY, String(value));
+  } catch {
+    // Storage may be unavailable in private browsing or headless contexts.
+  }
+}
+
 function initialState() {
   return {
     workspace: "pcb",
@@ -182,6 +206,7 @@ function initialState() {
     /** Snapshot of showBoard taken when entering Isolate (I); restored on exit. */
     preIsolationShowBoard: null,
     separation: 0,
+    navigationSensitivity: readStoredNavigationSensitivity(),
     dragging: false,
     dragMode: "orbit",
     lastX: 0,
@@ -986,6 +1011,7 @@ export async function mountSystemViewer(options = {}) {
   // No board is selected yet: an empty one stands in until a pick picks one.
   board = createBoard({ key: "" });
   camera = new CameraController([-0.1, -0.1, -0.01, 0.1, 0.1, 0.01]);
+  camera.setNavigationSensitivity(state.navigationSensitivity);
   renderControls();
   bindInteractions();
   bindPanelTabs();
@@ -2696,6 +2722,7 @@ function sharedPortMembers(token) {
     setRealisticColors,
     setBoardLayerVisible,
     setSeparation,
+    setNavigationSensitivity,
     showNetLayers,
   };
 }
@@ -2737,6 +2764,7 @@ function pcbViewState() {
     showPlaceholders: state.showPlaceholders,
     realisticColors: state.realisticColors,
     separation: system ? system.separation.get(selectedBoardKey()) || 0 : state.separation,
+    navigationSensitivity: state.navigationSensitivity,
     isolateNet: state.isolateNet,
     hasNet: Boolean(state.activeNetId) || anyEmphasis(),
     // SB2-31e: a layer section per placed board, and the placement holding the selection.
@@ -2961,6 +2989,7 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   if (!viewerSessionActive(token)) return;
   board.scene.runtimeBounds = boardBounds || runtimeBoundsFromGltf(board.scene.manifest.bbox);
   camera = new CameraController(board.scene.runtimeBounds);
+  camera.setNavigationSensitivity(state.navigationSensitivity);
   if (legacyWorkspacesEnabled) {
     await loadSchematicWorld(token);
     if (!viewerSessionActive(token)) return;
@@ -4181,6 +4210,9 @@ function renderControls() {
     </div>
     <label class="control-field range-field"><span>Stackup separation</span>
       <input id="separation" type="range" min="0" max="1" step="0.002">
+    </label>
+    <label class="control-field range-field"><span>Pan &amp; orbit sensitivity</span>
+      <input id="navigation-sensitivity" type="range" min="0.2" max="2" step="0.05">
     </label>`;
   refreshControls();
   bindControlEvents();
@@ -4583,6 +4615,8 @@ function refreshControls() {
   viewControlsEl.querySelector("#show-board").checked = state.showBoard;
   viewControlsEl.querySelector("#show-components").checked = state.showComponents;
   viewControlsEl.querySelector("#separation").value = state.separation;
+  const navSensInput = viewControlsEl.querySelector("#navigation-sensitivity");
+  if (navSensInput) navSensInput.value = state.navigationSensitivity;
   const list = layersEl.querySelector(".layer-list");
   const selected = state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers;
   list.innerHTML = board.scene.copperLayers.map((layer, index) => `
@@ -4726,6 +4760,16 @@ function setSeparation(value, placementKey = null) {
   notifyViewStateChange();
 }
 
+function setNavigationSensitivity(value) {
+  const next = clampNavigationSensitivity(value);
+  state.navigationSensitivity = next;
+  camera?.setNavigationSensitivity(next);
+  writeStoredNavigationSensitivity(next);
+  const input = viewControlsEl?.querySelector("#navigation-sensitivity");
+  if (input) input.value = next;
+  notifyViewStateChange();
+}
+
 function bindControlEvents() {
   (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => button.addEventListener("click", () => {
     setViewMode(button.dataset.mode);
@@ -4741,6 +4785,9 @@ function bindControlEvents() {
   });
   viewControlsEl.querySelector("#separation").addEventListener("input", (event) => {
     setSeparation(event.target.value);
+  });
+  viewControlsEl.querySelector("#navigation-sensitivity")?.addEventListener("input", (event) => {
+    setNavigationSensitivity(event.target.value);
   });
   searchControlsEl.querySelector("#clear-selection").addEventListener("click", clearSelection);
   searchControlsEl.querySelector("#isolate-net").addEventListener("click", () => {
@@ -6216,7 +6263,7 @@ function bindGizmoInteraction() {
       }
       if (moved) {
         if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
-        else camera.orbit(dx * 1.15, dy * 1.15);
+        else camera.orbit(dx, dy);
       }
       return;
     }
