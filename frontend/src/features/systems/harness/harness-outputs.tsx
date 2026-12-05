@@ -9,7 +9,7 @@ import {
 import { useJobWatcher } from "@/hooks/use-job-watcher";
 import { isAbortError, throwIfJobFailed } from "@/lib/jobs";
 
-import { harnessCsvUrl, jobArtifactUrl, queueHarnessDrawing, type SystemRecord } from "../api";
+import { harnessCsvUrl, harnessNxUrl, jobArtifactUrl, queueHarnessDrawing, type SystemRecord } from "../api";
 
 function save(href: string, filename: string): void {
   const link = document.createElement("a");
@@ -24,7 +24,7 @@ function fileSafe(text: string): string {
   return text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "harness";
 }
 
-/** A harness's outputs at the shown revision (PHASE2-DESIGN §5): wire list and BOM CSV, drawing PDF. */
+/** A harness's outputs at the shown revision (PHASE2-DESIGN §5): wire list and BOM CSV, drawing PDF, NX exchange zip. */
 export function HarnessOutputs({ record, harness }: { record: SystemRecord; harness: { id: string; name: string } }) {
   const watch = useJobWatcher();
   const [busy, setBusy] = useState(false);
@@ -60,6 +60,9 @@ export function HarnessOutputs({ record, harness }: { record: SystemRecord; harn
           BOM CSV
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void drawing()}>Drawing PDF</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => save(harnessNxUrl(record.id, harness.id), `${stem}-nx.zip`)}>
+          Export for NX
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

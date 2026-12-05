@@ -717,6 +717,27 @@ class SystemsTests(unittest.TestCase):
         self.assertEqual((code, stdout), (0, "wire,signal\nw1,CAN_H\n"))
         self.assertIn("/bom?format=csv", calls[1])
 
+    def test_harness_nx_writes_the_zip_or_prints_the_json(self) -> None:
+        calls = []
+        packed = b"PK\x03\x04\xff\xfe zip"
+
+        def transport(method, url, headers, body):
+            calls.append(url)
+            if "format=zip" in url:
+                return 200, {"content-type": "application/zip"}, packed
+            return 200, {"content-type": "application/json"}, json.dumps(
+                {"format": "prism-harness-exchange", "harness": "h1", "connectors": []}).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "h1.zip"
+            code, stdout, _stderr = run(["systems", "nx", "sys_1", "h1", "--release", "2", "--out", str(out)],
+                                        transport)
+            self.assertEqual((code, out.read_bytes()), (0, packed))
+        self.assertIn("/api/v1/systems/sys_1/harnesses/h1/nx?release=2&format=zip", calls[0])
+        self.assertIn("wrote", stdout)
+        code, stdout, _stderr = run(["systems", "nx", "sys_1", "h1", "--json"], transport)
+        self.assertEqual((code, json.loads(stdout)["format"]), (0, "prism-harness-exchange"))
+
     def test_harness_drawing_queues_at_the_revision_read(self) -> None:
         calls = []
 

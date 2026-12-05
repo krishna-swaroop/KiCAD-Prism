@@ -1615,6 +1615,9 @@ model SystemHarnessEnd {
 
   /** Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity. */
   cavities: SystemHarnessCavity[];
+
+  /** The board connector's mating datum in the system's root frame (D-H13), where the harness connector sits; null while the occurrence is unplaced or the part has no datum. */
+  pose: SystemDatum | null;
 }
 
 /** Parts the catalog proposes for an end. */

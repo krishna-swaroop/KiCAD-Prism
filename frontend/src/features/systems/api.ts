@@ -223,6 +223,8 @@ export interface ViewHarnessEnd {
   proposals: { housing: string[]; contact: string[] };
   assembly: string;
   cavities: HarnessCavity[];
+  /** The board connector's mating datum in the system root frame (mm); null while unplaced or without a datum. */
+  pose?: { origin: [number, number, number]; normal: [number, number, number]; key: [number, number, number] } | null;
 }
 
 export interface ViewHarnessWireEnd {
@@ -512,6 +514,11 @@ export function queueHarnessDrawing(id: string, harness: string, release: number
 /** Where a harness's wire list or BOM downloads as CSV. */
 export function harnessCsvUrl(id: string, harness: string, kind: "wirelist" | "bom"): string {
   return `${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/${kind}?format=csv`;
+}
+
+/** Where a harness's exchange package for NX downloads: a zip of JSON and CSV lists (D-H13). */
+export function harnessNxUrl(id: string, harness: string): string {
+  return `${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/nx?format=zip`;
 }
 
 export function jobArtifactUrl(jobId: string): string {

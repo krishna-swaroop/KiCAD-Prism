@@ -2037,6 +2037,17 @@
                         "$ref": "#/$defs/SystemHarnessCavity"
                     },
                     "description": "Every pin of the connector, or of its sub-port, in connector order, with the wire on its cavity."
+                },
+                "pose": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemDatum"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The board connector's mating datum in the system's root frame (D-H13), where the harness connector sits; null while the occurrence is unplaced or the part has no datum."
                 }
             },
             "required": [
@@ -2054,7 +2065,8 @@
                 "backshell",
                 "proposals",
                 "assembly",
-                "cavities"
+                "cavities",
+                "pose"
             ],
             "unevaluatedProperties": {
                 "not": {}

@@ -55,10 +55,15 @@ impl Bodies {
         )
     }
 
+    /// A connector's datum frame in the root frame, when its occurrence is placed.
+    pub(crate) fn connector_pose(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Pose> {
+        let frame = super::place::connector_frame(cx, occ, conn)?;
+        Some(self.0.get(occ)?.then(&frame))
+    }
+
     /// A connector's datum origin in the root frame, when its occurrence is placed.
     fn connector_origin(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Vec3> {
-        let frame = super::place::connector_frame(cx, occ, conn)?;
-        Some(self.0.get(occ)?.then(&frame).t)
+        Some(self.connector_pose(cx, occ, conn)?.t)
     }
 }
 

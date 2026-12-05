@@ -184,6 +184,7 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems wirelist <system> <harness> [--release N] [--csv] [--out FILE]` | a harness's wire list |
 | `prism systems bom <system> <harness> [--release N] [--csv] [--out FILE]` | a harness's BOM, per assembly |
 | `prism systems drawing <system> <harness> [--release N] [--wait] [--out FILE]` | a harness drawing PDF: formboard, connector tables, wire list, BOM |
+| `prism systems nx <system> <harness> [--release N] [--out FILE] [--json]` | a harness's exchange package for NX, as a zip (`harness.json`, `connections.csv`, `components.csv`) or JSON |
 | `prism systems create <name> [--folder ID]` | creates an empty system |
 | `prism systems apply <system> <plan> [--revision N] [--dry-run]` | applies a JSON plan of ops (or `-` for stdin), all or nothing; `--dry-run --json` includes the findings it would raise and clear |
 | `prism systems delete <system> [--revision N]` | deletes a system; its releases stay |

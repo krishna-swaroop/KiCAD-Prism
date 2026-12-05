@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, Field
 
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import harness_docs, harness_job, icd_job, store as system_store
+from app.systems import harness_docs, harness_job, harness_nx, icd_job, store as system_store
 from app.api.systems import _expected, _store, _view_service
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
@@ -69,6 +69,53 @@ class SystemHarnessBom(BaseModel):
     harness: str
     name: str
     items: list[SystemBomRow]
+
+
+class SystemNxPose(BaseModel):
+    origin: list[float]
+    #: Out of the board connector's mating face (z).
+    normal: list[float]
+    #: The connector's key direction (x).
+    key: list[float]
+
+
+class SystemNxCavity(BaseModel):
+    cavity: str
+    pin_name: str | None
+    net: str | None
+    wire: str | None
+
+
+class SystemNxConnector(BaseModel):
+    end: str
+    occurrence: str | None
+    connector: str | None
+    subport: str | None
+    #: ``ok``, ``missing``, ``unknown`` or ``unbound``.
+    status: str
+    #: The board connector's part; the harness connector mates with it.
+    board_mpn: str | None
+    housing: str | None
+    contact: str | None
+    backshell: str | None
+    assembly: str | None
+    #: The board connector's mating datum in the system root frame (mm); null while unplaced or without a datum.
+    pose: SystemNxPose | None
+    cavities: list[SystemNxCavity]
+
+
+class SystemNxExport(BaseModel):
+    #: ``prism-harness-exchange``.
+    format: str
+    version: int
+    system: str
+    release: int | None
+    harness: str
+    name: str
+    frame: str
+    connectors: list[SystemNxConnector]
+    wires: list[SystemWireRow]
+    parts: list[SystemBomRow]
 
 
 class SystemDrawingRequest(BaseModel):
@@ -128,6 +175,23 @@ def get_harness_bom(system_id: str, harness_id: str, response: Response, release
                     format: Literal["json", "csv"] = _FORMAT, user: AuthenticatedUser = Depends(require_viewer)):
     return _rows(user, system_id, harness_id, release, format, response, harness_docs.bom_rows,
                  harness_docs.BOM_COLUMNS, "bom")
+
+
+@router.get("/{system_id}/harnesses/{harness_id}/nx", response_model=SystemNxExport, responses=_NOT_FOUND,
+            summary="A harness's exchange package for NX (JSON, or a zip with CSV lists)")
+def get_harness_nx_export(system_id: str, harness_id: str, response: Response, release: int | None = _RELEASE,
+                          format: Literal["json", "zip"] = Query(
+                              default="json", description="json, or zip for harness.json, connections.csv and "
+                                                          "components.csv."),
+                          user: AuthenticatedUser = Depends(require_viewer)):
+    h = harness_docs.harness(_view(user, system_id, release, response), harness_id)
+    document = harness_nx.package(h, system_id=system_id, release=release)
+    if format == "zip":
+        headers = {k: v for k, v in response.headers.items() if k.lower() in ("etag", "retry-after")}
+        headers["Content-Disposition"] = f'attachment; filename="{system_id}-{harness_id}-nx.zip"'
+        return Response(content=harness_nx.archive(document), media_type="application/zip",
+                        status_code=response.status_code or 200, headers=headers)
+    return document
 
 
 @router.post("/{system_id}/harnesses/{harness_id}/drawing", response_model=SystemDrawingQueued, status_code=202,
