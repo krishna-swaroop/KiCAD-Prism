@@ -166,10 +166,10 @@ model SystemEndPartsAction {
   `op`: SystemEndPartsOp;
 }
 
-/** The `twist-wires` op a twist action carries. */
-model SystemTwistOp {
+/** The `make-cable` op a twist action carries. */
+model SystemMakeCableOp {
   /** The op. */
-  `op`: "twist-wires";
+  `op`: "make-cable";
 
   /** The harness. */
   harness: string;
@@ -177,17 +177,17 @@ model SystemTwistOp {
   /** The pair's wires, in order: positive leg, then negative. */
   wires: string[];
 
-  /** The twist group name, the pair's signal stem. */
-  twist: string;
+  /** The new cable's name, the pair's signal stem. */
+  name: string;
 }
 
-/** Twist a differential pair's two wires together (PHASE2-DESIGN §5). */
-model SystemTwistAction {
-  /** `twist-wires`: apply `op` as it is. */
-  kind: "twist-wires";
+/** Twist a differential pair's two wires together as an unjacketed cable (F7). */
+model SystemMakeCableAction {
+  /** `make-cable`: apply `op` as it is. */
+  kind: "make-cable";
 
   /** The op to apply. */
-  `op`: SystemTwistOp;
+  `op`: SystemMakeCableOp;
 }
 
 /** What resolves a finding when Prism can do it for the user (D35). */
@@ -200,7 +200,7 @@ union SystemFindingAction {
   endParts: SystemEndPartsAction,
 
   /** Twist a pair. */
-  twist: SystemTwistAction,
+  makeCable: SystemMakeCableAction,
 }
 
 /** A finding's severity. */
@@ -1541,6 +1541,9 @@ model SystemHarness {
   /** Assemblies: the bundle graph cut at patch connectors, in number order from 1. */
   assemblies: SystemHarnessAssembly[];
 
+  /** Cables and twisted groups (F7), in document order. */
+  cables: SystemHarnessCable[];
+
   /** Parts and wire per assembly, in order of first use: ends, patch connectors, then wire segments. */
   bom: SystemHarnessBomLine[];
 }
@@ -1780,8 +1783,8 @@ model SystemHarnessWire {
   /** The wire type MPN; null when unset. */
   type: string | null;
 
-  /** The twist group; null when untwisted. */
-  twist: string | null;
+  /** The cable it is a core of; null when loose. */
+  cable: SystemWireCable | null;
 
   /** Bundle ids, in order from A to B; null when the ends are not joined. */
   route: string[] | null;
@@ -1826,18 +1829,69 @@ model SystemHarnessAssembly {
   segments: string[];
 }
 
+/** A cable or twisted group (F7) and its cores. */
+model SystemHarnessCable {
+  /** The cable id. */
+  id: string;
+
+  /** The cable name. */
+  name: string;
+
+  /** Jacketed; false for wires twisted together. */
+  jacket: boolean;
+
+  /** It has a shield, wired as core `S`. */
+  shield: boolean;
+
+  /** The cable MPN; null when unset. */
+  mpn: string | null;
+
+  /** Cores in number order, the shield last. */
+  cores: SystemCableCore[];
+
+  /** The longest core's length; null while no core's length is known. */
+  lengthMm: float64 | null;
+}
+
+/** One core of a cable. */
+model SystemCableCore {
+  /** `1`, `2`… or `S` for the shield. */
+  core: string;
+
+  /** The wire. */
+  wire: string;
+}
+
+/** A wire's cable and core. */
+model SystemWireCable {
+  /** The cable id. */
+  id: string;
+
+  /** The cable name. */
+  name: string;
+
+  /** The core. */
+  core: string;
+
+  /** The cable name and core, `CB1.2`. */
+  label: string;
+
+  /** The cable is jacketed. */
+  jacket: boolean;
+}
+
 /** One BOM line per assembly. */
 model SystemHarnessBomLine {
   /** The assembly; null when unknown. */
   assembly: string | null;
 
-  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle` or `wire`. */
+  /** `housing`, `contact`, `backshell`, `patch-plug`, `patch-receptacle`, `wire` or `cable`. */
   kind: string;
 
   /** The part or wire type MPN; null when unset. */
   mpn: string | null;
 
-  /** Pieces, or millimetres of wire. */
+  /** Pieces, or millimetres of wire or cable. */
   quantity: float64;
 
   /** `pcs` or `mm`. */

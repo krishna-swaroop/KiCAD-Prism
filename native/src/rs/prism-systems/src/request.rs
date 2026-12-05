@@ -67,10 +67,14 @@ struct Request {
 }
 
 fn document(text: &str, field: &'static str) -> Result<Document, InputError> {
-    serde_json::from_str(text).map_err(|e| InputError {
+    let mut doc: Document = serde_json::from_str(text).map_err(|e| InputError {
         field,
         message: format!("not a prism.system.v4 document: {e}"),
-    })
+    })?;
+    for h in &mut doc.harnesses {
+        h.upgrade();
+    }
+    Ok(doc)
 }
 
 /// Run one request, already valid against its schema.

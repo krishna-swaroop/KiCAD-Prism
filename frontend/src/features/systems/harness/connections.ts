@@ -20,6 +20,9 @@ export interface ConnRow {
   part: string | null;
   from: Endpoint;
   to: Endpoint;
+  /** `CB1.2`; empty when loose. */
+  cable: string;
+  /** The other cores of its cable. */
   twisted: string[];
   /** The assemblies its segments belong to, by name. */
   group: string;
@@ -54,7 +57,8 @@ export function connRows(shown: ViewHarness): ConnRow[] {
     return {
       id: w.id, colour: w.colour, awg: w.awg, part: w.type,
       from: endpoint(w.a, occurrence.get(w.a.end) ?? w.a.occ), to: endpoint(w.b, occurrence.get(w.b.end) ?? w.b.occ),
-      twisted: w.twist ? shown.wires.flatMap((t) => (t.twist === w.twist && t.id !== w.id ? [t.id] : [])) : [],
+      cable: w.cable?.label ?? "",
+      twisted: w.cable ? shown.wires.flatMap((t) => (t.cable?.id === w.cable?.id && t.id !== w.id ? [t.id] : [])) : [],
       group: groups.join(" + "),
       net: na ?? nb ?? short(w.net),
       mismatch: na && nb && key(na) !== key(nb) ? `${na} / ${nb}` : null,
@@ -63,7 +67,7 @@ export function connRows(shown: ViewHarness): ConnRow[] {
   });
 }
 
-export type ConnColumn = "id" | "conductor" | "part" | "from" | "to" | "twisted" | "group" | "net" | "length";
+export type ConnColumn = "id" | "conductor" | "part" | "from" | "to" | "cable" | "group" | "net" | "length";
 export interface ConnSort {
   column: ConnColumn;
   descending: boolean;
@@ -78,7 +82,7 @@ function sortKey(row: ConnRow, column: ConnColumn): string | number | null {
     case "part": return row.part;
     case "from": return row.from.label;
     case "to": return row.to.label;
-    case "twisted": return row.twisted.join(" ") || null;
+    case "cable": return row.cable || null;
     case "group": return row.group || null;
     case "net": return row.net;
     case "length": return row.lengthMm;

@@ -153,7 +153,7 @@ describe("mated groups (V2 group roots)", () => {
 
 describe("harness tubes", () => {
   const view = [{
-    id: "h1", name: "H", ends: [], wires: [], assemblies: [], bom: [],
+    id: "h1", name: "H", ends: [], wires: [], assemblies: [], cables: [], bom: [],
     nodes: [{ id: "n1", kind: "breakout", name: "N1", ways: null, plug: null, receptacle: null, used: 0, assemblies: [] }],
     bundles: [
       { id: "b1", a: "e1", b: "n1", lengthMm: null, assembly: null, wires: [],

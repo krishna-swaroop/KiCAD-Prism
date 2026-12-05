@@ -4,10 +4,12 @@ use super::{Batch, MAX_NAME, Op, Step, is_id, name, py_str, reject, text};
 use crate::harness::{
     Bundle, Colour, Defaults, Harness, HarnessEnd, Node, NodeKind, Side, Via, Wire, WireEnd, route,
 };
+use cables::{make_cable, remove_cable, set_cable, set_wire_cable};
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
 use wiring::{autowire, colour_wires};
 
+mod cables;
 mod route;
 mod wiring;
 
@@ -18,7 +20,7 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 25] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 27] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
@@ -40,8 +42,10 @@ pub(super) const HANDLERS: [(&str, super::Handler); 25] = [
     ("add-wire", add_wire),
     ("set-wire", set_wire),
     ("remove-wire", remove_wire),
-    ("twist-wires", twist_wires),
-    ("untwist-wires", untwist_wires),
+    ("make-cable", make_cable),
+    ("set-cable", set_cable),
+    ("remove-cable", remove_cable),
+    ("set-wire-cable", set_wire_cable),
     ("autowire", autowire),
     ("colour-wires", colour_wires),
 ];
@@ -334,6 +338,7 @@ fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
         nodes: Vec::new(),
         bundles: Vec::new(),
         wires: Vec::new(),
+        cables: Vec::new(),
         retired_ids: Vec::new(),
     });
     Ok(())
@@ -845,7 +850,8 @@ fn add_wire(b: &mut Batch<'_>, op: &Op) -> Step {
         wire_type: optional(op, "type", mpn("type"))?
             .flatten()
             .or_else(|| harness.defaults.wire_type.clone()),
-        twist: optional(op, "twist", mpn("twist"))?.flatten(),
+        cable: None,
+        twist: None,
         via: optional(op, "via", |v| vias(harness, v))?
             .flatten()
             .unwrap_or_default(),
@@ -893,9 +899,6 @@ fn set_wire(b: &mut Batch<'_>, op: &Op) -> Step {
     if let Some(v) = optional(op, "type", mpn("type"))? {
         wire.wire_type = v;
     }
-    if let Some(v) = optional(op, "twist", mpn("twist"))? {
-        wire.twist = v;
-    }
     if let Some(v) = optional(op, "via", |v| vias(harness, v))? {
         wire.via = v.unwrap_or_default();
     }
@@ -919,28 +922,6 @@ fn wire_list(harness: &Harness, op: &Op) -> Step<Vec<usize>> {
         .filter(|w| !w.is_empty())
         .ok_or_else(|| reject("invalid", "wires must be a non-empty list of wire ids"))?;
     items.iter().map(|w| wire_at(harness, Some(w))).collect()
-}
-
-/// Put the wires in one twist group (D43), taking them out of any other.
-fn twist_wires(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = harness_at(b, op)?;
-    let wires = wire_list(&b.doc.harnesses[at], op)?;
-    if wires.len() < 2 {
-        return Err(reject("invalid", "a twist needs two or more wires"));
-    }
-    let twist = text(op.get("twist"), "twist", MAX_NAME)?;
-    for w in wires {
-        b.doc.harnesses[at].wires[w].twist = Some(twist.clone());
-    }
-    Ok(())
-}
-
-fn untwist_wires(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = harness_at(b, op)?;
-    for w in wire_list(&b.doc.harnesses[at], op)? {
-        b.doc.harnesses[at].wires[w].twist = None;
-    }
-    Ok(())
 }
 
 /// Harness ends on the occurrence, as `harness/end` ids, for `remove-occurrence`.

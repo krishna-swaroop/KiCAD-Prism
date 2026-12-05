@@ -198,7 +198,7 @@ fn parts_twists_and_layout() {
         &base(),
         json!([
             { "op": "set-harness-end-parts", "harness": "h1", "end": "e2", "housing": "HOUSING-1", "contact": "CONTACT-1" },
-            { "op": "twist-wires", "harness": "h1", "wires": ["w1", "w2"], "twist": "tp1" },
+            { "op": "make-cable", "harness": "h1", "wires": ["w1", "w2"], "name": "TP1" },
             { "op": "set-layout", "items": { "h1/e1": { "x": 10, "y": 20 }, "h1": { "x": 1, "y": 2 } } },
             { "op": "set-harness-end-parts", "harness": "h1", "end": "e2", "contact": null },
         ]),
@@ -206,7 +206,14 @@ fn parts_twists_and_layout() {
     let h = &doc["harnesses"][0];
     assert_eq!(h["ends"][1]["housing"], "HOUSING-1");
     assert!(h["ends"][1].get("contact").is_none());
-    assert_eq!(h["wires"][1]["twist"], "tp1");
+    assert_eq!(
+        h["wires"][1]["cable"],
+        json!({ "cable": "cb1", "core": "2" })
+    );
+    assert_eq!(
+        h["cables"],
+        json!([{ "id": "cb1", "name": "TP1", "jacket": false, "shield": false }])
+    );
     assert_eq!(doc["layout"]["h1/e1"], json!({ "x": 10, "y": 20 }));
     assert_eq!(
         refused(
@@ -262,10 +269,66 @@ fn field_checks() {
             "in-use",
         ),
         (
-            json!({ "op": "twist-wires", "harness": "h1", "wires": ["w1"], "twist": "t" }),
+            json!({ "op": "make-cable", "harness": "h1", "wires": ["w1"] }),
             "invalid",
         ),
     ] {
         assert_eq!(refused(&doc, json!([op.clone()])), reason, "{op}");
     }
+}
+
+#[test]
+fn cable_ops_guard_cores_and_the_shield() {
+    let doc = ok(
+        &base(),
+        json!([{ "op": "make-cable", "harness": "h1", "id": "cb1", "name": "CB1", "wires": ["w1"], "jacket": true }]),
+    );
+    for (op, reason) in [
+        (
+            json!({ "op": "set-wire-cable", "harness": "h1", "wire": "w2", "cable": "cb1", "core": "S" }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-wire-cable", "harness": "h1", "wire": "w2", "cable": "cb1", "core": "1" }),
+            "core-taken",
+        ),
+        (
+            json!({ "op": "set-wire-cable", "harness": "h1", "wire": "w2", "cable": "cb1", "core": "01" }),
+            "invalid",
+        ),
+        (
+            json!({ "op": "set-cable", "harness": "h1", "cable": "zz" }),
+            "unknown-cable",
+        ),
+    ] {
+        assert_eq!(refused(&doc, json!([op.clone()])), reason, "{op}");
+    }
+    let shielded = ok(
+        &doc,
+        json!([
+            { "op": "set-cable", "harness": "h1", "cable": "cb1", "shield": true, "mpn": "CABLE-1" },
+            { "op": "set-wire-cable", "harness": "h1", "wire": "w2", "cable": "cb1", "core": "S" },
+        ]),
+    );
+    assert_eq!(
+        refused(
+            &shielded,
+            json!([{ "op": "set-cable", "harness": "h1", "cable": "cb1", "shield": false }])
+        ),
+        "shield-wired"
+    );
+    let gone = ok(
+        &shielded,
+        json!([{ "op": "remove-cable", "harness": "h1", "cable": "cb1" }]),
+    );
+    let h = &gone["harnesses"][0];
+    assert!(h.get("cables").is_none());
+    assert!(h["wires"][1].get("cable").is_none());
+    assert_eq!(
+        refused(
+            &gone,
+            json!([{ "op": "make-cable", "harness": "h1", "id": "cb1", "wires": ["w1", "w2"] }])
+        ),
+        "id-retired"
+    );
 }

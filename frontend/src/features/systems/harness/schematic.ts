@@ -53,7 +53,10 @@ export interface SchWire {
   colour: string;
   stripe: string | null;
   black: boolean;
+  /** The unjacketed cable it is twisted in. */
   twist: string | null;
+  /** The cable it is a core of. */
+  cable: string | null;
   routed: boolean;
 }
 
@@ -150,7 +153,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       id: wire.id, a: wire.a.end, b: wire.b.end,
       points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b],
       colour: insulation(base), stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
-      black: base?.toLowerCase() === "black", twist: wire.twist, routed: wire.route !== null && wire.route.length > 0,
+      black: base?.toLowerCase() === "black", twist: wire.cable && !wire.cable.jacket ? wire.cable.id : null, cable: wire.cable?.id ?? null, routed: wire.route !== null && wire.route.length > 0,
     };
   });
 
@@ -172,7 +175,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
   return { nodes, wires, twists, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
 }
 
-/** The ids the selection lights: a card lights its wires and their far cards; a wire lights itself, its twin and its cards. */
+/** The ids the selection lights: a card lights its wires and their far cards; a wire lights itself, its cable's other cores and its cards. */
 export function related(sch: Schematic, item: string | null): Set<string> | null {
   if (!item) return null;
   const lit = new Set<string>([item]);
@@ -180,7 +183,7 @@ export function related(sch: Schematic, item: string | null): Set<string> | null
   if (wire) {
     lit.add(wire.a);
     lit.add(wire.b);
-    for (const twin of sch.wires) if (wire.twist && twin.twist === wire.twist) lit.add(twin.id);
+    for (const twin of sch.wires) if (wire.cable && twin.cable === wire.cable) lit.add(twin.id);
     return lit;
   }
   if (!sch.nodes.some((n) => n.end === item)) return null;

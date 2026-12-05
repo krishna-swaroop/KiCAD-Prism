@@ -14,18 +14,18 @@ function end(id: string, side: "left" | "right", nets: [string, string | null, s
 
 const wire = (id: string, a: [string, string], b: [string, string], extra: Partial<ViewHarness["wires"][number]> = {}) => ({
   id, a: { end: a[0], occ: "", conn: "J1", cavity: a[1], pin: null }, b: { end: b[0], occ: "", conn: "J1", cavity: b[1], pin: null },
-  signal: "", net: null, awg: 24, colour: null, type: null, twist: null, route: null, segments: [], lengthMm: null, ...extra,
+  signal: "", net: null, awg: 24, colour: null, type: null, cable: null, route: null, segments: [], lengthMm: null, ...extra,
 });
 
 const shown: ViewHarness = {
-  id: "h1", name: "W1", nodes: [], bundles: [], assemblies: [], bom: [],
+  id: "h1", name: "W1", nodes: [], bundles: [], assemblies: [], cables: [], bom: [],
   ends: [
     end("e1", "left", [["1", "/P/CAN_H", "w1"], ["2", "/P/CAN_L", "w2"], ["3", "/P/GND", null], ["4", null, null]]),
     end("e2", "right", [["1", "/Q/GND", null], ["2", "/Q/CAN_H", "w1"], ["3", "/Q/CAN_L", "w2"]]),
   ],
   wires: [
-    wire("w1", ["e1", "1"], ["e2", "2"], { colour: { base: "yellow" }, twist: "t1" }),
-    wire("w2", ["e1", "2"], ["e2", "3"], { colour: { base: "black" }, twist: "t1" }),
+    wire("w1", ["e1", "1"], ["e2", "2"], { colour: { base: "yellow" }, cable: { id: "t1", name: "TP1", core: "1", label: "TP1.1", jacket: false } }),
+    wire("w2", ["e1", "2"], ["e2", "3"], { colour: { base: "black" }, cable: { id: "t1", name: "TP1", core: "1", label: "TP1.1", jacket: false } }),
   ],
 };
 const harness = { id: "h1", name: "W1", ends: [{ id: "e1" }, { id: "e2" }], nodes: [], bundles: [], wires: [{ id: "w1" }, { id: "w2" }] } as unknown as DocumentHarness;

@@ -40788,6 +40788,17 @@
             ],
             "title": "Awg"
           },
+          "cable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cable"
+          },
           "colour": {
             "title": "Colour",
             "type": "string"
@@ -40853,17 +40864,6 @@
             "title": "To Pin Name",
             "type": "string"
           },
-          "twist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Twist"
-          },
           "type": {
             "anyOf": [
               {
@@ -40894,7 +40894,7 @@
           "awg",
           "colour",
           "type",
-          "twist",
+          "cable",
           "length_mm",
           "route",
           "segments"

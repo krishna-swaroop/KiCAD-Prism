@@ -265,8 +265,10 @@ register(
             "split-bundle (harness, bundle, node {id, kind, name, ways}, ids: the two new bundles), set-bundle-route "
             "(harness, bundle, route [{x, y, z}] mm in the root frame or null), set-node-pose (harness, node, pose "
             "{x, y, z, rx, ry, rz} or null); add-wire (harness, "
-            "id, a {end, cavity}, b {end, cavity}, awg, colour {base, stripe}, type, twist, via [{node, cavity}]), "
-            "set-wire, remove-wire, twist-wires (harness, wires, twist), untwist-wires, autowire (harness, from, to: "
+            "id, a {end, cavity}, b {end, cavity}, awg, colour {base, stripe}, type, via [{node, cavity}]), "
+            "set-wire, remove-wire, make-cable (harness, wires, id?, name, jacket, shield, mpn; a cable without "
+            "a jacket is a twisted group), set-cable, remove-cable, set-wire-cable (harness, wire, cable or null, "
+            "core: 1… or S for the shield), autowire (harness, from, to: "
             "end ids, prefix; joins free pins with the same net or pin name), colour-wires (harness, policy "
             "'function'). An end's proposals list catalog housings and contacts; a finding's action op applies as "
             "it is. Bundles form a tree; a "
@@ -429,13 +431,14 @@ def _harness_read(name: str, title: str, suffix: str, description: str) -> Tool:
 register(_harness_read(
     "system_wire_list", "Read a harness's wire list", "wirelist",
     "A harness's wire list: one row per wire with both ends (occurrence, connector, cavity, pin name), its "
-    "signal, gauge, colour, type, twist group, route (bundle ids), segments, length (null until every bundle "
+    "signal, gauge, colour, type, cable and core, route (bundle ids), segments, length (null until every bundle "
     "on its route has one) and length_source (typed, routed or none). Give release for what a release froze.",
 ))
 register(_harness_read(
     "system_harness_bom", "Read a harness's BOM", "bom",
     "A harness's bill of materials per assembly (a patch connector splits a harness into assemblies): housings, "
-    "contacts, backshells, patch plugs and receptacles in pieces, wire in millimetres per gauge and colour. "
+    "contacts, backshells, patch plugs and receptacles in pieces, wire in millimetres per gauge and colour, "
+    "jacketed cables in millimetres (their cores are not counted as wire). "
     "unknown_length counts wires left out of the quantity because a bundle on their route has no length.",
 ))
 

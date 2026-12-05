@@ -28,7 +28,7 @@ function End({ at }: { at: Endpoint }) {
 }
 
 const COLUMNS: [ConnColumn, string][] = [
-  ["conductor", "Conductor"], ["part", "Part"], ["from", "From"], ["to", "To"], ["twisted", "Twisted with"],
+  ["conductor", "Conductor"], ["part", "Part"], ["from", "From"], ["to", "To"], ["cable", "Cable"],
   ["group", "Group"], ["net", "Net"], ["length", "Length"],
 ];
 
@@ -62,7 +62,7 @@ export function WiresTable({ shown, selected, onSelect }: {
             <td className={`${TD} font-mono`}>{row.part ?? ""}</td>
             <td className={TD}><End at={row.from} /></td>
             <td className={TD}><End at={row.to} /></td>
-            <td className={`${TD} font-mono`}>{row.twisted.join(" ")}</td>
+            <td className={`${TD} font-mono`} title={row.twisted.join(" ") || undefined}>{row.cable}</td>
             <td className={TD}>{row.group}</td>
             <td className={`${TD} font-mono`}>
               <span className="inline-flex items-center gap-1.5">

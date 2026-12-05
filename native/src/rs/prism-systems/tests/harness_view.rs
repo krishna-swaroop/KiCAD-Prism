@@ -203,3 +203,83 @@ fn a_system_without_harnesses_shows_none() {
     let (doc, sources, _) = case("aligned");
     assert!(view(&doc, &sources).get("harnesses").is_none());
 }
+
+#[test]
+fn a_jacketed_cable_numbers_its_cores_counts_once_in_the_bom_and_wants_its_shield_wired() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "make-cable", "harness": "h1", "id": "cb1", "name": "CB1", "wires": ["w1", "w2"],
+          "jacket": true, "shield": true, "mpn": "CABLE-1" },
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    assert_eq!(h["wires"][1]["cable"]["label"], "CB1.2");
+    assert!(finding(&v, "harness.shield-open:h1/cb1").is_some());
+    let bom = h["bom"].as_array().unwrap();
+    assert!(bom.iter().all(|l| l["kind"] != "wire"));
+    let cable = bom.iter().find(|l| l["kind"] == "cable").unwrap();
+    assert_eq!(
+        (cable["mpn"].clone(), cable["quantity"].clone()),
+        (json!("CABLE-1"), json!(320.0))
+    );
+    assert_eq!(h["cables"][0]["lengthMm"], 320.0);
+
+    let (doc, sources) = harnessed(json!([
+        { "op": "make-cable", "harness": "h1", "id": "cb1", "name": "CB1", "wires": ["w1", "w2"],
+          "jacket": true, "shield": true },
+        { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "A04" },
+          "b": { "end": "e2", "cavity": "A04" } },
+        { "op": "set-wire-cable", "harness": "h1", "wire": "w3", "cable": "cb1", "core": "S" },
+    ]));
+    let v = view(&doc, &sources);
+    assert!(finding(&v, "harness.shield-open:h1/cb1").is_none());
+    let cores: Vec<&str> = v["harnesses"][0]["cables"][0]["cores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["core"].as_str().unwrap())
+        .collect();
+    assert_eq!(cores, ["1", "2", "S"]);
+}
+
+#[test]
+fn twisted_wires_stay_wire_in_the_bom_and_a_twist_action_makes_a_cable() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "make-cable", "harness": "h1", "wires": ["w1", "w2"] },
+    ]));
+    let v = view(&doc, &sources);
+    let h = &v["harnesses"][0];
+    assert_eq!(h["wires"][0]["cable"]["label"], "CB1.1");
+    assert_eq!(h["wires"][0]["cable"]["jacket"], false);
+    assert!(
+        h["bom"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["kind"] != "cable")
+    );
+}
+
+#[test]
+fn a_document_written_before_cables_reads_its_twists_as_cables() {
+    let mut h: prism_systems::harness::Harness = serde_json::from_value(json!({
+        "id": "h1", "name": "H", "retiredIds": ["cb1"],
+        "wires": [
+            { "id": "w1", "a": { "end": "e1", "cavity": "1" }, "b": { "end": "e2", "cavity": "1" }, "twist": "CAN" },
+            { "id": "w2", "a": { "end": "e1", "cavity": "2" }, "b": { "end": "e2", "cavity": "2" } },
+            { "id": "w3", "a": { "end": "e1", "cavity": "3" }, "b": { "end": "e2", "cavity": "3" }, "twist": "CAN" },
+        ],
+    }))
+    .unwrap();
+    h.upgrade();
+    let h = json!(h);
+    assert_eq!(
+        h["cables"],
+        json!([{ "id": "cb2", "name": "CAN", "jacket": false, "shield": false }])
+    );
+    assert_eq!(
+        h["wires"][2]["cable"],
+        json!({ "cable": "cb2", "core": "2" })
+    );
+    assert!(h["wires"][1].get("cable").is_none());
+    assert!(h["wires"][0].get("twist").is_none());
+}

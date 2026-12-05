@@ -65,14 +65,7 @@ fn match_key(pin: &crate::connector::Pin) -> Option<String> {
 
 /// The first `<prefix><N>` from 1 that is neither live nor retired in the harness.
 fn free_inner_id(harness: &Harness, prefix: &str, taken: &[String]) -> String {
-    (1..)
-        .map(|n| format!("{prefix}{n}"))
-        .find(|id| {
-            !harness.ids().any(|x| x == id)
-                && !harness.retired_ids.contains(id)
-                && !taken.contains(id)
-        })
-        .expect("an unused id")
+    harness.free_id(prefix, taken)
 }
 
 /// D47: one wire per pin pair whose nets (or device pin names) match, skipping do-not-connect
@@ -127,6 +120,7 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
             awg: harness.defaults.awg,
             colour: None,
             wire_type: harness.defaults.wire_type.clone(),
+            cable: None,
             twist: None,
             via: Vec::new(),
         });

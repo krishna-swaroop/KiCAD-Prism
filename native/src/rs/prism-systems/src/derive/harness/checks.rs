@@ -78,18 +78,18 @@ pub(super) fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<
         let [Some(p), Some(n)] = pair else {
             continue;
         };
-        if p.twist.is_some() && p.twist == n.twist {
+        let cable = |w: &WireOut| w.cable.as_ref().map(|c| c.id.clone());
+        if cable(p).is_some() && cable(p) == cable(n) {
             continue;
         }
-        let op =
-            json!({ "op": "twist-wires", "harness": hid, "wires": [p.id, n.id], "twist": stem });
+        let op = json!({ "op": "make-cable", "harness": hid, "wires": [p.id, n.id], "name": stem });
         findings.add_with(
             ("harness.pair-untwisted", Severity::Info),
             &format!("{hid}/{}", token(&stem)),
             format!("{}: {stem} ({}, {}) is not twisted", h.name, p.id, n.id),
             [hid],
             Some(Action::Op(OpAction {
-                kind: "twist-wires",
+                kind: "make-cable",
                 op,
             })),
         );

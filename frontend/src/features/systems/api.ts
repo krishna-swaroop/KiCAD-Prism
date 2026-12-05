@@ -86,9 +86,11 @@ export interface DocumentHarness {
     awg?: number;
     colour?: WireColour;
     type?: string;
-    twist?: string;
+    /** Its cable and core: `1`… or `S` for the shield (F7). */
+    cable?: { cable: string; core: string };
     via?: { node: string; cavity: string }[];
   }[];
+  cables?: { id: string; name: string; jacket: boolean; shield: boolean; mpn?: string }[];
   retiredIds?: string[];
 }
 
@@ -244,7 +246,8 @@ export interface ViewHarnessWire {
   awg: number | null;
   colour: WireColour | null;
   type: string | null;
-  twist: string | null;
+  /** The cable it is a core of; `label` is `CB1.2`. Without a jacket the cable is a twist. */
+  cable: { id: string; name: string; core: string; label: string; jacket: boolean } | null;
   route: string[] | null;
   segments: { id: string; assembly: string | null; lengthMm: number | null }[];
   lengthMm: number | null;
@@ -277,6 +280,8 @@ export interface ViewHarness {
   }[];
   wires: ViewHarnessWire[];
   assemblies: { id: string; name: string; ends: string[]; nodes: string[]; segments: string[] }[];
+  cables: { id: string; name: string; jacket: boolean; shield: boolean; mpn: string | null;
+    cores: { core: string; wire: string }[]; lengthMm: number | null }[];
   bom: ViewHarnessBomLine[];
 }
 

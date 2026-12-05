@@ -30,7 +30,7 @@ TITLE = "HARNESS DRAWING"
 
 WIRE_COLUMNS = (
     "wire", "signal", "from_occurrence", "from_connector", "from_cavity", "from_pin_name",
-    "to_occurrence", "to_connector", "to_cavity", "to_pin_name", "awg", "colour", "type", "twist",
+    "to_occurrence", "to_connector", "to_cavity", "to_pin_name", "awg", "colour", "type", "cable",
     "length_mm", "length_source", "route", "segments",
 )
 BOM_COLUMNS = ("assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs", "unknown_length")
@@ -117,7 +117,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[dict[str, Any]]:
             "to_occurrence": names.get(b["occ"], b["occ"]), "to_connector": b["conn"],
             "to_cavity": b["cavity"], "to_pin_name": _pin_name(b),
             "awg": wire.get("awg"), "colour": colour_name(wire.get("colour")), "type": wire.get("type"),
-            "twist": wire.get("twist"), "length_mm": wire.get("lengthMm"),
+            "cable": (wire.get("cable") or {}).get("label"), "length_mm": wire.get("lengthMm"),
             "length_source": length_source(wire),
             "route": list(wire.get("route") or []), "segments": [s["id"] for s in wire.get("segments") or []],
         })

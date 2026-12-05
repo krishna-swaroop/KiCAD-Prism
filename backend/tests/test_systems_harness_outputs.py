@@ -44,7 +44,7 @@ def _wire(wire_id: str, a: str, b: str, *, length: float | None = 320.0) -> dict
                   "pin": {"number": a, "name": f"P{a}", "type": "passive", "net": f"/S{a}"}},
             "b": {"end": "e2", "occ": "eps", "conn": "J4", "cavity": b, "pin": None},
             "net": f"net:{a}", "awg": 26, "colour": {"base": "white", "stripe": "orange"}, "type": None,
-            "twist": None, "route": ["b1", "b2"],
+            "cable": None, "route": ["b1", "b2"],
             "segments": [{"id": wire_id, "from": {"point": "e1", "cavity": a}, "to": {"point": "e2", "cavity": b},
                           "bundles": ["b1", "b2"], "assembly": "A1", "lengthMm": length}],
             "lengthMm": length}
