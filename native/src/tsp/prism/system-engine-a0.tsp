@@ -1644,7 +1644,15 @@ model SystemHarnessCavity {
 
   /** The cavity's own contact MPN (F6); null when it takes the end's. */
   contact: string | null;
+
+  /** Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port. */
+  pads: SystemHarnessPadCentre[];
 }
+
+/** A pad centre, `[x, y]` in mm. */
+@minItems(2)
+@maxItems(2)
+model SystemHarnessPadCentre is float64[];
 
 /** A breakout or a patch connector. */
 model SystemHarnessNode {

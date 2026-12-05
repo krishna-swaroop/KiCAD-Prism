@@ -7,6 +7,7 @@
 import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd, ViewHarnessWireEnd, WireTermination } from "../api";
 import { insulation, layoutKey } from "./geometry";
 import { termKey } from "./ops";
+import { pinout, type Pinout, type PinoutSide } from "./pinout";
 import { throughWaypoints, waypointsOf } from "./waypoints";
 
 const TERMS: [WireTermination, string][] = [["backshell", "Backshell"], ["open", "Open"]];
@@ -102,6 +103,8 @@ export interface Schematic {
   splices: SchSplice[];
   wires: SchWire[];
   twists: SchTwist[];
+  /** The ports' connector faces, when shown (F13). */
+  pinouts: Pinout[];
   bounds: { x: number; y: number; w: number; h: number };
 }
 
@@ -141,7 +144,10 @@ export function roundedPath(points: Point[], r = 15): string {
 }
 
 export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,
-  options: { destinations?: boolean; moved?: { end: string; at: Point } | null; bent?: { wire: string; points: Point[] } | null } = {}): Schematic {
+  options: {
+    destinations?: boolean; moved?: { end: string; at: Point } | null; bent?: { wire: string; points: Point[] } | null;
+    pinouts?: PinoutSide | null;
+  } = {}): Schematic {
   const w = NODE_W + (options.destinations ? DEST_W : 0);
   const next = { left: 140, right: 140 };
   const nodes: SchNode[] = shown.ends.map((end) => {
@@ -228,10 +234,19 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     twists.push({ id, x: p.points[0].x + dir * 24 - (dir < 0 ? 40 : 0), y1, y2, colours: [p.colour, q.colour], wires: [p.id, q.id] });
   }
 
-  const xs = [...nodes.flatMap((n) => [n.x, n.x + n.w]), ...splices.map((s) => s.x)];
-  const ys = [...nodes.flatMap((n) => [n.y, n.y + n.h]), ...splices.map((s) => s.y)];
+  const side = options.pinouts;
+  const pinouts = side
+    ? shown.ends.flatMap((end) => {
+      const card = byEnd.get(end.id);
+      const face = card ? pinout(end, card, side) : null;
+      return face ? [face] : [];
+    })
+    : [];
+
+  const xs = [...nodes.flatMap((n) => [n.x, n.x + n.w]), ...splices.map((s) => s.x), ...pinouts.flatMap((p) => [p.x, p.x + p.w])];
+  const ys = [...nodes.flatMap((n) => [n.y, n.y + n.h]), ...splices.map((s) => s.y), ...pinouts.flatMap((p) => [p.y, p.y + p.h])];
   const [x0, x1, y0, y1] = xs.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [0, 800, 0, 600];
-  return { nodes, splices, wires, twists, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
+  return { nodes, splices, wires, twists, pinouts, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
 }
 
 /** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores and its cards. */

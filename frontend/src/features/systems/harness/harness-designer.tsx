@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import {
-  ChevronLeft, CircleAlert, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
+  ChevronLeft, CircleAlert, CircleDot, FlipHorizontal2, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal, Share2,
   TableProperties, TriangleAlert, Redo2, Undo2, Waypoints,
 } from "lucide-react";
 
@@ -35,6 +35,7 @@ const TOGGLES: { key: keyof SchematicDisplay; title: string; icon: typeof Networ
   { key: "destinations", title: "Destinations", icon: TableProperties },
   { key: "ids", title: "Show IDs", icon: Hash },
   { key: "warnings", title: "Show warnings", icon: TriangleAlert },
+  { key: "pinouts", title: "Pinouts", icon: CircleDot },
 ];
 
 const PANEL = "rounded-lg border bg-card shadow-sm";
@@ -166,7 +167,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
   const onApply = history.apply;
   const [shownView, setView] = useState<DesignerView>("schematic");
   const [display, setDisplay] = useState<SchematicDisplay>({
-    highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
+    pinouts: false, boardSide: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
   });
   const canvas = useRef<CanvasHandle>(null);
   const id = tabs.active;
@@ -258,6 +259,12 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
                 <Icon className="h-4 w-4" />
               </Button>
             ))}
+            {display.pinouts ? (
+              <Button variant={display.boardSide ? "secondary" : "ghost"} size="icon-sm" title="Board side" aria-label="Board side"
+                aria-pressed={display.boardSide} onClick={() => setDisplay((d) => ({ ...d, boardSide: !d.boardSide }))}>
+                <FlipHorizontal2 className="h-4 w-4" />
+              </Button>
+            ) : null}
           </>
         ) : null}
         <Popover>

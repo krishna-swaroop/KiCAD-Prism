@@ -5,10 +5,14 @@ import { cn } from "@/lib/utils";
 
 import type { ViewHarness } from "../api";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
+import { PinoutMark } from "./pinout-svg";
 import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
 /** What the bottom toolbar shows or hides (HB-4). */
 export interface SchematicDisplay {
+  /** Connector faces beside the cards (F13), and whether they show the board side. */
+  pinouts: boolean;
+  boardSide: boolean;
   highlight: boolean;
   dashUnrouted: boolean;
   parts: boolean;
@@ -195,6 +199,10 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
       {display.destinations ? null : sch.splices.map((s) => (
         <SpliceMark key={s.id} splice={s} selected={item === s.id} dim={dim(s.id)} warn={warnings.get(s.id) ?? null} />
       ))}
+      {sch.pinouts.length ? (() => {
+        const byId = new Map(sch.wires.map((w) => [w.id, w]));
+        return sch.pinouts.map((face) => <PinoutMark key={face.end} face={face} wires={byId} item={item} dim={dim(face.end)} />);
+      })() : null}
       {sch.nodes.map((node) => (
         <Card key={node.end} node={node} shown={shown} selected={item === node.end} dim={dim(node.end)}
           warn={warnings.get(node.end) ?? null} display={display} hotRow={hotRow} canEdit={canEdit} onDest={onDest} />

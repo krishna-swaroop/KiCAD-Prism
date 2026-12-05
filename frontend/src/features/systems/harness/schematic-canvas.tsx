@@ -73,8 +73,11 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
 
   const movedCard = drag && drag.revision === record.revision ? drag : null;
   const bent = bend && bend.revision === record.revision ? bend : null;
-  const sch = useMemo(() => (harness ? schematic(record.document, harness, shown, { destinations: display.destinations, moved: movedCard, bent }) : null),
-    [record.document, harness, shown, display.destinations, movedCard, bent]);
+  const sch = useMemo(() => (harness ? schematic(record.document, harness, shown, {
+    destinations: display.destinations, moved: movedCard, bent,
+    pinouts: display.pinouts && !display.destinations ? (display.boardSide ? "board" : "mating") : null,
+  }) : null),
+    [record.document, harness, shown, display.destinations, display.pinouts, display.boardSide, movedCard, bent]);
   const warnings = useMemo(() => warningsOf(findings, harnessId), [findings, harnessId]);
 
   useEffect(() => {

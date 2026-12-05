@@ -217,6 +217,8 @@ export interface HarnessCavity extends ViewPin {
   wire: string | null;
   /** The cavity's own contact part (F6); null when it takes the end's. */
   contact?: string | null;
+  /** Its pads' centres in the board footprint's frame, mm (F13); empty for a device or package port. */
+  pads?: [number, number][];
 }
 
 /** A connector accessory (F6). */

@@ -3136,6 +3136,13 @@
                         }
                     ],
                     "description": "The cavity's own contact MPN (F6); null when it takes the end's."
+                },
+                "pads": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessPadCentre"
+                    },
+                    "description": "Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port."
                 }
             },
             "required": [
@@ -3144,7 +3151,8 @@
                 "type",
                 "net",
                 "wire",
-                "contact"
+                "contact",
+                "pads"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3550,6 +3558,15 @@
                 "cavity-plug"
             ],
             "description": "What a connector accessory is."
+        },
+        "SystemHarnessPadCentre": {
+            "type": "array",
+            "items": {
+                "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "A pad centre, `[x, y]` in mm."
         },
         "SystemCoveringKind": {
             "type": "string",

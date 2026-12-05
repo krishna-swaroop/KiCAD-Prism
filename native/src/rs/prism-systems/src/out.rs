@@ -443,6 +443,9 @@ pub struct CavityOut {
     pub wire: Option<String>,
     /// The cavity's own contact part (F6); null when it takes the end's.
     pub contact: Option<String>,
+    /// Its pads' centres in the board connector's footprint frame, mm (F13); empty when
+    /// the connector has no footprint (a device or package port).
+    pub pads: Vec<[f64; 2]>,
 }
 
 /// An end's accessory (F6).
