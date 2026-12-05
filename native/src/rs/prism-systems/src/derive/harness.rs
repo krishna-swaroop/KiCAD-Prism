@@ -466,6 +466,12 @@ impl Pass<'_, '_, '_> {
                         pin: p.into(),
                         wire: wire_on(&p.number),
                         contact: end.contacts.get(&p.number).cloned(),
+                        pads: c
+                            .pads
+                            .iter()
+                            .filter(|pad| pad.pin == p.number)
+                            .map(|pad| [pad.x, pad.y])
+                            .collect(),
                     })
                     .collect()
             })

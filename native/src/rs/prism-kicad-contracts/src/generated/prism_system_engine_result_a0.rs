@@ -2444,6 +2444,7 @@ pub struct SystemHarnessCable {
 ///    "name",
 ///    "net",
 ///    "number",
+///    "pads",
 ///    "type",
 ///    "wire"
 ///  ],
@@ -2484,6 +2485,13 @@ pub struct SystemHarnessCable {
 ///    "number": {
 ///      "description": "The pin number.",
 ///      "type": "string"
+///    },
+///    "pads": {
+///      "description": "Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessPadCentre"
+///      }
 ///    },
 ///    "type": {
 ///      "description": "The electrical type; null when the source has none.",
@@ -2528,6 +2536,8 @@ pub struct SystemHarnessCavity {
     pub wire: ::std::option::Option<::std::string::String>,
     ///The cavity's own contact MPN (F6); null when it takes the end's.
     pub contact: ::std::option::Option<::std::string::String>,
+    ///Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port.
+    pub pads: ::std::vec::Vec<SystemHarnessPadCentre>,
 }
 ///A bundle's covering along its length (F6).
 ///
@@ -3033,6 +3043,41 @@ pub struct SystemHarnessNode {
     pub used: Count,
     ///A patch's two assemblies, in order plug side first; a breakout's or splice's one.
     pub assemblies: ::std::vec::Vec<::std::string::String>,
+}
+///A pad centre, `[x, y]` in mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pad centre, `[x, y]` in mm.",
+///  "type": "array",
+///  "items": {
+///    "type": "number"
+///  },
+///  "maxItems": 2,
+///  "minItems": 2
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct SystemHarnessPadCentre(pub [f64; 2usize]);
+impl ::std::ops::Deref for SystemHarnessPadCentre {
+    type Target = [f64; 2usize];
+    fn deref(&self) -> &[f64; 2usize] {
+        &self.0
+    }
+}
+impl ::std::convert::From<SystemHarnessPadCentre> for [f64; 2usize] {
+    fn from(value: SystemHarnessPadCentre) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<[f64; 2usize]> for SystemHarnessPadCentre {
+    fn from(value: [f64; 2usize]) -> Self {
+        Self(value)
+    }
 }
 ///Parts the catalog proposes for an end.
 ///

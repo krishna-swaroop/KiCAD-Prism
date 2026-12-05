@@ -56,6 +56,9 @@ fn wires_carry_their_pins_signal_route_and_length() {
     assert_eq!(h["wires"][1]["signal"], "A_A02 / A_A03");
     assert_eq!(h["ends"][0]["cavities"][0]["wire"], "w1");
     assert_eq!(h["ends"][0]["cavities"].as_array().unwrap().len(), 120);
+    let pads = h["ends"][0]["cavities"][0]["pads"].as_array().unwrap();
+    assert_eq!(pads.len(), 1, "pin A01 has one pad");
+    assert_eq!(pads[0].as_array().unwrap().len(), 2);
     assert_eq!(h["assemblies"].as_array().unwrap().len(), 1);
     assert_eq!(h["bundles"][0]["wires"], json!(["w1", "w2"]));
     let net = v["nets"]
