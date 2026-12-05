@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 
 import type { ViewHarness } from "../api";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
+import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
 import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
@@ -13,6 +14,8 @@ export interface SchematicDisplay {
   /** Connector faces beside the cards (F13), and whether they show the board side. */
   pinouts: boolean;
   boardSide: boolean;
+  /** Device frames around each occurrence's cards (F20). */
+  groups: boolean;
   highlight: boolean;
   dashUnrouted: boolean;
   parts: boolean;
@@ -178,6 +181,19 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
   );
 }
 
+/** A device frame (F20): its header is the handle that moves its cards together. */
+function GroupMark({ group, dim }: { group: SchGroup; dim: boolean }) {
+  return (
+    <g data-group={group.key} opacity={dim ? 0.25 : 1}>
+      <rect x={group.x} y={group.y} width={group.w} height={group.h} rx={6} strokeWidth={1}
+        className="fill-muted/30 stroke-border" />
+      <text x={group.x + 8} y={group.y + GROUP_HEAD - 6} fontSize={11} fontWeight={600} className="fill-muted-foreground">
+        {group.name}
+      </text>
+    </g>
+  );
+}
+
 /** The Schematic view's drawing: wires under cards; the selection dims what it does not touch. */
 export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow, drawing, canEdit, onDest }: {
   sch: Schematic; shown: ViewHarness; item: string | null; lit: Set<string> | null; display: SchematicDisplay;
@@ -187,6 +203,7 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
   const dim = (id: string) => display.highlight && lit !== null && !lit.has(id);
   return (
     <g>
+      {sch.groups.map((g) => <GroupMark key={g.key} group={g} dim={g.ends.every(dim)} />)}
       {display.destinations ? null : (
         <>
           {sch.wires.map((wire) => (
