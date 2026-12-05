@@ -142,8 +142,10 @@ const SPATIAL_GRID = 8;
 const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
 const EDGE_TILE_MIN_COUNT = 512;
 const BARREL_TILE_MIN_COUNT = 256;
+const FAN_TILE_MIN_VERTICES = 1536;
 // Safety margin (metres) around edge tiles covering RING_MM and conformal step dilation.
 const EDGE_TILE_PAD_M = 0.00015;
+const FAN_TILE_PAD_M = 1e-5;
 
 /** True when the world AABB [x0,y0,z0,x1,y1,z1] lies completely outside any frustum plane. */
 function boxOutsidePlanes(planes, x0, y0, z0, x1, y1, z1) {
@@ -168,28 +170,45 @@ function boxWallPixels(matrix, canvas, eye, x0, y0, z0, x1, y1, z1, height) {
   const halfW = canvas.width * 0.5;
   const halfH = canvas.height * 0.5;
   let most = 0;
-  const testPoint = (x, y, z) => {
-    const wa = m3 * x + m7 * y + m11 * z + m15;
+  // Test the 4 XY corners at z0 (and z1 only when slab height spans more than a single layer)
+  // without closure allocation in the per-tile hot loop.
+  const zLayers = (z1 - z0) > height * 2 ? 2 : 1;
+  for (let zi = 0; zi < zLayers; zi += 1) {
+    const z = zi === 0 ? z0 : z1;
     const zb = z + height;
-    const wb = m3 * x + m7 * y + m11 * zb + m15;
-    if (!(wa > 1e-9) || !(wb > 1e-9)) return false;
-    const ax = (m0 * x + m4 * y + m8 * z + m12) / wa;
-    const ay = (m1 * x + m5 * y + m9 * z + m13) / wa;
-    const bx = (m0 * x + m4 * y + m8 * zb + m12) / wb;
-    const by = (m1 * x + m5 * y + m9 * zb + m13) / wb;
-    const px = Math.hypot((bx - ax) * halfW, (by - ay) * halfH);
-    if (px > most) most = px;
-    return true;
-  };
-  for (let c = 0; c < 8; c += 1) {
-    if (!testPoint((c & 1) ? x1 : x0, (c & 2) ? y1 : y0, (c & 4) ? z1 : z0)) return Infinity;
+    const m8z = m8 * z + m12, m9z = m9 * z + m13, m11z = m11 * z + m15;
+    const m8zb = m8 * zb + m12, m9zb = m9 * zb + m13, m11zb = m11 * zb + m15;
+    for (let c = 0; c < 4; c += 1) {
+      const x = (c & 1) ? x1 : x0;
+      const y = (c & 2) ? y1 : y0;
+      const xyW = m3 * x + m7 * y;
+      const wa = xyW + m11z;
+      const wb = xyW + m11zb;
+      if (!(wa > 1e-9) || !(wb > 1e-9)) return Infinity;
+      const xyX = m0 * x + m4 * y;
+      const xyY = m1 * x + m5 * y;
+      const dx = ((xyX + m8zb) / wb - (xyX + m8z) / wa) * halfW;
+      const dy = ((xyY + m9zb) / wb - (xyY + m9z) / wa) * halfH;
+      const px = Math.hypot(dx, dy);
+      if (px > most) most = px;
+    }
   }
   if (eye?.[3]) {
     const invW = 1 / eye[3];
     const ex = Math.min(x1, Math.max(x0, eye[0] * invW));
     const ey = Math.min(y1, Math.max(y0, eye[1] * invW));
     const ez = Math.min(z1, Math.max(z0, eye[2] * invW));
-    if (!testPoint(ex, ey, ez)) return Infinity;
+    const ezb = ez + height;
+    const xyW = m3 * ex + m7 * ey;
+    const wa = xyW + m11 * ez + m15;
+    const wb = xyW + m11 * ezb + m15;
+    if (!(wa > 1e-9) || !(wb > 1e-9)) return Infinity;
+    const xyX = m0 * ex + m4 * ey;
+    const xyY = m1 * ex + m5 * ey;
+    const dx = ((xyX + m8 * ezb + m12) / wb - (xyX + m8 * ez + m12) / wa) * halfW;
+    const dy = ((xyY + m9 * ezb + m13) / wb - (xyY + m9 * ez + m13) / wa) * halfH;
+    const px = Math.hypot(dx, dy);
+    if (px > most) most = px;
   }
   return most;
 }
@@ -359,6 +378,97 @@ export function bucketBarrels(data, count) {
 }
 
 
+/**
+ * Counting-sort `vertexCount` fan vertices (2D board-mm triangles) starting at
+ * `firstVertex` into an 8x8 spatial grid. Stencil XOR (`invert`) is commutative
+ * and associative, so reordering triangles within a batch is bit-exact while
+ * letting high-zoom views frustum-cull off-screen fan tiles.
+ */
+export function bucketFanBatch(srcFloats, dstFloats, firstVertex, vertexCount) {
+  if (vertexCount < FAN_TILE_MIN_VERTICES || vertexCount % 3 !== 0) return null;
+  const triCount = vertexCount / 3;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const startF = firstVertex * 2;
+  const endF = startF + vertexCount * 2;
+  for (let i = startF; i < endF; i += 2) {
+    const x = srcFloats[i], y = srcFloats[i + 1];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
+  const invX = SPATIAL_GRID / spanX;
+  const invY = SPATIAL_GRID / spanY;
+  const counts = new Uint32Array(SPATIAL_CELLS);
+  const cells = new Uint8Array(triCount);
+  const inv3 = 1 / 3;
+  for (let t = 0; t < triCount; t += 1) {
+    const off = startF + t * 6;
+    const cx = (srcFloats[off] + srcFloats[off + 2] + srcFloats[off + 4]) * inv3;
+    const cy = (srcFloats[off + 1] + srcFloats[off + 3] + srcFloats[off + 5]) * inv3;
+    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((cx - minX) * invX) | 0));
+    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((cy - minY) * invY) | 0));
+    const cell = ty * SPATIAL_GRID + tx;
+    cells[t] = cell;
+    counts[cell] += 1;
+  }
+  const starts = new Uint32Array(SPATIAL_CELLS);
+  let cursor = firstVertex;
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    starts[c] = cursor;
+    cursor += counts[c] * 3;
+  }
+  const writePos = new Uint32Array(starts);
+  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
+  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
+  for (let t = 0; t < triCount; t += 1) {
+    const cell = cells[t];
+    const srcOff = startF + t * 6;
+    const dstOff = writePos[cell] * 2;
+    writePos[cell] += 3;
+    const x0 = srcFloats[srcOff], y0 = srcFloats[srcOff + 1];
+    const x1 = srcFloats[srcOff + 2], y1 = srcFloats[srcOff + 3];
+    const x2 = srcFloats[srcOff + 4], y2 = srcFloats[srcOff + 5];
+    dstFloats[dstOff] = x0;
+    dstFloats[dstOff + 1] = y0;
+    dstFloats[dstOff + 2] = x1;
+    dstFloats[dstOff + 3] = y1;
+    dstFloats[dstOff + 4] = x2;
+    dstFloats[dstOff + 5] = y2;
+    let loX = x0 < x1 ? x0 : x1;
+    if (x2 < loX) loX = x2;
+    let hiX = x0 > x1 ? x0 : x1;
+    if (x2 > hiX) hiX = x2;
+    let loY = y0 < y1 ? y0 : y1;
+    if (y2 < loY) loY = y2;
+    let hiY = y0 > y1 ? y0 : y1;
+    if (y2 > hiY) hiY = y2;
+    if (loX < tMinX[cell]) tMinX[cell] = loX;
+    if (hiX > tMaxX[cell]) tMaxX[cell] = hiX;
+    if (loY < tMinY[cell]) tMinY[cell] = loY;
+    if (hiY > tMaxY[cell]) tMaxY[cell] = hiY;
+  }
+  const tiles = [];
+  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
+    if (!counts[c]) continue;
+    tiles.push({
+      firstVertex: starts[c],
+      vertexCount: counts[c] * 3,
+      // Board mm (Y down) -> world metres (Y up).
+      x0: tMinX[c] * 0.001 - FAN_TILE_PAD_M,
+      y0: -tMaxY[c] * 0.001 - FAN_TILE_PAD_M,
+      x1: tMaxX[c] * 0.001 + FAN_TILE_PAD_M,
+      y1: -tMinY[c] * 0.001 + FAN_TILE_PAD_M,
+    });
+  }
+  return tiles;
+}
+
 // The bind group layout and shader module, one per device: every analytic
 // renderer of the device shares them, so cached pipelines fit any of them.
 const SHARED = new WeakMap();
@@ -429,7 +539,11 @@ function auxiliaryPipelineSet(renderer, create) {
     label: `analytic-barrel${pick ? "-pick" : ""}`,
     layout,
     vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick ? 1 : 0 } },
-    fragment: { module, entryPoint: pick ? "fs_barrel_pick" : "fs_barrel", targets: [{ format }], constants: { PICK_PASS: pick ? 1 : 0 } },
+    fragment: {
+      module,
+      entryPoint: pick ? "fs_barrel_pick" : "fs_barrel",
+      targets: [{ format }],
+    },
     primitive: { topology: "triangle-list", cullMode: "back" },
     depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
     multisample: { count: pick ? 1 : samples },
@@ -1109,10 +1223,26 @@ export class AnalyticRenderer {
     const usage = GPUBufferUsage.STORAGE;
     // Slices lowered once (a dielectric's two faces) share their buffers.
     if (!shared.has(lowered)) {
+      const batches = [];
+      let fanData = lowered.fanVertices;
+      let copiedFans = false;
+      for (let offset = 0; offset < lowered.batches.length; offset += BATCH_WORDS) {
+        const [subtract, firstVertex, vertexCount, firstCover, coverCount] = lowered.batches.subarray(offset, offset + BATCH_WORDS);
+        let tiles = null;
+        if (fanData.length && vertexCount >= FAN_TILE_MIN_VERTICES && vertexCount % 3 === 0) {
+          if (!copiedFans) {
+            fanData = new Float32Array(lowered.fanVertices);
+            copiedFans = true;
+          }
+          tiles = bucketFanBatch(lowered.fanVertices, fanData, firstVertex, vertexCount);
+        }
+        batches.push({ subtract: subtract === 1, firstVertex, vertexCount, firstCover, coverCount, tiles });
+      }
       shared.set(lowered, {
         shapes: this.buffer(lowered.shapes, usage, `analytic-shapes-${slice.key}`),
         covers: this.buffer(lowered.covers, usage, `analytic-covers-${slice.key}`),
-        fans: lowered.fanVertices.length ? this.buffer(lowered.fanVertices, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
+        fans: fanData.length ? this.buffer(fanData, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
+        batches,
         ...this.uploadEdges(lowered, slice.key),
       });
     }
@@ -1122,13 +1252,8 @@ export class AnalyticRenderer {
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
-      batches: [],
       field: null,
     };
-    for (let offset = 0; offset < lowered.batches.length; offset += BATCH_WORDS) {
-      const [subtract, firstVertex, vertexCount, firstCover, coverCount] = lowered.batches.subarray(offset, offset + BATCH_WORDS);
-      gpu.batches.push({ subtract: subtract === 1, firstVertex, vertexCount, firstCover, coverCount });
-    }
     gpu.bindGroup = this.bindGroup(gpu);
     return gpu;
   }
@@ -1716,7 +1841,7 @@ export class AnalyticRenderer {
       if (rect) pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
       this.writeSlice(twin, layerOffsets, look);
       pass.setBindGroup(0, twin.bindGroup);
-      this.encodeStencilled(pass, pipelines, twin, "blend");
+      this.encodeStencilled(pass, pipelines, twin, "blend", layerOffsets, !this.context?.flat);
       if (rect) pass.setScissorRect(this.viewport.x, this.viewport.y, this.viewport.width, this.viewport.height);
       drawn += 1;
     }
@@ -1824,7 +1949,8 @@ export class AnalyticRenderer {
   encodeSliceIn(pass, pipelines, slice, mode, layerOffsets, look, drawWalls = slice.walls) {
     this.writeSlice(slice, layerOffsets, look);
     pass.setBindGroup(0, slice.bindGroup);
-    if (this.stencil) this.encodeStencilled(pass, pipelines, slice, mode);
+    const cull = pipelines !== this.pipelines.pick && !this.context?.flat;
+    if (this.stencil) this.encodeStencilled(pass, pipelines, slice, mode, layerOffsets, cull);
     else this.encodeAddsOnly(pass, pipelines, slice);
     if (mode === "opaque" && drawWalls) this.encodeSlabWalls(pass, pipelines, slice, layerOffsets);
   }
@@ -1918,12 +2044,12 @@ export class AnalyticRenderer {
    * (outer copper sets bit 0, dielectric clears it); "blend" colours blended
    * and leaves bit 0; "mask" lays the mask down uncoloured, then tints it.
    */
-  encodeStencilled(pass, pipelines, slice, mode = "opaque") {
+  encodeStencilled(pass, pipelines, slice, mode = "opaque", layerOffsets = null, cull = false) {
     const step = (name, reference = STENCIL_STEPS[name].reference) => {
       pass.setPipeline(pipelines[name]);
       pass.setStencilReference(reference);
     };
-    this.encodeFill(pass, slice, step, mode);
+    this.encodeFill(pass, slice, step, mode, layerOffsets, cull);
     if (mode === "mask") {
       step("tintCovered");
       pass.draw(6);
@@ -1939,13 +2065,13 @@ export class AnalyticRenderer {
    * "opaque", "blend", "mask" (laid down uncoloured), "footprint" (bit 1,
    * no subtracts), "onFoot" and "offFoot" (blended, on or off bit 1).
    */
-  encodeFill(pass, slice, step, mode) {
+  encodeFill(pass, slice, step, mode, layerOffsets = null, cull = false) {
     const footprint = mode === "footprint";
     if (slice.subtractShapes && !footprint) {
       step("shapeMask");
       pass.draw(6, slice.subtractShapes, 0, 0);
     }
-    if (!footprint) this.encodeBatches(pass, slice, true, step, mode);
+    if (!footprint) this.encodeBatches(pass, slice, true, step, mode, layerOffsets, cull);
     const adds = slice.shapeCount - slice.subtractShapes;
     if (adds) {
       // Outer copper marks bit 0, as the mesh copper does for the mask.
@@ -1953,7 +2079,7 @@ export class AnalyticRenderer {
       else step({ mask: "shapeLay", blend: "shapeBlend", footprint: "footShape", onFoot: "shapeOnFoot", offFoot: "shapeOffFoot" }[mode]);
       pass.draw(6, adds, 0, slice.subtractShapes);
     }
-    this.encodeBatches(pass, slice, false, step, mode);
+    this.encodeBatches(pass, slice, false, step, mode, layerOffsets, cull);
   }
 
   /**
@@ -1987,12 +2113,13 @@ export class AnalyticRenderer {
       pass.setBindGroup(0, slice.bindGroup);
     };
     const maskLook = lookOf(mask);
+    const cull = !this.context?.flat;
     // The footprint (its colour the mask's, for the walls' coat).
     use(foot, maskLook);
-    this.encodeFill(pass, foot, step, "footprint");
+    this.encodeFill(pass, foot, step, "footprint", layerOffsets, cull);
     // The mask over copper.
     use(mask, maskLook);
-    this.encodeFill(pass, mask, step, "mask");
+    this.encodeFill(pass, mask, step, "mask", layerOffsets, cull);
     step("tintHigh");
     pass.draw(6);
     // Its step down from copper to laminate, outside its openings.
@@ -2018,7 +2145,7 @@ export class AnalyticRenderer {
     pass.draw(6);
     // The mask over laminate.
     use(low, maskLook);
-    this.encodeFill(pass, low, step, "mask");
+    this.encodeFill(pass, low, step, "mask", layerOffsets, cull);
     step("tintLow");
     pass.draw(6);
     step("clearLay");
@@ -2027,13 +2154,13 @@ export class AnalyticRenderer {
     for (const silk of silks) {
       const look = lookOf(silk);
       use(silk, look);
-      this.encodeFill(pass, silk, step, "onFoot");
+      this.encodeFill(pass, silk, step, "onFoot", layerOffsets, cull);
       step("clear");
       pass.draw(6);
       const flat = this.twins.get(silk)?.low;
       if (!flat) continue;
       use(flat, look);
-      this.encodeFill(pass, flat, step, "offFoot");
+      this.encodeFill(pass, flat, step, "offFoot", layerOffsets, cull);
       step("clear");
       pass.draw(6);
     }
@@ -2044,13 +2171,53 @@ export class AnalyticRenderer {
     return 1 + silks.length;
   }
 
-  encodeBatches(pass, slice, subtract, step, mode = "opaque") {
+  /** Draw frustum-visible fan tiles for a region batch, coalescing contiguous vertex ranges. Returns vertices drawn. */
+  drawFanTiles(pass, batch, z, planes) {
+    const tiles = batch.tiles;
+    if (!tiles || !planes) {
+      pass.draw(batch.vertexCount, 1, batch.firstVertex, 0);
+      return batch.vertexCount;
+    }
+    let runFirst = -1;
+    let runCount = 0;
+    let drawn = 0;
+    for (let i = 0; i < tiles.length; i += 1) {
+      const tile = tiles[i];
+      if (boxOutsidePlanes(planes, tile.x0, tile.y0, z, tile.x1, tile.y1, z)) continue;
+      if (runFirst >= 0 && runFirst + runCount === tile.firstVertex) {
+        runCount += tile.vertexCount;
+      } else {
+        if (runCount > 0) {
+          pass.draw(runCount, 1, runFirst, 0);
+          drawn += runCount;
+        }
+        runFirst = tile.firstVertex;
+        runCount = tile.vertexCount;
+      }
+    }
+    if (runCount > 0) {
+      pass.draw(runCount, 1, runFirst, 0);
+      drawn += runCount;
+    }
+    return drawn;
+  }
+
+  encodeBatches(pass, slice, subtract, step, mode = "opaque", layerOffsets = null, cull = false) {
     const last = slice.batches.findLast((batch) => !batch.subtract);
+    const planes = cull ? this._frustumPlanes : null;
+    let z = slice.z || 0;
+    if (planes && layerOffsets) {
+      const offsetLayers = slice.offsetLayers;
+      const a = offsetLayers ? offsetLayers[0] : slice.layerId;
+      const b = offsetLayers ? offsetLayers[1] : slice.layerId;
+      z += 0.5 * ((layerOffsets[a] || 0) + (layerOffsets[b] || 0));
+    }
     for (const batch of slice.batches) {
       if (batch.subtract !== subtract || !slice.fans) continue;
       step("fan");
       pass.setVertexBuffer(0, slice.fans);
-      pass.draw(batch.vertexCount, 1, batch.firstVertex, 0);
+      const drawn = this.drawFanTiles(pass, batch, z, planes);
+      if (drawn === 0 && batch.tiles && planes) continue;
       if (!subtract && mode === "opaque" && (slice.mark || slice.role === "dielectric")) {
         // Outer copper marks bit 0 for the mask; a dielectric face nearer than any copper clears it.
         step("coverMark", slice.mark ? 0x41 : 0x40);

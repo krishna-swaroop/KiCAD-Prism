@@ -945,12 +945,13 @@ fn stepReach(world: vec3f) -> vec3f {
 // Every step leaves bits 5, 6 and 7 clear when the slice is done.
 const keep = { compare: "always", passOp: "keep" };
 export const STENCIL_STEPS = Object.freeze({
-  // Subtract shapes mark bit 7.
-  shapeMask: { face: { compare: "always", passOp: "replace" }, read: 0xff, write: 0x80, reference: 0x80, color: false, depth: false },
-  // Region fans toggle bit 6.
-  fan: { face: { compare: "always", passOp: "invert" }, read: 0xff, write: 0x40, reference: 0, color: false, depth: false },
+  // Subtract shapes mark bit 7; depthTest skips pixels already occluded by nearer opaque layers.
+  shapeMask: { face: { compare: "always", passOp: "replace", depthFailOp: "keep" }, read: 0xff, write: 0x80, reference: 0x80, color: false, depth: false, depthTest: true },
+  // Region fans toggle bit 6; depthTest (without depth writes) keeps exact even-odd parity on visible
+  // pixels while letting hardware Early-Z reject fans on occluded inner layers.
+  fan: { face: { compare: "always", passOp: "invert", depthFailOp: "keep" }, read: 0xff, write: 0x40, reference: 0, color: false, depth: false, depthTest: true },
   // Subtract covers: where bit 6 is set, set bit 7 and clear bit 6.
-  coverSubtract: { face: { compare: "not-equal", passOp: "replace", failOp: "keep" }, read: 0x40, write: 0xc0, reference: 0x80, color: false, depth: false },
+  coverSubtract: { face: { compare: "not-equal", passOp: "replace", failOp: "keep", depthFailOp: "keep" }, read: 0x40, write: 0xc0, reference: 0x80, color: false, depth: false, depthTest: true },
   // Add shapes draw where bits 7 and 5 are clear (0x20 > stencil & 0xa0), and
   // set bit 5; outer copper also sets bit 0 for the mask (reference 0x21).
   shapeAdd: { face: { compare: "greater", passOp: "replace" }, read: 0xa0, write: 0x21, reference: 0x20, color: true, depth: true },
@@ -1115,8 +1116,8 @@ fn cubeCorner(vertex: u32) -> vec3f {
 
 struct BarrelOut {
   @builtin(position) position: vec4f,
-  // Per sample: each sample casts its own ray, so the tube's silhouette and
-  // depth anti-alias exactly.
+  // Sample-interpolated: every MSAA sample casts its own ray, so the barrel's
+  // curved silhouette and its caps' edges anti-alias cleanly at any zoom.
   @location(0) @interpolate(perspective, sample) world: vec3f,
   @location(1) @interpolate(flat) barrel: u32,
   // Precomputed (cos(angle), sin(angle)) for the barrel's axis so fs_barrel runs zero trig.
@@ -1297,7 +1298,7 @@ fn onBoard(b: Barrel, world: vec2f) -> bool {
   return dot(world, b.edge.xy) <= b.edge.z;
 }
 
-// The nearest tube surface along the fragment's view ray, or t = FAR.
+// The nearest tube surface along the view ray through \`input.world\`, or t = FAR.
 fn surface(input: BarrelOut) -> Surface {
   let b = barrels[input.barrel];
   let cs = input.rot;
@@ -1318,54 +1319,91 @@ fn surface(input: BarrelOut) -> Surface {
   let bottom = min(z.x, z.y);
   let half = b.shape.z;
   let outer = b.size.x;
-  let inner = max(outer - b.size.y, outer * 0.5);
   var best = Surface(FAR, vec3f(0.0, 0.0, 1.0), MEETS_PLATING, dir);
-  let flags = b.ids.w;
+  let outerWall = prism(o.xy, d.xy, half, outer);
+  // If the ray misses the enclosing outer cylinder, it cannot hit any part of the barrel.
+  if (outerWall.x >= FAR || outerWall.y <= near) { return best; }
   let castellated = b.edge.x != 0.0 || b.edge.y != 0.0;
-  // A castellated hole is cut by the board's edge: only its board side stands.
-  let walls = array<vec2f, 2>(prism(o.xy, d.xy, half, outer), prism(o.xy, d.xy, half, inner));
-  // The outer wall where the ray enters it; the plating's inner wall where it leaves the bore.
-  for (var wall = 0u; wall < 2u; wall += 1u) {
-    let t = select(walls[0].x, walls[1].y, wall == 1u);
-    let p = o + d * t;
-    if (abs(t) < FAR && t > near && t < best.t && p.z <= top && p.z >= bottom && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
-      let n = outward(p.xy, half) * select(1.0, -1.0, wall == 1u);
-      best = Surface(t, vec3f(n, 0.0), MEETS_PLATING, dir);
+  // Convex-cylinder early-out: for a non-castellated barrel, if the ray enters
+  // the outer wall within [bottom, top], that hit is guaranteed nearer than the
+  // inner bore, caps, or plugs, finishing in a single prism() solve.
+  if (!castellated && outerWall.x > near) {
+    let pOut = o + d * outerWall.x;
+    if (pOut.z <= top && pOut.z >= bottom) {
+      let n = outward(pOut.xy, half);
+      return Surface(outerWall.x, vec3f(turnCS(n, cs.x, cs.y), 0.0), MEETS_PLATING, dir);
     }
   }
-  if (abs(d.z) > 1e-24) {
-    let invDz = 1.0 / d.z;
+  let hasDz = abs(d.z) > 1e-24;
+  var invDz = 0.0;
+  if (hasDz) {
+    invDz = 1.0 / d.z;
+    let tzA = (bottom - o.z) * invDz;
+    let tzB = (top - o.z) * invDz;
+    let tzMin = min(tzA, tzB);
+    let tzMax = max(tzA, tzB);
+    // Ray misses the finite outer cylinder [bottom, top] x outer.
+    if (max(outerWall.x, tzMin) > min(outerWall.y, tzMax) || tzMax <= near) { return best; }
+  } else if (o.z < bottom || o.z > top) {
+    return best;
+  }
+  let inner = max(outer - b.size.y, outer * 0.5);
+  let flags = b.ids.w;
+  if (castellated) {
+    let t = outerWall.x;
+    let p = o + d * t;
+    if (t > near && p.z <= top && p.z >= bottom && onBoard(b, toWorldCS(b, p.xy, cs))) {
+      best = Surface(t, vec3f(outward(p.xy, half), 0.0), MEETS_PLATING, dir);
+    }
+  }
+  if (hasDz) {
     // The caps: the ring between the bore and the drill at each end.
     for (var end = 0u; end < 2u; end += 1u) {
       let plane = select(bottom, top, end == 1u);
       let t = (plane - o.z) * invDz;
-      let p = o + d * t;
-      let reach = segmentDistance(p.xy, half);
-      if (t > near && t < best.t && reach <= outer && reach >= inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
-        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING, dir);
+      if (t > near && t < best.t) {
+        let p = o + d * t;
+        let reach = segmentDistance(p.xy, half);
+        if (reach <= outer && reach >= inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+          best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING, dir);
+        }
       }
     }
-    // Across the bore (IPC-4761): skip completely when none of the fill/cover flags are set.
-    if ((flags & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) {
-      let recess = (top - bottom) * PLUG_RECESS;
-      for (var end = 0u; end < 2u; end += 1u) {
-        let front = end == 1u;
-        let covered = (flags & select(COVERED_BACK, COVERED_FRONT, front)) != 0u;
-        let plugged = (flags & select(PLUGGED_BACK, PLUGGED_FRONT, front)) != 0u;
-        let filled = (flags & FILLED) != 0u;
-        let capped = (flags & CAPPED) != 0u;
-        if (!(covered || plugged || filled || capped)) { continue; }
-        let face = select(bottom, top, front);
-        var plane = face;
-        var meets = MEETS_RESIN;
-        if (capped) { meets = MEETS_PLATING; }
-        else if (covered) { meets = MEETS_COVER; }
-        else if (!filled) { plane = face + select(recess, -recess, front); }
-        let t = (plane - o.z) * invDz;
-        let p = o + d * t;
-        if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
-          best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets, dir);
-        }
+    // If a non-castellated ray entered through a cap ring directly, skip inner wall and plugs.
+    if (!castellated && best.t < FAR) {
+      let tzEnter = min((bottom - o.z) * invDz, (top - o.z) * invDz);
+      if (best.t <= tzEnter + 1e-6) {
+        return best;
+      }
+    }
+  }
+  let innerWall = prism(o.xy, d.xy, half, inner);
+  if (innerWall.y < FAR && innerWall.y > near && innerWall.y < best.t) {
+    let p = o + d * innerWall.y;
+    if (p.z <= top && p.z >= bottom && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+      best = Surface(innerWall.y, vec3f(-outward(p.xy, half), 0.0), MEETS_PLATING, dir);
+    }
+  }
+  // Across the bore (IPC-4761): skip completely when none of the fill/cover flags are set.
+  if (hasDz && (flags & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) {
+    let recess = (top - bottom) * PLUG_RECESS;
+    for (var end = 0u; end < 2u; end += 1u) {
+      let front = end == 1u;
+      let covered = (flags & select(COVERED_BACK, COVERED_FRONT, front)) != 0u;
+      let plugged = (flags & select(PLUGGED_BACK, PLUGGED_FRONT, front)) != 0u;
+      let filled = (flags & FILLED) != 0u;
+      let capped = (flags & CAPPED) != 0u;
+      if (!(covered || plugged || filled || capped)) { continue; }
+      let face = select(bottom, top, front);
+      var plane = face;
+      var meets = MEETS_RESIN;
+      if (capped) { meets = MEETS_PLATING; }
+      else if (covered) { meets = MEETS_COVER; }
+      else if (!filled) { plane = face + select(recess, -recess, front); }
+      let t = (plane - o.z) * invDz;
+      let p = o + d * t;
+      if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets, dir);
       }
     }
   }
@@ -1390,21 +1428,22 @@ struct PickOut {
 };
 
 @fragment fn fs_barrel(input: BarrelOut) -> ColorOut {
+  let b = barrels[input.barrel];
+  // Early-out before raycasting when unplated on a hidden board or unlit under isolation.
+  let unplated = (b.ids.w & UNPLATED) != 0u;
+  if (unplated && view.board == 0u) { discard; }
+  let lit = !unplated && netLit(b.ids.x);
+  if (!unplated && view.isolate == 1u && !lit) { discard; }
   let hit = surface(input);
   if (hit.t >= FAR) { discard; }
-  let b = barrels[input.barrel];
   var out: ColorOut;
   out.depth = hitDepth(input.world, hit.dir, hit.t);
   // An unplated hole is a bare drill wall in the substrate's colour, shown with the board.
-  if ((b.ids.w & UNPLATED) != 0u) {
-    if (view.board == 0u) { discard; }
+  if (unplated) {
     let light = normalize(globals.lightDirection.xyz);
     out.color = vec4f(view.wallColor.rgb * (0.62 + max(dot(hit.normal, light), 0.0) * 0.72), 1.0);
     return out;
   }
-  let lit = netLit(b.ids.x);
-  // Net isolation draws only the lit nets' barrels.
-  if (view.isolate == 1u && !lit) { discard; }
   if (view.overlay == 1u) {
     let value = values[b.ids.x];
     if (present(value)) {

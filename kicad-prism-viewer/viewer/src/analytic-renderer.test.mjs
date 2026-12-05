@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, FieldTextureCache, bucketBarrels, bucketEdgeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, FieldTextureCache, bucketBarrels, bucketEdgeRange, bucketFanBatch, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
 import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
 
@@ -536,6 +536,33 @@ test("bucketEdgeRange and bucketBarrels preserve all records in tight spatial ti
   const seenB = new Set();
   for (let i = 0; i < barrelCount; i += 1) seenB.add(outU[i * 16 + 8]);
   assert.equal(seenB.size, barrelCount);
+
+  const triCount = 600;
+  const fanVerts = triCount * 3;
+  const srcFan = new Float32Array(fanVerts * 2);
+  for (let t = 0; t < triCount; t += 1) {
+    const x = (t % 30) * 5;
+    const y = Math.floor(t / 30) * 5;
+    const off = t * 6;
+    srcFan[off] = x;
+    srcFan[off + 1] = y;
+    srcFan[off + 2] = x + 1;
+    srcFan[off + 3] = y;
+    srcFan[off + 4] = x;
+    srcFan[off + 5] = y + 1;
+  }
+  const dstFan = new Float32Array(srcFan.length);
+  const fanTiles = bucketFanBatch(srcFan, dstFan, 0, fanVerts);
+  assert.ok(fanTiles && fanTiles.length > 1 && fanTiles.length <= 64);
+  assert.equal(fanTiles.reduce((sum, t) => sum + t.vertexCount, 0), fanVerts);
+  for (const tile of fanTiles) {
+    assert.equal(tile.vertexCount % 3, 0);
+    for (let v = tile.firstVertex; v < tile.firstVertex + tile.vertexCount; v += 1) {
+      const wx = dstFan[v * 2] * 0.001;
+      const wy = -dstFan[v * 2 + 1] * 0.001;
+      assert.ok(wx >= tile.x0 && wx <= tile.x1 && wy >= tile.y0 && wy <= tile.y1);
+    }
+  }
 });
 
 test("slabBackFace culls only the occluded opposite face of a paired copper slab", () => {
