@@ -49,36 +49,9 @@ export function bindOps(harness: DocumentHarness, end: string, to: { occ: string
   return bound ? [{ op: "unbind-harness-end", harness: harness.id, end }, bind] : [bind];
 }
 
-/** A new end on a connector, bundled to `attach` (an end or node of the harness). */
-export function addEndOps(harness: DocumentHarness, occ: string, conn: string, attach: string | null): { id: string; ops: Op[] } {
-  const id = innerId(harness, "e");
-  const ops: Op[] = [{ op: "add-harness-end", harness: harness.id, id, occ, conn }];
-  if (attach) {
-    const withEnd = { ...harness, ends: [...harness.ends, { id, occ, conn }] };
-    ops.push({ op: "add-bundle", harness: harness.id, id: innerId(withEnd, "b"), a: attach, b: id });
-  }
-  return { id, ops };
-}
-
 /** A wire from one end cavity to another. */
 export function addWireOp(harness: DocumentHarness, a: { end: string; cavity: string }, b: { end: string; cavity: string }): Op {
   return { op: "add-wire", harness: harness.id, id: innerId(harness, "w"), a, b };
-}
-
-/** Split a bundle with a new breakout or patch connector. */
-export function splitOps(harness: DocumentHarness, bundle: string, kind: "breakout" | "patch"): { id: string; ops: Op[] } {
-  const id = innerId(harness, kind === "patch" ? "pc" : "n");
-  const withNode = { ...harness, nodes: [...harness.nodes, { id, kind, name: "" }] };
-  const first = innerId(withNode, "b");
-  const second = innerId({ ...withNode, bundles: [...withNode.bundles, { id: first, a: "", b: "" }] }, "b");
-  const count = harness.nodes.filter((n) => n.kind === kind).length + 1;
-  return {
-    id,
-    ops: [{
-      op: "split-bundle", harness: harness.id, bundle,
-      node: { id, kind, name: kind === "patch" ? `PC${count}` : `B${count}` }, ids: [first, second],
-    }],
-  };
 }
 
 /** Remove one item of a harness by its kind. */

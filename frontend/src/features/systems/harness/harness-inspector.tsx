@@ -80,7 +80,7 @@ interface InspectorProps {
   onApply: (ops: Op[]) => Promise<boolean>;
 }
 
-/** The harness editor's rail (PHASE2-DESIGN §6): the selected end, node, bundle or wire, else the harness. */
+/** The harness designer's rail: the selected end, node, bundle or wire, else the harness. */
 export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply }: InspectorProps) {
   const h = harness.id;
   const apply = (op: Op) => void onApply([{ harness: h, ...op }]);

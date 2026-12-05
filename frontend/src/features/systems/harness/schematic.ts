@@ -77,7 +77,7 @@ function shortNet(net: string | null): string | null {
   return net ? net.slice(net.lastIndexOf("/") + 1) || net : null;
 }
 
-/** A card's stored place on the schematic: `sch` inside the item's layout, beside its formboard place. */
+/** A card's stored place on the schematic: `sch` inside the item's layout. */
 export function schematicPlace(document: SystemDocument, harness: string, end: string): Point | null {
   const sch = (document.layout?.[layoutKey(harness, end)] as { sch?: Point } | undefined)?.sch;
   return sch && typeof sch.x === "number" && typeof sch.y === "number" ? sch : null;
