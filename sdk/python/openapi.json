@@ -39595,6 +39595,18 @@
             ],
             "title": "Drawing Number"
           },
+          "drawing_revision": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawing Revision"
+          },
           "nets": {
             "anyOf": [
               {
@@ -39653,6 +39665,18 @@
             ],
             "title": "Size",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "title": "SystemDrawingRequest",

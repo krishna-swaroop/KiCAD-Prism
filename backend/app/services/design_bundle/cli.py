@@ -118,14 +118,17 @@ def run(
     expect: str | None,
     cancel: Callable[[], None] | None = None,
     env: Mapping[str, str] | None = None,
+    revalidate: bool = True,
 ) -> CliRun:
     """Run one invocation; ``expect`` is the schema of the exit-0 document.
 
-    Returns for exits 0, 8, 9 and 10; raises :class:`CliFailure` otherwise.
+    Returns for exits 0, 8, 9 and 10; raises :class:`CliFailure` otherwise. Without ``revalidate`` an
+    exit-0 document is only checked to be an ``expect`` document: the CLI validates everything it
+    prints against the same committed schemas, and re-checking a large one here costs seconds.
     """
 
     result, stdout = _execute(args, timeout_seconds=timeout_seconds, cancel=cancel, env=env)
-    return _interpret(result, stdout, expect)
+    return _interpret(result, stdout, expect, revalidate=revalidate)
 
 
 def run_plain(
@@ -227,13 +230,18 @@ def _document(stdout: bytes) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
-def _interpret(result: CliRun, stdout: bytes, expect: str | None) -> CliRun:
+def _interpret(result: CliRun, stdout: bytes, expect: str | None, *, revalidate: bool = True) -> CliRun:
     code = result.exit_code
     document = _document(stdout)
     if code in (0, 8, 9, 10):
         wanted = expect if code == 0 else _DOCUMENTS[code]
         if document is None or wanted is None:
             raise CliFailure(f"{CLI_NAME} exited {code} without its document", exit_code=code, retryable=True)
+        if code == 0 and not revalidate:
+            if document.get("schema") != wanted:
+                raise CliFailure(f"{CLI_NAME} printed {document.get('schema')!r}, not {wanted}", exit_code=code,
+                                 retryable=True)
+            return CliRun(**{**result.__dict__, "document": document})
         try:
             schemas.validate(document, wanted)
         except schemas.SchemaInvalid as error:
