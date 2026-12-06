@@ -200,53 +200,65 @@ fn anchors(
         }
     }
     loop {
-        let mut found: Vec<(String, Vec3)> = Vec::new();
-        for node in h
+        let found: Vec<(String, Vec3)> = h
             .nodes
             .iter()
             .filter(|n| n.pose.is_none() && !at.contains_key(&n.id))
-        {
-            let near: Vec<(&str, Vec3)> = h
-                .bundles
-                .iter()
-                .filter_map(|b| {
-                    let other = if b.a == node.id {
-                        &b.b
-                    } else if b.b == node.id {
-                        &b.a
-                    } else {
-                        return None;
-                    };
-                    at.get(other).map(|p| (other.as_str(), *p))
-                })
-                .collect();
-            if near.is_empty() {
-                continue;
-            }
-            let n = near.len() as f64;
-            let mean = [0, 1, 2].map(|i| near.iter().map(|(_, p)| p[i]).sum::<f64>() / n);
-            let along = match (near.as_slice(), search.as_mut()) {
-                ([(a, pa), (b, pb)], Some((boxes, network, budget))) => {
-                    let (sa, sb) = (
-                        search_anchor(cx, bodies, h, a, *pa),
-                        search_anchor(cx, bodies, h, b, *pb),
-                    );
-                    clearance::suggest(&sa, &sb, boxes, network, budget).map(|route| {
-                        let mut path = vec![*pa];
-                        path.extend(route);
-                        path.push(*pb);
-                        halfway(&path)
-                    })
-                }
-                _ => None,
-            };
-            found.push((node.id.clone(), along.unwrap_or(mean)));
-        }
+            .filter_map(|node| {
+                derived(cx, bodies, h, &node.id, &at, search.as_mut()).map(|p| (node.id.clone(), p))
+            })
+            .collect();
         if found.is_empty() {
             return at;
         }
         at.extend(found);
     }
+}
+
+/// Where unplaced node `id` sits, from the placed points its bundles join (see `anchors`).
+fn derived(
+    cx: &Context<'_>,
+    bodies: &Bodies,
+    h: &Harness,
+    id: &str,
+    at: &HashMap<String, Vec3>,
+    search: Option<&mut Search<'_>>,
+) -> Option<Vec3> {
+    let near: Vec<(&str, Vec3)> = h
+        .bundles
+        .iter()
+        .filter_map(|b| {
+            let other = if b.a == id {
+                &b.b
+            } else if b.b == id {
+                &b.a
+            } else {
+                return None;
+            };
+            at.get(other).map(|p| (other.as_str(), *p))
+        })
+        .collect();
+    if near.is_empty() {
+        return None;
+    }
+    let n = near.len() as f64;
+    let mean = [0, 1, 2].map(|i| near.iter().map(|(_, p)| p[i]).sum::<f64>() / n);
+    let along = match (near.as_slice(), search) {
+        ([(a, pa), (b, pb)], Some((boxes, network, budget))) => {
+            let (sa, sb) = (
+                search_anchor(cx, bodies, h, a, *pa),
+                search_anchor(cx, bodies, h, b, *pb),
+            );
+            clearance::suggest(&sa, &sb, boxes, network, budget).map(|route| {
+                let mut path = vec![*pa];
+                path.extend(route);
+                path.push(*pb);
+                halfway(&path)
+            })
+        }
+        _ => None,
+    };
+    Some(along.unwrap_or(mean))
 }
 
 /// The point halfway along a polyline by length.
