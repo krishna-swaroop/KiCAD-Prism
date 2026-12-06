@@ -189,18 +189,26 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
 
   const byEnd = new Map(nodes.map((n) => [n.end, n]));
   const handleOf = (end: string, cavity: string) => byEnd.get(end)?.rows.find((r) => r.cavity === cavity)?.handle;
-  // A splice sits where it was dragged, else at the middle of the cavities its wires come from.
+  // A splice sits where it was dragged, else on its trunk (harness.design): the row a left and a right
+  // cavity of its wires share, else its first wire's row, between the cards.
+  let [leftEdge, rightEdge] = [-Infinity, Infinity];
+  for (const n of nodes) {
+    if (n.side === "left") leftEdge = Math.max(leftEdge, n.x + n.w);
+    else rightEdge = Math.min(rightEdge, n.x);
+  }
+  const between = Number.isFinite(leftEdge) && Number.isFinite(rightEdge) ? (leftEdge + rightEdge) / 2 : 520;
   let free = 0;
   const splices: SchSplice[] = shown.nodes.flatMap((n) => {
     if (n.kind !== "splice") return [];
     const far = shown.wires.flatMap((w) => {
       const other = w.a.end === n.id ? w.b : w.b.end === n.id ? w.a : null;
       const at = other ? handleOf(other.end, rowKey(other)) : undefined;
-      return at ? [at] : [];
+      return at ? [{ at, side: byEnd.get(other!.end)?.side }] : [];
     });
-    const fallback = far.length
-      ? { x: far.reduce((s, p) => s + p.x, 0) / far.length, y: far.reduce((s, p) => s + p.y, 0) / far.length }
-      : { x: 520, y: 140 + free++ * 40 };
+    const trunk = far.find((f) => f.side === "left" && far.some((g) => g.side === "right" && g.at.y === f.at.y)) ?? far[0];
+    const fallback = trunk
+      ? { x: between + free++ * 2 * SPLICE_R * 3, y: trunk.at.y }
+      : { x: between, y: 140 + free++ * 40 };
     const at = options.moved?.[n.id] ?? schematicPlace(document, harness.id, n.id) ?? fallback;
     return [{ id: n.id, name: n.name, x: at.x, y: at.y }];
   });
@@ -223,9 +231,13 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       : (sa === "left" ? Math.max(a.x, b.x) + 60 : Math.min(a.x, b.x) - 60) + (sa === "left" ? 1 : -1) * i * LANE;
     const base = wire.colour?.base ?? null;
     const waypoints = options.bent?.wire === wire.id ? options.bent.points : waypointsOf(document, harness.id, wire.id);
+    // A wire into a splice runs along its cavity's row to the splice, then turns once into the dot.
+    const corner = sb === "splice" ? { x: b.x, y: a.y } : sa === "splice" ? { x: a.x, y: b.y } : null;
     const path = waypoints.length
       ? throughWaypoints(a, waypoints, b)
-      : { points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b], at: [] };
+      : corner
+        ? { points: corner.x === a.x && corner.y === a.y || corner.x === b.x && corner.y === b.y ? [a, b] : [a, corner, b], at: [] }
+        : { points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b], at: [] };
     return {
       id: wire.id, a: wire.a.end, b: wire.b.end,
       points: path.points, waypoints, waypointAt: path.at,
