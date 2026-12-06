@@ -211,6 +211,7 @@ function initialState() {
     navigationSensitivity: readStoredNavigationSensitivity(),
     dragging: false,
     dragMode: "orbit",
+    panDepth: null,
     lastX: 0,
     lastY: 0,
     pointerStartX: 0,
@@ -5563,6 +5564,15 @@ function cursorNdc(event) {
   return { ndcX, ndcY, width, height };
 }
 
+/** In a system, where the cursor's ray enters the nearest body's box; null elsewhere or on empty space. */
+function cursorSurface(event) {
+  if (!system?.placed?.length || !camera || state.mode === "layer") return null;
+  const { ndcX, ndcY, width, height } = cursorNdc(event);
+  const boxes = [];
+  for (const item of system.placed) if (item.worldBounds && !item.group) boxes.push(item.worldBounds);
+  return camera.surfacePoint(ndcX, ndcY, width, height, false, boxes);
+}
+
 function activeBoardBounds() {
   return system ? (system.bounds || sceneRuntimeBounds()) : sceneRuntimeBounds();
 }
@@ -5593,11 +5603,16 @@ function bindInteractions() {
       || event.button !== 0
         ? "pan"
         : "orbit";
+    // A system turns about, and pans with, the body under the cursor.
+    const at = cursorSurface(event);
+    state.panDepth = null;
     if (state.dragMode === "orbit" && camera) {
       const { ndcX, ndcY, width, height } = cursorNdc(event);
-      camera.beginOrbitPivot(ndcX, ndcY, width, height, state.mode === "layer", activeBoardBounds());
+      if (at) camera.beginOrbitPivotAt(at);
+      else camera.beginOrbitPivot(ndcX, ndcY, width, height, state.mode === "layer", activeBoardBounds());
     } else {
       camera?.clearOrbitPivot?.();
+      state.panDepth = camera?.depthOf(at) ?? null;
     }
     canvas.setPointerCapture(event.pointerId);
   });
@@ -5613,7 +5628,7 @@ function bindInteractions() {
     const dy = event.clientY - state.lastY;
     state.lastX = event.clientX;
     state.lastY = event.clientY;
-    if (state.dragMode === "pan") camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
+    if (state.dragMode === "pan") camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer", state.panDepth);
     else camera.orbit(dx, dy);
   });
   canvas.addEventListener("pointerup", async (event) => {
@@ -5666,18 +5681,19 @@ function bindInteractions() {
     const { ndcX, ndcY, width, height } = cursorNdc(event);
     const bounds = activeBoardBounds();
     const planeZ = bounds ? (bounds[2] + bounds[5]) * 0.5 : 0;
+    const at = cursorSurface(event);
     // Trackpad pinch-to-zoom arrives with ctrlKey and small deltaY: zoom smoothly toward cursor.
     if (event.ctrlKey) {
-      camera.dollyAt(dy * 3.5, ndcX, ndcY, width, height, isOrtho, planeZ);
+      camera.dollyAt(dy * 3.5, ndcX, ndcY, width, height, isOrtho, planeZ, at);
       return;
     }
     // Shift + wheel or horizontal/diagonal two-finger trackpad swipe pans both axes cleanly.
     if (event.shiftKey || (Math.abs(dx) > 0.5 && Math.abs(dx) > Math.abs(dy) * 0.35)) {
       const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
       const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
-      camera.pan(panX, panY, canvas.clientHeight, isOrtho);
+      camera.pan(panX, panY, canvas.clientHeight, isOrtho, camera.depthOf(at));
     } else {
-      camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ);
+      camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ, at);
     }
   }, { passive: false });
   window.addEventListener("keydown", handleKey);
