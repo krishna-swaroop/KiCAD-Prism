@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { ConnectionEnd, DocumentHarness, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { tubeSamples } from "./tube-path";
 
@@ -85,7 +85,10 @@ export interface DescriptorAsset {
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
 export interface DescriptorHarness {
   harness: string;
-  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean; color?: [number, number, number, number] }[];
+  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean;
+    color?: [number, number, number, number]; pattern?: HarnessCovering["kind"];
+    /** The bodies its two ends hang on (null at a node): the viewer carries those ends while a body moves. */
+    ends?: [string | null, string | null] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -102,6 +105,24 @@ export const TUBE_RADIUS_MM = 1.5;
 
 /** The descriptor id the pathways draw under; the view never edits or selects them. */
 export const PATHWAYS = "@pathways";
+
+/** A covered bundle draws thicker, in its covering's colour and pattern (the viewer shades the weave, wrap or ribs). */
+const COVERINGS: Record<HarnessCovering["kind"], { scale: number; color: [number, number, number, number] }> = {
+  sleeve: { scale: 1.3, color: [0.2, 0.2, 0.22, 1] },
+  "heat-shrink": { scale: 1.2, color: [0.12, 0.12, 0.13, 1] },
+  tape: { scale: 1.15, color: [0.16, 0.16, 0.17, 1] },
+  conduit: { scale: 1.7, color: [0.26, 0.27, 0.29, 1] },
+  braid: { scale: 1.3, color: [0.72, 0.73, 0.76, 1] },
+};
+
+/** A tube's radius and colour for its covering; the plain tube without one. */
+export function coveringLook(covering: HarnessCovering | null | undefined):
+  { radiusMm: number; color?: [number, number, number, number]; pattern?: HarnessCovering["kind"] } {
+  const look = covering ? COVERINGS[covering.kind] : undefined;
+  return look && covering
+    ? { radiusMm: TUBE_RADIUS_MM * look.scale, color: look.color, pattern: covering.kind }
+    : { radiusMm: TUBE_RADIUS_MM };
+}
 
 /** The pathways (R4) as thin grey tubes through their points. */
 export function pathwayDescriptor(pathways: DocumentPathway[]): DescriptorHarness[] {
@@ -131,8 +152,12 @@ export function isMovable(body: SceneBody): boolean {
   return body.path.length <= 1 && (body.source === "free" || body.source === "unplaced");
 }
 
-/** Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles. */
-export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null): DescriptorHarness[] {
+/**
+ * Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles.
+ * `bodyOf` names the drawn body of an occurrence, so a tube end knows what it hangs on.
+ */
+export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
+  bodyOf: (occurrence: string) => string | null = () => null): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
   for (const h of view) {
@@ -140,15 +165,17 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const segments: DescriptorHarness["segments"] = [];
     const handles: DescriptorHarness["handles"] = [];
     const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
+    const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
-      // An unrouted bundle draws translucent along its suggested route (R3), not straight through the bodies.
+      // An unrouted bundle draws along its suggested route (R3), not straight through the bodies.
       const suggested = bundle.suggestedMm;
       const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
       const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
-      segments.push({ id: bundle.id, samplesMm: samples.flat(), radiusMm: TUBE_RADIUS_MM,
-        selected: selected === `${h.id}/${bundle.id}`, ...(suggested ? { preview: true } : {}) });
+      const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
+      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...coveringLook(covering),
+        selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
         handles.push({ id, kind: "waypoint", positionMm: at, selected: selected === `${h.id}/${id}` });

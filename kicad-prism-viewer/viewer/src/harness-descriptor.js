@@ -44,6 +44,7 @@ export function harnessTubes(harnesses) {
         color: rgba(segment.color),
         selected: Boolean(segment.selected),
         preview: Boolean(segment.preview),
+        ...(typeof segment.pattern === "string" ? { pattern: segment.pattern } : {}),
       });
     }
   }

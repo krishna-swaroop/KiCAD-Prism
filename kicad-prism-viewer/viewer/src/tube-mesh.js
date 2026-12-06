@@ -8,7 +8,7 @@
 // read, builds the index buffer (it depends only on sample counts), and keeps a
 // CPU reference of the frames and rings for the tests to check the WGSL against.
 
-export const RING_SEGMENTS = 12;
+export const RING_SEGMENTS = 24;
 const MM = 0.001; // descriptor millimetres → renderer metres
 
 /** Vertices of one tube: a ring per sample, then the two cap centres. */

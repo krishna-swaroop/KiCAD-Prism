@@ -612,7 +612,7 @@ export class BoardModeController extends ModeController {
 export const SYSTEM_MEMBERS = Object.freeze([
   "setSystemScene", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
   "setMoveMode", "setMoveSpace", "previewPose", "cancelMove", "getMoveState",
-  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode",
+  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "clearHarnessPreview",
   "setLabelsVisible", "setHelpVisible", "isHelpVisible", "viewAxis",
 ]);
 
@@ -721,6 +721,11 @@ export class SystemModeController extends ModeController {
   setRouteMode(on) {
     this.#routeMode = Boolean(on);
     this.port?.setRouteMode(this.#routeMode);
+  }
+
+  /** Put back the descriptor's harnesses after a Route drag the host could not save. */
+  clearHarnessPreview() {
+    this.port?.clearHarnessPreview();
   }
 
   previewPose(pose) {

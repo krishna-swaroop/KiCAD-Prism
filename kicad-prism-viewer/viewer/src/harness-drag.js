@@ -53,3 +53,63 @@ export function settleHarnessDrag(drag) {
     pointMm: [...drag.pointMm],
   };
 }
+
+/**
+ * The harnesses as they look mid-drag: the dragged handle at the drag point and
+ * its tubes bent towards it like a rope, their far ends held. A press on a tube
+ * bends it from the pressed sample; a waypoint bends its bundle; a branch point
+ * pulls the ends of the tubes that meet there.
+ */
+export function previewHarnesses(harnesses, drag) {
+  if (!drag?.moved || !Array.isArray(harnesses)) return harnesses;
+  const offset = [0, 1, 2].map((k) => drag.pointMm[k] - drag.fromMm[k]);
+  const { kind, id } = drag.target;
+  const bundle = kind === "waypoint" ? String(id).slice(0, String(id).lastIndexOf(":")) : id;
+  return harnesses.map((entry) => {
+    if (entry?.harness !== drag.harness) return entry;
+    const segments = (entry.segments ?? []).map((segment) => {
+      const pin = pinnedSample(segment.samplesMm, kind, segment.id === bundle, drag.fromMm);
+      return pin == null ? segment : { ...segment, samplesMm: bent(segment.samplesMm, pin, offset) };
+    });
+    const handles = (entry.handles ?? []).map((handle) =>
+      handle.id === id && kind !== "segment" ? { ...handle, positionMm: [...drag.pointMm] } : handle);
+    return { ...entry, segments, handles };
+  });
+}
+
+const END_TOLERANCE_MM = 0.5;
+
+/** The sample a drag holds on this tube, or null when the drag leaves it alone. */
+function pinnedSample(samples, kind, named, fromMm) {
+  if (!Array.isArray(samples) || samples.length < 6) return null;
+  const count = samples.length / 3;
+  const distance = (i) => Math.hypot(samples[3 * i] - fromMm[0], samples[3 * i + 1] - fromMm[1], samples[3 * i + 2] - fromMm[2]);
+  if (kind === "branch-point") {
+    if (distance(0) <= END_TOLERANCE_MM) return 0;
+    return distance(count - 1) <= END_TOLERANCE_MM ? count - 1 : null;
+  }
+  if (!named) return null;
+  let best = 0;
+  for (let i = 1; i < count; i += 1) if (distance(i) < distance(best)) best = i;
+  return best;
+}
+
+/** `samples` displaced by `offset` at sample `pin`, easing to nothing at the far ends (by arc length). */
+function bent(samples, pin, offset) {
+  const count = samples.length / 3;
+  const along = [0];
+  for (let i = 1; i < count; i += 1) {
+    along.push(along[i - 1] + Math.hypot(samples[3 * i] - samples[3 * i - 3], samples[3 * i + 1] - samples[3 * i - 2],
+      samples[3 * i + 2] - samples[3 * i - 1]));
+  }
+  const total = along[count - 1];
+  const at = along[pin];
+  const out = [...samples];
+  for (let i = 0; i < count; i += 1) {
+    const s = along[i];
+    const linear = s <= at ? (at > 0 ? s / at : 1) : (total > at ? (total - s) / (total - at) : 1);
+    const w = linear * linear * (3 - 2 * linear);
+    for (let k = 0; k < 3; k += 1) out[3 * i + k] += offset[k] * w;
+  }
+  return out;
+}

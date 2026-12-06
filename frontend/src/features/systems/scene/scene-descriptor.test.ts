@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
+  bodyForSelection, buildSceneDescriptor, coveringLook, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
   parseWaypoint, PATHWAYS, pathwayDescriptor, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -164,6 +164,14 @@ describe("harness tubes", () => {
   const doc = [{ id: "h1", name: "H", ends: [], wires: [], bundles: [],
     nodes: [{ id: "n1", kind: "breakout", name: "N1", pose: { x: 5, y: 10, z: 0, rx: 0, ry: 0, rz: 0 } }] }] as DocumentHarness[];
 
+  it("draws a covered bundle thicker, in its covering's colour and pattern", () => {
+    const covered = [{ ...view[0], bundles: [{ ...view[0].bundles[0], covering: { kind: "braid" } }] }] as ViewHarness[];
+    const [tube] = harnessDescriptors(covered, doc, null)[0].segments;
+    expect(tube).toMatchObject({ pattern: "braid", color: coveringLook({ kind: "braid" }).color });
+    expect(tube.radiusMm).toBeGreaterThan(TUBE_RADIUS_MM);
+    expect(coveringLook(null)).toEqual({ radiusMm: TUBE_RADIUS_MM });
+  });
+
   it("draws a bundle with a polyline as a tube with a handle per waypoint, and placed breakouts", () => {
     const [h] = harnessDescriptors(view, doc, "h1/b1:0");
     const [tube] = h.segments;
@@ -179,17 +187,22 @@ describe("harness tubes", () => {
     expect(buildSceneDescriptor(scene([]), [h]).showHarnesses).toBe(true);
   });
 
-  it("draws an unrouted bundle translucent along its suggested route, with no waypoint handles", () => {
+  it("draws an unrouted bundle solid along its suggested route, with no waypoint handles", () => {
     const suggested = [{ ...view[0], bundles: [{ id: "b3", a: "e1", b: "e2", lengthMm: null, assembly: null, wires: [],
       pointsMm: [[0, 0, 0], [0, 0, -20]], suggestedMm: [[0, 0, 10], [40, 0, 10], [40, 0, -30], [0, 0, -30]] }] }] as ViewHarness[];
     const [h] = harnessDescriptors(suggested, [], null);
     const [tube] = h.segments;
-    expect(tube.preview).toBe(true);
+    expect(tube.preview).toBeUndefined();
     expect(tube.samplesMm.slice(0, 3)).toEqual([0, 0, 0]);
     expect(tube.samplesMm.slice(-3)).toEqual([0, 0, -20]);
     expect(Math.max(...tube.samplesMm.filter((_, i) => i % 3 === 0))).toBeGreaterThan(30);
     expect(h.handles).toEqual([]);
-    expect(harnessDescriptors(view, doc, null)[0].segments[0].preview).toBeUndefined();
+  });
+
+  it("names the bodies a tube's ends hang on, and none at a node", () => {
+    const ended = [{ ...view[0], ends: [{ id: "e1", occ: "occ1" }] }] as unknown as ViewHarness[];
+    const [tube] = harnessDescriptors(ended, doc, null, (occ) => `${occ}-body`)[0].segments;
+    expect(tube.ends).toEqual(["occ1-body", null]);
   });
 
   it("reads a waypoint handle back to its bundle and index", () => {

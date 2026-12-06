@@ -21,9 +21,9 @@ function dragOps(record: SystemRecord, view: SystemView | undefined, detail: Pri
   }
   if (detail.target.kind === "branch-point") return moveNodeOps(harness, detail.harness, detail.target.id, to);
   if (detail.target.kind === "segment") {
-    const polyline = view?.harnesses?.find((h) => h.id === detail.harness)?.bundles
-      .find((b) => b.id === detail.target.id)?.pointsMm ?? [];
-    return insertWaypointOps(harness, detail.harness, detail.target.id, polyline, detail.fromMm as Vec, to);
+    const bundle = view?.harnesses?.find((h) => h.id === detail.harness)?.bundles.find((b) => b.id === detail.target.id);
+    return insertWaypointOps(harness, detail.harness, detail.target.id, bundle?.pointsMm ?? [], detail.fromMm as Vec, to,
+      bundle?.suggestedMm);
   }
   return [];
 }
@@ -57,7 +57,9 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect 
       if (event.detail.phase !== "end" || event.detail.harness === PATHWAYS) return;
       const now = latest.current;
       const ops = dragOps(now.record, now.view, event.detail);
-      if (ops.length) void now.onApply(ops);
+      // The viewer shows the drag until the saved route arrives; a refused save puts the old route back.
+      if (!ops.length) element.clearHarnessPreview();
+      else void now.onApply(ops).then((saved) => { if (!saved) element.clearHarnessPreview(); });
     };
     const onHarnessSelect = (event: CustomEvent<PrismSystemHarnessSelectDetail>) => {
       const { harness, id, kind, shiftKey } = event.detail;
