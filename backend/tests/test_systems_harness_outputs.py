@@ -275,6 +275,8 @@ class HarnessRouteTests(_Postgres):
         self.assertEqual(wires.status_code, 200)
         self.assertEqual((wires.json()["name"], len(wires.json()["items"])), ("OBC to EPS", 2))
         self.assertIn("ETag", wires.headers)
+        row = wires.json()["items"][0]
+        self.assertEqual((row["ref"], row["length_source"]), ("W1", "typed"))
         bom = self.client.get(f"{self.base}/h1/bom", params={"format": "csv"})
         self.assertEqual(bom.status_code, 200)
         self.assertTrue(bom.headers["content-type"].startswith("text/csv"))

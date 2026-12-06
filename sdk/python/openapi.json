@@ -40956,6 +40956,19 @@
             ],
             "title": "Length Mm"
           },
+          "length_source": {
+            "enum": [
+              "routed",
+              "typed",
+              "none"
+            ],
+            "title": "Length Source",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
           "route": {
             "items": {
               "type": "string"
@@ -41008,6 +41021,7 @@
         },
         "required": [
           "wire",
+          "ref",
           "signal",
           "from_occurrence",
           "from_connector",
@@ -41022,6 +41036,7 @@
           "type",
           "cable",
           "length_mm",
+          "length_source",
           "route",
           "segments"
         ],
