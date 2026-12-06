@@ -242,7 +242,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
             ) : null}
           </>
         ) : null}
-        {canEdit && harnessDoc ? <WireMenu harness={harnessDoc} onApply={onApply} /> : null}
+        {canEdit && harnessDoc && shown ? <WireMenu record={record} harness={harnessDoc} shown={shown} onApply={onApply} /> : null}
         <Popover>
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" title="Findings" aria-label="Findings" disabled={!tabs.findings.length}
