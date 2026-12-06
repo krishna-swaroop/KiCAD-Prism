@@ -166,7 +166,12 @@ describe("harness tubes", () => {
 
   it("draws a bundle with a polyline as a tube with a handle per waypoint, and placed breakouts", () => {
     const [h] = harnessDescriptors(view, doc, "h1/b1:0");
-    expect(h.segments).toEqual([{ id: "b1", samplesMm: [0, 0, 0, 0, 10, 0, 5, 10, 0], radiusMm: TUBE_RADIUS_MM, selected: false }]);
+    const [tube] = h.segments;
+    expect(tube).toMatchObject({ id: "b1", radiusMm: TUBE_RADIUS_MM, selected: false });
+    // The corner at (0, 10) is drawn as an arc: its ends are kept, the corner point itself is not.
+    expect(tube.samplesMm.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(tube.samplesMm.slice(-3)).toEqual([5, 10, 0]);
+    expect(tube.samplesMm.length).toBeGreaterThan(9);
     expect(h.handles).toEqual([
       { id: waypointId("b1", 0), kind: "waypoint", positionMm: [0, 10, 0], selected: true },
       { id: "n1", kind: "branch-point", positionMm: [5, 10, 0], selected: false },

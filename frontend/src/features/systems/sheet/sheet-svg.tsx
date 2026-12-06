@@ -187,7 +187,10 @@ function Item({ item, selected, hotPin, selectedPin }: {
 }
 
 /** A b2b connection: the wire, the mate mark (two facing brackets) and its id. */
-function Wire({ wire, selected, ghost = false }: { wire: Pick<SheetWire, "points" | "mark"> & { id?: string }; selected: boolean; ghost?: boolean }) {
+/** A wire or link with no path round the bodies (S3): drawn on its lane, dashed. */
+const BLOCKED_DASH = "1.6 0.8";
+
+function Wire({ wire, selected, ghost = false }: { wire: Pick<SheetWire, "points" | "mark" | "blocked"> & { id?: string }; selected: boolean; ghost?: boolean }) {
   const colour = ghost ? SCH.hidden : SCH.wire;
   const points = wire.points.map((p) => `${p.x},${p.y}`).join(" ");
   const { x, y } = wire.mark;
@@ -198,7 +201,7 @@ function Wire({ wire, selected, ghost = false }: { wire: Pick<SheetWire, "points
         <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round" />
       ) : null}
       <polyline points={points} fill="none" stroke={colour} strokeWidth={WIRE} strokeLinejoin="round"
-        strokeDasharray={ghost ? "0.8 0.5" : undefined} />
+        strokeDasharray={ghost ? "0.8 0.5" : wire.blocked ? BLOCKED_DASH : undefined} />
       {wire.id !== undefined ? (
         <>
           <rect x={x - b - 0.4} y={y - b} width={2 * b + 0.8} height={2 * b} fill={SCH.sheetBackground} />
@@ -269,7 +272,8 @@ function Link({ link, selected }: { link: SheetLink; selected: boolean }) {
   return (
     <g data-link={link.id}>
       {selected ? <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" /> : null}
-      <polyline points={points} fill="none" stroke={SCH.bus} strokeWidth={BUS} strokeLinejoin="round" />
+      <polyline points={points} fill="none" stroke={SCH.bus} strokeWidth={BUS} strokeLinejoin="round"
+        strokeDasharray={link.blocked ? BLOCKED_DASH : undefined} />
     </g>
   );
 }

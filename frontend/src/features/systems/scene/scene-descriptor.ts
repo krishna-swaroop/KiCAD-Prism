@@ -7,6 +7,7 @@
  */
 import type { ConnectionEnd, DocumentHarness, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
+import { tubeSamples } from "./tube-path";
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
 
@@ -124,10 +125,12 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const doc = docs.get(h.id);
     const segments: DescriptorHarness["segments"] = [];
     const handles: DescriptorHarness["handles"] = [];
+    const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
-      segments.push({ id: bundle.id, samplesMm: points.flat(), radiusMm: TUBE_RADIUS_MM,
+      const samples = tubeSamples(points, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
+      segments.push({ id: bundle.id, samplesMm: samples.flat(), radiusMm: TUBE_RADIUS_MM,
         selected: selected === `${h.id}/${bundle.id}` });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
