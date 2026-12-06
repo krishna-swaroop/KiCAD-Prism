@@ -394,6 +394,9 @@ impl Pass<'_, '_, '_> {
             }))
         };
         let Some(housing) = end.housing.as_deref() else {
+            if conn.is_some_and(Connector::is_lead_exit) {
+                return;
+            }
             let action = fix(proposals.housing.first(), proposals.contact.first());
             let message = format!("{}: no housing for {label}", h.name);
             self.findings.add_with(
@@ -422,12 +425,12 @@ impl Pass<'_, '_, '_> {
             .by_mpn(housing)
             .and_then(|p| p.harness.as_ref()?.cavities);
         if let (Some(cavities), Some(conn)) = (cavities, conn)
-            && (cavities as usize) < conn.pins.len()
+            && (cavities as usize) < conn.cavity_pins()
         {
             let message = format!(
                 "{}: {housing} has {cavities} cavities and {label} has {} pins",
                 h.name,
-                conn.pins.len()
+                conn.cavity_pins()
             );
             self.add(
                 "harness.housing-cavities",
