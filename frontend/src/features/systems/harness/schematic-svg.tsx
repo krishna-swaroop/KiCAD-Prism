@@ -29,6 +29,9 @@ export interface SchematicDisplay {
 
 const NONE = "none";
 
+const BLACK = "#000";
+const BLACK_OUTLINE = "#868e96";
+
 function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean; warn: "error" | "warning" | null;
 }) {
@@ -39,8 +42,8 @@ function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   return (
     <g data-wire={wire.id} opacity={dim ? 0.25 : 1}>
       {selected ? <path d={d} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeWidth={10} strokeLinecap="round" /> : null}
-      {wire.black ? <path d={d} fill="none" stroke="#868e96" strokeWidth={width + 2} strokeDasharray={dash} /> : null}
-      <path d={d} fill="none" stroke={wire.black ? "#000" : wire.colour} strokeWidth={width} strokeDasharray={dash} />
+      {wire.black ? <path d={d} fill="none" stroke={BLACK_OUTLINE} strokeWidth={width + 2} strokeDasharray={dash} /> : null}
+      <path d={d} fill="none" stroke={wire.black ? BLACK : wire.colour} strokeWidth={width} strokeDasharray={dash} />
       {wire.stripe ? <path d={d} fill="none" stroke={wire.stripe} strokeWidth={width / 2.5} strokeDasharray="6 6" /> : null}
       {ids ? (
         <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{ids}</text>
@@ -69,8 +72,10 @@ function SpliceMark({ splice, colour, selected, dim, warn, id }: {
     <g data-splice={splice.id} opacity={dim ? 0.25 : 1}>
       <circle cx={x} cy={y} r={SPLICE_R + 4} fill="transparent" />
       {ring ? <circle cx={x} cy={y} r={SPLICE_R + 2} fill="none" strokeWidth={2} className={ring} /> : null}
-      <circle cx={x} cy={y} r={SPLICE_R - 1.5} strokeWidth={1.5} className={`stroke-background ${colour ? "" : "fill-foreground"}`}
-        style={colour ? { fill: colour } : undefined} />
+      {/* Black wires draw as a grey outline round a black core; a black splice does the same, or it vanishes on the canvas. */}
+      <circle cx={x} cy={y} r={SPLICE_R - 1.5} strokeWidth={1.5}
+        className={`${colour === BLACK ? "" : "stroke-background"} ${colour ? "" : "fill-foreground"}`}
+        style={colour ? { fill: colour, ...(colour === BLACK ? { stroke: BLACK_OUTLINE } : {}) } : undefined} />
       {id ? (
         <g transform={`translate(${x - w / 2},${y - SPLICE_R - 22})`}>
           <rect width={w} height={15} rx={3} className="fill-card stroke-border" strokeWidth={1} />
@@ -84,7 +89,7 @@ function SpliceMark({ splice, colour, selected, dim, warn, id }: {
 /** The colour a splice takes: its wires' insulation when they all share one, else none. */
 function spliceColour(sch: Schematic, splice: string): string | null {
   const colours = new Set<string>();
-  for (const w of sch.wires) if (w.a === splice || w.b === splice) colours.add(w.black ? "#000" : w.colour);
+  for (const w of sch.wires) if (w.a === splice || w.b === splice) colours.add(w.black ? BLACK : w.colour);
   return colours.size === 1 ? [...colours][0] : null;
 }
 
