@@ -17,7 +17,7 @@ pub mod nets;
 mod parts;
 pub(crate) mod place;
 mod route;
-pub use route::placed_bounds;
+pub use route::placed_boxes;
 mod subports;
 pub mod suggestions;
 
@@ -167,7 +167,7 @@ fn not_read() -> Interface {
         connectors: Vec::new(),
         device_errors: Vec::new(),
         thickness_mm: None,
-        body_box: None,
+        body_boxes: Vec::new(),
     }
 }
 

@@ -421,9 +421,12 @@
                     },
                     "description": "Every system it contains, at any depth, sorted; absent is none."
                 },
-                "bodyBoxMm": {
-                    "$ref": "#/$defs/SystemModelBox",
-                    "description": "The box round every placed body in its root body frame; absent in releases made before it was frozen, or with no placed body."
+                "bodyBoxesMm": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemModelBox"
+                    },
+                    "description": "Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body."
                 }
             },
             "required": [

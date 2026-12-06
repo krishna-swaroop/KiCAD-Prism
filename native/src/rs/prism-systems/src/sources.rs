@@ -75,10 +75,10 @@ pub struct Release {
     /// Every system the release contains, at any depth (P1-07).
     #[serde(default)]
     pub contains: Vec<String>,
-    /// The box round every placed body in the release's root body frame, mm; absent in
-    /// releases made before it was frozen, or with nothing placed that has a body.
-    #[serde(default, rename = "bodyBoxMm")]
-    pub body_box_mm: Option<ModelBox>,
+    /// Each placed body's box in the release's root body frame, mm; empty in releases made
+    /// before they were frozen, or with nothing placed that has a body.
+    #[serde(default, rename = "bodyBoxesMm")]
+    pub body_boxes_mm: Vec<ModelBox>,
 }
 
 /// One frozen export: the package's port.
@@ -366,10 +366,10 @@ pub struct Interface {
     pub device_errors: Vec<DeviceError>,
     /// A board's thickness, mm, for back-side connectors (phase 3).
     pub thickness_mm: Option<f64>,
-    /// The occurrence's body as a box in its body frame, mm: a board's outline from its bottom
+    /// The occurrence's body as boxes in its body frame, mm: a board's outline from its bottom
     /// face to its top (z = 0; parts on it are not included), a device's model, a package's
-    /// frozen box round its contents. None without an outline, a model or a frozen box.
-    pub body_box: Option<(Vec3, Vec3)>,
+    /// frozen box per placed body. Empty without an outline, a model or frozen boxes.
+    pub body_boxes: Vec<(Vec3, Vec3)>,
 }
 
 impl Interface {
@@ -380,7 +380,7 @@ impl Interface {
             connectors: Vec::new(),
             device_errors: Vec::new(),
             thickness_mm: None,
-            body_box: None,
+            body_boxes: Vec::new(),
         }
     }
 
@@ -474,13 +474,17 @@ fn board_interface(
         connectors: board::connectors(si, occurrences, connector_mpns, named),
         device_errors: Vec::new(),
         thickness_mm: si.board_thickness_mm,
-        body_box: si.board_outline_mm.map(|o| {
-            let t = si.board_thickness_mm.unwrap_or(0.0);
-            (
-                [o.min_mm[0], o.min_mm[1], -t],
-                [o.max_mm[0], o.max_mm[1], 0.0],
-            )
-        }),
+        body_boxes: si
+            .board_outline_mm
+            .map(|o| {
+                let t = si.board_thickness_mm.unwrap_or(0.0);
+                (
+                    [o.min_mm[0], o.min_mm[1], -t],
+                    [o.max_mm[0], o.max_mm[1], 0.0],
+                )
+            })
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -506,13 +510,17 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         device_errors: device.errors,
         thickness_mm: None,
         // The library frame is Y down; the body frame turns it right-handed (Y negated).
-        body_box: device.model_box_mm.map(|b| {
-            let (p, q) = (library(b.min_mm), library(b.max_mm));
-            (
-                [0, 1, 2].map(|i| p[i].min(q[i])),
-                [0, 1, 2].map(|i| p[i].max(q[i])),
-            )
-        }),
+        body_boxes: device
+            .model_box_mm
+            .map(|b| {
+                let (p, q) = (library(b.min_mm), library(b.max_mm));
+                (
+                    [0, 1, 2].map(|i| p[i].min(q[i])),
+                    [0, 1, 2].map(|i| p[i].max(q[i])),
+                )
+            })
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -596,7 +604,11 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors,
         device_errors: Vec::new(),
         thickness_mm: None,
-        body_box: release.body_box_mm.map(|b| (b.min_mm, b.max_mm)),
+        body_boxes: release
+            .body_boxes_mm
+            .iter()
+            .map(|b| (b.min_mm, b.max_mm))
+            .collect(),
     }
 }
 

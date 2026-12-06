@@ -5760,9 +5760,12 @@ inside it, so a reader flattens nesting one release at a time:
 ///    "root"
 ///  ],
 ///  "properties": {
-///    "bodyBoxMm": {
-///      "description": "The box round every placed body in the root body frame; absent with no placed body.",
-///      "$ref": "#/$defs/SystemModelBox"
+///    "bodyBoxesMm": {
+///      "description": "Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemModelBox"
+///      }
 ///    },
 ///    "occurrences": {
 ///      "description": "Every occurrence, in document order.",
@@ -5787,13 +5790,13 @@ pub struct SystemReleaseScene {
     pub root: ::std::string::String,
     ///Every occurrence, in document order.
     pub occurrences: ::std::vec::Vec<SystemSceneOccurrence>,
-    ///The box round every placed body in the root body frame; absent with no placed body.
+    ///Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body.
     #[serde(
-        rename = "bodyBoxMm",
+        rename = "bodyBoxesMm",
         default,
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub body_box_mm: ::std::option::Option<SystemModelBox>,
+    pub body_boxes_mm: ::std::option::Option<::std::vec::Vec<SystemModelBox>>,
 }
 ///One engine answer.
 ///

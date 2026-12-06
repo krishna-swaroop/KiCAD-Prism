@@ -147,7 +147,7 @@ def harness_mpns(document: Mapping[str, Any]) -> list[str]:
 def release_exports(view: Mapping[str, Any], contains: Iterable[str] = (),
                     scene: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """A stored release as the engine's ``SystemRelease``: its frozen exports, what it contains and the
-    box round its bodies (its scene's ``bodyBoxMm``, absent in releases made before it was frozen).
+    boxes of its bodies (its scene's ``bodyBoxesMm``, absent in releases made before they were frozen).
 
     A release made before F20 has no export ``path``; it gets its end's occurrence name from the
     stored view, one level deep."""
@@ -162,8 +162,8 @@ def release_exports(view: Mapping[str, Any], contains: Iterable[str] = (),
     made = {"exports": [{**{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}, "path": path(export)}
                         for export in view.get("exports") or []],
             "contains": sorted(set(contains))}
-    if (scene or {}).get("bodyBoxMm"):
-        made["bodyBoxMm"] = scene["bodyBoxMm"]
+    if (scene or {}).get("bodyBoxesMm"):
+        made["bodyBoxesMm"] = scene["bodyBoxesMm"]
     return made
 
 

@@ -2,10 +2,10 @@
 //! 2026-12-06): a suggested route for an unrouted bundle (R3) and the collision check for a
 //! routed one (R5).
 //!
-//! **Bodies.** Each placed occurrence with a body box (a board's outline from its bottom face
-//! to its top, a device's model; `sources::Interface::body_box`) is that box's eight corners
-//! placed by the occurrence's pose, boxed again in the root frame. Parts on a board are not in
-//! its box, and a package has none.
+//! **Bodies.** Each placed occurrence's body boxes (a board's outline from its bottom face
+//! to its top, a device's model, a package's frozen box per placed body;
+//! `sources::Interface::body_boxes`) are each box's eight corners placed by the occurrence's
+//! pose, boxed again in the root frame. Parts on a board are not in its box.
 //!
 //! **Suggestion.** The route leaves each harness end along its datum normal for `EXIT_MM`
 //! (a node has no normal and no leg), then runs between the two leg ends clear of every body

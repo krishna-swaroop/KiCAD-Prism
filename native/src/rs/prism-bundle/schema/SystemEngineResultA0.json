@@ -507,9 +507,12 @@
                     },
                     "description": "Every occurrence, in document order."
                 },
-                "bodyBoxMm": {
-                    "$ref": "#/$defs/SystemModelBox",
-                    "description": "The box round every placed body in the root body frame; absent with no placed body."
+                "bodyBoxesMm": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemModelBox"
+                    },
+                    "description": "Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body."
                 }
             },
             "required": [

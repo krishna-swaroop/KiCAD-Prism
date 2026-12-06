@@ -61,16 +61,16 @@ impl Bodies {
         Some(self.0.get(occ)?.then(&frame))
     }
 
-    /// Every placed occurrence with a body box, boxed in the root frame, sorted by occurrence id.
+    /// Every placed occurrence's body boxes, boxed in the root frame, sorted by occurrence id.
     pub(crate) fn boxes(&self, cx: &Context<'_>) -> Vec<Body> {
         let mut out: Vec<Body> = self
             .0
             .iter()
-            .filter_map(|(occ, pose)| {
-                let body = cx.interface(occ)?.body_box?;
-                Some(Body {
+            .filter_map(|(occ, pose)| Some((occ, pose, cx.interface(occ)?)))
+            .flat_map(|(occ, pose, interface)| {
+                interface.body_boxes.iter().map(move |b| Body {
                     occ: occ.clone(),
-                    aabb: clearance::placed_box(pose, body),
+                    aabb: clearance::placed_box(pose, *b),
                 })
             })
             .collect();
@@ -84,27 +84,17 @@ impl Bodies {
     }
 }
 
-/// The box round every placed body in the placement's root frame, mm: what a release
-/// freezes so a package of it has a body (R3). None when nothing placed has a body box.
-pub fn placed_bounds(placement: &PlacementView, interfaces: &Interfaces) -> Option<(Vec3, Vec3)> {
-    let boxes = Bodies::new(Some(placement))
-        .0
-        .into_iter()
-        .filter_map(|(occ, pose)| {
-            Some(clearance::placed_box(
-                &pose,
-                interfaces.get(&occ)?.body_box?,
-            ))
-        });
-    boxes.fold(None, |acc: Option<(Vec3, Vec3)>, b| {
-        Some(match acc {
-            None => (b.lo, b.hi),
-            Some((lo, hi)) => (
-                [0, 1, 2].map(|i| lo[i].min(b.lo[i])),
-                [0, 1, 2].map(|i| hi[i].max(b.hi[i])),
-            ),
-        })
-    })
+/// Each placed body's box in the placement's root frame, mm, a package's boxes each placed by
+/// its pose: what a release freezes so a package of it has a body (R3).
+pub fn placed_boxes(placement: &PlacementView, interfaces: &Interfaces) -> Vec<(Vec3, Vec3)> {
+    let mut placed: Vec<(String, Pose)> = Bodies::new(Some(placement)).0.into_iter().collect();
+    placed.sort_by(|a, b| a.0.cmp(&b.0));
+    placed
+        .iter()
+        .filter_map(|(occ, pose)| Some((pose, interfaces.get(occ)?)))
+        .flat_map(|(pose, i)| i.body_boxes.iter().map(|b| clearance::placed_box(pose, *b)))
+        .map(|b| (b.lo, b.hi))
+        .collect()
 }
 
 /// A pose from its column-major 4×4 matrix.

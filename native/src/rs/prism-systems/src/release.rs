@@ -45,10 +45,10 @@ pub struct Scene {
     pub root: String,
     /// Every occurrence, in document order.
     pub occurrences: Vec<SceneOccurrence>,
-    /// The box round every placed body in the root body frame, mm: a package's body for
-    /// suggested routes and collisions (R3, R5); None when nothing placed has a body.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub body_box_mm: Option<ModelBox>,
+    /// Each placed body's box in the root body frame, mm: a package's bodies for suggested
+    /// routes and collisions (R3, R5); empty when nothing placed has a body.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body_boxes_mm: Vec<ModelBox>,
 }
 
 /// One occurrence of a frozen scene. A package's `source` names the release whose own
@@ -90,8 +90,10 @@ pub fn scene(document: &Document, view: &View, interfaces: &Interfaces) -> Optio
     Some(Scene {
         root: placement.root.clone(),
         occurrences,
-        body_box_mm: crate::derive::placed_bounds(placement, interfaces)
-            .map(|(min_mm, max_mm)| ModelBox { min_mm, max_mm }),
+        body_boxes_mm: crate::derive::placed_boxes(placement, interfaces)
+            .into_iter()
+            .map(|(min_mm, max_mm)| ModelBox { min_mm, max_mm })
+            .collect(),
     })
 }
 
