@@ -1,16 +1,20 @@
-import { Move3d, Spline } from "lucide-react";
+import { Move3d, Redo2, Spline, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
 import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence } from "./scene-descriptor";
+import { useSceneHistory } from "./scene-history";
 import { useNetTracking } from "./use-net-tracking";
 import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
+
+const noApply = async () => false;
 
 /** Run `command` once the element's script has defined it. */
 function whenReady(element: PrismSemanticViewerElement | null, command: (element: PrismSemanticViewerElement) => void) {
@@ -51,7 +55,14 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
     [scene.data, harnesses, anchors]);
   const [mode, setMode] = useState<"move" | "route" | null>(null);
-  useSceneEdits({ element, record, view, scene: scene.data, onApply: onApply ?? (async () => false), onSelect });
+  const history = useSceneHistory(record, onApply ?? noApply);
+  useSceneEdits({ element, record, view, scene: scene.data, onApply: history.apply, onSelect });
+  const editing = canEdit && Boolean(onApply) && !hidden;
+  useHotkeys([
+    { combo: "mod+z", handler: history.undo },
+    { combo: "mod+shift+z", handler: history.redo },
+    { combo: "mod+y", handler: history.redo },
+  ], { enabled: editing });
   useEffect(() => whenReady(element, (viewer) => {
     viewer.setMoveMode(mode === "move");
     viewer.setRouteMode(mode === "route");
@@ -134,6 +145,13 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           <Button variant={mode === "route" ? "secondary" : "ghost"} size="icon-sm" title="Route" aria-label="Route"
             aria-pressed={mode === "route"} onClick={() => setMode(mode === "route" ? null : "route")}>
             <Spline className="h-4 w-4" />
+          </Button>
+          <div className="mx-0.5 w-px bg-border" />
+          <Button variant="ghost" size="icon-sm" title="Undo (⌘Z)" aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
+            <Undo2 className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon-sm" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={!history.canRedo} onClick={history.redo}>
+            <Redo2 className="h-4 w-4" />
           </Button>
         </div>
       ) : null}
