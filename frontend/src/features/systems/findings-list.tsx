@@ -1,12 +1,25 @@
 import { useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
+import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import type { ViewFinding } from "./api";
 
-const SEVERITY_VARIANT = { error: "destructive", warning: "warning", info: "info" } as const;
+const SEVERITY_ICON = {
+  error: [CircleX, "text-destructive"], warning: [TriangleAlert, "text-warning"], info: [Info, "text-primary"],
+} as const;
+
+function Mark({ finding }: { finding: ViewFinding }) {
+  if (finding.accepted) {
+    return <CircleCheck className="mt-px size-3.5 shrink-0 text-muted-foreground" aria-label="accepted" role="img">
+      <title>{acceptedNote(finding.accepted)}</title>
+    </CircleCheck>;
+  }
+  const [Icon, tone] = SEVERITY_ICON[finding.severity];
+  return <Icon className={`mt-px size-3.5 shrink-0 ${tone}`} aria-label={finding.severity} role="img" />;
+}
 
 /** An accepted finding's note, as the view stores it. */
 function acceptedNote(accepted: unknown): string {
@@ -57,38 +70,32 @@ export function FindingsList({ findings, canEdit = false, onSelect, onApply }: {
   return (
     <section className="space-y-1.5">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Findings</h3>
-      <ul className="space-y-0.5">
+      <ul className="-mx-1.5 space-y-0.5">
         {findings.map((finding) => {
           const accepted = Boolean(finding.accepted);
           const op = finding.action?.op;
           return (
-            <li key={finding.key}>
-              <div className="flex items-start gap-1">
-                <button type="button" disabled={!onSelect || !finding.items[0]}
-                  onClick={() => finding.items[0] && onSelect?.(finding.items[0])}
-                  className="flex min-w-0 flex-1 items-start gap-2 rounded px-1 py-1 text-left text-xs enabled:hover:bg-accent">
+            <li key={finding.key} className="rounded-md px-1.5 py-1 hover:bg-accent/50">
+              <button type="button" disabled={!onSelect || !finding.items[0]} title={finding.message}
+                onClick={() => finding.items[0] && onSelect?.(finding.items[0])}
+                className="flex w-full min-w-0 items-start gap-2 text-left text-xs enabled:cursor-pointer">
+                <Mark finding={finding} />
+                <span className={`line-clamp-3 min-w-0 break-words ${accepted ? "text-muted-foreground" : ""}`}>{finding.message}</span>
+              </button>
+              {editable && noting !== finding.key ? (
+                <div className="mt-1 flex gap-1 pl-5">
+                  {op && !accepted ? <Button variant="outline" size="xs" onClick={() => void onApply([op])}>Apply</Button> : null}
                   {accepted ? (
-                    <Badge variant="outline" className="shrink-0" title={acceptedNote(finding.accepted)}>accepted</Badge>
+                    <Button variant="ghost" size="xs" onClick={() => void onApply(acceptFindingOps(finding.key, null))}>Reopen</Button>
                   ) : (
-                    <Badge variant={SEVERITY_VARIANT[finding.severity]} className="shrink-0">{finding.severity}</Badge>
+                    <Button variant="ghost" size="xs" onClick={() => setNoting(finding.key)}>Accept</Button>
                   )}
-                  <span className={accepted ? "min-w-0 break-words text-muted-foreground" : "min-w-0 break-words"}>
-                    {finding.message}
-                  </span>
-                </button>
-                {editable && op && !accepted ? (
-                  <Button variant="outline" size="xs" className="mt-0.5" onClick={() => void onApply([op])}>Apply</Button>
-                ) : null}
-                {editable && accepted ? (
-                  <Button variant="ghost" size="xs" className="mt-0.5"
-                    onClick={() => void onApply(acceptFindingOps(finding.key, null))}>Reopen</Button>
-                ) : null}
-                {editable && !accepted && noting !== finding.key ? (
-                  <Button variant="ghost" size="xs" className="mt-0.5" onClick={() => setNoting(finding.key)}>Accept</Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
               {editable && noting === finding.key ? (
-                <NoteField onSubmit={(note) => onApply(acceptFindingOps(finding.key, note))} onCancel={() => setNoting(null)} />
+                <div className="mt-1 pl-4">
+                  <NoteField onSubmit={(note) => onApply(acceptFindingOps(finding.key, note))} onCancel={() => setNoting(null)} />
+                </div>
               ) : null}
             </li>
           );
