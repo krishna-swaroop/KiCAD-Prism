@@ -25,12 +25,14 @@ from app.services.catalog.connector_datum import DatumError, datum
 
 SCHEMA = "prism.device_interface.v1"
 #: Bump when parsing or the stored findings change; older rows are parsed again on read.
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 
 ERROR = "error"
 WARNING = "warning"
 
 FIELDS = ("Part", "MatingPart", "Origin", "Normal", "Key")
+PART_FIELDS = ("Part", "MatingPart")
+DATUM_FIELDS = ("Origin", "Normal", "Key")
 _FIELD = re.compile(r"^Prism\.([A-Za-z][A-Za-z0-9]*)\.(Part|MatingPart|Origin|Normal|Key)$")
 _NUMBER = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-(.+)$")
 #: Pin-field extents within this of each other make a square housing, mm.
@@ -134,9 +136,13 @@ def build(
         conn_pads = sorted(by_conn_pads.get(name, []), key=lambda p: _natural(p["pin"]))
         if not conn_pins and not conn_pads:
             findings.append(finding("device.field-orphan", ERROR, "fields for a connector with no pins", name))
-        missing = [field for field in FIELDS if not values.get(field)]
+        missing = [field for field in DATUM_FIELDS if not values.get(field)]
         if (conn_pins or conn_pads) and missing:
             findings.append(finding("device.field-missing", ERROR, f"missing Prism.{name}.{', '.join(missing)}", name))
+        unparted = [field for field in PART_FIELDS if not values.get(field)]
+        if (conn_pins or conn_pads) and unparted:
+            # A lead exit (wires leave the device with no connector): placed by its datum, no mate (D12).
+            findings.append(finding("device.part-missing", WARNING, f"missing Prism.{name}.{', '.join(unparted)}", name))
         parsed_datum = None
         if all(values.get(field) for field in ("Origin", "Normal", "Key")):
             try:
