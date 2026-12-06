@@ -2494,6 +2494,7 @@ export class Renderer {
     xrayParts = null,
     selectionOutline = false,
     interactive = false,
+    bodyOnly = false,
   }) {
     let triangles = 0;
     let draws = 0;
@@ -2623,7 +2624,7 @@ export class Renderer {
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive) };
+      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive), bodyOnly: Boolean(bodyOnly) };
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);

@@ -734,3 +734,37 @@ test("bucketShapeRange preserves all shape records, bijection map, and tight wor
     }
   }
 });
+
+test("a body-only frame draws the skin as a plain slab in the mask colour, with no copper, mask or barrels", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const top = { role: "dielectric", skin: true, plain: { key: "plain-top" } };
+  const inner = { role: "dielectric", skin: false, plain: { key: "plain-inner" } };
+  const copper = { role: "copper", outer: true, layerId: 3, batches: [{ vertexCount: 30, coverCount: 2 }], shapeCount: 4 };
+  const mask = { role: "mask", batches: [{ vertexCount: 6, coverCount: 1 }], shapeCount: 0 };
+  const innerCopper = { role: "copper", outer: false, layerId: 4, batches: [{ vertexCount: 900, coverCount: 0 }], shapeCount: 0 };
+  Object.assign(renderer, {
+    slices: [top, inner, copper, mask, innerCopper], separated: false, stencil: true, renderer: { netMaskBuffer: null, entries: [] },
+    boundNetMask: null, drawnLayers: new Uint8Array(8), barrels: { count: 1 },
+  });
+  renderer.boardLooks = () => ({ substrate: { color: [0.2, 0.2, 0.2, 1] }, soldermask: { color: [0, 0.5, 0, 0.8] } });
+  renderer.copperLooks = () => new Map();
+  renderer.activeSet = () => ({ color: "color" });
+  renderer.releaseIdle = () => {};
+  renderer.behindBoard = () => false;
+  renderer.encodeWalls = () => 0;
+  const drawn = [];
+  renderer.encodeSlice = (pass, pipelines, slice, mode, offsets, look) => drawn.push([slice.key, look.color.map((c) => +c.toFixed(3))]);
+  const pass = { setStencilReference() {} };
+  const context = { bodyOnly: true };
+  assert.equal(renderer.encodeInto(pass, null, null, false, context), 1);
+  // 0.72 of the mask over the laminate, opaque.
+  assert.deepEqual(drawn, [["plain-top", [0.056, 0.416, 0.056, 1]]]);
+  assert.equal(renderer.encodeBlended(pass, null, null, context), 0);
+  assert.equal(renderer.encodeBarrels(pass, null, null), 0);
+  // A lit net, a fading board or a pick draws as usual.
+  assert.equal(renderer.bodyOnly({ bodyOnly: true, xray: true }), false);
+  assert.equal(renderer.bodyOnly({ bodyOnly: true, boardOpacity: 0.5 }), false);
+  assert.equal(renderer.bodyOnly(context, true), false);
+  // Outer copper and mask count; inner copper (never drawn on a closed board) does not.
+  assert.equal(renderer.copperWeight(), 30 + 12 + 24 + 6 + 6);
+});

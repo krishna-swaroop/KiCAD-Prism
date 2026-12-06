@@ -13,11 +13,51 @@
 // scaled into each occurrence's matrix, always at box detail. The host renderer
 // owns the device and targets and draws nothing itself.
 
-import { LOD_BOX, LOD_THRESHOLDS, normalizeLodThresholds } from "./occurrences.js";
+import { LOD_BOX, LOD_THRESHOLDS, normalizeLodThresholds, projectToViewport, transformBounds } from "./occurrences.js";
 import { Renderer } from "./renderer.js";
 import { TubeRenderer } from "./tube-renderer.js";
 
 const UNIT_BOX = [0, 0, 0, 1, 1, 1];
+
+/**
+ * While the camera moves, the boards' copper draws within this many vertices
+ * (analytic-renderer `copperWeight`), largest on screen first; the rest draw
+ * as bodies until the view settles (P3-08). Every board's copper costs its
+ * full geometry however small it is on screen, so a system of many boards is
+ * vertex-bound while a single board is not.
+ */
+export const INTERACTIVE_COPPER_BUDGET = 6_000_000;
+
+/**
+ * The boards that keep their copper this interaction: by on-screen size,
+ * largest first, while their weights fit the budget; the largest always does.
+ */
+export function copperBoards(boards, budget = INTERACTIVE_COPPER_BUDGET) {
+  const ranked = [...boards].sort((a, b) => b.size - a.size);
+  const kept = new Set();
+  let spent = 0;
+  for (const board of ranked) {
+    if (kept.size && spent + board.weight > budget) continue;
+    kept.add(board.key);
+    spent += board.weight;
+  }
+  return kept;
+}
+
+/** A renderer's on-screen size in pixels (its bounds' screen box, larger side); Infinity when it reaches behind the eye. */
+function screenSize(renderer, panel) {
+  const bounds = transformBounds(renderer.occurrenceMatrices?.[0] || IDENTITY_MATRIX, renderer.boardBounds);
+  if (!bounds) return 0;
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  for (let corner = 0; corner < 8; corner += 1) {
+    const point = projectToViewport(panel.matrix, [bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]], panel.viewport);
+    if (!point) return Infinity;
+    x0 = Math.min(x0, point.x); y0 = Math.min(y0, point.y); x1 = Math.max(x1, point.x); y1 = Math.max(y1, point.y);
+  }
+  return Math.max(x1 - x0, y1 - y0);
+}
+
+const IDENTITY_MATRIX = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 export class SceneRenderer {
   static async create(canvas) {
@@ -142,7 +182,17 @@ export class SceneRenderer {
     const host = this.host;
     host.resize();
     const live = this.renderers.filter((renderer) => renderer.occurrenceCount > 0);
-    const options = new Map(live.map((renderer) => [renderer, { ...optionsFor(renderer), interactive: Boolean(interactive) }]));
+    // The copper kept is chosen once per interaction, so no board flickers mid-drag.
+    if (!interactive) this.copperKept = null;
+    else this.copperKept ||= copperBoards(live.filter((renderer) => renderer.analytic).map((renderer) => ({
+      key: renderer, size: screenSize(renderer, panel), weight: renderer.analytic.copperWeight(),
+    })), this.copperBudget ?? INTERACTIVE_COPPER_BUDGET);
+    const kept = this.copperKept;
+    const options = new Map(live.map((renderer) => [renderer, {
+      ...optionsFor(renderer),
+      interactive: Boolean(interactive),
+      bodyOnly: Boolean(kept && renderer.analytic && !kept.has(renderer)),
+    }]));
     const viewport = clampedViewport(panel.viewport, this.canvas);
     for (const [renderer, value] of options) {
       writeLayerOffsets(renderer, value);
@@ -188,7 +238,7 @@ export class SceneRenderer {
     }
     this.device.queue.submit([encoder.finish()]);
     for (const renderer of reads) renderer.readCullCounts();
-    this.frameStats = { triangles: Math.round(triangles), draws };
+    this.frameStats = { triangles: Math.round(triangles), draws, copperBoards: kept ? kept.size : null };
   }
 
   /**
