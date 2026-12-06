@@ -297,14 +297,14 @@ export function SystemPage({ user }: { user: User | null }) {
           onClick={() => navigate("/?section=systems")}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">
+        <h1 className={`min-w-0 truncate text-base font-semibold tracking-tight ${harnessTabs.scene ? "max-w-[40%] shrink-0" : "flex-1"}`}>
           {record?.name ?? ""}
           {record ? <span className="ml-2 text-xs font-normal text-muted-foreground">rev {record.revision}</span> : null}
         </h1>
         {harnessTabs.scene ? (
           // The 3D tab's net search portals here, as the Visualiser's design search does.
           <div id={VISUALIZER_DESIGN_SEARCH_SLOT_ID}
-            className="flex w-full min-w-0 max-w-sm shrink justify-center px-2 transition-[max-width] duration-150 focus-within:max-w-lg" />
+            className="mx-auto flex w-full min-w-0 max-w-sm flex-1 justify-center px-2 transition-[max-width] duration-150 focus-within:max-w-lg" />
         ) : null}
         <HeaderStatus view={view.data} unambiguous={unambiguous} changeCount={changeCount} canEdit={canEdit} canRelease={Boolean(record)}
           onFindings={() => setSelected(null)} onAcceptAll={() => void acceptAll()} onChanges={() => setReviewOpen(true)}
