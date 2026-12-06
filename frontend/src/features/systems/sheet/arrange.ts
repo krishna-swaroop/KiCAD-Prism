@@ -12,7 +12,7 @@ import type { ElkNode } from "elkjs/lib/elk-api";
 import { connectorKey, snap } from "../api";
 import type { SystemDocument, SystemView } from "../api";
 import { sheetGeometry } from "./geometry";
-import type { Point, SheetGeometry } from "./geometry";
+import type { Point, SheetGeometry, Side } from "./geometry";
 
 const PITCH = 2.54;
 const CHAR = 0.8;
@@ -64,6 +64,7 @@ export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, 
   const offsets = new Map<string, Point>();
   const children: ElkNode[] = [];
   const pinPort = new Map<string, string>();
+  const sideOf = new Map<string, Side>();
   for (const i of geometry.items) {
     const box = boxes.get(i.id)!;
     offsets.set(i.id, { x: i.x - box.x0, y: i.y - box.y0 });
@@ -73,6 +74,7 @@ export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, 
       ports: i.pins.map((p) => {
         const id = `${i.id}|${p.conn}`;
         pinPort.set(connectorKey(p.occ, p.conn), id);
+        sideOf.set(id, p.side);
         return {
           id, width: 0, height: 0, x: p.end.x - box.x0, y: p.end.y - box.y0,
           layoutOptions: { "elk.port.side": p.side === "left" ? "WEST" : "EAST" },
@@ -86,27 +88,36 @@ export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, 
     children.push({
       id: b.id, width: Math.max(b.w, text), height: b.h + 2 * PITCH,
       layoutOptions: constraint,
-      ports: b.ports.map((p) => ({
-        id: `${b.id}|${p.end}`, width: 0, height: 0, x: p.at.x - b.x, y: p.at.y - b.y + PITCH,
-        layoutOptions: { "elk.port.side": p.side === "left" ? "WEST" : "EAST" },
-      })),
+      ports: b.ports.map((p) => {
+        const id = `${b.id}|${p.end}`;
+        sideOf.set(id, p.side);
+        return {
+          id, width: 0, height: 0, x: p.at.x - b.x, y: p.at.y - b.y + PITCH,
+          layoutOptions: { "elk.port.side": p.side === "left" ? "WEST" : "EAST" },
+        };
+      }),
     });
   }
   const edges: NonNullable<ElkNode["edges"]> = [];
+  // Layers run left to right, so an edge flows out of the pin drawn on the right into the one
+  // drawn on the left: Arrange keeps the side each connection leaves from, as the author drew it.
+  const edge = (id: string, a: string, b: string, fallback: boolean) => {
+    const [sa, sb] = [sideOf.get(a), sideOf.get(b)];
+    const forward = sa === "right" && sb === "left" ? true : sa === "left" && sb === "right" ? false : fallback;
+    edges.push({ id, sources: [forward ? a : b], targets: [forward ? b : a] });
+  };
   for (const c of document.connections ?? []) {
     const a = pinPort.get(connectorKey(c.a.occ, c.a.conn));
     const b = pinPort.get(connectorKey(c.b.occ, c.b.conn));
-    if (a && b) edges.push({ id: c.id, sources: [a], targets: [b] });
+    if (a && b) edge(c.id, a, b, true);
   }
   const harnesses = new Map((document.harnesses ?? []).map((h) => [h.id, h]));
   for (const l of geometry.links) {
     const end = harnesses.get(l.harness)?.ends.find((e) => e.id === l.end);
     const source = end?.occ && end.conn ? pinPort.get(connectorKey(end.occ, end.conn)) : undefined;
     if (!source) continue;
-    // The first end flows into the block and the rest out of it, so the block sits between its ends.
-    const port = `${l.harness}|${l.end}`;
-    const first = harnesses.get(l.harness)?.ends[0]?.id === l.end;
-    edges.push({ id: l.id, sources: [first ? source : port], targets: [first ? port : source] });
+    // With nothing to go by, the first end flows into the block and the rest out of it.
+    edge(l.id, source, `${l.harness}|${l.end}`, harnesses.get(l.harness)?.ends[0]?.id === l.end);
   }
   return {
     offsets,
