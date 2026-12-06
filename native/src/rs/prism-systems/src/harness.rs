@@ -90,6 +90,7 @@ impl Harness {
                         jacket: false,
                         shield: false,
                         mpn: None,
+                        lay_mm: None,
                     });
                     groups.push((twist, id.clone()));
                     id
@@ -175,6 +176,9 @@ pub struct Defaults {
     /// unset means no bend check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bend_ratio: Option<f64>,
+    /// The construction new and unspecified wires take (F21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<crate::wire_spec::WireSpec>,
 }
 
 /// A harness end: a port of the harness block (D-H1). Bound, it is the cable side of an
@@ -501,6 +505,9 @@ pub struct Wire {
     pub twist: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<Via>,
+    /// Its construction, over the harness default's (F21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<crate::wire_spec::WireSpec>,
 }
 
 /// The shield's core name: the shield is a conductor of its cable, wired like a core.
@@ -518,6 +525,9 @@ pub struct Cable {
     pub shield: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mpn: Option<String>,
+    /// The twist's lay length, mm: one full turn of the cores.
+    #[serde(default, rename = "layMm", skip_serializing_if = "Option::is_none")]
+    pub lay_mm: Option<f64>,
 }
 
 /// A wire's place in a cable: `1`, `2`… or [`SHIELD_CORE`].

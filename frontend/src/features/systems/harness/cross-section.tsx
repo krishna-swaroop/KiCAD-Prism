@@ -4,12 +4,29 @@ import { insulation } from "./geometry";
 
 const SIZE = 160;
 
-function Core({ wire, x, y, r }: { wire: ViewHarnessWire | undefined; x: number; y: number; r: number }) {
+/** A wire's insulation; with `toScale`, its conductor too when the view knows it. */
+function Core({ wire, x, y, r, toScale }: { wire: ViewHarnessWire | undefined; x: number; y: number; r: number; toScale?: boolean }) {
   const base = wire?.colour?.base;
+  const copper = toScale && wire?.conductorMm ? Math.min(wire.conductorMm / 2, r * 0.95) : 0;
   return (
-    <circle cx={x} cy={y} r={r} fill={insulation(base)} strokeWidth={0.04 * r}
-      className={base?.toLowerCase() === "black" ? "stroke-muted-foreground" : "stroke-background"} />
+    <>
+      <circle cx={x} cy={y} r={r} fill={insulation(base)} strokeWidth={0.04 * r}
+        className={base?.toLowerCase() === "black" ? "stroke-muted-foreground" : "stroke-background"} />
+      {copper ? <circle cx={x} cy={y} r={copper} fill="#c8803a" /> : null}
+    </>
   );
+}
+
+/** A twist's wires, to scale, on the ring they turn about. */
+function Twist({ m, byId }: { m: HarnessSection["members"][number]; byId: Map<string, ViewHarnessWire> }) {
+  const n = m.wires.length;
+  const d = Math.max(...m.wires.map((w) => byId.get(w)?.odMm ?? 0));
+  const ring = (m.dMm - d) / 2;
+  return m.wires.map((w, i) => {
+    const a = (2 * Math.PI * i) / n - Math.PI / 2;
+    const r = (byId.get(w)?.odMm ?? d) / 2;
+    return <Core key={w} wire={byId.get(w)} r={r} toScale x={m.xMm + ring * Math.cos(a)} y={m.yMm + ring * Math.sin(a)} />;
+  });
 }
 
 export function CrossSection({ section, wires }: { section: HarnessSection; wires: ViewHarnessWire[] }) {
@@ -23,12 +40,20 @@ export function CrossSection({ section, wires }: { section: HarnessSection; wire
       <circle r={r} fill="none" strokeWidth={r * 0.012} strokeDasharray={`${r * 0.05} ${r * 0.04}`} className="stroke-muted-foreground" />
       {section.members.map((m) => {
         const mr = m.dMm / 2;
-        const title = `${m.kind === "cable" ? `${m.id} · ${m.wires.join(", ")}` : m.id} · ${m.dMm} mm`;
+        const title = `${m.kind === "wire" ? m.id : `${m.id} · ${m.wires.join(", ")}`} · ${m.dMm} mm`;
         if (m.kind === "wire") {
           return (
             <g key={m.id}>
               <title>{title}</title>
-              <Core wire={byId.get(m.id)} x={m.xMm} y={m.yMm} r={mr} />
+              <Core wire={byId.get(m.id)} x={m.xMm} y={m.yMm} r={mr} toScale />
+            </g>
+          );
+        }
+        if (m.kind === "twist") {
+          return (
+            <g key={m.id}>
+              <title>{title}</title>
+              <Twist m={m} byId={byId} />
             </g>
           );
         }

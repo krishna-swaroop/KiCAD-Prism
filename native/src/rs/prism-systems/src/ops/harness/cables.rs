@@ -2,6 +2,7 @@
 //! a jacket, wires twisted together. A wire joins a cable as one of its cores.
 
 use super::super::{Batch, MAX_NAME, Op, Step, py_str, reject, text};
+use super::spec::lay;
 use super::{harness_at, inner_id, mpn, optional, retire, wire_at, wire_list};
 use crate::harness::{Cable, Core, Harness, SHIELD_CORE};
 use serde_json::Value;
@@ -51,6 +52,7 @@ pub(in crate::ops) fn make_cable(b: &mut Batch<'_>, op: &Op) -> Step {
         jacket: flag(op, "jacket")?.unwrap_or(false),
         shield: flag(op, "shield")?.unwrap_or(false),
         mpn: optional(op, "mpn", mpn("mpn"))?.flatten(),
+        lay_mm: optional(op, "layMm", lay)?.flatten(),
         id,
     };
     if !cable.jacket && wires.len() < 2 {
@@ -83,6 +85,9 @@ pub(in crate::ops) fn set_cable(b: &mut Batch<'_>, op: &Op) -> Step {
     }
     if let Some(v) = optional(op, "mpn", mpn("mpn"))? {
         cable.mpn = v;
+    }
+    if let Some(v) = optional(op, "layMm", lay)? {
+        cable.lay_mm = v;
     }
     let shielded = harness
         .cores(&cable.id)

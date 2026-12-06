@@ -19,6 +19,7 @@ import { GAUGES, wiresOf } from "./multi";
 import { MultiWireFields } from "./multi-wire";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 import { WireChip } from "./wire-chip";
+import { WireSpecFields } from "./wire-spec-fields";
 import { WireEnd } from "./wire-ends";
 
 type Op = Record<string, unknown>;
@@ -201,6 +202,10 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
             <span className="font-mono">{length(v?.lengthMm)}</span>
           </div>
         </Group>
+        <Group title="Construction">
+          <WireSpecFields spec={wire.spec} under={harness.defaults?.spec} disabled={!canEdit} odMm={v?.odMm ?? null}
+            onChange={(spec) => apply({ op: "set-wire-spec", wires: [wire.id], spec })} />
+        </Group>
         <Group title="Cable">
           <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
         </Group>
@@ -218,6 +223,9 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onCommit={(type) => apply({ op: "set-harness", defaults: { ...harness.defaults, type: type ?? undefined } })} />
         <LengthField label="End allowance (mm)" value={harness.defaults?.endAllowanceMm} disabled={!canEdit}
           onCommit={(mm) => apply({ op: "set-harness", defaults: { ...harness.defaults, endAllowanceMm: mm ?? undefined } })} />
+        <Heading>Wire construction</Heading>
+        <WireSpecFields spec={harness.defaults?.spec} disabled={!canEdit}
+          onChange={(spec) => apply({ op: "set-harness", defaults: { ...harness.defaults, spec: spec ?? undefined } })} />
         <Choice label="Numbering" value={harness.numbering ?? "static"} options={NUMBERING} disabled={!canEdit}
           onChange={(numbering) => apply({ op: "set-harness", numbering: numbering ?? "static" })} />
         <Heading>{`Assemblies · ${shown?.assemblies.length ?? 0}`}</Heading>

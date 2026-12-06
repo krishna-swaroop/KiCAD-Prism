@@ -15,6 +15,7 @@ use crate::out::{
 };
 use crate::pose::body_datum;
 use crate::text::{connected, short};
+use crate::wire_spec;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
@@ -649,6 +650,16 @@ impl Pass<'_, '_, '_> {
         } else {
             segments.iter().map(|s| s.length_mm).sum()
         };
+        let awg = wire.awg.or(h.defaults.awg);
+        let wire_type = wire
+            .wire_type
+            .clone()
+            .or_else(|| h.defaults.wire_type.clone());
+        let spec = match (&wire.spec, &h.defaults.spec) {
+            (Some(own), Some(under)) => Some(own.over(under)),
+            (own, under) => own.clone().or_else(|| under.clone()),
+        };
+        let fallback = spec.clone().unwrap_or_default();
         WireOut {
             id: wire.id.clone(),
             a: wire_end(h, &wire.a, &self.connectors),
@@ -656,13 +667,14 @@ impl Pass<'_, '_, '_> {
             signal: wire.signal.clone().unwrap_or_else(|| signal(pa, pb)),
             signal_typed: wire.signal.is_some(),
             net,
-            // A wire without its own gauge or type takes the harness defaults.
-            awg: wire.awg.or(h.defaults.awg),
+            // A wire without its own gauge, type or spec takes the harness defaults.
+            awg,
             colour: wire.colour.clone(),
-            wire_type: wire
-                .wire_type
-                .clone()
-                .or_else(|| h.defaults.wire_type.clone()),
+            od_mm: section::part_od(self.cx, wire_type.as_deref())
+                .or_else(|| wire_spec::od_mm(awg, &fallback)),
+            conductor_mm: wire_spec::conductor_mm(awg, &fallback),
+            wire_type,
+            spec,
             cable: cables::wire_cable(h, wire),
             length_source: source(&self.lengths, path.as_deref()),
             route: path,
@@ -792,7 +804,9 @@ impl Pass<'_, '_, '_> {
                 used_mm: self.lengths.get(&b.id).map(|l| l.0),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
                 covering: b.covering.as_ref().map(parts::covering),
-                section: members.map(section::pack),
+                section: members
+                    .map(section::pack)
+                    .map(|s| section::with_lays(self.h, s)),
                 wires: wires
                     .iter()
                     .filter(|w| w.route.as_ref().is_some_and(|r| r.contains(&b.id)))

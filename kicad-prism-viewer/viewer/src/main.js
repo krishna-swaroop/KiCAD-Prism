@@ -71,6 +71,7 @@ import {
   DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
 } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
+import { drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
@@ -2410,7 +2411,8 @@ function syncSystemHarnesses() {
   system.harnessSignature = signature;
   if (!system.showHarnesses) cancelHarnessDrag();
   system.harnessTubes = harnessTubes(system.showHarnesses ? shownHarnesses() : []);
-  system.scene.setTubes(system.harnessTubes, tubeColor);
+  // Bundles with a known section draw wire by wire; picking keeps the bundle tubes.
+  system.scene.setTubes(drawnTubes(system.harnessTubes), tubeColor);
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.

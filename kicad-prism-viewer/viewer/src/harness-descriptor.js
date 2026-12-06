@@ -20,6 +20,19 @@ const rgba = (value) => (Array.isArray(value) && value.length >= 3
   ? [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0, value.length > 3 ? Math.max(0, Math.min(1, Number(value[3]))) : 1]
   : [...DEFAULT_HARNESS_COLOR]);
 
+/** A segment's wires (harness-strands.js): each needs a positive radius; others are left out. */
+function strandsOf(value) {
+  const strands = [];
+  for (const s of list(value)) {
+    const radiusMm = Number(s?.radiusMm);
+    if (!(radiusMm > 0)) continue;
+    const num = (v) => (finite(Number(v)) ? Number(v) : 0);
+    strands.push({ xMm: num(s.xMm), yMm: num(s.yMm), radiusMm, color: rgba(s.color),
+      ringMm: num(s.ringMm), layMm: num(s.layMm), phase: num(s.phase) });
+  }
+  return strands.length ? { strands } : {};
+}
+
 /**
  * Every drawable segment of `harnesses` as a tube: `{harness, id, samplesMm,
  * radiusMm, color, selected, preview}`. A segment needs at least two samples
@@ -45,6 +58,7 @@ export function harnessTubes(harnesses) {
         selected: Boolean(segment.selected),
         preview: Boolean(segment.preview),
         ...(typeof segment.pattern === "string" ? { pattern: segment.pattern } : {}),
+        ...strandsOf(segment.strands),
       });
     }
   }

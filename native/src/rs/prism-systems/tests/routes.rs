@@ -743,3 +743,57 @@ fn pathway_ops_check_their_points_and_retire_ids() {
         "id-retired"
     );
 }
+
+#[test]
+fn wire_specs_give_ods_and_a_twist_packs_as_one_member() {
+    // No catalog OD: the harness default spec gives 24 AWG + 0.15 wall = 0.811 mm.
+    let spec = json!([
+        { "op": "set-harness", "harness": "h1", "defaults": { "awg": 24, "spec": { "conductor": "solid", "wallMm": 0.15 } } },
+        { "op": "set-wire-spec", "harness": "h1", "wires": ["w2"],
+          "spec": { "conductor": "stranded", "strands": 7, "strandMm": 0.2, "insulation": "PTFE" } }
+    ]);
+    let (doc, sources) = routed(spec.clone());
+    assert_eq!(doc["harnesses"][0]["wires"][1]["spec"]["strands"], 7);
+    let v = view(&doc, &sources);
+    let wires = &v["harnesses"][0]["wires"];
+    assert_eq!(wires[0]["odMm"], 0.811);
+    // w2: 7 × 0.2 stranded = 0.6 conductor, the default wall over it: 0.9 mm, PTFE.
+    assert_eq!(wires[1]["odMm"], 0.9);
+    assert_eq!(wires[1]["spec"]["insulation"], "PTFE");
+    assert_eq!(wires[1]["spec"]["wallMm"], 0.15);
+    assert_eq!(
+        v["harnesses"][0]["bundles"][0]["section"]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // Twisted with a 12 mm lay: one twist member, twice the larger wire.
+    let mut batch = spec.as_array().unwrap().clone();
+    batch.push(
+        json!({ "op": "make-cable", "harness": "h1", "wires": ["w1", "w2"], "id": "cb1",
+                       "name": "TP1", "jacket": false, "layMm": 12 }),
+    );
+    let (doc, sources) = routed(json!(batch));
+    let section = view(&doc, &sources)["harnesses"][0]["bundles"][0]["section"].clone();
+    assert_eq!(section["members"].as_array().unwrap().len(), 1);
+    assert_eq!(section["members"][0]["kind"], "twist");
+    assert_eq!(section["members"][0]["layMm"], 12.0);
+    assert_eq!(section["packedMm"], 1.8);
+    // Bad specs are refused; a good one on the same base is not.
+    let (base, _) = routed(json!([]));
+    let set = |spec: Value| {
+        apply(
+            &base,
+            json!([{ "op": "set-wire-spec", "harness": "h1", "wires": ["w1"], "spec": spec }]),
+        )
+    };
+    assert!(set(json!({ "wallMm": 0.2 })).is_ok());
+    for bad in [
+        json!({ "conductor": "braided" }),
+        json!({ "wallMm": -1 }),
+        json!({ "colour": "red" }),
+    ] {
+        assert!(set(bad).is_err());
+    }
+}

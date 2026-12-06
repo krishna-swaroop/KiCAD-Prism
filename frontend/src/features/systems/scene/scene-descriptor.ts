@@ -7,6 +7,7 @@
  */
 import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
+import { sectionStrands, type DescriptorStrand } from "./strands";
 import { tubeSamples } from "./tube-path";
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
@@ -88,7 +89,9 @@ export interface DescriptorHarness {
   segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean;
     color?: [number, number, number, number]; pattern?: HarnessCovering["kind"];
     /** The bodies its two ends hang on (null at a node): the viewer carries those ends while a body moves. */
-    ends?: [string | null, string | null] }[];
+    ends?: [string | null, string | null];
+    /** Its wires, drawn one tube each in place of the bundle tube (F21). */
+    strands?: DescriptorStrand[] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -116,12 +119,14 @@ const COVERINGS: Record<HarnessCovering["kind"], { scale: number; color: [number
 };
 
 /** A tube's radius and colour for its covering; the plain tube without one. */
-export function coveringLook(covering: HarnessCovering | null | undefined):
+export function coveringLook(covering: HarnessCovering | null | undefined, packedMm?: number | null):
   { radiusMm: number; color?: [number, number, number, number]; pattern?: HarnessCovering["kind"] } {
   const look = covering ? COVERINGS[covering.kind] : undefined;
+  // A known section gives the bundle its true size; the display size stands in without one.
+  const radiusMm = packedMm && packedMm > 0 ? packedMm / 2 : TUBE_RADIUS_MM;
   return look && covering
-    ? { radiusMm: TUBE_RADIUS_MM * look.scale, color: look.color, pattern: covering.kind }
-    : { radiusMm: TUBE_RADIUS_MM };
+    ? { radiusMm: radiusMm * look.scale, color: look.color, pattern: covering.kind }
+    : { radiusMm };
 }
 
 /** The pathways (R4) as thin grey tubes through their points. */
@@ -158,7 +163,7 @@ export function isMovable(body: SceneBody): boolean {
  */
 export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
   bodyOf: (occurrence: string) => string | null = () => null,
-  lit: { bundles: ReadonlySet<string>; color: [number, number, number, number] } | null = null): DescriptorHarness[] {
+  lit: { bundles: ReadonlySet<string>; wires?: ReadonlySet<string>; color: [number, number, number, number] } | null = null): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
   for (const h of view) {
@@ -167,6 +172,9 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const handles: DescriptorHarness["handles"] = [];
     const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
     const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
+    const wires = new Map(h.wires.map((w) => [w.id, w]));
+    const litWires = lit?.wires ? new Set<string>() : null;
+    for (const w of h.wires) if (lit?.wires?.has(`${h.id}/${w.id}`)) litWires?.add(w.id);
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
@@ -176,9 +184,11 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
       // A bundle carrying the tracked net takes its colour, keeping its covering's pattern.
-      const look = coveringLook(covering);
+      const look = coveringLook(covering, bundle.section?.packedMm);
       if (lit?.bundles.has(`${h.id}/${bundle.id}`)) look.color = lit.color;
-      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...look,
+      // Uncovered with a known section: each wire draws, the tracked net's wires lit.
+      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires, lit?.color ?? null) : undefined;
+      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...look, ...(strands ? { strands } : {}),
         selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);

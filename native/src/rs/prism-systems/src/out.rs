@@ -535,7 +535,7 @@ pub struct SectionOut {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SectionMember {
-    /// `wire` or `cable`.
+    /// `wire`, `cable` or `twist`.
     pub kind: &'static str,
     /// The wire id, the harness cable id, or `MPN#n` for a catalog cable part.
     pub id: String,
@@ -544,6 +544,8 @@ pub struct SectionMember {
     /// The centre about the outline's centre, mm.
     pub x_mm: f64,
     pub y_mm: f64,
+    /// A twist's lay length, mm; null when unset or not a twist.
+    pub lay_mm: Option<f64>,
 }
 
 /// One end of a wire with the pin it lands on.
@@ -595,6 +597,12 @@ pub struct WireOut {
     pub colour: Option<crate::harness::Colour>,
     #[serde(rename = "type")]
     pub wire_type: Option<String>,
+    /// Its construction over the harness default's (F21); null when neither gives one.
+    pub spec: Option<crate::wire_spec::WireSpec>,
+    /// The conductor's diameter, mm; null without a gauge or strand data.
+    pub conductor_mm: Option<f64>,
+    /// The outer diameter, mm: the `type` part's, else conductor and wall; null without either.
+    pub od_mm: Option<f64>,
     /// The cable it is a core of; null when loose.
     pub cable: Option<WireCableOut>,
     /// Bundle ids from a to b; null when the ends are not joined.

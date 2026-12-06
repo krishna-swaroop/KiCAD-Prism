@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 
 import type { DocumentHarness } from "../api";
 import { coreOptions, innerId } from "./ops";
-import { Choice, Field, Heading, NONE, ROW_CLASS, RailSelect, Toggle } from "./rail-fields";
+import { Choice, Field, Heading, LengthField, NONE, ROW_CLASS, RailSelect, Toggle } from "./rail-fields";
 
 const NEW = "__new";
 
@@ -45,6 +45,9 @@ export function CableFields({ harness, wire, canEdit, apply }: {
           <Toggle label="Jacket" checked={cable.jacket} disabled={!canEdit} onChange={(jacket) => setCable({ jacket })} />
           <Toggle label="Shield" checked={cable.shield} disabled={!canEdit} onChange={(shield) => setCable({ shield })} />
           <Field label="MPN" value={cable.mpn} disabled={!canEdit} onCommit={(mpn) => setCable({ mpn })} />
+          {cable.jacket ? null : (
+            <LengthField label="Lay (mm)" value={cable.layMm} disabled={!canEdit} onCommit={(layMm) => setCable({ layMm })} />
+          )}
           <Button variant="ghost" size="sm" className="h-7 w-full text-xs" disabled={!canEdit}
             onClick={() => apply({ op: "remove-cable", cable: cable.id })}>Remove cable</Button>
         </>
