@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { DocumentHarness, ViewHarness, ViewHarnessEnd } from "../api";
+import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd } from "../api";
 import { destOf, destOps, pasteOps, pinOptions } from "./destinations";
-import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic } from "./schematic";
+import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic, wireAt, wirePath } from "./schematic";
 
 function end(id: string, side: "left" | "right", nets: [string, string | null, string | null][]): ViewHarnessEnd {
   return {
@@ -95,18 +95,20 @@ describe("harness schematic splices", () => {
     wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "2"])],
   };
 
-  it("puts a splice on its first wire's row between the cards, each wire turning once into it", () => {
+  it("puts a splice on its first wire's row between the cards, the other wire merging into it", () => {
     const sch = schematic({}, harness, spliced);
     const [left, right] = sch.nodes;
     const [a, b] = [left.rows[0].handle, right.rows[1].handle];
     const at = { x: (left.x + left.w + right.x) / 2, y: a.y };
     expect(sch.splices).toEqual([{ id: "sp1", name: "SP1", ...at }]);
-    // The trunk row runs straight in; the other row turns once at the splice.
-    expect(sch.wires.map((w) => w.points)).toEqual([[a, at], [at, { x: at.x, y: b.y }, b]]);
+    // The trunk row runs straight in; the other row leaves the splice level with it and curves onto its own row.
+    const turn = { x: at.x + Math.min(Math.max((b.y - a.y) * 1.5, 30), b.x - at.x), y: b.y };
+    expect(sch.wires.map((w) => [w.points, w.merge])).toEqual([[[a, at], undefined], [[at, turn, b], "start"]]);
+    expect(wirePath(sch.wires[1])).toMatch(new RegExp(`^M${at.x},${at.y} C[^L]+ ${turn.x},${turn.y} L${b.x},${b.y}$`));
     expect([...(related(sch, "sp1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
   });
 
-  it("sits on the row a left and a right wire share, the extra wire rising into it", () => {
+  it("sits on the row a left and a right wire share, the extra wire merging into it", () => {
     const trunk: ViewHarness = {
       ...spliced,
       wires: [wire("w1", ["e1", "2"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "1"]), wire("w3", ["e1", "1"], ["sp1", ""])],
@@ -117,6 +119,37 @@ describe("harness schematic splices", () => {
     expect(right.rows[0].handle.y).toBe(row);
     expect(sch.splices[0].y).toBe(row);
     const extra = sch.wires.find((w) => w.id === "w1")!;
-    expect(extra.points).toEqual([left.rows[1].handle, { x: sch.splices[0].x, y: left.rows[1].handle.y }, { x: sch.splices[0].x, y: row }]);
+    const pin = left.rows[1].handle;
+    const length = Math.min(Math.max((pin.y - row) * 1.5, 30), sch.splices[0].x - pin.x);
+    expect(extra.points).toEqual([pin, { x: sch.splices[0].x - length, y: pin.y }, { x: sch.splices[0].x, y: row }]);
+    expect(extra.merge).toBe("end");
+  });
+
+  it("finds a merging wire on its curve, and a wire lights the connection through the splice", () => {
+    const sch = schematic({}, harness, spliced);
+    const [w1, w2] = sch.wires;
+    const [s, t] = [w2.points[0], w2.points[1]];
+    expect(wireAt(sch, { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 })?.id).toBe("w2");
+    expect(wireAt(sch, { x: (w1.points[0].x + w1.points[1].x) / 2, y: w1.points[0].y + 3 })?.id).toBe("w1");
+    expect([...(related(sch, "w1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
+  });
+
+  it("snaps a splice dragged near a row onto it", () => {
+    const sch = schematic({}, harness, spliced, { moved: { sp1: { x: 400, y: 0 } } });
+    const row = sch.nodes[0].rows[0].handle.y;
+    expect(schematic({}, harness, spliced, { moved: { sp1: { x: 400, y: row - 3 } } }).splices[0].y).toBe(row);
+    expect(sch.splices[0].y).toBe(0);
+  });
+
+  it("keeps a trunk on a slightly askew card straight, with no kink at the splice", () => {
+    const trunk: ViewHarness = { ...spliced, wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "1"])] };
+    const plain = schematic({}, harness, trunk);
+    const card = plain.nodes.find((n) => n.end === "e2")!;
+    const doc = { layout: { [`${harness.id}/e2`]: { sch: { x: card.x, y: card.y + 6 } } } } as unknown as SystemDocument;
+    const askew = schematic(doc, harness, trunk);
+    const right = askew.nodes.find((n) => n.end === "e2")!.rows[0].handle;
+    expect(right.y).not.toBe(plain.nodes.find((n) => n.end === "e2")!.rows[0].handle.y);
+    const w2 = askew.wires.find((w) => w.id === "w2")!;
+    expect([w2.points, w2.merge]).toEqual([[{ x: askew.splices[0].x, y: askew.splices[0].y }, right], undefined]);
   });
 });
