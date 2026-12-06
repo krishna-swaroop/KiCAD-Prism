@@ -125,6 +125,13 @@ describe("harness schematic splices", () => {
     expect(extra.merge).toBe("end");
   });
 
+  it("snaps a splice dragged near a row onto it", () => {
+    const sch = schematic({}, harness, spliced, { moved: { sp1: { x: 400, y: 0 } } });
+    const row = sch.nodes[0].rows[0].handle.y;
+    expect(schematic({}, harness, spliced, { moved: { sp1: { x: 400, y: row - 3 } } }).splices[0].y).toBe(row);
+    expect(sch.splices[0].y).toBe(0);
+  });
+
   it("keeps a trunk on a slightly askew card straight, with no kink at the splice", () => {
     const trunk: ViewHarness = { ...spliced, wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "1"])] };
     const plain = schematic({}, harness, trunk);

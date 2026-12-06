@@ -235,7 +235,9 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       ? { x: between + free++ * 2 * SPLICE_R * 3, y: trunk.at.y }
       : { x: between, y: 140 + free++ * 40 };
     const at = options.moved?.[n.id] ?? schematicPlace(document, harness.id, n.id) ?? fallback;
-    return [{ id: n.id, name: n.name, x: at.x, y: at.y }];
+    // A splice dragged near one of its wires' rows snaps onto it, so that row runs dead straight through it.
+    const row = far.map((f) => f.at.y).find((y) => Math.abs(y - at.y) < ROW / 2);
+    return [{ id: n.id, name: n.name, x: at.x, y: row ?? at.y }];
   });
   const bySplice = new Map(splices.map((s) => [s.id, s]));
   const pointOf = (end: ViewHarnessWireEnd): Point | undefined => {
