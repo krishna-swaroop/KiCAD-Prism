@@ -1207,7 +1207,7 @@ export class AnalyticRenderer {
   }
 
   encodeBarrels(pass, layerOffsets, matrix, pick = false) {
-    if (!this.barrels) return 0;
+    if (!this.barrels || (!pick && this.bodyOnly(this.context || {}))) return 0;
     if (matrix) this.writeView(matrix, layerOffsets, this.context);
     const aux = this.activeSet().aux;
     pass.setBindGroup(0, this.barrels.bindGroup);
@@ -1893,8 +1893,22 @@ export class AnalyticRenderer {
     const pipelines = pick ? this.pipelines.pick : active.color;
     const boardShown = this.boardShown(context);
     const solid = boardShown && (context.boardOpacity ?? 1) >= 0.999;
+    // Body only (a system scene in motion, over its copper budget): the board's
+    // outline in its mask colour, no copper, mask openings, silkscreen or barrels.
+    const bodyOnly = this.bodyOnly(context, pick);
     let drawn = 0;
     if (!pick) this.drawnLayers.fill(0);
+    if (bodyOnly) {
+      const look = this.bodyLook(board);
+      for (const slice of this.slices) {
+        if (slice.role !== "dielectric" || !slice.skin || this.behindBoard(slice, context)) continue;
+        this.encodeSlice(pass, pipelines, slice.plain || slice, "opaque", layerOffsets, look, false);
+        drawn += 1;
+      }
+      drawn += this.encodeWalls(pass, false);
+      if (this.stencil) pass.setStencilReference(1);
+      return drawn;
+    }
     // Order opaque slices front-to-back relative to the eye so Early-Z rejects
     // occluded inner layers from both top and bottom views.
     let ordered = this.slices;
@@ -1928,6 +1942,41 @@ export class AnalyticRenderer {
     // The base pipelines compare against reference 1.
     if (this.stencil) pass.setStencilReference(1);
     return drawn;
+  }
+
+  /** Whether this frame draws the board as its body only (`context.bodyOnly`, on a plain solid board). */
+  bodyOnly(context, pick = false) {
+    return Boolean(context.bodyOnly) && !pick && !context.flat && !context.xray && !context.onlySlices
+      && this.boardShown(context) && (context.boardOpacity ?? 1) >= 0.999 && !this.separated;
+  }
+
+  /** The assembled board's face colour: its solder mask over the laminate, opaque. */
+  bodyLook(board) {
+    const base = board.substrate || { metallic: 0, roughness: 0.72, color: [...(this.laminateColor() || [0.3, 0.3, 0.25]).slice(0, 3), 1] };
+    const mask = board.soldermask;
+    const under = base.color || [0.3, 0.3, 0.25, 1];
+    if (!mask?.color) return { ...base, color: [under[0], under[1], under[2], 1] };
+    const a = Math.min(Number.isFinite(mask.color[3]) ? mask.color[3] : 1, 0.72);
+    const mix = (i) => mask.color[i] * a + under[i] * (1 - a);
+    return { ...mask, color: [mix(0), mix(1), mix(2), 1] };
+  }
+
+  /**
+   * What drawing this board's outside costs, in vertices: its outer copper and
+   * mask slices' fans, covers and shapes. A system scene in motion spends its
+   * copper budget by this (scene-renderer `copperBoards`).
+   */
+  copperWeight() {
+    if (this._copperWeight != null) return this._copperWeight;
+    let weight = 0;
+    for (const slice of this.slices) {
+      const copper = slice.role === undefined || slice.role === "copper";
+      if (!(copper ? slice.outer || slice.role === undefined : slice.role === "mask")) continue;
+      for (const batch of slice.batches || []) weight += batch.vertexCount + 6 * batch.coverCount;
+      weight += 6 * (slice.shapeCount || 0);
+    }
+    this._copperWeight = weight;
+    return weight;
   }
 
   /** A copper layer's height (world metres, the middle of its faces); null when no slice draws it. */
@@ -1966,6 +2015,7 @@ export class AnalyticRenderer {
     this.context = context;
     const copper = (context === this._lastViewContext && this._frameCopperLooks) ? this._frameCopperLooks : this.copperLooks();
     const board = (context === this._lastViewContext && this._frameBoardLooks) ? this._frameBoardLooks : this.boardLooks();
+    if (this.bodyOnly(context)) return 0;
     const boardShown = this.boardShown(context);
     const fading = boardShown && (context.boardOpacity ?? 1) < 0.999;
     let drawn = 0;
@@ -2650,6 +2700,7 @@ export class AnalyticRenderer {
     this.fieldCache?.clear();
     this.slices = [];
     this.residency = [];
+    this._copperWeight = null;
   }
 
   destroy() {

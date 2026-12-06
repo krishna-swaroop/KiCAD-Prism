@@ -1362,7 +1362,8 @@ async function loadModel(glbKey, url = null) {
     renderer.model = true;
     renderer.setLodOverride(LOD_FULL);
     const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (const primitive of loaded.primitives) {
+    // A converted STEP holds a mesh per solid: one draw per material, as the board's parts (P3-08).
+    for (const primitive of mergePrimitivesByMaterial(loaded.primitives)) {
       for (let axis = 0; axis < 3; axis += 1) {
         bounds[axis] = Math.min(bounds[axis], primitive.bounds[axis]);
         bounds[axis + 3] = Math.max(bounds[axis + 3], primitive.bounds[axis + 3]);
