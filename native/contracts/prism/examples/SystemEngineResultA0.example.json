@@ -197,7 +197,10 @@
             "mount": "board",
             "datum": null,
             "pads": []
-          }
+          },
+          "path": [
+            "POWER"
+          ]
         }
       ],
       "subportSuggestions": [],

@@ -164,7 +164,10 @@ fn a_package_nested_two_levels_flattens_to_the_same_chain() {
     });
     let frozen = freeze(&mid, &mut sources, "sys_mid@1");
     // F20: the port remembers where it comes from, outermost first, through both releases.
-    assert_eq!(frozen["stored"]["exports"][0]["path"], json!(["INNER", "TOP"]));
+    assert_eq!(
+        frozen["stored"]["exports"][0]["path"],
+        json!(["INNER", "TOP"])
+    );
     let v = view(&parent("sys_mid", "OUTER"), &sources);
     assert_eq!(placed(&v, "pkg")["source"], "mate");
     assert_pose(&v, "pkg", &direct().then(&q2.then(&q).inverse()));

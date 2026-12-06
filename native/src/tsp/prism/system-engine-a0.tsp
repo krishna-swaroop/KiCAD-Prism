@@ -860,6 +860,9 @@ model SystemExport {
 
   /** What a release freezes; null when the end is missing or not ready. */
   connector: SystemExported | null;
+
+  /** The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20). */
+  path: string[];
 }
 
 /** Who accepted a finding. */
@@ -1594,6 +1597,9 @@ model SystemHarnessEnd {
 
   /** The sub-port the end binds (D-H11); null when it binds the whole connector or nothing. */
   subport: string | null;
+
+  /** Where a nested package's port comes from inside it, in nesting order, outermost first (F20); absent for a board's or device's connector. */
+  path?: string[];
 
   /** The block side the port sits on. */
   side: SystemHarnessEndSide;

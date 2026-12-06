@@ -502,6 +502,13 @@
                         }
                     ],
                     "description": "What a release freezes; null when the end is missing or not ready."
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20)."
                 }
             },
             "required": [
@@ -509,7 +516,8 @@
                 "name",
                 "end",
                 "pins",
-                "connector"
+                "connector",
+                "path"
             ],
             "unevaluatedProperties": {
                 "not": {}

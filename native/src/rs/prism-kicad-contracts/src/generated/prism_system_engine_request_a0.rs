@@ -2498,6 +2498,7 @@ pub struct SystemEngineRequestA0 {
 ///    "end",
 ///    "id",
 ///    "name",
+///    "path",
 ///    "pins"
 ///  ],
 ///  "properties": {
@@ -2524,6 +2525,13 @@ pub struct SystemEngineRequestA0 {
 ///      "description": "Its name.",
 ///      "type": "string"
 ///    },
+///    "path": {
+///      "description": "The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20).",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "pins": {
 ///      "description": "The pins it exposes: the sub-port's in its order, else the connector's.",
 ///      "type": "array",
@@ -2549,6 +2557,8 @@ pub struct SystemExport {
     pub pins: ::std::vec::Vec<SystemPin>,
     ///What a release freezes; null when the end is missing or not ready.
     pub connector: ::std::option::Option<SystemExported>,
+    ///The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20).
+    pub path: ::std::vec::Vec<::std::string::String>,
 }
 ///What a release freezes for a package port.
 ///
