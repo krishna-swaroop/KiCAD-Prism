@@ -155,6 +155,8 @@ const EDGE_WORDS = ${EDGE_WORDS}u;
 const EDGE_SKIRT = ${0x40000000}u;
 const PICK_TAG = ${ANALYTIC_PICK_TAG}u;
 const TAU = 6.283185307179586;
+// Off the clip volume: a culled quad draws nothing.
+const CULLED = vec4f(0.0, 0.0, 2.0, 1.0);
 ${LIT_NET_WGSL}
 
 const ABSENT = 3e38;
@@ -226,7 +228,7 @@ fn sdQuad(p: vec2f, v: array<vec2f, 4>) -> f32 {
   return s * sqrt(d);
 }
 
-fn sdArc(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32) -> f32 {
+fn sdArcPrecomputed(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32, endA: vec2f, endB: vec2f) -> f32 {
   let q = p - center;
   let angle = atan2(q.y, q.x);
   var t = select(start - angle, angle - start, sweep >= 0.0);
@@ -234,40 +236,89 @@ fn sdArc(p: vec2f, center: vec2f, radius: f32, start: f32, sweep: f32, half: f32
   if (t <= abs(sweep)) {
     return abs(length(q) - radius) - half;
   }
-  let a = center + radius * vec2f(cos(start), sin(start));
-  let b = center + radius * vec2f(cos(start + sweep), sin(start + sweep));
-  return min(length(p - a), length(p - b)) - half;
+  return min(length(p - endA), length(p - endB)) - half;
+}
+
+struct ShapeParams {
+  kind: u32,
+  corners: u32,
+  a: vec2f,
+  b: vec2f,
+  c: f32,
+  d: f32,
+  expand: f32,
+  aux0: vec2f,
+  aux1: vec2f,
+};
+
+// Load a shape record once into registers and precompute per-kind invariants
+// so 4x MSAA coverage and 48-step wall raymarching avoid repeated storage reads
+// and redundant vector/trig setup.
+fn loadShape(r: u32) -> ShapeParams {
+  var s: ShapeParams;
+  s.kind = word(r, 0u);
+  s.corners = (word(r, 2u) >> 8u) & 15u;
+  s.a = vec2f(fword(r, 14u), fword(r, 15u));
+  s.b = vec2f(fword(r, 16u), fword(r, 17u));
+  s.c = fword(r, 18u);
+  s.d = fword(r, 19u);
+  s.expand = fword(r, 3u);
+  s.aux0 = vec2f(0.0);
+  s.aux1 = vec2f(0.0);
+  if (s.kind == 4u) {
+    let ba = s.b - s.a;
+    s.aux0 = ba;
+    s.aux1 = vec2f(1.0 / max(dot(ba, ba), 1e-12), 0.0);
+  } else if (s.kind == 5u) {
+    let span = s.b - s.a;
+    let len = length(span);
+    s.aux0 = (s.a + s.b) * 0.5;
+    s.aux1 = span / max(len, 1e-12);
+    s.d = len * 0.5;
+  } else if (s.kind == 6u) {
+    s.aux0 = s.a + s.b.x * vec2f(cos(s.b.y), sin(s.b.y));
+    s.aux1 = s.a + s.b.x * vec2f(cos(s.b.y + s.c), sin(s.b.y + s.c));
+  }
+  return s;
+}
+
+fn evalShape(s: ShapeParams, p: vec2f) -> f32 {
+  var distance = 1e30;
+  switch s.kind {
+    case 1u: {
+      let length_ = length(p - s.a);
+      distance = length_ - s.b.x;
+      if (s.b.y > 0.0) { distance = max(distance, s.b.y - length_); }
+    }
+    case 2u: {
+      distance = sdPadBox(p - s.a, s.b, s.c, s.d, s.corners);
+    }
+    case 3u: {
+      let q = p - s.a;
+      let v = array<vec2f, 4>(
+        vec2f(-s.b.x + s.d, -s.b.y - s.c), vec2f(s.b.x - s.d, -s.b.y + s.c),
+        vec2f(s.b.x + s.d, s.b.y - s.c), vec2f(-s.b.x - s.d, s.b.y + s.c));
+      distance = sdQuad(q, v);
+    }
+    case 4u: {
+      let pa = p - s.a;
+      let h = clamp(dot(pa, s.aux0) * s.aux1.x, 0.0, 1.0);
+      distance = length(pa - s.aux0 * h) - s.c;
+    }
+    case 5u: {
+      let q = p - s.aux0;
+      distance = sdBox(vec2f(dot(q, s.aux1), dot(q, vec2f(-s.aux1.y, s.aux1.x))), vec2f(s.d, s.c));
+    }
+    case 6u: {
+      distance = sdArcPrecomputed(p, s.a, s.b.x, s.b.y, s.c, s.d, s.aux0, s.aux1);
+    }
+    default: {}
+  }
+  return distance - s.expand;
 }
 
 fn shapeDistance(r: u32, p: vec2f) -> f32 {
-  let kind = word(r, 0u);
-  let a = vec2f(fword(r, 14u), fword(r, 15u));
-  let b = vec2f(fword(r, 16u), fword(r, 17u));
-  let c = fword(r, 18u);
-  let d = fword(r, 19u);
-  var distance = 1e30;
-  switch kind {
-    case 1u: {
-      let length_ = length(p - a);
-      distance = length_ - b.x;
-      if (b.y > 0.0) { distance = max(distance, b.y - length_); }
-    }
-    case 2u: {
-      distance = sdPadBox(p - a, b, c, d, (word(r, 2u) >> 8u) & 15u);
-    }
-    case 3u: {
-      let q = p - a;
-      let v = array<vec2f, 4>(
-        vec2f(-b.x + d, -b.y - c), vec2f(b.x - d, -b.y + c),
-        vec2f(b.x + d, b.y - c), vec2f(-b.x - d, b.y + c));
-      distance = sdQuad(q, v);
-    }
-    case 4u: { distance = sdSegment(p, a, b) - c; }
-    case 5u: { distance = sdFlatSegment(p, a, b, c); }
-    case 6u: { distance = sdArc(p, a, b.x, b.y, c, d); }
-    default: {}
-  }
-  return distance - fword(r, 3u);
+  return evalShape(loadShape(r), p);
 }
 
 ${PALETTE_WGSL(10)}
@@ -374,12 +425,20 @@ struct ShapeOut {
 };
 
 @vertex fn vs_shape(@builtin(vertex_index) vertex: u32, @builtin(instance_index) record: u32) -> ShapeOut {
+  var out: ShapeOut;
+  // Cull hidden-net add shapes before rasterization (never cull subtract masks).
+  if (record >= slice.subtracts && netHidden(word(record, 1u))) {
+    out.position = CULLED;
+    out.local = vec2f(0.0);
+    out.board = vec2f(0.0);
+    out.record = record;
+    return out;
+  }
   let lo = vec2f(fword(record, 10u), fword(record, 11u));
   let hi = vec2f(fword(record, 12u), fword(record, 13u));
   let local = mix(lo, hi, corner(vertex));
   let linear = mat2x2f(fword(record, 4u), fword(record, 6u), fword(record, 5u), fword(record, 7u));
   let board = linear * local + vec2f(fword(record, 8u), fword(record, 9u));
-  var out: ShapeOut;
   out.position = clip(board);
   out.local = local;
   out.board = board;
@@ -394,17 +453,18 @@ override SAMPLES: u32 = 1u;
 // standard 4x sample positions (offsets from the pixel's centre), so its
 // edges anti-alias with exact coverage. Stencil and depth follow the same
 // samples. A pixel clear of the edge is all in or all out.
-fn coverage(record: u32, local: vec2f) -> u32 {
-  let dx = dpdx(local);
-  let dy = dpdy(local);
-  let centre = shapeDistance(record, local) - slice.dilate;
+fn coverage(record: u32, local: vec2f, dx: vec2f, dy: vec2f) -> u32 {
+  let s = loadShape(record);
+  let centre = evalShape(s, local) - slice.dilate;
   if (SAMPLES == 1u) { return select(1u, 0u, centre > 0.0); }
   let all = (1u << SAMPLES) - 1u;
-  if (abs(centre) > length(dx) + length(dy)) { return select(all, 0u, centre > 0.0); }
+  // Standard 4x MSAA sample offsets (+/-0.125, +/-0.375) lie within 0.375*(|dx|+|dy|)
+  // of the pixel centre; 0.38 keeps a conservative margin for 1-Lipschitz SDFs.
+  if (abs(centre) > 0.38 * (length(dx) + length(dy))) { return select(all, 0u, centre > 0.0); }
   var offsets = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(-0.375, 0.125), vec2f(0.125, 0.375));
   var mask = 0u;
   for (var i = 0u; i < 4u; i += 1u) {
-    if (shapeDistance(record, local + dx * offsets[i].x + dy * offsets[i].y) - slice.dilate <= 0.0) { mask |= 1u << i; }
+    if (evalShape(s, local + dx * offsets[i].x + dy * offsets[i].y) - slice.dilate <= 0.0) { mask |= 1u << i; }
   }
   return mask;
 }
@@ -415,19 +475,35 @@ struct Covered {
 };
 
 @fragment fn fs_shape(input: ShapeOut) -> Covered {
-  let mask = coverage(input.record, input.local);
-  if (mask == 0u || netHidden(word(input.record, 1u)) || outsideBoard(input.board)) { discard; }
-  return Covered(shade(word(input.record, 1u), input.board), mask);
+  var dx = vec2f(0.0);
+  var dy = vec2f(0.0);
+  if (SAMPLES > 1u) {
+    dx = dpdx(input.local);
+    dy = dpdy(input.local);
+  }
+  let operation = word(input.record, 1u);
+  if (netHidden(operation) || outsideBoard(input.board)) { discard; }
+  let mask = coverage(input.record, input.local, dx, dy);
+  if (mask == 0u) { discard; }
+  return Covered(shade(operation, input.board), mask);
 }
 
 @fragment fn fs_shape_pick(input: ShapeOut) -> @location(0) vec4u {
-  if (shapeDistance(input.record, input.local) > 0.0 || netHidden(word(input.record, 1u)) || outsideBoard(input.board)) { discard; }
-  return vec4u(PICK_TAG, word(input.record, 1u) + 1u, 0u, 0u);
+  let operation = word(input.record, 1u);
+  if (netHidden(operation) || outsideBoard(input.board) || shapeDistance(input.record, input.local) > 0.0) { discard; }
+  return vec4u(PICK_TAG, operation + 1u, 0u, 0u);
 }
 
 @fragment fn fs_shape_mask(input: ShapeOut) -> Covered {
-  let mask = coverage(input.record, input.local);
-  if (mask == 0u || outsideBoard(input.board)) { discard; }
+  var dx = vec2f(0.0);
+  var dy = vec2f(0.0);
+  if (SAMPLES > 1u) {
+    dx = dpdx(input.local);
+    dy = dpdy(input.local);
+  }
+  if (outsideBoard(input.board)) { discard; }
+  let mask = coverage(input.record, input.local, dx, dy);
+  if (mask == 0u) { discard; }
   return Covered(vec4f(0.0), mask);
 }
 
@@ -591,15 +667,17 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   var result: WallHit;
   result.hit = false;
   if (!ray.ok || ray.speed < 1e-7) { return result; }
+  let shape = loadShape(record);
+  let invSpeed = 1.0 / ray.speed;
   var s = ray.s0;
   // A dilated shape (a mask step) is its outline grown by \`slice.dilate\`.
-  var distance = shapeDistance(record, ray.local0 + ray.localDir * s) - slice.dilate;
+  var distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
   // Starting inside the shape: the ray came through a face, not a wall.
   if (distance <= 0.0) { return result; }
-  for (var i = 0u; i < 48u; i += 1u) {
-    s += distance / ray.speed;
+  for (var i = 0u; i < 32u; i += 1u) {
+    s += distance * invSpeed;
     if (s > ray.s1) { return result; }
-    distance = shapeDistance(record, ray.local0 + ray.localDir * s) - slice.dilate;
+    distance = evalShape(shape, ray.local0 + ray.localDir * s) - slice.dilate;
     if (distance < 1e-4) { break; }
   }
   if (distance >= 1e-4) { return result; }
@@ -609,8 +687,8 @@ fn marchWall(record: u32, ray: WallRay) -> WallHit {
   if (inHole(cuts[add], cuts[add + 1u], board)) { return result; }
   let e = 1e-3;
   let gradient = vec2f(
-    shapeDistance(record, local + vec2f(e, 0.0)) - shapeDistance(record, local - vec2f(e, 0.0)),
-    shapeDistance(record, local + vec2f(0.0, e)) - shapeDistance(record, local - vec2f(0.0, e)));
+    evalShape(shape, local + vec2f(e, 0.0)) - evalShape(shape, local - vec2f(e, 0.0)),
+    evalShape(shape, local + vec2f(0.0, e)) - evalShape(shape, local - vec2f(0.0, e)));
   let normalBoard = normalize(shapeLinear(record) * gradient);
   result.hit = true;
   result.board = board;
@@ -674,9 +752,6 @@ fn facesEye(edge: u32) -> bool {
   return dot(edgeOutward(edge), viewDirection(middle)) < 0.0;
 }
 
-// Off the clip volume: a culled wall's quad draws nothing.
-const CULLED = vec4f(0.0, 0.0, 2.0, 1.0);
-
 struct EdgeOut {
   @builtin(position) position: vec4f,
   @location(0) world: vec3f,
@@ -684,9 +759,16 @@ struct EdgeOut {
 };
 
 @vertex fn vs_region_wall(@builtin(vertex_index) vertex: u32, @builtin(instance_index) edge: u32) -> EdgeOut {
-  let world = wallCorner(vertex, edge);
+  let operation = edges[edge * EDGE_WORDS + 4u];
   var out: EdgeOut;
-  out.position = select(CULLED, globals.viewProjection * vec4f(world, 1.0), facesEye(edge));
+  if (netHidden(operation) || !facesEye(edge)) {
+    out.position = CULLED;
+    out.world = vec3f(0.0);
+    out.edge = edge;
+    return out;
+  }
+  let world = wallCorner(vertex, edge);
+  out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.edge = edge;
   return out;
@@ -747,11 +829,18 @@ fn skirtCorner(vertex: u32, edge: u32) -> vec3f {
 }
 
 @vertex fn vs_skirt(@builtin(vertex_index) vertex: u32, @builtin(instance_index) edge: u32) -> SkirtOut {
-  let world = skirtCorner(vertex, edge);
+  let record = slice.subtracts + (edges[edge * EDGE_WORDS + 4u] & ~EDGE_SKIRT);
   var out: SkirtOut;
-  out.position = select(CULLED, globals.viewProjection * vec4f(world, 1.0), facesEye(edge));
+  if (netHidden(word(record, 1u)) || !facesEye(edge)) {
+    out.position = CULLED;
+    out.world = vec3f(0.0);
+    out.record = record;
+    return out;
+  }
+  let world = skirtCorner(vertex, edge);
+  out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
-  out.record = slice.subtracts + (edges[edge * EDGE_WORDS + 4u] & ~EDGE_SKIRT);
+  out.record = record;
   return out;
 }
 
@@ -864,11 +953,13 @@ fn stepReach(world: vec3f) -> vec3f {
 // Every step leaves bits 5, 6 and 7 clear when the slice is done.
 const keep = { compare: "always", passOp: "keep" };
 export const STENCIL_STEPS = Object.freeze({
-  // Subtract shapes mark bit 7.
-  shapeMask: { face: { compare: "always", passOp: "replace" }, read: 0xff, write: 0x80, reference: 0x80, color: false, depth: false },
-  // Region fans toggle bit 6.
-  fan: { face: { compare: "always", passOp: "invert" }, read: 0xff, write: 0x40, reference: 0, color: false, depth: false },
+  // Subtract shapes mark bit 7; depthTest skips pixels already occluded by nearer opaque layers.
+  shapeMask: { face: { compare: "always", passOp: "replace", depthFailOp: "keep" }, read: 0xff, write: 0x80, reference: 0x80, color: false, depth: false, depthTest: true },
+  // Region fans toggle bit 6; depthTest (without depth writes) keeps exact even-odd parity on visible
+  // pixels while letting hardware Early-Z reject fans on occluded inner layers.
+  fan: { face: { compare: "always", passOp: "invert", depthFailOp: "keep" }, read: 0xff, write: 0x40, reference: 0, color: false, depth: false, depthTest: true },
   // Subtract covers: where bit 6 is set, set bit 7 and clear bit 6.
+  // No depthTest here: bit 6 left by fan must always clear to avoid parity inversion on grazing surfaces.
   coverSubtract: { face: { compare: "not-equal", passOp: "replace", failOp: "keep" }, read: 0x40, write: 0xc0, reference: 0x80, color: false, depth: false },
   // Add shapes draw where bits 7 and 5 are clear (0x20 > stencil & 0xa0), and
   // set bit 5; outer copper also sets bit 0 for the mask (reference 0x21).
@@ -899,6 +990,10 @@ export const STENCIL_STEPS = Object.freeze({
   // The mask over copper: laid (bit 5) and on the footprint. Where the
   // mask shows, bit 2 marks it, so silkscreen prints only on mask.
   tintHigh: { face: { compare: "equal", passOp: "replace" }, read: 0x22, write: 0x04, reference: 0x26, color: true, depth: true },
+  // Outer copper (bit 0) peeking out from under the raised footprint's far
+  // edge at grazing angles (bit 1 = 0, not already coated bit 2 = 0) still
+  // takes the mask tint outside mask openings (bit 5 = 1).
+  tintHighCopper: { face: { compare: "equal", passOp: "invert" }, read: 0x27, write: 0x04, reference: 0x21, color: true, depth: true },
 
   // The mask over laminate: laid again at its lower face, off the footprint.
   tintLow: { face: { compare: "equal", passOp: "replace" }, read: 0x22, write: 0x04, reference: 0x24, color: true, depth: true },
@@ -917,7 +1012,8 @@ export const STENCIL_STEPS = Object.freeze({
   // The mask's step (a coat seen edge on): solid, and only off the footprint,
   // so where it reaches past the mask's face it fills the samples that face
   // leaves open and never shows through it (a track's end inside the next).
-  coat: { face: { compare: "equal", passOp: "keep", failOp: "keep", depthFailOp: "keep" }, read: 0x02, write: 0, reference: 0, color: true, depth: true },
+  // Marks bit 2 so tintHighCopper does not tint over a coated front wall.
+  coat: { face: { compare: "equal", passOp: "replace", failOp: "keep", depthFailOp: "keep" }, read: 0x02, write: 0x04, reference: 0x04, color: true, depth: true },
   // Solid geometry (a slab's side walls): depth only, the stencil untouched.
   solid: { face: keep, read: 0, write: 0, reference: 0, color: true, depth: true },
   // Clear bits 5, 6 and 7 over the slice.
@@ -927,7 +1023,7 @@ export const STENCIL_KEEP = keep;
 
 /** Floats and bytes per barrel instance (`struct Barrel` below). */
 export const BARREL_INSTANCE_BYTES = 64;
-export const BARREL_VIEW_BYTES = 112;
+export const BARREL_VIEW_BYTES = 128;
 export const WALL_INSTANCE_BYTES = 48;
 
 /**
@@ -982,6 +1078,8 @@ struct View {
   edgeColor: vec4f,
   // What covers or plugs a via from one side: the solder mask's colour.
   coverColor: vec4f,
+  // Distance LOD: (halfCanvasHeightPx, lodRadiusPx, 0, 0). lodRadiusPx <= 0 disables LOD.
+  lodParams: vec4f,
 };
 struct Barrel {
   shape: vec4f,
@@ -1020,9 +1118,7 @@ fn normalized(value: f32) -> f32 {
 fn span(b: Barrel) -> vec2f {
   return vec2f(b.size.z + layerOffsets[b.ids.y], b.size.w + layerOffsets[b.ids.z]);
 }
-fn turn(v: vec2f, angle: f32) -> vec2f {
-  let c = cos(angle);
-  let s = sin(angle);
+fn turnCS(v: vec2f, c: f32, s: f32) -> vec2f {
   return vec2f(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
@@ -1036,32 +1132,65 @@ fn cubeCorner(vertex: u32) -> vec3f {
 
 struct BarrelOut {
   @builtin(position) position: vec4f,
-  // Per sample: each sample casts its own ray, so the tube's silhouette and
-  // depth anti-alias exactly.
+  // Sample-interpolated: every MSAA sample casts its own ray, so the barrel's
+  // curved silhouette and its caps' edges anti-alias cleanly at any zoom.
   @location(0) @interpolate(perspective, sample) world: vec3f,
   @location(1) @interpolate(flat) barrel: u32,
+  // Precomputed (cos(angle), sin(angle)) for the barrel's axis so fs_barrel runs zero trig.
+  @location(2) @interpolate(flat) rot: vec2f,
 };
+
+fn barrelRadiusPx(b: Barrel, z: vec2f) -> f32 {
+  if (view.lodParams.y <= 0.0 || view.lodParams.x <= 0.0) { return 1e9; }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  let clip = globals.viewProjection * vec4f(centre, 1.0);
+  if (clip.w <= 1e-6) { return 1e9; }
+  let vp = globals.viewProjection;
+  let scaleY = length(vec3f(vp[0].y, vp[1].y, vp[2].y));
+  return (b.size.x + b.shape.z) * scaleY * view.lodParams.x / clip.w;
+}
+
+fn useLodBarrel(b: Barrel, z: vec2f) -> bool {
+  if (PICK_PASS != 0u || view.lodParams.y <= 0.0) { return false; }
+  if (b.edge.x != 0.0 || b.edge.y != 0.0) { return false; }
+  // Keep IPC-4761 covered/plugged/filled/capped and lit/highlighted vias exact.
+  if ((b.ids.w & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) { return false; }
+  if (netLit(b.ids.x)) { return false; }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  let viewDir = select(normalize(view.eye.xyz), normalize(centre - view.eye.xyz / view.eye.w), abs(view.eye.w) > 1e-12);
+  // Vertical strip LOD has no XY cap; keep near top-down/bottom-up views exact so vias never vanish.
+  if (abs(viewDir.z) > 0.85) { return false; }
+  return barrelRadiusPx(b, z) < view.lodParams.y;
+}
 
 @vertex fn vs_barrel(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> BarrelOut {
   let b = barrels[index];
+  var out: BarrelOut;
+  let z = span(b);
+  // A separated stack draws only the lit nets' barrels exact: the rest are
+  // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
+  // Small/distant barrels use the Early-Z cylinder strip (vs_barrel_lod) instead.
+  let unlit = !netLit(b.ids.x);
+  if ((PICK_PASS == 0u && (ghosted(b) || useLodBarrel(b, z))) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+    out.position = vec4f(0.0);
+    out.world = vec3f(0.0);
+    out.barrel = index;
+    out.rot = vec2f(1.0, 0.0);
+    return out;
+  }
+  let cs = vec2f(cos(b.shape.w), sin(b.shape.w));
   let corner = cubeCorner(vertex);
   // A little over the tube, so its silhouette never touches the box's edges.
   let half = vec2f(b.shape.z + b.size.x, b.size.x) * 1.01 + vec2f(1e-7);
-  let z = span(b);
   let lift = 1e-7 * sign(z.x - z.y + 1e-12);
   let world = vec3f(
-    b.shape.xy + turn((corner.xy * 2.0 - 1.0) * half, b.shape.w),
+    b.shape.xy + turnCS((corner.xy * 2.0 - 1.0) * half, cs.x, cs.y),
     mix(z.y - lift, z.x + lift, corner.z)
   );
-  var out: BarrelOut;
   out.position = globals.viewProjection * vec4f(world, 1.0);
   out.world = world;
   out.barrel = index;
-  // A separated stack draws only the lit nets' barrels exact: the rest are
-  // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
-  // Net isolation hides the unlit ones in every pass.
-  let unlit = !netLit(b.ids.x);
-  if ((PICK_PASS == 0u && ghosted(b)) || (view.isolate == 1u && unlit)) { out.position = vec4f(0.0); }
+  out.rot = cs;
   return out;
 }
 
@@ -1116,6 +1245,71 @@ struct GhostOut {
   return vec4f(view.color.rgb * shade, ${GHOST_ALPHA});
 }
 
+struct LodBarrelOut {
+  @builtin(position) position: vec4f,
+  @location(0) across: f32,
+  @location(1) side: vec3f,
+  @location(2) facing: vec3f,
+  @location(3) @interpolate(flat) barrel: u32,
+};
+
+// Distance LOD for small/distant barrels: opaque 6-vertex camera-facing cylinder
+// strip without frag_depth writes so hardware Early-Z / Hi-Z rejects barrels
+// occluded behind solid copper planes and avoids 4x MSAA per-sample raycasting.
+@vertex fn vs_barrel_lod(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> LodBarrelOut {
+  let b = barrels[index];
+  var out: LodBarrelOut;
+  let z = span(b);
+  let unlit = !netLit(b.ids.x);
+  if (!useLodBarrel(b, z) || ghosted(b) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+    out.position = vec4f(0.0);
+    out.across = 0.0;
+    out.side = vec3f(1.0, 0.0, 0.0);
+    out.facing = vec3f(0.0, -1.0, 0.0);
+    out.barrel = index;
+    return out;
+  }
+  let centre = vec3f(b.shape.xy, 0.5 * (z.x + z.y));
+  var toward = select(-view.eye.xyz, view.eye.xyz / view.eye.w - centre, abs(view.eye.w) > 1e-12);
+  toward = vec3f(toward.xy, 0.0);
+  let flat = length(toward) < 1e-12;
+  let facing = select(normalize(toward), vec3f(0.0, -1.0, 0.0), flat);
+  let side = vec3f(-facing.y, facing.x, 0.0);
+  let reach = b.size.x + b.shape.z * abs(dot(vec2f(cos(b.shape.w), sin(b.shape.w)), side.xy));
+  var corners = array<vec2f, 6>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+  let corner = corners[vertex];
+  let world = vec3f(centre.xy + side.xy * corner.x * reach, select(z.y, z.x, corner.y > 0.5));
+  out.position = globals.viewProjection * vec4f(world, 1.0);
+  out.across = corner.x;
+  out.side = side;
+  out.facing = facing;
+  out.barrel = index;
+  return out;
+}
+
+@fragment fn fs_barrel_lod(input: LodBarrelOut) -> @location(0) vec4f {
+  let b = barrels[input.barrel];
+  let u = clamp(input.across, -1.0, 1.0);
+  let normal = normalize(input.side * u + input.facing * sqrt(max(0.0, 1.0 - u * u)));
+  let light = normalize(globals.lightDirection.xyz);
+  if ((b.ids.w & UNPLATED) != 0u) {
+    return vec4f(view.wallColor.rgb * (0.62 + max(dot(normal, light), 0.0) * 0.72), 1.0);
+  }
+  if (view.overlay == 1u) {
+    let value = values[b.ids.x];
+    if (present(value)) {
+      return vec4f(fieldColor(normalized(value)), 1.0);
+    }
+  }
+  var base = view.color.rgb;
+  if (netLit(b.ids.x)) {
+    base = litColor(select(0u, nets[b.ids.x], b.ids.x < arrayLength(&nets))) * 1.25;
+  } else if (globals.hasHighlight > 0.5) {
+    base = mix(base, vec3f(0.12, 0.14, 0.17), 0.58);
+  }
+  return vec4f(base * (0.38 + max(dot(normal, light), 0.0) * 0.72), 1.0);
+}
+
 // Where a ray (origin o, direction d, in the tube's frame) is inside the
 // infinite prism over a stadium of half length \`half\` and radius r: the union
 // of two disks and a rectangle, convex, so its hit is one interval.
@@ -1125,43 +1319,51 @@ fn prism(o: vec2f, d: vec2f, half: f32, r: f32) -> vec2f {
     let q = vec2f(max(abs(o.x) - half, 0.0), o.y);
     return select(vec2f(FAR, -FAR), vec2f(-FAR, FAR), dot(q, q) <= r * r);
   }
+  // Fast path for circular vias and drills (>99% of barrels): one circle solve instead of two.
+  if (half <= 0.0) {
+    let b = dot(o, d);
+    let disc = b * b - dd * (dot(o, o) - r * r);
+    if (disc < 0.0) { return vec2f(FAR, -FAR); }
+    let root = sqrt(disc);
+    let inv = 1.0 / dd;
+    return vec2f((-b - root) * inv, (-b + root) * inv);
+  }
   var lo = FAR;
   var hi = -FAR;
+  let inv = 1.0 / dd;
   for (var end = 0u; end < 2u; end += 1u) {
     let oc = o - vec2f(select(-half, half, end == 1u), 0.0);
     let b = dot(oc, d);
     let disc = b * b - dd * (dot(oc, oc) - r * r);
     if (disc >= 0.0) {
       let root = sqrt(disc);
-      lo = min(lo, (-b - root) / dd);
-      hi = max(hi, (-b + root) / dd);
+      lo = min(lo, (-b - root) * inv);
+      hi = max(hi, (-b + root) * inv);
     }
   }
-  if (half > 0.0) {
-    var enter = -FAR;
-    var exit = FAR;
-    let bounds = vec2f(half, r);
-    for (var axis = 0u; axis < 2u; axis += 1u) {
-      if (abs(d[axis]) < 1e-24) {
-        if (abs(o[axis]) > bounds[axis]) { enter = FAR; exit = -FAR; }
-      } else {
-        let a = (-bounds[axis] - o[axis]) / d[axis];
-        let c = (bounds[axis] - o[axis]) / d[axis];
-        enter = max(enter, min(a, c));
-        exit = min(exit, max(a, c));
-      }
+  var enter = -FAR;
+  var exit = FAR;
+  let bounds = vec2f(half, r);
+  for (var axis = 0u; axis < 2u; axis += 1u) {
+    if (abs(d[axis]) < 1e-24) {
+      if (abs(o[axis]) > bounds[axis]) { enter = FAR; exit = -FAR; }
+    } else {
+      let a = (-bounds[axis] - o[axis]) / d[axis];
+      let c = (bounds[axis] - o[axis]) / d[axis];
+      enter = max(enter, min(a, c));
+      exit = min(exit, max(a, c));
     }
-    if (enter <= exit) {
-      lo = min(lo, enter);
-      hi = max(hi, exit);
-    }
+  }
+  if (enter <= exit) {
+    lo = min(lo, enter);
+    hi = max(hi, exit);
   }
   return vec2f(lo, hi);
 }
 
 // A point of the tube's frame (xy) in the world.
-fn toWorld(b: Barrel, p: vec2f) -> vec2f {
-  return b.shape.xy + turn(p, b.shape.w);
+fn toWorldCS(b: Barrel, p: vec2f, cs: vec2f) -> vec2f {
+  return b.shape.xy + turnCS(p, cs.x, cs.y);
 }
 
 fn segmentDistance(p: vec2f, half: f32) -> f32 {
@@ -1192,6 +1394,7 @@ struct Surface {
   t: f32,
   normal: vec3f,
   meets: u32,
+  dir: vec3f,
 };
 
 // Whether a world point lies on the board's side of a castellated hole's edge.
@@ -1199,9 +1402,10 @@ fn onBoard(b: Barrel, world: vec2f) -> bool {
   return dot(world, b.edge.xy) <= b.edge.z;
 }
 
-// The nearest tube surface along the fragment's view ray, or t = FAR.
+// The nearest tube surface along the view ray through \`input.world\`, or t = FAR.
 fn surface(input: BarrelOut) -> Surface {
   let b = barrels[input.barrel];
+  let cs = input.rot;
   var dir: vec3f;
   var near = -FAR;
   if (abs(view.eye.w) > 1e-12) {
@@ -1211,42 +1415,81 @@ fn surface(input: BarrelOut) -> Surface {
   } else {
     dir = view.eye.xyz;
   }
-  // The tube's frame: centred, its long axis along x.
-  let o = vec3f(turn(input.world.xy - b.shape.xy, -b.shape.w), input.world.z);
-  let d = vec3f(turn(dir.xy, -b.shape.w), dir.z);
+  // The tube's frame: centred, its long axis along x (zero trig: reuse cs from vs_barrel).
+  let o = vec3f(turnCS(input.world.xy - b.shape.xy, cs.x, -cs.y), input.world.z);
+  let d = vec3f(turnCS(dir.xy, cs.x, -cs.y), dir.z);
   let z = span(b);
   let top = max(z.x, z.y);
   let bottom = min(z.x, z.y);
   let half = b.shape.z;
   let outer = b.size.x;
-  let inner = max(outer - b.size.y, outer * 0.5);
-  var best = Surface(FAR, vec3f(0.0, 0.0, 1.0), MEETS_PLATING);
-  let flags = b.ids.w;
-  // A castellated hole is cut by the board's edge: only its board side stands.
-  let walls = array<vec2f, 2>(prism(o.xy, d.xy, half, outer), prism(o.xy, d.xy, half, inner));
-  // The outer wall where the ray enters it; the plating's inner wall where it leaves the bore.
-  for (var wall = 0u; wall < 2u; wall += 1u) {
-    let t = select(walls[0].x, walls[1].y, wall == 1u);
-    let p = o + d * t;
-    if (abs(t) < FAR && t > near && t < best.t && p.z <= top && p.z >= bottom && onBoard(b, toWorld(b, p.xy))) {
-      let n = outward(p.xy, half) * select(1.0, -1.0, wall == 1u);
-      best = Surface(t, vec3f(n, 0.0), MEETS_PLATING);
+  var best = Surface(FAR, vec3f(0.0, 0.0, 1.0), MEETS_PLATING, dir);
+  let outerWall = prism(o.xy, d.xy, half, outer);
+  // If the ray misses the enclosing outer cylinder, it cannot hit any part of the barrel.
+  if (outerWall.x >= FAR || outerWall.y <= near) { return best; }
+  let castellated = b.edge.x != 0.0 || b.edge.y != 0.0;
+  // Convex-cylinder early-out: for a non-castellated barrel, if the ray enters
+  // the outer wall within [bottom, top], that hit is guaranteed nearer than the
+  // inner bore, caps, or plugs, finishing in a single prism() solve.
+  if (!castellated && outerWall.x > near) {
+    let pOut = o + d * outerWall.x;
+    if (pOut.z <= top && pOut.z >= bottom) {
+      let n = outward(pOut.xy, half);
+      return Surface(outerWall.x, vec3f(turnCS(n, cs.x, cs.y), 0.0), MEETS_PLATING, dir);
     }
   }
-  if (abs(d.z) > 1e-24) {
+  let hasDz = abs(d.z) > 1e-24;
+  var invDz = 0.0;
+  if (hasDz) {
+    invDz = 1.0 / d.z;
+    let tzA = (bottom - o.z) * invDz;
+    let tzB = (top - o.z) * invDz;
+    let tzMin = min(tzA, tzB);
+    let tzMax = max(tzA, tzB);
+    // Ray misses the finite outer cylinder [bottom, top] x outer.
+    if (max(outerWall.x, tzMin) > min(outerWall.y, tzMax) || tzMax <= near) { return best; }
+  } else if (o.z < bottom || o.z > top) {
+    return best;
+  }
+  let inner = max(outer - b.size.y, outer * 0.5);
+  let flags = b.ids.w;
+  if (castellated) {
+    let t = outerWall.x;
+    let p = o + d * t;
+    if (t > near && p.z <= top && p.z >= bottom && onBoard(b, toWorldCS(b, p.xy, cs))) {
+      best = Surface(t, vec3f(outward(p.xy, half), 0.0), MEETS_PLATING, dir);
+    }
+  }
+  if (hasDz) {
     // The caps: the ring between the bore and the drill at each end.
     for (var end = 0u; end < 2u; end += 1u) {
       let plane = select(bottom, top, end == 1u);
-      let t = (plane - o.z) / d.z;
-      let p = o + d * t;
-      let reach = segmentDistance(p.xy, half);
-      if (t > near && t < best.t && reach <= outer && reach >= inner && onBoard(b, toWorld(b, p.xy))) {
-        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING);
+      let t = (plane - o.z) * invDz;
+      if (t > near && t < best.t) {
+        let p = o + d * t;
+        let reach = segmentDistance(p.xy, half);
+        if (reach <= outer && reach >= inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+          best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, end == 1u)), MEETS_PLATING, dir);
+        }
       }
     }
-    // Across the bore (IPC-4761): a copper cap over a filled via, else
-    // resin flush with each end when filled, or recessed from a plugged
-    // side; a cover over the end of a covered side.
+    // If a non-castellated ray entered through a cap ring directly, skip inner wall and plugs.
+    if (!castellated && best.t < FAR) {
+      let tzEnter = min((bottom - o.z) * invDz, (top - o.z) * invDz);
+      if (best.t <= tzEnter + 1e-6) {
+        return best;
+      }
+    }
+  }
+  let innerWall = prism(o.xy, d.xy, half, inner);
+  if (innerWall.y < FAR && innerWall.y > near && innerWall.y < best.t) {
+    let p = o + d * innerWall.y;
+    if (p.z <= top && p.z >= bottom && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+      best = Surface(innerWall.y, vec3f(-outward(p.xy, half), 0.0), MEETS_PLATING, dir);
+    }
+  }
+  // Across the bore (IPC-4761): skip completely when none of the fill/cover flags are set.
+  if (hasDz && (flags & (COVERED_FRONT | COVERED_BACK | PLUGGED_FRONT | PLUGGED_BACK | FILLED | CAPPED)) != 0u) {
     let recess = (top - bottom) * PLUG_RECESS;
     for (var end = 0u; end < 2u; end += 1u) {
       let front = end == 1u;
@@ -1261,24 +1504,21 @@ fn surface(input: BarrelOut) -> Surface {
       if (capped) { meets = MEETS_PLATING; }
       else if (covered) { meets = MEETS_COVER; }
       else if (!filled) { plane = face + select(recess, -recess, front); }
-      let t = (plane - o.z) / d.z;
+      let t = (plane - o.z) * invDz;
       let p = o + d * t;
-      if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && onBoard(b, toWorld(b, p.xy))) {
-        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets);
+      if (t > near && t < best.t && segmentDistance(p.xy, half) < inner && (!castellated || onBoard(b, toWorldCS(b, p.xy, cs)))) {
+        best = Surface(t, vec3f(0.0, 0.0, select(-1.0, 1.0, front)), meets, dir);
       }
     }
   }
   if (best.t < FAR) {
-    best.normal = vec3f(turn(best.normal.xy, b.shape.w), best.normal.z);
+    best.normal = vec3f(turnCS(best.normal.xy, cs.x, cs.y), best.normal.z);
   }
   return best;
 }
 
-fn hitDepth(input: BarrelOut, t: f32) -> f32 {
-  let b = barrels[input.barrel];
-  var dir = view.eye.xyz;
-  if (abs(view.eye.w) > 1e-12) { dir = input.world - view.eye.xyz / view.eye.w; }
-  let clip = globals.viewProjection * vec4f(input.world + dir * t, 1.0);
+fn hitDepth(world: vec3f, dir: vec3f, t: f32) -> f32 {
+  let clip = globals.viewProjection * vec4f(world + dir * t, 1.0);
   return clip.z / clip.w;
 }
 
@@ -1292,25 +1532,28 @@ struct PickOut {
 };
 
 @fragment fn fs_barrel(input: BarrelOut) -> ColorOut {
+  let b = barrels[input.barrel];
+  // Early-out before raycasting when unplated on a hidden board or unlit under isolation.
+  let unplated = (b.ids.w & UNPLATED) != 0u;
+  if (unplated && view.board == 0u) { discard; }
+  let lit = !unplated && netLit(b.ids.x);
+  if (!unplated && view.isolate == 1u && !lit) { discard; }
   let hit = surface(input);
   if (hit.t >= FAR) { discard; }
-  let b = barrels[input.barrel];
   var out: ColorOut;
-  out.depth = hitDepth(input, hit.t);
-  let value = values[b.ids.x];
+  out.depth = hitDepth(input.world, hit.dir, hit.t);
   // An unplated hole is a bare drill wall in the substrate's colour, shown with the board.
-  if ((b.ids.w & UNPLATED) != 0u) {
-    if (view.board == 0u) { discard; }
+  if (unplated) {
     let light = normalize(globals.lightDirection.xyz);
     out.color = vec4f(view.wallColor.rgb * (0.62 + max(dot(hit.normal, light), 0.0) * 0.72), 1.0);
     return out;
   }
-  let lit = netLit(b.ids.x);
-  // Net isolation draws only the lit nets' barrels.
-  if (view.isolate == 1u && !lit) { discard; }
-  if (view.overlay == 1u && present(value)) {
-    out.color = vec4f(fieldColor(normalized(value)), 1.0);
-    return out;
+  if (view.overlay == 1u) {
+    let value = values[b.ids.x];
+    if (present(value)) {
+      out.color = vec4f(fieldColor(normalized(value)), 1.0);
+      return out;
+    }
   }
   let light = normalize(globals.lightDirection.xyz);
   // Resin and covers are not the net's copper: they keep their own colour.
@@ -1334,7 +1577,7 @@ struct PickOut {
   let b = barrels[input.barrel];
   if (hit.t >= FAR || (view.isolate == 1u && !netLit(b.ids.x)) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) { discard; }
   var out: PickOut;
-  out.depth = hitDepth(input, hit.t);
+  out.depth = hitDepth(input.world, hit.dir, hit.t);
   out.pick = vec4u(PICK_TAG, b.ids.x + 1u, 0u, 0u);
   return out;
 }
@@ -1374,6 +1617,7 @@ struct View {
   padding3: vec2f,
   edgeColor: vec4f,
   coverColor: vec4f,
+  lodParams: vec4f,
 };
 struct Wall {
   ends: vec4f,

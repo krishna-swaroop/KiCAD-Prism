@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api._helpers import get_project_for_role_or_404, gzip_served_path
+from app.api._helpers import (
+    accel_file_response,
+    etag_matches,
+    get_project_for_role_or_404,
+    gzip_served_path,
+)
 from app.core.errors import caller_errors, value_errors_as
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.services import semantic_index_service
@@ -118,7 +123,7 @@ async def get_semantic_index_identity(
     commit: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     with caller_errors((ValueError, 400), (RuntimeError, 503)):
         # The stored file goes out as is: parsing and re-serializing a large
         # board's index held tens of MB per request, and the process kept them.
@@ -132,9 +137,9 @@ async def get_semantic_index_identity(
         # and the bundle's generator digest.
         etag = f'"{source_revision_key}-{artifact.generator}"'
         headers = {"Cache-Control": "private, max-age=300", "ETag": etag, **artifact.headers}
-        if request.headers.get("if-none-match") == etag:
+        if etag_matches(request, etag):
             return Response(status_code=304, headers=headers)
         served = await asyncio.to_thread(
             gzip_served_path, request, path, "application/json", f"{source_revision_key}-{artifact.generator}", headers
         )
-        return FileResponse(served, media_type="application/json", headers=headers)
+        return accel_file_response(request, served, media_type="application/json", headers=headers)

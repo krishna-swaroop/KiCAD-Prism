@@ -1071,3 +1071,36 @@ class FrontendNginxTests(unittest.TestCase):
         for directive in ("proxy_request_buffering off;", "proxy_buffering off;", "client_max_body_size"):
             with self.subTest(directive=directive):
                 self.assertIn(directive, block)
+
+    def test_protected_projects_accel_prevents_double_gzip_and_preserves_headers(self):
+        config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+        block = config.split("location /_protected_projects/ {", 1)[1].split("}", 1)[0]
+        for directive in (
+            "internal;",
+            "gzip off;",
+            "gzip_static off;",
+            "etag off;",
+            "add_header Content-Encoding $upstream_http_content_encoding always;",
+            "add_header ETag $upstream_http_etag always;",
+            "add_header Vary $upstream_http_vary always;",
+            "add_header X-Prism-Working-Tree $upstream_http_x_prism_working_tree always;",
+            'add_header X-Content-Type-Options "nosniff" always;',
+            "add_header Content-Security-Policy $upstream_http_content_security_policy always;",
+            "add_header X-Frame-Options $upstream_http_x_frame_options always;",
+            "add_header Referrer-Policy $upstream_http_referrer_policy always;",
+            "add_header Cross-Origin-Opener-Policy $upstream_http_cross_origin_opener_policy always;",
+            "add_header Permissions-Policy $upstream_http_permissions_policy always;",
+            "add_header Strict-Transport-Security $upstream_http_strict_transport_security always;",
+            "add_header Access-Control-Allow-Origin $upstream_http_access_control_allow_origin always;",
+            "add_header Access-Control-Allow-Credentials $upstream_http_access_control_allow_credentials always;",
+        ):
+            with self.subTest(directive=directive):
+                self.assertIn(directive, block)
+
+    def test_viewer_worker_scripts_send_csp_and_nosniff(self):
+        config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+        block = config.split("location ~ ^/(ecad-viewer|", 1)[1].split("}", 1)[0]
+        self.assertIn("add_header Cache-Control $prism_viewer_cache_control;", block)
+        self.assertNotIn("add_header Cache-Control $prism_viewer_cache_control always;", block)
+        self.assertIn("add_header Content-Security-Policy ", block)
+        self.assertIn('add_header X-Content-Type-Options "nosniff" always;', block)

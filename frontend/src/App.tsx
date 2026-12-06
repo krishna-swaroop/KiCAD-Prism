@@ -135,26 +135,28 @@ function App() {
         const controller = new AbortController();
         const loadAuthState = async () => {
             try {
-                const config = await fetchAuthConfig(controller.signal);
+                // Fetch auth config and current user in parallel to avoid a sequential boot RTT.
+                const [configResult, userResult] = await Promise.allSettled([
+                    fetchAuthConfig(controller.signal),
+                    fetchCurrentUser(controller.signal),
+                ]);
                 if (controller.signal.aborted) {
                     return;
                 }
+                if (configResult.status === "rejected") {
+                    throw configResult.reason;
+                }
+                const config = configResult.value;
 
                 // Before the user is signed in, so the first signed-in render already hides Supply when it is off.
                 setSupplyEnabled(config.supply_enabled !== false);
                 setAuthConfig(config);
                 setAuthError(null);
-                try {
-                    const currentUser = await fetchCurrentUser(controller.signal);
-                    if (controller.signal.aborted) {
-                        return;
-                    }
-                    signIn.current(currentUser);
+                if (userResult.status === "fulfilled") {
+                    signIn.current(userResult.value);
                     setAuthError(null);
-                } catch (err) {
-                    if (controller.signal.aborted) {
-                        return;
-                    }
+                } else {
+                    const err = userResult.reason;
                     if (err instanceof ApiHttpError && (err.status === 401 || err.status === 403)) {
                         signIn.current(null);
                         setAuthError(config.auth_enabled && err.status === 403 ? err.message : null);

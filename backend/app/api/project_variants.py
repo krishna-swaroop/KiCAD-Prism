@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import etag_matches, get_project_for_role_or_404
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import variant_catalog_service
 from app.services.design_bundle import consumer
@@ -99,7 +99,7 @@ async def get_project_variants(
     commit: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     try:
         read = await asyncio.to_thread(
             consumer.bundle_read,
@@ -124,7 +124,7 @@ async def get_project_variants(
     # Source commits are immutable, but the generator can change at deployment.
     # Revalidate every response; cached discovery and ETags keep this cheap.
     headers = {"Cache-Control": "private, no-cache", "ETag": etag, **read.response_headers()}
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(
         content=json.dumps(payload),

@@ -115,7 +115,7 @@ from app.services.git_credentials import (
     git_credentials,
     verify_git_credentials_or_exit,
 )
-from app.core.security_headers import apply_security_headers
+from app.core.security_headers import SecurityHeadersMiddleware
 import asyncio
 import os
 import sys
@@ -365,7 +365,7 @@ app.add_middleware(
     exclude_content_types=GZIP_EXCLUDED_CONTENT_TYPES,
 )
 
-app.middleware("http")(apply_security_headers)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 # Configure CORS

@@ -53,6 +53,8 @@ class OpenedRevision:
     #: A no-commit request served HEAD while the checkout held uncommitted
     #: changes in the files the bundle reads (``consumer.BundleRead``).
     working_tree_dirty: bool = False
+    #: Active or last job id for this bundle (avoids a duplicate ws_design_bundles query in callers).
+    job_id: str | None = None
 
     def readiness(self, paths: Iterable[str]) -> dict[str, Readiness]:
         manifest = self.archive.manifest if self.archive is not None else None
@@ -131,23 +133,41 @@ def open_revision(project_id: str, commit: str | None = None, *, queue: bool = F
     revision_key = key.key.revision_key  # type: ignore[union-attr]
     bundle_key, stored_as, aliased, archive = _stored(project_id, revision_key, generator)
     bundle = rows.get_bundle(project_id, bundle_key)
-    active = bool(bundle and rows.job_status(bundle.get("job_id")) in _ACTIVE)
+    bundle_job_id = str(bundle["job_id"]) if bundle and bundle.get("job_id") else None
     complete = archive is not None and all(
         archive.manifest["stages"][stage]["status"] != "pending" for stage in ("parse", "board", "models")
     )
+    job_outline = None
+    if bundle_job_id:
+        if complete:
+            job_outline = rows.job_outline(bundle_job_id)
+            active = bool(job_outline and job_outline.get("status") in _ACTIVE)
+        else:
+            active = rows.job_status(bundle_job_id) in _ACTIVE
+    else:
+        active = False
     if queue and not active and not complete:
         # An aliased archive's later stages are its own revision's job.
         build_commit = (bundle or {}).get("commit_sha") if aliased else key.commit
-        active = bool(jobs.start_design_bundle_job(project_id, commit=build_commit or key.commit, requested_by=requested_by))
+        started_job = jobs.start_design_bundle_job(project_id, commit=build_commit or key.commit, requested_by=requested_by)
+        active = bool(started_job)
+        if started_job:
+            bundle_job_id = str(started_job)
     failure = None
     if not active and not complete and bundle and bundle["state"] == "failed":
         failure = str(bundle.get("error") or "the design bundle build failed")
-    refresh_failure = _refresh_failure(bundle) if complete and not active else None
+    refresh_failure = _refresh_failure_from_outline(job_outline) if complete and not active else None
     return OpenedRevision(
         project_id, key.commit, revision_key, generator.digest, bundle_key, archive, active,
         archive_revision_key=stored_as, aliased=aliased, failure=failure, working_tree_dirty=dirty,
-        refresh_failure=refresh_failure,
+        refresh_failure=refresh_failure, job_id=bundle_job_id if active else None,
     )
+
+
+def _refresh_failure_from_outline(job: Mapping[str, Any] | None) -> str | None:
+    if not job or job["status"] != "failed" or not (job.get("payload") or {}).get("refresh_models"):
+        return None
+    return str(job.get("error_message") or "the parts could not be exported")
 
 
 def _refresh_failure(bundle: Mapping[str, Any] | None) -> str | None:
@@ -158,9 +178,7 @@ def _refresh_failure(bundle: Mapping[str, Any] | None) -> str | None:
     """
 
     job = rows.job_outline(str((bundle or {}).get("job_id") or ""))
-    if not job or job["status"] != "failed" or not (job.get("payload") or {}).get("refresh_models"):
-        return None
-    return str(job.get("error_message") or "the parts could not be exported")
+    return _refresh_failure_from_outline(job)
 
 
 _unaffected: dict[tuple[str, str], None] = {}

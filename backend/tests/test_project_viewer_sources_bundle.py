@@ -224,6 +224,7 @@ REQUEST_ROUTES = (
     viewer_sources.get_project_schematic,
     viewer_sources.get_project_pcb,
     viewer_sources.get_project_subsheets,
+    viewer_sources.get_project_viewer_support_files,
 )
 
 
@@ -464,9 +465,8 @@ class ViewerSourceBundleTests(_BundleFixture):
         )
 
     def test_support_files_are_the_project_file_and_its_drawing_sheet(self) -> None:
-        response = Response()
-        files = self._serve(
-            viewer_sources.get_project_viewer_support_files, commit=self.repo, response=response
+        files = subsheet_document(
+            self._serve(viewer_sources.get_project_viewer_support_files, commit=self.repo)
         )
         self.assertEqual(
             files["files"],
@@ -616,6 +616,43 @@ class MappingTests(_BundleFixture):
 class ProjectDocumentTests(unittest.TestCase):
     def test_the_test_document_is_a_valid_project_member(self) -> None:
         schemas.validate(project_document(), "prism.project.a0")
+
+    def test_accel_file_response_uses_x_accel_redirect_inside_projects_root(self) -> None:
+        from app.api._helpers import accel_file_response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            projects_root = Path(tmp) / "projects"
+            inside = projects_root / "sub dir" / "file.json.gz"
+            inside.parent.mkdir(parents=True)
+            inside.write_bytes(b"gzdata")
+            outside = Path(tmp) / "outside.json"
+            outside.write_bytes(b"plain")
+            req = make_request({"X-Prism-Accel-Projects": "1"})
+            with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(projects_root)):
+                resp_in = accel_file_response(
+                    req, inside, media_type="application/json", headers={"Content-Encoding": "gzip", "ETag": '"e1"'}
+                )
+                resp_out = accel_file_response(
+                    req, outside, media_type="application/json", headers={"ETag": '"e2"'}
+                )
+            self.assertEqual(resp_in.status_code, 200)
+            self.assertEqual(resp_in.headers["x-accel-redirect"], "/_protected_projects/sub%20dir/file.json.gz")
+            self.assertEqual(resp_in.headers["content-encoding"], "gzip")
+            self.assertEqual(resp_in.headers["etag"], '"e1"')
+            self.assertNotIn("x-accel-redirect", resp_out.headers)
+
+    def test_head_project_ibom_returns_200_when_present(self) -> None:
+        from app.api import projects as projects_api
+
+        user = AuthenticatedUser(email="viewer@example.com", name="Viewer", role="viewer")
+        project = project_service.Project(
+            id=PROJECT_ID, name="demo", description="", path="/tmp/demo", last_modified=""
+        )
+        with mock.patch.object(projects_api, "get_project_for_role_or_404", return_value=project), \
+                mock.patch.object(projects_api.project_service, "find_ibom_file", return_value="/tmp/demo/ibom.html"):
+            resp = asyncio.run(projects_api.head_project_ibom(PROJECT_ID, commit=None, user=user))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers["cache-control"], "no-cache")
 
 
 if __name__ == "__main__":

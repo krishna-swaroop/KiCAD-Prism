@@ -157,15 +157,15 @@ export function normalizeEmphasisSets(sets) {
   });
 }
 
-/** Host state the controller replays onto each mount: the last selection and GPU budget. */
+/** Host state the controller replays onto each mount: the last selection, GPU budget and navigation sensitivity. */
 export function createSharedState() {
-  return { selection: null, gpuBudget: null };
+  return { selection: null, gpuBudget: null, navigationSensitivity: null };
 }
 
 /** The view members every mount has; the element sends them to its mounted controller. */
 export const COMMON_MEMBERS = Object.freeze([
   "setSelection", "resize", "getViewState", "setLayerVisible", "applyLayerPreset", "setShowBoard",
-  "setShowComponents", "setShowPlaceholders", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "showNetLayers",
+  "setShowComponents", "setShowPlaceholders", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
   "setNetIsolation", "setStatsOverlay", "getStats", "setLodOverride", "setGpuBudget", "pickAt",
   "projectComponent", "projectPoint",
 ]);
@@ -268,6 +268,11 @@ class ModeController {
     this.port?.setSeparation(value, placement);
   }
 
+  setNavigationSensitivity(value) {
+    this.shared.navigationSensitivity = value;
+    this.port?.setNavigationSensitivity(value);
+  }
+
   showNetLayers() {
     this.port?.showNetLayers();
   }
@@ -344,6 +349,7 @@ export class BoardModeController extends ModeController {
     // The hidden set is view state that outlives a reload.
     if (this.#hiddenComponents) port.setHiddenComponents(this.#hiddenComponents);
     if (this.shared.gpuBudget != null) port.setGpuBudget(gpuBudgetBytes(this.shared.gpuBudget));
+    if (this.shared.navigationSensitivity != null) port.setNavigationSensitivity(this.shared.navigationSensitivity);
     // A fresh viewer is already unselected: no redundant clear while it sets up its first frame.
     if (this.shared.selection) port.quietly(() => this.applySelection(port, this.shared.selection));
     if (this.#highlightedNets.length) this.#applyHighlightedNets(port, this.#highlightedNets);
@@ -631,6 +637,7 @@ export class SystemModeController extends ModeController {
 
   replay(port) {
     if (this.shared.gpuBudget != null) port.setGpuBudget(gpuBudgetBytes(this.shared.gpuBudget));
+    if (this.shared.navigationSensitivity != null) port.setNavigationSensitivity(this.shared.navigationSensitivity);
     if (this.#scene) port.setSystemScene(this.#scene);
     if (this.#netEmphasis) this.#applyNetEmphasis(port, this.#netEmphasis);
     port.setMoveAllowed(this.#moveAllowed);
