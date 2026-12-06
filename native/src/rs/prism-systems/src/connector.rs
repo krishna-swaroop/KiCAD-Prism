@@ -70,6 +70,10 @@ pub struct Connector {
     /// library frame for pin geometry. None for boards and devices, and for a port of a
     /// release made before P3-02b or whose connector the inner system did not place.
     pub body_datum: Option<Datum>,
+    /// A package port's inner occurrence names, outermost first, as its release froze
+    /// them (F20): where the port comes from inside the package. Empty for boards and
+    /// devices, and for a port of a release that did not record it.
+    pub path: Vec<String>,
 }
 
 impl Connector {

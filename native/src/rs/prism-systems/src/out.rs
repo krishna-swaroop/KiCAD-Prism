@@ -145,6 +145,9 @@ pub struct ExportOut {
     pub end: End,
     pub pins: Vec<PinOut>,
     pub connector: Option<Exported>,
+    /// The occurrence names the port comes from, outermost first: its end's occurrence,
+    /// then that connector's own path when the end is a nested package's port (F20).
+    pub path: Vec<String>,
 }
 
 /// A finding's severity, worst first.
@@ -401,6 +404,10 @@ pub struct HarnessEndOut {
     pub conn: String,
     /// The sub-port the end binds, when it binds one (D-H11).
     pub subport: Option<String>,
+    /// Where a nested package's port comes from inside it, outermost first (F20); empty
+    /// for a board's or device's connector.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
     /// The block side the port sits on: `left` or `right`.
     pub side: &'static str,
     /// `ok`, `missing` (no such connector), `unknown` (the source is not ready) or

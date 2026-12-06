@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import {
   ChevronLeft, CircleAlert, Columns2, CircleDot, FlipHorizontal2, Group, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal,
-  TableProperties, TriangleAlert, Redo2, Undo2,
+  Rows3, TableProperties, TriangleAlert, Redo2, Undo2,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ const TOGGLES: { key: keyof SchematicDisplay; title: string; icon: typeof Networ
   { key: "dashUnrouted", title: "Dash unrouted", icon: SeparatorHorizontal },
   { key: "parts", title: "Show parts", icon: Package },
   { key: "destinations", title: "Destinations", icon: TableProperties },
+  { key: "wiring", title: "Wiring", icon: Rows3 },
   { key: "ids", title: "Show IDs", icon: Hash },
   { key: "warnings", title: "Show warnings", icon: TriangleAlert },
   { key: "pinouts", title: "Pinouts", icon: CircleDot },
@@ -131,7 +132,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
   // Split (F3): the Schematic stays on the left and the tabs pick the table beside it.
   const [split, setSplit] = useState(false);
   const [display, setDisplay] = useState<SchematicDisplay>({
-    pinouts: false, boardSide: false, groups: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, ids: false, warnings: true,
+    pinouts: false, boardSide: false, groups: false, highlight: true, dashUnrouted: false, parts: false, destinations: false, wiring: false, ids: false, warnings: true,
   });
   const canvas = useRef<CanvasHandle>(null);
   const root = useRef<HTMLDivElement>(null);

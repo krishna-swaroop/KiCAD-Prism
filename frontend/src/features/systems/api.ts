@@ -239,6 +239,8 @@ export interface ViewHarnessEnd {
   occurrence: string;
   conn: string;
   subport: string | null;
+  /** A nested package's port: the inner occurrences it comes from, outermost first (F20). */
+  path?: string[];
   side: "left" | "right";
   status: "ok" | "missing" | "unknown" | "unbound";
   mpn: string | null;

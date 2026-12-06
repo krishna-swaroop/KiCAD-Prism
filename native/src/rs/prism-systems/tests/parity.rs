@@ -57,13 +57,11 @@ fn is_regrouped(text: &str) -> bool {
 }
 
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
-/// `subportSuggestions` (P1-15) or `suggestions` (P1-14), and,
+/// `subportSuggestions` (P1-15) or `suggestions` (P1-14) or an export's `path` (F20), and,
 /// when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
-    let new_null = ((key == "action" || key == "mapping") && value.is_null())
-        || key == "unpaired"
-        || key == "subportSuggestions"
-        || key == "suggestions";
+    let new_null = (["action", "mapping"].contains(&key) && value.is_null())
+        || ["unpaired", "subportSuggestions", "suggestions", "path"].contains(&key);
     let counts =
         key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
     !new_null && !(regrouped && counts)

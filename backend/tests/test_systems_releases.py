@@ -66,6 +66,13 @@ class ResolvedTests(unittest.TestCase):
         self.assertEqual(system_engine.release_exports({"exports": []}, ["b", "a", "b"]),
                          {"exports": [], "contains": ["a", "b"]})
 
+    def test_an_older_release_gets_its_port_path_from_the_stored_view(self) -> None:
+        view = {"occurrences": [{"id": "pcu", "name": "PCU"}],
+                "exports": [{"id": "x1", "name": "P1", "end": {"occ": "pcu", "conn": "J1"}},
+                            {"id": "x2", "name": "P2", "end": {"occ": "pcu", "conn": "J2"}, "path": ["PCU", "SOM"]}]}
+        exports = system_engine.release_exports(view)["exports"]
+        self.assertEqual([e["path"] for e in exports], [["PCU"], ["PCU", "SOM"]])
+
 
 class _Postgres(unittest.TestCase):
     def setUp(self) -> None:

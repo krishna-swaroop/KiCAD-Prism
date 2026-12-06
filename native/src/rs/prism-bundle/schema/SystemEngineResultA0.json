@@ -771,6 +771,13 @@
                         }
                     ],
                     "description": "What a release freezes; null when the end is missing or not ready."
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20)."
                 }
             },
             "required": [
@@ -778,7 +785,8 @@
                 "name",
                 "end",
                 "pins",
-                "connector"
+                "connector",
+                "path"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -1992,6 +2000,13 @@
                         }
                     ],
                     "description": "The sub-port the end binds (D-H11); null when it binds the whole connector or nothing."
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Where a nested package's port comes from inside it, in nesting order, outermost first (F20); absent for a board's or device's connector."
                 },
                 "side": {
                     "$ref": "#/$defs/SystemHarnessEndSide",

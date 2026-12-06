@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 
 import { designator, type ViewHarness } from "../api";
+import { wiringOf, type WiringCell } from "./connections";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
 import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
@@ -20,6 +21,8 @@ export interface SchematicDisplay {
   dashUnrouted: boolean;
   parts: boolean;
   destinations: boolean;
+  /** Read-only wiring columns on each card (F14). */
+  wiring: boolean;
   ids: boolean;
   warnings: boolean;
 }
@@ -130,6 +133,7 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
   hotRow: string | null; canEdit: boolean; onDest: (from: CavityRef, to: CavityRef | null) => void;
 }) {
   const { x, y, w, h } = node;
+  const wiring = display.wiring && !display.destinations ? wiringOf(shown, node.end) : null;
   return (
     <g data-node={node.end} transform={`translate(${x},${y})`} opacity={dim ? 0.28 : 1}>
       <rect width={w} height={h} rx={8} strokeWidth={selected ? 1.5 : 1}
@@ -159,6 +163,9 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
           <text x={NODE_W + 124} y={19.5} fontSize={10.5} className="fill-muted-foreground">Pin</text>
         </>
       ) : null}
+      {wiring ? WIRING_COLS.map(([label, at]) => (
+        <text key={label} x={NODE_W + at} y={19.5} fontSize={10.5} className="fill-muted-foreground">{label}</text>
+      )) : null}
       {node.rows.map((row, i) => {
         const top = HEAD + i * ROW;
         const hot = hotRow === `${node.end}:${row.cavity}`;
@@ -166,7 +173,8 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
           <g key={row.cavity} opacity={row.dnc ? 0.45 : 1}>
             {hot ? <rect y={top} width={w} height={ROW} className="fill-accent" /> : null}
             {i ? <line x1={0} y1={top} x2={w} y2={top} className="stroke-border" /> : null}
-            {display.destinations ? <line x1={NODE_W} y1={top} x2={NODE_W} y2={top + ROW} className="stroke-border" /> : null}
+            {display.destinations || wiring ? <line x1={NODE_W} y1={top} x2={NODE_W} y2={top + ROW} className="stroke-border" /> : null}
+            {wiring ? <WiringRow cell={wiring.get(row.cavity)} top={top} /> : null}
             {row.term ? null : <text x={10} y={top + 17} fontSize={11.5} className="fill-muted-foreground">{row.cavity}</text>}
             <text x={34} y={top + 17} fontSize={11.5} className={row.term ? "fill-muted-foreground italic" : "fill-foreground"}>
               {row.signal.length > 22 ? `${row.signal.slice(0, 21)}…` : row.signal}
@@ -182,6 +190,22 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
         );
       })}
     </g>
+  );
+}
+
+/** The wiring columns (F14): label and x past the card's own columns. */
+const WIRING_COLS: [string, number][] = [["Wire", 8], ["To", 52], ["AWG", 142], ["mm", 180]];
+
+function WiringRow({ cell, top }: { cell: WiringCell | undefined; top: number }) {
+  if (!cell) return null;
+  const values = [cell.ref, cell.to.length > 13 ? `${cell.to.slice(0, 12)}…` : cell.to, cell.awg ?? "—",
+    cell.lengthMm === null ? "—" : Math.round(cell.lengthMm)];
+  return (
+    <>
+      {WIRING_COLS.map(([label, at], i) => (
+        <text key={label} x={NODE_W + at} y={top + 17} fontSize={11} className="fill-foreground">{values[i]}</text>
+      ))}
+    </>
   );
 }
 

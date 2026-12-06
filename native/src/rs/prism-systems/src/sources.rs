@@ -84,6 +84,9 @@ pub struct ReleaseExport {
     pub pins: Vec<ReleasePin>,
     #[serde(default)]
     pub connector: Option<Frozen>,
+    /// The inner occurrence names the port comes from, outermost first (F20).
+    #[serde(default)]
+    pub path: Vec<String>,
 }
 
 /// A port pin with the inner system's net.
@@ -509,6 +512,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
             .collect(),
         placement: None,
         body_datum: None,
+        path: Vec::new(),
     }
 }
 
@@ -544,6 +548,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                 })
                 .collect(),
             body_datum: frozen.as_ref().and_then(|f| f.body_datum.clone()),
+            path: export.path.clone(),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
             placement: None,
         };

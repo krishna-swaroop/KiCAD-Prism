@@ -94,6 +94,9 @@ fn one(
         name: export.name.clone(),
         end: end.clone(),
         connector: conn.map(|c| frozen(c, cx.part(c), &pins)),
+        path: std::iter::once(cx.name(&end.occ))
+            .chain(conn.map(|c| c.path.clone()).unwrap_or_default())
+            .collect(),
         pins,
     }
 }

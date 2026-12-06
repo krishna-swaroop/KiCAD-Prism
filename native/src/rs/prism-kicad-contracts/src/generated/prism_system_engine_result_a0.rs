@@ -1549,6 +1549,7 @@ pub struct SystemEngineResultA0 {
 ///    "end",
 ///    "id",
 ///    "name",
+///    "path",
 ///    "pins"
 ///  ],
 ///  "properties": {
@@ -1575,6 +1576,13 @@ pub struct SystemEngineResultA0 {
 ///      "description": "Its name.",
 ///      "type": "string"
 ///    },
+///    "path": {
+///      "description": "The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20).",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "pins": {
 ///      "description": "The pins it exposes: the sub-port's in its order, else the connector's.",
 ///      "type": "array",
@@ -1600,6 +1608,8 @@ pub struct SystemExport {
     pub pins: ::std::vec::Vec<SystemPin>,
     ///What a release freezes; null when the end is missing or not ready.
     pub connector: ::std::option::Option<SystemExported>,
+    ///The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port (F20).
+    pub path: ::std::vec::Vec<::std::string::String>,
 }
 ///What a release freezes for a package port.
 ///
@@ -2725,6 +2735,13 @@ pub struct SystemHarnessCovering {
 ///      "description": "The occurrence's name; empty while the end is unbound.",
 ///      "type": "string"
 ///    },
+///    "path": {
+///      "description": "Where a nested package's port comes from inside it, in nesting order, outermost first (F20); absent for a board's or device's connector.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "pose": {
 ///      "description": "The board connector's mating datum in the system's root frame (D-H13), where the harness connector sits; null while the occurrence is unplaced or the part has no datum.",
 ///      "oneOf": [
@@ -2777,6 +2794,9 @@ pub struct SystemHarnessEnd {
     pub conn: ::std::string::String,
     ///The sub-port the end binds (D-H11); null when it binds the whole connector or nothing.
     pub subport: ::std::option::Option<::std::string::String>,
+    ///Where a nested package's port comes from inside it, in nesting order, outermost first (F20); absent for a board's or device's connector.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub path: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     ///The block side the port sits on.
     pub side: SystemHarnessEndSide,
     ///Whether the connector was found.
