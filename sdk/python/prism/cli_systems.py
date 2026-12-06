@@ -217,6 +217,20 @@ def _releases(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _parents(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    page = client.list_system_parents(args.system) or {}
+    if args.json:
+        _print_json(page)
+        return 0
+    side = lambda p, s: ", ".join(((p.get("ports") or {}).get(s)) or [])
+    _table(["SYSTEM", "NAME", "OCCURRENCE", "LEFT", "RIGHT"],
+           ([p.get("systemId", ""), p.get("name", ""), p.get("occurrence", ""), side(p, "left"), side(p, "right")]
+            for p in page.get("items") or []))
+    return 0
+
+
 def _release(client: Client, args: argparse.Namespace) -> int:
     made = client.release_system(args.system, body={"label": args.label},
                                  if_match=_etag(client, args.system, args.revision)) or {}
@@ -556,6 +570,10 @@ def register(commands: Any) -> None:
     releases.add_argument("system", help="system id")
     releases.add_argument("--json", action="store_true", help="print the raw JSON")
     releases.set_defaults(handler=_releases)
+    parents = actions.add_parser("parents", help="The systems that place a system as a package")
+    parents.add_argument("system", help="system id")
+    parents.add_argument("--json", action="store_true", help="print the raw JSON")
+    parents.set_defaults(handler=_parents)
 
     release = actions.add_parser("release", help="Freeze the system as its next numbered release")
     release.add_argument("system", help="system id")

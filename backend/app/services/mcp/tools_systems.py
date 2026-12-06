@@ -322,6 +322,23 @@ register(
 )
 
 
+register(
+    Tool(
+        name="list_system_parents",
+        title="List the systems that place a system as a package",
+        description=(
+            "Every system you can see whose current document places this one as a package: its id, name, the "
+            "package occurrence there and that sheet's pin order ({left, right} names top to bottom), or null "
+            "when that sheet was never arranged."
+        ),
+        input_schema=_object({"system_id": _SYSTEM_ID}, ("system_id",)),
+        route=("get", f"{_SYSTEM}/parents"),
+        args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+
 async def _release_system(app: Any, arguments: dict[str, Any], authorization: str,
                           request: RouteRequest) -> dict[str, Any]:
     system_id = arguments["system_id"]
