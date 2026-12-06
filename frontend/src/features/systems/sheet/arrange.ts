@@ -200,10 +200,13 @@ async function layout(document: SystemDocument, geometry: SheetGeometry, fixed: 
   const sheets = new Set<string>();
   for (const i of geometry.items) if (i.kind === "sheet") sheets.add(i.id);
   const out: Laid = { corners: new Map(), ports: new Map() };
+  // Centred on the page when it fits (a small system otherwise sits in the A3 page's corner).
+  const x0 = Math.max(ORIGIN, (geometry.page.w - (laid.width ?? 0)) / 2);
+  const y0 = Math.max(ORIGIN, (geometry.page.h - (laid.height ?? 0)) / 2);
   for (const n of laid.children ?? []) {
     if (n.id.startsWith("@")) continue;
     const offset = offsets.get(n.id)!;
-    out.corners.set(n.id, { x: snap(ORIGIN + (n.x ?? 0) + offset.x), y: snap(ORIGIN + (n.y ?? 0) + offset.y) });
+    out.corners.set(n.id, { x: snap(x0 + (n.x ?? 0) + offset.x), y: snap(y0 + (n.y ?? 0) + offset.y) });
     if (sheets.has(n.id)) out.ports.set(n.id, portOrder(n));
   }
   return out;

@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type {
-  DocumentHarness, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
+  DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
@@ -29,6 +29,12 @@ function sourceText(occurrence: ViewOccurrence): string {
 const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive"> = {
   mapped: "success", partial: "warning", unmapped: "warning",
 };
+
+/** Suggestions by group, then most nets agreeing first. */
+function byAgreement(suggestions: MateSuggestion[]): MateSuggestion[] {
+  const ratio = (x: MateSuggestion) => (x.nets?.compared ? x.nets.agree / x.nets.compared : -1);
+  return [...suggestions].sort((p, q) => p.group - q.group || ratio(q) - ratio(p));
+}
 
 function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
@@ -266,14 +272,14 @@ export function SystemProperties(props: SystemPropertiesProps) {
               <section className="space-y-1.5" aria-label="Suggested mates">
                 <Heading>{`Suggested mates · ${suggestions.length}`}</Heading>
                 <ul className="space-y-0.5 text-xs">
-                  {suggestions.map((x) => (
+                  {byAgreement(suggestions).map((x) => (
                     <li key={x.key}>
                       <button type="button" onClick={() => onSelect(x.key)}
                         className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-accent">
                         <span className="min-w-0 flex-1 truncate">
                           {`${names.get(x.a.occ) ?? x.a.occ} / ${x.a.conn} ↔ ${names.get(x.b.occ) ?? x.b.occ} / ${x.b.conn}`}
                         </span>
-                        {x.ambiguous ? <span className="tabular-nums text-muted-foreground">{netsText(x)}</span> : null}
+                        {x.ambiguous ? <span className="tabular-nums text-muted-foreground">{`nets ${netsText(x)}`}</span> : null}
                         {x.ambiguous ? <Badge variant="warning">{`group ${x.group}`}</Badge> : null}
                       </button>
                     </li>

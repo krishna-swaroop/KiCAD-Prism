@@ -421,7 +421,8 @@ register(
         description=(
             "Projects, ready catalog devices and package releases matching q, each with the source an "
             "add-occurrence op pins: a board at its branch tip, a device at its released revision, a package at "
-            "its system's latest release. Pass system to leave out that system and the releases that contain it. "
+            "its system's latest release; a system never released is listed with source null (release it first). "
+            "Pass system to leave out that system and the releases that contain it. "
             "Place one with apply_system_ops add-occurrence (id, name, kind, source)."
         ),
         input_schema=_object({

@@ -353,6 +353,10 @@ export function SystemSheet(props: SystemSheetProps) {
           editable={canEdit}
           drawing={drawing}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
+        {tool === "add" && onPlace && cursor ? (
+          <rect x={snap(cursor.x)} y={snap(cursor.y)} width={20.32} height={15.24} fill="none" stroke={SCH.componentOutline}
+            strokeWidth={0.2} strokeDasharray="1 0.6" pointerEvents="none" data-testid="place-ghost" />
+        ) : null}
       </svg>
       {picked && !grouping.dragging && camera ? (
         <NameBox key={connectorKey(picked.occ, picked.conn)} label="Sub-port" action={String(picked.pins.length)}
