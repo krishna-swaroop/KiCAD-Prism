@@ -31,7 +31,7 @@ use super::Context;
 use super::clearance::{self, Anchor, Body};
 use super::findings::Findings;
 use crate::harness::Harness;
-use crate::out::{PlacementView, Severity, WireOut};
+use crate::out::{Action, OpAction, PlacementView, Severity, WireOut};
 use crate::pose::{Pose, Vec3};
 use crate::sources::Interfaces;
 use std::collections::HashMap;
@@ -198,6 +198,52 @@ fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
         .collect()
 }
 
+/// Space left between what is placed and an occurrence the fix places beside it, mm.
+const BESIDE_GAP_MM: f64 = 50.0;
+
+/// One warning per unplaced occurrence a harness end is bound to: it keeps the harness
+/// from routing. Its fix gives the occurrence a free pose clear of everything placed, on
+/// +X, so it can be routed and moved from there.
+fn unplaced_occurrences(
+    cx: &Context<'_>,
+    bodies: &Bodies,
+    h: &Harness,
+    findings: &mut Findings<'_>,
+) {
+    let mut seen: Vec<&str> = Vec::new();
+    for (occ, _) in h.ends.iter().filter_map(|e| e.bound()) {
+        if bodies.0.contains_key(occ) || seen.contains(&occ) || cx.interface(occ).is_none() {
+            continue;
+        }
+        seen.push(occ);
+        let edge = bodies
+            .boxes(cx)
+            .iter()
+            .map(|b| b.aabb.hi[0])
+            .fold(0.0_f64, f64::max);
+        let own = cx.interface(occ).map_or(0.0, |i| {
+            i.body_boxes.iter().map(|b| b.0[0]).fold(0.0_f64, f64::min)
+        });
+        let x = ((edge + BESIDE_GAP_MM - own) * 1000.0).round() / 1000.0;
+        let op = serde_json::json!({ "op": "set-pose", "id": occ,
+            "pose": { "x": x, "y": 0.0, "z": 0.0, "rx": 0.0, "ry": 0.0, "rz": 0.0 } });
+        findings.add_with(
+            ("harness.occurrence-unplaced", Severity::Warning),
+            occ,
+            format!(
+                "{} has no 3D position, so {} cannot be routed",
+                cx.name(occ),
+                h.name
+            ),
+            [occ],
+            Some(Action::Op(OpAction {
+                kind: "set-pose",
+                op,
+            })),
+        );
+    }
+}
+
 /// A harness point as the clearance search sees it: an end with its datum normal and occurrence.
 fn search_anchor<'h>(
     cx: &Context<'_>,
@@ -326,6 +372,7 @@ pub(crate) fn checks(
     wires: &[WireOut],
     findings: &mut Findings<'_>,
 ) {
+    unplaced_occurrences(cx, bodies, h, findings);
     let unplaced = unplaced(cx, bodies, h);
     if !unplaced.is_empty() {
         findings.add(
