@@ -7345,6 +7345,8 @@ class SystemWireRow(TypedDict, total=True):
     from_occurrence: str
     from_pin_name: str
     length_mm: float | None
+    length_source: str
+    ref: str
     route: list[str]
     segments: list[str]
     signal: str
