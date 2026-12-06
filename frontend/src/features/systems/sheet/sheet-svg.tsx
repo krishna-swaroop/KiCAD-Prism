@@ -307,6 +307,17 @@ function Worksheet({ page, title, revision }: { page: { w: number; h: number }; 
   );
 }
 
+/** The resize grip on the selected harness block or package sheet: two short diagonals in its corner. */
+function Grip({ geometry, selected }: { geometry: SheetGeometry; selected: string | null }) {
+  const box = geometry.blocks.find((b) => b.id === selected) ?? geometry.items.find((i) => i.id === selected && i.kind === "sheet");
+  if (!box) return null;
+  const [x, y] = [box.x + box.w, box.y + box.h];
+  return (
+    <path data-resize={box.id} d={`M${x - 1.6} ${y - 0.3} L${x - 0.3} ${y - 1.6} M${x - 0.9} ${y - 0.3} L${x - 0.3} ${y - 0.9}`}
+      stroke={SELECT} strokeWidth={STROKE * 1.5} strokeLinecap="round" pointerEvents="none" />
+  );
+}
+
 export interface SheetSvgProps {
   geometry: SheetGeometry;
   title: string;
@@ -350,6 +361,7 @@ export function SheetSvg({ geometry, title, revision, selected, hotPin, hotPort,
         <Block key={block.id} block={block} selected={selected === block.id} hotPort={hotPort} selectedId={selected}
           editable={editable} />
       ))}
+      {editable ? <Grip geometry={geometry} selected={selected} /> : null}
       {geometry.markers.map((marker) => <Marker key={`${marker.item}`} at={marker.at} severity={marker.severity} />)}
       {drawing ? <Wire wire={{ points: drawing, mark: drawing[0] }} selected={false} ghost /> : null}
     </g>

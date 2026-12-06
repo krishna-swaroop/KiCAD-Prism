@@ -99,6 +99,7 @@ export function harnessBlocks(document: SystemDocument, origin: (id: string, ind
   const walls = [...(options.walls ?? [])];
   return (document.harnesses ?? []).map((harness, index) => {
     const stored = options.stored?.(harness.id) ?? true;
+    const authored = document.layout?.[harness.id];
     const sources = harness.ends.map((e) => options.source?.(e) ?? null);
     const known = sources.filter((p): p is Point => p !== null);
     const labels = harness.ends.map((e) => portLabel(e, names, subports));
@@ -111,8 +112,10 @@ export function harnessBlocks(document: SystemDocument, origin: (id: string, ind
       const left = sided.filter((p) => p.side === "left");
       const right = sided.filter((p) => p.side === "right");
       const longest = (list: typeof left) => Math.max(0, ...list.map((p) => p.label.length));
-      const w = up(Math.max(15.24, (longest(left) + longest(right)) * CHAR + 4 * PITCH, harness.name.length * CHAR * 1.2));
-      const h = PITCH * (Math.max(left.length, right.length) + 2);
+      // As large as the author made it, never smaller than its ports and name need.
+      const w = Math.max(up(Math.max(15.24, (longest(left) + longest(right)) * CHAR + 4 * PITCH, harness.name.length * CHAR * 1.2)),
+        authored?.w ?? 0);
+      const h = Math.max(PITCH * (Math.max(left.length, right.length) + 2), authored?.h ?? 0);
       return { left, right, w, h };
     };
     let at = origin(harness.id, first + index);

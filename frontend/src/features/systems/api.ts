@@ -44,6 +44,9 @@ export interface ItemLayout {
   x?: number;
   y?: number;
   unfolded?: string[];
+  /** A harness block's or package sheet's size, mm, when the author resized it; never under what its ports need. */
+  w?: number;
+  h?: number;
   /** A mate's drawn shape: where it turns across, and where its mark sits (cosmetic). */
   turnX?: number;
   mark?: { x: number; y: number };
@@ -633,6 +636,12 @@ export function moveOps(document: SystemDocument, moves: Record<string, { x: num
     id, { ...document.layout?.[id], x: snap(at.x), y: snap(at.y) },
   ]));
   return [{ op: "set-layout", items }];
+}
+
+/** The op that stores a harness block's or package sheet's size, snapped to the grid; null drops it so the size follows the ports. */
+export function resizeOps(document: SystemDocument, id: string, size: { w: number; h: number } | null): Record<string, unknown>[] {
+  const { w: _w, h: _h, ...rest } = document.layout?.[id] ?? {};
+  return [{ op: "set-layout", items: { [id]: size ? { ...rest, w: snap(size.w), h: snap(size.h) } : rest } }];
 }
 
 /** The op that draws a connector unfolded, or folds it again. */

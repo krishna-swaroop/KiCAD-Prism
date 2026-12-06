@@ -7,8 +7,9 @@ import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView } from "./api";
 import { blockAt, plusAt, portAt, type Source } from "./sheet/blocks";
+import { useItemDrag, type ItemGesture } from "./sheet/use-item-drag";
 import {
-  annotationAt, itemAt, pinAt, route, sheetGeometry, snap, type Point, type SheetGeometry, type SheetPin, type Side,
+  annotationAt, itemAt, pinAt, resizeAt, route, sheetGeometry, snap, type Point, type SheetGeometry, type SheetPin, type Side,
   type WireLayout,
 } from "./sheet/geometry";
 import { SheetSvg } from "./sheet/sheet-svg";
@@ -34,7 +35,7 @@ const CLICK_SLOP = 4;
 
 type Gesture =
   | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
-  | { kind: "move"; id: string; from: Point; origin: Point; moved: boolean }
+  | ItemGesture
   | WireGesture;
 
 export interface FindTarget {
@@ -54,6 +55,8 @@ interface SystemSheetProps {
   /** While the Add tool holds a pick, a click places it here (millimetres). */
   onPlace: ((at: Point) => void) | null;
   onMove: (id: string, at: Point) => void;
+  /** A harness block or package sheet resized, or with null set back to the size its ports need. */
+  onResize: (id: string, size: { w: number; h: number } | null) => void;
   /** Store a mate's drawn shape (cosmetic), or with null go back to the drawn default. */
   onReshape: (id: string, shape: WireLayout | null) => void;
   onMate: (a: SheetPin, b: SheetPin) => void;
@@ -94,14 +97,14 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onSetSubportPins, onExport, findOpen,
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onResize, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onSetSubportPins, onExport, findOpen,
     onFindOpenChange, fitRequest } = props;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // The camera the user moved to, for this fit request; until then (and after Home) the sheet is fitted.
   const [moved, setMoved] = useState<{ camera: Camera; fit: number } | null>(null);
   const gesture = useRef<Gesture | null>(null);
-  const [drag, setDrag] = useState<{ id: string; at: Point; revision: number } | null>(null);
+  const items = useItemDrag(record.revision, CLICK_SLOP, onMove, onResize);
   const wires = useWireReshape(record.revision, onReshape);
   const [heldPin, setMateFrom] = useState<SheetPin | null>(null);
   // A wire in progress belongs to its tool (Mate, or Harness from a source or port); switching tools drops it.
@@ -118,13 +121,11 @@ export function SystemSheet(props: SystemSheetProps) {
   const [heldPartsOf, setPartsOf] = useState<string | null>(null);
   const partsOf = tool === "export" && !exporting ? heldPartsOf : null;
 
-  // A drag shows at its new place until the record that stores it arrives.
-  const shownDrag = drag && drag.revision === record.revision ? drag : null;
-  const shaped = wires.apply(record.document.layout);
-  const document = useMemo(() => {
-    const layout = shownDrag ? { ...shaped, [shownDrag.id]: shownDrag.at } : shaped;
-    return layout === record.document.layout ? record.document : { ...record.document, layout };
-  }, [record.document, shownDrag, shaped]);
+  const shaped = items.apply(wires.apply(record.document.layout));
+  const document = useMemo(
+    () => (shaped === record.document.layout ? record.document : { ...record.document, layout: shaped }),
+    [record.document, shaped],
+  );
   // A selected connector or sub-port, and the connector being picked, draw open for now.
   const openKey = (() => {
     const sp = subports.find((s) => s.id === selected);
@@ -250,6 +251,12 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
     }
+    const resizing = tool === "select" && canEdit ? items.resizeAt(geometry, at) : null;
+    if (resizing) {
+      onSelect(resizing.id);
+      gesture.current = resizing;
+      return;
+    }
     const reshaping = tool === "select" && canEdit ? wires.start(geometry, at) : null;
     if (reshaping) {
       onSelect(reshaping.id);
@@ -278,12 +285,8 @@ export function SystemSheet(props: SystemSheetProps) {
       setCamera({ ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom });
     } else if (g.kind === "wire" && at && camera) {
       if (g.moved || Math.hypot(at.x - g.from.x, at.y - g.from.y) * camera.zoom >= CLICK_SLOP) wires.drag(g, at);
-    } else if (g.kind === "move" && at && camera) {
-      const dx = at.x - g.from.x;
-      const dy = at.y - g.from.y;
-      if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
-      g.moved = true;
-      setDrag({ id: g.id, at: { x: snap(g.origin.x + dx), y: snap(g.origin.y + dy) }, revision: record.revision });
+    } else if ((g.kind === "move" || g.kind === "resize") && at && camera) {
+      items.drag(g, at, camera.zoom);
     }
   };
 
@@ -304,7 +307,7 @@ export function SystemSheet(props: SystemSheetProps) {
       onSelect(null);
       grouping.clear();
     }
-    if (g.kind === "move" && g.moved && drag) onMove(g.id, drag.at);
+    if (g.kind === "move" || g.kind === "resize") items.finish(g, geometry);
     if (g.kind === "wire") wires.finish(g);
   };
 
@@ -325,13 +328,14 @@ export function SystemSheet(props: SystemSheetProps) {
       role="application"
       aria-label="Sheet"
       className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden outline-none"
-      style={{ background: SCH.background, cursor: tool === "select" ? "default" : "crosshair" }}
+      style={{ background: SCH.background, cursor: tool !== "select" ? "crosshair" : canEdit && cursor && resizeAt(geometry, cursor) ? "nwse-resize" : "default" }}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
       onDoubleClick={(event) => {
         const at = world(event);
         if (!at || tool !== "select") return;
+        if (canEdit && items.reset(geometry, at)) return;
         const block = blockAt(geometry.blocks, at);
         if (block) onOpenHarness(block.id);
         else if (canEdit) wires.reset(geometry, record.document.layout, at);
