@@ -66,6 +66,11 @@ class ResolvedTests(unittest.TestCase):
         self.assertEqual(system_engine.release_exports({"exports": []}, ["b", "a", "b"]),
                          {"exports": [], "contains": ["a", "b"]})
 
+    def test_a_stored_release_carries_its_frozen_body_box(self) -> None:
+        box = {"minMm": [0, 0, -1.6], "maxMm": [10, 20, 0]}
+        self.assertEqual(system_engine.release_exports({"exports": []}, (), {"root": "a", "bodyBoxMm": box})["bodyBoxMm"], box)
+        self.assertNotIn("bodyBoxMm", system_engine.release_exports({"exports": []}, (), {"root": "a"}))
+
     def test_an_older_release_gets_its_port_path_from_the_stored_view(self) -> None:
         view = {"occurrences": [{"id": "pcu", "name": "PCU"}],
                 "exports": [{"id": "x1", "name": "P1", "end": {"occ": "pcu", "conn": "J1"}},

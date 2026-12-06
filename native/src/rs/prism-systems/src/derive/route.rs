@@ -33,6 +33,7 @@ use super::findings::Findings;
 use crate::harness::Harness;
 use crate::out::{PlacementView, Severity, WireOut};
 use crate::pose::{Pose, Vec3};
+use crate::sources::Interfaces;
 use std::collections::HashMap;
 
 /// How far a typed length may be from the routed one before it is a mismatch.
@@ -81,6 +82,29 @@ impl Bodies {
     fn connector_origin(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Vec3> {
         Some(self.connector_pose(cx, occ, conn)?.t)
     }
+}
+
+/// The box round every placed body in the placement's root frame, mm: what a release
+/// freezes so a package of it has a body (R3). None when nothing placed has a body box.
+pub fn placed_bounds(placement: &PlacementView, interfaces: &Interfaces) -> Option<(Vec3, Vec3)> {
+    let boxes = Bodies::new(Some(placement))
+        .0
+        .into_iter()
+        .filter_map(|(occ, pose)| {
+            Some(clearance::placed_box(
+                &pose,
+                interfaces.get(&occ)?.body_box?,
+            ))
+        });
+    boxes.fold(None, |acc: Option<(Vec3, Vec3)>, b| {
+        Some(match acc {
+            None => (b.lo, b.hi),
+            Some((lo, hi)) => (
+                [0, 1, 2].map(|i| lo[i].min(b.lo[i])),
+                [0, 1, 2].map(|i| hi[i].max(b.hi[i])),
+            ),
+        })
+    })
 }
 
 /// A pose from its column-major 4×4 matrix.

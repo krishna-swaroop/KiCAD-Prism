@@ -17,6 +17,7 @@ pub mod nets;
 mod parts;
 pub(crate) mod place;
 mod route;
+pub use route::placed_bounds;
 mod subports;
 pub mod suggestions;
 

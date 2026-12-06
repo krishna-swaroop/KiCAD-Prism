@@ -10,7 +10,7 @@ use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::document::{Document, Kind, Occurrence, Source};
 use crate::pose::{Vec3, library};
 use crate::text::py_str;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -75,6 +75,10 @@ pub struct Release {
     /// Every system the release contains, at any depth (P1-07).
     #[serde(default)]
     pub contains: Vec<String>,
+    /// The box round every placed body in the release's root body frame, mm; absent in
+    /// releases made before it was frozen, or with nothing placed that has a body.
+    #[serde(default, rename = "bodyBoxMm")]
+    pub body_box_mm: Option<ModelBox>,
 }
 
 /// One frozen export: the package's port.
@@ -289,7 +293,7 @@ pub struct Device {
 }
 
 /// An axis-aligned box, mm.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelBox {
     pub min_mm: Vec3,
@@ -363,8 +367,8 @@ pub struct Interface {
     /// A board's thickness, mm, for back-side connectors (phase 3).
     pub thickness_mm: Option<f64>,
     /// The occurrence's body as a box in its body frame, mm: a board's outline from its bottom
-    /// face to its top (z = 0; parts on it are not included), a device's model. None for a
-    /// package, or without an outline or a model.
+    /// face to its top (z = 0; parts on it are not included), a device's model, a package's
+    /// frozen box round its contents. None without an outline, a model or a frozen box.
     pub body_box: Option<(Vec3, Vec3)>,
 }
 
@@ -592,7 +596,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors,
         device_errors: Vec::new(),
         thickness_mm: None,
-        body_box: None,
+        body_box: release.body_box_mm.map(|b| (b.min_mm, b.max_mm)),
     }
 }
 

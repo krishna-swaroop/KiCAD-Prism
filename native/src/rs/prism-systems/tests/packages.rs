@@ -48,7 +48,9 @@ fn pool() -> Sources {
 fn freeze(doc: &Value, sources: &mut Sources, key: &str) -> Value {
     let made = release(&document(doc), sources, key.split('@').next().unwrap());
     assert!(made.blockers.is_empty(), "{:?}", made.blockers);
-    let stored = json!({ "exports": made.view.exports, "contains": made.contains });
+    let body = made.scene.as_ref().and_then(|s| s.body_box_mm);
+    let stored =
+        json!({ "exports": made.view.exports, "contains": made.contains, "bodyBoxMm": body });
     let read: Release = serde_json::from_value(stored.clone()).unwrap();
     sources.releases.insert(key.to_owned(), read);
     json!({ "stored": stored, "scene": made.scene })
@@ -227,4 +229,66 @@ fn a_release_freezes_its_scene_and_leaves_unplaced_parts_unplaced() {
     let exports = &frozen["stored"]["exports"];
     assert!(exports[0]["connector"].get("bodyDatum").is_some());
     assert!(exports[1]["connector"].get("bodyDatum").is_none());
+}
+
+fn at(z: f64) -> Value {
+    json!({ "x": 0.0, "y": 0.0, "z": z, "rx": 0.0, "ry": 0.0, "rz": 0.0 })
+}
+
+fn bounds(frozen: &Value) -> [[f64; 3]; 2] {
+    let b = &frozen["scene"]["bodyBoxMm"];
+    [
+        serde_json::from_value(b["minMm"].clone()).unwrap(),
+        serde_json::from_value(b["maxMm"].clone()).unwrap(),
+    ]
+}
+
+#[test]
+fn a_release_freezes_the_box_round_its_bodies_and_a_package_collides_with_it() {
+    let mut sources = pool();
+    let one =
+        json!({ "occurrences": [board("top", "top")], "exports": [export("MEZZ", "top", "J1")] });
+    let [lo, hi] = bounds(&freeze(&one, &mut sources, "sys_in@1"));
+    assert!(
+        (lo[2] + 1.6).abs() < 1e-9 && hi[2].abs() < 1e-9,
+        "{lo:?} {hi:?}"
+    );
+    assert!(lo[0] < hi[0] && lo[1] < hi[1]);
+    let two = offset_inner(at(30.0));
+    let [lo2, hi2] = bounds(&freeze(&two, &mut sources, "sys_two@1"));
+    assert!((lo2[2] + 1.6).abs() < 1e-9 && (hi2[2] - 30.0).abs() < 1e-9);
+
+    // The package free 50 mm over BASE; a route up past it and back onto its port goes through it.
+    let ops: Vec<Value> = serde_json::from_value(json!([
+        { "op": "add-harness", "id": "h1", "name": "BASE to PKG" },
+        { "op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1" },
+        { "op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "pkg", "conn": "MEZZ" },
+        { "op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "e2" },
+    ]))
+    .unwrap();
+    let mut doc = json!({
+        "occurrences": [board("base", "base"), package("pkg", "sys_in")],
+        "layout3d": { "pkg": at(50.0) },
+    });
+    doc = json!(
+        prism_systems::ops::apply(&document(&doc), &ops, "ana", "2026-12-06T00:00:00Z").unwrap()
+    );
+    let v = view(&doc, &sources);
+    let suggested = &v["harnesses"][0]["bundles"][0]["suggestedMm"];
+    assert!(suggested.is_array(), "{suggested}");
+    let route: Vec<Value> = serde_json::from_value(json!([
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [{ "x": 125, "y": -105, "z": 60 }] }
+    ]))
+    .unwrap();
+    doc = json!(
+        prism_systems::ops::apply(&document(&doc), &route, "ana", "2026-12-06T00:00:00Z").unwrap()
+    );
+    let found: Vec<String> = view(&doc, &sources)["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "harness.route-collides")
+        .map(|f| f["message"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(found, ["BASE to PKG: b1 passes through PKG"]);
 }

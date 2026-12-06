@@ -327,6 +327,9 @@ model SystemRelease {
 
   /** Every system it contains, at any depth, sorted; absent is none. */
   contains?: string[];
+
+  /** The box round every placed body in its root body frame; absent in releases made before it was frozen, or with no placed body. */
+  bodyBoxMm?: SystemModelBox;
 }
 
 /** A catalog part. */
@@ -1459,6 +1462,9 @@ model SystemReleaseScene {
 
   /** Every occurrence, in document order. */
   occurrences: SystemSceneOccurrence[];
+
+  /** The box round every placed body in the root body frame; absent with no placed body. */
+  bodyBoxMm?: SystemModelBox;
 }
 
 /** One occurrence of a frozen scene. */
