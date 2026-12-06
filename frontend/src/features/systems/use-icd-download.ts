@@ -18,8 +18,8 @@ function save(jobId: string, filename: string): void {
   toast.success(filename);
 }
 
-/** A PDF ICD shown in the app: its title and a blob URL to revoke when closed. */
-export interface IcdPreview { title: string; url: string }
+/** A PDF ICD shown in the app: its title and the PDF. */
+export interface IcdPreview { title: string; pdf: Blob }
 
 function fileSafe(text: string): string {
   return text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "system";
@@ -35,10 +35,7 @@ export function useIcdDownload(system: { id: string; name: string; revision: num
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [preview, setPreview] = useState<IcdPreview | null>(null);
 
-  const closePreview = () => {
-    if (preview) URL.revokeObjectURL(preview.url);
-    setPreview(null);
-  };
+  const closePreview = () => setPreview(null);
 
   /** Make the ICD, then save it, or with `show`, open the PDF in the app. */
   const download = async (format: IcdFormat, release: number | null, show = false) => {
@@ -52,11 +49,7 @@ export function useIcdDownload(system: { id: string; name: string; revision: num
       const filename = `${fileSafe(system.name)}-ICD-${edition}.${format}`;
       if (show) {
         const blob = await fetchBlob(jobArtifactUrl(jobId));
-        const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-        setPreview((current) => {
-          if (current) URL.revokeObjectURL(current.url);
-          return { title: filename, url };
-        });
+        setPreview({ title: filename, pdf: new Blob([blob], { type: "application/pdf" }) });
       } else save(jobId, filename);
     } catch (caught) {
       if (!isAbortError(caught)) toast.error(caught instanceof Error ? caught.message : String(caught));

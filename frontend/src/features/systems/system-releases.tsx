@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Download, Eye, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -43,12 +44,18 @@ interface SystemReleasesProps {
 
 /** The ICD PDF shown in the app. */
 function IcdPreviewDialog({ preview, onClose }: { preview: IcdPreview; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(preview.pdf);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [preview.pdf]);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="flex h-[90vh] max-w-5xl flex-col">
         <DialogHeader><DialogTitle className="truncate font-mono text-sm">{preview.title}</DialogTitle></DialogHeader>
         {/* react-doctor-disable-next-line react-doctor/iframe-missing-sandbox - unsandboxed by design: Chromium never loads its PDF viewer in a sandboxed frame, and src is a same-origin blob of the ICD PDF */}
-        <iframe title={preview.title} src={preview.url} className="min-h-0 w-full flex-1 border bg-preview-surface" />
+        {url ? <iframe title={preview.title} src={url} className="min-h-0 w-full flex-1 border bg-preview-surface" /> : null}
       </DialogContent>
     </Dialog>
   );
