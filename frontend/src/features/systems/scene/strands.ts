@@ -24,6 +24,11 @@ type Point = [number, number, number];
 export type PinsAt = ReadonlyMap<string, Point>;
 
 const JACKET: Rgba = [0.15, 0.15, 0.16, 1];
+/** While a net is tracked, what does not carry it fades to this (as X-ray fades a board's other copper). */
+export const OFF_NET_ALPHA = 0.18;
+
+/** `color` faded out of the way of a tracked net. */
+export const offNet = (color: Rgba): Rgba => [color[0], color[1], color[2], OFF_NET_ALPHA];
 /** A twist with no lay set draws one turn per this many twist diameters: a drawing aid, not a figure. */
 const DRAWN_LAY_DIAMETERS = 20;
 
@@ -31,11 +36,12 @@ function wireColor(wire: ViewHarnessWire | undefined): Rgba {
   return hexColor(insulation(wire?.colour?.base)) ?? JACKET;
 }
 
-/** The strands of `section`; `lit` wires (ids) take `litColor`. */
+/** The strands of `section`; with a tracked net (`litColor`), `lit` wires (ids) take its colour and the rest fade. */
 export function sectionStrands(section: HarnessSection, wires: ReadonlyMap<string, ViewHarnessWire>,
   lit: ReadonlySet<string> | null = null, litColor: Rgba | null = null,
   pins: [PinsAt | null, PinsAt | null] = [null, null]): DescriptorStrand[] {
-  const color = (id: string) => (lit?.has(id) && litColor ? litColor : wireColor(wires.get(id)));
+  const tint = (on: boolean, own: Rgba) => (!litColor ? own : on ? litColor : offNet(own));
+  const color = (id: string) => tint(Boolean(lit?.has(id)), wireColor(wires.get(id)));
   const ends = (id: string): { endsMm?: [Point | null, Point | null] } => {
     const [a, b] = [pins[0]?.get(id) ?? null, pins[1]?.get(id) ?? null];
     return a || b ? { endsMm: [a, b] } : {};
@@ -51,7 +57,7 @@ export function sectionStrands(section: HarnessSection, wires: ReadonlyMap<strin
         color: color(w), ringMm: (m.dMm - d) / 2, layMm, phase: (2 * Math.PI * i) / m.wires.length, ...ends(w) }));
     } else {
       const on = m.wires.some((w) => lit?.has(w));
-      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: on && litColor ? litColor : JACKET });
+      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: tint(on, JACKET) });
     }
   }
   return out;

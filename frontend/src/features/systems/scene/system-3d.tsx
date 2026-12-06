@@ -1,13 +1,16 @@
 import { Move3d, Redo2, Spline, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import { DesignSearchField } from "@/components/design-search-field";
 import { Button } from "@/components/ui/button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
+import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
 import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
 import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence } from "./scene-descriptor";
+import { searchSystemNets } from "./net-tracking";
 import { useSceneHistory } from "./scene-history";
 import { useNetTracking } from "./use-net-tracking";
 import { useSceneEdits } from "./use-scene-edits";
@@ -44,7 +47,13 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     },
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
-  const lit = useNetTracking(element, view, scene.data);
+  const { lit, track } = useNetTracking(element, view, scene.data);
+  // A net picked in the search lights everywhere it runs, and the view frames it.
+  const pickNet = (hit: DesignSearchHit) => {
+    const net = view?.nets?.find((n) => n.id === hit.id) ?? null;
+    track(net);
+    if (net) requestAnimationFrame(() => element?.frameNetEmphasis?.(net.id));
+  };
   const harnesses = useMemo(
     () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected,
       (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit),
@@ -136,6 +145,10 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
         move-allowed={canEdit && onApply ? "true" : "false"}
         className="block h-full min-h-0 w-full"
       />
+      <div className="absolute left-1/2 top-2 w-80 max-w-[calc(100%-12rem)] -translate-x-1/2">
+        <DesignSearchField inline semanticIndex={null} active={!hidden} onPick={pickNet}
+          search={(query) => searchSystemNets(view, query)} />
+      </div>
       {canEdit && onApply ? (
         <div className="absolute left-2 top-2 flex gap-1 rounded-md border bg-card p-1" role="toolbar" aria-label="3D tools">
           <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move" aria-label="Move"

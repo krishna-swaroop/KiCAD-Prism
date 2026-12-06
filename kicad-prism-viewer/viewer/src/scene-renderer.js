@@ -239,6 +239,17 @@ export class SceneRenderer {
     this.device.queue.submit([encoder.finish()]);
     for (const renderer of reads) renderer.readCullCounts();
     this.frameStats = { triangles: Math.round(triangles), draws, copperBoards: kept ? kept.size : null };
+    // A board with a lit net gets the 3D tab's outline, halo and ping over the frame,
+    // so a thin trace reads at system scale (each board's pass composites in turn).
+    for (const renderer of live) {
+      const value = options.get(renderer);
+      if (haloRuns(renderer, value)) {
+        renderer.frameStats ||= {};
+        renderer.renderHighlight({ ...value, panels: [panel] });
+      } else if (renderer.highlightPass?.targets) {
+        renderer.highlightPass.destroyTargets();
+      }
+    }
   }
 
   /**
@@ -343,6 +354,12 @@ export class SceneRenderer {
 
 function writeLayerOffsets(renderer, options) {
   if (options?.layerOffsets) renderer.device.queue.writeBuffer(renderer.layerOffsetBuffer, 0, options.layerOffsets);
+}
+
+/** Whether `renderer` draws the highlight pass this frame: an analytic, single-copy board in X-ray. */
+export function haloRuns(renderer, options) {
+  return Boolean(options?.highlight && options.xray && !options.bodyOnly && renderer.analytic
+    && renderer.stencil && renderer.occurrenceMatrices?.length === 1);
 }
 
 function clampedViewport(viewport, canvas) {
