@@ -601,6 +601,141 @@ model SystemTraceOperation {
 
   /** `occurrence/connector/pin`. */
   pin: string;
+
+  /** The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them. */
+  frozen?: Record<SystemFrozenView>;
+}
+
+/** What a trace reads of a release's stored view. */
+model SystemFrozenView {
+  /** Its occurrences, in view order. */
+  occurrences: SystemFrozenOccurrence[];
+
+  /** Its connections, in view order. */
+  connections: SystemFrozenConnection[];
+
+  /** Its harnesses, in view order. */
+  harnesses: SystemFrozenHarness[];
+
+  /** Its exports, in view order. */
+  exports: SystemFrozenExport[];
+}
+
+/** An occurrence of a stored view. */
+model SystemFrozenOccurrence {
+  /** The occurrence id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** What it is. */
+  kind: SystemOccurrenceKind;
+
+  /** Its pinned source. */
+  source: SystemSource;
+
+  /** Its connectors, in view order. */
+  connectors: SystemFrozenConnector[];
+}
+
+/** A connector of a stored view. */
+model SystemFrozenConnector {
+  /** The connector name. */
+  name: string;
+
+  /** Its pins, in connector order. */
+  pins: SystemPin[];
+}
+
+/** A connection of a stored view. */
+model SystemFrozenConnection {
+  /** The connection id. */
+  id: string;
+
+  /** End A. */
+  a: SystemEnd;
+
+  /** End B. */
+  b: SystemEnd;
+
+  /** The mapped pin rows, in mapping order. */
+  pins: SystemFrozenPinRow[];
+}
+
+/** A mapped pin pair. */
+model SystemFrozenPinRow {
+  /** A's pin. */
+  a: SystemPin;
+
+  /** B's pin. */
+  b: SystemPin;
+}
+
+/** A harness of a stored view. */
+model SystemFrozenHarness {
+  /** The harness id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** Each item's designator; the keys are item ids. */
+  designators: Record<string>;
+
+  /** Its nodes, in harness order. */
+  nodes: SystemFrozenNode[];
+
+  /** Its wires, in harness order. */
+  wires: SystemFrozenWire[];
+}
+
+/** A harness node of a stored view. */
+model SystemFrozenNode {
+  /** The node id. */
+  id: string;
+
+  /** `breakout` or `splice`. */
+  kind: string;
+}
+
+/** A wire of a stored view. */
+model SystemFrozenWire {
+  /** The wire id. */
+  id: string;
+
+  /** End A. */
+  a: SystemFrozenWireEnd;
+
+  /** End B. */
+  b: SystemFrozenWireEnd;
+}
+
+/** A wire end of a stored view. */
+model SystemFrozenWireEnd {
+  /** The harness end or node id. */
+  end: string;
+
+  /** The bound occurrence; empty when unbound or a node. */
+  occ: string;
+
+  /** The bound connector; empty when unbound or a node. */
+  conn: string;
+
+  /** Backshell or open; null when it takes a cavity. */
+  termination: SystemHarnessTermination | null;
+
+  /** The pin its cavity mates with; null when there is none. */
+  pin: SystemPin | null;
+}
+
+/** An export of a stored view. */
+model SystemFrozenExport {
+  /** The port's name. */
+  name: string;
+
+  /** What it exports. */
+  end: SystemEnd;
 }
 
 /** Review the available changes. */
@@ -1263,6 +1398,9 @@ enum SystemTraceViaKind {
   /** The traced pin. */
   start,
 
+  /** Into a package: from its port to the inner pin it exports. */
+  port,
+
   /** A board's or device's net. */
   net,
 
@@ -1284,7 +1422,7 @@ model SystemTraceVia {
   /** The mate's id, or `harness/wire`; null otherwise. */
   id: string | null;
 
-  /** The net's name, or the harness name and wire designator; null otherwise. */
+  /** The net's name, the harness name and wire designator, or the port's name; null otherwise. */
   label: string | null;
 }
 
@@ -1300,6 +1438,9 @@ model SystemTraceHop {
 
   /** For a package's port: the inner occurrences it comes from, in order, outermost first. */
   path?: string[];
+
+  /** Inside packages: the package occurrences' names, in order, outermost first; absent on the system's own pins. */
+  within?: string[];
 }
 
 /** A pin whose name or net changed. */

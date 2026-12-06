@@ -6612,6 +6612,13 @@ pub struct SystemTrace {
 ///    "via": {
 ///      "description": "How it was reached.",
 ///      "$ref": "#/$defs/SystemTraceVia"
+///    },
+///    "within": {
+///      "description": "Inside packages: the package occurrences' names, in order, outermost first; absent on the system's own pins.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -6643,6 +6650,9 @@ pub struct SystemTraceHop {
     ///For a package's port: the inner occurrences it comes from, in order, outermost first.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub path: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///Inside packages: the package occurrences' names, in order, outermost first; absent on the system's own pins.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub within: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
 ///One pin joined to the traced pin.
 ///
@@ -6848,7 +6858,7 @@ pub struct SystemTraceResult {
 ///      "$ref": "#/$defs/SystemTraceViaKind"
 ///    },
 ///    "label": {
-///      "description": "The net's name, or the harness name and wire designator; null otherwise.",
+///      "description": "The net's name, the harness name and wire designator, or the port's name; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -6870,7 +6880,7 @@ pub struct SystemTraceVia {
     pub kind: SystemTraceViaKind,
     ///The mate's id, or `harness/wire`; null otherwise.
     pub id: ::std::option::Option<::std::string::String>,
-    ///The net's name, or the harness name and wire designator; null otherwise.
+    ///The net's name, the harness name and wire designator, or the port's name; null otherwise.
     pub label: ::std::option::Option<::std::string::String>,
 }
 ///How a traced pin was reached.
@@ -6883,6 +6893,7 @@ pub struct SystemTraceVia {
 ///  "type": "string",
 ///  "enum": [
 ///    "start",
+///    "port",
 ///    "net",
 ///    "package",
 ///    "mate",
@@ -6906,6 +6917,8 @@ pub struct SystemTraceVia {
 pub enum SystemTraceViaKind {
     #[serde(rename = "start")]
     Start,
+    #[serde(rename = "port")]
+    Port,
     #[serde(rename = "net")]
     Net,
     #[serde(rename = "package")]
@@ -6919,6 +6932,7 @@ impl ::std::fmt::Display for SystemTraceViaKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Start => f.write_str("start"),
+            Self::Port => f.write_str("port"),
             Self::Net => f.write_str("net"),
             Self::Package => f.write_str("package"),
             Self::Mate => f.write_str("mate"),
@@ -6931,6 +6945,7 @@ impl ::std::str::FromStr for SystemTraceViaKind {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "start" => Ok(Self::Start),
+            "port" => Ok(Self::Port),
             "net" => Ok(Self::Net),
             "package" => Ok(Self::Package),
             "mate" => Ok(Self::Mate),

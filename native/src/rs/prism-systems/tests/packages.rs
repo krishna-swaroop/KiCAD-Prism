@@ -315,3 +315,53 @@ fn a_release_freezes_a_box_per_body_and_a_package_collides_only_with_them() {
     );
     assert!(route_collides(&between, &sources).is_empty());
 }
+
+#[test]
+fn a_trace_goes_on_inside_a_package_through_its_frozen_view() {
+    let mut sources = pool();
+    let mut inner = case("aligned").0;
+    inner["exports"] = json!([export("P", "top", "J1")]);
+    let made = release(&document(&inner), &sources, "sys_in");
+    assert!(made.blockers.is_empty(), "{:?}", made.blockers);
+    let frozen_view: prism_systems::trace::FrozenView =
+        serde_json::from_value(json!(made.view)).unwrap();
+    freeze(&inner, &mut sources, "sys_in@1");
+    let outer = json!({ "occurrences": [package("pkg", "sys_in")] });
+    let frozen = std::collections::BTreeMap::from([("sys_in@1".to_owned(), frozen_view)]);
+    let found = json!(
+        prism_systems::trace::trace_within(&document(&outer), &sources, "pkg/P/A01", &frozen)
+            .unwrap()
+    );
+    let hops = found["hops"].as_array().unwrap();
+    let row = |occ: &str| {
+        hops.iter()
+            .find(|h| h["occ"] == occ)
+            .unwrap_or_else(|| panic!("{occ}: {hops:#?}"))
+    };
+    let entry = row("top");
+    assert_eq!(
+        (
+            &entry["via"]["kind"],
+            &entry["via"]["label"],
+            &entry["from"]
+        ),
+        (&json!("port"), &json!("P"), &json!(0))
+    );
+    assert_eq!(entry["within"], json!(["PKG"]));
+    let base = row("base");
+    assert_eq!(
+        (&base["via"]["kind"], &base["via"]["id"]),
+        (&json!("mate"), &json!("m1"))
+    );
+    assert_eq!(base["within"], json!(["PKG"]));
+    // Without the frozen views the trace stays on the package's ports.
+    let plain =
+        json!(prism_systems::trace::trace(&document(&outer), &sources, "pkg/P/A01").unwrap());
+    assert!(
+        plain["hops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["occ"] == "pkg" && h.get("within").is_none())
+    );
+}

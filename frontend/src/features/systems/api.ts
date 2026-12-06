@@ -488,7 +488,7 @@ export function readSystem(id: string, signal?: AbortSignal): Promise<SystemReco
 
 /** How a traced pin was reached: a board's net, a package's inner net, a mate, a harness wire. */
 export interface TraceVia {
-  kind: "start" | "net" | "package" | "mate" | "wire";
+  kind: "start" | "net" | "package" | "mate" | "wire" | "port";
   id: string | null;
   label: string | null;
 }
@@ -506,6 +506,8 @@ export interface TraceHop {
   from: number | null;
   /** For a package's port: the inner occurrences it comes from, outermost first. */
   path?: string[];
+  /** Inside packages: the package occurrences' names, outermost first. */
+  within?: string[];
 }
 
 export interface SystemTrace {

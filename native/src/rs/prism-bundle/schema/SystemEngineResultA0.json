@@ -1424,6 +1424,13 @@
                         "type": "string"
                     },
                     "description": "For a package's port: the inner occurrences it comes from, in order, outermost first."
+                },
+                "within": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Inside packages: the package occurrences' names, in order, outermost first; absent on the system's own pins."
                 }
             },
             "required": [
@@ -2969,7 +2976,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The net's name, or the harness name and wire designator; null otherwise."
+                    "description": "The net's name, the harness name and wire designator, or the port's name; null otherwise."
                 }
             },
             "required": [
@@ -3743,6 +3750,7 @@
             "type": "string",
             "enum": [
                 "start",
+                "port",
                 "net",
                 "package",
                 "mate",

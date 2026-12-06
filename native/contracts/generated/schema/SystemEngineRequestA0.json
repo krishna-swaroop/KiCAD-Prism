@@ -147,6 +147,10 @@
                 "pin": {
                     "type": "string",
                     "description": "`occurrence/connector/pin`."
+                },
+                "frozen": {
+                    "$ref": "#/$defs/RecordSystemFrozenView",
+                    "description": "The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them."
                 }
             },
             "required": [
@@ -307,6 +311,13 @@
             },
             "description": "What to keep of a view."
         },
+        "RecordSystemFrozenView": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "$ref": "#/$defs/SystemFrozenView"
+            }
+        },
         "RecordSystemBoardSource": {
             "type": "object",
             "properties": {},
@@ -375,6 +386,49 @@
                 "info"
             ],
             "description": "A finding's severity."
+        },
+        "SystemFrozenView": {
+            "type": "object",
+            "properties": {
+                "occurrences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenOccurrence"
+                    },
+                    "description": "Its occurrences, in view order."
+                },
+                "connections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenConnection"
+                    },
+                    "description": "Its connections, in view order."
+                },
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenHarness"
+                    },
+                    "description": "Its harnesses, in view order."
+                },
+                "exports": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenExport"
+                    },
+                    "description": "Its exports, in view order."
+                }
+            },
+            "required": [
+                "occurrences",
+                "connections",
+                "harnesses",
+                "exports"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a trace reads of a release's stored view."
         },
         "SystemBoardSource": {
             "type": "object",
@@ -467,6 +521,142 @@
                     "type": "string"
                 }
             }
+        },
+        "SystemFrozenOccurrence": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The occurrence id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemOccurrenceKind",
+                    "description": "What it is."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemSource",
+                    "description": "Its pinned source."
+                },
+                "connectors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenConnector"
+                    },
+                    "description": "Its connectors, in view order."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "kind",
+                "source",
+                "connectors"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An occurrence of a stored view."
+        },
+        "SystemFrozenConnection": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The connection id."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemEnd",
+                    "description": "End A."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemEnd",
+                    "description": "End B."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenPinRow"
+                    },
+                    "description": "The mapped pin rows, in mapping order."
+                }
+            },
+            "required": [
+                "id",
+                "a",
+                "b",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A connection of a stored view."
+        },
+        "SystemFrozenHarness": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The harness id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "designators": {
+                    "$ref": "#/$defs/RecordString",
+                    "description": "Each item's designator; the keys are item ids."
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenNode"
+                    },
+                    "description": "Its nodes, in harness order."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemFrozenWire"
+                    },
+                    "description": "Its wires, in harness order."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "designators",
+                "nodes",
+                "wires"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A harness of a stored view."
+        },
+        "SystemFrozenExport": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The port's name."
+                },
+                "end": {
+                    "$ref": "#/$defs/SystemEnd",
+                    "description": "What it exports."
+                }
+            },
+            "required": [
+                "name",
+                "end"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An export of a stored view."
         },
         "SystemSourceStatus": {
             "type": "string",
@@ -682,6 +872,78 @@
             },
             "description": "Pair data seen from one part (D16, D29)."
         },
+        "SystemOccurrenceKind": {
+            "type": "string",
+            "enum": [
+                "board",
+                "device",
+                "package"
+            ],
+            "description": "What an occurrence places."
+        },
+        "SystemSource": {
+            "type": "object",
+            "properties": {
+                "projectId": {
+                    "type": "string",
+                    "description": "The board's project."
+                },
+                "commit": {
+                    "type": "string",
+                    "description": "The board's commit."
+                },
+                "follow": {
+                    "type": "boolean",
+                    "description": "Whether the board's branch tip is offered for review."
+                },
+                "componentId": {
+                    "type": "string",
+                    "description": "The device's catalog component."
+                },
+                "revisionId": {
+                    "type": "string",
+                    "description": "The device's catalog revision."
+                },
+                "systemId": {
+                    "type": "string",
+                    "description": "The package's system."
+                },
+                "release": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "The package's release number."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pinned or offered source. A board has `projectId`, `commit` and `follow`;\na device `componentId` and `revisionId`; a package `systemId` and `release`.\nA change names only the field it moves."
+        },
+        "SystemFrozenConnector": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The connector name."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPin"
+                    },
+                    "description": "Its pins, in connector order."
+                }
+            },
+            "required": [
+                "name",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A connector of a stored view."
+        },
         "SystemEnd": {
             "type": "object",
             "properties": {
@@ -706,6 +968,74 @@
                 "not": {}
             },
             "description": "One end of a connection, sub-port or export."
+        },
+        "SystemFrozenPinRow": {
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/$defs/SystemPin",
+                    "description": "A's pin."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemPin",
+                    "description": "B's pin."
+                }
+            },
+            "required": [
+                "a",
+                "b"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A mapped pin pair."
+        },
+        "SystemFrozenNode": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The node id."
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "`breakout` or `splice`."
+                }
+            },
+            "required": [
+                "id",
+                "kind"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A harness node of a stored view."
+        },
+        "SystemFrozenWire": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The wire id."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemFrozenWireEnd",
+                    "description": "End A."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemFrozenWireEnd",
+                    "description": "End B."
+                }
+            },
+            "required": [
+                "id",
+                "a",
+                "b"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire of a stored view."
         },
         "SystemPin": {
             "type": "object",
@@ -987,6 +1317,56 @@
             ],
             "description": "How a mated pair's keys relate (D16)."
         },
+        "SystemFrozenWireEnd": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string",
+                    "description": "The harness end or node id."
+                },
+                "occ": {
+                    "type": "string",
+                    "description": "The bound occurrence; empty when unbound or a node."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "The bound connector; empty when unbound or a node."
+                },
+                "termination": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemHarnessTermination"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Backshell or open; null when it takes a cavity."
+                },
+                "pin": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemPin"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin its cavity mates with; null when there is none."
+                }
+            },
+            "required": [
+                "end",
+                "occ",
+                "conn",
+                "termination",
+                "pin"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire end of a stored view."
+        },
         "SystemPad": {
             "type": "object",
             "properties": {
@@ -1053,6 +1433,14 @@
                 "not": {}
             },
             "description": "One device connector pin."
+        },
+        "SystemHarnessTermination": {
+            "type": "string",
+            "enum": [
+                "backshell",
+                "open"
+            ],
+            "description": "A wire end that takes no cavity."
         }
     }
 }
