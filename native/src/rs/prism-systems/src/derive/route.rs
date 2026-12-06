@@ -115,6 +115,8 @@ pub(crate) struct Routed {
     pub points: Option<Vec<Vec3>>,
     /// For an unrouted bundle with both anchors placed: the suggested waypoints (R3).
     pub suggested: Option<Vec<Vec3>>,
+    /// The suggested route's length from `a` through its waypoints to `b`, mm.
+    pub suggested_mm: Option<f64>,
     /// For a routed bundle: the occurrences its polyline passes through (R5), sorted.
     pub collides: Vec<String>,
 }
@@ -406,6 +408,9 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
                     None
                 },
                 points: Some(points.iter().map(|p| p.map(round)).collect()),
+                suggested_mm: suggested
+                    .as_ref()
+                    .map(|s: &Vec<Vec3>| round(length(&[vec![a], s.clone(), vec![b]].concat()))),
                 suggested,
                 collides,
             },
@@ -414,25 +419,31 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
     out
 }
 
-/// Each bundle's length as used (D55): typed, else routed; with its source.
+/// Each bundle's length as used (D55): typed, else routed, else along its suggested route; with its source.
 pub(crate) type Lengths = HashMap<String, (f64, &'static str)>;
 
 pub(crate) fn lengths(h: &Harness, routed: &HashMap<String, Routed>) -> Lengths {
     h.bundles
         .iter()
         .filter_map(|b| {
-            let used = match (b.length_mm, routed.get(&b.id).and_then(|r| r.routed_mm)) {
-                (Some(typed), _) => (typed, "typed"),
-                (None, Some(r)) => (r, "routed"),
-                (None, None) => return None,
+            let route = routed.get(&b.id);
+            let used = match (
+                b.length_mm,
+                route.and_then(|r| r.routed_mm),
+                route.and_then(|r| r.suggested_mm),
+            ) {
+                (Some(typed), _, _) => (typed, "typed"),
+                (None, Some(r), _) => (r, "routed"),
+                (None, None, Some(s)) => (s, "suggested"),
+                (None, None, None) => return None,
             };
             Some((b.id.clone(), used))
         })
         .collect()
 }
 
-/// `none` when a bundle on the route has no length, `routed` when any length is routed,
-/// else `typed`.
+/// `none` when a bundle on the route has no length, `suggested` when any length follows a
+/// suggestion, `routed` when any is routed, else `typed`.
 pub(crate) fn source(lengths: &Lengths, route: Option<&[String]>) -> &'static str {
     let Some(route) = route else {
         return "none";
@@ -441,7 +452,8 @@ pub(crate) fn source(lengths: &Lengths, route: Option<&[String]>) -> &'static st
     for id in route {
         match lengths.get(id) {
             None => return "none",
-            Some((_, "routed")) => found = "routed",
+            Some((_, "suggested")) => found = "suggested",
+            Some((_, "routed")) if found != "suggested" => found = "routed",
             Some(_) => {}
         }
     }

@@ -509,8 +509,10 @@ pub struct BundleOut {
     pub points_mm: Option<Vec<[f64; 3]>>,
     /// For an unrouted bundle, waypoints clear of the placed bodies (R3); never a route (D55).
     pub suggested_mm: Option<Vec<[f64; 3]>>,
-    /// Which length wires use: `typed`, `routed` or `none`.
+    /// Which length wires use: `typed`, `routed`, `suggested` or `none`.
     pub length_source: &'static str,
+    /// The length in use (typed, else routed, else along the suggested route); null with none.
+    pub used_mm: Option<f64>,
     pub assembly: Option<String>,
     pub wires: Vec<String>,
     pub covering: Option<CoveringOut>,
@@ -600,7 +602,8 @@ pub struct WireOut {
     pub segments: Vec<SegmentOut>,
     /// The whole wire's length; null until every bundle on its route has one.
     pub length_mm: Option<f64>,
-    /// `typed` when every bundle's length is typed, `routed` when any is routed, `none`
+    /// `typed` when every bundle's length is typed, `routed` when any is routed, `suggested` when any
+    /// follows a suggested route, `none`
     /// while unknown (D55).
     pub length_source: &'static str,
 }

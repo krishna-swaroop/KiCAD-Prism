@@ -41067,6 +41067,7 @@
             "enum": [
               "routed",
               "typed",
+              "suggested",
               "none"
             ],
             "title": "Length Source",

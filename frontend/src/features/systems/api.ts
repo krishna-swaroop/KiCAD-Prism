@@ -215,6 +215,17 @@ export interface SystemView {
   /** Present when the document has harnesses (phase 2). */
   harnesses?: ViewHarness[];
   placement?: Placement | null;
+  /** The system nets: board nets joined through mates and harness wires. */
+  nets?: SystemNet[];
+}
+
+/** A system net: each occurrence's board nets it joins, and the net-less pins on it (`occ/conn/pin`). */
+export interface SystemNet {
+  id: string;
+  name: string | null;
+  label: string;
+  nets: { occ: string; net: string }[];
+  pins: string[];
 }
 
 /** A point in the root frame, mm. */
@@ -320,7 +331,9 @@ export interface ViewHarness {
     receptacle: string | null; used: number; assemblies: string[] }[];
   bundles: {
     id: string; a: string; b: string; lengthMm: number | null; assembly: string | null; wires: string[];
-    routedMm?: number | null; minBendMm?: number | null; lengthSource?: "typed" | "routed" | "none";
+    routedMm?: number | null; minBendMm?: number | null; lengthSource?: "typed" | "routed" | "suggested" | "none";
+    /** The length its wires use: typed, else routed, else along the suggested route; null with none. */
+    usedMm?: number | null;
     /** The polyline from `a` through the route to `b` (root frame, mm); null while an anchor is unplaced. */
     pointsMm?: [number, number, number][] | null;
     /** An unrouted bundle's suggested waypoints, clear of the placed bodies (R3); never a route until used. */

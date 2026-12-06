@@ -49,6 +49,9 @@ interface InspectorProps {
   targets?: ReturnType<typeof bindTargets>;
 }
 
+/** One decimal place, as the length field shows it. */
+const mm1 = (value: number) => String(Math.round(value * 10) / 10);
+
 /** The harness designer's rail: the selected end, node, bundle or wire, else the harness. */
 export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId, targets }: InspectorProps) {
   const h = harness.id;
@@ -148,6 +151,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         ]} />
         {v?.section && shown ? <CrossSection section={v.section} wires={shown.wires} /> : null}
         <LengthField label="Length (mm)" value={bundle.lengthMm} disabled={!canEdit}
+          fallback={v?.usedMm != null && v.lengthSource !== "typed" ? `${mm1(v.usedMm)} · ${v.lengthSource}` : undefined}
           onCommit={(lengthMm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm })} />
         {v?.suggestedMm && !bundle.route ? (
           <Button size="sm" variant="outline" className="w-full" disabled={!canEdit}

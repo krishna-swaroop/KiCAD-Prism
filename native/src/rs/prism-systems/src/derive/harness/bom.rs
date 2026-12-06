@@ -195,11 +195,7 @@ fn covering_lines(bundles: &[BundleOut], lines: &mut Vec<BomLine>) {
         let Some(covering) = &b.covering else {
             continue;
         };
-        let length = match b.length_source {
-            "typed" => b.length_mm,
-            "routed" => b.routed_mm,
-            _ => None,
-        };
+        let length = b.used_mm;
         tally(
             lines,
             Item {

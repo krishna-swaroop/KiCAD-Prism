@@ -141,8 +141,11 @@ def length_source(item: Mapping[str, Any]) -> str:
 
 
 def bundle_length(bundle: Mapping[str, Any]) -> float | None:
-    """The length a bundle's wires use: typed, else routed (D55)."""
+    """The length a bundle's wires use: typed, else routed, else along its suggested route (D55)."""
 
+    if "usedMm" in bundle:
+        return bundle["usedMm"]
+    # A view from before ``usedMm``.
     typed = bundle.get("lengthMm")
     return typed if typed is not None else bundle.get("routedMm")
 

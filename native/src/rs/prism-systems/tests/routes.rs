@@ -106,11 +106,30 @@ fn an_empty_route_runs_straight_between_the_connector_datums() {
 }
 
 #[test]
-fn an_unrouted_bundle_draws_straight_but_has_no_routed_length() {
+fn an_unrouted_bundle_has_no_routed_length_but_uses_its_suggested_route() {
     let (doc, sources) = routed(json!([]));
     let b = &view(&doc, &sources)["harnesses"][0]["bundles"][0];
     assert_eq!(b["routedMm"], Value::Null);
-    assert_eq!(b["lengthSource"], "none");
+    // Until a length is typed or a route stored, wires use the suggested route's length.
+    let suggested = b["suggestedMm"].as_array().expect("a suggestion");
+    let mut path = vec![b["pointsMm"][0].clone()];
+    path.extend(suggested.iter().cloned());
+    path.push(b["pointsMm"][1].clone());
+    let along: f64 = path
+        .windows(2)
+        .map(|w| {
+            (0..3)
+                .map(|k| w[1][k].as_f64().unwrap() - w[0][k].as_f64().unwrap())
+                .map(|d| d * d)
+                .sum::<f64>()
+                .sqrt()
+        })
+        .sum();
+    assert_eq!(b["lengthSource"], "suggested");
+    assert!(
+        (b["usedMm"].as_f64().unwrap() - along).abs() < 0.01,
+        "{along}"
+    );
     let points = b["pointsMm"].as_array().unwrap();
     assert_eq!(points.len(), 2);
     let gap: f64 = (0..3)
