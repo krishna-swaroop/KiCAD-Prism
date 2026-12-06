@@ -1804,6 +1804,10 @@ pub struct SystemFinding {
 ///    {
 ///      "description": "Twist a pair.",
 ///      "$ref": "#/$defs/SystemMakeCableAction"
+///    },
+///    {
+///      "description": "Place an occurrence.",
+///      "$ref": "#/$defs/SystemSetPoseAction"
 ///    }
 ///  ]
 ///}
@@ -1819,6 +1823,7 @@ pub enum SystemFindingAction {
     ImportAction(SystemImportAction),
     EndPartsAction(SystemEndPartsAction),
     MakeCableAction(SystemMakeCableAction),
+    SetPoseAction(SystemSetPoseAction),
 }
 impl ::std::convert::From<SystemImportAction> for SystemFindingAction {
     fn from(value: SystemImportAction) -> Self {
@@ -1833,6 +1838,11 @@ impl ::std::convert::From<SystemEndPartsAction> for SystemFindingAction {
 impl ::std::convert::From<SystemMakeCableAction> for SystemFindingAction {
     fn from(value: SystemMakeCableAction) -> Self {
         Self::MakeCableAction(value)
+    }
+}
+impl ::std::convert::From<SystemSetPoseAction> for SystemFindingAction {
+    fn from(value: SystemSetPoseAction) -> Self {
+        Self::SetPoseAction(value)
     }
 }
 ///Findings raised and cleared.
@@ -5478,6 +5488,68 @@ pub struct SystemPose {
     ///The 4×4 matrix in column-major order: column 0 (x axis), 1, 2, then the translation column.
     pub matrix: [f64; 16usize],
 }
+///The pose a set-pose action proposes: millimetres and degrees.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The pose a set-pose action proposes: millimetres and degrees.",
+///  "type": "object",
+///  "required": [
+///    "rx",
+///    "ry",
+///    "rz",
+///    "x",
+///    "y",
+///    "z"
+///  ],
+///  "properties": {
+///    "rx": {
+///      "description": "Rotation about X, degrees.",
+///      "type": "number"
+///    },
+///    "ry": {
+///      "description": "Rotation about Y, degrees.",
+///      "type": "number"
+///    },
+///    "rz": {
+///      "description": "Rotation about Z, degrees.",
+///      "type": "number"
+///    },
+///    "x": {
+///      "description": "X, mm.",
+///      "type": "number"
+///    },
+///    "y": {
+///      "description": "Y, mm.",
+///      "type": "number"
+///    },
+///    "z": {
+///      "description": "Z, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPoseValue {
+    ///X, mm.
+    pub x: f64,
+    ///Y, mm.
+    pub y: f64,
+    ///Z, mm.
+    pub z: f64,
+    ///Rotation about X, degrees.
+    pub rx: f64,
+    ///Rotation about Y, degrees.
+    pub ry: f64,
+    ///Rotation about Z, degrees.
+    pub rz: f64,
+}
 ///An op could not be applied, so nothing was.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5933,6 +6005,83 @@ pub struct SystemSceneOccurrence {
     pub placed_by: SystemPlacementSource,
     ///The pose in the root's body frame.
     pub pose: SystemPose,
+}
+///Place an unplaced occurrence beside the placed ones so its harnesses can route.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Place an unplaced occurrence beside the placed ones so its harnesses can route.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "op"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`set-pose`: apply `op` as it is.",
+///      "type": "string",
+///      "const": "set-pose"
+///    },
+///    "op": {
+///      "description": "The op to apply.",
+///      "$ref": "#/$defs/SystemSetPoseOp"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSetPoseAction {
+    ///`set-pose`: apply `op` as it is.
+    pub kind: ::std::string::String,
+    ///The op to apply.
+    pub op: SystemSetPoseOp,
+}
+///The `set-pose` op a place action carries.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The `set-pose` op a place action carries.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "op",
+///    "pose"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "The op.",
+///      "type": "string",
+///      "const": "set-pose"
+///    },
+///    "pose": {
+///      "description": "The proposed pose: beside the placed boards.",
+///      "$ref": "#/$defs/SystemPoseValue"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSetPoseOp {
+    ///The op.
+    pub op: ::std::string::String,
+    ///The occurrence.
+    pub id: ::std::string::String,
+    ///The proposed pose: beside the placed boards.
+    pub pose: SystemPoseValue,
 }
 ///A finding's severity.
 ///
@@ -7575,6 +7724,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemFindingAction {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("make-cable") {
             return ::serde_json::from_value::<SystemMakeCableAction>(value)
                 .map(Self::MakeCableAction)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("set-pose") {
+            return ::serde_json::from_value::<SystemSetPoseAction>(value)
+                .map(Self::SetPoseAction)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

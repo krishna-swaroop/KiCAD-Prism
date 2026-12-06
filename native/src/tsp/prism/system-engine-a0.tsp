@@ -190,6 +190,48 @@ model SystemMakeCableAction {
   `op`: SystemMakeCableOp;
 }
 
+/** The pose a set-pose action proposes: millimetres and degrees. */
+model SystemPoseValue {
+  /** X, mm. */
+  x: float64;
+
+  /** Y, mm. */
+  y: float64;
+
+  /** Z, mm. */
+  z: float64;
+
+  /** Rotation about X, degrees. */
+  rx: float64;
+
+  /** Rotation about Y, degrees. */
+  ry: float64;
+
+  /** Rotation about Z, degrees. */
+  rz: float64;
+}
+
+/** The `set-pose` op a place action carries. */
+model SystemSetPoseOp {
+  /** The op. */
+  `op`: "set-pose";
+
+  /** The occurrence. */
+  id: string;
+
+  /** The proposed pose: beside the placed boards. */
+  pose: SystemPoseValue;
+}
+
+/** Place an unplaced occurrence beside the placed ones so its harnesses can route. */
+model SystemSetPoseAction {
+  /** `set-pose`: apply `op` as it is. */
+  kind: "set-pose";
+
+  /** The op to apply. */
+  `op`: SystemSetPoseOp;
+}
+
 /** What resolves a finding when Prism can do it for the user (D35). */
 @oneOf
 union SystemFindingAction {
@@ -201,6 +243,9 @@ union SystemFindingAction {
 
   /** Twist a pair. */
   makeCable: SystemMakeCableAction,
+
+  /** Place an occurrence. */
+  setPose: SystemSetPoseAction,
 }
 
 /** A finding's severity. */
