@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
+import { VISUALIZER_DESIGN_SEARCH_SLOT_ID } from "@/lib/design-search";
 import { canManageProjects, canWriteCatalog } from "@/lib/roles";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
@@ -300,6 +301,11 @@ export function SystemPage({ user }: { user: User | null }) {
           {record?.name ?? ""}
           {record ? <span className="ml-2 text-xs font-normal text-muted-foreground">rev {record.revision}</span> : null}
         </h1>
+        {harnessTabs.scene ? (
+          // The 3D tab's net search portals here, as the Visualiser's design search does.
+          <div id={VISUALIZER_DESIGN_SEARCH_SLOT_ID}
+            className="flex w-full min-w-0 max-w-sm shrink justify-center px-2 transition-[max-width] duration-150 focus-within:max-w-lg" />
+        ) : null}
         <HeaderStatus view={view.data} unambiguous={unambiguous} changeCount={changeCount} canEdit={canEdit} canRelease={Boolean(record)}
           onFindings={() => setSelected(null)} onAcceptAll={() => void acceptAll()} onChanges={() => setReviewOpen(true)}
           onRelease={() => setReleaseOpen(true)} />

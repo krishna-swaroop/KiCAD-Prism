@@ -145,10 +145,8 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
         move-allowed={canEdit && onApply ? "true" : "false"}
         className="block h-full min-h-0 w-full"
       />
-      <div className="absolute left-1/2 top-2 w-80 max-w-[calc(100%-12rem)] -translate-x-1/2">
-        <DesignSearchField inline semanticIndex={null} active={!hidden} onPick={pickNet}
-          search={(query) => searchSystemNets(view, query)} />
-      </div>
+      {/* Portals into the page header's search slot while this tab shows. */}
+      <DesignSearchField semanticIndex={null} active={!hidden} onPick={pickNet} search={(query) => searchSystemNets(view, query)} />
       {canEdit && onApply ? (
         <div className="absolute left-2 top-2 flex gap-1 rounded-md border bg-card p-1" role="toolbar" aria-label="3D tools">
           <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move" aria-label="Move"
