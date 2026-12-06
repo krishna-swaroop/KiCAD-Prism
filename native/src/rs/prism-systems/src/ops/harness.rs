@@ -17,7 +17,7 @@ mod cables;
 mod nodes;
 mod parts;
 mod restore;
-mod route;
+pub(super) mod route;
 mod splices;
 mod wiring;
 

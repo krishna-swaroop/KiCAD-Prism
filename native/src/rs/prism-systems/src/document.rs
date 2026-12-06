@@ -44,6 +44,18 @@ pub struct Document {
     /// The occurrence the 3D frame is rooted at (D49); unset means the first occurrence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_occurrence: Option<String>,
+    /// Pathways (R4): guides every harness route follows; absent in documents that have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pathways: Vec<Pathway>,
+}
+
+/// A pathway (R4): a polyline of guide points in the root body frame, mm, shared by every
+/// harness. Pathways whose points meet join into one network.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Pathway {
+    pub id: String,
+    pub name: String,
+    pub points: Vec<crate::harness::Point>,
 }
 
 /// A free 3D pose (D50): mm, and degrees about fixed X, then Y, then Z.

@@ -175,6 +175,7 @@ const HANDLERS: [(&str, Handler); 23] = [
 ];
 
 mod harness;
+mod pathways;
 mod place;
 
 fn handler(name: &str) -> Option<Handler> {
@@ -182,6 +183,7 @@ fn handler(name: &str) -> Option<Handler> {
         .iter()
         .chain(harness::HANDLERS.iter())
         .chain(place::HANDLERS.iter())
+        .chain(pathways::HANDLERS.iter())
         .find(|(known, _)| *known == name)
         .map(|(_, found)| *found)
 }
@@ -449,6 +451,7 @@ impl Batch<'_> {
             .chain(d.subports.iter().map(Item::id))
             .chain(d.exports.iter().map(Item::id))
             .chain(d.harnesses.iter().map(|h| h.id.as_str()))
+            .chain(d.pathways.iter().map(|p| p.id.as_str()))
             .collect()
     }
 

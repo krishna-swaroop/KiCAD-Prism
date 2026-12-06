@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
   bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
-  parseWaypoint, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
+  parseWaypoint, PATHWAYS, pathwayDescriptor, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
 const modelled = (occurrences: { kind: string }[]) => occurrences.filter((o): o is DescriptorOccurrence => o.kind === "body");
@@ -195,5 +195,20 @@ describe("harness tubes", () => {
   it("reads a waypoint handle back to its bundle and index", () => {
     expect(parseWaypoint(waypointId("b-1", 3))).toEqual({ bundle: "b-1", index: 3 });
     expect(parseWaypoint("n1")).toBeNull();
+  });
+});
+
+describe("pathways", () => {
+  it("draw as thin coloured tubes through their points, and a one-point or empty list draws nothing", () => {
+    const [drawn] = pathwayDescriptor([
+      { id: "p1", name: "Spine", points: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 50 }, { x: 20, y: 0, z: 50 }] },
+      { id: "p2", name: "Stub", points: [{ x: 1, y: 1, z: 1 }] },
+    ]);
+    expect(drawn.harness).toBe(PATHWAYS);
+    expect(drawn.handles).toEqual([]);
+    expect(drawn.segments).toHaveLength(1);
+    expect(drawn.segments[0]).toMatchObject({ id: "p1", samplesMm: [0, 0, 0, 0, 0, 50, 20, 0, 50], radiusMm: TUBE_RADIUS_MM / 2, selected: false });
+    expect(drawn.segments[0].color).toHaveLength(4);
+    expect(pathwayDescriptor([])).toEqual([]);
   });
 });

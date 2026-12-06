@@ -15,6 +15,7 @@ pub(crate) mod harness;
 mod mates;
 pub mod nets;
 mod parts;
+mod pathways;
 pub(crate) mod place;
 mod route;
 pub use route::placed_boxes;

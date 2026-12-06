@@ -118,7 +118,15 @@ export interface SystemDocument {
   layout?: Record<string, ItemLayout>;
   dismissedSubportSuggestions?: string[];
   harnesses?: DocumentHarness[];
+  /** Guides every suggested harness route follows (R4), root frame, mm. */
+  pathways?: DocumentPathway[];
   retiredIds?: string[];
+}
+
+export interface DocumentPathway {
+  id: string;
+  name: string;
+  points: { x: number; y: number; z: number }[];
 }
 
 export interface SystemRecord {
@@ -625,6 +633,7 @@ export function usedIds(document: SystemDocument): Set<string> {
     ...(document.subports ?? []).map((s) => s.id),
     ...(document.exports ?? []).map((e) => e.id),
     ...(document.harnesses ?? []).map((h) => h.id),
+    ...(document.pathways ?? []).map((p) => p.id),
     ...(document.retiredIds ?? []),
   ]);
 }

@@ -39,7 +39,7 @@ fn waypoint(value: &Value, at: usize) -> Step<Point> {
     })
 }
 
-fn waypoints(value: &Value) -> Step<Vec<Point>> {
+pub(in crate::ops) fn waypoints(value: &Value) -> Step<Vec<Point>> {
     let list = value.as_array().ok_or_else(|| {
         reject(
             "invalid",

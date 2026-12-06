@@ -41,10 +41,12 @@ interface InspectorProps {
   canEdit: boolean;
   names: Map<string, string>;
   onApply: (ops: Op[]) => Promise<boolean>;
+  /** An unused id for a pathway made from a routed bundle (R4). */
+  pathwayId?: string;
 }
 
 /** The harness designer's rail: the selected end, node, bundle or wire, else the harness. */
-export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply }: InspectorProps) {
+export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId }: InspectorProps) {
   const h = harness.id;
   const apply = (op: Op) => void onApply([{ harness: h, ...op }]);
   const end = harness.ends.find((e) => e.id === item);
@@ -143,6 +145,13 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           <Button size="sm" variant="outline" className="w-full" disabled={!canEdit}
             onClick={() => apply({ op: "set-bundle-route", bundle: bundle.id, route: v.suggestedMm!.map(([x, y, z]) => ({ x, y, z })) })}>
             Use suggested route
+          </Button>
+        ) : null}
+        {bundle.route && v?.pointsMm && pathwayId ? (
+          <Button size="sm" variant="outline" className="w-full" disabled={!canEdit}
+            onClick={() => void onApply([{ op: "add-pathway", id: pathwayId, name: `${harness.name} ${bundle.id.toUpperCase()}`,
+              points: v.pointsMm!.map(([x, y, z]) => ({ x, y, z })) }])}>
+            Make pathway
           </Button>
         ) : null}
         <BundleCovering bundle={bundle} canEdit={canEdit} apply={apply} />

@@ -130,7 +130,7 @@ fn leg(a: &Anchor<'_>) -> Vec3 {
     }
 }
 
-fn clear(obstacles: &[Aabb], a: Vec3, b: Vec3) -> bool {
+pub(super) fn clear(obstacles: &[Aabb], a: Vec3, b: Vec3) -> bool {
     !obstacles.iter().any(|o| o.crosses(a, b))
 }
 
@@ -140,6 +140,7 @@ pub(crate) fn suggest(
     a: &Anchor<'_>,
     b: &Anchor<'_>,
     bodies: &[Body],
+    network: &super::pathways::Network,
     budget: &mut usize,
 ) -> Option<Vec<Vec3>> {
     let (la, lb) = (leg(a), leg(b));
@@ -152,12 +153,16 @@ pub(crate) fn suggest(
     if a.normal.is_some() {
         ends.push(la);
     }
-    let path = if clear(&obstacles, la, lb) {
+    // Along the pathways when they connect the legs (R4); else free space, pulled tight.
+    let path = if let Some(along) = network.through(&obstacles, la, lb) {
+        along
+    } else if clear(&obstacles, la, lb) {
         vec![la, lb]
     } else {
-        Lattice::new(&obstacles, la, lb).search(&obstacles, la, lb, budget)?
+        let found = Lattice::new(&obstacles, la, lb).search(&obstacles, la, lb, budget)?;
+        pulled(&obstacles, &found)
     };
-    ends.extend(pulled(&obstacles, &path).into_iter().skip(1));
+    ends.extend(path.into_iter().skip(1));
     if b.normal.is_none() {
         ends.pop();
     }
@@ -332,6 +337,7 @@ pub(crate) fn collisions<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::derive::pathways::Network;
 
     fn slab() -> Body {
         // A 100 × 100 × 1.6 board, top face at z = 0.
@@ -359,6 +365,7 @@ mod tests {
             &end([0.0, 0.0, 5.0], [0.0, 0.0, 1.0]),
             &end([200.0, 0.0, 5.0], [0.0, 0.0, 1.0]),
             &[],
+            &Network::default(),
             &mut budget,
         );
         assert_eq!(s, Some(vec![[0.0, 0.0, 15.0], [200.0, 0.0, 15.0]]));
@@ -373,7 +380,8 @@ mod tests {
             end([0.0, 0.0, -6.6], [0.0, 0.0, -1.0]),
         );
         let mut budget = EXPANSIONS;
-        let route = suggest(&a, &b, &bodies, &mut budget).expect("a path round the edge");
+        let route = suggest(&a, &b, &bodies, &Network::default(), &mut budget)
+            .expect("a path round the edge");
         let mut points = vec![a.at];
         points.extend(&route);
         points.push(b.at);
@@ -391,7 +399,10 @@ mod tests {
             end([0.0, 0.0, -6.6], [0.0, 0.0, -1.0]),
         );
         let mut budget = 3;
-        assert_eq!(suggest(&a, &b, &[slab()], &mut budget), None);
+        assert_eq!(
+            suggest(&a, &b, &[slab()], &Network::default(), &mut budget),
+            None
+        );
         assert_eq!(budget, 0);
     }
 

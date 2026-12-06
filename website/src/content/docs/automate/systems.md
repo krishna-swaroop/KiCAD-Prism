@@ -82,6 +82,9 @@ A plan is a JSON list of ops, applied in order and all or nothing. A batch holds
 | `set-root` | `id`, or `null` | the occurrence the 3D frame is rooted at; unset, the first occurrence |
 | `set-pose` | `id`, `pose` `{x, y, z, rx, ry, rz}` | a free 3D pose, mm and degrees about fixed X, then Y, then Z; fields left out keep their value; used only where no mate places the occurrence; the first pose pins the root |
 | `clear-pose` | `id` | forgets a free pose |
+| `add-pathway` | `id`, `name`, `points` `[{x, y, z}]` | a guide harness routes follow, mm in the root frame, at least two points. Pathways whose points meet (within 0.5 mm) join into one network |
+| `set-pathway` | `id`, then `name` or `points` | changes a pathway |
+| `remove-pathway` | `id` | removes it |
 
 ### Harness ops
 
@@ -197,6 +200,8 @@ A bundle's length is its typed `lengthMm`, else its `routedMm`: the 3D route's l
 `pointsMm` is the bundle's polyline in the root frame: its `a` anchor, each waypoint, then its `b` anchor, as `[x, y, z]` in mm. A bundle with no route runs straight between its anchors. It is `null` while either anchor isn't placed. The 3D tab draws bundles from it.
 
 `suggestedMm` is set on a bundle with no route once both anchors are placed. It is a list of waypoints that leave each connector 10 mm along its mating normal and keep 5 mm clear of the placed boards (outline and thickness; the parts on them are not counted), devices (their 3D model's box) and packages (a box per body their release placed, frozen with the release; a release made before this has none, so release the inner system again and move the package to it). The 3D tab draws an unrouted bundle along it, translucent, and the bundle's panel has **Use suggested route**, which sends it as `set-bundle-route`. A suggestion is never a route: it has no routed length until it is used. It is `null` when the search finds no path within its budget.
+
+With pathways, a suggestion follows them. Each leg end hops onto the network at the nearest point it reaches in a clear straight line, a pathway point or the nearest point of a run, and the route takes the shortest way along the network between the two. Pathways are not checked against bodies. When a leg has no clear hop onto the network, or the network does not connect the two, the suggestion searches free space as above.
 
 `minBendMm` is the route's tightest turn. At each waypoint it is the largest arc that touches both legs within half of each, `min(a, b) / 2 / tan(θ / 2)` for legs `a`, `b` and turn `θ`. With `defaults.bendRatio` set, a turn under `bendRatio ×` the bundle OD raises `harness.tight-bend`. The OD is the bundle's packed cross section (`section.packedMm`): each wire at the catalog `harness_od_mm` of its type, a jacketed cable at its part's OD once, and wires of one `cable` part sharing it up to its conductor count, packed largest first in the smallest circle found. Selecting a bundle in the harness designer draws that section to scale.
 

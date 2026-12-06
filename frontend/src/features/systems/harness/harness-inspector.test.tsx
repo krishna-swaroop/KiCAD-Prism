@@ -71,6 +71,24 @@ describe("end parts", () => {
   });
 });
 
+describe("pathways", () => {
+  it("makes a pathway through a routed bundle's polyline", () => {
+    const routed: DocumentHarness = { ...harness, bundles: [{ id: "b1", a: "bk1", b: "bk1", route: [{ x: 0, y: 0, z: 10 }] }] };
+    const view = { id: "h1", name: "Radios", nodes: [], wires: [], ends: [], assemblies: [], cables: [], bom: [],
+      bundles: [{ id: "b1", a: "bk1", b: "bk1", wires: [], pointsMm: [[0, 0, 0], [0, 0, 10], [5, 0, 10]] }],
+    } as unknown as Parameters<typeof HarnessInspector>[0]["shown"];
+    const onApply = vi.fn(async () => true);
+    const { rerender } = render(<HarnessInspector harness={routed} shown={view} item="b1" findings={[]} canEdit names={new Map()}
+      onApply={onApply} pathwayId="path1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Make pathway" }));
+    expect(onApply).toHaveBeenLastCalledWith([{ op: "add-pathway", id: "path1", name: `${harness.name} B1`,
+      points: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 10 }, { x: 5, y: 0, z: 10 }] }]);
+    rerender(<HarnessInspector harness={{ ...routed, bundles: [{ id: "b1", a: "bk1", b: "bk1" }] }} shown={view} item="b1" findings={[]}
+      canEdit names={new Map()} onApply={onApply} pathwayId="path1" />);
+    expect(screen.queryByRole("button", { name: "Make pathway" })).toBeNull();
+  });
+});
+
 describe("useHarnessTabs", () => {
   const record: SystemRecord = { id: "s", name: "S", folderId: null, revision: 1, etag: "", document: { harnesses: [harness] } };
 
