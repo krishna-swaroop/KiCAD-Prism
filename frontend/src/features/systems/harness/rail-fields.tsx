@@ -63,9 +63,11 @@ export function LengthField({ label, value, disabled, onCommit }: {
 }
 
 /** A select over `options` with a "—" choice for none. */
-export function Choice({ label, value, options, disabled, onChange }: {
+export function Choice({ label, value, options, disabled, onChange, placeholder }: {
   label: string; value: string | null | undefined; options: string[]; disabled: boolean;
   onChange: (value: string | null) => void;
+  /** Shown, muted, when nothing is set: what applies instead (a default). */
+  placeholder?: string;
 }) {
   const all = value && !options.includes(value) ? [value, ...options] : options;
   return (
@@ -74,7 +76,7 @@ export function Choice({ label, value, options, disabled, onChange }: {
       <Select value={value ?? NONE} disabled={disabled} onValueChange={(v) => onChange(v === NONE ? null : v)}>
         <SelectTrigger className="col-span-2 h-7 w-full text-xs" aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>
-          <SelectItem value={NONE}>—</SelectItem>
+          <SelectItem value={NONE}>{placeholder ? <span className="text-muted-foreground">{placeholder}</span> : "—"}</SelectItem>
           {all.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
         </SelectContent>
       </Select>

@@ -226,6 +226,40 @@ fn an_unplaced_occurrence_anchors_nothing() {
 }
 
 #[test]
+fn an_unplaced_occurrence_gets_a_warning_whose_fix_places_it() {
+    let (doc, sources) = routed(json!([{ "op": "clear-pose", "id": "top" }]));
+    let v = view(&doc, &sources);
+    let finding = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "harness.occurrence-unplaced")
+        .expect("a warning for TOP")
+        .clone();
+    assert_eq!(
+        (&finding["severity"], &finding["items"]),
+        (&json!("warning"), &json!(["top"]))
+    );
+    let op = finding["action"]["op"].clone();
+    assert_eq!((&op["op"], &op["id"]), (&json!("set-pose"), &json!("top")));
+    let placed = apply(&doc, json!([op])).unwrap();
+    let after = view(&placed, &sources);
+    assert!(
+        !after["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "harness.occurrence-unplaced" || f["code"] == "harness.unplaced"),
+        "{}",
+        after["findings"]
+    );
+    assert!(
+        after["harnesses"][0]["bundles"][0]["pointsMm"].is_array(),
+        "the bundle can be drawn now"
+    );
+}
+
+#[test]
 fn a_placed_harness_has_no_unplaced_finding() {
     let (doc, sources) = routed(json!([]));
     let v = view(&doc, &sources);

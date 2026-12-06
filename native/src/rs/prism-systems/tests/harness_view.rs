@@ -603,3 +603,21 @@ fn drains_on_one_backshell_share_a_net_and_a_loose_signal_wire_is_noted() {
     );
     assert!(finding(&v, "harness.wire-open:h1").is_some());
 }
+
+#[test]
+fn wires_take_the_harness_default_gauge_and_type() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "set-harness", "harness": "h1", "defaults": { "awg": 26, "type": "M22759/16", "endAllowanceMm": 10 } },
+        { "op": "set-wire", "harness": "h1", "id": "w2", "awg": 22, "type": "M22759/32" },
+    ]));
+    let v = view(&doc, &sources);
+    let wires = &v["harnesses"][0]["wires"];
+    assert_eq!(
+        (&wires[0]["awg"], &wires[0]["type"]),
+        (&json!(26), &json!("M22759/16"))
+    );
+    assert_eq!(
+        (&wires[1]["awg"], &wires[1]["type"]),
+        (&json!(22), &json!("M22759/32"))
+    );
+}

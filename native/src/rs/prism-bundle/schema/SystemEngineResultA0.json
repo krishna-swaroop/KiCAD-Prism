@@ -2914,6 +2914,10 @@
                 {
                     "$ref": "#/$defs/SystemMakeCableAction",
                     "description": "Twist a pair."
+                },
+                {
+                    "$ref": "#/$defs/SystemSetPoseAction",
+                    "description": "Place an occurrence."
                 }
             ],
             "description": "What resolves a finding when Prism can do it for the user (D35)."
@@ -3746,6 +3750,28 @@
             },
             "description": "Twist a differential pair's two wires together as an unjacketed cable (F7)."
         },
+        "SystemSetPoseAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "set-pose",
+                    "description": "`set-pose`: apply `op` as it is."
+                },
+                "op": {
+                    "$ref": "#/$defs/SystemSetPoseOp",
+                    "description": "The op to apply."
+                }
+            },
+            "required": [
+                "kind",
+                "op"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Place an unplaced occurrence beside the placed ones so its harnesses can route."
+        },
         "SystemTraceViaKind": {
             "type": "string",
             "enum": [
@@ -4024,6 +4050,33 @@
             },
             "description": "The `make-cable` op a twist action carries."
         },
+        "SystemSetPoseOp": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "const": "set-pose",
+                    "description": "The op."
+                },
+                "id": {
+                    "type": "string",
+                    "description": "The occurrence."
+                },
+                "pose": {
+                    "$ref": "#/$defs/SystemPoseValue",
+                    "description": "The proposed pose: beside the placed boards."
+                }
+            },
+            "required": [
+                "op",
+                "id",
+                "pose"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The `set-pose` op a place action carries."
+        },
         "SystemHarnessSectionKind": {
             "type": "string",
             "enum": [
@@ -4031,6 +4084,47 @@
                 "cable"
             ],
             "description": "What a cross-section member is."
+        },
+        "SystemPoseValue": {
+            "type": "object",
+            "properties": {
+                "x": {
+                    "type": "number",
+                    "description": "X, mm."
+                },
+                "y": {
+                    "type": "number",
+                    "description": "Y, mm."
+                },
+                "z": {
+                    "type": "number",
+                    "description": "Z, mm."
+                },
+                "rx": {
+                    "type": "number",
+                    "description": "Rotation about X, degrees."
+                },
+                "ry": {
+                    "type": "number",
+                    "description": "Rotation about Y, degrees."
+                },
+                "rz": {
+                    "type": "number",
+                    "description": "Rotation about Z, degrees."
+                }
+            },
+            "required": [
+                "x",
+                "y",
+                "z",
+                "rx",
+                "ry",
+                "rz"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The pose a set-pose action proposes: millimetres and degrees."
         }
     }
 }

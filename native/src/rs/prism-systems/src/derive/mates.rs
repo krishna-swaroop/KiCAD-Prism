@@ -361,6 +361,9 @@ fn rows(
             net: node_a,
         });
         match pin_findings(&cid, (a, pa), (b, pb), findings) {
+            // A renamed pin someone accepted on its own leaves the grouped finding.
+            Some(Grouped::Renamed)
+                if findings.is_accepted(&pin_renamed_key(&cid, &a.conn, &pa.number)) => {}
             Some(Grouped::Renamed) => renamed.push((pa, pb)),
             Some(Grouped::OneSided) => one_sided.push((pa, pb)),
             None => {}
@@ -377,6 +380,11 @@ enum Grouped {
     Renamed,
     /// One pin has a net and the other has none.
     OneSided,
+}
+
+/// The key that accepts one renamed pin of a connection, by its A side's pin.
+pub fn pin_renamed_key(cid: &str, conn: &str, number: &str) -> String {
+    format!("mate.pin-renamed:{cid}/{conn}/{number}")
 }
 
 /// Pins shown in a grouped finding's message before the rest are counted.

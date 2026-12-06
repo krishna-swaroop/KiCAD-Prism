@@ -13,12 +13,13 @@ import { EndBinding, type bindTargets } from "./end-binding";
 import { BundleCovering, EndParts } from "./end-parts";
 import { Choice, Field, Heading, LengthField } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
+import { GAUGES, wiresOf } from "./multi";
+import { MultiWireFields } from "./multi-wire";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 import { WireEnd } from "./wire-ends";
 
 type Op = Record<string, unknown>;
 const NODE_KIND: Record<string, string> = { patch: "Patch", splice: "Splice" };
-const GAUGES = [16, 18, 20, 22, 24, 26, 28, 30];
 const NUMBERING: HarnessNumbering[] = ["static", "position"];
 const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
 
@@ -56,11 +57,14 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
   const node = harness.nodes.find((n) => n.id === item);
   const bundle = harness.bundles.find((b) => b.id === item);
   const wire = harness.wires.find((w) => w.id === item);
-  const title = end ? (end.occ ? `${end.id.toUpperCase()} · ${names.get(end.occ) ?? end.occ} ${end.conn}` : end.id.toUpperCase())
+  const several = wiresOf(item, harness.wires);
+  const title = several.length > 1 ? `${several.length} wires` : end ? (end.occ ? `${end.id.toUpperCase()} · ${names.get(end.occ) ?? end.occ} ${end.conn}` : end.id.toUpperCase())
     : node ? node.name || node.id : bundle ? bundle.id : wire ? wire.id : harness.name;
 
   let body: React.ReactNode;
-  if (end) {
+  if (several.length > 1) {
+    body = <MultiWireFields harness={harness} ids={several} canEdit={canEdit} onApply={onApply} />;
+  } else if (end) {
     const v = shown?.ends.find((e) => e.id === end.id);
     body = (
       <section className="space-y-2">
@@ -181,12 +185,13 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           </>
         ) : null}
         <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} disabled={!canEdit}
+          placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
           onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
         <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} disabled={!canEdit}
           onChange={(base) => colour(base, wire.colour?.stripe ?? null)} />
         <Choice label="Stripe" value={wire.colour?.stripe} options={WIRE_COLOURS} disabled={!canEdit || !wire.colour}
           onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
-        <Field label="Type" value={wire.type} disabled={!canEdit}
+        <Field label="Type" value={wire.type} placeholder={harness.defaults?.type} disabled={!canEdit}
           onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
         <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
       </section>

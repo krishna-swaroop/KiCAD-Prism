@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SystemView, TraceHop } from "./api";
 import { PinTable } from "./port-parts";
-import { renamed } from "./system-properties";
+import { renamed } from "./mate-pin-table";
 import { signalTargets } from "./system-sheet";
 import { depths, ownOcc, treeOrder } from "./trace-panel";
 

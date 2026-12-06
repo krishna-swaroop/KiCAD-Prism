@@ -5,6 +5,7 @@ import type { ViewHarness } from "../api";
 import { connRows, sortRows, type ConnColumn, type ConnRow, type ConnSort, type Endpoint } from "./connections";
 import { TD, TH, mm } from "./table-cells";
 import { WireChip } from "./wire-chip";
+import { adds, toggleWire, wiresOf } from "./multi";
 
 function Conductor({ row }: { row: ConnRow }) {
   const base = row.colour?.base ?? null;
@@ -34,8 +35,9 @@ const COLUMNS: [ConnColumn, string][] = [
 
 /** The Connections view: the wiring table, one row per wire, sortable by any column. */
 export function WiresTable({ shown, selected, onSelect }: {
-  shown: ViewHarness; selected: string | null; onSelect: (item: string) => void;
+  shown: ViewHarness; selected: string | null; onSelect: (item: string | null) => void;
 }) {
+  const picked = new Set(wiresOf(selected, shown.wires));
   const [sort, setSort] = useState<ConnSort>({ column: "id", descending: false });
   const rows = sortRows(connRows(shown), sort);
   const Arrow = sort.descending ? ArrowDown : ArrowUp;
@@ -55,9 +57,12 @@ export function WiresTable({ shown, selected, onSelect }: {
       </tr></thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.id} aria-selected={selected === row.id} className="border-b hover:bg-accent/60 aria-selected:bg-accent">
+          <tr key={row.id} aria-selected={picked.has(row.id)} className="border-b hover:bg-accent/60 aria-selected:bg-accent">
             <td className={TD}>
-              <button type="button" className="hover:underline" onClick={() => onSelect(row.id)}><Conductor row={row} /></button>
+              <button type="button" className="hover:underline"
+                onClick={(event) => onSelect(adds(event) ? toggleWire(selected, row.id, shown.wires) : row.id)}>
+                <Conductor row={row} />
+              </button>
             </td>
             <td className={`${TD} font-mono`}>{row.part ?? ""}</td>
             <td className={TD}><End at={row.from} /></td>

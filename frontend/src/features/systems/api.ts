@@ -121,6 +121,8 @@ export interface SystemDocument {
   /** Guides every suggested harness route follows (R4), root frame, mm. */
   pathways?: DocumentPathway[];
   retiredIds?: string[];
+  /** Findings someone accepted, each with its note (D27). */
+  acceptedFindings?: { key: string; note: string; by: string; at: string }[];
 }
 
 export interface DocumentPathway {
