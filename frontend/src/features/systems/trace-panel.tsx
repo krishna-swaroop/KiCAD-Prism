@@ -93,13 +93,14 @@ export function TracePanel(props: TracePanelProps) {
   const hops = trace.data?.pin === pin ? trace.data.hops : [];
   const depth = depths(hops);
   const order = treeOrder(hops);
+  const heading = trace.data?.net?.label ?? hops[0]?.net ?? pin;
   const start = short(hops[0]?.net ?? null);
   const boards = new Set(hops.map((h) => [...(h.within ?? []), h.occ].join(">"))).size;
   return (
     <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
       className="bg-card" aria-label="Trace">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
-        <span className="min-w-0 flex-1 truncate" title={trace.data?.net?.label}>{trace.data?.net?.label ?? pin}</span>
+        <span className="min-w-0 flex-1 truncate" title={heading}>{heading}</span>
         <span className="text-xs font-normal tabular-nums text-muted-foreground">{`${hops.length} pins · ${boards} boards`}</span>
         <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close trace" onClick={onClose}>
           <X className="h-4 w-4" />
@@ -125,7 +126,6 @@ export function TracePanel(props: TracePanelProps) {
                   <button type="button" className="block w-full truncate text-left hover:underline"
                     title={[...(inside ?? []), hop.occurrence].join(" › ")}
                     onClick={() => onSelect(inside ? ownOcc(hops, i) : connectorKey(hop.occ, hop.conn))}>
-                    {inside ? <span className="text-muted-foreground">{`${inside.join(" › ")} › `}</span> : null}
                     {`${hop.occurrence} / ${hop.conn} / ${hop.number}`}
                     {hop.name ? <span className="ml-1 text-muted-foreground">{hop.name}</span> : null}
                   </button>
