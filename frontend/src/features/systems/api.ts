@@ -635,7 +635,9 @@ export function queueIcd(id: string, format: IcdFormat, release: number | null, 
 export interface DrawingOptions {
   pages?: ("formboard" | "connectors" | "wires" | "bom")[];
   size?: "A4" | "A3" | "A2";
+  title?: string;
   drawing_number?: string;
+  drawing_revision?: string;
   author?: string;
   approver?: string;
   /** Full net names; only their wires are listed. */

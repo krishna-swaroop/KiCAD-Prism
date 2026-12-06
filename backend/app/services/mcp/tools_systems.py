@@ -482,7 +482,7 @@ register(_harness_read(
     "wire list and BOM rows. Give release for what a release froze.",
 ))
 
-_DRAWING_OPTIONS = ("pages", "size", "drawing_number", "author", "approver", "nets")
+_DRAWING_OPTIONS = ("pages", "size", "title", "drawing_number", "drawing_revision", "author", "approver", "nets")
 
 
 async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
@@ -506,8 +506,9 @@ register(
         description=(
             "Queue a harness drawing as a PDF: the formboard (the bundle tree with ends, breakouts, patch "
             "connectors and bundle lengths), a connector table per end, the wire list and the BOM. pages picks "
-            "which of those print, size the sheet (A4, A3, A2; landscape), drawing_number, author and approver "
-            "go in the title block, and nets lists only the wires on those nets. Give release "
+            "which of those print, size the sheet (A4, A3, A2; landscape), title, drawing_number, "
+            "drawing_revision, author and approver go in the title block (scale always reads NTS), and nets "
+            "lists only the wires on those nets. Give release "
             "for a release's drawing, or revision for the current one (refused if the system moved on). Returns "
             "job_id: poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
         ),
@@ -520,7 +521,9 @@ register(
             "pages": {"type": "array", "minItems": 1,
                       "items": {"type": "string", "enum": ["formboard", "connectors", "wires", "bom"]}},
             "size": {"type": "string", "enum": ["A4", "A3", "A2"]},
+            "title": {"type": "string", "maxLength": 80},
             "drawing_number": {"type": "string", "maxLength": 80},
+            "drawing_revision": {"type": "string", "maxLength": 16},
             "author": {"type": "string", "maxLength": 80},
             "approver": {"type": "string", "maxLength": 80},
             "nets": {"type": "array", "items": {"type": "string", "maxLength": 200},
