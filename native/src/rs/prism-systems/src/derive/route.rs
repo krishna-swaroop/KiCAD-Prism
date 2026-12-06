@@ -28,6 +28,7 @@
 //! the typed length still wins (D55).
 
 use super::Context;
+use super::clearance::{self, Anchor, Body};
 use super::findings::Findings;
 use crate::harness::Harness;
 use crate::out::{PlacementView, Severity, WireOut};
@@ -59,6 +60,23 @@ impl Bodies {
         Some(self.0.get(occ)?.then(&frame))
     }
 
+    /// Every placed occurrence with a body box, boxed in the root frame, sorted by occurrence id.
+    pub(crate) fn boxes(&self, cx: &Context<'_>) -> Vec<Body> {
+        let mut out: Vec<Body> = self
+            .0
+            .iter()
+            .filter_map(|(occ, pose)| {
+                let body = cx.interface(occ)?.body_box?;
+                Some(Body {
+                    occ: occ.clone(),
+                    aabb: clearance::placed_box(pose, body),
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.occ.cmp(&b.occ));
+        out
+    }
+
     /// A connector's datum origin in the root frame, when its occurrence is placed.
     fn connector_origin(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Vec3> {
         Some(self.connector_pose(cx, occ, conn)?.t)
@@ -81,6 +99,10 @@ pub(crate) struct Routed {
     /// The polyline from `a` through the waypoints to `b`, root frame, mm; set whenever both
     /// anchors are placed, so an unrouted bundle draws as a straight run.
     pub points: Option<Vec<Vec3>>,
+    /// For an unrouted bundle with both anchors placed: the suggested waypoints (R3).
+    pub suggested: Option<Vec<Vec3>>,
+    /// For a routed bundle: the occurrences its polyline passes through (R5), sorted.
+    pub collides: Vec<String>,
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -162,9 +184,31 @@ fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// Each bundle's polyline when both anchors are placed; a routed one's length and minimum bend.
+/// A harness point as the clearance search sees it: an end with its datum normal and occurrence.
+fn search_anchor<'h>(
+    cx: &Context<'_>,
+    bodies: &Bodies,
+    h: &'h Harness,
+    point: &str,
+    at: Vec3,
+) -> Anchor<'h> {
+    let bound = h.end(point).and_then(|e| e.bound());
+    let normal = bound
+        .and_then(|(occ, conn)| bodies.connector_pose(cx, occ, conn))
+        .map(|p| [p.r[0][2], p.r[1][2], p.r[2][2]]);
+    Anchor {
+        at,
+        normal,
+        occ: bound.map(|(occ, _)| occ),
+    }
+}
+
+/// Each bundle's polyline when both anchors are placed; a routed one's length, minimum bend
+/// and the bodies it passes through; an unrouted one's suggested route.
 pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<String, Routed> {
     let mut out = HashMap::new();
+    let boxes = bodies.boxes(cx);
+    let mut budget = clearance::EXPANSIONS;
     for bundle in &h.bundles {
         let (Some(a), Some(b)) = (
             anchor(cx, bodies, h, &bundle.a),
@@ -176,6 +220,24 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
         points.extend(bundle.route.iter().flatten().map(|p| p.xyz()));
         points.push(b);
         let routed = bundle.route.is_some();
+        let (sa, sb) = (
+            search_anchor(cx, bodies, h, &bundle.a, a),
+            search_anchor(cx, bodies, h, &bundle.b, b),
+        );
+        let suggested = if routed {
+            None
+        } else {
+            clearance::suggest(&sa, &sb, &boxes, &mut budget)
+                .map(|s| s.into_iter().map(|p| p.map(round)).collect())
+        };
+        let collides = if routed {
+            clearance::collisions(&points, &boxes, sa.occ, sb.occ)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
         out.insert(
             bundle.id.clone(),
             Routed {
@@ -186,6 +248,8 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
                     None
                 },
                 points: Some(points.iter().map(|p| p.map(round)).collect()),
+                suggested,
+                collides,
             },
         );
     }
@@ -267,6 +331,21 @@ pub(crate) fn checks(
             continue;
         };
         let subject = format!("{}/{}", h.id, bundle.id);
+        if !r.collides.is_empty() {
+            let names: Vec<String> = r.collides.iter().map(|o| cx.name(o).to_owned()).collect();
+            findings.add(
+                "harness.route-collides",
+                Severity::Info,
+                &subject,
+                format!(
+                    "{}: {} passes through {}",
+                    h.name,
+                    bundle.id,
+                    super::harness::listed(&names)
+                ),
+                [h.id.as_str()],
+            );
+        }
         if let (Some(typed), Some(routed_mm)) = (bundle.length_mm, r.routed_mm)
             && (typed - routed_mm).abs() > MISMATCH * routed_mm
         {

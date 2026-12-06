@@ -420,3 +420,81 @@ fn routes_and_poses_are_refused_out_of_bounds() {
     .unwrap();
     assert!(cleared["harnesses"][0]["bundles"][0].get("route").is_none());
 }
+
+fn suggestion(view: &Value) -> Vec<[f64; 3]> {
+    serde_json::from_value(view["harnesses"][0]["bundles"][0]["suggestedMm"].clone())
+        .expect("a suggestion")
+}
+
+fn collides(view: &Value) -> Vec<String> {
+    view["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "harness.route-collides")
+        .map(|f| f["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_unrouted_bundle_suggests_exit_legs_when_the_run_between_them_is_clear() {
+    // TOP sits 50 mm over BASE: both legs are 10 mm along the datum normals, and the run
+    // between them clears both boards.
+    let (doc, sources) = routed(json!([]));
+    let v = view(&doc, &sources);
+    assert_eq!(
+        suggestion(&v),
+        vec![[125.0, -105.0, 10.0], [125.0, -105.0, 38.4]]
+    );
+    assert_eq!(
+        v["harnesses"][0]["bundles"][0]["routedMm"],
+        Value::Null,
+        "a suggestion has no length (D55)"
+    );
+    let (routed_doc, sources) = routed(
+        json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": detour() }]),
+    );
+    assert_eq!(
+        view(&routed_doc, &sources)["harnesses"][0]["bundles"][0]["suggestedMm"],
+        Value::Null
+    );
+}
+
+#[test]
+fn a_suggestion_goes_round_a_board_in_the_way_and_using_it_collides_with_nothing() {
+    // TOP under BASE: its back-side J1 faces down, away from BASE J1, which faces up.
+    let (doc, sources) = routed(json!([{ "op": "set-pose", "id": "top", "pose": { "z": -50 } }]));
+    let v = view(&doc, &sources);
+    let s = suggestion(&v);
+    assert_eq!(s.first(), Some(&[125.0, -105.0, 10.0]));
+    assert_eq!(s.last(), Some(&[125.0, -105.0, -61.6]));
+    assert!(s.len() >= 3 && s.len() <= 8, "{s:?}");
+    let route: Vec<Value> = s
+        .iter()
+        .map(|p| json!({ "x": p[0], "y": p[1], "z": p[2] }))
+        .collect();
+    let used = apply(
+        &doc,
+        json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": route }]),
+    )
+    .unwrap();
+    assert!(collides(&view(&used, &sources)).is_empty());
+}
+
+#[test]
+fn a_route_through_a_board_is_listed_once_per_bundle() {
+    // Up past TOP and back down onto its back-side J1: the first run goes through TOP.
+    let over = json!([{ "x": 125, "y": -105, "z": 60 }]);
+    let (doc, sources) = routed(
+        json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": over }]),
+    );
+    let found = collides(&view(&doc, &sources));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("BASE to TOP: b1 passes through "),
+        "{found:?}"
+    );
+    let (straight, sources) =
+        routed(json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] }]));
+    assert!(collides(&view(&straight, &sources)).is_empty());
+}

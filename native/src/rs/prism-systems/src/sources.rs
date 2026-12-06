@@ -472,7 +472,10 @@ fn board_interface(
         thickness_mm: si.board_thickness_mm,
         body_box: si.board_outline_mm.map(|o| {
             let t = si.board_thickness_mm.unwrap_or(0.0);
-            ([o.min_mm[0], o.min_mm[1], -t], [o.max_mm[0], o.max_mm[1], 0.0])
+            (
+                [o.min_mm[0], o.min_mm[1], -t],
+                [o.max_mm[0], o.max_mm[1], 0.0],
+            )
         }),
     }
 }
@@ -589,6 +592,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors,
         device_errors: Vec::new(),
         thickness_mm: None,
+        body_box: None,
     }
 }
 
