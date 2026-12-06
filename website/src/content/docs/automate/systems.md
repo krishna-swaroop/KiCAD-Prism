@@ -251,6 +251,12 @@ The body frame is right-handed: X right, Y up, Z out of the top copper, millimet
 
 `status` is `pending` (HTTP 202 with `Retry-After`) while a board's bundle or a device's model conversion is under way; those bodies have `model: null` until then. A package is listed as a body of its own, followed by its release's frozen scene; a release without one lists only the package.
 
+## Sheet layout and parents
+
+The sheet layout (`set-layout`) is the engine's to store, never to read. Arrange writes each item's corner and, in `ports`, pin sides top to bottom: `{ "left": [...], "right": [...] }`. It does this for every pin of a package sheet, and for a symbol's exported pins when a parent sheet has arranged this system's package. A pin not listed takes its side from its partner.
+
+`GET /api/v1/systems/{id}/parents` (`list_system_parents`) lists the systems you can see that place this one as a package: `systemId`, `name`, the package `occurrence`, and its `ports` there, or `null` when that sheet was never arranged. Arrange puts each export's label on the side and in the order of the first parent with `ports`. A connector that is mated or harnessed keeps the side its partner gives.
+
 ## When a write is refused
 
 Nothing is stored when any op is refused. The answer says which op and why:

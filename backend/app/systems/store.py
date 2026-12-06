@@ -248,6 +248,32 @@ class SystemStore:
             ).fetchall()
         return [_release(row) for row in rows]
 
+    def parents(self, role: Role, system_id: str) -> list[dict[str, Any]]:
+        """Every visible system whose document places ``system_id`` as a package, by name: the package
+        occurrence and the pin sides and order its sheet stores (S5), or None when Arrange never set them."""
+        with self._connect() as conn:
+            self._visible(conn, role, system_id)
+            rows = conn.execute(
+                f"""
+                SELECT s.id, s.name, s.document FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
+                WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
+                  AND s.document->'occurrences' @> %(placed)s
+                ORDER BY s.name, s.id
+                """,
+                {"placed": Jsonb([{"kind": "package", "source": {"systemId": system_id}}]),
+                 **policy.folder_visibility_params(role)},
+            ).fetchall()
+        out = []
+        for row in rows:
+            document = dict(row["document"] or {})
+            layout = document.get("layout") or {}
+            for occ in document.get("occurrences") or []:
+                if occ.get("kind") == "package" and (occ.get("source") or {}).get("systemId") == system_id:
+                    ports = (layout.get(occ["id"]) or {}).get("ports")
+                    out.append({"systemId": row["id"], "name": row["name"], "occurrence": occ["id"],
+                                "ports": ports if isinstance(ports, dict) else None})
+        return out
+
     def release_view(self, role: Role, system_id: str, number: int) -> dict[str, Any] | None:
         """The view release ``number`` froze; None when there is no such release."""
         with self._connect() as conn:

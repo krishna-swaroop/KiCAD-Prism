@@ -13,6 +13,8 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
+from psycopg.types.json import Jsonb
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core import errors  # noqa: E402
@@ -81,6 +83,30 @@ class SystemStoreTests(_Postgres):
             self.store.read("designer", hidden["id"])
         with self.assertRaises(errors.NotFound):
             self.store.create("designer", name="X", folder_id=self.admin_folder, actor=ACTOR, actor_type="session")
+
+    def test_parents_are_the_visible_systems_that_place_it_with_their_pin_order(self) -> None:
+        inner = self.store.create("designer", name="EPS", folder_id=None, actor=ACTOR, actor_type="session")
+        top = self.store.create("designer", name="Top", folder_id=None, actor=ACTOR, actor_type="session")
+        bare = self.store.create("designer", name="Bare", folder_id=None, actor=ACTOR, actor_type="session")
+        hidden = self.store.create("admin", name="Secret", folder_id=self.admin_folder, actor=ACTOR,
+                                   actor_type="session")
+        package = lambda occ: {"id": occ, "name": occ.upper(), "kind": "package",
+                               "source": {"systemId": inner["id"], "release": 1}}
+        ports = {"left": ["PWR"], "right": ["CAN", "DBG"]}
+        documents = {top["id"]: {"occurrences": [package("eps")], "layout": {"eps": {"x": 0, "y": 0, "ports": ports}}},
+                     bare["id"]: {"occurrences": [package("eps")]},
+                     hidden["id"]: {"occurrences": [package("eps")]}}
+        with self.scratch.connect() as conn:
+            for system_id, document in documents.items():
+                conn.execute("UPDATE ws_systems SET document = document || %s WHERE id = %s",
+                             (Jsonb(document), system_id))
+            conn.commit()
+        self.assertEqual(self.store.parents("designer", inner["id"]), [
+            {"systemId": bare["id"], "name": "Bare", "occurrence": "eps", "ports": None},
+            {"systemId": top["id"], "name": "Top", "occurrence": "eps", "ports": ports},
+        ])
+        self.assertEqual(len(self.store.parents("admin", inner["id"])), 3)
+        self.assertEqual(self.store.parents("designer", top["id"]), [])
 
     def test_ops_bump_the_revision_audit_the_batch_and_announce_it(self) -> None:
         system = self.store.create("designer", name="S", folder_id=None, actor=ACTOR, actor_type="session")

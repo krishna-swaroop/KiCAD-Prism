@@ -40364,6 +40364,56 @@
         "title": "SystemPage",
         "type": "object"
       },
+      "SystemParent": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "string"
+          },
+          "ports": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemPortOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "name",
+          "occurrence",
+          "ports"
+        ],
+        "title": "SystemParent",
+        "type": "object"
+      },
+      "SystemParentPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemParent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemParentPage",
+        "type": "object"
+      },
       "SystemPart": {
         "properties": {
           "footprint": {
@@ -40450,6 +40500,30 @@
           "items"
         ],
         "title": "SystemParts",
+        "type": "object"
+      },
+      "SystemPortOrder": {
+        "properties": {
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left",
+            "type": "array"
+          },
+          "right": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Right",
+            "type": "array"
+          }
+        },
+        "required": [
+          "left",
+          "right"
+        ],
+        "title": "SystemPortOrder",
         "type": "object"
       },
       "SystemRelease": {
@@ -72249,6 +72323,49 @@
           }
         },
         "summary": "Apply a batch of ops to a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/parents": {
+      "get": {
+        "description": "Every system you can see whose current document places this one as a package, by name, with how its\nsheet orders the package's pins. Arrange uses it to line export labels up with those pins (S5).",
+        "operationId": "list_system_parents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemParentPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the systems that place a system as a package",
         "tags": [
           "systems"
         ]
