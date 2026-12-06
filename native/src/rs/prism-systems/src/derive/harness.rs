@@ -656,9 +656,13 @@ impl Pass<'_, '_, '_> {
             signal: wire.signal.clone().unwrap_or_else(|| signal(pa, pb)),
             signal_typed: wire.signal.is_some(),
             net,
-            awg: wire.awg,
+            // A wire without its own gauge or type takes the harness defaults.
+            awg: wire.awg.or(h.defaults.awg),
             colour: wire.colour.clone(),
-            wire_type: wire.wire_type.clone(),
+            wire_type: wire
+                .wire_type
+                .clone()
+                .or_else(|| h.defaults.wire_type.clone()),
             cable: cables::wire_cable(h, wire),
             length_source: source(&self.lengths, path.as_deref()),
             route: path,

@@ -19,6 +19,11 @@ impl<'a> Findings<'a> {
         }
     }
 
+    /// Whether someone accepted the finding with this key.
+    pub(crate) fn is_accepted(&self, key: &str) -> bool {
+        self.accepted.contains_key(key)
+    }
+
     /// Add a finding unless one with the same key is already there.
     pub(crate) fn add<I, S>(
         &mut self,

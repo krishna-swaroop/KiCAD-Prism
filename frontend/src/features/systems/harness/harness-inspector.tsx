@@ -181,12 +181,13 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           </>
         ) : null}
         <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} disabled={!canEdit}
+          placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
           onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
         <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} disabled={!canEdit}
           onChange={(base) => colour(base, wire.colour?.stripe ?? null)} />
         <Choice label="Stripe" value={wire.colour?.stripe} options={WIRE_COLOURS} disabled={!canEdit || !wire.colour}
           onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
-        <Field label="Type" value={wire.type} disabled={!canEdit}
+        <Field label="Type" value={wire.type} placeholder={harness.defaults?.type} disabled={!canEdit}
           onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
         <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
       </section>

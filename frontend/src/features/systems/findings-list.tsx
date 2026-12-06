@@ -19,7 +19,7 @@ export function acceptFindingOps(key: string, note: string | null): Record<strin
   return note === null ? [{ op: "unaccept-finding", key }] : [{ op: "accept-finding", key, note }];
 }
 
-function NoteField({ onSubmit, onCancel }: { onSubmit: (note: string) => Promise<boolean>; onCancel: () => void }) {
+export function NoteField({ onSubmit, onCancel }: { onSubmit: (note: string) => Promise<boolean>; onCancel: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async () => {

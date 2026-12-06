@@ -73,3 +73,23 @@ fn no_recorded_case_has_a_per_pin_key_for_a_grouped_finding() {
     }
     assert!(seen > 0);
 }
+
+#[test]
+fn an_accepted_renamed_pin_leaves_the_grouped_finding() {
+    let (mut doc, sources, _) = case("opposite");
+    let view = json!(prism_systems::view(&document(&doc), &sources));
+    let a = &view["connections"][0]["pins"][0]["a"];
+    let key = format!(
+        "mate.pin-renamed:m1/{}/{}",
+        view["connections"][0]["a"]["conn"].as_str().unwrap(),
+        a["number"].as_str().unwrap()
+    );
+    doc["acceptedFindings"] =
+        json!([{ "key": key, "note": "same signal", "by": "ana", "at": "2026-12-07T00:00:00Z" }]);
+    let (found, _) = net_name_findings(&doc, &sources);
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("m1: 119 pins join nets with different names: "),
+        "{message}"
+    );
+}

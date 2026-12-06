@@ -7,9 +7,8 @@ import { Switch } from "@/components/ui/switch";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type {
-  DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
+  DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence,
 } from "./api";
-import { traceId } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
 import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties";
@@ -17,7 +16,8 @@ import { ExportProperties } from "./export-properties";
 import { FindingsList } from "./findings-list";
 import { PoseFields } from "./pose-fields";
 import { PathwayList } from "./pathway-list";
-import { NameField, PinNumber } from "./port-parts";
+import { NameField } from "./port-parts";
+import { MatePinTable } from "./mate-pin-table";
 import { SubportProperties } from "./subport-properties";
 
 function sourceText(occurrence: ViewOccurrence): string {
@@ -84,27 +84,13 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect
   );
 }
 
-/** Both pins are on nets, and the nets' short names differ. */
-export function renamed(a: ViewPin, b: ViewPin): boolean {
-  const name = (net: string | null) => (net ?? "").split("/").pop()!.toLowerCase();
-  return Boolean(a.net && b.net && !a.net.toLowerCase().startsWith("unconnected-") && !b.net.toLowerCase().startsWith("unconnected-")
-    && name(a.net) !== name(b.net));
-}
-
-function pinCells(pin: ViewPin | null): [string, string] {
-  return pin ? [pin.number, pin.net ?? ""] : ["", ""];
-}
-
 /** A b2b connection: its ends and basis, the pair data it used, and its pin table (§9 columns). */
-function ConnectionProperties({ connection, names, findings, pair, canEdit, onApply, onSelect }: {
+function ConnectionProperties({ connection, names, findings, pair, accepted, canEdit, onApply, onSelect }: {
   connection: ViewConnection; names: Map<string, string>; findings: ViewFinding[]; pair: ReactNode;
+  accepted: { key: string; note: string }[];
   canEdit: boolean; onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; onSelect: (id: string) => void;
 }) {
   const end = (e: ViewConnection["a"]) => `${names.get(e.occ) ?? e.occ} / ${e.conn}${e.subport ? ` / ${e.subport}` : ""}`;
-  const rows: { status: string; a: ViewPin | null; b: ViewPin | null }[] = [
-    ...connection.pins.map((row) => ({ status: renamed(row.a, row.b) ? "renamed" : "mapped", a: row.a, b: row.b })),
-    ...connection.unpaired.map((u) => ({ status: "unpaired", a: u.side === "a" ? u.pin : null, b: u.side === "b" ? u.pin : null })),
-  ];
   return (
     <div className="space-y-4">
       <DefinitionRows rows={[
@@ -120,38 +106,7 @@ function ConnectionProperties({ connection, names, findings, pair, canEdit, onAp
       </section>
       <section className="space-y-1.5">
         <Heading>{`Pins · ${connection.pins.length} mapped`}</Heading>
-        {rows.length > 0 ? (
-        <table className="w-full table-fixed text-xs">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th className="w-10 font-medium">A</th>
-              <th className="font-medium">Net</th>
-              <th className="w-10 font-medium">B</th>
-              <th className="font-medium">Net</th>
-              <th className="w-16 font-medium">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {rows.map((row) => {
-              const [an, anet] = pinCells(row.a);
-              const [bn, bnet] = pinCells(row.b);
-              return (
-                <tr key={`${row.status}:${an}:${bn}`} className="align-top">
-                  <td className="py-1 font-mono">
-                    <PinNumber number={an} onTrace={(n) => onSelect(traceId(connection.a.occ, connection.a.conn, n))} />
-                  </td>
-                  <td className="truncate py-1" title={anet}>{anet}</td>
-                  <td className="py-1 font-mono">
-                    <PinNumber number={bn} onTrace={(n) => onSelect(traceId(connection.b.occ, connection.b.conn, n))} />
-                  </td>
-                  <td className="truncate py-1" title={bnet}>{bnet}</td>
-                  <td className={row.status === "mapped" ? "py-1 text-muted-foreground" : "py-1 text-warning"}>{row.status}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        ) : null}
+        <MatePinTable connection={connection} accepted={accepted} canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
       </section>
       <FindingsList findings={findings} canEdit={canEdit} onApply={onApply} />
     </div>
@@ -252,7 +207,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
             placement={view?.placement} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}
-            onSelect={onSelect}
+            onSelect={onSelect} accepted={document.acceptedFindings ?? []}
             pair={<MatePair key={connection.id} connection={connection} a={portOf(connection.a.occ, connection.a.conn)?.part ?? null}
               b={portOf(connection.b.occ, connection.b.conn)?.part ?? null} canPair={canPair}
               offer={offerPair === connection.id} onOffered={onPairOffered} onSaved={onCatalogChanged} />} />
