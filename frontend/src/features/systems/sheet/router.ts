@@ -8,8 +8,10 @@ import type { Point, Side } from "./geometry";
 
 const GRID = 1.27;
 const PITCH = 2.54;
-/** How far round the ends the search may wander, in millimetres. */
-const MARGIN = 38.1;
+/** How far round the ends the search may wander at first, in millimetres; a failed search retries wider. */
+export const MARGIN = 38.1;
+/** Grid states one search may expand before it gives up: bounds the cost on a big page. */
+const BUDGET = 400_000;
 /** Walls grow by this much: wires may pass one grid step from a body, never on its edge. */
 const CLEAR = 0.6;
 const BEND = 6;
@@ -66,8 +68,12 @@ class Heap {
   }
 }
 
-/** The route from `a` to `b` round `walls`, or null when the window has none. Marks its cells in `used`. */
-export function routeAround(a: { end: Point; side: Side }, b: { end: Point; side: Side }, walls: Box[], used: Used): Point[] | null {
+/**
+ * The route from `a` to `b` round `walls` inside a window `margin` round the ends, or null when
+ * the window has none or the search runs past its budget. Marks its cells in `used`.
+ */
+export function routeAround(a: { end: Point; side: Side }, b: { end: Point; side: Side }, walls: Box[], used: Used,
+  margin = MARGIN): Point[] | null {
   const cell = (v: number) => Math.round(v / GRID);
   const outward = (p: { end: Point; side: Side }) => {
     const x = p.end.x + (p.side === "right" ? PITCH : -PITCH);
@@ -75,10 +81,10 @@ export function routeAround(a: { end: Point; side: Side }, b: { end: Point; side
   };
   const s1 = outward(a);
   const s2 = outward(b);
-  const i0 = cell(Math.min(s1.x, s2.x) - MARGIN);
-  const j0 = cell(Math.min(s1.y, s2.y) - MARGIN);
-  const W = cell(Math.max(s1.x, s2.x) + MARGIN) - i0 + 1;
-  const H = cell(Math.max(s1.y, s2.y) + MARGIN) - j0 + 1;
+  const i0 = cell(Math.min(s1.x, s2.x) - margin);
+  const j0 = cell(Math.min(s1.y, s2.y) - margin);
+  const W = cell(Math.max(s1.x, s2.x) + margin) - i0 + 1;
+  const H = cell(Math.max(s1.y, s2.y) + margin) - j0 + 1;
   const blocked = new Uint8Array(W * H);
   for (const box of walls) {
     const lo = [Math.ceil((box.x - CLEAR) / GRID) - i0, Math.ceil((box.y - CLEAR) / GRID) - j0];
@@ -102,7 +108,10 @@ export function routeAround(a: { end: Point; side: Side }, b: { end: Point; side
   dist[k0] = 0;
   heap.push(h(start[0], start[1]), k0);
   let found = -1;
+  let expanded = 0;
   while (heap.size) {
+    expanded += 1;
+    if (expanded > BUDGET) return null;
     const k = heap.pop();
     const d = k % 4;
     const c = (k - d) / 4;

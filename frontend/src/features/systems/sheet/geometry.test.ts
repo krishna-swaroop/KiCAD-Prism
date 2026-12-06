@@ -230,6 +230,22 @@ describe("routing round bodies", () => {
   });
 });
 
+describe("far ends", () => {
+  it("routes round a body taller than the first search window", () => {
+    const g = sheetGeometry({ layout: { obc: { x: 25.4, y: 50.8 }, mid: { x: 76.2, y: 0 }, eps: { x: 152.4, y: 50.8 } } },
+      view([occurrence("obc", ["J1"]), occurrence("mid", Array.from({ length: 96 }, (_, i) => `P${i + 1}`)), occurrence("eps", ["J1"])],
+        [mate("m1", ["obc", "J1"], ["eps", "J1"])]));
+    const [wire] = g.wires;
+    expect(wire.blocked).toBeFalsy();
+    const mid = g.items.find((i) => i.id === "mid")!;
+    const inside = (p: { x: number; y: number }) => p.x > mid.x && p.x < mid.x + mid.w && p.y > mid.y && p.y < mid.y + mid.h;
+    for (let k = 1; k < wire.points.length; k += 1) {
+      const [p, q] = [wire.points[k - 1], wire.points[k]];
+      for (let t = 0; t <= 1; t += 0.02) expect(inside({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })).toBe(false);
+    }
+  });
+});
+
 describe("suggested mates", () => {
   it("draws a suggestion as a ghost wire between the pin ends and hit-tests it by key", () => {
     const suggestion = { key: "sug:eps/J1~obc/J1", a: { occ: "eps", conn: "J1" }, b: { occ: "obc", conn: "J1" },
@@ -280,6 +296,34 @@ describe("harness blocks", () => {
         expect(p.x === q.x || p.y === q.y).toBe(true);
       }
     }
+  });
+
+  it("faces each port with no stored side towards what it binds, and seats an unplaced block between its ends", () => {
+    // eps's pin sits left of obc's: the default (first left) would wrap e1 round the block.
+    const g = sheetGeometry({
+      layout: { obc: { x: 127, y: 50.8 }, eps: { x: 25.4, y: 50.8 } },
+      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
+    }, view(boards));
+    const block = g.blocks[0];
+    expect(Object.fromEntries(block.ports.map((p) => [p.end, p.side]))).toEqual({ e1: "right", e2: "left" });
+    const [obc, eps] = g.items;
+    const ends = [obc, eps].map((i) => i.pins[0].end.x);
+    expect(block.x).toBeGreaterThan(Math.min(...ends));
+    expect(block.x + block.w).toBeLessThan(Math.max(...ends));
+    for (const item of g.items) {
+      const apart = block.x + block.w <= item.x || item.x + item.w <= block.x || block.y + block.h <= item.y || item.y + item.h <= block.y;
+      expect(apart).toBe(true);
+    }
+    expect(g.links.every((l) => !l.blocked)).toBe(true);
+  });
+
+  it("keeps a block the author placed where it is", () => {
+    const g = sheetGeometry({
+      layout: { obc: { x: 127, y: 50.8 }, eps: { x: 25.4, y: 50.8 }, h1: { x: 200, y: 100 } },
+      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
+    }, view(boards));
+    expect([g.blocks[0].x, g.blocks[0].y]).toEqual([200, 100]);
+    expect(g.blocks[0].ports.every((p) => p.side === "left")).toBe(true);
   });
 
   it("keeps a link's dragged turn and starts it at the export label when the binding is exported", () => {

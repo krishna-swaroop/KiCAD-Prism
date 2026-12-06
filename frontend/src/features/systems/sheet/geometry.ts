@@ -9,7 +9,10 @@
 import { connectorKey, snap } from "../api";
 import { harnessBlocks, labelTip, sourceOf, type SheetBlock, type SheetLink, type Source } from "./blocks";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
-import { longestVertical, markUsed, routeAround, type Box, type Used } from "./router";
+import { longestVertical, MARGIN, markUsed, routeAround, type Box, type Used } from "./router";
+
+/** Search windows round a wire's ends, tried in turn (S3). */
+const WINDOWS = [MARGIN, 2 * MARGIN, 4 * MARGIN];
 import type { ConnectionEnd, DocumentSubport, SystemDocument, SystemView, ViewConnection, ViewOccurrence } from "../api";
 
 export type { SheetBus, SheetEntry, SheetGroup };
@@ -58,6 +61,8 @@ export interface SheetWire {
   status: string;
   /** Where the wire turns across: dragging that run sideways moves it. */
   turnX: number;
+  /** No path round the bodies: drawn on its lane, marked. */
+  blocked?: boolean;
 }
 
 /** A suggested mate (D28), drawn as a ghosted wire until accepted or dismissed. */
@@ -237,22 +242,23 @@ export function laneRoutes(pairs: [{ end: Point; side: Side }, { end: Point; sid
 
 /**
  * Routes round symbol bodies, blocks and buses (HB-2b): each wire the author never shaped
- * takes the cheapest orthogonal path that keeps off other wires' lines; a shaped wire keeps
- * the classic route at its turn, and one with no way round falls back to its lane.
+ * takes the cheapest orthogonal path that keeps off other wires' lines, searching a window
+ * round its ends that doubles twice when it finds none (S3); a shaped wire keeps the classic
+ * route at its turn. One with no way round falls back to its lane, marked `blocked`.
  */
 function routeAll(pairs: [{ end: Point; side: Side }, { end: Point; side: Side }][], fixed: (number | undefined)[],
-  walls: Box[]): { points: Point[]; turnX: number }[] {
+  walls: Box[]): { points: Point[]; turnX: number; blocked?: boolean }[] {
   const lanes = laneRoutes(pairs, fixed);
   const used: Used = new Map();
   for (const [i, lane] of lanes.entries()) if (fixed[i] !== undefined) markUsed(lane.points, used);
   return pairs.map(([a, b], i) => {
     if (fixed[i] !== undefined) return lanes[i];
-    const points = routeAround(a, b, walls, used);
-    if (!points) {
-      markUsed(lanes[i].points, used);
-      return lanes[i];
+    for (const margin of WINDOWS) {
+      const points = routeAround(a, b, walls, used, margin);
+      if (points) return { points, turnX: longestVertical(points) };
     }
-    return { points, turnX: longestVertical(points) };
+    markUsed(lanes[i].points, used);
+    return { ...lanes[i], blocked: true };
   });
 }
 
@@ -368,7 +374,17 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const hierLabels = labels(document, pins, branches);
   for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
 
-  const blocks = harnessBlocks(document, (id, index) => origin(document, id, index), occurrences.length);
+  const isStored = (id: string) => {
+    const at = document.layout?.[id];
+    return Boolean(at && typeof at.x === "number" && typeof at.y === "number");
+  };
+  const blocks = harnessBlocks(document, (id, index) => origin(document, id, index), occurrences.length, {
+    stored: isStored,
+    source: (e) => (e.occ && e.conn
+      ? sourceOf({ occ: e.occ, conn: e.conn, subport: e.subport }, pins, branches, hierLabels)?.end ?? null
+      : null),
+    walls,
+  });
   walls.push(...blocks.map(body));
   const linked = blocks.flatMap((block) => block.ports.flatMap((port) => {
     const end = document.harnesses?.find((h) => h.id === port.harness)?.ends.find((e) => e.id === port.end);
@@ -395,10 +411,10 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];
   placed.forEach((p, i) => {
-    const { points, turnX } = routes[i];
+    const { points, turnX, blocked } = routes[i];
     const mark = shapeOf(p)?.mark;
     if (p.kind === "wire") {
-      wires.push({ id: p.c.id, points, mark: mark ? nearestOn(points, mark) : markOf(points), status: p.c.status, turnX });
+      wires.push({ id: p.c.id, points, mark: mark ? nearestOn(points, mark) : markOf(points), status: p.c.status, turnX, blocked });
     } else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
   });
   const links: SheetLink[] = linked.map((l, i) => ({
