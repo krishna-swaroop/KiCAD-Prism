@@ -145,8 +145,19 @@ def harness_mpns(document: Mapping[str, Any]) -> list[str]:
 
 
 def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> dict[str, Any]:
-    """A stored release as the engine's ``SystemRelease``: its frozen exports and what it contains."""
-    return {"exports": [{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}
+    """A stored release as the engine's ``SystemRelease``: its frozen exports and what it contains.
+
+    A release made before F20 has no export ``path``; it gets its end's occurrence name from the
+    stored view, one level deep."""
+    names = {o.get("id"): o.get("name") for o in view.get("occurrences") or []}
+
+    def path(export: Mapping[str, Any]) -> list[str]:
+        if export.get("path") is not None:
+            return list(export["path"])
+        name = names.get((export.get("end") or {}).get("occ"))
+        return [str(name)] if name else []
+
+    return {"exports": [{**{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}, "path": path(export)}
                         for export in view.get("exports") or []],
             "contains": sorted(set(contains))}
 

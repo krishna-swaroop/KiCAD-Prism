@@ -489,6 +489,7 @@ impl Pass<'_, '_, '_> {
                 .unwrap_or_default(),
             conn: end.conn.clone().unwrap_or_default(),
             subport: end.subport.clone(),
+            path: conn.map(|c| c.path.clone()).unwrap_or_default(),
             side: side.name(),
             status,
             mpn: conn.and_then(|c| c.mpn.clone()).filter(|m| !m.is_empty()),

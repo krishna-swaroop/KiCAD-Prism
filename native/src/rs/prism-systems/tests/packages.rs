@@ -162,7 +162,9 @@ fn a_package_nested_two_levels_flattens_to_the_same_chain() {
         "layout3d": { "inner": { "x": -5.0, "y": 7.0, "z": 2.0, "rx": 30.0, "ry": 0.0, "rz": -30.0 } },
         "exports": [export("OUTER", "inner", "MEZZ")],
     });
-    freeze(&mid, &mut sources, "sys_mid@1");
+    let frozen = freeze(&mid, &mut sources, "sys_mid@1");
+    // F20: the port remembers where it comes from, outermost first, through both releases.
+    assert_eq!(frozen["stored"]["exports"][0]["path"], json!(["INNER", "TOP"]));
     let v = view(&parent("sys_mid", "OUTER"), &sources);
     assert_eq!(placed(&v, "pkg")["source"], "mate");
     assert_pose(&v, "pkg", &direct().then(&q2.then(&q).inverse()));

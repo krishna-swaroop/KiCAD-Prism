@@ -280,6 +280,7 @@ pub fn connectors(
                 bottom: g.side == "bottom",
             }),
             body_datum: None,
+            path: Vec::new(),
         };
         crate::connector::put(&mut found, connector);
     }
