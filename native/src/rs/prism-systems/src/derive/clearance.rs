@@ -20,9 +20,11 @@
 //! them. A suggestion is never a route and has no length (D55) until an author uses it.
 //!
 //! **Collision.** A routed bundle's polyline (anchors and waypoints) passes through a body
-//! when one of its segments enters the body's box shrunk by `TOUCH_MM`. The first segment
-//! ignores the body of the `a` end's occurrence and the last one that of the `b` end's, since
-//! a connector may sit inside its own body's box.
+//! when one of its segments enters the body's box shrunk by `TOUCH_MM`. A connector may sit
+//! inside its own body's box (a recessed one in a device): when the `a` anchor is inside the
+//! `a` end's body, the first segment ignores that body, and likewise the last segment at `b`.
+//! An anchor outside its body (a board connector above the board) ignores nothing, so a route
+//! that dives back through its own board is caught.
 
 use crate::pose::{Pose, Vec3};
 use std::cmp::Reverse;
@@ -313,8 +315,10 @@ pub(crate) fn collisions<'a>(
         .filter(|body| {
             let inner = body.aabb.grown(-TOUCH_MM);
             points.windows(2).enumerate().any(|(i, w)| {
-                let own = (i == 0 && a_occ == Some(body.occ.as_str()))
-                    || (i == last && b_occ == Some(body.occ.as_str()));
+                let inside = |occ: Option<&str>, at: Vec3| {
+                    occ == Some(body.occ.as_str()) && inner.contains(at)
+                };
+                let own = (i == 0 && inside(a_occ, w[0])) || (i == last && inside(b_occ, w[1]));
                 !own && inner.crosses(w[0], w[1])
             })
         })
@@ -396,7 +400,15 @@ mod tests {
         let bodies = [slab()];
         let through = [[0.0, 0.0, 5.0], [0.0, 0.0, -10.0]];
         assert_eq!(collisions(&through, &bodies, None, None), vec!["board"]);
-        assert!(collisions(&through, &bodies, Some("board"), None).is_empty());
+        // A connector above its own board still collides when the route dives through it.
+        assert_eq!(
+            collisions(&through, &bodies, Some("board"), None),
+            vec!["board"]
+        );
+        // One recessed inside its own body leaves it without a finding.
+        let recessed = [[0.0, 0.0, -0.8], [0.0, 0.0, 10.0]];
+        assert!(collisions(&recessed, &bodies, Some("board"), None).is_empty());
+        assert_eq!(collisions(&recessed, &bodies, None, None), vec!["board"]);
         let over = [[0.0, 0.0, 5.0], [80.0, 0.0, 5.0], [80.0, 0.0, -10.0]];
         assert!(collisions(&over, &bodies, None, None).is_empty());
         let grazing = [[-60.0, 0.0, -0.2], [60.0, 0.0, -0.2]];
