@@ -1,0 +1,92 @@
+# Review a KiCad pull request with Prism on Forgejo Actions.
+#
+# Place this file at `.forgejo/workflows/prism-design-review.yml` in your KiCad
+# repository (or `.github/workflows/prism-design-review.yml` when the repository
+# has no `.forgejo/workflows/` directory).
+#
+# The project must already be registered in Prism. Configure these repository
+# settings before enabling the workflow:
+#
+#   Variable PRISM_URL      Prism's origin, for example https://prism.example.com
+#   Variable PRISM_PROJECT  The project id Prism shows for this repository
+#   Secret   PRISM_TOKEN    A personal access token with api:read and
+#                           design:write (add comments:write if posting comments)
+#
+# `PRISM_SDK_REF` pins the SDK and CLI. Use a release tag or a full commit sha
+# in a real workflow; `main` follows the branch and can change between runs.
+#
+# Runner & Action notes for Forgejo:
+# - Set `runs-on` to a label advertised by your Forgejo Runner (for example
+#   `docker` or `ubuntu-latest`) whose job container provides Python 3.12 and git.
+# - Upstream GitHub `actions/upload-artifact@v4` does not work with Forgejo's
+#   artifact API; use Forgejo's patched v4 (`https://code.forgejo.org/forgejo/upload-artifact@v4`)
+#   or `v3`.
+# - Pull requests from external forks do not receive repository secrets on the
+#   `pull_request` trigger, avoiding credential exposure to untrusted code. Keep
+#   this workflow on `pull_request` (never `pull_request_target`) and verify
+#   whether Prism can fetch fork heads before relying on fork-PR runs.
+
+name: Prism design review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  PRISM_SDK_REF: main
+  PRISM_PROJECT: ${{ vars.PRISM_PROJECT }}
+
+jobs:
+  design-review:
+    runs-on: docker
+    steps:
+      - name: Check out the pull request
+        uses: https://data.forgejo.org/actions/checkout@v4
+        with:
+          # The comparison needs both the base and the head commit.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: https://data.forgejo.org/actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the Prism SDK and CLI
+        run: >-
+          pip install
+          "kicad-prism @ git+https://github.com/krishna-swaroop/KiCAD-Prism@${PRISM_SDK_REF}#subdirectory=sdk/python"
+
+      - name: Sync the project from its remote
+        env:
+          PRISM_URL: ${{ vars.PRISM_URL }}
+          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
+        run: prism sync "$PRISM_PROJECT" --wait
+
+      - name: Compare the base and head revisions
+        env:
+          PRISM_URL: ${{ vars.PRISM_URL }}
+          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          prism compare "$PRISM_PROJECT" "$BASE_SHA" "$HEAD_SHA"
+          --wait --json > comparison.json
+
+      - name: Export the head revision's BOM
+        env:
+          PRISM_URL: ${{ vars.PRISM_URL }}
+          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          prism bom "$PRISM_PROJECT" --revision "$HEAD_SHA"
+          --csv > bom.csv
+
+      - name: Upload the review artifacts
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: prism-design-review
+          path: |
+            comparison.json
+            bom.csv
