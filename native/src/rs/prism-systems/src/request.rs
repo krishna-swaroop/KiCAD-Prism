@@ -46,6 +46,10 @@ enum Operation {
         document: String,
         sources: Sources,
         pin: String,
+        /// The frozen views of the releases packages pin, at any depth (`systemId@release`),
+        /// so the trace goes on inside them.
+        #[serde(default)]
+        frozen: std::collections::BTreeMap<String, crate::trace::FrozenView>,
     },
     Changes {
         document: String,
@@ -136,10 +140,14 @@ pub fn run(request: Value) -> Result<Value, InputError> {
             document: doc,
             sources,
             pin,
-        } => match view::trace(&document(&doc, "document")?, &sources, &pin) {
-            Some(trace) => json!({ "kind": "trace", "trace": trace }),
-            None => json!({ "kind": "trace" }),
-        },
+            frozen,
+        } => {
+            match crate::trace::trace_within(&document(&doc, "document")?, &sources, &pin, &frozen)
+            {
+                Some(trace) => json!({ "kind": "trace", "trace": trace }),
+                None => json!({ "kind": "trace" }),
+            }
+        }
         Operation::Changes {
             document: doc,
             sources,

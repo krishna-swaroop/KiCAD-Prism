@@ -167,6 +167,39 @@ def release_exports(view: Mapping[str, Any], contains: Iterable[str] = (),
     return made
 
 
+def _pin(pin: Mapping[str, Any]) -> dict[str, Any]:
+    return {"number": str(pin.get("number")), **{k: pin.get(k) for k in ("name", "type", "net")}}
+
+
+def _end(end: Mapping[str, Any]) -> dict[str, Any]:
+    out = {"occ": end["occ"], "conn": end["conn"]}
+    return {**out, "subport": end["subport"]} if end.get("subport") else out
+
+
+def frozen_view(view: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored release view cut to what the engine's trace reads (``SystemFrozenView``)."""
+    def wire_end(e: Mapping[str, Any]) -> dict[str, Any]:
+        return {"end": e["end"], "occ": e.get("occ") or "", "conn": e.get("conn") or "",
+                "termination": e.get("termination"), "pin": _pin(e["pin"]) if e.get("pin") else None}
+
+    return {
+        "occurrences": [{"id": o["id"], "name": o["name"], "kind": o["kind"],
+                         "source": {k: v for k, v in (o.get("source") or {}).items() if v is not None},
+                         "connectors": [{"name": c["name"], "pins": [_pin(p) for p in c.get("pins") or []]}
+                                        for c in o.get("connectors") or []]}
+                        for o in view.get("occurrences") or []],
+        "connections": [{"id": c["id"], "a": _end(c["a"]), "b": _end(c["b"]),
+                         "pins": [{"a": _pin(r["a"]), "b": _pin(r["b"])} for r in c.get("pins") or []]}
+                        for c in view.get("connections") or []],
+        "harnesses": [{"id": h["id"], "name": h["name"], "designators": dict(h.get("designators") or {}),
+                       "nodes": [{"id": n["id"], "kind": n["kind"]} for n in h.get("nodes") or []],
+                       "wires": [{"id": w["id"], "a": wire_end(w["a"]), "b": wire_end(w["b"])}
+                                 for w in h.get("wires") or []]}
+                      for h in view.get("harnesses") or []],
+        "exports": [{"name": x["name"], "end": _end(x["end"])} for x in view.get("exports") or []],
+    }
+
+
 def pinned_scene(scene: Mapping[str, Any] | None, exact: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
     """The engine's release scene (P3-02b) with each occurrence's exact source from :func:`resolved`, so a
     stored scene names full commits, as the release's ``resolved`` column does."""
@@ -307,14 +340,31 @@ class Engine:
         return answer
 
     def trace(self, system: Mapping[str, Any], pin: str) -> dict[str, Any]:
-        """Every connector pin joined to ``pin`` (``occ/conn/number``) through local nets and mates."""
+        """Every connector pin joined to ``pin`` (``occ/conn/number``) through local nets, mates and harness
+        wires, and on inside each package through its release's stored view."""
         result = self._run({"schema": REQUEST_SCHEMA, "operation": {
             "kind": "trace", "document": _text(system["document"]), "sources": self.sources(system["document"]),
-            "pin": pin}})
+            "pin": pin, "frozen": self._frozen(system["document"].get("occurrences") or [])}})
         trace = result.get("trace")
         if trace is None:
             raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
         return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
+
+    def _frozen(self, occurrences: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+        """The stored view of every release the packages pin, at any depth, as a trace reads it."""
+        found: dict[str, dict[str, Any]] = {}
+        queue = [o["source"] for o in occurrences if o.get("kind") == "package"]
+        while queue:
+            source = queue.pop()
+            key = f"{source['systemId']}@{int(source['release'])}"
+            if key in found:
+                continue
+            release = self._read_release(source["systemId"], int(source["release"]))
+            if release is None:
+                continue
+            found[key] = frozen_view(release["view"])
+            queue.extend(o["source"] for o in found[key]["occurrences"] if o["kind"] == "package")
+        return found
 
     def parts(self, system: Mapping[str, Any], occ_id: str) -> dict[str, Any]:
         """Every component with pins on a board occurrence's pinned commit, in the board's order. Naming one

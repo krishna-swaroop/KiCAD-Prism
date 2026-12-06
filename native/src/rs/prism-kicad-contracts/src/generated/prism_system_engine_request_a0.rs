@@ -1682,6 +1682,44 @@ impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, Sy
         Self(value)
     }
 }
+///`RecordSystemFrozenView`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "$ref": "#/$defs/SystemFrozenView"
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordSystemFrozenView(
+    pub ::std::collections::BTreeMap<::std::string::String, SystemFrozenView>,
+);
+impl ::std::ops::Deref for RecordSystemFrozenView {
+    type Target = ::std::collections::BTreeMap<::std::string::String, SystemFrozenView>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, SystemFrozenView> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordSystemFrozenView>
+    for ::std::collections::BTreeMap<::std::string::String, SystemFrozenView>
+{
+    fn from(value: RecordSystemFrozenView) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, SystemFrozenView>>
+    for RecordSystemFrozenView
+{
+    fn from(value: ::std::collections::BTreeMap<::std::string::String, SystemFrozenView>) -> Self {
+        Self(value)
+    }
+}
 ///`RecordSystemPair`
 ///
 /// <details><summary>JSON schema</summary>
@@ -2701,6 +2739,558 @@ impl ::std::default::Default for SystemFootprintDatum {
             datum: Default::default(),
             datum_error: Default::default(),
         }
+    }
+}
+///A connection of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connection of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "id",
+///    "pins"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "End A.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "b": {
+///      "description": "End B.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "id": {
+///      "description": "The connection id.",
+///      "type": "string"
+///    },
+///    "pins": {
+///      "description": "The mapped pin rows, in mapping order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenPinRow"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenConnection {
+    ///The connection id.
+    pub id: ::std::string::String,
+    ///End A.
+    pub a: SystemEnd,
+    ///End B.
+    pub b: SystemEnd,
+    ///The mapped pin rows, in mapping order.
+    pub pins: ::std::vec::Vec<SystemFrozenPinRow>,
+}
+///A connector of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "pins"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "The connector name.",
+///      "type": "string"
+///    },
+///    "pins": {
+///      "description": "Its pins, in connector order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenConnector {
+    ///The connector name.
+    pub name: ::std::string::String,
+    ///Its pins, in connector order.
+    pub pins: ::std::vec::Vec<SystemPin>,
+}
+///An export of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An export of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "end",
+///    "name"
+///  ],
+///  "properties": {
+///    "end": {
+///      "description": "What it exports.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "name": {
+///      "description": "The port's name.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenExport {
+    ///The port's name.
+    pub name: ::std::string::String,
+    ///What it exports.
+    pub end: SystemEnd,
+}
+///A harness of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "designators",
+///    "id",
+///    "name",
+///    "nodes",
+///    "wires"
+///  ],
+///  "properties": {
+///    "designators": {
+///      "description": "Each item's designator; the keys are item ids.",
+///      "$ref": "#/$defs/RecordString"
+///    },
+///    "id": {
+///      "description": "The harness id.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "nodes": {
+///      "description": "Its nodes, in harness order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenNode"
+///      }
+///    },
+///    "wires": {
+///      "description": "Its wires, in harness order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenWire"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenHarness {
+    ///The harness id.
+    pub id: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///Each item's designator; the keys are item ids.
+    pub designators: RecordString,
+    ///Its nodes, in harness order.
+    pub nodes: ::std::vec::Vec<SystemFrozenNode>,
+    ///Its wires, in harness order.
+    pub wires: ::std::vec::Vec<SystemFrozenWire>,
+}
+///A harness node of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness node of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "kind"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "The node id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "`breakout` or `splice`.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenNode {
+    ///The node id.
+    pub id: ::std::string::String,
+    ///`breakout` or `splice`.
+    pub kind: ::std::string::String,
+}
+///An occurrence of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An occurrence of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "connectors",
+///    "id",
+///    "kind",
+///    "name",
+///    "source"
+///  ],
+///  "properties": {
+///    "connectors": {
+///      "description": "Its connectors, in view order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenConnector"
+///      }
+///    },
+///    "id": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "What it is.",
+///      "$ref": "#/$defs/SystemOccurrenceKind"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "source": {
+///      "description": "Its pinned source.",
+///      "$ref": "#/$defs/SystemSource"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenOccurrence {
+    ///The occurrence id.
+    pub id: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///What it is.
+    pub kind: SystemOccurrenceKind,
+    ///Its pinned source.
+    pub source: SystemSource,
+    ///Its connectors, in view order.
+    pub connectors: ::std::vec::Vec<SystemFrozenConnector>,
+}
+///A mapped pin pair.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A mapped pin pair.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "A's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "b": {
+///      "description": "B's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenPinRow {
+    ///A's pin.
+    pub a: SystemPin,
+    ///B's pin.
+    pub b: SystemPin,
+}
+///What a trace reads of a release's stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a trace reads of a release's stored view.",
+///  "type": "object",
+///  "required": [
+///    "connections",
+///    "exports",
+///    "harnesses",
+///    "occurrences"
+///  ],
+///  "properties": {
+///    "connections": {
+///      "description": "Its connections, in view order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenConnection"
+///      }
+///    },
+///    "exports": {
+///      "description": "Its exports, in view order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenExport"
+///      }
+///    },
+///    "harnesses": {
+///      "description": "Its harnesses, in view order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenHarness"
+///      }
+///    },
+///    "occurrences": {
+///      "description": "Its occurrences, in view order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFrozenOccurrence"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenView {
+    ///Its occurrences, in view order.
+    pub occurrences: ::std::vec::Vec<SystemFrozenOccurrence>,
+    ///Its connections, in view order.
+    pub connections: ::std::vec::Vec<SystemFrozenConnection>,
+    ///Its harnesses, in view order.
+    pub harnesses: ::std::vec::Vec<SystemFrozenHarness>,
+    ///Its exports, in view order.
+    pub exports: ::std::vec::Vec<SystemFrozenExport>,
+}
+///A wire of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "id"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "End A.",
+///      "$ref": "#/$defs/SystemFrozenWireEnd"
+///    },
+///    "b": {
+///      "description": "End B.",
+///      "$ref": "#/$defs/SystemFrozenWireEnd"
+///    },
+///    "id": {
+///      "description": "The wire id.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenWire {
+    ///The wire id.
+    pub id: ::std::string::String,
+    ///End A.
+    pub a: SystemFrozenWireEnd,
+    ///End B.
+    pub b: SystemFrozenWireEnd,
+}
+///A wire end of a stored view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire end of a stored view.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "end",
+///    "occ",
+///    "pin",
+///    "termination"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The bound connector; empty when unbound or a node.",
+///      "type": "string"
+///    },
+///    "end": {
+///      "description": "The harness end or node id.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The bound occurrence; empty when unbound or a node.",
+///      "type": "string"
+///    },
+///    "pin": {
+///      "description": "The pin its cavity mates with; null when there is none.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemPin"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "termination": {
+///      "description": "Backshell or open; null when it takes a cavity.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemHarnessTermination"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFrozenWireEnd {
+    ///The harness end or node id.
+    pub end: ::std::string::String,
+    ///The bound occurrence; empty when unbound or a node.
+    pub occ: ::std::string::String,
+    ///The bound connector; empty when unbound or a node.
+    pub conn: ::std::string::String,
+    ///Backshell or open; null when it takes a cavity.
+    pub termination: ::std::option::Option<SystemHarnessTermination>,
+    ///The pin its cavity mates with; null when there is none.
+    pub pin: ::std::option::Option<SystemPin>,
+}
+///A wire end that takes no cavity.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire end that takes no cavity.",
+///  "type": "string",
+///  "enum": [
+///    "backshell",
+///    "open"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessTermination {
+    #[serde(rename = "backshell")]
+    Backshell,
+    #[serde(rename = "open")]
+    Open,
+}
+impl ::std::fmt::Display for SystemHarnessTermination {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Backshell => f.write_str("backshell"),
+            Self::Open => f.write_str("open"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessTermination {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "backshell" => Ok(Self::Backshell),
+            "open" => Ok(Self::Open),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 /**Bounds of the board outline (extractor v8, `interface_extractor.py:304-321`;
@@ -5007,6 +5597,84 @@ pub struct SystemNesting {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub containing: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
+///What an occurrence places.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What an occurrence places.",
+///  "type": "string",
+///  "enum": [
+///    "board",
+///    "device",
+///    "package"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemOccurrenceKind {
+    #[serde(rename = "board")]
+    Board,
+    #[serde(rename = "device")]
+    Device,
+    #[serde(rename = "package")]
+    Package,
+}
+impl ::std::fmt::Display for SystemOccurrenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Board => f.write_str("board"),
+            Self::Device => f.write_str("device"),
+            Self::Package => f.write_str("package"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemOccurrenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "board" => Ok(Self::Board),
+            "device" => Ok(Self::Device),
+            "package" => Ok(Self::Package),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///One engine operation.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5632,6 +6300,106 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemSeverity {
         value.parse()
     }
 }
+/**A pinned or offered source. A board has `projectId`, `commit` and `follow`;
+a device `componentId` and `revisionId`; a package `systemId` and `release`.
+A change names only the field it moves.*/
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pinned or offered source. A board has `projectId`, `commit` and `follow`;\na device `componentId` and `revisionId`; a package `systemId` and `release`.\nA change names only the field it moves.",
+///  "type": "object",
+///  "properties": {
+///    "commit": {
+///      "description": "The board's commit.",
+///      "type": "string"
+///    },
+///    "componentId": {
+///      "description": "The device's catalog component.",
+///      "type": "string"
+///    },
+///    "follow": {
+///      "description": "Whether the board's branch tip is offered for review.",
+///      "type": "boolean"
+///    },
+///    "projectId": {
+///      "description": "The board's project.",
+///      "type": "string"
+///    },
+///    "release": {
+///      "description": "The package's release number.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "revisionId": {
+///      "description": "The device's catalog revision.",
+///      "type": "string"
+///    },
+///    "systemId": {
+///      "description": "The package's system.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSource {
+    ///The board's project.
+    #[serde(
+        rename = "projectId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub project_id: ::std::option::Option<::std::string::String>,
+    ///The board's commit.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub commit: ::std::option::Option<::std::string::String>,
+    ///Whether the board's branch tip is offered for review.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub follow: ::std::option::Option<bool>,
+    ///The device's catalog component.
+    #[serde(
+        rename = "componentId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub component_id: ::std::option::Option<::std::string::String>,
+    ///The device's catalog revision.
+    #[serde(
+        rename = "revisionId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub revision_id: ::std::option::Option<::std::string::String>,
+    ///The package's system.
+    #[serde(
+        rename = "systemId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub system_id: ::std::option::Option<::std::string::String>,
+    ///The package's release number.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub release: ::std::option::Option<::std::num::NonZeroU64>,
+}
+impl ::std::default::Default for SystemSource {
+    fn default() -> Self {
+        Self {
+            commit: Default::default(),
+            component_id: Default::default(),
+            follow: Default::default(),
+            project_id: Default::default(),
+            release: Default::default(),
+            revision_id: Default::default(),
+            system_id: Default::default(),
+        }
+    }
+}
 ///How far a source could be read.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5785,6 +6553,10 @@ pub struct SystemSources {
 ///      "description": "The `prism.system.v4` document as JSON text.",
 ///      "type": "string"
 ///    },
+///    "frozen": {
+///      "description": "The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them.",
+///      "$ref": "#/$defs/RecordSystemFrozenView"
+///    },
 ///    "kind": {
 ///      "description": "The operation.",
 ///      "type": "string",
@@ -5814,6 +6586,9 @@ pub struct SystemTraceOperation {
     pub sources: SystemSources,
     ///`occurrence/connector/pin`.
     pub pin: ::std::string::String,
+    ///The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub frozen: ::std::option::Option<RecordSystemFrozenView>,
 }
 ///What to keep of a view.
 ///

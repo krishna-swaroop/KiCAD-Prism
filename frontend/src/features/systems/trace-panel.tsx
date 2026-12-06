@@ -30,6 +30,31 @@ export function depths(hops: TraceHop[]): number[] {
   return out;
 }
 
+/** Hop indexes in tree order: each hop, then the hops reached from it, in reach order. */
+export function treeOrder(hops: TraceHop[]): number[] {
+  const children = new Map<number, number[]>();
+  const roots: number[] = [];
+  hops.forEach((hop, i) => {
+    if (hop.from === null) roots.push(i);
+    else children.set(hop.from, [...(children.get(hop.from) ?? []), i]);
+  });
+  const out: number[] = [];
+  const stack = [...roots].reverse();
+  while (stack.length > 0) {
+    const i = stack.pop()!;
+    out.push(i);
+    stack.push(...[...(children.get(i) ?? [])].reverse());
+  }
+  return out;
+}
+
+/** The system's own occurrence a hop belongs to: inside a package, the package it was entered from. */
+export function ownOcc(hops: TraceHop[], i: number): string {
+  let at = i;
+  while ((hops[at].within?.length ?? 0) > 0 && hops[at].from !== null) at = hops[at].from!;
+  return hops[at].occ;
+}
+
 function Via({ hop, onSelect, onOpenHarness }: { hop: TraceHop } & Pick<TracePanelProps, "onSelect" | "onOpenHarness">) {
   const { via } = hop;
   if (via.kind === "mate" && via.id) {
@@ -48,8 +73,16 @@ function Via({ hop, onSelect, onOpenHarness }: { hop: TraceHop } & Pick<TracePan
     );
   }
   if (via.kind === "package") return <span title={(hop.path ?? []).join(" › ")}>{hop.occurrence}</span>;
+  if (via.kind === "port") return <span className="text-muted-foreground">{via.label}</span>;
   if (via.kind === "net") return <span className="text-muted-foreground">net</span>;
   return null;
+}
+
+/** How an inner hop was reached, as text: its mate or wire is not on this sheet. */
+function ViaText({ hop }: { hop: TraceHop }) {
+  const { via } = hop;
+  const text = via.kind === "mate" ? via.id : via.kind === "wire" || via.kind === "port" ? via.label : via.kind === "net" ? "net" : null;
+  return <span className={via.kind === "mate" ? "font-mono" : "text-muted-foreground"}>{text}</span>;
 }
 
 /** A pin's trace through the system: every pin on its net, nearest first, with how each was reached. */
@@ -59,8 +92,9 @@ export function TracePanel(props: TracePanelProps) {
     { keepPrevious: true });
   const hops = trace.data?.pin === pin ? trace.data.hops : [];
   const depth = depths(hops);
+  const order = treeOrder(hops);
   const start = short(hops[0]?.net ?? null);
-  const boards = new Set(hops.map((h) => h.occ)).size;
+  const boards = new Set(hops.map((h) => [...(h.within ?? []), h.occ].join(">"))).size;
   return (
     <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
       className="bg-card" aria-label="Trace">
@@ -82,11 +116,16 @@ export function TracePanel(props: TracePanelProps) {
             </tr>
           </thead>
           <tbody className="divide-y">
-            {hops.map((hop, i) => (
-              <tr key={`${hop.occ}/${hop.conn}/${hop.number}`} className={i === 0 ? "bg-accent/50" : undefined}>
+            {order.map((i) => {
+              const hop = hops[i];
+              const inside = hop.within?.length ? hop.within : null;
+              return (
+              <tr key={`${(hop.within ?? []).join(">")}>${hop.occ}/${hop.conn}/${hop.number}`} className={i === 0 ? "bg-accent/50" : undefined}>
                 <td className="py-1" style={{ paddingLeft: `${Math.min(depth[i], 8) * 8}px` }}>
                   <button type="button" className="block w-full truncate text-left hover:underline"
-                    title={hop.name ?? undefined} onClick={() => onSelect(connectorKey(hop.occ, hop.conn))}>
+                    title={[...(inside ?? []), hop.occurrence].join(" › ")}
+                    onClick={() => onSelect(inside ? ownOcc(hops, i) : connectorKey(hop.occ, hop.conn))}>
+                    {inside ? <span className="text-muted-foreground">{`${inside.join(" › ")} › `}</span> : null}
                     {`${hop.occurrence} / ${hop.conn} / ${hop.number}`}
                     {hop.name ? <span className="ml-1 text-muted-foreground">{hop.name}</span> : null}
                   </button>
@@ -95,9 +134,12 @@ export function TracePanel(props: TracePanelProps) {
                   title={hop.net ?? ""}>
                   {hop.net ?? "—"}
                 </td>
-                <td className="truncate py-1"><Via hop={hop} onSelect={onSelect} onOpenHarness={onOpenHarness} /></td>
+                <td className="truncate py-1">
+                  {inside ? <ViaText hop={hop} /> : <Via hop={hop} onSelect={onSelect} onOpenHarness={onOpenHarness} />}
+                </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
