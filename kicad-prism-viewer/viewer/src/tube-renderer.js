@@ -11,11 +11,14 @@
 // (braid, tape, heat-shrink, conduit, sleeve), shaded in the fragment from the
 // distance along the tube and the angle around it, so it stays sharp at any zoom.
 
+import { invert4 } from "./model-pick.js";
 import { RING_SEGMENTS, packTubes } from "./tube-mesh.js";
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 const COMMON = /* wgsl */ `
 struct Segment { start: u32, count: u32, vertexStart: u32, color: u32, radius: f32, p0: u32, p1: u32, p2: u32 };
-struct Vertex { position: vec4f, normal: vec4f, surface: vec4f }; // surface: along mm, cos, sin, radius
+struct Vertex { position: vec4f, normal: vec4f, surface: vec4f }; // surface: along, cos, sin, radius (scene units)
 `;
 
 const COMPUTE = /* wgsl */ `${COMMON}
@@ -107,7 +110,7 @@ fn segmentOf(vertex: u32) -> u32 {
 `;
 
 const DRAW = /* wgsl */ `
-struct Globals { viewProjection: mat4x4f, light: vec4f, time: vec4f };
+struct Globals { viewProjection: mat4x4f, inverseViewProjection: mat4x4f, light: vec4f, time: vec4f };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<storage, read> colors: array<vec4f>; // per tube: (rgb, alpha), (pattern, 0, 0, 0)
 
@@ -119,60 +122,142 @@ struct Out {
   @location(0) normal: vec3f,
   @location(1) @interpolate(flat) color: u32,
   @location(2) surface: vec4f,
+  @location(3) world: vec3f,
+  @location(4) toEye: vec3f,
 };
 @vertex fn vs(@location(0) position: vec4f, @location(1) normal: vec4f, @location(2) surface: vec4f) -> Out {
   var out: Out;
-  out.position = globals.viewProjection * vec4f(position.xyz, 1.0);
+  let clip = globals.viewProjection * vec4f(position.xyz, 1.0);
+  out.position = clip;
   out.normal = normal.xyz;
   out.color = bitcast<u32>(position.w);
   out.surface = surface;
+  out.world = position.xyz;
+  // The eye ray through this vertex (reversed depth: 1 is the near plane), for highlights in any projection.
+  let ndc = clip.xy / clip.w;
+  let near = globals.inverseViewProjection * vec4f(ndc, 1.0, 1.0);
+  let far = globals.inverseViewProjection * vec4f(ndc, 0.0, 1.0);
+  out.toEye = near.xyz / near.w - far.xyz / far.w;
   return out;
 }
 
-// Two crossing sets of strands, over and under in turn: 1 where a strand's middle is on top, low in the gaps.
-fn weave(along: f32, around: f32, carriers: f32, pitch: f32) -> f32 {
-  let h1 = along / pitch + around * carriers;
-  let h2 = along / pitch - around * carriers;
-  let over = (i32(floor(h1)) + i32(floor(h2))) & 1;
-  let top = select(sin(PI * fract(h2)), sin(PI * fract(h1)), over == 0);
-  return sqrt(max(top, 0.0));
+fn hash(p: vec2f) -> f32 {
+  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+}
+// Value noise, wrapping every \`period\` cells across x so it stays seamless round the tube.
+fn noise(p: vec2f, period: f32) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let i1 = vec2f((i.x + 1.0) % period, i.y);
+  let i0 = vec2f(i.x % period, i.y);
+  return mix(mix(hash(i0), hash(i1), u.x), mix(hash(i0 + vec2f(0.0, 1.0)), hash(i1 + vec2f(0.0, 1.0)), u.x), u.y);
 }
 
-// The covering's brightness at this point and how glossy it is: (shade, gloss).
-fn pattern(kind: u32, surface: vec4f) -> vec2f {
-  let around = atan2(surface.z, surface.y) / TAU;
-  let along = surface.x;
-  let r = max(surface.w, 0.01);
-  let capped = surface.y == 0.0 && surface.z == 0.0;
-  if (kind == 0u || capped) { return vec2f(1.0, 0.0); }
-  if (kind == 1u) { return vec2f(mix(0.45, 1.25, weave(along, around, 8.0, r * 5.0)), 0.6); } // braid
-  if (kind == 2u) { // tape: a helical wrap, each turn's edge lying over the last
-    let h = fract(along / (r * 3.2) + around);
-    return vec2f(mix(0.62, 1.0, smoothstep(0.0, 0.07, h)) * (0.92 + 0.08 * h), 0.15);
+// A covering's look at one point: relief height (0..1), albedo scale, gloss (0..1), metal (0 or 1).
+struct Look { height: f32, albedo: f32, gloss: f32, metal: f32 };
+
+// How much of a pattern with \`cells\` cells per unit survives a pixel footprint of \`footprint\` units.
+fn detail(footprint: f32, cells: f32) -> f32 {
+  return 1.0 - smoothstep(0.35, 0.9, footprint * cells);
+}
+
+// Interlaced strands crossing as helices, each a flat ribbon of \`ends\` filaments, over-under in turn.
+// \`u\` runs along the tube in radii, \`v\` round it in turns; \`fw\` is the pixel footprint in strand cells.
+fn woven(u: f32, v: f32, carriers: f32, lay: f32, ends: f32, fill: f32, fw: f32) -> Look {
+  let x1 = (v + u / lay) * carriers;
+  let x2 = (v - u / lay) * carriers;
+  let over = ((i32(floor(x1)) + i32(floor(x2))) & 1) == 0;
+  let across = select(fract(x2), fract(x1), over); // across the strand on top
+  let lengthwise = select(fract(x1), fract(x2), over); // along it, where it rises over the crossing and dives
+  let ribbon = clamp(1.0 - abs(across - 0.5) * 2.0 / fill, 0.0, 1.0); // 1 mid-strand, 0 at its edges
+  let edge = smoothstep(0.0, 0.25, ribbon);
+  let t = clamp((across - 0.5) / fill + 0.5, 0.0, 1.0); // across the strand, 0..1
+  let filament = mix(1.0, 0.55 + 0.45 * sqrt(abs(sin(PI * t * ends))), detail(fw, ends));
+  let arch = 0.45 + 0.55 * sin(PI * lengthwise);
+  let height = edge * filament * arch;
+  let keep = detail(fw, 1.0);
+  return Look(mix(0.5, height, keep), mix(0.8, 0.35 + 0.65 * edge * mix(1.0, arch, 0.6), keep), 1.0, 0.0);
+}
+
+fn covering(kind: u32, u: f32, v: f32, fwU: f32, fwV: f32) -> Look {
+  if (kind == 1u) { // braid shield: 16 carriers of 7 tinned wires each, two lays crossing
+    var look = woven(u, v, 8.0, 9.0, 7.0, 0.92, max(fwU / 9.0, fwV) * 8.0);
+    look.metal = 1.0;
+    look.gloss = 0.85;
+    return look;
   }
-  if (kind == 3u) { return vec2f(1.0, 0.55); } // heat-shrink: smooth and glossy
-  if (kind == 4u) { // conduit: corrugated ribs
-    let rib = 0.5 + 0.5 * cos(TAU * along / max(r * 0.7, 0.4));
-    return vec2f(mix(0.6, 1.12, rib), 0.2);
+  if (kind == 5u) { // expandable sleeve: fine monofilaments with the core showing between them
+    var look = woven(u, v, 18.0, 5.0, 1.0, 0.72, max(fwU / 5.0, fwV) * 18.0);
+    look.gloss = 0.6;
+    return look;
   }
-  return vec2f(mix(0.7, 1.12, weave(along, around, 14.0, r * 3.0)), 0.05); // sleeve: fine, matte
+  if (kind == 2u) { // tape: a helical wrap, each turn's raised edge lying over the last, with a fine grain
+    let w = fract(u / 2.4 + v);
+    let keep = detail(max(fwU / 2.4, fwV), 1.0);
+    let lap = 0.35 * w + 0.65 * smoothstep(0.0, 0.035, w);
+    let grain = noise(vec2f(v * 96.0, u * 16.0), 96.0) * detail(max(fwU * 16.0, fwV * 96.0), 1.0);
+    let shade = 0.78 + 0.22 * smoothstep(0.0, 0.12, w);
+    return Look(mix(0.5, lap + 0.12 * grain, keep), mix(0.9, shade * (0.94 + 0.12 * grain), keep), 0.45, 0.0);
+  }
+  if (kind == 3u) { // heat-shrink: satin, with the faint wrinkles of shrinking along it
+    let wrinkle = noise(vec2f(v * 10.0, u * 0.9), 10.0) * detail(max(fwU * 0.9, fwV * 10.0), 1.0);
+    let peel = noise(vec2f(v * 120.0, u * 20.0), 120.0) * detail(max(fwU * 20.0, fwV * 120.0), 1.0);
+    return Look(0.6 * wrinkle + 0.1 * peel, 1.0, 0.7, 0.0);
+  }
+  if (kind == 4u) { // corrugated split loom: rounded ribs, and the slit along one side
+    let keep = detail(fwU / 0.75, 1.0);
+    let rib = pow(abs(sin(PI * u / 0.75)), 0.6);
+    let slit = smoothstep(0.006, 0.014, abs(v - 0.25));
+    return Look(mix(0.5, rib, keep) * slit, mix(1.0, 0.7 + 0.3 * rib, keep) * mix(0.25, 1.0, slit), 0.35, 0.0);
+  }
+  return Look(0.0, 1.0, 0.3, 0.0);
+}
+
+// Tilt \`n\` by the screen-space slope of \`height\` over the surface (bump mapping without tangents).
+fn bumped(n: vec3f, p: vec3f, dhx: f32, dhy: f32) -> vec3f {
+  let dpx = dpdx(p);
+  let dpy = dpdy(p);
+  let r1 = cross(dpy, n);
+  let r2 = cross(n, dpx);
+  let det = dot(dpx, r1);
+  let gradient = sign(det) * (dhx * r1 + dhy * r2);
+  let tilted = abs(det) * n - gradient;
+  return select(n, normalize(tilted), dot(tilted, tilted) > 1e-30);
 }
 
 @fragment fn fs(input: Out) -> @location(0) vec4f {
   let entry = colors[2u * input.color];
   let kind = u32(colors[2u * input.color + 1u].x);
-  let look = pattern(kind, input.surface);
-  let n = normalize(input.normal);
-  let light = normalize(globals.light.xyz);
-  let diffuse = max(dot(n, light), 0.0);
+  let r = max(input.surface.w, 1e-9);
+  let u = input.surface.x / r; // along, in radii
+  let v = atan2(input.surface.z, input.surface.y) / TAU; // round, in turns
+  // Footprints from the continuous coordinates, so the seam where \`v\` wraps leaves no line.
+  let fwU = fwidth(u);
+  let fwV = length(fwidth(input.surface.yz)) / TAU;
+  let capped = input.surface.y == 0.0 && input.surface.z == 0.0;
+  var look = covering(select(kind, 0u, capped), u, v, fwU, fwV);
+  let relief = select(0.0, select(0.06, 0.1, kind == 4u), kind != 0u && kind != 3u) + select(0.0, 0.015, kind == 3u);
+  let height = look.height * relief * r;
+  let n0 = normalize(input.normal);
+  let n = bumped(n0, input.world, dpdx(height), dpdy(height));
+  let l = normalize(globals.light.xyz);
+  let e = normalize(input.toEye);
+  let h = normalize(l + e);
+  let base = entry.rgb * look.albedo;
   let hemi = mix(0.35, 0.7, n.z * 0.5 + 0.5);
-  let sheen = look.y * pow(diffuse, 12.0);
-  let lit = entry.rgb * (hemi + 0.6 * diffuse) * look.x + vec3f(sheen);
-  return vec4f(lit, entry.a);
+  let diffuse = max(dot(n, l), 0.0);
+  let shininess = mix(8.0, 90.0, look.gloss);
+  let specular = pow(max(dot(n, h), 0.0), shininess) * mix(0.04, 0.6, look.gloss);
+  // Metal: little diffuse, highlights and a sky reflection in its own colour.
+  let sky = mix(0.45, 1.0, reflect(-e, n).z * 0.5 + 0.5);
+  let plain = base * (hemi + 0.6 * diffuse) + vec3f(specular);
+  let metal = base * (0.25 * hemi + 0.25 * diffuse + 0.55 * sky) + base * specular * 2.0;
+  return vec4f(select(plain, metal, look.metal > 0.5), entry.a);
 }
 `;
 
-const GLOBAL_BYTES = 96;
+const GLOBAL_BYTES = 160;
 const VERTEX_BYTES = 48;
 
 /** The shader's pattern number for each covering kind; any other tube is plain. */
@@ -321,8 +406,9 @@ export class TubeRenderer {
     const g = this.globalScratch;
     g.fill(0);
     g.set(viewProjection, 0);
-    g.set([0.35, -0.45, 0.82, 0], 16);
-    g[20] = time;
+    g.set(invert4(Array.from(viewProjection, Number)) ?? IDENTITY, 16);
+    g.set([0.35, -0.45, 0.82, 0], 32);
+    g[36] = time;
     this.device.queue.writeBuffer(this.globals, 0, g);
     pass.setPipeline(this.drawPipeline);
     pass.setBindGroup(0, this.drawGroup);
