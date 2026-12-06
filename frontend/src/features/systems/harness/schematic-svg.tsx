@@ -42,13 +42,13 @@ function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
       {ids ? (
         <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{ids}</text>
       ) : null}
-      {selected && bends ? wire.waypoints.map((p, i) => (
-        <rect key={i} data-waypoint={i} x={p.x - BEND_R} y={p.y - BEND_R} width={BEND_R * 2} height={BEND_R * 2}
-          strokeWidth={1.5} className="fill-background stroke-primary" />
       {warn ? (
         <circle data-warn={warn} cx={mid.x} cy={(mid.y + wire.points[2].y) / 2} r={4} strokeWidth={1.5}
           className={cn("stroke-background", warn === "error" ? "fill-destructive" : "fill-warning")} />
       ) : null}
+      {selected && bends ? wire.waypoints.map((p, i) => (
+        <rect key={i} data-waypoint={i} x={p.x - BEND_R} y={p.y - BEND_R} width={BEND_R * 2} height={BEND_R * 2}
+          strokeWidth={1.5} className="fill-background stroke-primary" />
       )) : null}
     </g>
   );
