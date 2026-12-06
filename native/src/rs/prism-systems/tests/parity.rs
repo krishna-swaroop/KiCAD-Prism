@@ -219,9 +219,13 @@ fn run_trace(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<Strin
         &sources(case, boards),
         case["pin"].as_str().unwrap_or(""),
     );
+    let mut found = json!(found);
+    if let Some(object) = found.as_object_mut() {
+        object.remove("hops"); // added after the record (reach order and links)
+    }
     check(
         case["name"].as_str().unwrap_or("?"),
-        &json!(found),
+        &found,
         &case["expected"],
         failures,
     );

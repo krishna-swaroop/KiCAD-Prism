@@ -180,6 +180,9 @@ class SystemTrace(BaseModel):
     pin: str
     net: dict[str, Any] | None
     members: list[dict[str, Any]]
+    """Each pin once, nearest first: ``via`` says how it was reached (start, net, package, mate, wire) and
+    ``from`` is the index of the hop before it."""
+    hops: list[dict[str, Any]] = []
 
 
 class SystemReleaseCreate(BaseModel):
@@ -371,7 +374,7 @@ def get_system_changes(
     return _view_service().changes(system, occurrence=occurrence)
 
 
-@router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates")
+@router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates and harnesses")
 def trace_system_net(
     system_id: str,
     pin: str = Query(min_length=5, max_length=300, description="occurrence/connector/pin, such as obc1/J202/14."),

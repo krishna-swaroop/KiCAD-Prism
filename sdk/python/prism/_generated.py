@@ -7319,7 +7319,8 @@ class SystemSceneModel(TypedDict, total=False):
     url: str
 
 
-class SystemTrace(TypedDict, total=True):
+class SystemTrace(TypedDict, total=False):
+    hops: list[dict[str, Any]]
     members: list[dict[str, Any]]
     net: dict[str, Any] | None
     pin: str
@@ -12383,7 +12384,7 @@ class GeneratedClient:
         )
 
     def trace_system_net(self, system_id: str, *, pin: str) -> SystemTrace:
-        """Trace a pin through a system's mates"""
+        """Trace a pin through a system's mates and harnesses"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/trace",

@@ -147,6 +147,56 @@ fn trace_follows_a_net_through_the_harness() {
         })
         .collect();
     assert!(members.contains(&"top/J1/A03".to_owned()), "{members:?}");
+    let hops = found["hops"].as_array().unwrap();
+    assert_eq!(
+        (hops[0]["number"].as_str(), hops[0]["via"]["kind"].as_str()),
+        (Some("A02"), Some("start"))
+    );
+    let far = hops
+        .iter()
+        .position(|h| h["occ"] == "top" && h["number"] == "A03")
+        .unwrap();
+    assert_eq!(hops[far]["via"]["kind"], "wire");
+    assert_eq!(hops[far]["via"]["id"], "h1/w2");
+    assert_eq!(hops[far]["via"]["label"], "BASE to TOP W2");
+    assert_eq!(hops[far]["from"], 0);
+    assert_eq!(hops.len(), members.len(), "every member is reached once");
+}
+
+#[test]
+fn trace_names_the_mate_it_crosses() {
+    let (doc, sources, _) = case("aligned");
+    let found =
+        json!(prism_systems::trace::trace(&document(&doc), &sources, "base/J1/A01").unwrap());
+    let hops = found["hops"].as_array().unwrap();
+    let far = hops
+        .iter()
+        .find(|h| h["occ"] == "top")
+        .expect("reached through the mate");
+    assert_eq!(
+        (&far["via"]["kind"], &far["via"]["id"]),
+        (&json!("mate"), &json!("m1"))
+    );
+}
+
+#[test]
+fn trace_passes_through_a_splice() {
+    let (doc, sources) = harnessed(json!([
+        { "op": "add-harness-node", "harness": "h1", "id": "s1", "kind": "splice", "name": "S1" },
+        { "op": "add-wire", "harness": "h1", "id": "w3", "a": { "end": "e1", "cavity": "A04" }, "b": { "end": "s1" } },
+        { "op": "add-wire", "harness": "h1", "id": "w4", "a": { "end": "s1" }, "b": { "end": "e2", "cavity": "A05" } },
+    ]));
+    let found =
+        json!(prism_systems::trace::trace(&document(&doc), &sources, "base/J1/A04").unwrap());
+    let hops = found["hops"].as_array().unwrap();
+    let far = hops
+        .iter()
+        .find(|h| h["occ"] == "top" && h["number"] == "A05")
+        .expect("reached through S1");
+    assert_eq!(
+        (&far["via"]["id"], &far["from"]),
+        (&json!("h1/w4"), &json!(0))
+    );
 }
 
 #[test]

@@ -17,7 +17,7 @@ import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
   applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
-  resizeOps, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
+  resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemView,
 } from "./api";
 import { HarnessInspector } from "./harness/harness-inspector";
 import { useHarnessHistory } from "./harness/history";
@@ -32,6 +32,7 @@ import { SystemProperties } from "./system-properties";
 import { SystemReleases } from "./system-releases";
 import { SystemSheet, type SheetTool } from "./system-sheet";
 import { SYSTEMS_KEY } from "./systems-section";
+import { TracePanel } from "./trace-panel";
 import { useIcdDownload } from "./use-icd-download";
 
 function Count({ label, value, tone, onClick }: { label: string; value: number | undefined; tone?: string; onClick?: () => void }) {
@@ -88,6 +89,43 @@ function SheetTools({ tool, canEdit, onPick, onArrange }: {
   );
 }
 
+/** The header's counts, then accept-all, changes and release. */
+function HeaderStatus({ view, unambiguous, changeCount, canEdit, canRelease, onFindings, onAcceptAll, onChanges, onRelease }: {
+  view: SystemView | undefined; unambiguous: number; changeCount: number; canEdit: boolean; canRelease: boolean;
+  onFindings: () => void; onAcceptAll: () => void; onChanges: () => void; onRelease: () => void;
+}) {
+  const counts = view?.counts;
+  return (
+    <>
+        <div className="flex items-center gap-4">
+          <Count label="occurrences" value={view?.occurrences.length} />
+          <Count label="connections" value={view?.connections.length} />
+          <Count label="errors" value={counts?.error} tone="text-destructive" onClick={onFindings} />
+          <Count label="warnings" value={counts?.warning} tone="text-warning" onClick={onFindings} />
+        </div>
+        <div className="flex items-center gap-1.5">
+          {unambiguous > 0 ? (
+            <Button variant="secondary" size="sm" className="gap-1.5" title="Accept all suggested mates"
+              disabled={!canEdit} onClick={onAcceptAll}>
+              <CheckCheck className="h-4 w-4" />
+              <span className="tabular-nums">{unambiguous}</span>
+            </Button>
+          ) : null}
+          <Button variant={changeCount ? "secondary" : "ghost"} size="sm" className="gap-1.5" title="Changes"
+            disabled={!changeCount} onClick={onChanges}>
+            <GitPullRequestArrow className="h-4 w-4" />
+            <span className="tabular-nums">{changeCount}</span>
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1.5" disabled={!canRelease || !canEdit}
+            onClick={onRelease}>
+            <Tag className="h-4 w-4" />
+            Release
+          </Button>
+        </div>
+    </>
+  );
+}
+
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
   const navigate = useNavigate();
@@ -115,6 +153,10 @@ export function SystemPage({ user }: { user: User | null }) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // The traced pin (`occ/conn/number`): the rail shows its trace until closed.
+  const [traced, setTraced] = useState<string | null>(null);
+  /** Select an item; a `trace:` id opens that pin's trace instead. */
+  const select = (id: string | null) => (id?.startsWith(TRACE_PREFIX) ? setTraced(id.slice(TRACE_PREFIX.length)) : setSelected(id));
   const [tool, setTool] = useState<SheetTool>("select");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [placing, setPlacing] = useState<SystemAddable | null>(null);
@@ -245,7 +287,6 @@ export function SystemPage({ user }: { user: User | null }) {
     if (await apply([{ op: "accept-suggestions", all: true }])) toast.success(`Connected ${unambiguous}`);
   };
 
-  const counts = view.data?.counts;
   const unambiguous = (view.data?.suggestions ?? []).filter((x) => !x.ambiguous).length;
   const changeCount = changes.data?.changes.length ?? 0;
   return (
@@ -259,31 +300,9 @@ export function SystemPage({ user }: { user: User | null }) {
           {record?.name ?? ""}
           {record ? <span className="ml-2 text-xs font-normal text-muted-foreground">rev {record.revision}</span> : null}
         </h1>
-        <div className="flex items-center gap-4">
-          <Count label="occurrences" value={view.data?.occurrences.length} />
-          <Count label="connections" value={view.data?.connections.length} />
-          <Count label="errors" value={counts?.error} tone="text-destructive" onClick={() => setSelected(null)} />
-          <Count label="warnings" value={counts?.warning} tone="text-warning" onClick={() => setSelected(null)} />
-        </div>
-        <div className="flex items-center gap-1.5">
-          {unambiguous > 0 ? (
-            <Button variant="secondary" size="sm" className="gap-1.5" title="Accept all suggested mates"
-              disabled={!canEdit} onClick={() => void acceptAll()}>
-              <CheckCheck className="h-4 w-4" />
-              <span className="tabular-nums">{unambiguous}</span>
-            </Button>
-          ) : null}
-          <Button variant={changeCount ? "secondary" : "ghost"} size="sm" className="gap-1.5" title="Changes"
-            disabled={!changeCount} onClick={() => setReviewOpen(true)}>
-            <GitPullRequestArrow className="h-4 w-4" />
-            <span className="tabular-nums">{changeCount}</span>
-          </Button>
-          <Button variant="outline" size="sm" className="gap-1.5" disabled={!record || !canEdit}
-            onClick={() => setReleaseOpen(true)}>
-            <Tag className="h-4 w-4" />
-            Release
-          </Button>
-        </div>
+        <HeaderStatus view={view.data} unambiguous={unambiguous} changeCount={changeCount} canEdit={canEdit} canRelease={Boolean(record)}
+          onFindings={() => setSelected(null)} onAcceptAll={() => void acceptAll()} onChanges={() => setReviewOpen(true)}
+          onRelease={() => setReleaseOpen(true)} />
       </header>
       {system.error && !record ? (
         <p className="p-6 text-sm text-destructive">{system.error.message}</p>
@@ -303,7 +322,7 @@ export function SystemPage({ user }: { user: User | null }) {
                   record={record}
                   view={view.data}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={select}
                   tool={tool}
                   canEdit={canEdit}
                   onPlace={placing ? (at) => void place(at) : null}
@@ -333,13 +352,16 @@ export function SystemPage({ user }: { user: User | null }) {
               </div>
             )}
           </div>
-          {harnessTabs.harness ? (
+          {traced ? (
+            <TracePanel systemId={record.id} revision={record.revision} pin={traced} onSelect={setSelected}
+              onOpenHarness={openHarness} onClose={() => setTraced(null)} />
+          ) : harnessTabs.harness ? (
             <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
               findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record!.document))}
               targets={bindTargets(view.data?.occurrences ?? [], record!.document)}
               onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
           ) : (
-          <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}
+          <SystemProperties system={record} view={view.data} selected={selected} onSelect={select}
             onOpenHarness={openHarness}
             canEdit={canEdit} onApply={apply} canPair={canPair} offerPair={drawn}
             onPairOffered={clearDrawn}

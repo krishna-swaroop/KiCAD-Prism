@@ -1253,6 +1253,53 @@ model SystemTrace {
 
   /** The joined pins, by occurrence id, then connector and pin order. */
   members: SystemTraceMember[];
+
+  /** The joined pins once each, with how each was reached, in breadth-first order from the start. */
+  hops: SystemTraceHop[];
+}
+
+/** How a traced pin was reached. */
+enum SystemTraceViaKind {
+  /** The traced pin. */
+  start,
+
+  /** A board's or device's net. */
+  net,
+
+  /** A package's inner net. */
+  package,
+
+  /** A mate's pin row. */
+  mate,
+
+  /** A harness wire. */
+  wire,
+}
+
+/** How a traced pin was reached. */
+model SystemTraceVia {
+  /** What joined it to the hop before. */
+  kind: SystemTraceViaKind;
+
+  /** The mate's id, or `harness/wire`; null otherwise. */
+  id: string | null;
+
+  /** The net's name, or the harness name and wire designator; null otherwise. */
+  label: string | null;
+}
+
+/** A traced pin, in reach order. */
+model SystemTraceHop {
+  ...SystemTraceMember;
+
+  /** How it was reached. */
+  via: SystemTraceVia;
+
+  /** The index of the hop before it; null for the start. */
+  from: int32 | null;
+
+  /** For a package's port: the inner occurrences it comes from, in order, outermost first. */
+  path?: string[];
 }
 
 /** A pin whose name or net changed. */

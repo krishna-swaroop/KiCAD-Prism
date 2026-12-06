@@ -6475,10 +6475,18 @@ pub struct SystemSubportSuggestion {
 ///  "description": "Every pin joined to one pin.",
 ///  "type": "object",
 ///  "required": [
+///    "hops",
 ///    "members",
 ///    "net"
 ///  ],
 ///  "properties": {
+///    "hops": {
+///      "description": "The joined pins once each, with how each was reached, in breadth-first order from the start.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceHop"
+///      }
+///    },
 ///    "members": {
 ///      "description": "The joined pins, by occurrence id, then connector and pin order.",
 ///      "type": "array",
@@ -6509,6 +6517,132 @@ pub struct SystemTrace {
     pub net: ::std::option::Option<SystemTraceNet>,
     ///The joined pins, by occurrence id, then connector and pin order.
     pub members: ::std::vec::Vec<SystemTraceMember>,
+    ///The joined pins once each, with how each was reached, in breadth-first order from the start.
+    pub hops: ::std::vec::Vec<SystemTraceHop>,
+}
+///A traced pin, in reach order.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A traced pin, in reach order.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "from",
+///    "name",
+///    "net",
+///    "number",
+///    "occ",
+///    "occurrence",
+///    "type",
+///    "via"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "from": {
+///      "description": "The index of the hop before it; null for the start.",
+///      "oneOf": [
+///        {
+///          "type": "integer",
+///          "maximum": 2147483647.0,
+///          "minimum": -2147483648.0
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "name": {
+///      "description": "The pin name; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The board net; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "The pin number.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "occurrence": {
+///      "description": "The occurrence name.",
+///      "type": "string"
+///    },
+///    "path": {
+///      "description": "For a package's port: the inner occurrences it comes from, in order, outermost first.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "type": {
+///      "description": "The electrical type; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "via": {
+///      "description": "How it was reached.",
+///      "$ref": "#/$defs/SystemTraceVia"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceHop {
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///The occurrence name.
+    pub occurrence: ::std::string::String,
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The pin number.
+    pub number: ::std::string::String,
+    ///The pin name; null when it has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///The electrical type; null when it has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///The board net; null when it has none.
+    pub net: ::std::option::Option<::std::string::String>,
+    ///How it was reached.
+    pub via: SystemTraceVia,
+    ///The index of the hop before it; null for the start.
+    pub from: ::std::option::Option<i32>,
+    ///For a package's port: the inner occurrences it comes from, in order, outermost first.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub path: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
 ///One pin joined to the traced pin.
 ///
@@ -6683,6 +6817,149 @@ pub struct SystemTraceResult {
     ///The trace; absent when the system has no such pin.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub trace: ::std::option::Option<SystemTrace>,
+}
+///How a traced pin was reached.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a traced pin was reached.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "kind",
+///    "label"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "The mate's id, or `harness/wire`; null otherwise.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "kind": {
+///      "description": "What joined it to the hop before.",
+///      "$ref": "#/$defs/SystemTraceViaKind"
+///    },
+///    "label": {
+///      "description": "The net's name, or the harness name and wire designator; null otherwise.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceVia {
+    ///What joined it to the hop before.
+    pub kind: SystemTraceViaKind,
+    ///The mate's id, or `harness/wire`; null otherwise.
+    pub id: ::std::option::Option<::std::string::String>,
+    ///The net's name, or the harness name and wire designator; null otherwise.
+    pub label: ::std::option::Option<::std::string::String>,
+}
+///How a traced pin was reached.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a traced pin was reached.",
+///  "type": "string",
+///  "enum": [
+///    "start",
+///    "net",
+///    "package",
+///    "mate",
+///    "wire"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemTraceViaKind {
+    #[serde(rename = "start")]
+    Start,
+    #[serde(rename = "net")]
+    Net,
+    #[serde(rename = "package")]
+    Package,
+    #[serde(rename = "mate")]
+    Mate,
+    #[serde(rename = "wire")]
+    Wire,
+}
+impl ::std::fmt::Display for SystemTraceViaKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Start => f.write_str("start"),
+            Self::Net => f.write_str("net"),
+            Self::Package => f.write_str("package"),
+            Self::Mate => f.write_str("mate"),
+            Self::Wire => f.write_str("wire"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemTraceViaKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "start" => Ok(Self::Start),
+            "net" => Ok(Self::Net),
+            "package" => Ok(Self::Package),
+            "mate" => Ok(Self::Mate),
+            "wire" => Ok(Self::Wire),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemTraceViaKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemTraceViaKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemTraceViaKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///A pin the mapping gives no partner.
 ///

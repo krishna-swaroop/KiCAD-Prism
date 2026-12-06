@@ -40790,6 +40790,15 @@
       },
       "SystemTrace": {
         "properties": {
+          "hops": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
           "members": {
             "items": {
               "additionalProperties": true,
@@ -72590,7 +72599,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trace a pin through a system's mates",
+        "summary": "Trace a pin through a system's mates and harnesses",
         "tags": [
           "systems"
         ]

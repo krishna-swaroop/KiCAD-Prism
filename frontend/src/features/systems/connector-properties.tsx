@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { newBlockOps } from "./harness/ops";
-import { nextId, unfoldOps, usedIds, type SubportSuggestion, type SystemDocument, type ViewConnector } from "./api";
+import { nextId, traceId, unfoldOps, usedIds, type SubportSuggestion, type SystemDocument, type ViewConnector } from "./api";
 import { Heading, LinkList, PinTable, type Apply } from "./port-parts";
 
 interface ConnectorPropertiesProps {
@@ -92,7 +92,7 @@ export function ConnectorProperties(props: ConnectorPropertiesProps) {
       ) : null}
       <section className="space-y-1.5">
         <Heading>Pins</Heading>
-        <PinTable pins={connector.pins} />
+        <PinTable pins={connector.pins} onTrace={(n) => onSelect(traceId(occ, connector.name, n))} />
       </section>
     </div>
   );
