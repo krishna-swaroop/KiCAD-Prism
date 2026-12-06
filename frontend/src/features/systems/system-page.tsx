@@ -1,8 +1,8 @@
 import { useCallback, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRightFromLine, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Plus, Tag, UnfoldVertical,
-  Unplug,
+  ArrowLeft, ArrowRightFromLine, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Network, Plus, Tag,
+  UnfoldVertical, Unplug,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -25,6 +25,7 @@ import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
+import { arrangeOps } from "./sheet/arrange";
 import type { SheetPin } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
 import { SystemReleases } from "./system-releases";
@@ -58,6 +59,34 @@ function escapeFrom(subports: { id: string; occ: string; conn: string }[] | unde
 }
 
 /** A system's page (design note §10, D34): sheet | tools | properties. */
+/** The sheet's tool rail: the modal tools, then one-shot commands. */
+function SheetTools({ tool, canEdit, onPick, onArrange }: {
+  tool: SheetTool;
+  canEdit: boolean;
+  onPick: (tool: SheetTool) => void;
+  onArrange: () => Promise<void>;
+}) {
+  const [arranging, setArranging] = useState(false);
+  const arrange = () => {
+    setArranging(true);
+    void onArrange().finally(() => setArranging(false));
+  };
+  return (
+    <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2" aria-label="Tools">
+      {TOOLS.map(({ tool: t, title, label, icon: Icon, edits }) => (
+        <Button key={t} variant={tool === t ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={label}
+          aria-pressed={tool === t} disabled={edits && !canEdit} onClick={() => onPick(t)}>
+          <Icon className="h-4 w-4" />
+        </Button>
+      ))}
+      <div className="my-1 h-px w-6 bg-border" />
+      <Button variant="ghost" size="icon-sm" title="Arrange" aria-label="Arrange" disabled={!canEdit || arranging} onClick={arrange}>
+        <Network className="h-4 w-4" />
+      </Button>
+    </nav>
+  );
+}
+
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
   const navigate = useNavigate();
@@ -118,6 +147,10 @@ export function SystemPage({ user }: { user: User | null }) {
       await invalidateServerState(["systems", "one", systemId]);
       return false;
     }
+  };
+  const arrange = async () => {
+    const ops = record ? await arrangeOps(record.document, view.data) : [];
+    if (ops.length > 0 && (await apply(ops))) setFitRequest((n) => n + 1);
   };
 
   // Edits inside an open harness go through its undo history (F23).
@@ -294,14 +327,7 @@ export function SystemPage({ user }: { user: User | null }) {
                   onFindOpenChange={setFindOpen}
                   fitRequest={fitRequest}
                 />
-                <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2" aria-label="Tools">
-                  {TOOLS.map(({ tool: t, title, label, icon: Icon, edits }) => (
-                    <Button key={t} variant={tool === t ? "secondary" : "ghost"} size="icon-sm" title={title} aria-label={label}
-                      aria-pressed={tool === t} disabled={edits && !canEdit} onClick={() => pick(t)}>
-                      <Icon className="h-4 w-4" />
-                    </Button>
-                  ))}
-                </nav>
+                <SheetTools tool={tool} canEdit={canEdit} onPick={pick} onArrange={arrange} />
               </div>
             )}
           </div>
