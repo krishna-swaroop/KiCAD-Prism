@@ -35,8 +35,12 @@ export function CanvasMenu({ menu, onClose, record, harness, shown, sch, onApply
     <DropdownMenuContent align="start">
       {menuTarget && "wire" in menuTarget ? (
         <>
-          <DropdownMenuItem onSelect={() => void onApply(spliceOps(harness, menuTarget.wire,
-            shown.wires.find((w) => w.id === menuTarget.wire)?.route?.[0] ?? null))}>Add splice</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void onApply([
+            ...spliceOps(harness, menuTarget.wire, shown.wires.find((w) => w.id === menuTarget.wire)?.route?.[0] ?? null),
+            // The wire's bends were for its whole run; split at the splice, it turns once into it.
+            ...(sch.wires.find((w) => w.id === menuTarget.wire)?.waypoints.length
+              ? [waypointsOp(record.document, harness.id, menuTarget.wire, [])] : []),
+          ])}>Add splice</DropdownMenuItem>
           {sch.wires.find((w) => w.id === menuTarget.wire)?.waypoints.length ? (
             <DropdownMenuItem onSelect={() => void onApply([waypointsOp(record.document, harness.id, menuTarget.wire, [])])}>
               Straighten
