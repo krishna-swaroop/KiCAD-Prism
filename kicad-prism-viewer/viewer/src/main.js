@@ -70,6 +70,7 @@ import {
 import {
   DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
 } from "./harness-descriptor.js";
+import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
@@ -984,6 +985,8 @@ export async function mountSystemViewer(options = {}) {
     harnessDrag: null,
     // The harnesses bent by a Route drag, shown until the host's saved descriptor (or a cancel) replaces them.
     harnessPreview: null,
+    // The harnesses carried along by an unsaved move, until the host's routed ones arrive.
+    harnessCarry: null,
     harnessClick: null,
     harnessOverlay: { signature: "", items: [] },
     // A selected stand-in board (it has no board of its own), or null.
@@ -1100,6 +1103,7 @@ function setSystemScene(descriptor) {
     system.move.target = null;
   } else if (!system.move.drag && samePose(system.move.preview, target.pose)) system.move.preview = null;
   system.descriptor = shownDescriptor();
+  carryWithMove();
   const live = new Set();
   for (const asset of descriptor.assets || []) {
     live.add(asset.assetId);
@@ -2015,6 +2019,8 @@ function shownDescriptor() {
 function refreshPreview() {
   if (!system.baseDescriptor) return;
   system.descriptor = shownDescriptor();
+  carryWithMove();
+  syncSystemHarnesses();
   placeSystem({ relabel: false });
 }
 
@@ -2378,9 +2384,15 @@ function setLabelsVisible(visible) {
 // frame. A click reports a harness selection; in Route mode a drag reports its
 // screen-plane movement, and the host turns that into the saved waypoint.
 
-/** The harnesses on screen: a Route drag's preview, else the descriptor's. */
+/** The harnesses on screen: a Route drag's preview, else carried by a move, else the descriptor's. */
 function shownHarnesses() {
-  return system.harnessPreview ?? system.harnesses;
+  return system.harnessPreview ?? system.harnessCarry ?? system.harnesses;
+}
+
+/** Carry the tubes hanging on the bodies an unsaved move has moved (none without one). */
+function carryWithMove() {
+  const deltas = moveDeltas(system.baseDescriptor, system.descriptor);
+  system.harnessCarry = deltas.size ? carryHarnesses(system.harnesses, deltas) : null;
 }
 
 /** Show the harnesses bent by `drag` (null puts the descriptor's back). */

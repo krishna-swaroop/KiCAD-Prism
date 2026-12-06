@@ -86,7 +86,9 @@ export interface DescriptorAsset {
 export interface DescriptorHarness {
   harness: string;
   segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean;
-    color?: [number, number, number, number]; pattern?: HarnessCovering["kind"] }[];
+    color?: [number, number, number, number]; pattern?: HarnessCovering["kind"];
+    /** The bodies its two ends hang on (null at a node): the viewer carries those ends while a body moves. */
+    ends?: [string | null, string | null] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -150,8 +152,12 @@ export function isMovable(body: SceneBody): boolean {
   return body.path.length <= 1 && (body.source === "free" || body.source === "unplaced");
 }
 
-/** Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles. */
-export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null): DescriptorHarness[] {
+/**
+ * Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles.
+ * `bodyOf` names the drawn body of an occurrence, so a tube end knows what it hangs on.
+ */
+export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
+  bodyOf: (occurrence: string) => string | null = () => null): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
   for (const h of view) {
@@ -159,16 +165,17 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const segments: DescriptorHarness["segments"] = [];
     const handles: DescriptorHarness["handles"] = [];
     const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
+    const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
-      // An unrouted bundle draws translucent along its suggested route (R3), not straight through the bodies.
+      // An unrouted bundle draws along its suggested route (R3), not straight through the bodies.
       const suggested = bundle.suggestedMm;
       const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
       const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
       segments.push({ id: bundle.id, samplesMm: samples.flat(), ...coveringLook(covering),
-        selected: selected === `${h.id}/${bundle.id}`, ...(suggested ? { preview: true } : {}) });
+        selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
         handles.push({ id, kind: "waypoint", positionMm: at, selected: selected === `${h.id}/${id}` });

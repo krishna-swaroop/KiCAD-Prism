@@ -40,9 +40,10 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
   const harnesses = useMemo(
-    () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected),
-      ...pathwayDescriptor(record.document.pathways ?? [])],
-    [view?.harnesses, record.document.harnesses, record.document.pathways, selected],
+    () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected,
+      (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null)),
+    ...pathwayDescriptor(record.document.pathways ?? [])],
+    [view?.harnesses, record.document.harnesses, record.document.pathways, selected, scene.data],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
   const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
