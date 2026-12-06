@@ -2444,6 +2444,7 @@ function setRouteMode(on) {
     cancelHarnessDrag();
     if (canvas?.style.cursor === "grab") canvas.style.cursor = "";
   }
+  updateHarnessOverlay();
 }
 
 /** Screen pixels per mm at a world point (mm), along the view's right axis. */
@@ -2574,9 +2575,13 @@ function buildHarnessOverlay() {
     return;
   }
   const shown = shownHarnesses();
-  const signature = JSON.stringify(shown.map((entry) => [entry.harness, entry.handles ?? null, entry.flags ?? null]));
+  // Waypoints and branch points are Route-mode tools: outside it only the flags show.
+  const routing = Boolean(system.routeMode);
+  const signature = JSON.stringify([routing, shown.map((entry) => [entry.harness, routing ? entry.handles ?? null : null, entry.flags ?? null])]);
   if (signature === system.harnessOverlay.signature) return;
-  const { handles, flags } = harnessOverlayItems(shown);
+  const items0 = harnessOverlayItems(shown);
+  const flags = items0.flags;
+  const handles = routing ? items0.handles : [];
   const nodes = [];
   const items = [];
   for (const flag of flags) {

@@ -20,6 +20,15 @@ const rgba = (value) => (Array.isArray(value) && value.length >= 3
   ? [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0, value.length > 3 ? Math.max(0, Math.min(1, Number(value[3]))) : 1]
   : [...DEFAULT_HARNESS_COLOR]);
 
+/** The control path a segment was drawn from and its end normals (tube-path.js), for the Route preview. */
+function routeOf(segment) {
+  const path = list(segment.pathMm);
+  if (path.length < 2 || !path.every(point3)) return {};
+  const normal = (n) => (point3(n) ? n.slice(0, 3).map(Number) : null);
+  const normals = Array.isArray(segment.normals) ? [normal(segment.normals[0]), normal(segment.normals[1])] : [null, null];
+  return { pathMm: path.map((p) => p.slice(0, 3).map(Number)), normals };
+}
+
 /** A segment's wires (harness-strands.js): each needs a positive radius; others are left out. */
 function strandsOf(value) {
   const strands = [];
@@ -62,6 +71,7 @@ export function harnessTubes(harnesses) {
         preview: Boolean(segment.preview),
         ...(typeof segment.pattern === "string" ? { pattern: segment.pattern } : {}),
         ...strandsOf(segment.strands),
+        ...routeOf(segment),
       });
     }
   }
