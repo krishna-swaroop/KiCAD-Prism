@@ -108,7 +108,7 @@ def _device(device: Mapping[str, Any]) -> dict[str, Any]:
         "connectors": [_device_connector(c) for c in (interface or {}).get("connectors") or []] if is_device else [],
         "errors": [{"code": str(e.get("code") or ""), "message": str(e.get("message") or "")}
                    for e in device.get("errors") or []],
-        **_present(device, ("latestReleased",)),
+        **_present(device, ("latestReleased", "modelBoxMm")),
     }
 
 

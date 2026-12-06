@@ -129,7 +129,7 @@ def footprint_model(models: list[dict[str, Any]], asset_name: str) -> dict[str, 
     return models[0] if len(models) == 1 else None
 
 
-def _model_box(conn: Any, component_id: str, revision_id: str,
+def model_box(conn: Any, component_id: str, revision_id: str,
                models: list[dict[str, Any]]) -> tuple[list[float], list[float]] | None:
     """The first converted STEP's bounding box in footprint coordinates, placed by its footprint model."""
     converter = catalog_models.converter_id()
@@ -157,7 +157,7 @@ def catalog_findings(conn: Any, component_id: str, revision_id: str, interface: 
     connectors = interface.get("connectors") or []
     mpns = [c["part"] for c in connectors if c.get("part")] + [m for c in connectors for m in c.get("matingParts", [])]
     parts = mates.parts_by_mpn(conn, mpns)
-    box = _model_box(conn, component_id, revision_id, interface.get("models") or [])
+    box = model_box(conn, component_id, revision_id, interface.get("models") or [])
     found: list[dict[str, Any]] = []
     for conn_doc in connectors:
         name = conn_doc["name"]

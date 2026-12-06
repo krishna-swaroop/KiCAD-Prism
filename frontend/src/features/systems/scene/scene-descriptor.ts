@@ -85,7 +85,7 @@ export interface DescriptorAsset {
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
 export interface DescriptorHarness {
   harness: string;
-  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean }[];
+  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -129,9 +129,12 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
-      const samples = tubeSamples(points, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
+      // An unrouted bundle draws translucent along its suggested route (R3), not straight through the bodies.
+      const suggested = bundle.suggestedMm;
+      const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
+      const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
       segments.push({ id: bundle.id, samplesMm: samples.flat(), radiusMm: TUBE_RADIUS_MM,
-        selected: selected === `${h.id}/${bundle.id}` });
+        selected: selected === `${h.id}/${bundle.id}`, ...(suggested ? { preview: true } : {}) });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
         handles.push({ id, kind: "waypoint", positionMm: at, selected: selected === `${h.id}/${id}` });

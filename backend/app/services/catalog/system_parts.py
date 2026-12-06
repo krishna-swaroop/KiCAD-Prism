@@ -135,8 +135,13 @@ def _devices(conn: Any, sources: Iterable[tuple[str, str]]) -> dict[str, dict[st
             continue
         errors = [f for f in row["findings"] if f["severity"] == di.ERROR] if row["is_device"] else []
         devices[key] = {"found": True, "componentId": component_id, "isDevice": row["is_device"],
-                                "interface": row["interface"], "errors": errors,
+                        "interface": row["interface"], "errors": errors,
                         "latestReleased": released.get(component_id)}
+        # The model's box keeps suggested harness routes clear of the device (R3).
+        box = device_store.model_box(conn, component_id, revision_id, (row["interface"] or {}).get("models") or []) \
+            if row["is_device"] else None
+        if box is not None:
+            devices[key]["modelBoxMm"] = {"minMm": box[0], "maxMm": box[1]}
     return devices
 
 
