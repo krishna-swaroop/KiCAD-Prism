@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
-import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView } from "./api";
+import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView, type ViewConnector } from "./api";
 import { blockAt, plusAt, portAt, type Source } from "./sheet/blocks";
 import { useItemDrag, type ItemGesture } from "./sheet/use-item-drag";
 import {
@@ -352,6 +353,7 @@ export function SystemSheet(props: SystemSheetProps) {
           editable={canEdit}
           drawing={drawing}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
+        {tool === "add" && onPlace && cursor ? <PlaceGhost at={cursor} /> : null}
       </svg>
       {picked && !grouping.dragging && camera ? (
         <NameBox key={connectorKey(picked.occ, picked.conn)} label="Sub-port" action={String(picked.pins.length)}
@@ -369,7 +371,8 @@ export function SystemSheet(props: SystemSheetProps) {
       ) : null}
       {partsOf ? (
         <PartBox key={partsOf} systemId={record.id} occ={partsOf}
-          shown={new Set(view?.occurrences.find((o) => o.id === partsOf)?.connectors.map((c) => c.name) ?? [])}
+          connectors={view?.occurrences.find((o) => o.id === partsOf)?.connectors ?? []}
+          exported={exportedConns(record.document.exports ?? [], partsOf)}
           onClose={() => setPartsOf(null)}
           onPick={(reference) => {
             setPartsOf(null);
@@ -447,11 +450,26 @@ function exportTargetAt(geometry: SheetGeometry, document: SystemRecord["documen
   const pin = pinAt(geometry, at);
   if (pin) return { end: { occ: pin.occ, conn: pin.conn }, name: pin.conn };
   const hit = itemAt(geometry, at);
-  return hit && view?.occurrences.some((o) => o.id === hit && o.kind === "board") ? { board: hit } : null;
+  return hit && view?.occurrences.some((o) => o.id === hit && o.kind !== "device") ? { board: hit } : null;
 }
 
-function PartBox({ systemId, occ, shown, onPick, onClose }: {
-  systemId: string; occ: string; shown: Set<string>; onPick: (reference: string) => void; onClose: () => void;
+/** Where a click in Add places the picked item. */
+function PlaceGhost({ at }: { at: Point }) {
+  return <rect x={snap(at.x)} y={snap(at.y)} width={20.32} height={15.24} fill="none" stroke={SCH.componentOutline}
+    strokeWidth={0.2} strokeDasharray="1 0.6" pointerEvents="none" data-testid="place-ghost" />;
+}
+
+/** Connectors of `occ` already exported whole. */
+function exportedConns(exports: { end: { occ: string; conn: string; subport?: string | null } }[], occ: string): Set<string> {
+  const out = new Set<string>();
+  for (const x of exports) if (x.end.occ === occ && !x.end.subport) out.add(x.end.conn);
+  return out;
+}
+
+/** Export picker for a board or package: its connectors first (exported ones marked), then its other parts. */
+function PartBox({ systemId, occ, connectors, exported, onPick, onClose }: {
+  systemId: string; occ: string; connectors: ViewConnector[]; exported: Set<string>;
+  onPick: (reference: string) => void; onClose: () => void;
 }) {
   const [parts, setParts] = useState<SystemPart[] | null>(null);
   const [query, setQuery] = useState("");
@@ -461,8 +479,20 @@ function PartBox({ systemId, occ, shown, onPick, onClose }: {
     return () => abort.abort();
   }, [systemId, occ]);
   const needle = query.trim().toLowerCase();
-  const hits = (parts ?? []).filter((p) => !shown.has(p.reference)
-    && (!needle || [p.reference, p.value, p.mpn ?? ""].some((t) => t.toLowerCase().includes(needle)))).slice(0, 50);
+  const shown = new Set(connectors.map((c) => c.name));
+  const matches = (texts: string[]) => !needle || texts.some((t) => t.toLowerCase().includes(needle));
+  const hits: { reference: string; label: string; pins: number; connector: boolean }[] = [];
+  for (const c of connectors) {
+    if (matches([c.name, c.part?.mpn ?? c.mpn ?? ""])) {
+      hits.push({ reference: c.name, label: c.part?.mpn ?? c.mpn ?? "", pins: c.pinCount, connector: true });
+    }
+  }
+  for (const p of parts ?? []) {
+    if (hits.length >= 50) break;
+    if (!shown.has(p.reference) && matches([p.reference, p.value, p.mpn ?? ""])) {
+      hits.push({ reference: p.reference, label: p.mpn || p.value, pins: p.pins, connector: false });
+    }
+  }
   return (
     <div className="absolute left-3 top-3 w-96 rounded-md border bg-popover p-2 shadow-md"
       onPointerDown={(event) => event.stopPropagation()}>
@@ -483,13 +513,16 @@ function PartBox({ systemId, occ, shown, onPick, onClose }: {
             <li key={part.reference}>
               <button type="button" onClick={() => onPick(part.reference)}
                 className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent">
-                <span className="w-14 shrink-0 font-mono">{part.reference}</span>
-                <span className="min-w-0 flex-1 truncate">{part.mpn || part.value}</span>
+                <span className={cn("w-14 shrink-0 font-mono", part.connector && "font-semibold")}>{part.reference}</span>
+                <span className="min-w-0 flex-1 truncate">{part.label}</span>
+                {exported.has(part.reference) ? <Badge variant="outline">Exported</Badge> : null}
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{part.pins}</span>
               </button>
             </li>
           ))}
         </ul>
+      ) : parts ? (
+        <div className="px-2 py-1 text-sm text-muted-foreground">No parts</div>
       ) : null}
     </div>
   );

@@ -1,4 +1,7 @@
 /** The Schematic view's right-click menu: on a wire, a card or splice, or the empty canvas. */
+import { Cable } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 import type { DocumentHarness, SystemRecord, ViewHarness } from "../api";
@@ -57,5 +60,34 @@ export function CanvasMenu({ menu, onClose, record, harness, shown, sch, onApply
       ) : null}
     </DropdownMenuContent>
   </DropdownMenu>
+  );
+}
+
+/** The canvas bar's Wire menu (U-5): autowire any two bound ports, colour by function. */
+export function WireMenu({ harness, onApply }: { harness: DocumentHarness; onApply: (ops: Op[]) => Promise<boolean> }) {
+  const bound = harness.ends.filter((e) => e.occ);
+  const pairs = bound.flatMap((a, i) => bound.slice(i + 1).map((b) => [a, b] as const));
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" title="Wire" aria-label="Wire" disabled={pairs.length === 0 && harness.wires.length === 0}>
+          <Cable className="h-4 w-4" />
+          Wire
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {pairs.map(([a, b]) => (
+          <DropdownMenuItem key={`${a.id}-${b.id}`}
+            onSelect={() => void onApply([{ op: "autowire", harness: harness.id, from: a.id, to: b.id }])}>
+            {`Autowire ${a.id} ↔ ${b.id}`}
+          </DropdownMenuItem>
+        ))}
+        {harness.wires.length ? (
+          <DropdownMenuItem onSelect={() => void onApply([{ op: "colour-wires", harness: harness.id, policy: "function" }])}>
+            Colour by function
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

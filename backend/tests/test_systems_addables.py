@@ -92,6 +92,11 @@ class AddablesTests(unittest.TestCase):
         self.assertEqual(items[2], {"kind": "package", "name": "Power", "detail": "release 2 · qual",
                                     "source": {"systemId": inner, "release": 2}})
 
+    def test_a_system_never_released_is_listed_without_a_source(self) -> None:
+        self.system("Draft")
+        packages = [i for i in self.search(devices=False) if i["kind"] == "package"]
+        self.assertEqual(packages, [{"kind": "package", "name": "Draft", "detail": "no release", "source": None}])
+
     def test_a_board_without_a_tip_has_no_source(self) -> None:
         self.project("bare")
         self.assertIsNone(self.search("bare", devices=False)[0]["source"])

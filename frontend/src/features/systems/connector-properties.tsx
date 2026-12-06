@@ -2,6 +2,7 @@ import { DefinitionRows } from "@/components/workspace/library-component-chrome"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+import { newBlockOps } from "./harness/ops";
 import { nextId, unfoldOps, usedIds, type SubportSuggestion, type SystemDocument, type ViewConnector } from "./api";
 import { Heading, LinkList, PinTable, type Apply } from "./port-parts";
 
@@ -22,6 +23,18 @@ export function ConnectorProperties(props: ConnectorPropertiesProps) {
   const subports = (document.subports ?? []).filter((s) => s.occ === occ && s.conn === connector.name);
   const exports = (document.exports ?? []).filter((x) => x.end.occ === occ && x.end.conn === connector.name);
   const unfolded = (document.layout?.[occ]?.unfolded ?? []).includes(connector.name);
+  const exportIt = async () => {
+    const id = nextId("x", usedIds(document));
+    const taken = new Set((document.exports ?? []).map((x) => x.name));
+    const name = taken.has(connector.name) ? `${occName}_${connector.name}` : connector.name;
+    if (await onApply([{ op: "export", id, name, end: { occ, conn: connector.name } }])) onSelect(id);
+  };
+  const harness = async () => {
+    const at = document.layout?.[occ];
+    const made = newBlockOps(document, { x: (at?.x ?? 0) + 60, y: at?.y ?? 0 });
+    const bind = { op: "bind-harness-end", harness: made.id, end: "e1", occ, conn: connector.name };
+    if (await onApply([...made.ops, bind])) onSelect(made.id);
+  };
   const accept = async (suggestion: SubportSuggestion) => {
     const id = nextId("sp", usedIds(document));
     if (await onApply([{ ...suggestion.accept, id }])) onSelect(id);
@@ -34,10 +47,14 @@ export function ConnectorProperties(props: ConnectorPropertiesProps) {
         { label: "Mount", value: connector.mount ?? "—" },
         { label: "Pins", value: String(connector.pinCount) },
       ]} />
-      <Button variant="outline" size="xs" disabled={!canEdit}
-        onClick={() => void onApply(unfoldOps(document, occ, connector.name))}>
-        {unfolded ? "Fold" : "Unfold"}
-      </Button>
+      <div className="flex flex-wrap gap-1.5">
+        <Button variant="outline" size="xs" disabled={!canEdit}
+          onClick={() => void onApply(unfoldOps(document, occ, connector.name))}>
+          {unfolded ? "Fold" : "Unfold"}
+        </Button>
+        <Button variant="outline" size="xs" disabled={!canEdit} onClick={() => void exportIt()}>Export</Button>
+        <Button variant="outline" size="xs" disabled={!canEdit} onClick={() => void harness()}>New harness</Button>
+      </div>
       {exports.length > 0 ? (
         <section className="space-y-1.5">
           <Heading>Exports</Heading>

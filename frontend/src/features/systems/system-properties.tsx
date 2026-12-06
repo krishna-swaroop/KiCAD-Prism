@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type {
-  DocumentHarness, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
+  DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence, ViewPin,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
@@ -30,12 +30,18 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive"> = {
   mapped: "success", partial: "warning", unmapped: "warning",
 };
 
+/** Suggestions by group, then most nets agreeing first. */
+function byAgreement(suggestions: MateSuggestion[]): MateSuggestion[] {
+  const ratio = (x: MateSuggestion) => (x.nets?.compared ? x.nets.agree / x.nets.compared : -1);
+  return [...suggestions].sort((p, q) => p.group - q.group || ratio(q) - ratio(p));
+}
+
 function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
-function OccurrenceProperties({ occurrence, findings, canEdit, onApply, placement }: {
-  occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean;
+function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect, placement }: {
+  occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean; onSelect: (id: string) => void;
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; placement: Placement | null | undefined;
 }) {
   const follow = occurrence.kind === "board" && occurrence.source.follow === true;
@@ -58,11 +64,14 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, placemen
           <Heading>Connectors</Heading>
           <ul className="divide-y text-xs">
             {occurrence.connectors.map((connector) => (
-              <li key={connector.name} className="grid grid-cols-[4rem_minmax(0,1fr)_3.5rem_2.5rem] gap-2 py-1.5">
-                <span className="font-medium">{connector.name}</span>
-                <span className="truncate text-muted-foreground">{connector.part?.mpn ?? connector.mpn ?? "—"}</span>
-                <span className="text-muted-foreground">{connector.mount ?? "—"}</span>
-                <span className="text-right tabular-nums">{connector.pinCount}</span>
+              <li key={connector.name}>
+                <button type="button" onClick={() => onSelect(`${occurrence.id}/${connector.name}`)}
+                  className="grid w-full grid-cols-[4rem_minmax(0,1fr)_3.5rem_2.5rem] gap-2 rounded py-1.5 text-left hover:bg-accent">
+                  <span className="font-medium">{connector.name}</span>
+                  <span className="truncate text-muted-foreground">{connector.part?.mpn ?? connector.mpn ?? "—"}</span>
+                  <span className="text-muted-foreground">{connector.mount ?? "—"}</span>
+                  <span className="text-right tabular-nums">{connector.pinCount}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -227,6 +236,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {occurrence ? (
           <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply}
+            onSelect={onSelect}
             placement={view?.placement} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}
@@ -262,14 +272,14 @@ export function SystemProperties(props: SystemPropertiesProps) {
               <section className="space-y-1.5" aria-label="Suggested mates">
                 <Heading>{`Suggested mates · ${suggestions.length}`}</Heading>
                 <ul className="space-y-0.5 text-xs">
-                  {suggestions.map((x) => (
+                  {byAgreement(suggestions).map((x) => (
                     <li key={x.key}>
                       <button type="button" onClick={() => onSelect(x.key)}
                         className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-accent">
                         <span className="min-w-0 flex-1 truncate">
                           {`${names.get(x.a.occ) ?? x.a.occ} / ${x.a.conn} ↔ ${names.get(x.b.occ) ?? x.b.occ} / ${x.b.conn}`}
                         </span>
-                        {x.ambiguous ? <span className="tabular-nums text-muted-foreground">{netsText(x)}</span> : null}
+                        {x.ambiguous ? <span className="tabular-nums text-muted-foreground">{`nets ${netsText(x)}`}</span> : null}
                         {x.ambiguous ? <Badge variant="warning">{`group ${x.group}`}</Badge> : null}
                       </button>
                     </li>

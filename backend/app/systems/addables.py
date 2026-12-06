@@ -42,12 +42,12 @@ def _releases(conn: Any, role: Role, query: str, limit: int, system: Optional[st
         f"""
         SELECT DISTINCT ON (s.id) s.id, s.name, r.number, r.label
         FROM ws_systems s
-        JOIN ws_system_releases r ON r.system_id = s.id
+        LEFT JOIN ws_system_releases r ON r.system_id = s.id
         LEFT JOIN ws_folders f ON f.id = s.folder_id
         WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
           AND lower(s.name) LIKE %(q)s
-          AND (%(system)s::text IS NULL OR (s.id <> %(system)s AND NOT %(system)s = ANY(r.contains)))
-        ORDER BY s.id, r.number DESC
+          AND (%(system)s::text IS NULL OR (s.id <> %(system)s AND NOT %(system)s = ANY(coalesce(r.contains, '{{}}'))))
+        ORDER BY s.id, r.number DESC NULLS LAST
         """,
         {"q": _like(query), "system": system, **policy.folder_visibility_params(role)},
     ).fetchall()[:limit]
@@ -80,6 +80,9 @@ def search(role: Role, query: str = "", *, system: Optional[str] = None, limit: 
                       "detail": " · ".join(x for x in (device.get("manufacturer"), device.get("mpn")) if x) or None,
                       "source": {"componentId": device["componentId"], "revisionId": device["revisionId"]}})
     for row in releases:
+        if row["number"] is None:  # never released: listed, not placeable (source null)
+            items.append({"kind": "package", "name": row["name"], "detail": "no release", "source": None})
+            continue
         label = f"release {row['number']}" + (f" · {row['label']}" if row["label"] else "")
         items.append({"kind": "package", "name": row["name"], "detail": label,
                       "source": {"systemId": row["id"], "release": int(row["number"])}})

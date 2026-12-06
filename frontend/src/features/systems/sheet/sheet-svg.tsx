@@ -167,7 +167,7 @@ function Item({ item, selected, hotPin, selectedPin }: {
 }) {
   const isSheet = item.kind === "sheet";
   return (
-    <g data-item={item.id}>
+    <g data-item={item.id} role="group" aria-label={item.name}>
       {selected ? <Shadow x={item.x} y={item.y} w={item.w} h={item.h} /> : null}
       <rect x={item.x} y={item.y} width={item.w} height={item.h}
         fill={isSheet ? SCH.sheetBackground : SCH.componentBody}
@@ -177,7 +177,7 @@ function Item({ item, selected, hotPin, selectedPin }: {
         {item.value}
       </Text>
       {item.pins.map((pin) => (
-        <g key={pin.conn}>
+        <g key={pin.conn} role="img" aria-label={`${item.name} ${pin.conn}`}>
           {selectedPin === `${pin.occ}/${pin.conn}` ? <PinShadow pin={pin} /> : null}
           <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} selected={selectedPin === `${pin.occ}/${pin.conn}`} />
         </g>
@@ -225,7 +225,7 @@ function Port({ port, hot, selected }: { port: BlockPort; hot: boolean; selected
   const colour = port.bound ? SCH.labelHier : SCH.hidden;
   const w = port.label.length * 0.8 + 3.6;
   return (
-    <g data-port={`${port.harness}/${port.end}`}>
+    <g data-port={`${port.harness}/${port.end}`} role="img" aria-label={`${port.harness} ${port.end} ${port.label}`}>
       {selected ? <rect x={dir > 0 ? x - w : x} y={y - GRID / 2 - 0.2} width={w} height={GRID + 0.4} fill={SCH.shadow} rx={0.3} /> : null}
       <path d={d} fill="none" stroke={colour} strokeWidth={STROKE} />
       <Text at={{ x: x - dir * 3.3, y: y + TEXT * 0.35 }} fill={colour} anchor={dir > 0 ? "end" : "start"}>{port.label}</Text>

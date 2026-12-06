@@ -92,10 +92,11 @@ describe("pathways", () => {
 describe("useHarnessTabs", () => {
   const record: SystemRecord = { id: "s", name: "S", folderId: null, revision: 1, etag: "", document: { harnesses: [harness] } };
 
-  it("opens a harness picked in 3D in the rail, and nothing for an occurrence", () => {
+  it("opens a selected harness or harness part in the rail, on the sheet and in 3D, and nothing for an occurrence", () => {
     const { result, rerender } = renderHook(({ selected }) => useHarnessTabs(record, undefined, selected, () => undefined),
       { initialProps: { selected: "h1/bk1" as string | null } });
-    expect(result.current.harness).toBeUndefined();
+    expect(result.current.harness?.id).toBe("h1");
+    expect(result.current.item).toBe("bk1");
     act(() => result.current.showScene());
     expect(result.current.harness?.id).toBe("h1");
     expect(result.current.item).toBe("bk1");

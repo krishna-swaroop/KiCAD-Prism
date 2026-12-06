@@ -23,6 +23,7 @@ import { HarnessInspector } from "./harness/harness-inspector";
 import { useHarnessHistory } from "./harness/history";
 import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
+import { bindTargets } from "./harness/end-binding";
 import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
 import { arrangeSystem } from "./sheet/arrange";
@@ -335,6 +336,7 @@ export function SystemPage({ user }: { user: User | null }) {
           {harnessTabs.harness ? (
             <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
               findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record!.document))}
+              targets={bindTargets(view.data?.occurrences ?? [], record!.document)}
               onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
           ) : (
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}

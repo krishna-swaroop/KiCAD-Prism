@@ -85,6 +85,15 @@ describe("sheetGeometry", () => {
     expect(g.markers.map((m) => [m.item, m.severity])).toEqual([["obc", "error"], ["m1", "warning"]]);
   });
 
+  it("marks a harness block for its ports' findings (an unbound port)", () => {
+    const harnesses = [{ id: "h1", name: "H1", ends: [{ id: "e1" }, { id: "e2" }], nodes: [], bundles: [], wires: [] }];
+    const g = sheetGeometry({ layout: { ...layout, h1: { x: 76.2, y: 50.8 } }, harnesses },
+      view([occurrence("obc", ["J1"])], [], [
+        { key: "u", code: "harness.end-unbound", severity: "warning", message: "u", items: ["h1/e1"], accepted: null },
+      ]));
+    expect(g.markers.map((m) => [m.item, m.severity])).toEqual([["h1", "warning"]]);
+  });
+
   it("places unplaced occurrences on a grid and grows the page to hold everything", () => {
     const g = sheetGeometry({}, view([occurrence("a", []), occurrence("b", [])]));
     expect(g.items[0].x).not.toBe(g.items[1].x);

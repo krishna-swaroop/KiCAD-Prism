@@ -16,6 +16,7 @@ import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
 import type { HarnessHistory } from "./history";
 import { FindingsList } from "./harness-tables";
+import { WireMenu } from "./canvas-menu";
 import { DesignerTable, VIEWS, ViewTabs, type DesignerView } from "./designer-tables";
 import { useNarrow } from "./use-narrow";
 
@@ -241,6 +242,7 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
             ) : null}
           </>
         ) : null}
+        {canEdit && harnessDoc ? <WireMenu harness={harnessDoc} onApply={onApply} /> : null}
         <Popover>
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" title="Findings" aria-label="Findings" disabled={!tabs.findings.length}
