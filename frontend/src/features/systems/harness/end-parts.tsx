@@ -2,7 +2,7 @@
 import { Input } from "@/components/ui/input";
 
 import type { AccessoryKind, DocumentHarness, HarnessCovering, ViewHarness } from "../api";
-import { Choice, Field, Heading } from "./rail-fields";
+import { Choice, Field, Heading, ROW_CLASS } from "./rail-fields";
 
 type Op = Record<string, unknown>;
 type End = DocumentHarness["ends"][number];
@@ -50,9 +50,9 @@ export function EndParts({ end, shown, canEdit, apply }: {
       {ACCESSORIES.map(([kind, label]) => {
         const a = accessory(kind);
         return (
-          <div key={kind} className="grid grid-cols-3 items-center gap-2 text-xs">
+          <div key={kind} className={ROW_CLASS}>
             <span className="text-muted-foreground">{label}</span>
-            <div className="col-span-2 flex items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
               <Cell label={label} value={a?.mpn} disabled={!canEdit} className="min-w-0 flex-1"
                 onCommit={(mpn) => apply({ op: "set-end-accessory", end: end.id, kind, mpn })} />
               {kind === "cavity-plug" ? (
@@ -69,10 +69,10 @@ export function EndParts({ end, shown, canEdit, apply }: {
         <>
           <Heading>{`Contacts · ${wired.length}`}</Heading>
           {wired.map((c) => (
-            <div key={c.number} className="grid grid-cols-3 items-center gap-2 text-xs">
+            <div key={c.number} className={ROW_CLASS}>
               <span className="truncate"><span className="font-mono">{c.number}</span> <span className="text-muted-foreground">{c.name}</span></span>
               <Cell label={`Cavity ${c.number} contact`} value={end.contacts?.[c.number]} placeholder={end.contact}
-                disabled={!canEdit} className="col-span-2"
+                disabled={!canEdit} className="min-w-0"
                 onCommit={(contact) => apply({ op: "set-cavity-contact", end: end.id, cavity: c.number, contact })} />
             </div>
           ))}

@@ -4,7 +4,7 @@ import { GROUP_HEAD, GROUP_PAD, groupAt, groupsOf } from "./groups";
 import type { SchNode } from "./schematic";
 
 const card = (end: string, occ: string, side: "left" | "right", x: number, y: number, unbound = false, path: string[] = []): SchNode => ({
-  end, occ, occurrence: occ.toUpperCase(), path, title: end, subport: null, side, housing: null, unbound, x, y, w: 200, h: 60, rows: [],
+  end, occ, occurrence: occ.toUpperCase(), path, title: end, conn: null, subport: null, side, housing: null, unbound, x, y, w: 200, h: 60, rows: [],
 });
 
 describe("device groups", () => {

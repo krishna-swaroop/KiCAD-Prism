@@ -55,6 +55,8 @@ export interface SchNode {
   /** A nested package's port: the inner occurrences it comes from, outermost first. */
   path?: string[];
   title: string;
+  /** The connector ref, drawn apart from the occurrence name so it never truncates; null when unbound. */
+  conn: string | null;
   subport: string | null;
   side: "left" | "right";
   housing: string | null;
@@ -197,7 +199,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     const at = options.moved?.[end.id] ?? schematicPlace(document, harness.id, end.id) ?? fallback;
     const edge = end.side === "left" ? at.x + w : at.x;
     return {
-      end: end.id, occ: end.occ, occurrence: end.occurrence, path: end.path ?? [], title: titleOf(end), subport: end.subport, side: end.side, housing: end.housing,
+      end: end.id, occ: end.occ, occurrence: end.occurrence, path: end.path ?? [], title: titleOf(end), conn: end.status === "unbound" ? null : end.conn, subport: end.subport, side: end.side, housing: end.housing,
       unbound: end.status === "unbound", x: at.x, y: at.y, w, h,
       rows: end.cavities.map((c, i) => {
         const signal = (c.wire && typed.get(c.wire)) ?? shortNet(c.net) ?? c.name ?? "";
@@ -317,25 +319,34 @@ export function related(sch: Schematic, item: string | null, bundles: { id: stri
     lit.add(wire.a);
     lit.add(wire.b);
     for (const twin of sch.wires) if (wire.cable && twin.cable === wire.cable) lit.add(twin.id);
-    // Through a splice the connection goes on: light every wire it joins, and theirs, to the cards.
-    const splices = new Set(sch.splices.map((sp) => sp.id));
-    const queue = [wire.a, wire.b].filter((end) => splices.has(end));
-    const seen = new Set(queue);
-    while (queue.length) {
-      const at = queue.pop()!;
-      for (const w of sch.wires) {
-        if (w.a !== at && w.b !== at) continue;
-        [w.id, w.a, w.b].forEach((id) => lit.add(id));
-        for (const end of [w.a, w.b]) if (splices.has(end) && !seen.has(end)) { seen.add(end); queue.push(end); }
-      }
-    }
+    throughSplices(sch, lit, [wire.a, wire.b]);
     return lit;
   }
   if (!sch.nodes.some((n) => n.end === item) && !sch.splices.some((s) => s.id === item)) return null;
+  const reached: string[] = [item];
   for (const w of sch.wires) {
-    if (w.a === item || w.b === item) [w.id, w.a, w.b].forEach((id) => lit.add(id));
+    if (w.a === item || w.b === item) {
+      [w.id, w.a, w.b].forEach((id) => lit.add(id));
+      reached.push(w.a, w.b);
+    }
   }
+  throughSplices(sch, lit, reached);
   return lit;
+}
+
+/** A connection goes on through a splice: light every wire it joins, and theirs, out to the cards. */
+function throughSplices(sch: Schematic, lit: Set<string>, ends: string[]): void {
+  const splices = new Set(sch.splices.map((sp) => sp.id));
+  const queue = ends.filter((end) => splices.has(end));
+  const seen = new Set(queue);
+  while (queue.length) {
+    const at = queue.pop()!;
+    for (const w of sch.wires) {
+      if (w.a !== at && w.b !== at) continue;
+      [w.id, w.a, w.b].forEach((id) => lit.add(id));
+      for (const end of [w.a, w.b]) if (splices.has(end) && !seen.has(end)) { seen.add(end); queue.push(end); }
+    }
+  }
 }
 
 /** The card under `at`, and the cavity row when `at` is on one. */

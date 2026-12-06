@@ -55,7 +55,7 @@ describe("SystemProperties", () => {
     const accepted = { ...view, findings: [{ ...view.findings[0], accepted: { note: "Real pitch, kept", by: "u" } }] };
     rerender(<SystemProperties system={system} view={accepted} selected={null} onSelect={() => undefined}
       canEdit onApply={onApply} />);
-    expect(screen.getByText("accepted").getAttribute("title")).toBe("Real pitch, kept");
+    expect(screen.getByLabelText("accepted").textContent).toBe("Real pitch, kept");
     expect(screen.queryByText("warning")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
     expect(onApply).toHaveBeenLastCalledWith([{ op: "unaccept-finding", key: "k" }]);

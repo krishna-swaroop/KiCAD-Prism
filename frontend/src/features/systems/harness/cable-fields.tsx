@@ -1,10 +1,11 @@
 /** A wire's cable in the harness rail (F7): which cable and core, and the cable's own fields. */
+import { Plus } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { DocumentHarness } from "../api";
 import { coreOptions, innerId } from "./ops";
-import { Choice, Field, Heading, NONE, Toggle } from "./rail-fields";
+import { Choice, Field, Heading, NONE, ROW_CLASS, RailSelect, Toggle } from "./rail-fields";
 
 const NEW = "__new";
 
@@ -27,16 +28,13 @@ export function CableFields({ harness, wire, canEdit, apply }: {
   const setCable = (fields: Record<string, unknown>) => cable && apply({ op: "set-cable", cable: cable.id, ...fields });
   return (
     <>
-      <label className="grid grid-cols-3 items-center gap-2 text-xs">
+      <label className={ROW_CLASS}>
         <span className="text-muted-foreground">Cable</span>
-        <Select value={cable?.id ?? NONE} disabled={!canEdit} onValueChange={choose}>
-          <SelectTrigger className="col-span-2 h-7 w-full text-xs" aria-label="Cable"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NONE}>—</SelectItem>
-            {cables.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-            <SelectItem value={NEW}>New cable</SelectItem>
-          </SelectContent>
-        </Select>
+        <RailSelect label="Cable" value={cable?.id ?? NONE} disabled={!canEdit} onChange={choose} options={[
+          { value: NONE, label: <span className="text-muted-foreground">—</span> },
+          ...cables.map((c) => ({ value: c.id, label: c.name })),
+          { value: NEW, label: <><Plus className="size-3.5" />New cable</>, divide: true },
+        ]} />
       </label>
       {cable && wire.cable ? (
         <>

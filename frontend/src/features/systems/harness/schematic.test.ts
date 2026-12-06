@@ -152,4 +152,25 @@ describe("harness schematic splices", () => {
     const w2 = askew.wires.find((w) => w.id === "w2")!;
     expect([w2.points, w2.merge]).toEqual([[{ x: askew.splices[0].x, y: askew.splices[0].y }, right], undefined]);
   });
+  it("splits one wire into two: the shared row runs straight, the other branch curves away from the dot", () => {
+    const split: ViewHarness = {
+      ...spliced,
+      wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "2"]), wire("w3", ["sp1", ""], ["e2", "3"])],
+    };
+    const sch = schematic({}, harness, split);
+    const [left, right] = sch.nodes;
+    const dot = sch.splices[0];
+    expect(dot.y).toBe(left.rows[0].handle.y);
+    const branches = sch.wires.filter((w) => w.a === "sp1");
+    expect(branches.map((w) => w.merge)).toEqual(["start", "start"]);
+    expect(branches.map((w) => w.points.at(-1))).toEqual([right.rows[1].handle, right.rows[2].handle]);
+    expect(branches.every((w) => w.points[0].x === dot.x && w.points[0].y === dot.y)).toBe(true);
+    expect([...(related(sch, "w3") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2", "w3"]);
+  });
+
+  it("lights a card's connections on past its splices", () => {
+    const sch = schematic({}, harness, spliced);
+    expect([...(related(sch, "e1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
+    expect([...(related(sch, "e2") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
+  });
 });

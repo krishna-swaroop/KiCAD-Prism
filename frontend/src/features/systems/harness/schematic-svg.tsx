@@ -29,6 +29,9 @@ export interface SchematicDisplay {
 
 const NONE = "none";
 
+const BLACK = "#000";
+const BLACK_OUTLINE = "#868e96";
+
 function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean; warn: "error" | "warning" | null;
 }) {
@@ -39,8 +42,8 @@ function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   return (
     <g data-wire={wire.id} opacity={dim ? 0.25 : 1}>
       {selected ? <path d={d} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeWidth={10} strokeLinecap="round" /> : null}
-      {wire.black ? <path d={d} fill="none" stroke="#868e96" strokeWidth={width + 2} strokeDasharray={dash} /> : null}
-      <path d={d} fill="none" stroke={wire.black ? "#000" : wire.colour} strokeWidth={width} strokeDasharray={dash} />
+      {wire.black ? <path d={d} fill="none" stroke={BLACK_OUTLINE} strokeWidth={width + 2} strokeDasharray={dash} /> : null}
+      <path d={d} fill="none" stroke={wire.black ? BLACK : wire.colour} strokeWidth={width} strokeDasharray={dash} />
       {wire.stripe ? <path d={d} fill="none" stroke={wire.stripe} strokeWidth={width / 2.5} strokeDasharray="6 6" /> : null}
       {ids ? (
         <text x={mid.x + 4} y={(mid.y + wire.points[2].y) / 2} fontSize={10} className="fill-muted-foreground">{ids}</text>
@@ -69,8 +72,10 @@ function SpliceMark({ splice, colour, selected, dim, warn, id }: {
     <g data-splice={splice.id} opacity={dim ? 0.25 : 1}>
       <circle cx={x} cy={y} r={SPLICE_R + 4} fill="transparent" />
       {ring ? <circle cx={x} cy={y} r={SPLICE_R + 2} fill="none" strokeWidth={2} className={ring} /> : null}
-      <circle cx={x} cy={y} r={SPLICE_R - 1.5} strokeWidth={1.5} className={`stroke-background ${colour ? "" : "fill-foreground"}`}
-        style={colour ? { fill: colour } : undefined} />
+      {/* Black wires draw as a grey outline round a black core; a black splice does the same, or it vanishes on the canvas. */}
+      <circle cx={x} cy={y} r={SPLICE_R - 1.5} strokeWidth={1.5}
+        className={`${colour === BLACK ? "" : "stroke-background"} ${colour ? "" : "fill-foreground"}`}
+        style={colour ? { fill: colour, ...(colour === BLACK ? { stroke: BLACK_OUTLINE } : {}) } : undefined} />
       {id ? (
         <g transform={`translate(${x - w / 2},${y - SPLICE_R - 22})`}>
           <rect width={w} height={15} rx={3} className="fill-card stroke-border" strokeWidth={1} />
@@ -84,7 +89,7 @@ function SpliceMark({ splice, colour, selected, dim, warn, id }: {
 /** The colour a splice takes: its wires' insulation when they all share one, else none. */
 function spliceColour(sch: Schematic, splice: string): string | null {
   const colours = new Set<string>();
-  for (const w of sch.wires) if (w.a === splice || w.b === splice) colours.add(w.black ? "#000" : w.colour);
+  for (const w of sch.wires) if (w.a === splice || w.b === splice) colours.add(w.black ? BLACK : w.colour);
   return colours.size === 1 ? [...colours][0] : null;
 }
 
@@ -122,7 +127,7 @@ function DestCells({ shown, at, canEdit, onDest }: {
           if (dest) onDest(at, null);
         }
       }}>
-        <SelectTrigger size="sm" className="h-5 w-[108px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
+        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[108px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -135,7 +140,7 @@ function DestCells({ shown, at, canEdit, onDest }: {
       <Select value={dest?.cavity ?? NONE} disabled={!canEdit || !port} onValueChange={(v) => {
         if (port) onDest(at, v === NONE ? null : { end: port, cavity: v });
       }}>
-        <SelectTrigger size="sm" className="h-5 w-[118px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
+        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[118px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -144,6 +149,21 @@ function DestCells({ shown, at, canEdit, onDest }: {
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/** A card's heading: the occurrence name truncates, the connector ref and sub-port never do. */
+function CardHead({ node, housing }: { node: SchNode; housing: string | null }) {
+  const name = node.conn ? node.occurrence : node.title;
+  return (
+    <foreignObject x={10} y={0} width={NODE_W - 38} height={HEAD} pointerEvents="none">
+      <div className="pointer-events-none flex h-full min-w-0 items-center gap-1.5 text-[12.5px] leading-none">
+        <span className="min-w-0 truncate font-medium text-muted-foreground">{name}</span>
+        {node.conn ? <span className="shrink-0 font-semibold text-foreground">{node.conn}</span> : null}
+        {node.subport ? <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">{node.subport}</span> : null}
+        {housing ? <span className="ml-auto min-w-0 max-w-[45%] shrink truncate pl-1 text-[10px] text-muted-foreground">{housing}</span> : null}
+      </div>
+    </foreignObject>
   );
 }
 
@@ -158,17 +178,10 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
       <rect width={w} height={h} rx={8} strokeWidth={selected ? 1.5 : 1}
         strokeDasharray={node.unbound ? "5 4" : undefined}
         className={cn("fill-card", selected ? "stroke-foreground" : "stroke-border")} />
-      <path d={`M0,8 a8,8 0 0 1 8,-8 h${w - 16} a8,8 0 0 1 8,8 v${HEAD - 8} h-${w} z`} className="fill-muted" />
-      <text x={10} y={19.5} fontSize={12.5} fontWeight={600} className="fill-foreground">{node.title}</text>
-      {node.subport ? (
-        <g transform={`translate(${16 + node.title.length * 7.2},7)`}>
-          <rect width={node.subport.length * 6.2 + 12} height={16} rx={4} className="fill-accent" />
-          <text x={6} y={11.5} fontSize={10} className="fill-muted-foreground">{node.subport}</text>
-        </g>
-      ) : null}
-      {display.parts && node.housing ? (
-        <text x={NODE_W - 28} y={19.5} fontSize={10} textAnchor="end" className="fill-muted-foreground">{node.housing}</text>
-      ) : null}
+      <path d={`M0,8 a8,8 0 0 1 8,-8 h${w - 16} a8,8 0 0 1 8,8 v${HEAD - 8} h-${w} z`} className="fill-muted">
+        <title>{node.title}</title>
+      </path>
+      <CardHead node={node} housing={display.parts ? node.housing : null} />
       {display.ids ? <text x={NODE_W - 28} y={-6} fontSize={10} textAnchor="end" className="fill-muted-foreground">{designator(shown, node.end)}</text> : null}
       {/* Mate mark: this cable connector mates the board connector it is bound to. */}
       <path d={`M${NODE_W - 20},15 h4 M${NODE_W - 12},15 h4 M${NODE_W - 16},11 v8 M${NODE_W - 12},11 v8`}

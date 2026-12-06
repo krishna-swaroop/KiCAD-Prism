@@ -76,7 +76,7 @@ export function DrawingDialog({ open, nets: listedNets, onOpenChange, onMake }: 
           <label className="grid grid-cols-3 items-center gap-2">
             <span className="text-muted-foreground">Size</span>
             <Select value={size} onValueChange={setSize}>
-              <SelectTrigger className="col-span-2 h-8" aria-label="Size"><SelectValue /></SelectTrigger>
+              <SelectTrigger size="sm" className="col-span-2 w-full" aria-label="Size"><SelectValue /></SelectTrigger>
               <SelectContent>{SIZES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
             </Select>
           </label>
