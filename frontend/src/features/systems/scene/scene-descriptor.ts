@@ -7,7 +7,9 @@
  */
 import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
-import { endPins, sectionStrands, type DescriptorStrand } from "./strands";
+import { endPins, offNet, sectionStrands, type DescriptorStrand } from "./strands";
+/** The viewer's colour for a bundle with no covering (harness-descriptor.js DEFAULT_HARNESS_COLOR). */
+const BUNDLE_COLOR: [number, number, number, number] = [0.96, 0.62, 0.04, 1];
 type Vec3 = [number, number, number];
 import { tubeSamples } from "./tube-path";
 
@@ -190,7 +192,7 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
       // A bundle carrying the tracked net takes its colour, keeping its covering's pattern.
       const look = coveringLook(covering, bundle.section?.packedMm);
-      if (lit?.bundles.has(`${h.id}/${bundle.id}`)) look.color = lit.color;
+      if (lit) look.color = lit.bundles.has(`${h.id}/${bundle.id}`) ? lit.color : offNet(look.color ?? BUNDLE_COLOR);
       // Uncovered with a known section: each wire draws, the tracked net's wires lit.
       const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires, lit?.color ?? null,
         [pins.get(bundle.a) ?? null, pins.get(bundle.b) ?? null]) : undefined;

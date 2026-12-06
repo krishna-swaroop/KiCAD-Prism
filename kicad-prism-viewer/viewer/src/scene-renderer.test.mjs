@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { copperBoards } from "./scene-renderer.js";
+import { copperBoards, haloRuns } from "./scene-renderer.js";
 
 test("copper goes to the largest boards on screen while it fits the budget", () => {
   const boards = [
@@ -18,4 +18,15 @@ test("copper goes to the largest boards on screen while it fits the budget", () 
 test("the largest board keeps its copper even over the budget", () => {
   assert.deepEqual([...copperBoards([{ key: "a", size: 10, weight: 50 }, { key: "b", size: 300, weight: 90 }], 10)], ["b"]);
   assert.equal(copperBoards([], 10).size, 0);
+});
+
+test("a board's halo runs only in X-ray, on a drawn single-copy analytic board", () => {
+  const board = { analytic: {}, stencil: true, occurrenceMatrices: [[1]] };
+  const on = { highlight: true, xray: true };
+  assert.equal(haloRuns(board, on), true);
+  assert.equal(haloRuns(board, { ...on, xray: false }), false);
+  assert.equal(haloRuns(board, { ...on, bodyOnly: true }), false);
+  assert.equal(haloRuns({ ...board, analytic: null }, on), false);
+  assert.equal(haloRuns({ ...board, occurrenceMatrices: [[1], [2]] }, on), false);
+  assert.equal(haloRuns(board, undefined), false);
 });

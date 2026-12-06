@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemView } from "../api";
-import { bundlesOn, emphasisSet, hexColor, systemNetOf } from "./net-tracking";
+import { bundlesOn, emphasisSet, hexColor, searchSystemNets, systemNetOf } from "./net-tracking";
 
 const view = {
   nets: [
@@ -30,5 +30,15 @@ describe("net tracking", () => {
   it("reads a palette colour", () => {
     expect(hexColor("#ff0000")).toEqual([1, 0, 0, 1]);
     expect(hexColor("red")).toBeNull();
+  });
+});
+
+describe("net search", () => {
+  it("finds system nets by any board's name, exact first, with their boards and wires", () => {
+    const hits = searchSystemNets(view, "gnd");
+    expect(hits.map((h) => h.id)).toEqual(["net:fan/P1/1"]);
+    expect(hits[0].subtitle).toBe("carrier · som · 1 wire");
+    expect(searchSystemNets(view, "+5").map((h) => h.title)).toEqual(["+5V"]);
+    expect(searchSystemNets(view, "  ")).toEqual([]);
   });
 });

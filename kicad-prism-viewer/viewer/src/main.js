@@ -1925,7 +1925,8 @@ function applySystemEmphasis() {
       // The first set to claim a net keeps its colour.
       if (!list[index].has(netId)) list[index].set(netId, set.mark);
       result.lit += 1;
-      const local = runtimeBounds(net.boundsMm);
+      // An analytic board's nets carry no box: its pack knows the net's copper extent.
+      const local = runtimeBounds(net.boundsMm) ?? b.renderer.analytic?.litExtent(new Set([netId]), null) ?? null;
       if (local) boxes.push({ occurrence: member.occurrence, box: transformBounds(item.matrix, local) });
     }
     return result;
