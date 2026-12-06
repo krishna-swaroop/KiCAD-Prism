@@ -42,7 +42,7 @@ export function RailSelect({ label, value, options, disabled, onChange, classNam
 }) {
   return (
     <Select value={value} disabled={disabled} onValueChange={onChange}>
-      <SelectTrigger className={`h-7 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate ${className ?? ""}`} aria-label={label}>
+      <SelectTrigger size="sm" className={`w-full min-w-0 data-[size=sm]:h-7 ${className ?? ""}`} aria-label={label}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" sideOffset={4} className="max-h-72 w-(--radix-select-trigger-width) min-w-44">
@@ -59,8 +59,10 @@ function OptionItem({ option }: { option: RailOption }) {
     <>
       {option.divide ? <SelectSeparator className="my-1" /> : null}
       <SelectItem value={option.value} className="py-1.5">
-        <span className="flex min-w-0 items-center gap-2">{option.label}</span>
-        {option.hint ? <span className="ml-auto truncate pl-3 text-muted-foreground">{option.hint}</span> : null}
+        <span className="inline-flex w-full min-w-0 items-center gap-2">
+          {option.label}
+          {option.hint ? <span className="ml-auto truncate pl-2 text-muted-foreground">{option.hint}</span> : null}
+        </span>
       </SelectItem>
     </>
   );

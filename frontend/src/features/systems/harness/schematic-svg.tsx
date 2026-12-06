@@ -122,7 +122,7 @@ function DestCells({ shown, at, canEdit, onDest }: {
           if (dest) onDest(at, null);
         }
       }}>
-        <SelectTrigger size="sm" className="h-5 w-[108px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
+        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[108px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -135,7 +135,7 @@ function DestCells({ shown, at, canEdit, onDest }: {
       <Select value={dest?.cavity ?? NONE} disabled={!canEdit || !port} onValueChange={(v) => {
         if (port) onDest(at, v === NONE ? null : { end: port, cavity: v });
       }}>
-        <SelectTrigger size="sm" className="h-5 w-[118px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
+        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[118px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
