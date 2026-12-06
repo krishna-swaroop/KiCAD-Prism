@@ -80,6 +80,8 @@ export interface SchWire {
   /** The cable it is a core of. */
   cable: string | null;
   routed: boolean;
+  /** At a splice, the wire merges into it along the trunk: its first or last leg is an S-curve, not a corner. */
+  merge?: "start" | "end";
   /** The stored bend points, and their indices in `points`. */
   waypoints: Point[];
   waypointAt: number[];
@@ -151,6 +153,26 @@ export function roundedPath(points: Point[], r = 15): string {
   }
   const z = points[points.length - 1];
   return `${d} L${z.x},${z.y}`;
+}
+
+/** A wire's SVG path: rounded corners, and the S-curve of a leg that merges into a splice. */
+export function wirePath(wire: Pick<SchWire, "points" | "merge">): string {
+  const p = wire.points;
+  if (!wire.merge || p.length !== 3) return roundedPath(p);
+  // [splice, turn, pin] for "start", [pin, turn, splice] for "end": the curve runs between splice and turn.
+  const [s, t, far] = wire.merge === "start" ? [p[0], p[1], p[2]] : [p[2], p[1], p[0]];
+  const h = (t.x - s.x) / 2;
+  const curve = `C${s.x + h},${s.y} ${t.x - h},${t.y}`;
+  return wire.merge === "start"
+    ? `M${s.x},${s.y} ${curve} ${t.x},${t.y} L${far.x},${far.y}`
+    : `M${far.x},${far.y} L${t.x},${t.y} C${t.x - h},${t.y} ${s.x + h},${s.y} ${s.x},${s.y}`;
+}
+
+/** Where a wire from `pin` starts its merge into the splice at `at`: on the pin's row, far enough back for a gentle S. */
+function mergeTurn(pin: Point, at: Point): Point | null {
+  const dx = pin.x - at.x;
+  const length = Math.min(Math.max(Math.abs(pin.y - at.y) * 1.5, 30), Math.abs(dx));
+  return pin.y === at.y || length < 8 ? null : { x: at.x + Math.sign(dx) * length, y: pin.y };
 }
 
 export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,
@@ -231,16 +253,17 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
       : (sa === "left" ? Math.max(a.x, b.x) + 60 : Math.min(a.x, b.x) - 60) + (sa === "left" ? 1 : -1) * i * LANE;
     const base = wire.colour?.base ?? null;
     const waypoints = options.bent?.wire === wire.id ? options.bent.points : waypointsOf(document, harness.id, wire.id);
-    // A wire into a splice runs along its cavity's row to the splice, then turns once into the dot.
-    const corner = sb === "splice" ? { x: b.x, y: a.y } : sa === "splice" ? { x: a.x, y: b.y } : null;
+    // A wire into a splice runs along its cavity's row, then curves to meet the dot level with the trunk.
+    const merge: SchWire["merge"] = waypoints.length ? undefined : sb === "splice" ? "end" : sa === "splice" ? "start" : undefined;
+    const turn = merge === "end" ? mergeTurn(a, b) : merge === "start" ? mergeTurn(b, a) : null;
     const path = waypoints.length
       ? throughWaypoints(a, waypoints, b)
-      : corner
-        ? { points: corner.x === a.x && corner.y === a.y || corner.x === b.x && corner.y === b.y ? [a, b] : [a, corner, b], at: [] }
+      : merge
+        ? { points: turn ? [a, turn, b] : [a, b], at: [] }
         : { points: [a, { x: lane, y: a.y }, { x: lane, y: b.y }, b], at: [] };
     return {
       id: wire.id, a: wire.a.end, b: wire.b.end,
-      points: path.points, waypoints, waypointAt: path.at,
+      points: path.points, merge: merge && path.points.length === 3 ? merge : undefined, waypoints, waypointAt: path.at,
       colour: insulation(base), stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
       black: base?.toLowerCase() === "black", twist: wire.cable && !wire.cable.jacket ? wire.cable.id : null, cable: wire.cable?.id ?? null, routed: wire.route !== null && wire.route.length > 0,
     };

@@ -8,7 +8,7 @@ import { wiringOf, type WiringCell } from "./connections";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
 import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
-import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, roundedPath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
+import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, wirePath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
 /** What the bottom toolbar shows or hides (HB-4). */
 export interface SchematicDisplay {
@@ -32,7 +32,7 @@ const NONE = "none";
 function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean; warn: "error" | "warning" | null;
 }) {
-  const d = roundedPath(wire.points);
+  const d = wirePath(wire);
   const width = selected ? 4.5 : 3;
   const dash = dashed ? "8 6" : undefined;
   const mid = wire.points[1];
