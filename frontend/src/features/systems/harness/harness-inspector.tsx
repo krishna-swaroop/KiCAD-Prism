@@ -12,11 +12,13 @@ import { CableFields } from "./cable-fields";
 import { CrossSection } from "./cross-section";
 import { EndBinding, type bindTargets } from "./end-binding";
 import { BundleCovering, EndParts } from "./end-parts";
-import { Choice, Field, Heading, LengthField } from "./rail-fields";
+import { Choice, Field, Group, Heading, LengthField, ROW_CLASS } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
+import { colourOption, gaugeOption } from "./rail-options";
 import { GAUGES, wiresOf } from "./multi";
 import { MultiWireFields } from "./multi-wire";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
+import { WireChip } from "./wire-chip";
 import { WireEnd } from "./wire-ends";
 
 type Op = Record<string, unknown>;
@@ -28,11 +30,8 @@ function length(mm: number | null | undefined): string {
   return mm === null || mm === undefined ? "—" : `${Math.round(mm)} mm`;
 }
 
-function wireEnd(end: ViewHarnessWire["a"], names: Map<string, string>): string {
-  const port = `${end.end.toUpperCase()} ${names.get(end.occ) ?? end.occ} ${end.conn}`;
-  if (end.termination) return `${port} ${end.termination}`;
-  if (!end.cavity) return end.end.toUpperCase();
-  return `${port}.${end.cavity}`;
+function portName(end: ViewHarnessWire["a"], names: Map<string, string>): string {
+  return end.cavity || end.termination ? `${end.end.toUpperCase()} ${names.get(end.occ) ?? end.occ} ${end.conn}` : end.end.toUpperCase();
 }
 
 interface InspectorProps {
@@ -174,38 +173,41 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     const colour = (base: string | null, stripe: string | null) =>
       apply({ op: "set-wire", id: wire.id, colour: base ? { base, ...(stripe ? { stripe } : {}) } : null });
     body = (
-      <section className="space-y-2">
-        <DefinitionRows rows={[
-          { label: "From", value: v ? wireEnd(v.a, names) : null },
-          { label: "To", value: v ? wireEnd(v.b, names) : null },
-          { label: "Length", value: length(v?.lengthMm) },
-        ]} />
-        <Field label="Signal" value={wire.signal} placeholder={v && !v.signalTyped ? v.signal : undefined} disabled={!canEdit}
-          onCommit={(signal) => apply({ op: "set-wire", id: wire.id, signal })} />
+      <>
         {v && shown ? (
-          <>
-            <WireEnd label="From cavity" wire={v} side="a" shown={shown} canEdit={canEdit} apply={apply} />
-            <WireEnd label="To cavity" wire={v} side="b" shown={shown} canEdit={canEdit} apply={apply} />
-          </>
+          <Group title="Ends">
+            <WireEnd label="From" port={portName(v.a, names)} wire={v} side="a" shown={shown} canEdit={canEdit} apply={apply} />
+            <WireEnd label="To" port={portName(v.b, names)} wire={v} side="b" shown={shown} canEdit={canEdit} apply={apply} />
+          </Group>
         ) : null}
-        <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} disabled={!canEdit}
-          placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
-          onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
-        <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} disabled={!canEdit}
-          onChange={(base) => colour(base, wire.colour?.stripe ?? null)} />
-        <Choice label="Stripe" value={wire.colour?.stripe} options={WIRE_COLOURS} disabled={!canEdit || !wire.colour}
-          onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
-        <Field label="Type" value={wire.type} placeholder={harness.defaults?.type} disabled={!canEdit}
-          onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
-        <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
-      </section>
+        <Group title="Conductor">
+          <Field label="Signal" value={wire.signal} placeholder={v && !v.signalTyped ? v.signal : undefined} disabled={!canEdit}
+            onCommit={(signal) => apply({ op: "set-wire", id: wire.id, signal })} />
+          <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} render={gaugeOption} disabled={!canEdit}
+            placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
+            onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
+          <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit}
+            onChange={(base) => colour(base, wire.colour?.stripe ?? null)} />
+          <Choice label="Stripe" value={wire.colour?.stripe} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit || !wire.colour}
+            onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
+          <Field label="Type" value={wire.type} placeholder={harness.defaults?.type} disabled={!canEdit}
+            onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
+          <div className={ROW_CLASS}>
+            <span className="text-muted-foreground">Length</span>
+            <span className="font-mono">{length(v?.lengthMm)}</span>
+          </div>
+        </Group>
+        <Group title="Cable">
+          <CableFields harness={harness} wire={wire} canEdit={canEdit} apply={apply} />
+        </Group>
+      </>
     );
   } else {
     body = (
       <section className="space-y-2">
         <Field label="Name" value={harness.name} disabled={!canEdit}
           onCommit={(name) => name && apply({ op: "set-harness", name })} />
-        <Choice label="Gauge" value={harness.defaults?.awg ? String(harness.defaults.awg) : null} options={GAUGES.map(String)}
+        <Choice label="Gauge" value={harness.defaults?.awg ? String(harness.defaults.awg) : null} options={GAUGES.map(String)} render={gaugeOption}
           disabled={!canEdit}
           onChange={(awg) => apply({ op: "set-harness", defaults: { ...harness.defaults, awg: awg === null ? undefined : Number(awg) } })} />
         <Field label="Wire type" value={harness.defaults?.type} disabled={!canEdit}
@@ -234,10 +236,11 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
       className="bg-card" aria-label="Harness properties">
       <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
+        {wire && several.length <= 1 ? <WireChip base={wire.colour?.base ?? null} stripe={wire.colour?.stripe} /> : null}
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
       </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
         {body}
         {mine.length ? (
           <section className="space-y-1.5">

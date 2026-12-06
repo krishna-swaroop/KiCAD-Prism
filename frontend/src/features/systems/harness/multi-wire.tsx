@@ -1,5 +1,6 @@
 import type { DocumentHarness } from "../api";
 import { WIRE_COLOURS } from "./geometry";
+import { colourOption, gaugeOption } from "./rail-options";
 import { GAUGES } from "./multi";
 import { Choice, Field } from "./rail-fields";
 
@@ -24,12 +25,12 @@ export function MultiWireFields({ harness, ids, canEdit, onApply }: {
   const awg = shared(wires.map((w) => (w.awg ? String(w.awg) : null)));
   return (
     <section className="space-y-2" aria-label="Selected wires">
-      <Choice label="Gauge" value={awg} options={GAUGES.map(String)} disabled={!canEdit}
+      <Choice label="Gauge" value={awg} options={GAUGES.map(String)} render={gaugeOption} disabled={!canEdit}
         placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
         onChange={(v) => all(() => ({ awg: v === null ? null : Number(v) }))} />
-      <Choice label="Colour" value={base} options={WIRE_COLOURS} disabled={!canEdit}
+      <Choice label="Colour" value={base} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit}
         onChange={(v) => all((w) => ({ colour: v ? { base: v, ...(w.colour?.stripe ? { stripe: w.colour.stripe } : {}) } : null }))} />
-      <Choice label="Stripe" value={stripe} options={WIRE_COLOURS} disabled={!canEdit || wires.some((w) => !w.colour)}
+      <Choice label="Stripe" value={stripe} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit || wires.some((w) => !w.colour)}
         onChange={(v) => all((w) => ({ colour: { base: w.colour!.base, ...(v ? { stripe: v } : {}) } }))} />
       <Field label="Type" value={shared(wires.map((w) => w.type))} placeholder={harness.defaults?.type} disabled={!canEdit}
         onCommit={(type) => all(() => ({ type }))} />

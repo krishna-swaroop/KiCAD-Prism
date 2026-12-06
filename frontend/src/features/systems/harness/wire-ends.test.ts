@@ -50,7 +50,7 @@ describe("wire end terminations", () => {
   });
 
   it("offers the terminations, then the port's free cavities and the wire's own", () => {
-    expect(endChoices(shown, shown.wires[1], "a")?.map(([v]) => v)).toEqual(["@backshell", "@open", "2", "3"]);
-    expect(endChoices(shown, shown.wires[1], "b")?.map(([v]) => v)).toEqual(["@backshell", "@open", "2"]);
+    expect(endChoices(shown, shown.wires[1], "a")?.map((o) => o.value)).toEqual(["2", "3", "@backshell", "@open"]);
+    expect(endChoices(shown, shown.wires[1], "b")?.map((o) => o.value)).toEqual(["2", "@backshell", "@open"]);
   });
 });
