@@ -5462,6 +5462,13 @@ pub struct SystemPin {
 ///    "exports"
 ///  ],
 ///  "properties": {
+///    "bodyBoxesMm": {
+///      "description": "Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemModelBox"
+///      }
+///    },
 ///    "contains": {
 ///      "description": "Every system it contains, at any depth, sorted; absent is none.",
 ///      "type": "array",
@@ -5489,6 +5496,13 @@ pub struct SystemRelease {
     ///Every system it contains, at any depth, sorted; absent is none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub contains: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body.
+    #[serde(
+        rename = "bodyBoxesMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub body_boxes_mm: ::std::option::Option<::std::vec::Vec<SystemModelBox>>,
 }
 ///What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8).
 ///

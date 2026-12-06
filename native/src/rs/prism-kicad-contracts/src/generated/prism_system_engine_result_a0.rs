@@ -4525,6 +4525,48 @@ pub struct SystemMateSuggestion {
     ///How well the two boards' nets agree across the pins, to choose between rivals.
     pub nets: SystemNetAgreement,
 }
+///An axis-aligned box, mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An axis-aligned box, mm.",
+///  "type": "object",
+///  "required": [
+///    "maxMm",
+///    "minMm"
+///  ],
+///  "properties": {
+///    "maxMm": {
+///      "description": "The greatest corner, in axis order `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      }
+///    },
+///    "minMm": {
+///      "description": "The least corner, in axis order `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemModelBox {
+    ///The least corner, in axis order `[x, y, z]`.
+    #[serde(rename = "minMm")]
+    pub min_mm: ::std::vec::Vec<f64>,
+    ///The greatest corner, in axis order `[x, y, z]`.
+    #[serde(rename = "maxMm")]
+    pub max_mm: ::std::vec::Vec<f64>,
+}
 ///A connector's MPN changed.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5718,6 +5760,13 @@ inside it, so a reader flattens nesting one release at a time:
 ///    "root"
 ///  ],
 ///  "properties": {
+///    "bodyBoxesMm": {
+///      "description": "Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemModelBox"
+///      }
+///    },
 ///    "occurrences": {
 ///      "description": "Every occurrence, in document order.",
 ///      "type": "array",
@@ -5741,6 +5790,13 @@ pub struct SystemReleaseScene {
     pub root: ::std::string::String,
     ///Every occurrence, in document order.
     pub occurrences: ::std::vec::Vec<SystemSceneOccurrence>,
+    ///Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body.
+    #[serde(
+        rename = "bodyBoxesMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub body_boxes_mm: ::std::option::Option<::std::vec::Vec<SystemModelBox>>,
 }
 ///One engine answer.
 ///

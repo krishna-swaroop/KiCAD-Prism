@@ -13,7 +13,7 @@
 
 use crate::document::{Document, Kind, Source};
 use crate::out::{PoseOut, View};
-use crate::sources::Sources;
+use crate::sources::{Interfaces, ModelBox, Sources};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -39,11 +39,16 @@ pub struct Release {
 
 /// A release's frozen scene: each occurrence's pose in the root body frame (D53).
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Scene {
     /// The root occurrence: its body frame is the package's body frame.
     pub root: String,
     /// Every occurrence, in document order.
     pub occurrences: Vec<SceneOccurrence>,
+    /// Each placed body's box in the root body frame, mm: a package's bodies for suggested
+    /// routes and collisions (R3, R5); empty when nothing placed has a body.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body_boxes_mm: Vec<ModelBox>,
 }
 
 /// One occurrence of a frozen scene. A package's `source` names the release whose own
@@ -62,8 +67,8 @@ pub struct SceneOccurrence {
     pub pose: PoseOut,
 }
 
-/// The scene `view` places for `document`.
-pub fn scene(document: &Document, view: &View) -> Option<Scene> {
+/// The scene `view` places for `document`; `interfaces` give the bodies its box goes round.
+pub fn scene(document: &Document, view: &View, interfaces: &Interfaces) -> Option<Scene> {
     let placement = view.placement.as_ref()?;
     let occurrences = placement
         .occurrences
@@ -85,6 +90,10 @@ pub fn scene(document: &Document, view: &View) -> Option<Scene> {
     Some(Scene {
         root: placement.root.clone(),
         occurrences,
+        body_boxes_mm: crate::derive::placed_boxes(placement, interfaces)
+            .into_iter()
+            .map(|(min_mm, max_mm)| ModelBox { min_mm, max_mm })
+            .collect(),
     })
 }
 
@@ -132,7 +141,11 @@ pub fn release(document: &Document, sources: &Sources, system: &str) -> Release 
         });
     }
     Release {
-        scene: scene(document, &view),
+        scene: scene(
+            document,
+            &view,
+            &crate::sources::interfaces(document, sources),
+        ),
         view,
         contains,
         blockers,

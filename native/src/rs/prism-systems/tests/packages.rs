@@ -48,7 +48,13 @@ fn pool() -> Sources {
 fn freeze(doc: &Value, sources: &mut Sources, key: &str) -> Value {
     let made = release(&document(doc), sources, key.split('@').next().unwrap());
     assert!(made.blockers.is_empty(), "{:?}", made.blockers);
-    let stored = json!({ "exports": made.view.exports, "contains": made.contains });
+    let boxes = made
+        .scene
+        .as_ref()
+        .map(|s| s.body_boxes_mm.clone())
+        .unwrap_or_default();
+    let stored =
+        json!({ "exports": made.view.exports, "contains": made.contains, "bodyBoxesMm": boxes });
     let read: Release = serde_json::from_value(stored.clone()).unwrap();
     sources.releases.insert(key.to_owned(), read);
     json!({ "stored": stored, "scene": made.scene })
@@ -227,4 +233,85 @@ fn a_release_freezes_its_scene_and_leaves_unplaced_parts_unplaced() {
     let exports = &frozen["stored"]["exports"];
     assert!(exports[0]["connector"].get("bodyDatum").is_some());
     assert!(exports[1]["connector"].get("bodyDatum").is_none());
+}
+
+fn at(z: f64) -> Value {
+    json!({ "x": 0.0, "y": 0.0, "z": z, "rx": 0.0, "ry": 0.0, "rz": 0.0 })
+}
+
+/// The frozen boxes' z ranges, in order.
+fn heights(frozen: &Value) -> Vec<[f64; 2]> {
+    frozen["scene"]["bodyBoxesMm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            [
+                b["minMm"][2].as_f64().unwrap(),
+                b["maxMm"][2].as_f64().unwrap(),
+            ]
+        })
+        .collect()
+}
+
+fn route_collides(doc: &Value, sources: &Sources) -> Vec<String> {
+    view(doc, sources)["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "harness.route-collides")
+        .map(|f| f["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// BASE with package `system` free 50 mm over it, a harness BASE J1 → the package's MEZZ,
+/// and bundle b1 on `route`.
+fn over_package(system: &str, route: Value) -> Value {
+    let ops: Vec<Value> = serde_json::from_value(json!([
+        { "op": "add-harness", "id": "h1", "name": "BASE to PKG" },
+        { "op": "add-harness-end", "harness": "h1", "id": "e1", "occ": "base", "conn": "J1" },
+        { "op": "add-harness-end", "harness": "h1", "id": "e2", "occ": "pkg", "conn": "MEZZ" },
+        { "op": "add-bundle", "harness": "h1", "id": "b1", "a": "e1", "b": "e2" },
+        { "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": route },
+    ]))
+    .unwrap();
+    let doc = json!({
+        "occurrences": [board("base", "base"), package("pkg", system)],
+        "layout3d": { "pkg": at(50.0) },
+    });
+    json!(prism_systems::ops::apply(&document(&doc), &ops, "ana", "2026-12-06T00:00:00Z").unwrap())
+}
+
+#[test]
+fn a_release_freezes_a_box_per_body_and_a_package_collides_only_with_them() {
+    let mut sources = pool();
+    let one =
+        json!({ "occurrences": [board("top", "top")], "exports": [export("MEZZ", "top", "J1")] });
+    let frozen = freeze(&one, &mut sources, "sys_in@1");
+    assert_eq!(heights(&frozen), [[-1.6, 0.0]]);
+    let outline = &frozen["scene"]["bodyBoxesMm"][0];
+    let beyond = outline["maxMm"][0].as_f64().unwrap() + 10.0;
+    let two = offset_inner(at(30.0));
+    assert_eq!(
+        heights(&freeze(&two, &mut sources, "sys_two@1")),
+        [[-1.6, 0.0], [28.4, 30.0]]
+    );
+
+    // Up past the one-board package and back onto its port: through it.
+    let through = over_package("sys_in", json!([{ "x": 125, "y": -105, "z": 60 }]));
+    assert_eq!(
+        route_collides(&through, &sources),
+        ["BASE to PKG: b1 passes through PKG"]
+    );
+    // Out to the side, in between the two-board package's boards and up onto TOP J1: the
+    // run is inside the box round both boards but clear of each.
+    let between = over_package(
+        "sys_two",
+        json!([
+            { "x": beyond, "y": -105, "z": 10 },
+            { "x": beyond, "y": -105, "z": 60 },
+            { "x": 125, "y": -105, "z": 60 }
+        ]),
+    );
+    assert!(route_collides(&between, &sources).is_empty());
 }

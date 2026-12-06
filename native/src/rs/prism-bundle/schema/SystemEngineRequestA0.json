@@ -420,6 +420,13 @@
                         "type": "string"
                     },
                     "description": "Every system it contains, at any depth, sorted; absent is none."
+                },
+                "bodyBoxesMm": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemModelBox"
+                    },
+                    "description": "Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body."
                 }
             },
             "required": [
@@ -523,6 +530,33 @@
                 "not": {}
             },
             "description": "An export with the pins it exposes."
+        },
+        "SystemModelBox": {
+            "type": "object",
+            "properties": {
+                "minMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The least corner, in axis order `[x, y, z]`."
+                },
+                "maxMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The greatest corner, in axis order `[x, y, z]`."
+                }
+            },
+            "required": [
+                "minMm",
+                "maxMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An axis-aligned box, mm."
         },
         "SystemPart": {
             "type": "object",
@@ -943,33 +977,6 @@
                 "not": {}
             },
             "description": "A release-blocking device error."
-        },
-        "SystemModelBox": {
-            "type": "object",
-            "properties": {
-                "minMm": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "description": "The least corner, in axis order `[x, y, z]`."
-                },
-                "maxMm": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "description": "The greatest corner, in axis order `[x, y, z]`."
-                }
-            },
-            "required": [
-                "minMm",
-                "maxMm"
-            ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "An axis-aligned box, mm."
         },
         "SystemKeyRelation": {
             "type": "string",

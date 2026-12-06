@@ -144,8 +144,10 @@ def harness_mpns(document: Mapping[str, Any]) -> list[str]:
     return sorted(found)
 
 
-def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> dict[str, Any]:
-    """A stored release as the engine's ``SystemRelease``: its frozen exports and what it contains.
+def release_exports(view: Mapping[str, Any], contains: Iterable[str] = (),
+                    scene: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """A stored release as the engine's ``SystemRelease``: its frozen exports, what it contains and the
+    boxes of its bodies (its scene's ``bodyBoxesMm``, absent in releases made before they were frozen).
 
     A release made before F20 has no export ``path``; it gets its end's occurrence name from the
     stored view, one level deep."""
@@ -157,9 +159,12 @@ def release_exports(view: Mapping[str, Any], contains: Iterable[str] = ()) -> di
         name = names.get((export.get("end") or {}).get("occ"))
         return [str(name)] if name else []
 
-    return {"exports": [{**{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}, "path": path(export)}
+    made = {"exports": [{**{k: export.get(k) for k in ("id", "name", "end", "pins", "connector")}, "path": path(export)}
                         for export in view.get("exports") or []],
             "contains": sorted(set(contains))}
+    if (scene or {}).get("bodyBoxesMm"):
+        made["bodyBoxesMm"] = scene["bodyBoxesMm"]
+    return made
 
 
 def pinned_scene(scene: Mapping[str, Any] | None, exact: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -258,7 +263,8 @@ class Engine:
             for number in numbers:
                 release = self._read_release(system_id, number)
                 if release is not None:
-                    releases[f"{system_id}@{number}"] = release_exports(release["view"], release.get("contains") or ())
+                    releases[f"{system_id}@{number}"] = release_exports(release["view"], release.get("contains") or (),
+                                                                      release.get("scene"))
         return {"boards": boards, "releases": releases,
                 "catalog": catalog_facts(self._catalog(occurrences, boards, candidates, harness_mpns(document))),
                 "tips": tips, "latestReleases": latest_releases}
@@ -355,9 +361,10 @@ def default_engine() -> Engine:
 
     def read_release(system_id: str, number: int) -> dict[str, Any] | None:
         with connect() as conn:
-            row = conn.execute("SELECT view, contains FROM ws_system_releases WHERE system_id = %s AND number = %s",
-                               (system_id, number)).fetchone()
-        return None if row is None else {"view": dict(row["view"] or {}), "contains": list(row["contains"] or [])}
+            row = conn.execute("SELECT view, contains, scene FROM ws_system_releases "
+                               "WHERE system_id = %s AND number = %s", (system_id, number)).fetchone()
+        return None if row is None else {"view": dict(row["view"] or {}), "contains": list(row["contains"] or []),
+                                         "scene": row["scene"]}
 
     def read_latest_release(system_id: str) -> int | None:
         with connect() as conn:

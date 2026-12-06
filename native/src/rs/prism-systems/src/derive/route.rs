@@ -33,6 +33,7 @@ use super::findings::Findings;
 use crate::harness::Harness;
 use crate::out::{PlacementView, Severity, WireOut};
 use crate::pose::{Pose, Vec3};
+use crate::sources::Interfaces;
 use std::collections::HashMap;
 
 /// How far a typed length may be from the routed one before it is a mismatch.
@@ -60,16 +61,16 @@ impl Bodies {
         Some(self.0.get(occ)?.then(&frame))
     }
 
-    /// Every placed occurrence with a body box, boxed in the root frame, sorted by occurrence id.
+    /// Every placed occurrence's body boxes, boxed in the root frame, sorted by occurrence id.
     pub(crate) fn boxes(&self, cx: &Context<'_>) -> Vec<Body> {
         let mut out: Vec<Body> = self
             .0
             .iter()
-            .filter_map(|(occ, pose)| {
-                let body = cx.interface(occ)?.body_box?;
-                Some(Body {
+            .filter_map(|(occ, pose)| Some((occ, pose, cx.interface(occ)?)))
+            .flat_map(|(occ, pose, interface)| {
+                interface.body_boxes.iter().map(move |b| Body {
                     occ: occ.clone(),
-                    aabb: clearance::placed_box(pose, body),
+                    aabb: clearance::placed_box(pose, *b),
                 })
             })
             .collect();
@@ -81,6 +82,19 @@ impl Bodies {
     fn connector_origin(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Vec3> {
         Some(self.connector_pose(cx, occ, conn)?.t)
     }
+}
+
+/// Each placed body's box in the placement's root frame, mm, a package's boxes each placed by
+/// its pose: what a release freezes so a package of it has a body (R3).
+pub fn placed_boxes(placement: &PlacementView, interfaces: &Interfaces) -> Vec<(Vec3, Vec3)> {
+    let mut placed: Vec<(String, Pose)> = Bodies::new(Some(placement)).0.into_iter().collect();
+    placed.sort_by(|a, b| a.0.cmp(&b.0));
+    placed
+        .iter()
+        .filter_map(|(occ, pose)| Some((pose, interfaces.get(occ)?)))
+        .flat_map(|(pose, i)| i.body_boxes.iter().map(|b| clearance::placed_box(pose, *b)))
+        .map(|b| (b.lo, b.hi))
+        .collect()
 }
 
 /// A pose from its column-major 4×4 matrix.

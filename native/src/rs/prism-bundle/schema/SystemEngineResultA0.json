@@ -506,6 +506,13 @@
                         "$ref": "#/$defs/SystemSceneOccurrence"
                     },
                     "description": "Every occurrence, in document order."
+                },
+                "bodyBoxesMm": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemModelBox"
+                    },
+                    "description": "Each placed body's box in the root body frame, in occurrence-id order; absent with no placed body."
                 }
             },
             "required": [
@@ -1488,6 +1495,33 @@
                 "not": {}
             },
             "description": "One occurrence of a frozen scene."
+        },
+        "SystemModelBox": {
+            "type": "object",
+            "properties": {
+                "minMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The least corner, in axis order `[x, y, z]`."
+                },
+                "maxMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The greatest corner, in axis order `[x, y, z]`."
+                }
+            },
+            "required": [
+                "minMm",
+                "maxMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An axis-aligned box, mm."
         },
         "SystemReleaseBlockerReason": {
             "type": "string",
