@@ -222,6 +222,37 @@ export class CameraController {
     return hit;
   }
 
+  /**
+   * Where the cursor's ray first enters one of `boxes` ([minX, minY, minZ, maxX, maxY, maxZ]),
+   * or null. A system's bodies stand at many heights, so its pivot, zoom anchor and pan depth
+   * come from what is under the cursor, not from one plane through the middle of the scene.
+   */
+  surfacePoint(ndcX, ndcY, width, height, orthographicMode = false, boxes = []) {
+    const { origin, direction } = this.screenRay(ndcX, ndcY, width, height, orthographicMode);
+    let best = Infinity;
+    for (const box of boxes) {
+      const t = rayBoxEntry(origin, direction, box);
+      if (t !== null && t < best) best = t;
+    }
+    return best < Infinity ? add(origin, scale(direction, best)) : null;
+  }
+
+  /** How far in front of the eye `point` is, along the view; null for none or behind. */
+  depthOf(point) {
+    if (!point) return null;
+    const { back } = this.targetBasis();
+    const depth = -dot(sub(point, add(this.targetFocus, scale(back, this.targetDistance))), back);
+    return depth > 0 ? depth : null;
+  }
+
+  /** Orbit about `point` (world units), as beginOrbitPivot does for a plane point. */
+  beginOrbitPivotAt(point) {
+    const { right, up, back } = this.targetBasis();
+    const offset = sub(this.targetFocus, point);
+    this._orbitPivot = { point: [...point], local: [dot(offset, right), dot(offset, up), dot(offset, back)] };
+    return this._orbitPivot.point;
+  }
+
   clearOrbitPivot() {
     this._orbitPivot = null;
   }
@@ -280,14 +311,19 @@ export class CameraController {
     return Math.cos(this.targetPolar) < 0;
   }
 
-  pan(dx, dy, viewportHeight, orthographicMode = false) {
+  /** Pan; with `depth` (perspective), a point that far in front of the eye follows the cursor exactly. */
+  pan(dx, dy, viewportHeight, orthographicMode = false, depth = null) {
     this._orbitPivot = null;
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const { right, up } = this.targetBasis();
-    const worldPerPixel = (useOrtho
-      ? this.targetOrthoScale / Math.max(1, viewportHeight)
-      : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))
-      * this.navigationSensitivity;
+    // A grabbed point stays under the cursor; without one, the sensitivity setting scales the pan.
+    const grabbed = !useOrtho && depth > 0;
+    const worldPerPixel = grabbed
+      ? (2 * depth * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight)
+      : (useOrtho
+        ? this.targetOrthoScale / Math.max(1, viewportHeight)
+        : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))
+        * this.navigationSensitivity;
     const movement = add(scale(right, -dx * worldPerPixel), scale(up, dy * worldPerPixel));
     this.targetFocus = add(this.targetFocus, movement);
   }
@@ -323,10 +359,10 @@ export class CameraController {
   }
 
   /** Zoom toward the world point under normalized cursor coordinates `(ndcX, ndcY)`. */
-  dollyAt(delta, ndcX, ndcY, width, height, orthographicMode = false, planeZ = null) {
+  dollyAt(delta, ndcX, ndcY, width, height, orthographicMode = false, planeZ = null, at = null) {
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const oldScale = useOrtho ? this.targetOrthoScale : this.targetDistance;
-    const anchor = this.planePoint(ndcX, ndcY, width, height, useOrtho, planeZ);
+    const anchor = at ?? this.planePoint(ndcX, ndcY, width, height, useOrtho, planeZ);
     this.dolly(delta, useOrtho);
     const newScale = useOrtho ? this.targetOrthoScale : this.targetDistance;
     if (!anchor || !(oldScale > 1e-12) || newScale === oldScale) return;
@@ -401,4 +437,22 @@ function wrapAngle(angle) {
 function mixAngle(current, target, amount) {
   const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
   return current + delta * amount;
+}
+
+/** The ray parameter where `origin + t·direction` enters `box`, or null (a miss, or the eye inside it). */
+export function rayBoxEntry(origin, direction, box) {
+  let near = -Infinity;
+  let far = Infinity;
+  for (let k = 0; k < 3; k += 1) {
+    const [lo, hi] = [box[k], box[k + 3]];
+    if (Math.abs(direction[k]) < 1e-12) {
+      if (origin[k] < lo || origin[k] > hi) return null;
+      continue;
+    }
+    const a = (lo - origin[k]) / direction[k];
+    const b = (hi - origin[k]) / direction[k];
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+  }
+  return near <= far && near > 0 ? near : null;
 }

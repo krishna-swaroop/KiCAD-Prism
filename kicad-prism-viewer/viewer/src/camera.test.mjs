@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CameraController, DEFAULT_NAVIGATION_SENSITIVITY } from "./camera.js";
+import { CameraController, DEFAULT_NAVIGATION_SENSITIVITY, rayBoxEntry } from "./camera.js";
 
 test("the camera's easing lands on its target instead of creeping on", () => {
   const camera = new CameraController([-0.05, -0.04, -0.001, 0.05, 0.04, 0.001]);
@@ -156,4 +156,49 @@ test("orthographic close-zoom never clips near board corners behind the eye plan
       }
     }
   }
+});
+
+test("surfacePoint finds the nearest box the cursor's ray enters, past one the eye is inside", () => {
+  const bounds = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.06];
+  const camera = new CameraController(bounds);
+  camera.snap();
+  const low = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.001];
+  const tall = [-0.02, -0.02, 0, 0.02, 0.02, 0.06];
+  const hit = camera.surfacePoint(0, 0, 1200, 800, false, [low, tall]);
+  const ray = camera.screenRay(0, 0, 1200, 800);
+  const t = rayBoxEntry(ray.origin, ray.direction, tall);
+  assert.ok(t !== null && hit && Math.hypot(...hit.map((v, k) => v - (ray.origin[k] + t * ray.direction[k]))) < 1e-12);
+  assert.equal(camera.surfacePoint(0.99, 0.99, 1200, 800, false, [tall]), null);
+  // An eye inside a box looks past it.
+  assert.equal(rayBoxEntry([0, 0, 0], [0, 0, -1], [-1, -1, -1, 1, 1, 1]), null);
+});
+
+test("an orbit about a surface point keeps that point fixed on screen", () => {
+  const bounds = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.06];
+  const camera = new CameraController(bounds);
+  camera.snap();
+  const point = [0.03, -0.01, 0.05];
+  const screen = () => {
+    const { right, up, back } = camera.targetBasis();
+    const eye = camera.targetFocus.map((v, k) => v + back[k] * camera.targetDistance);
+    const d = point.map((v, k) => v - eye[k]);
+    const z = -(d[0] * back[0] + d[1] * back[1] + d[2] * back[2]);
+    return [0, 1].map((i) => { const a = i ? up : right; return (d[0] * a[0] + d[1] * a[1] + d[2] * a[2]) / z; });
+  };
+  const before = screen();
+  camera.beginOrbitPivotAt(point);
+  camera.orbit(80, -30);
+  const after = screen();
+  assert.ok(Math.hypot(after[0] - before[0], after[1] - before[1]) < 1e-9);
+});
+
+test("a pan at a depth moves a point that deep with the cursor", () => {
+  const camera = new CameraController([-0.1, -0.08, -0.001, 0.1, 0.08, 0.001]);
+  camera.snap();
+  const focus = [...camera.targetFocus];
+  const depth = camera.targetDistance * 0.5;
+  camera.pan(100, 0, 800, false, depth);
+  const moved = Math.hypot(...camera.targetFocus.map((v, k) => v - focus[k]));
+  const perPixel = (2 * depth * Math.tan(camera.fov / 2)) / 800;
+  assert.ok(Math.abs(moved - 100 * perPixel) < 1e-12);
 });
