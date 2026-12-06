@@ -47,6 +47,8 @@ export interface ItemLayout {
   /** A harness block's or package sheet's size, mm, when the author resized it; never under what its ports need. */
   w?: number;
   h?: number;
+  /** Pins by side, top to bottom, as Arrange set them: a package sheet's all, a symbol's exported pins as the parent sheet orders them (S5). A pin not listed keeps the side its partner gives and follows them. */
+  ports?: { left: string[]; right: string[] };
   /** A mate's drawn shape: where it turns across, and where its mark sits (cosmetic). */
   turnX?: number;
   mark?: { x: number; y: number };
@@ -546,6 +548,18 @@ export interface SystemPart {
 export function listParts(id: string, occ: string, signal?: AbortSignal): Promise<{ status: string; items: SystemPart[] }> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/occurrences/${encodeURIComponent(occ)}/parts`, { signal },
     "Could not list the board's parts");
+}
+
+/** A system that places this one as a package, with how its sheet orders the package's pins (S5). */
+export interface SystemParent {
+  systemId: string;
+  name: string;
+  occurrence: string;
+  ports: { left: string[]; right: string[] } | null;
+}
+
+export function listParents(id: string, signal?: AbortSignal): Promise<{ items: SystemParent[] }> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/parents`, { signal }, "Could not load the parent systems");
 }
 
 export function listReleases(id: string, signal?: AbortSignal): Promise<{ items: SystemRelease[] }> {

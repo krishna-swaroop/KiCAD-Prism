@@ -9,7 +9,7 @@
  * shapes the author dragged (`turnX`, `mark`) are cleared: they belonged to the old positions.
  */
 import type { ElkNode } from "elkjs/lib/elk-api";
-import { connectorKey, snap } from "../api";
+import { connectorKey, listParents, snap } from "../api";
 import type { SystemDocument, SystemView } from "../api";
 import { sheetGeometry } from "./geometry";
 import type { Point, SheetGeometry, Side } from "./geometry";
@@ -57,8 +57,18 @@ function extents(geometry: SheetGeometry): Map<string, Box> {
   return out;
 }
 
-/** The ELK graph for the sheet; node ids are item and block ids, port ids `node|key`. */
-export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, fixed: boolean): { graph: ElkNode; offsets: Map<string, Point> } {
+export type PortOrder = { left: string[]; right: string[] };
+
+/** The sheet's two edges as nodes in the first and last layer, one port per parent pin in its order (S5). */
+const EDGES = { left: "@left", right: "@right" } as const;
+
+/**
+ * The ELK graph for the sheet; node ids are item and block ids, port ids `node|key`. With
+ * `parent`, how the parent sheet orders this system's package pins: each export's connector is
+ * tied to an edge node in that order, so its label lands on that side in that order.
+ */
+export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, fixed: boolean,
+  parent?: PortOrder): { graph: ElkNode; offsets: Map<string, Point> } {
   const constraint = { "elk.portConstraints": fixed ? "FIXED_POS" : "FREE" };
   const boxes = extents(geometry);
   const offsets = new Map<string, Point>();
@@ -111,6 +121,32 @@ export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, 
     const b = pinPort.get(connectorKey(c.b.occ, c.b.conn));
     if (a && b) edge(c.id, a, b, true);
   }
+  if (parent) {
+    const exported = new Map((document.exports ?? []).map((e) => [e.name, pinPort.get(connectorKey(e.end.occ, e.end.conn))]));
+    for (const side of ["left", "right"] as const) {
+      const node = EDGES[side];
+      const names = parent[side].filter((n) => exported.get(n));
+      if (names.length === 0) continue;
+      children.push({
+        id: node, width: PITCH, height: PITCH * (names.length + 1),
+        layoutOptions: {
+          "elk.portConstraints": "FIXED_ORDER",
+          "elk.layered.layering.layerConstraint": side === "left" ? "FIRST" : "LAST",
+        },
+        ports: names.map((n, i) => ({
+          id: `${node}|${n}`, width: 0, height: 0, x: side === "left" ? PITCH : 0, y: PITCH * (i + 1),
+          layoutOptions: { "elk.port.side": side === "left" ? "EAST" : "WEST", // ELK numbers ports clockwise: down the east side, up the west.
+          "elk.port.index": String(side === "left" ? i : names.length - i) },
+        })),
+      });
+      for (const n of names) {
+        const pin = exported.get(n)!;
+        edges.push(side === "left"
+          ? { id: `${node}|${n}|e`, sources: [`${node}|${n}`], targets: [pin] }
+          : { id: `${node}|${n}|e`, sources: [pin], targets: [`${node}|${n}`] });
+      }
+    }
+  }
   const harnesses = new Map((document.harnesses ?? []).map((h) => [h.id, h]));
   for (const l of geometry.links) {
     const end = harnesses.get(l.harness)?.ends.find((e) => e.id === l.end);
@@ -141,35 +177,103 @@ export function arrangeGraph(document: SystemDocument, geometry: SheetGeometry, 
   };
 }
 
-async function layout(document: SystemDocument, geometry: SheetGeometry, fixed: boolean): Promise<Map<string, Point>> {
-  const { graph, offsets } = arrangeGraph(document, geometry, fixed);
+interface Laid {
+  corners: Map<string, Point>;
+  /** Each package sheet's pins by the side and order ELK put them on, top to bottom. */
+  ports: Map<string, PortOrder>;
+}
+
+/** A laid node's pins by side, top to bottom: a port on the node's left half is a left pin. */
+export function portOrder(node: ElkNode): PortOrder {
+  const ports = [...(node.ports ?? [])].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+  const name = (id: string) => id.slice(node.id.length + 1);
+  const out: PortOrder = { left: [], right: [] };
+  for (const p of ports) out[(p.x ?? 0) < (node.width ?? 0) / 2 ? "left" : "right"].push(name(p.id));
+  return out;
+}
+
+async function layout(document: SystemDocument, geometry: SheetGeometry, fixed: boolean, parent?: PortOrder): Promise<Laid> {
+  const { graph, offsets } = arrangeGraph(document, geometry, fixed, parent);
   // Loaded on first use: the layout engine is large and only Arrange needs it.
   const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
   const laid = await new ELK().layout(graph);
-  return new Map((laid.children ?? []).map((n) => {
+  const sheets = new Set<string>();
+  for (const i of geometry.items) if (i.kind === "sheet") sheets.add(i.id);
+  const out: Laid = { corners: new Map(), ports: new Map() };
+  for (const n of laid.children ?? []) {
+    if (n.id.startsWith("@")) continue;
     const offset = offsets.get(n.id)!;
-    return [n.id, { x: snap(ORIGIN + (n.x ?? 0) + offset.x), y: snap(ORIGIN + (n.y ?? 0) + offset.y) }];
-  }));
+    out.corners.set(n.id, { x: snap(ORIGIN + (n.x ?? 0) + offset.x), y: snap(ORIGIN + (n.y ?? 0) + offset.y) });
+    if (sheets.has(n.id)) out.ports.set(n.id, portOrder(n));
+  }
+  return out;
 }
 
 /**
- * The `set-layout` batch that arranges the sheet: new item and block corners, dragged shapes
- * cleared. Pins and ports take their side from where their partners are, so the first pass
- * lets ELK pick the order with free ports; the second lays out again with every side fixed as
- * the sheet then draws it.
+ * Each symbol's exported pins on the side and in the order the parent sheet draws the package's
+ * pins (S5). A connector that is mated or harnessed keeps the side its partner gives.
  */
-export async function arrangeOps(document: SystemDocument, view: SystemView | undefined): Promise<Record<string, unknown>[]> {
-  const before = sheetGeometry(document, view);
-  if (before.items.length + before.blocks.length === 0) return [];
-  const withCorners = (corners: Map<string, Point>): SystemDocument => ({
+export function exportedPorts(document: SystemDocument, parent: PortOrder): Map<string, PortOrder> {
+  const bound = new Set([
+    ...(document.connections ?? []).flatMap((c) => [connectorKey(c.a.occ, c.a.conn), connectorKey(c.b.occ, c.b.conn)]),
+    ...(document.harnesses ?? []).flatMap((h) => h.ends.flatMap((e) => (e.occ && e.conn ? [connectorKey(e.occ, e.conn)] : []))),
+  ]);
+  const packages = new Set<string>();
+  for (const o of document.occurrences ?? []) if (o.kind === "package") packages.add(o.id);
+  const byName = new Map((document.exports ?? []).map((e) => [e.name, e.end]));
+  const out = new Map<string, PortOrder>();
+  const placed = new Set<string>();
+  for (const side of ["left", "right"] as const) {
+    for (const name of parent[side]) {
+      const end = byName.get(name);
+      if (!end) continue;
+      const { occ, conn } = end;
+      const key = connectorKey(occ, conn);
+      if (packages.has(occ) || bound.has(key) || placed.has(key)) continue;
+      placed.add(key);
+      const ports = out.get(occ) ?? { left: [], right: [] };
+      ports[side].push(conn);
+      out.set(occ, ports);
+    }
+  }
+  return out;
+}
+
+/**
+ * The `set-layout` batch that arranges the sheet: new item and block corners, package pin
+ * orders, dragged shapes cleared. Pins and ports take their side from where their partners
+ * are, so the first pass lets ELK pick sides and order with free ports and keeps them for
+ * package sheets (S5), whose pins the author may order; the second lays out again with every
+ * side fixed as the sheet then draws it. With `parent`, exports line up with the parent's pins.
+ */
+export async function arrangeOps(document: SystemDocument, view: SystemView | undefined,
+  parent?: PortOrder): Promise<Record<string, unknown>[]> {
+  const exported = parent ? exportedPorts(document, parent) : new Map<string, PortOrder>();
+  const pinned: SystemDocument = {
     ...document,
-    layout: { ...document.layout, ...Object.fromEntries([...corners].map(([id, at]) => [id, { ...document.layout?.[id], ...at }])) },
-  });
-  const rough = await layout(document, before, false);
-  const sided = withCorners(rough);
-  const corners = await layout(sided, sheetGeometry(sided, view), true);
-  const items: Record<string, unknown> = Object.fromEntries([...corners].map(([id, at]) => [id, { ...document.layout?.[id], ...at }]));
+    layout: { ...document.layout, ...Object.fromEntries([...exported].map(([id, ports]) => [id, { ...document.layout?.[id], ports }])) },
+  };
+  const before = sheetGeometry(pinned, view);
+  if (before.items.length + before.blocks.length === 0) return [];
+  const rough = await layout(pinned, before, false, parent);
+  const entry = (id: string, at: Point) => {
+    const { ports: _stale, ...kept } = document.layout?.[id] ?? {};
+    const ports = rough.ports.get(id) ?? exported.get(id);
+    return { ...kept, ...at, ...(ports ? { ports } : {}) };
+  };
+  const sided: SystemDocument = {
+    ...document,
+    layout: { ...document.layout, ...Object.fromEntries([...rough.corners].map(([id, at]) => [id, entry(id, at)])) },
+  };
+  const { corners } = await layout(sided, sheetGeometry(sided, view), true, parent);
+  const items: Record<string, unknown> = Object.fromEntries([...corners].map(([id, at]) => [id, entry(id, at)]));
   const shaped = [...(document.connections ?? []).map((c) => c.id), ...before.links.map((l) => l.id)];
   for (const id of shaped) if (document.layout?.[id]) items[id] = null;
   return [{ op: "set-layout", items }];
+}
+
+/** Arrange `systemId`'s sheet, its exports lined up with the first parent sheet that has its package pins arranged (S5). */
+export async function arrangeSystem(systemId: string, document: SystemDocument, view: SystemView | undefined): Promise<Record<string, unknown>[]> {
+  const parents = document.exports?.length ? (await listParents(systemId)).items : [];
+  return arrangeOps(document, view, parents.find((p) => p.ports)?.ports ?? undefined);
 }

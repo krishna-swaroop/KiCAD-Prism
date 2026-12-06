@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ItemLayout, SystemDocument, SystemView, ViewConnection, ViewOccurrence } from "../api";
-import { arrangeOps } from "./arrange";
+import { arrangeOps, exportedPorts, portOrder } from "./arrange";
 import { sheetGeometry } from "./geometry";
 
 function occurrence(id: string, connectors: string[]): ViewOccurrence {
@@ -80,5 +80,59 @@ describe("arrangeOps", () => {
 
   it("does nothing on an empty sheet", async () => {
     expect(await arrangeOps({}, undefined)).toEqual([]);
+  });
+
+  it("orders a package sheet's pins as their partners lie, so the wires do not cross", async () => {
+    // P1 mates the board drawn lower, P2 the one higher: Arrange keeps P2 above P1.
+    const pkg = { ...occurrence("pkg", ["P1", "P2"]), kind: "package" as const, source: { systemId: "s", release: 1 } };
+    const occs = [pkg, occurrence("hi", ["J1"]), occurrence("lo", ["J1"])];
+    const mates = [mate("m1", ["pkg", "P1"], ["lo", "J1"]), mate("m2", ["pkg", "P2"], ["hi", "J1"])];
+    const v: SystemView = { ...view, occurrences: occs, connections: mates };
+    const doc = {
+      occurrences: occs.map((o) => ({ id: o.id, name: o.name, kind: o.kind, source: o.source })),
+      connections: mates.map(({ id, kind, a, b }) => ({ id, kind, a, b })),
+      layout: { pkg: { x: 25.4, y: 50.8 }, hi: { x: 127, y: 25.4 }, lo: { x: 127, y: 101.6 } },
+    } as SystemDocument;
+    const items = (await arrangeOps(doc, v))[0].items as Record<string, ItemLayout>;
+    const order = items.pkg.ports!;
+    expect([...order.left, ...order.right].sort()).toEqual(["P1", "P2"]);
+    const g = sheetGeometry({ ...doc, layout: items as SystemDocument["layout"] }, v);
+    const y = (occ: string, conn: string) => g.items.flatMap((i) => i.pins).find((p) => p.occ === occ && p.conn === conn)!.end.y;
+    expect(y("pkg", "P2") < y("pkg", "P1")).toBe(y("hi", "J1") < y("lo", "J1"));
+    expect(items.hi.ports).toBeUndefined();
+  });
+
+  it("reads a laid node's ports by side, top to bottom", () => {
+    const node = { id: "pkg", width: 20, ports: [
+      { id: "pkg|B", x: 20, y: 5 }, { id: "pkg|A", x: 0, y: 7.5 }, { id: "pkg|C", x: 0, y: 2.5 }, { id: "pkg|D", x: 20, y: 1 },
+    ] };
+    expect(portOrder(node)).toEqual({ left: ["C", "A"], right: ["D", "B"] });
+  });
+
+  it("puts each export's label on the side and in the order the parent sheet draws its pins", async () => {
+    // Three free connectors, exported as A, B and C; the parent draws B and A on its left, C on its right.
+    const occs = [occurrence("obc", ["J1", "J2"]), occurrence("eps", ["J1"])];
+    const v: SystemView = { ...view, occurrences: occs, connections: [] };
+    const doc = {
+      occurrences: occs.map((o) => ({ id: o.id, name: o.name, kind: o.kind, source: o.source })),
+      connections: [],
+      exports: [
+        { id: "x1", name: "A", end: { occ: "obc", conn: "J1" } },
+        { id: "x2", name: "B", end: { occ: "eps", conn: "J1" } },
+        { id: "x3", name: "C", end: { occ: "obc", conn: "J2" } },
+      ],
+      layout: { obc: { x: 25.4, y: 25.4 }, eps: { x: 25.4, y: 76.2 } },
+    } as unknown as SystemDocument;
+    const parent = { left: ["B", "A"], right: ["C"] };
+    expect(exportedPorts(doc, parent)).toEqual(new Map([["eps", { left: ["J1"], right: [] }], ["obc", { left: ["J1"], right: ["J2"] }]]));
+    const items = (await arrangeOps(doc, v, parent))[0].items as Record<string, ItemLayout>;
+    expect(Object.keys(items).some((id) => id.startsWith("@"))).toBe(false);
+    const g = sheetGeometry({ ...doc, layout: items as SystemDocument["layout"] }, v);
+    const label = (name: string) => g.labels.find((l) => l.name === name)!;
+    expect([label("A").side, label("B").side, label("C").side]).toEqual(["left", "left", "right"]);
+    expect(label("B").at.y).toBeLessThan(label("A").at.y);
+    // With no parent order, a symbol stores no pin order.
+    const plain = (await arrangeOps(doc, v))[0].items as Record<string, ItemLayout>;
+    expect(plain.obc.ports).toBeUndefined();
   });
 });

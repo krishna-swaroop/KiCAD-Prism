@@ -7237,6 +7237,17 @@ class SystemPage(TypedDict, total=True):
     items: list[SystemListed]
 
 
+class SystemParent(TypedDict, total=True):
+    name: str
+    occurrence: str
+    ports: SystemPortOrder | None
+    systemId: str
+
+
+class SystemParentPage(TypedDict, total=True):
+    items: list[SystemParent]
+
+
 class SystemPart(TypedDict, total=True):
     footprint: str | None
     libId: str
@@ -7252,6 +7263,11 @@ class SystemParts(TypedDict, total=True):
     revision: int
     status: str
     systemId: str
+
+
+class SystemPortOrder(TypedDict, total=True):
+    left: list[str]
+    right: list[str]
 
 
 class SystemRelease(TypedDict, total=True):
@@ -10864,6 +10880,14 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/connectors",
+        )
+
+    def list_system_parents(self, system_id: str) -> SystemParentPage:
+        """List the systems that place a system as a package"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/parents",
+            path_params={"system_id": system_id},
         )
 
     def list_system_parts(self, system_id: str, occ_id: str) -> SystemParts:

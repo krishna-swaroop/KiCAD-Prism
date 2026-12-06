@@ -25,7 +25,7 @@ import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
-import { arrangeOps } from "./sheet/arrange";
+import { arrangeSystem } from "./sheet/arrange";
 import type { SheetPin } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
 import { SystemReleases } from "./system-releases";
@@ -149,7 +149,7 @@ export function SystemPage({ user }: { user: User | null }) {
     }
   };
   const arrange = async () => {
-    const ops = record ? await arrangeOps(record.document, view.data) : [];
+    const ops = record ? await arrangeSystem(systemId, record.document, view.data) : [];
     if (ops.length > 0 && (await apply(ops))) setFitRequest((n) => n + 1);
   };
 

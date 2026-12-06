@@ -162,13 +162,21 @@ function widthOf(occurrence: ViewOccurrence, side: Map<string, Side>): number {
   return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
 }
 
-function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number,
-  sized?: { w?: number; h?: number }): SheetItem {
+function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number,
+  sized?: { w?: number; h?: number; ports?: { left: string[]; right: string[] } }): SheetItem {
   const isSheet = occurrence.kind === "package";
+  // Pins keep the sides and order Arrange stored; the rest follow in connector order.
+  const stored = sized?.ports;
+  const listed = new Map<string, { side: Side; rank: number }>();
+  [...(stored?.left ?? []).map((n) => [n, "left"] as const), ...(stored?.right ?? []).map((n) => [n, "right"] as const)]
+    .forEach(([n, s], rank) => listed.set(n, { side: s, rank }));
+  const side = new Map(occurrence.connectors.map((c) => [c.name, listed.get(c.name)?.side ?? given.get(c.name)!] as const));
+  const rank = (name: string) => listed.get(name)?.rank ?? Number.MAX_SAFE_INTEGER;
+  const ordered = [...occurrence.connectors].sort((a, b) => rank(a.name) - rank(b.name));
   // A package sheet is as large as the author made it, never smaller than its pins need.
   const w = Math.max(widthOf(occurrence, side), (isSheet && sized?.w) || 0);
-  const left = occurrence.connectors.filter((c) => side.get(c.name) === "left");
-  const right = occurrence.connectors.filter((c) => side.get(c.name) === "right");
+  const left = ordered.filter((c) => side.get(c.name) === "left");
+  const right = ordered.filter((c) => side.get(c.name) === "right");
   // A connector takes a row for itself and one per row hung under it, so its entries never cross the next pin.
   const span = (c: ViewOccurrence["connectors"][number]) => 1 + under(c.name, c.pins);
   const height = (list: typeof left) => list.reduce((sum, c) => sum + span(c), 0);

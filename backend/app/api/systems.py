@@ -207,6 +207,27 @@ class SystemReleasePage(BaseModel):
     items: list[SystemRelease]
 
 
+class SystemPortOrder(BaseModel):
+    #: Pin names on the sheet's left edge, top to bottom.
+    left: list[str]
+    #: Pin names on the right edge, top to bottom.
+    right: list[str]
+
+
+class SystemParent(BaseModel):
+    #: The system that places this one as a package.
+    systemId: str
+    name: str
+    #: The package occurrence there.
+    occurrence: str
+    #: Its sheet's pin sides and order as Arrange stored them; null when never arranged.
+    ports: SystemPortOrder | None
+
+
+class SystemParentPage(BaseModel):
+    items: list[SystemParent]
+
+
 class SystemIcdRequest(BaseModel):
     format: Literal["pdf", "csv"] = "pdf"
     #: A release number; absent for the revision read.
@@ -371,6 +392,14 @@ def list_system_parts(system_id: str, occ_id: str, user: AuthenticatedUser = Dep
 @router.get("/{system_id}/releases", response_model=SystemReleasePage, summary="List a system's releases")
 def list_system_releases(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     return {"items": _store.releases(user.role, system_id)}
+
+
+@router.get("/{system_id}/parents", response_model=SystemParentPage,
+            summary="List the systems that place a system as a package")
+def list_system_parents(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """Every system you can see whose current document places this one as a package, by name, with how its
+    sheet orders the package's pins. Arrange uses it to line export labels up with those pins (S5)."""
+    return {"items": _store.parents(user.role, system_id)}
 
 
 @router.post("/{system_id}/releases", response_model=SystemRelease, status_code=201, summary="Release a system",

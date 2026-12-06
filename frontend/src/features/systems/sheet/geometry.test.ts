@@ -353,6 +353,17 @@ describe("harness blocks", () => {
   });
 });
 
+describe("package sheet pins", () => {
+  it("keeps the sides and order Arrange stored and puts pins it did not list after them", () => {
+    const pkg = occurrence("pkg", ["A", "B", "C", "D"], "package");
+    const g = sheetGeometry({ layout: { pkg: { x: 10, y: 10, ports: { left: ["C"], right: ["B", "A"] } } } }, view([pkg]));
+    const by = (side: string) => g.items[0].pins.filter((p) => p.side === side).sort((p, q) => p.end.y - q.end.y).map((p) => p.conn);
+    expect(by("left")[0]).toBe("C");
+    expect(by("right").slice(0, 2)).toEqual(["B", "A"]);
+    expect([...by("left"), ...by("right")].sort()).toEqual(["A", "B", "C", "D"]);
+  });
+});
+
 describe("package sheet size", () => {
   it("grows to its stored size with its pins on the moved edge; a symbol never resizes", () => {
     const pkg = occurrence("pkg", ["PWR"], "package");

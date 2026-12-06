@@ -179,6 +179,7 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems exports <system>` | lists the system's exports, its interface: each one's connector or sub-port and pin count |
 | `prism systems release <system> [--label TEXT] [--revision N]` | freezes the system as its next numbered release, which other systems place as a package; refused while a board is pending, an error is open or a package contains the system |
 | `prism systems releases <system>` | the system's releases, newest first, with what each contains |
+| `prism systems parents <system>` | the systems that place it as a package, with that sheet's pin order |
 | `prism systems addables [QUERY] [--system ID]` | what a system can place: projects at their branch tip, ready devices, the latest release of each other system |
 | `prism systems icd <system> [--release N] [--format pdf\|csv] [--wait] [--out FILE]` | the interface control document: sources, one pin table per mate, export and harness, findings; `--out` waits and writes the file |
 | `prism systems wirelist <system> <harness> [--release N] [--csv] [--out FILE]` | a harness's wire list |
