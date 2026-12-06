@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd } from "../api";
 import { destOf, destOps, pasteOps, pinOptions } from "./destinations";
-import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic, wirePath } from "./schematic";
+import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic, wireAt, wirePath } from "./schematic";
 
 function end(id: string, side: "left" | "right", nets: [string, string | null, string | null][]): ViewHarnessEnd {
   return {
@@ -123,6 +123,15 @@ describe("harness schematic splices", () => {
     const length = Math.min(Math.max((pin.y - row) * 1.5, 30), sch.splices[0].x - pin.x);
     expect(extra.points).toEqual([pin, { x: sch.splices[0].x - length, y: pin.y }, { x: sch.splices[0].x, y: row }]);
     expect(extra.merge).toBe("end");
+  });
+
+  it("finds a merging wire on its curve, and a wire lights the connection through the splice", () => {
+    const sch = schematic({}, harness, spliced);
+    const [w1, w2] = sch.wires;
+    const [s, t] = [w2.points[0], w2.points[1]];
+    expect(wireAt(sch, { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 })?.id).toBe("w2");
+    expect(wireAt(sch, { x: (w1.points[0].x + w1.points[1].x) / 2, y: w1.points[0].y + 3 })?.id).toBe("w1");
+    expect([...(related(sch, "w1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
   });
 
   it("snaps a splice dragged near a row onto it", () => {

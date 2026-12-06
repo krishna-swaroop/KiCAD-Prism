@@ -302,7 +302,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
   return { nodes, splices, wires, twists, pinouts, groups, bounds: { x: x0 - 60, y: y0 - 80, w: x1 - x0 + 120, h: y1 - y0 + 160 } };
 }
 
-/** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores and its cards; a bundle lights the wires it carries and their ends (F11). */
+/** The ids the selection lights: a card or splice lights its wires and their far ends; a wire lights itself, its cable's other cores, its cards and, through splices, the wires it joins; a bundle lights the wires it carries and their ends (F11). */
 export function related(sch: Schematic, item: string | null, bundles: { id: string; wires: string[] }[] = []): Set<string> | null {
   if (!item) return null;
   const lit = new Set<string>([item]);
@@ -317,6 +317,18 @@ export function related(sch: Schematic, item: string | null, bundles: { id: stri
     lit.add(wire.a);
     lit.add(wire.b);
     for (const twin of sch.wires) if (wire.cable && twin.cable === wire.cable) lit.add(twin.id);
+    // Through a splice the connection goes on: light every wire it joins, and theirs, to the cards.
+    const splices = new Set(sch.splices.map((sp) => sp.id));
+    const queue = [wire.a, wire.b].filter((end) => splices.has(end));
+    const seen = new Set(queue);
+    while (queue.length) {
+      const at = queue.pop()!;
+      for (const w of sch.wires) {
+        if (w.a !== at && w.b !== at) continue;
+        [w.id, w.a, w.b].forEach((id) => lit.add(id));
+        for (const end of [w.a, w.b]) if (splices.has(end) && !seen.has(end)) { seen.add(end); queue.push(end); }
+      }
+    }
     return lit;
   }
   if (!sch.nodes.some((n) => n.end === item) && !sch.splices.some((s) => s.id === item)) return null;
@@ -348,16 +360,32 @@ export function handleAt(sch: Schematic, at: Point, radius = 8): { node: SchNode
   return null;
 }
 
-/** The wire whose path passes within 5 px of `at`. */
+/** The points a wire is drawn through: its corners, and its merge S-curve sampled. */
+export function tracePoints(wire: Pick<SchWire, "points" | "merge">): Point[] {
+  const p = wire.points;
+  if (!wire.merge || p.length !== 3) return p;
+  const [s, t, far] = wire.merge === "start" ? [p[0], p[1], p[2]] : [p[2], p[1], p[0]];
+  const m = (s.x + t.x) / 2;
+  const curve = Array.from({ length: 17 }, (_, i) => {
+    const u = i / 16;
+    const [a, b, c, d] = [(1 - u) ** 3, 3 * (1 - u) ** 2 * u, 3 * (1 - u) * u ** 2, u ** 3];
+    return { x: a * s.x + (b + c) * m + d * t.x, y: (a + b) * s.y + (c + d) * t.y };
+  });
+  return wire.merge === "start" ? [...curve, far] : [far, ...curve.reverse()];
+}
+
+function nearSegment(at: Point, p: Point, q: Point, slop: number): boolean {
+  const [dx, dy] = [q.x - p.x, q.y - p.y];
+  const len = dx * dx + dy * dy;
+  const u = len ? Math.max(0, Math.min(1, ((at.x - p.x) * dx + (at.y - p.y) * dy) / len)) : 0;
+  return Math.hypot(at.x - (p.x + u * dx), at.y - (p.y + u * dy)) <= slop;
+}
+
+/** The wire whose drawn path passes within 5 px of `at`. */
 export function wireAt(sch: Schematic, at: Point): SchWire | null {
   for (const wire of sch.wires) {
-    for (let i = 1; i < wire.points.length; i += 1) {
-      const [p, q] = [wire.points[i - 1], wire.points[i]];
-      const near = p.y === q.y
-        ? Math.abs(at.y - p.y) <= 5 && at.x >= Math.min(p.x, q.x) - 5 && at.x <= Math.max(p.x, q.x) + 5
-        : Math.abs(at.x - p.x) <= 5 && at.y >= Math.min(p.y, q.y) - 5 && at.y <= Math.max(p.y, q.y) + 5;
-      if (near) return wire;
-    }
+    const trace = tracePoints(wire);
+    for (let i = 1; i < trace.length; i += 1) if (nearSegment(at, trace[i - 1], trace[i], 5)) return wire;
   }
   return null;
 }
