@@ -55,6 +55,8 @@ export interface SchNode {
   /** A nested package's port: the inner occurrences it comes from, outermost first. */
   path?: string[];
   title: string;
+  /** The connector ref, drawn apart from the occurrence name so it never truncates; null when unbound. */
+  conn: string | null;
   subport: string | null;
   side: "left" | "right";
   housing: string | null;
@@ -197,7 +199,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     const at = options.moved?.[end.id] ?? schematicPlace(document, harness.id, end.id) ?? fallback;
     const edge = end.side === "left" ? at.x + w : at.x;
     return {
-      end: end.id, occ: end.occ, occurrence: end.occurrence, path: end.path ?? [], title: titleOf(end), subport: end.subport, side: end.side, housing: end.housing,
+      end: end.id, occ: end.occ, occurrence: end.occurrence, path: end.path ?? [], title: titleOf(end), conn: end.status === "unbound" ? null : end.conn, subport: end.subport, side: end.side, housing: end.housing,
       unbound: end.status === "unbound", x: at.x, y: at.y, w, h,
       rows: end.cavities.map((c, i) => {
         const signal = (c.wire && typed.get(c.wire)) ?? shortNet(c.net) ?? c.name ?? "";

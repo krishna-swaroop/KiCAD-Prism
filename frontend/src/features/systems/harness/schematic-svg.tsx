@@ -147,6 +147,21 @@ function DestCells({ shown, at, canEdit, onDest }: {
   );
 }
 
+/** A card's heading: the occurrence name truncates, the connector ref and sub-port never do. */
+function CardHead({ node, housing }: { node: SchNode; housing: string | null }) {
+  const name = node.conn ? node.occurrence : node.title;
+  return (
+    <foreignObject x={10} y={0} width={NODE_W - 38} height={HEAD}>
+      <div className="flex h-full min-w-0 items-center gap-1.5 text-[12.5px] leading-none" title={node.title}>
+        <span className="min-w-0 truncate font-medium text-muted-foreground">{name}</span>
+        {node.conn ? <span className="shrink-0 font-semibold text-foreground">{node.conn}</span> : null}
+        {node.subport ? <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">{node.subport}</span> : null}
+        {housing ? <span className="ml-auto min-w-0 max-w-[45%] shrink truncate pl-1 text-[10px] text-muted-foreground">{housing}</span> : null}
+      </div>
+    </foreignObject>
+  );
+}
+
 function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDest }: {
   node: SchNode; shown: ViewHarness; selected: boolean; dim: boolean; warn: "error" | "warning" | null; display: SchematicDisplay;
   hotRow: string | null; canEdit: boolean; onDest: (from: CavityRef, to: CavityRef | null) => void;
@@ -159,16 +174,7 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
         strokeDasharray={node.unbound ? "5 4" : undefined}
         className={cn("fill-card", selected ? "stroke-foreground" : "stroke-border")} />
       <path d={`M0,8 a8,8 0 0 1 8,-8 h${w - 16} a8,8 0 0 1 8,8 v${HEAD - 8} h-${w} z`} className="fill-muted" />
-      <text x={10} y={19.5} fontSize={12.5} fontWeight={600} className="fill-foreground">{node.title}</text>
-      {node.subport ? (
-        <g transform={`translate(${16 + node.title.length * 7.2},7)`}>
-          <rect width={node.subport.length * 6.2 + 12} height={16} rx={4} className="fill-accent" />
-          <text x={6} y={11.5} fontSize={10} className="fill-muted-foreground">{node.subport}</text>
-        </g>
-      ) : null}
-      {display.parts && node.housing ? (
-        <text x={NODE_W - 28} y={19.5} fontSize={10} textAnchor="end" className="fill-muted-foreground">{node.housing}</text>
-      ) : null}
+      <CardHead node={node} housing={display.parts ? node.housing : null} />
       {display.ids ? <text x={NODE_W - 28} y={-6} fontSize={10} textAnchor="end" className="fill-muted-foreground">{designator(shown, node.end)}</text> : null}
       {/* Mate mark: this cable connector mates the board connector it is bound to. */}
       <path d={`M${NODE_W - 20},15 h4 M${NODE_W - 12},15 h4 M${NODE_W - 16},11 v8 M${NODE_W - 12},11 v8`}
