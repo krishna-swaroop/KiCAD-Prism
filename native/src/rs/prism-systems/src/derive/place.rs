@@ -181,10 +181,7 @@ fn loops(
 /// `place.pose-ignored` for a stored free pose on an occurrence a mate places.
 fn ignored(cx: &Context<'_>, placed: &Placed<'_>, findings: &mut Findings<'_>) {
     for occ in cx.document.layout3d.keys() {
-        if placed
-            .get(occ.as_str())
-            .is_some_and(|p| p.1 == "mate")
-        {
+        if placed.get(occ.as_str()).is_some_and(|p| p.1 == "mate") {
             findings.add(
                 "place.pose-ignored",
                 Severity::Info,

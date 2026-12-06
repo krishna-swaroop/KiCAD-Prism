@@ -126,7 +126,10 @@ fn an_unrouted_bundle_has_no_routed_length_but_uses_its_suggested_route() {
         })
         .sum();
     assert_eq!(b["lengthSource"], "suggested");
-    assert!((b["usedMm"].as_f64().unwrap() - along).abs() < 0.01, "{along}");
+    assert!(
+        (b["usedMm"].as_f64().unwrap() - along).abs() < 0.01,
+        "{along}"
+    );
     let points = b["pointsMm"].as_array().unwrap();
     assert_eq!(points.len(), 2);
     let gap: f64 = (0..3)

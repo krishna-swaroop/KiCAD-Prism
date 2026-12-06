@@ -408,7 +408,9 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
                     None
                 },
                 points: Some(points.iter().map(|p| p.map(round)).collect()),
-                suggested_mm: suggested.as_ref().map(|s: &Vec<Vec3>| round(length(&[vec![a], s.clone(), vec![b]].concat()))),
+                suggested_mm: suggested
+                    .as_ref()
+                    .map(|s: &Vec<Vec3>| round(length(&[vec![a], s.clone(), vec![b]].concat()))),
                 suggested,
                 collides,
             },
@@ -425,7 +427,11 @@ pub(crate) fn lengths(h: &Harness, routed: &HashMap<String, Routed>) -> Lengths 
         .iter()
         .filter_map(|b| {
             let route = routed.get(&b.id);
-            let used = match (b.length_mm, route.and_then(|r| r.routed_mm), route.and_then(|r| r.suggested_mm)) {
+            let used = match (
+                b.length_mm,
+                route.and_then(|r| r.routed_mm),
+                route.and_then(|r| r.suggested_mm),
+            ) {
                 (Some(typed), _, _) => (typed, "typed"),
                 (None, Some(r), _) => (r, "routed"),
                 (None, None, Some(s)) => (s, "suggested"),
