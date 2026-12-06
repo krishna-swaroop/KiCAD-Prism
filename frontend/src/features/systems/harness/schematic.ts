@@ -168,11 +168,14 @@ export function wirePath(wire: Pick<SchWire, "points" | "merge">): string {
     : `M${far.x},${far.y} L${t.x},${t.y} C${t.x - h},${t.y} ${s.x + h},${s.y} ${s.x},${s.y}`;
 }
 
-/** Where a wire from `pin` starts its merge into the splice at `at`: on the pin's row, far enough back for a gentle S. */
+/** Where a wire from `pin` starts its merge into the splice at `at`: on the pin's row, far enough back for a gentle S.
+ * None for a pin less than a row off the splice: that is the trunk on a card dragged slightly askew, run straight
+ * to the dot so the trunk has no kink at the splice. */
 function mergeTurn(pin: Point, at: Point): Point | null {
   const dx = pin.x - at.x;
-  const length = Math.min(Math.max(Math.abs(pin.y - at.y) * 1.5, 30), Math.abs(dx));
-  return pin.y === at.y || length < 8 ? null : { x: at.x + Math.sign(dx) * length, y: pin.y };
+  const dy = Math.abs(pin.y - at.y);
+  const length = Math.min(Math.max(dy * 1.5, 30), Math.abs(dx));
+  return dy < ROW || length < 8 ? null : { x: at.x + Math.sign(dx) * length, y: pin.y };
 }
 
 export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,

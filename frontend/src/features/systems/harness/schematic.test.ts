@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DocumentHarness, ViewHarness, ViewHarnessEnd } from "../api";
+import type { DocumentHarness, SystemDocument, ViewHarness, ViewHarnessEnd } from "../api";
 import { destOf, destOps, pasteOps, pinOptions } from "./destinations";
 import { DEST_W, HEAD, NODE_W, ROW, placeOp, related, schematic, wirePath } from "./schematic";
 
@@ -123,5 +123,17 @@ describe("harness schematic splices", () => {
     const length = Math.min(Math.max((pin.y - row) * 1.5, 30), sch.splices[0].x - pin.x);
     expect(extra.points).toEqual([pin, { x: sch.splices[0].x - length, y: pin.y }, { x: sch.splices[0].x, y: row }]);
     expect(extra.merge).toBe("end");
+  });
+
+  it("keeps a trunk on a slightly askew card straight, with no kink at the splice", () => {
+    const trunk: ViewHarness = { ...spliced, wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "1"])] };
+    const plain = schematic({}, harness, trunk);
+    const card = plain.nodes.find((n) => n.end === "e2")!;
+    const doc = { layout: { [`${harness.id}/e2`]: { sch: { x: card.x, y: card.y + 6 } } } } as unknown as SystemDocument;
+    const askew = schematic(doc, harness, trunk);
+    const right = askew.nodes.find((n) => n.end === "e2")!.rows[0].handle;
+    expect(right.y).not.toBe(plain.nodes.find((n) => n.end === "e2")!.rows[0].handle.y);
+    const w2 = askew.wires.find((w) => w.id === "w2")!;
+    expect([w2.points, w2.merge]).toEqual([[{ x: askew.splices[0].x, y: askew.splices[0].y }, right], undefined]);
   });
 });
