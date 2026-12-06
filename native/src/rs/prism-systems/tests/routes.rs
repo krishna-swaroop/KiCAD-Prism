@@ -456,6 +456,47 @@ fn an_unplaced_splice_follows_the_parts_it_joins() {
 }
 
 #[test]
+fn an_unplaced_splice_sits_halfway_along_the_clear_route_round_a_board() {
+    // TOP under BASE: the straight midpoint is inside a board; the splice takes the route round.
+    let (doc, sources) = routed(json!([{ "op": "set-pose", "id": "top", "pose": { "z": -50 } }]));
+    let v = view(&doc, &sources);
+    let ends = v["harnesses"][0]["bundles"][0]["pointsMm"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let point = |p: &Value| -> [f64; 3] { [0, 1, 2].map(|i| p[i].as_f64().unwrap()) };
+    let mut path = vec![point(&ends[0])];
+    path.extend(suggestion(&v));
+    path.push(point(&ends[ends.len() - 1]));
+    let total: f64 = path.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let split = apply(
+        &doc,
+        json!([{ "op": "split-bundle", "harness": "h1", "bundle": "b1", "ids": ["b2", "b3"],
+        "node": { "id": "sp1", "kind": "splice", "name": "SP1" } }]),
+    )
+    .unwrap();
+    let sv = view(&split, &sources);
+    let at = point(&sv["harnesses"][0]["bundles"][1]["pointsMm"][0]);
+    // On the route, half its length from each end.
+    let mut walked = 0.0;
+    let mut on = None;
+    for w in path.windows(2) {
+        let (run, to) = (dist(w[0], w[1]), dist(w[0], at));
+        if (to + dist(at, w[1]) - run).abs() < 1e-6 {
+            on = Some(walked + to);
+            break;
+        }
+        walked += run;
+    }
+    let along = on.unwrap_or_else(|| panic!("{at:?} is not on {path:?}"));
+    assert!((along - total / 2.0).abs() < 1e-6, "{along} of {total}");
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+#[test]
 fn routes_and_poses_are_refused_out_of_bounds() {
     let (doc, _) = routed(json!([]));
     for (op, reason) in [
