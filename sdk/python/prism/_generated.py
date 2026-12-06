@@ -7108,10 +7108,12 @@ class SystemDrawingRequest(TypedDict, total=False):
     approver: str | None
     author: str | None
     drawing_number: str | None
+    drawing_revision: str | None
     nets: list[str] | None
     pages: list[str] | None
     release: int | None
     size: str
+    title: str | None
 
 
 class SystemHarnessBom(TypedDict, total=True):

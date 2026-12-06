@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
 
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
@@ -157,8 +158,11 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         ) : null}
         {bundle.route && v?.pointsMm && pathwayId ? (
           <Button size="sm" variant="outline" className="w-full" disabled={!canEdit}
-            onClick={() => void onApply([{ op: "add-pathway", id: pathwayId, name: `${harness.name} ${bundle.id.toUpperCase()}`,
-              points: v.pointsMm!.map(([x, y, z]) => ({ x, y, z })) }])}>
+            onClick={() => {
+              const name = `${harness.name} ${bundle.id.toUpperCase()}`;
+              void onApply([{ op: "add-pathway", id: pathwayId, name, points: v.pointsMm!.map(([x, y, z]) => ({ x, y, z })) }])
+                .then((done) => { if (done) toast.success(name); });
+            }}>
             Make pathway
           </Button>
         ) : null}

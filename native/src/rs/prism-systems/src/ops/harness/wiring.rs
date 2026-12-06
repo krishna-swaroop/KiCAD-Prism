@@ -70,6 +70,7 @@ fn free_inner_id(harness: &Harness, prefix: &str, taken: &[String]) -> String {
 
 /// D47: one wire per pin pair whose nets (or device pin names) match, skipping do-not-connect
 /// and unconnected pins and cavities already wired. Pins sharing a name pair up in order.
+/// Then, unless `fallback` is `none`, the pins still free on both sides pair by pin number.
 pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = harness_at(b, op)?;
     let from = text(op.get("from"), "from", MAX_NAME)?;
@@ -81,61 +82,104 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
         None | Some(Value::Null) => "w".to_owned(),
         Some(v) => text(Some(v), "prefix", 16)?,
     };
+    let by_number = match op.get("fallback") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) if s == "number" => true,
+        Some(Value::String(s)) if s == "none" => false,
+        Some(_) => return Err(reject("invalid", "fallback is number or none")),
+    };
     let (ca, cb) = (end_connector(b, at, &from)?, end_connector(b, at, &to)?);
     let harness = &b.doc.harnesses[at];
-    let used = |end: &str, cavity: &str| {
-        harness.wires.iter().any(|w| {
-            [&w.a, &w.b]
-                .iter()
-                .any(|x| x.end == end && x.cavity == cavity)
-        })
-    };
-    let mut pool: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for pin in cb.pins.iter().filter(|p| !used(&to, &p.number)) {
-        if let Some(key) = match_key(pin) {
-            pool.entry(key).or_default().push(pin.number.clone());
-        }
-    }
-    let mut new = Vec::new();
-    let mut ids: Vec<String> = Vec::new();
-    for pin in ca.pins.iter().filter(|p| !used(&from, &p.number)) {
-        let Some(partner) = match_key(pin)
-            .and_then(|k| pool.get_mut(&k))
-            .filter(|v| !v.is_empty())
-        else {
-            continue;
+    let free = |end: &str, pins: &[crate::connector::Pin]| -> Vec<(String, String)> {
+        let used = |cavity: &str| {
+            harness.wires.iter().any(|w| {
+                [&w.a, &w.b]
+                    .iter()
+                    .any(|x| x.end == end && x.cavity == cavity)
+            })
         };
-        let id = free_inner_id(harness, &prefix, &ids);
-        ids.push(id.clone());
-        new.push(Wire {
-            id,
-            a: WireEnd {
-                end: from.clone(),
-                cavity: pin.number.clone(),
-                termination: None,
-            },
-            b: WireEnd {
-                end: to.clone(),
-                cavity: partner.remove(0),
-                termination: None,
-            },
-            awg: harness.defaults.awg,
-            colour: None,
-            wire_type: harness.defaults.wire_type.clone(),
-            cable: None,
-            signal: None,
-            twist: None,
-            via: Vec::new(),
-        });
-    }
-    if new.is_empty() {
+        pins.iter()
+            .filter(|p| !used(&p.number))
+            .filter_map(|p| match_key(p).map(|k| (p.number.clone(), k)))
+            .collect()
+    };
+    let pairs = pin_pairs(free(&from, &ca.pins), free(&to, &cb.pins), by_number);
+    if pairs.is_empty() {
         return Err(reject(
             "nothing-to-wire",
             format!("no free pins of {from} and {to} share a net or name"),
         ));
     }
+    let mut ids: Vec<String> = Vec::new();
+    let new: Vec<Wire> = pairs
+        .into_iter()
+        .map(|(pa, pb)| {
+            let id = free_inner_id(harness, &prefix, &ids);
+            ids.push(id.clone());
+            let end = |end: &str, cavity: String| WireEnd {
+                end: end.to_owned(),
+                cavity,
+                termination: None,
+            };
+            Wire {
+                id,
+                a: end(&from, pa),
+                b: end(&to, pb),
+                awg: harness.defaults.awg,
+                colour: None,
+                wire_type: harness.defaults.wire_type.clone(),
+                cable: None,
+                signal: None,
+                twist: None,
+                via: Vec::new(),
+            }
+        })
+        .collect();
     b.doc.harnesses[at].wires.extend(new);
     Ok(())
+}
+
+/// Free `(pin, key)` pins of two ends paired: same key first, in order; then, `by_number`,
+/// the pins left on both sides with the same pin number. Pairs come in `a`'s pin order.
+fn pin_pairs(
+    a: Vec<(String, String)>,
+    b: Vec<(String, String)>,
+    by_number: bool,
+) -> Vec<(String, String)> {
+    let mut pool: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (number, key) in &b {
+        pool.entry(key.as_str()).or_default().push(number);
+    }
+    let mut taken: Vec<&str> = Vec::new();
+    let mut partner: Vec<Option<String>> = a
+        .iter()
+        .map(|(_, key)| {
+            let left = pool.get_mut(key.as_str()).filter(|v| !v.is_empty())?;
+            let number = left.remove(0);
+            taken.push(number);
+            Some(number.to_owned())
+        })
+        .collect();
+    if by_number {
+        let left: Vec<&str> = b
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| !taken.contains(n))
+            .collect();
+        for (slot, (number, _)) in partner.iter_mut().zip(&a) {
+            if slot.is_none()
+                && left.contains(&number.as_str())
+                && !taken.contains(&number.as_str())
+            {
+                taken.push(number);
+                *slot = Some(number.clone());
+            }
+        }
+    }
+    a.into_iter()
+        .zip(partner)
+        .filter_map(|((number, _), p)| Some((number, p?)))
+        .collect()
 }
 
 /// The function policy's colours (D42, provisional): ground black, power red, each pair
@@ -244,5 +288,46 @@ mod tests {
         assert_eq!(colour("USB_N"), "white/orange");
         assert_eq!(colour("LVDS_P"), "green");
         assert_eq!(colour("RESET"), "grey");
+    }
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::pin_pairs;
+
+    fn pins(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(n, k)| (n.to_string(), k.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn names_pair_first_then_leftovers_by_pin_number() {
+        // The OpenSwitch fan lead: carrier J2201 to fan P1.
+        let a = pins(&[
+            ("1", "GND"),
+            ("2", "5V0"),
+            ("3", "FANTACH3V3"),
+            ("4", "FANPWM3V3"),
+        ]);
+        let b = pins(&[("1", "GND"), ("2", "5V"), ("3", "RPM"), ("4", "PWM")]);
+        let all = [("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")]
+            .map(|(x, y)| (x.to_owned(), y.to_owned()));
+        assert_eq!(pin_pairs(a.clone(), b.clone(), true), all);
+        assert_eq!(
+            pin_pairs(a, b, false),
+            vec![("1".to_owned(), "1".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_pin_taken_by_name_is_not_reused_by_number() {
+        // a2 meets b1 by name; a1 cannot take b1 by number, and b2 has no a-side pin 2 left.
+        let a = pins(&[("1", "X"), ("2", "CLK")]);
+        let b = pins(&[("1", "CLK"), ("2", "Y")]);
+        assert_eq!(
+            pin_pairs(a, b, true),
+            vec![("2".to_owned(), "1".to_owned())]
+        );
     }
 }

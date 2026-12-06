@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
+import threading
+from collections import OrderedDict
 from typing import Any, Callable, Iterable, Mapping
 
 from app.core import errors
@@ -51,11 +54,12 @@ def run_cli(request: dict[str, Any]) -> dict[str, Any]:
 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix="prism-system-",
                                      delete=False) as handle:
-        json.dump(request, handle, ensure_ascii=False, separators=(",", ":"))
+        # One write of the whole text: json.dump's many small writes take seconds on a large request.
+        handle.write(json.dumps(request, ensure_ascii=False, separators=(",", ":")))
         path = handle.name
     try:
         document = bundle_cli.run(["system", "--request", path], timeout_seconds=TIMEOUT_SECONDS,
-                                  expect=RESULT_SCHEMA).document
+                                  expect=RESULT_SCHEMA, revalidate=False).document
     finally:
         try:
             os.unlink(path)
@@ -228,12 +232,32 @@ def mpns(system_interface: Mapping[str, Any]) -> list[str]:
     return sorted({str(c["mpn"]) for c in system_interface.get("components", ()) if c.get("mpn")})
 
 
+#: Boards read at a full commit id, newest last: a commit's projections never change, and a system view
+#: reads every board of the system each time. Bounded, so memory stays flat however many boards are viewed.
+BOARD_CACHE_SIZE = 24
+_FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+_boards: OrderedDict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = OrderedDict()
+_boards_lock = threading.Lock()
+
+
 def load_board(project_id: str, commit: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """A board's two projections at ``commit``; raises ``DesignDataPending`` / ``DesignDataFailed``."""
+    """A board's two projections at ``commit``; raises ``DesignDataPending`` / ``DesignDataFailed``. The
+    caller must not change them: a board read at a full commit id is shared with later reads."""
     from app.services.design_bundle import consumer
 
+    key = (project_id, commit)
+    with _boards_lock:
+        if key in _boards:
+            _boards.move_to_end(key)
+            return _boards[key]
     answer = consumer.bundle_read(CONSUMER, project_id, commit, (SYSTEM_INTERFACE, OCCURRENCES))
-    return answer.json(SYSTEM_INTERFACE), answer.json(OCCURRENCES)
+    board = (answer.json(SYSTEM_INTERFACE), answer.json(OCCURRENCES))
+    if _FULL_COMMIT.fullmatch(commit):
+        with _boards_lock:
+            _boards[key] = board
+            while len(_boards) > BOARD_CACHE_SIZE:
+                _boards.popitem(last=False)
+    return board
 
 
 # ---------------------------------------------------------------- the engine

@@ -116,7 +116,7 @@ fn autowire_joins_pins_with_the_same_signal() {
     let doc = with(
         &doc,
         &sources,
-        json!([{ "op": "autowire", "harness": "h1", "from": "e1", "to": "e2" }]),
+        json!([{ "op": "autowire", "harness": "h1", "from": "e1", "to": "e2", "fallback": "none" }]),
     )
     .unwrap();
     let wires = &doc.harnesses[0].wires;
@@ -129,7 +129,7 @@ fn autowire_joins_pins_with_the_same_signal() {
     let again = with(
         &doc,
         &sources,
-        json!([{ "op": "autowire", "harness": "h1", "from": "e1", "to": "e2" }]),
+        json!([{ "op": "autowire", "harness": "h1", "from": "e1", "to": "e2", "fallback": "none" }]),
     )
     .unwrap_err();
     assert_eq!(again.reason, "nothing-to-wire");

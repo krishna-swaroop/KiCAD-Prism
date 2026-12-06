@@ -181,9 +181,11 @@ class HarnessLayoutTests(unittest.TestCase):
         context = {"document_name": "Openswitch · OBC to EPS", "revision": "Revision 3", "release_date": "2026-12-04"}
         h = harness_docs.harness(harness_view(), "h1")
         options = harness_docs.DrawingOptions.read({"pages": ["wires", "formboard"], "size": "A4",
-                                                    "drawingNumber": "DWG-7", "author": "AB", "nets": ["net:2"]})
+                                                    "drawingNumber": "DWG-7", "drawingRevision": "B",
+                                                    "author": "AB", "nets": ["net:2"]})
         self.assertEqual((options.pages, options.size), (("formboard", "wires"), "A4"))
-        self.assertEqual([(f.label, f.value) for f in options.fields()], [("DRAWING NO", "DWG-7"), ("DRAWN", "AB")])
+        self.assertEqual([(f.label, f.value) for f in options.fields()],
+                         [("DRAWING NO", "DWG-7"), ("DWG REV", "B"), ("SCALE", "NTS"), ("DRAWN", "AB")])
         self.assertEqual([w["id"] for w in options.only_nets(h)["wires"]], ["w2"])
         self.assertIs(harness_docs.DrawingOptions.read(None).only_nets(h), h)
         with documents_stub():

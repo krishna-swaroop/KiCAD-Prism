@@ -583,6 +583,12 @@ export function applyOps(id: string, etag: string, ops: Record<string, unknown>[
     "Could not change the system");
 }
 
+/** What a batch would store, without storing it (D25). */
+export function previewOps(id: string, etag: string, ops: Record<string, unknown>[], signal?: AbortSignal): Promise<SystemRecord> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/ops`, { ...json("POST", { ops, dryRun: true }, { "If-Match": etag }), signal },
+    "Could not preview the change");
+}
+
 export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes: SystemChange[]; revision: number }> {
   return fetchJson(`${BASE}/${encodeURIComponent(id)}/changes`, { signal }, "Could not review changes");
 }
@@ -635,7 +641,9 @@ export function queueIcd(id: string, format: IcdFormat, release: number | null, 
 export interface DrawingOptions {
   pages?: ("formboard" | "connectors" | "wires" | "bom")[];
   size?: "A4" | "A3" | "A2";
+  title?: string;
   drawing_number?: string;
+  drawing_revision?: string;
   author?: string;
   approver?: string;
   /** Full net names; only their wires are listed. */

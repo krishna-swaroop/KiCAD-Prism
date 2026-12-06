@@ -145,7 +145,9 @@ class SystemDrawingRequest(BaseModel):
     #: Sheet size, landscape.
     size: Literal["A4", "A3", "A2"] = "A3"
     #: Extra title-block fields.
+    title: str | None = Field(default=None, max_length=80)
     drawing_number: str | None = Field(default=None, max_length=80)
+    drawing_revision: str | None = Field(default=None, max_length=16)
     author: str | None = Field(default=None, max_length=80)
     approver: str | None = Field(default=None, max_length=80)
     #: Only wires on these nets in the connector tables and the wire list; absent for every wire.
@@ -155,7 +157,8 @@ class SystemDrawingRequest(BaseModel):
         """The non-default options, camelCase, as the job reads them."""
 
         raw = {"pages": self.pages, "size": None if self.size == "A3" else self.size,
-               "drawingNumber": self.drawing_number, "author": self.author, "approver": self.approver,
+               "title": self.title, "drawingNumber": self.drawing_number,
+               "drawingRevision": self.drawing_revision, "author": self.author, "approver": self.approver,
                "nets": self.nets}
         return {k: v for k, v in raw.items() if v is not None}
 

@@ -60,7 +60,9 @@ class DrawingOptions:
 
     pages: tuple[str, ...] = PAGES
     size: str = "A3"
+    title: str | None = None
     drawing_number: str | None = None
+    drawing_revision: str | None = None
     author: str | None = None
     approver: str | None = None
     nets: tuple[str, ...] | None = None
@@ -71,12 +73,15 @@ class DrawingOptions:
         pages = tuple(p for p in PAGES if p in (raw.get("pages") or PAGES))
         nets = raw.get("nets")
         return cls(pages=pages or PAGES, size=str(raw.get("size") or "A3"),
-                   drawing_number=raw.get("drawingNumber") or None, author=raw.get("author") or None,
+                   title=raw.get("title") or None, drawing_number=raw.get("drawingNumber") or None,
+                   drawing_revision=raw.get("drawingRevision") or None, author=raw.get("author") or None,
                    approver=raw.get("approver") or None, nets=tuple(nets) if nets is not None else None)
 
     def fields(self) -> list[TitleBlockField]:
+        # The formboard is a schematic layout of the bundle tree, never drawn to scale.
         return [TitleBlockField(label, value) for label, value in
-                (("DRAWING NO", self.drawing_number), ("DRAWN", self.author), ("APPROVED", self.approver)) if value]
+                (("TITLE", self.title), ("DRAWING NO", self.drawing_number), ("DWG REV", self.drawing_revision),
+                 ("SCALE", "NTS"), ("DRAWN", self.author), ("APPROVED", self.approver)) if value]
 
     def only_nets(self, h: Mapping[str, Any]) -> Mapping[str, Any]:
         if self.nets is None:

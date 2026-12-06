@@ -280,7 +280,8 @@ register(
             "set-wire, remove-wire, make-cable (harness, wires, id?, name, jacket, shield, mpn; a cable without "
             "a jacket is a twisted group), set-cable, remove-cable, set-wire-cable (harness, wire, cable or null, "
             "core: 1… or S for the shield), autowire (harness, from, to: "
-            "end ids, prefix; joins free pins with the same net or pin name), colour-wires (harness, policy "
+            "end ids, prefix, fallback: number (default) or none; joins free pins with the same net or pin name, "
+            "then the free pins with the same pin number), colour-wires (harness, policy "
             "'function'). An end's proposals list catalog housings and contacts; a finding's action op applies as "
             "it is. Bundles form a tree; a "
             "cavity takes one wire. Ids inside a harness are the harness's own; layout keys are harness/item. "
@@ -482,7 +483,7 @@ register(_harness_read(
     "wire list and BOM rows. Give release for what a release froze.",
 ))
 
-_DRAWING_OPTIONS = ("pages", "size", "drawing_number", "author", "approver", "nets")
+_DRAWING_OPTIONS = ("pages", "size", "title", "drawing_number", "drawing_revision", "author", "approver", "nets")
 
 
 async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
@@ -506,8 +507,9 @@ register(
         description=(
             "Queue a harness drawing as a PDF: the formboard (the bundle tree with ends, breakouts, patch "
             "connectors and bundle lengths), a connector table per end, the wire list and the BOM. pages picks "
-            "which of those print, size the sheet (A4, A3, A2; landscape), drawing_number, author and approver "
-            "go in the title block, and nets lists only the wires on those nets. Give release "
+            "which of those print, size the sheet (A4, A3, A2; landscape), title, drawing_number, "
+            "drawing_revision, author and approver go in the title block (scale always reads NTS), and nets "
+            "lists only the wires on those nets. Give release "
             "for a release's drawing, or revision for the current one (refused if the system moved on). Returns "
             "job_id: poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
         ),
@@ -520,7 +522,9 @@ register(
             "pages": {"type": "array", "minItems": 1,
                       "items": {"type": "string", "enum": ["formboard", "connectors", "wires", "bom"]}},
             "size": {"type": "string", "enum": ["A4", "A3", "A2"]},
+            "title": {"type": "string", "maxLength": 80},
             "drawing_number": {"type": "string", "maxLength": 80},
+            "drawing_revision": {"type": "string", "maxLength": 16},
             "author": {"type": "string", "maxLength": 80},
             "approver": {"type": "string", "maxLength": 80},
             "nets": {"type": "array", "items": {"type": "string", "maxLength": 200},

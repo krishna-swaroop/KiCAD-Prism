@@ -1,10 +1,12 @@
 /** The Schematic view's right-click menu: on a wire, a card or splice, or the empty canvas. */
+import { useState } from "react";
 import { Cable } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 import type { DocumentHarness, SystemRecord, ViewHarness } from "../api";
+import { AutowireDialog } from "./autowire-dialog";
 import { addPortOps, removeOps, spliceOps } from "./ops";
 import type { Point, Schematic } from "./schematic";
 import { waypointsOp } from "./waypoints";
@@ -20,7 +22,12 @@ export function CanvasMenu({ menu, onClose, record, harness, shown, sch, onApply
   const menuTarget = menu?.target;
   const bound = harness.ends.filter((e) => e.occ);
   const pairs = bound.flatMap((a, i) => bound.slice(i + 1).map((b) => [a, b] as const));
+  const [wiring, setWiring] = useState<[string, string] | null>(null);
   return (
+  <>
+  {wiring ? (
+    <AutowireDialog record={record} harness={harness} shown={shown} pair={wiring} onApply={onApply} onClose={() => setWiring(null)} />
+  ) : null}
   <DropdownMenu open={menu !== null} onOpenChange={(open) => !open && onClose()}>
     <DropdownMenuTrigger asChild>
       <span className="pointer-events-none absolute h-0 w-0" style={{ left: menu?.screen.x ?? 0, top: menu?.screen.y ?? 0 }} />
@@ -46,9 +53,8 @@ export function CanvasMenu({ menu, onClose, record, harness, shown, sch, onApply
           <DropdownMenuItem onSelect={() => void onApply(addPortOps(harness, "left"))}>Add port left</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void onApply(addPortOps(harness, "right"))}>Add port right</DropdownMenuItem>
           {pairs.map(([a, b]) => (
-            <DropdownMenuItem key={`${a.id}-${b.id}`}
-              onSelect={() => void onApply([{ op: "autowire", harness: harness.id, from: a.id, to: b.id }])}>
-              {`Autowire ${a.id} ↔ ${b.id}`}
+            <DropdownMenuItem key={`${a.id}-${b.id}`} onSelect={() => setWiring([a.id, b.id])}>
+              {`Autowire ${a.id} ↔ ${b.id}…`}
             </DropdownMenuItem>
           ))}
           {harness.wires.length ? (
@@ -60,14 +66,22 @@ export function CanvasMenu({ menu, onClose, record, harness, shown, sch, onApply
       ) : null}
     </DropdownMenuContent>
   </DropdownMenu>
+  </>
   );
 }
 
 /** The canvas bar's Wire menu (U-5): autowire any two bound ports, colour by function. */
-export function WireMenu({ harness, onApply }: { harness: DocumentHarness; onApply: (ops: Op[]) => Promise<boolean> }) {
+export function WireMenu({ record, harness, shown, onApply }: {
+  record: SystemRecord; harness: DocumentHarness; shown: ViewHarness; onApply: (ops: Op[]) => Promise<boolean>;
+}) {
   const bound = harness.ends.filter((e) => e.occ);
   const pairs = bound.flatMap((a, i) => bound.slice(i + 1).map((b) => [a, b] as const));
+  const [wiring, setWiring] = useState<[string, string] | null>(null);
   return (
+    <>
+    {wiring ? (
+      <AutowireDialog record={record} harness={harness} shown={shown} pair={wiring} onApply={onApply} onClose={() => setWiring(null)} />
+    ) : null}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" title="Wire" aria-label="Wire" disabled={pairs.length === 0 && harness.wires.length === 0}>
@@ -77,9 +91,8 @@ export function WireMenu({ harness, onApply }: { harness: DocumentHarness; onApp
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {pairs.map(([a, b]) => (
-          <DropdownMenuItem key={`${a.id}-${b.id}`}
-            onSelect={() => void onApply([{ op: "autowire", harness: harness.id, from: a.id, to: b.id }])}>
-            {`Autowire ${a.id} ↔ ${b.id}`}
+          <DropdownMenuItem key={`${a.id}-${b.id}`} onSelect={() => setWiring([a.id, b.id])}>
+            {`Autowire ${a.id} ↔ ${b.id}…`}
           </DropdownMenuItem>
         ))}
         {harness.wires.length ? (
@@ -89,5 +102,6 @@ export function WireMenu({ harness, onApply }: { harness: DocumentHarness; onApp
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
+    </>
   );
 }
