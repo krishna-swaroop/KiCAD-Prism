@@ -162,16 +162,18 @@ function widthOf(occurrence: ViewOccurrence, side: Map<string, Side>): number {
   return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
 }
 
-function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
-  const w = widthOf(occurrence, side);
+function item(occurrence: ViewOccurrence, at: Point, side: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number,
+  sized?: { w?: number; h?: number }): SheetItem {
+  const isSheet = occurrence.kind === "package";
+  // A package sheet is as large as the author made it, never smaller than its pins need.
+  const w = Math.max(widthOf(occurrence, side), (isSheet && sized?.w) || 0);
   const left = occurrence.connectors.filter((c) => side.get(c.name) === "left");
   const right = occurrence.connectors.filter((c) => side.get(c.name) === "right");
   // A connector takes a row for itself and one per row hung under it, so its entries never cross the next pin.
   const span = (c: ViewOccurrence["connectors"][number]) => 1 + under(c.name, c.pins);
   const height = (list: typeof left) => list.reduce((sum, c) => sum + span(c), 0);
   const rows = Math.max(1, height(left), height(right));
-  const h = PITCH * (rows + 1);
-  const isSheet = occurrence.kind === "package";
+  const h = Math.max(PITCH * (rows + 1), (isSheet && sized?.h) || 0);
   const pins: SheetPin[] = [];
   for (const [list, s] of [[left, "left"], [right, "right"]] as const) {
     let row = 0;
@@ -352,7 +354,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     for (const e of h.ends) if (e.occ && e.conn && !harnessed.has(connectorKey(e.occ, e.conn))) harnessed.set(connectorKey(e.occ, e.conn), x);
   });
   const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections, harnessed),
-    (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn))));
+    (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn)), document.layout?.[o.id]));
   const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
   const buses: SheetBus[] = [];
   const branches: SheetGroup[] = [];
@@ -450,6 +452,18 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     items, wires, blocks, links, ghosts, buses, groups: branches, labels: hierLabels, markers,
     page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
   };
+}
+
+/** How near the bottom-right corner of a harness block or package sheet a press resizes it, mm. */
+const GRIP = 1.6;
+
+/** The harness block or package sheet whose resize corner is under `at`. */
+export function resizeAt(geometry: SheetGeometry, at: Point): { id: string; x: number; y: number; w: number; h: number } | null {
+  const boxes = [...geometry.blocks, ...geometry.items.filter((i) => i.kind === "sheet")];
+  for (const b of boxes.reverse()) {
+    if (Math.abs(at.x - (b.x + b.w)) <= GRIP && Math.abs(at.y - (b.y + b.h)) <= GRIP) return { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h };
+  }
+  return null;
 }
 
 /** The bus entry under `at`: its connector, pin and sub-port. */

@@ -17,7 +17,7 @@ import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
   applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
-  unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
+  resizeOps, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable,
 } from "./api";
 import { HarnessInspector } from "./harness/harness-inspector";
 import { useHarnessHistory } from "./harness/history";
@@ -307,6 +307,7 @@ export function SystemPage({ user }: { user: User | null }) {
                   canEdit={canEdit}
                   onPlace={placing ? (at) => void place(at) : null}
                   onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
+                  onResize={(id, size) => void apply(resizeOps(record.document, id, size))}
                   onReshape={(id, shape) => void apply(reshapeOps(record.document, id, shape))}
                   onMate={(a, b) => void mate(a, b)}
                   onAddHarness={(at) => void addHarness(at)}
