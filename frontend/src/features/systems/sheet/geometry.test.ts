@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { SystemView, ViewConnection, ViewOccurrence } from "../api";
-import { annotationAt, entryAt, itemAt, laneRoutes, pinAt, route, sheetGeometry, wireHandleAt } from "./geometry";
+import { resizeOps, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
+import { annotationAt, entryAt, itemAt, laneRoutes, pinAt, resizeAt, route, sheetGeometry, wireHandleAt } from "./geometry";
 
 function occurrence(id: string, connectors: string[], kind: ViewOccurrence["kind"] = "board"): ViewOccurrence {
   return {
@@ -336,5 +336,39 @@ describe("harness blocks", () => {
     expect(g.links[0].points[0]).toEqual({ x: label.at.x + label.w, y: label.at.y });
     expect(g.links[0].turnX).toBe(63.5);
     expect(wireHandleAt(g, { x: 63.5, y: (g.links[0].points[0].y + g.links[0].points.at(-1)!.y) / 2 })?.id).toBe("h1/e1");
+  });
+
+  it("draws a resized block at its stored size, never smaller than its ports need, and finds its corner", () => {
+    const at = { x: 76.2, y: 25.4 };
+    const ends = [{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }];
+    const auto = sheetGeometry({ layout: { ...layout, h1: at }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
+    const big = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 50.8, h: 30.48 } }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
+    expect([big.w, big.h]).toEqual([50.8, 30.48]);
+    expect(big.ports.filter((p) => p.side === "right").every((p) => p.at.x === big.x + 50.8)).toBe(true);
+    const small = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 1.27, h: 1.27 } }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
+    expect([small.w, small.h]).toEqual([auto.w, auto.h]);
+    const g = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 50.8, h: 30.48 } }, harnesses: [harness(ends)] }, view(boards));
+    expect(resizeAt(g, { x: big.x + big.w + 0.5, y: big.y + big.h - 0.5 })?.id).toBe("h1");
+    expect(resizeAt(g, { x: big.x + big.w / 2, y: big.y + big.h })).toBeNull();
+  });
+});
+
+describe("package sheet size", () => {
+  it("grows to its stored size with its pins on the moved edge; a symbol never resizes", () => {
+    const pkg = occurrence("pkg", ["PWR"], "package");
+    const sym = occurrence("obc", ["J1"]);
+    const g = sheetGeometry({ layout: { pkg: { x: 10, y: 10, w: 40.64, h: 25.4 }, obc: { x: 100, y: 10, w: 40.64, h: 25.4 } } }, view([pkg, sym]));
+    const [sheet, symbol] = g.items;
+    expect([sheet.w, sheet.h]).toEqual([40.64, 25.4]);
+    expect(sheet.pins[0].end.x === sheet.x || sheet.pins[0].end.x === sheet.x + 40.64).toBe(true);
+    expect(symbol.w).toBeLessThan(40.64);
+    expect(resizeAt(g, { x: sheet.x + sheet.w, y: sheet.y + sheet.h })?.id).toBe("pkg");
+    expect(resizeAt(g, { x: symbol.x + symbol.w, y: symbol.y + symbol.h })).toBeNull();
+  });
+
+  it("stores a snapped size beside the rest of the layout, and a reset drops only the size", () => {
+    const document = { layout: { pkg: { x: 10, y: 10, unfolded: ["PWR"], w: 40, h: 20 } } };
+    expect(resizeOps(document, "pkg", { w: 40.7, h: 25.3 })).toEqual([{ op: "set-layout", items: { pkg: { x: 10, y: 10, unfolded: ["PWR"], w: 40.64, h: 25.4 } } }]);
+    expect(resizeOps(document, "pkg", null)).toEqual([{ op: "set-layout", items: { pkg: { x: 10, y: 10, unfolded: ["PWR"] } } }]);
   });
 });
