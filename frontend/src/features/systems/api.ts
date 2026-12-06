@@ -259,6 +259,8 @@ export interface HarnessCavity extends ViewPin {
   contact?: string | null;
   /** Its pads' centres in the board footprint's frame, mm (F13); empty for a device or package port. */
   pads?: [number, number][];
+  /** Its first pad on the board connector's mating face, root frame, mm: where its wire ends in 3D. */
+  atMm?: [number, number, number] | null;
 }
 
 /** A connector accessory (F6). */

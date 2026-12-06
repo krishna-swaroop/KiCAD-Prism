@@ -27,8 +27,11 @@ function strandsOf(value) {
     const radiusMm = Number(s?.radiusMm);
     if (!(radiusMm > 0)) continue;
     const num = (v) => (finite(Number(v)) ? Number(v) : 0);
+    const pin = (p) => (point3(p) ? p.slice(0, 3).map(Number) : null);
+    const ends = Array.isArray(s.endsMm) ? [pin(s.endsMm[0]), pin(s.endsMm[1])] : null;
     strands.push({ xMm: num(s.xMm), yMm: num(s.yMm), radiusMm, color: rgba(s.color),
-      ringMm: num(s.ringMm), layMm: num(s.layMm), phase: num(s.phase) });
+      ringMm: num(s.ringMm), layMm: num(s.layMm), phase: num(s.phase),
+      ...(ends && (ends[0] || ends[1]) ? { endsMm: ends } : {}) });
   }
   return strands.length ? { strands } : {};
 }

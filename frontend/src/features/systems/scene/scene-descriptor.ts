@@ -7,7 +7,7 @@
  */
 import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
-import { sectionStrands, type DescriptorStrand } from "./strands";
+import { endPins, sectionStrands, type DescriptorStrand } from "./strands";
 import { tubeSamples } from "./tube-path";
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
@@ -173,6 +173,7 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
     const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
     const wires = new Map(h.wires.map((w) => [w.id, w]));
+    const pins = endPins(h.ends);
     const litWires = lit?.wires ? new Set<string>() : null;
     for (const w of h.wires) if (lit?.wires?.has(`${h.id}/${w.id}`)) litWires?.add(w.id);
     for (const bundle of h.bundles) {
@@ -187,7 +188,8 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const look = coveringLook(covering, bundle.section?.packedMm);
       if (lit?.bundles.has(`${h.id}/${bundle.id}`)) look.color = lit.color;
       // Uncovered with a known section: each wire draws, the tracked net's wires lit.
-      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires, lit?.color ?? null) : undefined;
+      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires, lit?.color ?? null,
+        [pins.get(bundle.a) ?? null, pins.get(bundle.b) ?? null]) : undefined;
       segments.push({ id: bundle.id, samplesMm: samples.flat(), ...look, ...(strands ? { strands } : {}),
         selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {

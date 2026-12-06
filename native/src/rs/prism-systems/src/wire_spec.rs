@@ -97,7 +97,10 @@ pub fn twist_mm(n: usize, d: f64) -> f64 {
     if n < 2 {
         return d;
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a strand count is far below 2^52"
+    )]
     let n = n as f64;
     round(d * (1.0 + 1.0 / (std::f64::consts::PI / n).sin()))
 }

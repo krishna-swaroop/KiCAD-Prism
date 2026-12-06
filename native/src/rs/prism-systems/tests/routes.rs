@@ -797,3 +797,42 @@ fn wire_specs_give_ods_and_a_twist_packs_as_one_member() {
         assert!(set(bad).is_err());
     }
 }
+
+#[test]
+fn cavities_have_their_pin_on_the_mating_face() {
+    let (doc, sources) = routed(json!([]));
+    let v = view(&doc, &sources);
+    let end = &v["harnesses"][0]["ends"][0];
+    let normal = end["pose"]["normal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_f64().unwrap())
+        .collect::<Vec<_>>();
+    let origin = end["pose"]["origin"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_f64().unwrap())
+        .collect::<Vec<_>>();
+    let cavity = end["cavities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["number"] == "A01")
+        .unwrap();
+    let at = cavity["atMm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_f64().unwrap())
+        .collect::<Vec<_>>();
+    // On the datum's plane, and within the connector.
+    let along: f64 = (0..3).map(|i| (at[i] - origin[i]) * normal[i]).sum();
+    assert!(along.abs() < 1e-3, "{along}");
+    let off = (0..3)
+        .map(|i| (at[i] - origin[i]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!(off < 20.0, "{off}");
+}

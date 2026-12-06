@@ -14,7 +14,14 @@ export interface DescriptorStrand {
   xMm: number; yMm: number; radiusMm: number; color: Rgba;
   /** A twisted wire: its distance from the twist's centre, its lay and its starting angle. */
   ringMm?: number; layMm?: number; phase?: number;
+  /** The pins it terminates in at the bundle's two ends (root frame, mm); null where it runs on. */
+  endsMm?: [Point | null, Point | null];
 }
+
+type Point = [number, number, number];
+
+/** Where each wire terminates at one bundle end: its cavity's pin, by wire id. */
+export type PinsAt = ReadonlyMap<string, Point>;
 
 const JACKET: Rgba = [0.15, 0.15, 0.16, 1];
 /** A twist with no lay set draws one turn per this many twist diameters: a drawing aid, not a figure. */
@@ -26,21 +33,38 @@ function wireColor(wire: ViewHarnessWire | undefined): Rgba {
 
 /** The strands of `section`; `lit` wires (ids) take `litColor`. */
 export function sectionStrands(section: HarnessSection, wires: ReadonlyMap<string, ViewHarnessWire>,
-  lit: ReadonlySet<string> | null = null, litColor: Rgba | null = null): DescriptorStrand[] {
+  lit: ReadonlySet<string> | null = null, litColor: Rgba | null = null,
+  pins: [PinsAt | null, PinsAt | null] = [null, null]): DescriptorStrand[] {
   const color = (id: string) => (lit?.has(id) && litColor ? litColor : wireColor(wires.get(id)));
+  const ends = (id: string): { endsMm?: [Point | null, Point | null] } => {
+    const [a, b] = [pins[0]?.get(id) ?? null, pins[1]?.get(id) ?? null];
+    return a || b ? { endsMm: [a, b] } : {};
+  };
   const out: DescriptorStrand[] = [];
   for (const m of section.members) {
     if (m.kind === "wire") {
-      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: color(m.id) });
+      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: color(m.id), ...ends(m.id) });
     } else if (m.kind === "twist") {
       const d = Math.max(...m.wires.map((w) => wires.get(w)?.odMm ?? 0));
       const layMm = m.layMm ?? DRAWN_LAY_DIAMETERS * m.dMm;
       m.wires.forEach((w, i) => out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: (wires.get(w)?.odMm ?? d) / 2,
-        color: color(w), ringMm: (m.dMm - d) / 2, layMm, phase: (2 * Math.PI * i) / m.wires.length }));
+        color: color(w), ringMm: (m.dMm - d) / 2, layMm, phase: (2 * Math.PI * i) / m.wires.length, ...ends(w) }));
     } else {
       const on = m.wires.some((w) => lit?.has(w));
       out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: on && litColor ? litColor : JACKET });
     }
+  }
+  return out;
+}
+
+/** Each harness end's wire pins, by end id: the cavities' `atMm` with their wires. */
+export function endPins(ends: readonly { id: string; cavities?: readonly { wire: string | null; atMm?: Point | null }[] }[]):
+  Map<string, Map<string, Point>> {
+  const out = new Map<string, Map<string, Point>>();
+  for (const end of ends) {
+    const pins = new Map<string, Point>();
+    for (const c of end.cavities ?? []) if (c.wire && c.atMm) pins.set(c.wire, c.atMm);
+    if (pins.size) out.set(end.id, pins);
   }
   return out;
 }

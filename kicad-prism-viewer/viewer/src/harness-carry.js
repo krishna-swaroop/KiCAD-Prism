@@ -96,7 +96,12 @@ export function carryHarnesses(harnesses, deltas) {
       const prefix = `${segment.id}:`;
       const waypoints = (entry.handles ?? []).filter((h) => h.kind === "waypoint" && String(h.id).startsWith(prefix));
       const pins = nearestSamples(segment.samplesMm, waypoints.map((h) => h.positionMm));
-      return { ...segment, samplesMm: carried(segment.samplesMm, ma, mb, pins) };
+      // Wires terminate in pins on the moving bodies: the pins go with them.
+      const move = (m, at) => (m && at ? at.map((_, k) => at[k] + shift(m, at, 0)[k]) : at);
+      const strands = Array.isArray(segment.strands)
+        ? segment.strands.map((s) => (s.endsMm ? { ...s, endsMm: [move(ma, s.endsMm[0]), move(mb, s.endsMm[1])] } : s))
+        : segment.strands;
+      return { ...segment, samplesMm: carried(segment.samplesMm, ma, mb, pins), ...(strands ? { strands } : {}) };
     });
     return changed ? { ...entry, segments } : entry;
   });

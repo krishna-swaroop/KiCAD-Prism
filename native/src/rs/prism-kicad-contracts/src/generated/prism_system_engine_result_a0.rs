@@ -2524,6 +2524,7 @@ pub struct SystemHarnessCable {
 ///  "description": "A cavity: the pin it mates with, and the wire on it.",
 ///  "type": "object",
 ///  "required": [
+///    "atMm",
 ///    "contact",
 ///    "name",
 ///    "net",
@@ -2533,6 +2534,20 @@ pub struct SystemHarnessCable {
 ///    "wire"
 ///  ],
 ///  "properties": {
+///    "atMm": {
+///      "description": "Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "number"
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "contact": {
 ///      "description": "The cavity's own contact MPN (F6); null when it takes the end's.",
 ///      "oneOf": [
@@ -2622,6 +2637,9 @@ pub struct SystemHarnessCavity {
     pub contact: ::std::option::Option<::std::string::String>,
     ///Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port.
     pub pads: ::std::vec::Vec<SystemHarnessPadCentre>,
+    ///Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum.
+    #[serde(rename = "atMm")]
+    pub at_mm: ::std::option::Option<::std::vec::Vec<f64>>,
 }
 ///A bundle's covering along its length (F6).
 ///

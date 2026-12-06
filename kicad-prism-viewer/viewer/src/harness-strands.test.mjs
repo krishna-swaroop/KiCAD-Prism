@@ -41,3 +41,16 @@ test("strands draw while the budget lasts, then bundles draw whole", () => {
   assert.deepEqual(drawn.map((t) => [t.id, t.radiusMm]), [["b1", 0.4], ["b1", 0.4], ["b2", 1]]);
   assert.deepEqual(drawn[1].color, [0, 0, 1, 1]);
 });
+
+test("a terminated strand ends on its pin and is back in the section past the fan", () => {
+  const [s] = strandSamples(straight, [{ xMm: 1, yMm: 0, radiusMm: 0.4, endsMm: [[0, -3, 0], null] }]);
+  const at = (i) => [s[i * 3], s[i * 3 + 1], s[i * 3 + 2]];
+  const first = at(0);
+  assert.ok(near(first[0], 0) && near(first[1], -3) && near(first[2], 0));
+  const last = at(s.length / 3 - 1);
+  assert.ok(near(Math.hypot(last[0], last[1]), 1) && near(last[2], 100));
+  // 15 mm in, the fan is over.
+  const past = s.length / 3 - 1;
+  const i = [...Array(past + 1).keys()].find((k) => s[k * 3 + 2] >= 15);
+  assert.ok(near(Math.hypot(...at(i).slice(0, 2)), 1, 1e-6));
+});

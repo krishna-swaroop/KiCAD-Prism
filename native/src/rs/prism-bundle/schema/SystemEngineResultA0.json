@@ -3445,6 +3445,20 @@
                         "$ref": "#/$defs/SystemHarnessPadCentre"
                     },
                     "description": "Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port."
+                },
+                "atMm": {
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "number"
+                            }
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum."
                 }
             },
             "required": [
@@ -3454,7 +3468,8 @@
                 "net",
                 "wire",
                 "contact",
-                "pads"
+                "pads",
+                "atMm"
             ],
             "unevaluatedProperties": {
                 "not": {}

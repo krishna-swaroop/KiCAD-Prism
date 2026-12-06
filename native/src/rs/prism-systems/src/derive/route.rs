@@ -61,6 +61,31 @@ impl Bodies {
         Some(self.0.get(occ)?.then(&frame))
     }
 
+    /// Where a board connector's pads land on its mating face, root frame, mm: `None` unless
+    /// the occurrence is placed and the connector has a footprint and a datum. Each pad goes
+    /// from the footprint (library frame, y down, as the datum) along the datum normal onto
+    /// the datum's plane, where the harness side's contacts meet it.
+    pub(crate) fn pad_points(
+        &self,
+        cx: &Context<'_>,
+        occ: &str,
+        conn: &str,
+    ) -> Option<impl Fn([f64; 2]) -> Vec3> {
+        let c = cx.connector(occ, conn)?;
+        let thickness = cx.interface(occ).and_then(|i| i.thickness_mm);
+        let on_body = self
+            .0
+            .get(occ)?
+            .then(&crate::pose::footprint(&c.placement?, thickness)?);
+        let datum = self.connector_pose(cx, occ, conn)?;
+        let (origin, normal) = (datum.t, datum.vector([0.0, 0.0, 1.0]));
+        Some(move |pad: [f64; 2]| {
+            let p = on_body.point(crate::pose::library([pad[0], pad[1], 0.0]));
+            let off: f64 = (0..3).map(|i| (p[i] - origin[i]) * normal[i]).sum();
+            [0, 1, 2].map(|i| ((p[i] - off * normal[i]) * 1000.0).round() / 1000.0)
+        })
+    }
+
     /// Every placed occurrence's body boxes, boxed in the root frame, sorted by occurrence id.
     pub(crate) fn boxes(&self, cx: &Context<'_>) -> Vec<Body> {
         let mut out: Vec<Body> = self

@@ -1910,6 +1910,9 @@ model SystemHarnessCavity {
 
   /** Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port. */
   pads: SystemHarnessPadCentre[];
+
+  /** Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum. */
+  atMm: float64[] | null;
 }
 
 /** A pad centre, `[x, y]` in mm. */

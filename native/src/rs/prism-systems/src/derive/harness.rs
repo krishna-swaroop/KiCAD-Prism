@@ -463,21 +463,28 @@ impl Pass<'_, '_, '_> {
                 })
                 .map(|w| w.id.clone())
         };
+        let pad_at = end
+            .bound()
+            .and_then(|(occ, c)| self.bodies.pad_points(self.cx, occ, c));
         let cavities: Vec<CavityOut> = conn
             .map(|c| {
                 c.pins
                     .iter()
                     .filter(|p| allowed.is_none_or(|a| a.contains(&p.number)))
-                    .map(|p| CavityOut {
-                        pin: p.into(),
-                        wire: wire_on(&p.number),
-                        contact: end.contacts.get(&p.number).cloned(),
-                        pads: c
+                    .map(|p| {
+                        let pads: Vec<[f64; 2]> = c
                             .pads
                             .iter()
                             .filter(|pad| pad.pin == p.number)
                             .map(|pad| [pad.x, pad.y])
-                            .collect(),
+                            .collect();
+                        CavityOut {
+                            pin: p.into(),
+                            wire: wire_on(&p.number),
+                            contact: end.contacts.get(&p.number).cloned(),
+                            at_mm: pad_at.as_ref().zip(pads.first()).map(|(at, pad)| at(*pad)),
+                            pads,
+                        }
                     })
                     .collect()
             })

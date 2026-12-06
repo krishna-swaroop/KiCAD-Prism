@@ -457,6 +457,11 @@ pub struct CavityOut {
     /// Its pads' centres in the board connector's footprint frame, mm (F13); empty when
     /// the connector has no footprint (a device or package port).
     pub pads: Vec<[f64; 2]>,
+    /// Its first pad on the board connector's mating face, root frame, mm: where its wire
+    /// terminates in 3D. Null while the occurrence is unplaced or the connector has no
+    /// footprint or datum.
+    #[serde(rename = "atMm")]
+    pub at_mm: Option<[f64; 3]>,
 }
 
 /// An end's accessory (F6).
