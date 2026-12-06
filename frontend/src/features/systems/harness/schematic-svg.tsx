@@ -26,8 +26,8 @@ export interface SchematicDisplay {
 
 const NONE = "none";
 
-function WireMark({ wire, selected, dim, dashed, ids, bends }: {
-  wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean;
+function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
+  wire: SchWire; selected: boolean; dim: boolean; dashed: boolean; ids: string | null; bends: boolean; warn: "error" | "warning" | null;
 }) {
   const d = roundedPath(wire.points);
   const width = selected ? 4.5 : 3;
@@ -45,6 +45,10 @@ function WireMark({ wire, selected, dim, dashed, ids, bends }: {
       {selected && bends ? wire.waypoints.map((p, i) => (
         <rect key={i} data-waypoint={i} x={p.x - BEND_R} y={p.y - BEND_R} width={BEND_R * 2} height={BEND_R * 2}
           strokeWidth={1.5} className="fill-background stroke-primary" />
+      {warn ? (
+        <circle data-warn={warn} cx={mid.x} cy={(mid.y + wire.points[2].y) / 2} r={4} strokeWidth={1.5}
+          className={cn("stroke-background", warn === "error" ? "fill-destructive" : "fill-warning")} />
+      ) : null}
       )) : null}
     </g>
   );
@@ -208,13 +212,14 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
         <>
           {sch.wires.map((wire) => (
             <WireMark key={wire.id} wire={wire} selected={item === wire.id} dim={dim(wire.id)}
-              dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit} />
+              dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit}
+              warn={display.warnings ? warnings.get(wire.id) ?? null : null} />
           ))}
           {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
         </>
       )}
       {display.destinations ? null : sch.splices.map((s) => (
-        <SpliceMark key={s.id} splice={s} selected={item === s.id} dim={dim(s.id)} warn={warnings.get(s.id) ?? null} />
+        <SpliceMark key={s.id} splice={s} selected={item === s.id} dim={dim(s.id)} warn={display.warnings ? warnings.get(s.id) ?? null : null} />
       ))}
       {sch.pinouts.length ? (() => {
         const byId = new Map(sch.wires.map((w) => [w.id, w]));
