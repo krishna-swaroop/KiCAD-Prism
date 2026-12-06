@@ -202,7 +202,7 @@ jobs:
         run: python3 scripts/check_agent_docs.py
 
       - name: Test architecture and module size checkers
-        run: python3 -m unittest backend.tests.test_catalog_architecture backend.tests.test_module_size_gate -v
+        run: python3 -m unittest backend.tests.test_catalog_architecture backend.tests.test_module_size_gate backend.tests.test_code_rules -v
 
       - name: Compile Python sources
         run: python3 -m compileall -q backend/app scripts/check_catalog_architecture.py scripts/check_module_size.py scripts/architecture_baseline.py

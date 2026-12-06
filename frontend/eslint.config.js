@@ -23,10 +23,26 @@ export default defineConfig([
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': 'warn',
       'react-refresh/only-export-components': 'off',
+      // Server state goes through src/lib/server-state.ts (decision D21).
+      'no-restricted-imports': ['error', { patterns: [{ group: ['@tanstack/*'], message: 'Use src/lib/server-state.ts (D21).' }] }],
+      // Requests go through src/lib/api.ts, which renders typed errors and If-Match.
+      'no-restricted-globals': ['error', { name: 'fetch', message: 'Call the API through src/lib/api.ts.' }],
     },
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+  },
+  {
+    // The transport itself, and requests that are not Prism API calls.
+    files: [
+      'src/lib/api.ts',
+      'src/panel/lib/panel-api.ts',
+      'src/lib/ecad-renderer.ts',
+      'src/lib/kicad-agent-signin.ts',
+      'src/components/release-studio/shared.tsx',
+      '**/*.test.{ts,tsx}',
+    ],
+    rules: { 'no-restricted-globals': 'off' },
   },
 ])
