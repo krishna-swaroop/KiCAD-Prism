@@ -57,16 +57,35 @@ function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   );
 }
 
-function SpliceMark({ splice, selected, dim, warn }: { splice: SchSplice; selected: boolean; dim: boolean; warn: "error" | "warning" | null }) {
+/** A splice as harness.design draws it: a small dot in its wires' colour where they meet, its id boxed above
+ * only when ids are shown, a ring when selected or flagged. */
+function SpliceMark({ splice, colour, selected, dim, warn, id }: {
+  splice: SchSplice; colour: string | null; selected: boolean; dim: boolean; warn: "error" | "warning" | null; id: string | null;
+}) {
+  const { x, y } = splice;
+  const ring = selected ? "stroke-primary" : warn === "warning" ? "stroke-amber-500" : warn ? "stroke-destructive" : null;
+  const w = (id?.length ?? 0) * 6.5 + 10;
   return (
     <g data-splice={splice.id} opacity={dim ? 0.25 : 1}>
-      <circle cx={splice.x} cy={splice.y} r={SPLICE_R} strokeWidth={selected ? 3 : 1.5}
-        className={`fill-foreground ${selected ? "stroke-primary" : warn === "warning" ? "stroke-amber-500" : warn ? "stroke-destructive" : "stroke-background"}`} />
-      <text x={splice.x} y={splice.y - SPLICE_R - 5} textAnchor="middle" fontSize={11} className="fill-muted-foreground font-mono">
-        {splice.name}
-      </text>
+      <circle cx={x} cy={y} r={SPLICE_R + 4} fill="transparent" />
+      {ring ? <circle cx={x} cy={y} r={SPLICE_R + 2} fill="none" strokeWidth={2} className={ring} /> : null}
+      <circle cx={x} cy={y} r={SPLICE_R - 1.5} strokeWidth={1.5} className={`stroke-background ${colour ? "" : "fill-foreground"}`}
+        style={colour ? { fill: colour } : undefined} />
+      {id ? (
+        <g transform={`translate(${x - w / 2},${y - SPLICE_R - 22})`}>
+          <rect width={w} height={15} rx={3} className="fill-card stroke-border" strokeWidth={1} />
+          <text x={w / 2} y={11} textAnchor="middle" fontSize={10} className="fill-muted-foreground font-mono">{id}</text>
+        </g>
+      ) : null}
     </g>
   );
+}
+
+/** The colour a splice takes: its wires' insulation when they all share one, else none. */
+function spliceColour(sch: Schematic, splice: string): string | null {
+  const colours = new Set<string>();
+  for (const w of sch.wires) if (w.a === splice || w.b === splice) colours.add(w.black ? "#000" : w.colour);
+  return colours.size === 1 ? [...colours][0] : null;
 }
 
 function TwistMark({ twist, dim }: { twist: SchTwist; dim: boolean }) {
@@ -244,7 +263,8 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
         </>
       )}
       {display.destinations ? null : sch.splices.map((s) => (
-        <SpliceMark key={s.id} splice={s} selected={item === s.id} dim={dim(s.id)} warn={display.warnings ? warnings.get(s.id) ?? null : null} />
+        <SpliceMark key={s.id} splice={s} colour={spliceColour(sch, s.id)} selected={item === s.id} dim={dim(s.id)}
+          warn={display.warnings ? warnings.get(s.id) ?? null : null} id={display.ids ? s.name : null} />
       ))}
       {sch.pinouts.length ? (() => {
         const byId = new Map(sch.wires.map((w) => [w.id, w]));
