@@ -165,6 +165,7 @@ fn not_read() -> Interface {
         connectors: Vec::new(),
         device_errors: Vec::new(),
         thickness_mm: None,
+        body_box: None,
     }
 }
 

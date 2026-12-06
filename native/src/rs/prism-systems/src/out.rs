@@ -507,6 +507,8 @@ pub struct BundleOut {
     pub min_bend_mm: Option<f64>,
     /// The polyline from `a` through the route to `b`, root frame, mm; null while an anchor is not placed.
     pub points_mm: Option<Vec<[f64; 3]>>,
+    /// For an unrouted bundle, waypoints clear of the placed bodies (R3); never a route (D55).
+    pub suggested_mm: Option<Vec<[f64; 3]>>,
     /// Which length wires use: `typed`, `routed` or `none`.
     pub length_source: &'static str,
     pub assembly: Option<String>,

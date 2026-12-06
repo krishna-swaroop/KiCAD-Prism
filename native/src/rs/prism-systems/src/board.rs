@@ -25,6 +25,17 @@ pub struct SystemInterface {
     /// Null when the board has no thickness (or no board).
     #[serde(default, rename = "boardThicknessMm")]
     pub board_thickness_mm: Option<f64>,
+    /// The box round the board's `Edge.Cuts`, board frame (Y up), mm; null with no outline.
+    #[serde(default, rename = "boardOutlineMm")]
+    pub board_outline_mm: Option<Outline>,
+}
+
+/// A board outline's box in the board frame (Y up), mm.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outline {
+    pub min_mm: [f64; 2],
+    pub max_mm: [f64; 2],
 }
 
 /// One component of the system-interface projection.

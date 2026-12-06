@@ -2227,6 +2227,10 @@ pub struct SystemDatum {
 ///    "latestReleased": {
 ///      "description": "The component's released revision; absent when none is released.",
 ///      "type": "string"
+///    },
+///    "modelBoxMm": {
+///      "description": "Its first converted 3D model's box, placed by the footprint's model entry, in the footprint library frame (KiCad: Y down), mm; absent without a converted model. Suggested harness routes keep clear of it.",
+///      "$ref": "#/$defs/SystemModelBox"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -2252,6 +2256,13 @@ pub struct SystemDevice {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub latest_released: ::std::option::Option<::std::string::String>,
+    ///Its first converted 3D model's box, placed by the footprint's model entry, in the footprint library frame (KiCad: Y down), mm; absent without a converted model. Suggested harness routes keep clear of it.
+    #[serde(
+        rename = "modelBoxMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub model_box_mm: ::std::option::Option<SystemModelBox>,
 }
 ///One device connector, from its stored interface (P1-03).
 ///
@@ -4916,6 +4927,48 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///An axis-aligned box, mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An axis-aligned box, mm.",
+///  "type": "object",
+///  "required": [
+///    "maxMm",
+///    "minMm"
+///  ],
+///  "properties": {
+///    "maxMm": {
+///      "description": "The greatest corner, in axis order `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      }
+///    },
+///    "minMm": {
+///      "description": "The least corner, in axis order `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemModelBox {
+    ///The least corner, in axis order `[x, y, z]`.
+    #[serde(rename = "minMm")]
+    pub min_mm: ::std::vec::Vec<f64>,
+    ///The greatest corner, in axis order `[x, y, z]`.
+    #[serde(rename = "maxMm")]
+    pub max_mm: ::std::vec::Vec<f64>,
 }
 ///The edited system and the releases that contain it.
 ///

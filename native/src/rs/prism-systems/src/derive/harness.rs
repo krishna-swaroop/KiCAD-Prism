@@ -783,6 +783,7 @@ impl Pass<'_, '_, '_> {
                 routed_mm: self.routed.get(&b.id).and_then(|r| r.routed_mm),
                 min_bend_mm: self.routed.get(&b.id).and_then(|r| r.min_bend_mm),
                 points_mm: self.routed.get(&b.id).and_then(|r| r.points.clone()),
+                suggested_mm: self.routed.get(&b.id).and_then(|r| r.suggested.clone()),
                 length_source: self.lengths.get(&b.id).map_or("none", |l| l.1),
                 assembly: self.asm.of_bundle.get(&b.id).cloned(),
                 covering: b.covering.as_ref().map(parts::covering),
