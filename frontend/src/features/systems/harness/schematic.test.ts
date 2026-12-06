@@ -95,12 +95,28 @@ describe("harness schematic splices", () => {
     wires: [wire("w1", ["e1", "1"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "2"])],
   };
 
-  it("puts a splice between the cavities its wires come from and runs the wires to it", () => {
+  it("puts a splice on its first wire's row between the cards, each wire turning once into it", () => {
     const sch = schematic({}, harness, spliced);
     const [left, right] = sch.nodes;
     const [a, b] = [left.rows[0].handle, right.rows[1].handle];
-    expect(sch.splices).toEqual([{ id: "sp1", name: "SP1", x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }]);
-    expect(sch.wires.map((w) => w.points.at(-1))).toEqual([{ x: sch.splices[0].x, y: sch.splices[0].y }, b]);
+    const at = { x: (left.x + left.w + right.x) / 2, y: a.y };
+    expect(sch.splices).toEqual([{ id: "sp1", name: "SP1", ...at }]);
+    // The trunk row runs straight in; the other row turns once at the splice.
+    expect(sch.wires.map((w) => w.points)).toEqual([[a, at], [at, { x: at.x, y: b.y }, b]]);
     expect([...(related(sch, "sp1") ?? [])].sort()).toEqual(["e1", "e2", "sp1", "w1", "w2"]);
+  });
+
+  it("sits on the row a left and a right wire share, the extra wire rising into it", () => {
+    const trunk: ViewHarness = {
+      ...spliced,
+      wires: [wire("w1", ["e1", "2"], ["sp1", ""]), wire("w2", ["sp1", ""], ["e2", "1"]), wire("w3", ["e1", "1"], ["sp1", ""])],
+    };
+    const sch = schematic({}, harness, trunk);
+    const [left, right] = sch.nodes;
+    const row = left.rows[0].handle.y;
+    expect(right.rows[0].handle.y).toBe(row);
+    expect(sch.splices[0].y).toBe(row);
+    const extra = sch.wires.find((w) => w.id === "w1")!;
+    expect(extra.points).toEqual([left.rows[1].handle, { x: sch.splices[0].x, y: left.rows[1].handle.y }, { x: sch.splices[0].x, y: row }]);
   });
 });
