@@ -6,7 +6,7 @@ import type { PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSys
 import type { SystemRecord, SystemScene, SystemView } from "../api";
 import { quatToFree } from "./pose";
 import { insertWaypointOps, moveNodeOps, moveWaypointOps, removeWaypointOps } from "./route-edit";
-import { parseWaypoint, sheetOccurrence } from "./scene-descriptor";
+import { parseWaypoint, PATHWAYS, sheetOccurrence } from "./scene-descriptor";
 
 type Op = Record<string, unknown>;
 type Vec = [number, number, number];
@@ -54,13 +54,14 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect 
         .then((saved) => { if (!saved) element.cancelMove(); });
     };
     const onDrag = (event: CustomEvent<PrismSystemHarnessDragDetail>) => {
-      if (event.detail.phase !== "end") return;
+      if (event.detail.phase !== "end" || event.detail.harness === PATHWAYS) return;
       const now = latest.current;
       const ops = dragOps(now.record, now.view, event.detail);
       if (ops.length) void now.onApply(ops);
     };
     const onHarnessSelect = (event: CustomEvent<PrismSystemHarnessSelectDetail>) => {
       const { harness, id, kind, shiftKey } = event.detail;
+      if (harness === PATHWAYS) return;
       const now = latest.current;
       const waypoint = kind === "waypoint" ? parseWaypoint(id) : null;
       if (shiftKey && waypoint) {

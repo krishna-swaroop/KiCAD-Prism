@@ -15,6 +15,7 @@ import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties
 import { ExportProperties } from "./export-properties";
 import { FindingsList } from "./findings-list";
 import { PoseFields } from "./pose-fields";
+import { PathwayList } from "./pathway-list";
 import { NameField } from "./port-parts";
 import { SubportProperties } from "./subport-properties";
 
@@ -278,6 +279,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
             ) : null}
             <HarnessList harnesses={view?.harnesses ?? []} documentHarnesses={document.harnesses ?? []}
               findings={view?.findings ?? []} onOpen={onOpenHarness} />
+            <PathwayList pathways={document.pathways ?? []} canEdit={canEdit} onApply={onApply} />
             {children}
           </div>
         )}

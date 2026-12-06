@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { ConnectionEnd, DocumentHarness, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { tubeSamples } from "./tube-path";
 
@@ -85,7 +85,7 @@ export interface DescriptorAsset {
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
 export interface DescriptorHarness {
   harness: string;
-  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean }[];
+  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean; color?: [number, number, number, number] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -99,6 +99,20 @@ export interface SystemSceneDescriptor {
 
 /** A tube's drawn radius, mm: a display size, not a bundle OD. */
 export const TUBE_RADIUS_MM = 1.5;
+
+/** The descriptor id the pathways draw under; the view never edits or selects them. */
+export const PATHWAYS = "@pathways";
+
+/** The pathways (R4) as thin grey tubes through their points. */
+export function pathwayDescriptor(pathways: DocumentPathway[]): DescriptorHarness[] {
+  const segments: DescriptorHarness["segments"] = [];
+  for (const p of pathways) {
+    if (p.points.length < 2) continue;
+    segments.push({ id: p.id, samplesMm: p.points.flatMap((q) => [q.x, q.y, q.z]), radiusMm: TUBE_RADIUS_MM / 2,
+      selected: false, color: [0.55, 0.6, 0.68, 1] });
+  }
+  return segments.length ? [{ harness: PATHWAYS, segments, handles: [] }] : [];
+}
 
 /** A waypoint handle's id: its bundle and its index in the route. */
 export function waypointId(bundle: string, index: number): string {

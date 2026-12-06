@@ -334,7 +334,7 @@ export function SystemPage({ user }: { user: User | null }) {
           </div>
           {harnessTabs.harness ? (
             <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
-              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names}
+              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record!.document))}
               onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
           ) : (
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={setSelected}

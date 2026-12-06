@@ -223,6 +223,7 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
     let mut out = HashMap::new();
     let boxes = bodies.boxes(cx);
     let mut budget = clearance::EXPANSIONS;
+    let network = super::pathways::Network::new(&cx.document.pathways);
     for bundle in &h.bundles {
         let (Some(a), Some(b)) = (
             anchor(cx, bodies, h, &bundle.a),
@@ -241,7 +242,7 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
         let suggested = if routed {
             None
         } else {
-            clearance::suggest(&sa, &sb, &boxes, &mut budget)
+            clearance::suggest(&sa, &sb, &boxes, &network, &mut budget)
                 .map(|s| s.into_iter().map(|p| p.map(round)).collect())
         };
         let collides = if routed {

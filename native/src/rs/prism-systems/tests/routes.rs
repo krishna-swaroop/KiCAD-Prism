@@ -498,3 +498,86 @@ fn a_route_through_a_board_is_listed_once_per_bundle() {
         routed(json!([{ "op": "set-bundle-route", "harness": "h1", "bundle": "b1", "route": [] }]));
     assert!(collides(&view(&straight, &sources)).is_empty());
 }
+
+fn pathway(id: &str, points: &[[f64; 3]]) -> Value {
+    let points: Vec<Value> = points
+        .iter()
+        .map(|p| json!({ "x": p[0], "y": p[1], "z": p[2] }))
+        .collect();
+    json!({ "op": "add-pathway", "id": id, "name": id.to_uppercase(), "points": points })
+}
+
+#[test]
+fn a_suggestion_follows_the_pathways_and_pathways_that_meet_join() {
+    // TOP under BASE as above; a guide out at x = 1000 runs from level with BASE J1's leg
+    // down to level with TOP J1's.
+    let under = json!({ "op": "set-pose", "id": "top", "pose": { "z": -50 } });
+    let (la, lb) = ([125.0, -105.0, 10.0], [125.0, -105.0, -61.6]);
+    let guide = [[1000.0, -105.0, 10.0], [1000.0, -105.0, -61.6]];
+    let (doc, sources) = routed(json!([under, pathway("p1", &guide)]));
+    let expected = vec![la, guide[0], guide[1], lb];
+    assert_eq!(suggestion(&view(&doc, &sources)), expected);
+    // The same guide in two pathways that share a point.
+    let mid = [1000.0, -105.0, -20.0];
+    let (split, sources) = routed(json!([
+        under,
+        pathway("p1", &[guide[0], mid]),
+        pathway("p2", &[[1000.2, -105.0, -20.0], guide[1]])
+    ]));
+    assert_eq!(suggestion(&view(&split, &sources)), expected);
+}
+
+#[test]
+fn a_leg_hops_onto_the_nearest_point_of_a_run() {
+    // A guide passing beside both legs: each leg hops straight across onto it.
+    let (doc, sources) = routed(json!([pathway(
+        "p1",
+        &[[1000.0, -105.0, -100.0], [1000.0, -105.0, 100.0]]
+    )]));
+    assert_eq!(
+        suggestion(&view(&doc, &sources)),
+        vec![
+            [125.0, -105.0, 10.0],
+            [1000.0, -105.0, 10.0],
+            [1000.0, -105.0, 38.4],
+            [125.0, -105.0, 38.4]
+        ]
+    );
+}
+
+#[test]
+fn pathway_ops_check_their_points_and_retire_ids() {
+    let (doc, _) = routed(json!([]));
+    let refused = |batch: Value| apply(&doc, batch).unwrap_err().reason;
+    assert_eq!(
+        refused(json!([pathway("p1", &[[0.0, 0.0, 0.0]])])),
+        "invalid"
+    );
+    assert_eq!(
+        refused(json!([pathway("h1", &[[0.0; 3], [1.0; 3]])])),
+        "id-taken"
+    );
+    assert_eq!(
+        refused(json!([{ "op": "remove-pathway", "id": "p9" }])),
+        "not-found"
+    );
+    let made = apply(
+        &doc,
+        json!([
+            pathway("p1", &[[0.0; 3], [1.0; 3]]),
+            { "op": "set-pathway", "id": "p1", "name": "Spine", "points": [
+                { "x": 0, "y": 0, "z": 0 }, { "x": 0, "y": 0, "z": 5 }, { "x": 5, "y": 0, "z": 5 }] }
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["pathways"][0]["name"], "Spine");
+    assert_eq!(made["pathways"][0]["points"].as_array().unwrap().len(), 3);
+    let gone = apply(&made, json!([{ "op": "remove-pathway", "id": "p1" }])).unwrap();
+    assert!(gone.get("pathways").is_none());
+    assert_eq!(
+        apply(&gone, json!([pathway("p1", &[[0.0; 3], [1.0; 3]])]))
+            .unwrap_err()
+            .reason,
+        "id-retired"
+    );
+}
