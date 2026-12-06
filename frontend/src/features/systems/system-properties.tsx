@@ -34,8 +34,8 @@ function Heading({ children }: { children: React.ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
-function OccurrenceProperties({ occurrence, findings, canEdit, onApply, placement }: {
-  occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean;
+function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect, placement }: {
+  occurrence: ViewOccurrence; findings: ViewFinding[]; canEdit: boolean; onSelect: (id: string) => void;
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; placement: Placement | null | undefined;
 }) {
   const follow = occurrence.kind === "board" && occurrence.source.follow === true;
@@ -58,11 +58,14 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, placemen
           <Heading>Connectors</Heading>
           <ul className="divide-y text-xs">
             {occurrence.connectors.map((connector) => (
-              <li key={connector.name} className="grid grid-cols-[4rem_minmax(0,1fr)_3.5rem_2.5rem] gap-2 py-1.5">
-                <span className="font-medium">{connector.name}</span>
-                <span className="truncate text-muted-foreground">{connector.part?.mpn ?? connector.mpn ?? "—"}</span>
-                <span className="text-muted-foreground">{connector.mount ?? "—"}</span>
-                <span className="text-right tabular-nums">{connector.pinCount}</span>
+              <li key={connector.name}>
+                <button type="button" onClick={() => onSelect(`${occurrence.id}/${connector.name}`)}
+                  className="grid w-full grid-cols-[4rem_minmax(0,1fr)_3.5rem_2.5rem] gap-2 rounded py-1.5 text-left hover:bg-accent">
+                  <span className="font-medium">{connector.name}</span>
+                  <span className="truncate text-muted-foreground">{connector.part?.mpn ?? connector.mpn ?? "—"}</span>
+                  <span className="text-muted-foreground">{connector.mount ?? "—"}</span>
+                  <span className="text-right tabular-nums">{connector.pinCount}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -227,6 +230,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {occurrence ? (
           <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply}
+            onSelect={onSelect}
             placement={view?.placement} />
         ) : connection ? (
           <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}

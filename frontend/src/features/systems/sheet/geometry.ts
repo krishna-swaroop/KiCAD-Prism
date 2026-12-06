@@ -443,8 +443,16 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     const severity = worst.get(i.id);
     if (severity) markers.push({ item: i.id, severity, at: { x: i.x + i.w, y: i.y } });
   }
+  // A block also carries its ports' findings (`h1/e1`), so an unbound port marks its block (U-6).
+  const ofBlock = (id: string) => {
+    let severity = worst.get(id);
+    for (const [key, s] of worst) {
+      if (key.startsWith(`${id}/`) && severity !== "error") severity = s === "error" ? "error" : severity ?? s;
+    }
+    return severity;
+  };
   for (const b of blocks) {
-    const severity = worst.get(b.id);
+    const severity = ofBlock(b.id);
     if (severity) markers.push({ item: b.id, severity, at: { x: b.x + b.w, y: b.y } });
   }
   for (const wire of wires) {

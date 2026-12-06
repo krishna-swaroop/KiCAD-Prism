@@ -9,6 +9,7 @@ import { designator, type DocumentHarness, type FreePose, type HarnessNumbering,
 import { PoseGrid } from "../pose-fields";
 import { CableFields } from "./cable-fields";
 import { CrossSection } from "./cross-section";
+import { EndBinding, type bindTargets } from "./end-binding";
 import { BundleCovering, EndParts } from "./end-parts";
 import { Choice, Field, Heading, LengthField } from "./rail-fields";
 import { WIRE_COLOURS } from "./geometry";
@@ -43,10 +44,12 @@ interface InspectorProps {
   onApply: (ops: Op[]) => Promise<boolean>;
   /** An unused id for a pathway made from a routed bundle (R4). */
   pathwayId?: string;
+  /** What a port can bind to, by label (U-2). */
+  targets?: ReturnType<typeof bindTargets>;
 }
 
 /** The harness designer's rail: the selected end, node, bundle or wire, else the harness. */
-export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId }: InspectorProps) {
+export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId, targets }: InspectorProps) {
   const h = harness.id;
   const apply = (op: Op) => void onApply([{ harness: h, ...op }]);
   const end = harness.ends.find((e) => e.id === item);
@@ -61,6 +64,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     const v = shown?.ends.find((e) => e.id === end.id);
     body = (
       <section className="space-y-2">
+        {targets ? <EndBinding harness={harness} end={end.id} targets={targets} canEdit={canEdit} onApply={onApply} /> : null}
         <DefinitionRows rows={[
           { label: "Board part", value: v?.mpn ? <span className="font-mono">{v.mpn}</span> : null },
           { label: "Assembly", value: v?.assembly },
