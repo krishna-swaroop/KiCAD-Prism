@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
+import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 
 const basis = { right: [1, 0, 0], up: [0, 0, 1] };
 const press = () => beginHarnessDrag({
@@ -39,4 +39,27 @@ test("settling reports the start point, target and last point", () => {
     fromMm: [10, 0, 0],
     pointMm: [20, 0, -20],
   });
+});
+
+test("a drag bends its tube towards the pointer and holds the far ends", () => {
+  const harnesses = [{ harness: "H1", segments: [{ id: "s1", samplesMm: [0, 0, 0, 10, 0, 0, 20, 0, 0], radiusMm: 1 }],
+    handles: [{ id: "n1", kind: "branch-point", positionMm: [20, 0, 0] }] }];
+  const { drag } = advanceHarnessDrag(press(), [110, 100]);
+  const [bent] = previewHarnesses(harnesses, drag)[0].segments;
+  assert.deepEqual(bent.samplesMm.slice(0, 3), [0, 0, 0]);
+  assert.deepEqual(bent.samplesMm.slice(-3), [20, 0, 0]);
+  assert.deepEqual(bent.samplesMm.slice(3, 6), drag.pointMm);
+  assert.equal(harnesses[0].segments[0].samplesMm[3], 10, "the descriptor is left alone");
+});
+
+test("a branch point drag moves its handle and pulls the tube ends that meet there", () => {
+  const harnesses = [{ harness: "H1", segments: [{ id: "s1", samplesMm: [0, 0, 0, 10, 0, 0, 20, 0, 0], radiusMm: 1 }],
+    handles: [{ id: "n1", kind: "branch-point", positionMm: [20, 0, 0] }] }];
+  const start = beginHarnessDrag({ harness: "H1", target: { kind: "branch-point", id: "n1" }, fromMm: [20, 0, 0],
+    startPx: [100, 100], basis, pxPerMm: 1 });
+  const { drag } = advanceHarnessDrag(start, [100, 90]);
+  const [entry] = previewHarnesses(harnesses, drag);
+  assert.deepEqual(entry.handles[0].positionMm, drag.pointMm);
+  assert.deepEqual(entry.segments[0].samplesMm.slice(-3), drag.pointMm);
+  assert.deepEqual(entry.segments[0].samplesMm.slice(0, 3), [0, 0, 0]);
 });

@@ -27,6 +27,17 @@ describe("route edits", () => {
       [{ x: -5, y: 3, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }]);
   });
 
+  it("edits an unrouted bundle's suggested route, not a straight line", () => {
+    const unrouted = { ...harness, bundles: [{ id: "b1", a: "e1", b: "e2" }] } as DocumentHarness;
+    const straight: [number, number, number][] = [[0, 0, 0], [10, 0, 0]];
+    const suggested: [number, number, number][] = [[0, 10, 0], [10, 10, 0]];
+    expect(insertWaypointOps(unrouted, "h1", "b1", straight, [5, 10.2, 0], [5, 20, 0], suggested)[0].route).toEqual(
+      [{ x: 0, y: 10, z: 0 }, { x: 5, y: 20, z: 0 }, { x: 10, y: 10, z: 0 }]);
+    // A stored route wins over the suggestion.
+    expect(insertWaypointOps(harness, "h1", "b1", polyline, [0, 3, 0], [-5, 3, 0], [[50, 50, 50]])[0].route).toEqual(
+      [{ x: -5, y: 3, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }]);
+  });
+
   it("removes a waypoint", () => {
     expect(removeWaypointOps(harness, "h1", "b1", 0)[0].route).toEqual([{ x: 10, y: 10, z: 0 }]);
   });

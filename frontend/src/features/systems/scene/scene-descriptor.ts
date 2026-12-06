@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { ConnectionEnd, DocumentHarness, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { tubeSamples } from "./tube-path";
 
@@ -85,7 +85,8 @@ export interface DescriptorAsset {
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
 export interface DescriptorHarness {
   harness: string;
-  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean; color?: [number, number, number, number] }[];
+  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean;
+    color?: [number, number, number, number]; pattern?: HarnessCovering["kind"] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
 
@@ -102,6 +103,24 @@ export const TUBE_RADIUS_MM = 1.5;
 
 /** The descriptor id the pathways draw under; the view never edits or selects them. */
 export const PATHWAYS = "@pathways";
+
+/** A covered bundle draws thicker, in its covering's colour and pattern (the viewer shades the weave, wrap or ribs). */
+const COVERINGS: Record<HarnessCovering["kind"], { scale: number; color: [number, number, number, number] }> = {
+  sleeve: { scale: 1.3, color: [0.2, 0.2, 0.22, 1] },
+  "heat-shrink": { scale: 1.2, color: [0.12, 0.12, 0.13, 1] },
+  tape: { scale: 1.15, color: [0.16, 0.16, 0.17, 1] },
+  conduit: { scale: 1.7, color: [0.26, 0.27, 0.29, 1] },
+  braid: { scale: 1.3, color: [0.72, 0.73, 0.76, 1] },
+};
+
+/** A tube's radius and colour for its covering; the plain tube without one. */
+export function coveringLook(covering: HarnessCovering | null | undefined):
+  { radiusMm: number; color?: [number, number, number, number]; pattern?: HarnessCovering["kind"] } {
+  const look = covering ? COVERINGS[covering.kind] : undefined;
+  return look && covering
+    ? { radiusMm: TUBE_RADIUS_MM * look.scale, color: look.color, pattern: covering.kind }
+    : { radiusMm: TUBE_RADIUS_MM };
+}
 
 /** The pathways (R4) as thin grey tubes through their points. */
 export function pathwayDescriptor(pathways: DocumentPathway[]): DescriptorHarness[] {
@@ -147,7 +166,8 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const suggested = bundle.suggestedMm;
       const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
       const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
-      segments.push({ id: bundle.id, samplesMm: samples.flat(), radiusMm: TUBE_RADIUS_MM,
+      const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
+      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...coveringLook(covering),
         selected: selected === `${h.id}/${bundle.id}`, ...(suggested ? { preview: true } : {}) });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);

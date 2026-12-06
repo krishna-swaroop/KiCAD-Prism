@@ -55,10 +55,14 @@ export function moveWaypointOps(harness: DocumentHarness | undefined, harnessId:
  * route where the press was (between the polyline points around it).
  */
 export function insertWaypointOps(harness: DocumentHarness | undefined, harnessId: string, bundle: string,
-  polyline: readonly Vec[], from: Vec, to: Vec): Op[] {
+  polyline: readonly Vec[], from: Vec, to: Vec, suggested?: readonly Vec[] | null): Op[] {
   if (polyline.length < 2) return [];
-  const route = routeOf(harness, bundle);
-  route.splice(nearestSegment(polyline, from), 0, point(to));
+  // An unrouted bundle starts from the route it draws along: the drag edits the suggestion, not a straight line.
+  const stored = routeOf(harness, bundle);
+  const adopt = stored.length === 0 && suggested?.length ? suggested : null;
+  const route = adopt ? adopt.map((at) => point(at)) : stored;
+  const drawn = adopt ? [polyline[0], ...adopt, polyline[polyline.length - 1]] : polyline;
+  route.splice(nearestSegment(drawn, from), 0, point(to));
   return setRoute(harnessId, bundle, route);
 }
 

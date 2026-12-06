@@ -430,6 +430,8 @@ export interface PrismSemanticSystemMode {
     setMoveMode(enabled: boolean): void;
     /** Route tool: a press on a tube or handle drags it (only while moving is allowed). */
     setRouteMode(on: boolean): void;
+    /** Put back the descriptor's harnesses after a Route drag the host could not save. */
+    clearHarnessPreview(): void;
     setMoveSpace(space: "world" | "local"): void;
     /** The gizmo's steps in millimetres and degrees. */
     setMoveSnap(snap: { mm: number; deg: number }): void;

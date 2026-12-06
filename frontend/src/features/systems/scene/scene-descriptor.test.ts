@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, buildSceneDescriptor, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
+  bodyForSelection, buildSceneDescriptor, coveringLook, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
   parseWaypoint, PATHWAYS, pathwayDescriptor, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -163,6 +163,14 @@ describe("harness tubes", () => {
   }] as ViewHarness[];
   const doc = [{ id: "h1", name: "H", ends: [], wires: [], bundles: [],
     nodes: [{ id: "n1", kind: "breakout", name: "N1", pose: { x: 5, y: 10, z: 0, rx: 0, ry: 0, rz: 0 } }] }] as DocumentHarness[];
+
+  it("draws a covered bundle thicker, in its covering's colour and pattern", () => {
+    const covered = [{ ...view[0], bundles: [{ ...view[0].bundles[0], covering: { kind: "braid" } }] }] as ViewHarness[];
+    const [tube] = harnessDescriptors(covered, doc, null)[0].segments;
+    expect(tube).toMatchObject({ pattern: "braid", color: coveringLook({ kind: "braid" }).color });
+    expect(tube.radiusMm).toBeGreaterThan(TUBE_RADIUS_MM);
+    expect(coveringLook(null)).toEqual({ radiusMm: TUBE_RADIUS_MM });
+  });
 
   it("draws a bundle with a polyline as a tube with a handle per waypoint, and placed breakouts", () => {
     const [h] = harnessDescriptors(view, doc, "h1/b1:0");

@@ -70,7 +70,7 @@ import {
 import {
   DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
 } from "./harness-descriptor.js";
-import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
+import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
 const COPPER_TILE_GPU_BUDGET_BYTES = 512 * 1024 * 1024;
@@ -982,6 +982,8 @@ export async function mountSystemViewer(options = {}) {
     harnessSignature: "",
     // The press/drag in flight, and the tube a click landed on.
     harnessDrag: null,
+    // The harnesses bent by a Route drag, shown until the host's saved descriptor (or a cancel) replaces them.
+    harnessPreview: null,
     harnessClick: null,
     harnessOverlay: { signature: "", items: [] },
     // A selected stand-in board (it has no board of its own), or null.
@@ -1033,6 +1035,7 @@ export async function mountSystemViewer(options = {}) {
     frameNetEmphasis,
     frameAll,
     setMoveAllowed,
+    clearHarnessPreview: () => showHarnessPreview(null),
     setMoveMode,
     setMoveSpace,
     setRouteMode,
@@ -1085,6 +1088,7 @@ function setSystemScene(descriptor) {
   system.baseDescriptor = descriptor;
   // Harnesses are ready polylines in world mm: the host owns the route maths (4c).
   system.harnesses = Array.isArray(descriptor.harnesses) ? descriptor.harnesses : [];
+  if (!system.harnessDrag) system.harnessPreview = null;
   system.showHarnesses = descriptor.showHarnesses !== false;
   // A preview the host has now saved is simply the new state; any other survives re-reads.
   const target = system.move.target
@@ -2374,14 +2378,26 @@ function setLabelsVisible(visible) {
 // frame. A click reports a harness selection; in Route mode a drag reports its
 // screen-plane movement, and the host turns that into the saved waypoint.
 
+/** The harnesses on screen: a Route drag's preview, else the descriptor's. */
+function shownHarnesses() {
+  return system.harnessPreview ?? system.harnesses;
+}
+
+/** Show the harnesses bent by `drag` (null puts the descriptor's back). */
+function showHarnessPreview(drag) {
+  if (!system) return;
+  system.harnessPreview = drag ? previewHarnesses(system.harnesses, drag) : null;
+  syncSystemHarnesses();
+}
+
 /** Upload the descriptor's harnesses only when they changed. */
 function syncSystemHarnesses() {
   if (!system) return;
-  const signature = harnessSignature(system.showHarnesses, system.harnesses);
+  const signature = harnessSignature(system.showHarnesses, shownHarnesses());
   if (signature === system.harnessSignature) return;
   system.harnessSignature = signature;
   if (!system.showHarnesses) cancelHarnessDrag();
-  system.harnessTubes = harnessTubes(system.showHarnesses ? system.harnesses : []);
+  system.harnessTubes = harnessTubes(system.showHarnesses ? shownHarnesses() : []);
   system.scene.setTubes(system.harnessTubes, tubeColor);
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
@@ -2463,7 +2479,10 @@ function advanceHarnessPointer(event) {
   if (!drag) return false;
   const next = advanceHarnessDrag(drag, [event.clientX, event.clientY]);
   if (next) system.harnessDrag = { ...next.drag, pointerId: drag.pointerId, capture: drag.capture };
-  if (next && system.routeMode && system.move.allowed) emitHarnessDrag(next.phase, system.harnessDrag);
+  if (next && system.routeMode && system.move.allowed) {
+    showHarnessPreview(system.harnessDrag);
+    emitHarnessDrag(next.phase, system.harnessDrag);
+  }
   return true;
 }
 
@@ -2499,7 +2518,10 @@ function cancelHarnessDrag() {
   if (!drag) return false;
   releaseHarnessCapture(drag);
   system.harnessDrag = null;
-  if (drag.moved && system.routeMode && system.move.allowed) emitHarnessDrag("cancel", drag);
+  if (drag.moved && system.routeMode && system.move.allowed) {
+    showHarnessPreview(null);
+    emitHarnessDrag("cancel", drag);
+  }
   return true;
 }
 
@@ -2527,9 +2549,10 @@ function buildHarnessOverlay() {
     system.harnessOverlay = { signature: "", items: [] };
     return;
   }
-  const signature = JSON.stringify(system.harnesses.map((entry) => [entry.harness, entry.handles ?? null, entry.flags ?? null]));
+  const shown = shownHarnesses();
+  const signature = JSON.stringify(shown.map((entry) => [entry.harness, entry.handles ?? null, entry.flags ?? null]));
   if (signature === system.harnessOverlay.signature) return;
-  const { handles, flags } = harnessOverlayItems(system.harnesses);
+  const { handles, flags } = harnessOverlayItems(shown);
   const nodes = [];
   const items = [];
   for (const flag of flags) {
