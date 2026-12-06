@@ -125,3 +125,24 @@ export function bomGroups(bom: ViewHarnessBomLine[]): [BomCategory, ViewHarnessB
     return lines ? [[c, lines] as [BomCategory, ViewHarnessBomLine[]]] : [];
   });
 }
+
+/** One cavity's wiring on its card (F14): the wire, where it goes, its gauge and length. */
+export interface WiringCell {
+  ref: string;
+  to: string;
+  awg: number | null;
+  lengthMm: number | null;
+}
+
+/** Each wired cavity of `end`, by cavity number, read-only from the view (F14). */
+export function wiringOf(shown: ViewHarness, end: string): Map<string, WiringCell> {
+  const out = new Map<string, WiringCell>();
+  for (const w of shown.wires) {
+    for (const [here, there] of [[w.a, w.b], [w.b, w.a]] as const) {
+      if (here.end !== end || !here.cavity || out.has(here.cavity)) continue;
+      const to = there.cavity ? `${designator(shown, there.end)}:${there.cavity}` : designator(shown, there.end);
+      out.set(here.cavity, { ref: designator(shown, w.id), to, awg: w.awg, lengthMm: w.lengthMm });
+    }
+  }
+  return out;
+}

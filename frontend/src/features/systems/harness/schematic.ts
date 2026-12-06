@@ -22,6 +22,8 @@ export const NODE_W = 210;
 export const HEAD = 30;
 export const ROW = 26;
 export const DEST_W = 250;
+/** The wiring columns a card gains with the Wiring toggle (F14). */
+export const WIRING_W = 230;
 const GAP = 40;
 const LANE = 9;
 
@@ -50,10 +52,10 @@ export interface SchNode {
   /** The occurrence id and name, for device groups (F20). */
   occ: string;
   occurrence: string;
-  title: string;
-  subport: string | null;
   /** A nested package's port: the inner occurrences it comes from, outermost first. */
   path?: string[];
+  title: string;
+  subport: string | null;
   side: "left" | "right";
   housing: string | null;
   unbound: boolean;
@@ -154,9 +156,10 @@ export function roundedPath(points: Point[], r = 15): string {
 export function schematic(document: SystemDocument, harness: DocumentHarness, shown: ViewHarness,
   options: {
     destinations?: boolean; moved?: Record<string, Point> | null; bent?: { wire: string; points: Point[] } | null;
-    pinouts?: PinoutSide | null; groups?: boolean;
+    pinouts?: PinoutSide | null; groups?: boolean; wiring?: boolean;
   } = {}): Schematic {
-  const w = NODE_W + (options.destinations ? DEST_W : 0);
+  const extra = options.destinations ? DEST_W : options.wiring ? WIRING_W : 0;
+  const w = NODE_W + extra;
   const next = { left: 140, right: 140 };
   const typed = new Map(shown.wires.flatMap((w) => (w.signalTyped ? [[w.id, w.signal] as const] : [])));
   const nodes: SchNode[] = shown.ends.map((end) => {
@@ -164,7 +167,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     const terms = TERMS.filter(([t]) => (t === "backshell" && end.accessories?.some((a) => a.kind === "backshell")) || lands(t));
     const rows = Math.max(1, end.cavities.length + terms.length);
     const h = HEAD + rows * ROW;
-    const fallback = { x: end.side === "left" ? 120 : 760 + (options.destinations ? DEST_W : 0), y: next[end.side] };
+    const fallback = { x: end.side === "left" ? 120 : 760 + extra, y: next[end.side] };
     next[end.side] += h + GAP;
     const at = options.moved?.[end.id] ?? schematicPlace(document, harness.id, end.id) ?? fallback;
     const edge = end.side === "left" ? at.x + w : at.x;

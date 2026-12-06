@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ViewHarness, ViewHarnessBomLine } from "../api";
-import { bomGroups, connRows, sortRows } from "./connections";
+import { bomGroups, connRows, sortRows, wiringOf } from "./connections";
 
 const pin = (number: string, net: string | null) => ({ number, name: null, type: null, net });
 const at = (end: string, conn: string, cavity: string, net: string | null) => ({ end, occ: end, conn, cavity, pin: pin(cavity, net) });
@@ -66,5 +66,16 @@ describe("parts groups", () => {
       ["Connectors", ["housing", "backshell", "patch-plug"]], ["Terminals", ["contact"]], ["Accessories", ["seal"]], ["Wires", ["wire"]],
       ["Coverings", ["covering"]], ["Other", ["label"]],
     ]);
+  });
+});
+
+describe("card wiring (F14)", () => {
+  it("gives each wired cavity its wire, far end, gauge and length, from either side", () => {
+    const named = { ...shown, designators: { w10: "W1", e2: "C2", e1: "C1" } } as ViewHarness;
+    const left = wiringOf(named, "e1");
+    expect(left.get("1")).toEqual({ ref: "W1", to: "C2:2", awg: 24, lengthMm: 410 });
+    expect(left.get("3")).toMatchObject({ ref: "w3", to: "C2:1", awg: 20 });
+    expect(wiringOf(named, "e2").get("2")).toMatchObject({ ref: "W1", to: "C1:1" });
+    expect(wiringOf(named, "e9").size).toBe(0);
   });
 });
