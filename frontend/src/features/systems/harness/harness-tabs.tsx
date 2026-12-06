@@ -23,8 +23,8 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
   const harnesses = record?.document.harnesses ?? [];
   const open = tabs.filter((id) => harnesses.some((h) => h.id === id));
   const active = !scene && tab && open.includes(tab) ? tab : null;
-  // In 3D a picked tube or breakout (`harness/item`) opens its harness in the rail.
-  const picked = scene && selected?.includes("/") ? selected.slice(0, selected.indexOf("/")) : null;
+  // A selected harness, or a part of one (`harness/item`: a port on the sheet, a tube or breakout in 3D), opens it in the rail.
+  const picked = selected?.includes("/") ? selected.slice(0, selected.indexOf("/")) : selected;
   const focus = active ?? (harnesses.some((h) => h.id === picked) ? picked : null);
   return {
     open,
