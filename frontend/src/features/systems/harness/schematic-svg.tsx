@@ -151,8 +151,8 @@ function DestCells({ shown, at, canEdit, onDest }: {
 function CardHead({ node, housing }: { node: SchNode; housing: string | null }) {
   const name = node.conn ? node.occurrence : node.title;
   return (
-    <foreignObject x={10} y={0} width={NODE_W - 38} height={HEAD}>
-      <div className="flex h-full min-w-0 items-center gap-1.5 text-[12.5px] leading-none" title={node.title}>
+    <foreignObject x={10} y={0} width={NODE_W - 38} height={HEAD} pointerEvents="none">
+      <div className="pointer-events-none flex h-full min-w-0 items-center gap-1.5 text-[12.5px] leading-none">
         <span className="min-w-0 truncate font-medium text-muted-foreground">{name}</span>
         {node.conn ? <span className="shrink-0 font-semibold text-foreground">{node.conn}</span> : null}
         {node.subport ? <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">{node.subport}</span> : null}
@@ -173,7 +173,9 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
       <rect width={w} height={h} rx={8} strokeWidth={selected ? 1.5 : 1}
         strokeDasharray={node.unbound ? "5 4" : undefined}
         className={cn("fill-card", selected ? "stroke-foreground" : "stroke-border")} />
-      <path d={`M0,8 a8,8 0 0 1 8,-8 h${w - 16} a8,8 0 0 1 8,8 v${HEAD - 8} h-${w} z`} className="fill-muted" />
+      <path d={`M0,8 a8,8 0 0 1 8,-8 h${w - 16} a8,8 0 0 1 8,8 v${HEAD - 8} h-${w} z`} className="fill-muted">
+        <title>{node.title}</title>
+      </path>
       <CardHead node={node} housing={display.parts ? node.housing : null} />
       {display.ids ? <text x={NODE_W - 28} y={-6} fontSize={10} textAnchor="end" className="fill-muted-foreground">{designator(shown, node.end)}</text> : null}
       {/* Mate mark: this cable connector mates the board connector it is bound to. */}
