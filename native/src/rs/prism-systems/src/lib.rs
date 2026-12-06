@@ -20,6 +20,7 @@ pub mod release;
 pub mod request;
 pub mod sources;
 pub mod text;
+pub mod trace;
 pub mod view;
 
 use document::Document;

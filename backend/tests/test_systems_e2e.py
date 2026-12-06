@@ -279,6 +279,9 @@ class SystemsEndToEndTests(unittest.TestCase):
 
         traced = self.client.get(f"/api/systems/{self.system_id}/trace", params={"pin": "base/J1/A01"}).json()
         self.assertIn(("top", "J1", "A01"), {(m["occ"], m["conn"], m["number"]) for m in traced["members"]})
+        start, *rest = traced["hops"]
+        self.assertEqual((start["number"], start["via"]["kind"]), ("A01", "start"))
+        self.assertIn(("top", "mate"), {(h["occ"], h["via"]["kind"]) for h in rest})
 
         # Every part of a board, connector or not: what the export picker offers (D35).
         parts = self.client.get(f"/api/systems/{self.system_id}/occurrences/base/parts").json()

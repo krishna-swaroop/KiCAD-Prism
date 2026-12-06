@@ -1,9 +1,6 @@
-//! Narrowing a view, comparing two views (D25), and tracing one pin through a system.
+//! Narrowing a view and comparing two views (D25); tracing a pin lives in [`crate::trace`].
 
-use crate::derive::{derive, nets::net_nodes, node};
-use crate::document::Document;
 use crate::out::{Counts, Finding, Severity, View};
-use crate::sources::{self, Sources};
 use crate::text::casefold;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -151,78 +148,4 @@ pub fn delta(before: &View, after: &View, status: &'static str) -> Delta {
     }
 }
 
-/// The system net a traced pin belongs to.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct TraceNet {
-    pub id: String,
-    pub name: Option<String>,
-    pub label: String,
-}
-
-/// One connector pin joined to the traced pin.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct Member {
-    pub occ: String,
-    pub occurrence: String,
-    pub conn: String,
-    pub number: String,
-    pub name: Option<String>,
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub net: Option<String>,
-}
-
-/// Every connector pin joined to one pin.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct Trace {
-    pub net: Option<TraceNet>,
-    pub members: Vec<Member>,
-}
-
-/// Every connector pin joined to `pin` (`occ/conn/number`) through local nets and mates,
-/// or None when the system has no such pin.
-pub fn trace(document: &Document, sources: &Sources, pin: &str) -> Option<Trace> {
-    let (occ_id, rest) = pin.split_once('/').unwrap_or((pin, ""));
-    let (conn_name, number) = rest.rsplit_once('/').unwrap_or(("", rest));
-    let interfaces = sources::interfaces(document, sources);
-    let start = interfaces.get(occ_id)?.connector(conn_name)?.pin(number)?;
-    if occ_id.is_empty() || conn_name.is_empty() {
-        return None;
-    }
-    let view = derive(document, &interfaces, &sources.catalog, &BTreeMap::new());
-    let start = node(occ_id, conn_name, start);
-    let net = view.nets.iter().find(|n| net_nodes(n).contains(&start));
-    let nodes: HashSet<String> = net.map_or_else(
-        || HashSet::from([start.clone()]),
-        |n| net_nodes(n).into_iter().collect(),
-    );
-    let mut members = Vec::new();
-    for (oid, interface) in &interfaces {
-        let name = document
-            .occurrence(oid)
-            .map_or(oid.as_str(), |o| o.name.as_str());
-        for c in &interface.connectors {
-            for p in c
-                .pins
-                .iter()
-                .filter(|p| nodes.contains(&node(oid, &c.name, p)))
-            {
-                members.push(Member {
-                    occ: oid.clone(),
-                    occurrence: name.to_owned(),
-                    conn: c.name.clone(),
-                    number: p.number.clone(),
-                    name: p.name.clone(),
-                    kind: p.kind.clone(),
-                    net: p.net.clone(),
-                });
-            }
-        }
-    }
-    let net = net.map(|n| TraceNet {
-        id: n.id.clone(),
-        name: n.name.clone(),
-        label: n.label.clone(),
-    });
-    Some(Trace { net, members })
-}
+pub use crate::trace::{Member, Trace, TraceNet, trace};

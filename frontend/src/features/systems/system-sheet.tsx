@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
-import { connectorKey, listParts, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView, type ViewConnector } from "./api";
+import { connectorKey, listParts, traceId, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView, type ViewConnector } from "./api";
 import { blockAt, plusAt, portAt, type Source } from "./sheet/blocks";
 import { useItemDrag, type ItemGesture } from "./sheet/use-item-drag";
 import {
@@ -93,7 +93,25 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
       label: c.id, detail: `${names.get(c.a.occ) ?? c.a.occ} / ${c.a.conn} ↔ ${names.get(c.b.occ) ?? c.b.occ} / ${c.b.conn}`, id: c.id,
     })),
     ...view.findings.flatMap((f) => (f.items[0] ? [{ label: f.message, detail: f.code, id: f.items[0] }] : [])),
+    ...signalTargets(view),
   ];
+}
+
+/** One trace target per board net on a connector, and per named pin with no net. */
+export function signalTargets(view: SystemView): FindTarget[] {
+  const out: FindTarget[] = [];
+  for (const o of view.occurrences) {
+    const seen = new Set<string>();
+    for (const c of o.connectors) {
+      for (const p of c.pins) {
+        const label = p.net ?? p.name;
+        if (!label || seen.has(label) || label.toLowerCase().startsWith("unconnected-")) continue;
+        if (p.net) seen.add(label);
+        out.push({ label, detail: `${o.name} / ${c.name} / ${p.number}`, id: traceId(o.id, c.name, p.number) });
+      }
+    }
+  }
+  return out;
 }
 
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */

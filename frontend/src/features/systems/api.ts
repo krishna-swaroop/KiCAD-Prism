@@ -486,6 +486,46 @@ export function readSystem(id: string, signal?: AbortSignal): Promise<SystemReco
   return fetchJson(`${BASE}/${encodeURIComponent(id)}`, { signal }, "Could not load the system");
 }
 
+/** How a traced pin was reached: a board's net, a package's inner net, a mate, a harness wire. */
+export interface TraceVia {
+  kind: "start" | "net" | "package" | "mate" | "wire";
+  id: string | null;
+  label: string | null;
+}
+
+/** One pin of a trace, nearest first; `from` indexes the hop before it. */
+export interface TraceHop {
+  occ: string;
+  occurrence: string;
+  conn: string;
+  number: string;
+  name: string | null;
+  type: string | null;
+  net: string | null;
+  via: TraceVia;
+  from: number | null;
+  /** For a package's port: the inner occurrences it comes from, outermost first. */
+  path?: string[];
+}
+
+export interface SystemTrace {
+  pin: string;
+  net: { id: string; name: string | null; label: string } | null;
+  hops: TraceHop[];
+}
+
+/** Every connector pin joined to `pin` (`occ/conn/number`) through nets, mates and harness wires. */
+export function readTrace(id: string, pin: string, signal?: AbortSignal): Promise<SystemTrace> {
+  return fetchJson(`${BASE}/${encodeURIComponent(id)}/trace?pin=${encodeURIComponent(pin)}`, { signal }, "Could not trace the pin");
+}
+
+/** The selection id that opens a pin's trace. */
+export const TRACE_PREFIX = "trace:";
+
+export function traceId(occ: string, conn: string, number: string): string {
+  return `${TRACE_PREFIX}${occ}/${conn}/${number}`;
+}
+
 /** The derived view. A 202 carries a partial view while a board is prepared. */
 export async function readView(id: string, signal?: AbortSignal): Promise<SystemView> {
   const response = await fetchChecked(`${BASE}/${encodeURIComponent(id)}/view`, { signal }, "Could not derive the view");

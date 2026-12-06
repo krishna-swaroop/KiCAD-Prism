@@ -10,7 +10,7 @@ export function Heading({ children }: { children: ReactNode }) {
   return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
-export function PinTable({ pins }: { pins: ViewPin[] }) {
+export function PinTable({ pins, onTrace }: { pins: ViewPin[]; onTrace?: (number: string) => void }) {
   return (
     <table className="w-full table-fixed text-xs">
       <thead className="text-left text-muted-foreground">
@@ -23,13 +23,21 @@ export function PinTable({ pins }: { pins: ViewPin[] }) {
       <tbody className="divide-y">
         {pins.map((pin) => (
           <tr key={pin.number}>
-            <td className="py-1 font-mono">{pin.number}</td>
+            <td className="py-1 font-mono"><PinNumber number={pin.number} onTrace={onTrace} /></td>
             <td className="truncate py-1" title={pin.name ?? ""}>{pin.name ?? ""}</td>
             <td className="truncate py-1" title={pin.net ?? ""}>{pin.net ?? ""}</td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** A pin number; with `onTrace`, a button that traces the pin. */
+export function PinNumber({ number, onTrace }: { number: string; onTrace?: (number: string) => void }) {
+  if (!onTrace || !number) return <>{number}</>;
+  return (
+    <button type="button" className="hover:underline" title="Trace" onClick={() => onTrace(number)}>{number}</button>
   );
 }
 

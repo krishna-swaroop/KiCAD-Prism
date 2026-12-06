@@ -120,8 +120,10 @@ register(
         name="trace_system_net",
         title="Trace a pin through a system",
         description=(
-            "Every connector pin joined to one pin through its board's nets and the system's mapped mates, with "
-            "the system net it belongs to. The pin is occurrence/connector/pin, such as obc1/J202/14."
+            "Every connector pin joined to one pin through its board's nets, the system's mapped mates and "
+            "harness wires, with the system net it belongs to. hops lists each pin once, nearest first, with "
+            "via (start, net, package, mate or wire) and from (the hop before it). The pin is "
+            "occurrence/connector/pin, such as obc1/J202/14."
         ),
         input_schema=_object({
             "system_id": _SYSTEM_ID,

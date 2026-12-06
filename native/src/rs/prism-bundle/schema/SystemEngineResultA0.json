@@ -398,11 +398,19 @@
                         "$ref": "#/$defs/SystemTraceMember"
                     },
                     "description": "The joined pins, by occurrence id, then connector and pin order."
+                },
+                "hops": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceHop"
+                    },
+                    "description": "The joined pins once each, with how each was reached, in breadth-first order from the start."
                 }
             },
             "required": [
                 "net",
-                "members"
+                "members",
+                "hops"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -1340,6 +1348,99 @@
                 "not": {}
             },
             "description": "One pin joined to the traced pin."
+        },
+        "SystemTraceHop": {
+            "type": "object",
+            "properties": {
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence id."
+                },
+                "occurrence": {
+                    "type": "string",
+                    "description": "The occurrence name."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "The connector."
+                },
+                "number": {
+                    "type": "string",
+                    "description": "The pin number."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin name; null when it has none."
+                },
+                "type": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The electrical type; null when it has none."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The board net; null when it has none."
+                },
+                "via": {
+                    "$ref": "#/$defs/SystemTraceVia",
+                    "description": "How it was reached."
+                },
+                "from": {
+                    "anyOf": [
+                        {
+                            "type": "integer",
+                            "minimum": -2147483648,
+                            "maximum": 2147483647
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The index of the hop before it; null for the start."
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "For a package's port: the inner occurrences it comes from, in order, outermost first."
+                }
+            },
+            "required": [
+                "occ",
+                "occurrence",
+                "conn",
+                "number",
+                "name",
+                "type",
+                "net",
+                "via",
+                "from"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A traced pin, in reach order."
         },
         "SystemOccurrenceKind": {
             "type": "string",
@@ -2841,6 +2942,46 @@
             "minimum": 0,
             "description": "A count of things: a non-negative safe integer."
         },
+        "SystemTraceVia": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/$defs/SystemTraceViaKind",
+                    "description": "What joined it to the hop before."
+                },
+                "id": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The mate's id, or `harness/wire`; null otherwise."
+                },
+                "label": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The net's name, or the harness name and wire designator; null otherwise."
+                }
+            },
+            "required": [
+                "kind",
+                "id",
+                "label"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "How a traced pin was reached."
+        },
         "SystemConnectorChange": {
             "type": "object",
             "properties": {
@@ -3597,6 +3738,17 @@
                 "not": {}
             },
             "description": "Twist a differential pair's two wires together as an unjacketed cable (F7)."
+        },
+        "SystemTraceViaKind": {
+            "type": "string",
+            "enum": [
+                "start",
+                "net",
+                "package",
+                "mate",
+                "wire"
+            ],
+            "description": "How a traced pin was reached."
         },
         "SystemPinChange": {
             "type": "object",
