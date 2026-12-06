@@ -90,8 +90,10 @@ export function Field({ label, value, disabled, numeric, placeholder, onCommit }
 }
 
 /** A length in mm that takes a calculation (`40 + 30`, `1.2 m`, `5' 3"`); empty clears it. */
-export function LengthField({ label, value, disabled, onCommit }: {
+export function LengthField({ label, value, disabled, onCommit, fallback }: {
   label: string; value: number | null | undefined; disabled: boolean; onCommit: (mm: number | null) => void;
+  /** What applies while nothing is typed (the routed length, say), shown in place of an empty field. */
+  fallback?: string;
 }) {
   const shown = value === null || value === undefined ? "" : String(value);
   const [bad, setBad] = useState(false);
@@ -109,6 +111,7 @@ export function LengthField({ label, value, disabled, onCommit }: {
     <label className={ROW_CLASS}>
       <span className="text-muted-foreground">{label}</span>
       <Input key={shown} defaultValue={shown} disabled={disabled} aria-label={label} aria-invalid={bad || undefined}
+        placeholder={fallback}
         className="h-7 text-xs"
         onChange={() => bad && setBad(false)}
         onBlur={(event) => commit(event.currentTarget.value)}

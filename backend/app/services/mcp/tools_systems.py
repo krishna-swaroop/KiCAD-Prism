@@ -462,7 +462,7 @@ register(_harness_read(
     "system_wire_list", "Read a harness's wire list", "wirelist",
     "A harness's wire list: one row per wire with both ends (occurrence, connector, cavity, pin name), its "
     "signal, gauge, colour, type, cable and core, route (bundle ids), segments, length (null until every bundle "
-    "on its route has one) and length_source (typed, routed or none). Give release for what a release froze.",
+    "on its route has one) and length_source (typed, routed, suggested or none). Give release for what a release froze.",
 ))
 register(_harness_read(
     "system_harness_bom", "Read a harness's BOM", "bom",

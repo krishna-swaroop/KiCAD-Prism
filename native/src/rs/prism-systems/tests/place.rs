@@ -161,6 +161,22 @@ fn a_free_pose_on_a_mated_occurrence_is_kept_but_not_used() {
 }
 
 #[test]
+fn the_root_moves_to_its_stored_pose_and_its_mates_go_with_it() {
+    let (doc, sources, _) = case("aligned");
+    let before = view(&doc, &sources);
+    let moved = apply(
+        &doc,
+        json!([{ "op": "set-pose", "id": "base", "pose": { "x": 10 } }]),
+    )
+    .unwrap();
+    let v = view(&moved, &sources);
+    assert_eq!(placed(&v, "base")["source"], "root");
+    assert_eq!(pose(&v, "base")[0], 10.0);
+    assert_eq!(pose(&v, "top")[0], pose(&before, "top")[0] + 10.0);
+    assert!(codes(&v).is_empty());
+}
+
+#[test]
 fn a_pose_must_be_numbers_within_bounds() {
     let (doc, _, _) = case("aligned");
     for pose in [

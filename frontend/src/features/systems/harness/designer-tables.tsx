@@ -64,7 +64,7 @@ function BundlesTable({ shown, selected, onSelect }: { shown: ViewHarness; selec
             <td className={`${TD} font-mono`}>{designator(shown, b.b)}</td>
             <td className={`${TD} text-right font-mono`}>{b.wires.length}</td>
             <td className={`${TD} text-right font-mono`}>{b.section ? `${b.section.packedMm.toFixed(2)} mm` : "—"}</td>
-            <td className={`${TD} text-right font-mono`}>{mm(b.lengthMm)}</td>
+            <td className={`${TD} text-right font-mono`}>{mm(b.usedMm ?? b.lengthMm)}</td>
             <td className={TD}>{b.lengthSource ?? "—"}</td>
           </tr>
         ))}

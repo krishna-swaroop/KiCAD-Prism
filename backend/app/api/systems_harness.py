@@ -43,8 +43,8 @@ class SystemWireRow(BaseModel):
     cable: str | None
     #: Null until every bundle on the wire's route has a length.
     length_mm: float | None
-    #: ``routed``, ``typed`` or ``none``.
-    length_source: Literal["routed", "typed", "none"]
+    #: ``routed``, ``typed``, ``suggested`` or ``none``.
+    length_source: Literal["routed", "typed", "suggested", "none"]
     #: Bundle ids from the wire's first end to its second.
     route: list[str]
     #: One per assembly the wire runs through: ``w1``, or ``w1.1`` and ``w1.2`` across a patch.

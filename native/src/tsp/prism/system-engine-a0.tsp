@@ -1970,11 +1970,14 @@ model SystemHarnessBundle {
   /** The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed. */
   pointsMm: float64[][] | null;
 
-  /** For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it. */
+  /** For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route; its length is used only while no length is typed (D55). */
   suggestedMm: float64[][] | null;
 
-  /** Which length its wires use: typed wins over routed (D55). */
+  /** Which length its wires use: typed wins over routed, routed over the suggested route (D55). */
   lengthSource: SystemLengthSource;
+
+  /** The length its wires use in mm; null when none is known. */
+  usedMm: float64 | null;
 
   /** Its assembly; null when a patch connector is on both of its ends. */
   assembly: string | null;
@@ -2208,7 +2211,7 @@ model SystemHarnessWire {
   /** The whole length in mm; null until known. */
   lengthMm: float64 | null;
 
-  /** `typed` when every bundle on its route is typed, `routed` when any is routed, else `none`. */
+  /** `typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`. */
   lengthSource: SystemLengthSource;
 }
 
@@ -2219,6 +2222,9 @@ enum SystemLengthSource {
 
   /** Measured along the 3D route. */
   routed: "routed",
+
+  /** Measured along the suggested route of a bundle with no route stored. */
+  suggested: "suggested",
 
   /** Not known yet. */
   none: "none",

@@ -2438,11 +2438,22 @@
                             "type": "null"
                         }
                     ],
-                    "description": "For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it."
+                    "description": "For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route; its length is used only while no length is typed (D55)."
                 },
                 "lengthSource": {
                     "$ref": "#/$defs/SystemLengthSource",
-                    "description": "Which length its wires use: typed wins over routed (D55)."
+                    "description": "Which length its wires use: typed wins over routed, routed over the suggested route (D55)."
+                },
+                "usedMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The length its wires use in mm; null when none is known."
                 },
                 "assembly": {
                     "anyOf": [
@@ -2495,6 +2506,7 @@
                 "pointsMm",
                 "suggestedMm",
                 "lengthSource",
+                "usedMm",
                 "assembly",
                 "wires",
                 "covering",
@@ -2617,7 +2629,7 @@
                 },
                 "lengthSource": {
                     "$ref": "#/$defs/SystemLengthSource",
-                    "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`."
+                    "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`."
                 }
             },
             "required": [
@@ -3418,6 +3430,7 @@
             "enum": [
                 "typed",
                 "routed",
+                "suggested",
                 "none"
             ],
             "description": "Where a harness length comes from (D55)."

@@ -105,13 +105,12 @@ fn walk<'a>(
         if placed.contains_key(anchor) {
             continue;
         }
-        let start = if anchor == root {
-            (Pose::IDENTITY, "root")
-        } else {
-            match doc.layout3d.get(anchor) {
-                Some(free) => (free_pose(free), "free"),
-                None => (Pose::IDENTITY, "unplaced"),
-            }
+        // The root sits at its stored pose (the origin without one), so it moves like any free body.
+        let stored = doc.layout3d.get(anchor).map(free_pose);
+        let start = match (anchor == root, stored) {
+            (true, pose) => (pose.unwrap_or(Pose::IDENTITY), "root"),
+            (false, Some(pose)) => (pose, "free"),
+            (false, None) => (Pose::IDENTITY, "unplaced"),
         };
         placed.insert(anchor, (start.0, start.1, None));
         let mut queue = VecDeque::from([anchor]);
@@ -179,12 +178,12 @@ fn loops(
     out
 }
 
-/// `place.pose-ignored` for a stored free pose on an occurrence a mate (or being the root) places.
+/// `place.pose-ignored` for a stored free pose on an occurrence a mate places.
 fn ignored(cx: &Context<'_>, placed: &Placed<'_>, findings: &mut Findings<'_>) {
     for occ in cx.document.layout3d.keys() {
         if placed
             .get(occ.as_str())
-            .is_some_and(|p| p.1 == "mate" || p.1 == "root")
+            .is_some_and(|p| p.1 == "mate")
         {
             findings.add(
                 "place.pose-ignored",

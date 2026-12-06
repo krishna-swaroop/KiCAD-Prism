@@ -2246,6 +2246,7 @@ pub struct SystemHarnessBomLine {
 ///    "routedMm",
 ///    "section",
 ///    "suggestedMm",
+///    "usedMm",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -2295,7 +2296,7 @@ pub struct SystemHarnessBomLine {
 ///      ]
 ///    },
 ///    "lengthSource": {
-///      "description": "Which length its wires use: typed wins over routed (D55).",
+///      "description": "Which length its wires use: typed wins over routed, routed over the suggested route (D55).",
 ///      "$ref": "#/$defs/SystemLengthSource"
 ///    },
 ///    "minBendMm": {
@@ -2349,7 +2350,7 @@ pub struct SystemHarnessBomLine {
 ///      ]
 ///    },
 ///    "suggestedMm": {
-///      "description": "For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it.",
+///      "description": "For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route; its length is used only while no length is typed (D55).",
 ///      "oneOf": [
 ///        {
 ///          "type": "array",
@@ -2359,6 +2360,17 @@ pub struct SystemHarnessBomLine {
 ///              "type": "number"
 ///            }
 ///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "usedMm": {
+///      "description": "The length its wires use in mm; null when none is known.",
+///      "oneOf": [
+///        {
+///          "type": "number"
 ///        },
 ///        {
 ///          "type": "null"
@@ -2398,12 +2410,15 @@ pub struct SystemHarnessBundle {
     ///The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.
     #[serde(rename = "pointsMm")]
     pub points_mm: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
-    ///For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it.
+    ///For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route; its length is used only while no length is typed (D55).
     #[serde(rename = "suggestedMm")]
     pub suggested_mm: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
-    ///Which length its wires use: typed wins over routed (D55).
+    ///Which length its wires use: typed wins over routed, routed over the suggested route (D55).
     #[serde(rename = "lengthSource")]
     pub length_source: SystemLengthSource,
+    ///The length its wires use in mm; null when none is known.
+    #[serde(rename = "usedMm")]
+    pub used_mm: ::std::option::Option<f64>,
     ///Its assembly; null when a patch connector is on both of its ends.
     pub assembly: ::std::option::Option<::std::string::String>,
     ///Wires routed through it, in document order.
@@ -3719,7 +3734,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///      ]
 ///    },
 ///    "lengthSource": {
-///      "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`.",
+///      "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`.",
 ///      "$ref": "#/$defs/SystemLengthSource"
 ///    },
 ///    "net": {
@@ -3810,7 +3825,7 @@ pub struct SystemHarnessWire {
     ///The whole length in mm; null until known.
     #[serde(rename = "lengthMm")]
     pub length_mm: ::std::option::Option<f64>,
-    ///`typed` when every bundle on its route is typed, `routed` when any is routed, else `none`.
+    ///`typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`.
     #[serde(rename = "lengthSource")]
     pub length_source: SystemLengthSource,
 }
@@ -4118,6 +4133,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
 ///  "enum": [
 ///    "typed",
 ///    "routed",
+///    "suggested",
 ///    "none"
 ///  ]
 ///}
@@ -4140,6 +4156,8 @@ pub enum SystemLengthSource {
     Typed,
     #[serde(rename = "routed")]
     Routed,
+    #[serde(rename = "suggested")]
+    Suggested,
     #[serde(rename = "none")]
     None,
 }
@@ -4148,6 +4166,7 @@ impl ::std::fmt::Display for SystemLengthSource {
         match *self {
             Self::Typed => f.write_str("typed"),
             Self::Routed => f.write_str("routed"),
+            Self::Suggested => f.write_str("suggested"),
             Self::None => f.write_str("none"),
         }
     }
@@ -4158,6 +4177,7 @@ impl ::std::str::FromStr for SystemLengthSource {
         match value {
             "typed" => Ok(Self::Typed),
             "routed" => Ok(Self::Routed),
+            "suggested" => Ok(Self::Suggested),
             "none" => Ok(Self::None),
             _ => Err("invalid value".into()),
         }

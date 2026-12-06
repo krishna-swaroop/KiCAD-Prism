@@ -143,9 +143,9 @@ describe("mated groups (V2 group roots)", () => {
   const view = { placement: { root: "cmbd", loops: [], occurrences: [
     place("cmbd", "root"), place("obc", "mate", "m3"), place("eps", "free"), place("bat", "mate", "m1"), place("cell", "mate", "m2")] } };
 
-  it("anchors a mated occurrence at its group's free one, and the root's group at nothing", () => {
+  it("anchors a mated occurrence at its group's free one, the root's group at the root", () => {
     const anchors = mateAnchors(view as unknown as Parameters<typeof mateAnchors>[0], connections);
-    expect([...anchors]).toEqual([["bat", "eps"], ["cell", "eps"]]);
+    expect([...anchors]).toEqual([["obc", "cmbd"], ["bat", "eps"], ["cell", "eps"]]);
     const descriptor = buildSceneDescriptor(scene([body("bat", "carrier", translate(0, 0, 0))]), [], anchors);
     expect(descriptor.occurrences[0]).toMatchObject({ path: "bat", movable: false, moveWith: "eps" });
   });

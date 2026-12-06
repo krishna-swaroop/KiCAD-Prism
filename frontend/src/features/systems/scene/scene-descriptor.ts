@@ -147,9 +147,9 @@ export function parseWaypoint(id: string): { bundle: string; index: number } | n
   return at > 0 && Number.isInteger(index) ? { bundle: id.slice(0, at), index } : null;
 }
 
-/** Whether the gizmo moves this body: a top-level one that no mate places and that is not the root. */
+/** Whether the gizmo moves this body: a top-level one that no mate places (the root moves to a stored pose too). */
 export function isMovable(body: SceneBody): boolean {
-  return body.path.length <= 1 && (body.source === "free" || body.source === "unplaced");
+  return body.path.length <= 1 && body.source !== "mate";
 }
 
 /**
@@ -157,7 +157,8 @@ export function isMovable(body: SceneBody): boolean {
  * `bodyOf` names the drawn body of an occurrence, so a tube end knows what it hangs on.
  */
 export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
-  bodyOf: (occurrence: string) => string | null = () => null): DescriptorHarness[] {
+  bodyOf: (occurrence: string) => string | null = () => null,
+  lit: { bundles: ReadonlySet<string>; color: [number, number, number, number] } | null = null): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
   for (const h of view) {
@@ -174,7 +175,10 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
       const samples = tubeSamples(path, normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null);
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
-      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...coveringLook(covering),
+      // A bundle carrying the tracked net takes its colour, keeping its covering's pattern.
+      const look = coveringLook(covering);
+      if (lit?.bundles.has(`${h.id}/${bundle.id}`)) look.color = lit.color;
+      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...look,
         selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
@@ -217,7 +221,7 @@ export function modelInstances(scene: SystemScene): Map<string, SceneBody[]> {
 
 /**
  * Each mated top-level occurrence's group anchor (V2's group root): up the mates that placed it (`via`) to the
- * one placed by its own pose. A group around the system root has none: every pose is in the root's frame.
+ * one placed by its own pose, the system root included.
  */
 export function mateAnchors(view: SystemView | undefined,
   connections: readonly { id: string; a: ConnectionEnd; b: ConnectionEnd }[] = []): Map<string, string> {
@@ -234,7 +238,7 @@ export function mateAnchors(view: SystemView | undefined,
       const up: string | undefined = mate ? (mate.a.occ === at.occ ? mate.b.occ : mate.a.occ) : undefined;
       at = up ? placed.get(up) : undefined;
     }
-    if (at && (at.source === "free" || at.source === "unplaced")) out.set(occ, at.occ);
+    if (at && at.source !== "mate") out.set(occ, at.occ);
   }
   return out;
 }
