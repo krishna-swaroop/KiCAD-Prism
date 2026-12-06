@@ -125,3 +125,22 @@ describe("length fields", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 });
+
+describe("several wires", () => {
+  it("set gauge and colour on every selected wire in one batch", () => {
+    const wired: DocumentHarness = { ...harness, defaults: { awg: 26 },
+      wires: [{ id: "w1", a: { end: "e1", cavity: "1" }, b: { end: "e2", cavity: "1" } },
+        { id: "w2", a: { end: "e1", cavity: "2" }, b: { end: "e2", cavity: "2" }, colour: { base: "red" } }] } as DocumentHarness;
+    const onApply = vi.fn(async () => true);
+    render(<HarnessInspector harness={wired} shown={undefined} item="w1+w2" findings={[]} canEdit names={new Map()} onApply={onApply} />);
+    expect(screen.getByText("2 wires")).toBeTruthy();
+    const type = screen.getByLabelText("Type");
+    fireEvent.change(type, { target: { value: "M22759/16" } });
+    fireEvent.keyDown(type, { key: "Enter" });
+    fireEvent.blur(type);
+    expect(onApply).toHaveBeenLastCalledWith([
+      { harness: "h1", op: "set-wire", id: "w1", type: "M22759/16" },
+      { harness: "h1", op: "set-wire", id: "w2", type: "M22759/16" },
+    ]);
+  });
+});

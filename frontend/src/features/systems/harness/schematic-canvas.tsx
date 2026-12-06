@@ -11,6 +11,7 @@ import { groupAt } from "./groups";
 import { handleAt, nodeAt, placeOp, related, schematic, spliceAt, waypointAt, wireAt, type Point } from "./schematic";
 import { GRID, insertIndex, nearestSegment, snap, waypointsOp } from "./waypoints";
 import { SchematicSvg, type SchematicDisplay } from "./schematic-svg";
+import { adds, toggleWire } from "./multi";
 
 type Op = Record<string, unknown>;
 
@@ -219,7 +220,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       return;
     }
     if (wire) {
-      onSelect(wire.id);
+      onSelect(adds(event) ? toggleWire(item, wire.id, shown.wires) : wire.id);
       gesture.current = { kind: "pan", from: screen, camera, moved: true };
       return;
     }

@@ -76,7 +76,7 @@ function BundlesTable({ shown, selected, onSelect }: { shown: ViewHarness; selec
 /** The table for `view`, keeping the selected row in sight as the selection moves. */
 export function DesignerTable({ view, shown, harness, item, canEdit, onSelect, onApply, className }: {
   view: TableViewName; shown: ViewHarness; harness: DocumentHarness | undefined; item: string | null; canEdit: boolean;
-  onSelect: (id: string) => void; onApply: (ops: Op[]) => Promise<boolean>; className: string;
+  onSelect: (id: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>; className: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {

@@ -229,13 +229,14 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
   onDest: (from: CavityRef, to: CavityRef | null) => void;
 }) {
   const dim = (id: string) => display.highlight && lit !== null && !lit.has(id);
+  const picked = new Set(item?.split("+") ?? []);
   return (
     <g>
       {sch.groups.map((g) => <GroupMark key={g.key} group={g} dim={g.ends.every(dim)} />)}
       {display.destinations ? null : (
         <>
           {sch.wires.map((wire) => (
-            <WireMark key={wire.id} wire={wire} selected={item === wire.id} dim={dim(wire.id)}
+            <WireMark key={wire.id} wire={wire} selected={picked.has(wire.id)} dim={dim(wire.id)}
               dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit}
               warn={display.warnings ? warnings.get(wire.id) ?? null : null} />
           ))}
