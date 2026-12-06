@@ -367,7 +367,8 @@ export function SystemPage({ user }: { user: User | null }) {
             onPairOffered={clearDrawn}
             onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
             <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
-              onDownload={(format, release) => void icd.download(format, release)} />
+              onDownload={(format, release, show) => void icd.download(format, release, show)}
+              preview={icd.preview} onClosePreview={icd.closePreview} />
           </SystemProperties>
           )}
           <ChangeReview

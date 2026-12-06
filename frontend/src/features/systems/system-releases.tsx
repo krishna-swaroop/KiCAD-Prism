@@ -1,16 +1,23 @@
-import { Download, Loader2 } from "lucide-react";
+import { Download, Eye, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import type { IcdFormat, SystemRelease } from "./api";
+import type { IcdPreview } from "./use-icd-download";
 
 function IcdButtons({ edition, busy, onDownload }: {
   edition: number | null;
   busy: ReadonlySet<string>;
-  onDownload: (format: IcdFormat, release: number | null) => void;
+  onDownload: (format: IcdFormat, release: number | null, show?: boolean) => void;
 }) {
+  const previewing = busy.has(`${edition ?? "rev"}:preview`);
   return (
     <span className="flex shrink-0 gap-1">
+      <Button variant="outline" size="xs" className="gap-1" disabled={previewing} title="Preview ICD"
+        aria-label="Preview ICD" onClick={() => onDownload("pdf", edition, true)}>
+        {previewing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+      </Button>
       {(["pdf", "csv"] as const).map((format) => {
         const running = busy.has(`${edition ?? "rev"}:${format}`);
         return (
@@ -29,13 +36,29 @@ interface SystemReleasesProps {
   revision: number;
   releases: SystemRelease[] | undefined;
   busy: ReadonlySet<string>;
-  onDownload: (format: IcdFormat, release: number | null) => void;
+  onDownload: (format: IcdFormat, release: number | null, show?: boolean) => void;
+  preview: IcdPreview | null;
+  onClosePreview: () => void;
+}
+
+/** The ICD PDF shown in the app. */
+function IcdPreviewDialog({ preview, onClose }: { preview: IcdPreview; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="flex h-[90vh] max-w-5xl flex-col">
+        <DialogHeader><DialogTitle className="truncate font-mono text-sm">{preview.title}</DialogTitle></DialogHeader>
+        {/* react-doctor-disable-next-line react-doctor/iframe-missing-sandbox - unsandboxed by design: Chromium never loads its PDF viewer in a sandboxed frame, and src is a same-origin blob of the ICD PDF */}
+        <iframe title={preview.title} src={preview.url} className="min-h-0 w-full flex-1 border bg-preview-surface" />
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /** The ICD of the shown revision, and every release (newest first) with its ICD. */
-export function SystemReleases({ revision, releases, busy, onDownload }: SystemReleasesProps) {
+export function SystemReleases({ revision, releases, busy, onDownload, preview, onClosePreview }: SystemReleasesProps) {
   return (
     <section className="space-y-1.5" aria-label="Releases">
+      {preview ? <IcdPreviewDialog preview={preview} onClose={onClosePreview} /> : null}
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">ICD</h3>
       <div className="flex items-center justify-between gap-2 py-1 text-xs">
         <span>{`rev ${revision}`}</span>
