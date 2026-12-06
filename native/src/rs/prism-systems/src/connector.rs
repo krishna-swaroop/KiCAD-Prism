@@ -76,7 +76,24 @@ pub struct Connector {
     pub path: Vec<String>,
 }
 
+/// Pad numbers KiCad's libraries give mounting and shield pads (KLC): they take no cavity.
+const NO_CAVITY: [&str; 2] = ["MP", "SH"];
+
 impl Connector {
+    /// Pins a cable housing needs a cavity for: all but the mounting and shield pads.
+    pub fn cavity_pins(&self) -> usize {
+        self.pins
+            .iter()
+            .filter(|p| !NO_CAVITY.iter().any(|n| p.number.eq_ignore_ascii_case(n)))
+            .count()
+    }
+
+    /// A device connector with no part and no mating part: wires leave the device with no
+    /// connector, so its harness end takes no housing (D12, amended 2026-12-06).
+    pub fn is_lead_exit(&self) -> bool {
+        self.owner == Owner::Device && self.mpn.is_none() && self.mating.is_empty()
+    }
+
     /// The pin with this number.
     pub fn pin(&self, number: &str) -> Option<&Pin> {
         self.pins.iter().find(|p| p.number == number)
@@ -88,5 +105,57 @@ pub fn put(connectors: &mut Vec<Connector>, connector: Connector) {
     match connectors.iter_mut().find(|c| c.name == connector.name) {
         Some(existing) => *existing = connector,
         None => connectors.push(connector),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(owner: Owner, mpn: Option<&str>, pins: &[&str]) -> Connector {
+        Connector {
+            name: "J1".into(),
+            owner,
+            mpn: mpn.map(str::to_owned),
+            footprint: None,
+            mount: None,
+            datum: None,
+            detected: true,
+            mating: Vec::new(),
+            pins: pins
+                .iter()
+                .map(|n| Pin {
+                    number: (*n).into(),
+                    name: None,
+                    kind: None,
+                    net: None,
+                    device: false,
+                })
+                .collect(),
+            pads: Vec::new(),
+            placement: None,
+            body_datum: None,
+            path: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn mounting_and_shield_pads_take_no_cavity() {
+        let j = conn(
+            Owner::Board,
+            Some("BM04B-SRSS-TB"),
+            &["1", "2", "3", "4", "MP", "sh"],
+        );
+        assert_eq!(j.cavity_pins(), 4);
+    }
+
+    #[test]
+    fn a_device_connector_without_parts_is_a_lead_exit() {
+        assert!(conn(Owner::Device, None, &["1"]).is_lead_exit());
+        assert!(!conn(Owner::Device, Some("SHR-04V-S"), &["1"]).is_lead_exit());
+        assert!(!conn(Owner::Board, None, &["1"]).is_lead_exit());
+        let mut mated = conn(Owner::Device, None, &["1"]);
+        mated.mating.push("SHR-04V-S".into());
+        assert!(!mated.is_lead_exit());
     }
 }
