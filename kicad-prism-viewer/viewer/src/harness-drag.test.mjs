@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
+import { tubeSamples } from "./tube-path.js";
 
 const basis = { right: [1, 0, 0], up: [0, 0, 1] };
 const press = () => beginHarnessDrag({
@@ -62,4 +63,24 @@ test("a branch point drag moves its handle and pulls the tube ends that meet the
   assert.deepEqual(entry.handles[0].positionMm, drag.pointMm);
   assert.deepEqual(entry.segments[0].samplesMm.slice(-3), drag.pointMm);
   assert.deepEqual(entry.segments[0].samplesMm.slice(0, 3), [0, 0, 0]);
+});
+
+test("with its route, a waypoint drag redraws the tube as the drop will store it", () => {
+  const pathMm = [[0, 0, 0], [50, 0, 0], [100, 0, 0]];
+  const normals = [[0, 0, 1], null];
+  const segment = { id: "b1", samplesMm: tubeSamples(pathMm, ...normals).flat(), pathMm, normals };
+  const harnesses = [{ harness: "h1", segments: [segment], handles: [] }];
+  const drag = { harness: "h1", target: { kind: "waypoint", id: "b1:0" }, fromMm: [50, 0, 0], pointMm: [50, 30, 0], moved: true };
+  const [moved] = previewHarnesses(harnesses, drag)[0].segments;
+  assert.deepEqual(moved.samplesMm, tubeSamples([[0, 0, 0], [50, 30, 0], [100, 0, 0]], ...normals).flat());
+  const still = { ...drag, pointMm: [50, 0, 0] };
+  assert.deepEqual(previewHarnesses(harnesses, still)[0].segments[0].samplesMm, segment.samplesMm);
+});
+
+test("with its route, a tube drag adds a waypoint in the leg it was pressed on", () => {
+  const pathMm = [[0, 0, 0], [50, 0, 0], [100, 0, 0]];
+  const segment = { id: "b1", samplesMm: tubeSamples(pathMm).flat(), pathMm, normals: [null, null] };
+  const drag = { harness: "h1", target: { kind: "segment", id: "b1" }, fromMm: [75, 0, 0], pointMm: [75, 20, 0], moved: true };
+  const [moved] = previewHarnesses([{ harness: "h1", segments: [segment], handles: [] }], drag)[0].segments;
+  assert.deepEqual(moved.samplesMm, tubeSamples([[0, 0, 0], [50, 0, 0], [75, 20, 0], [100, 0, 0]]).flat());
 });

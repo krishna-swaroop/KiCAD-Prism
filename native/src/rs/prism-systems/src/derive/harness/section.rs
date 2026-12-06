@@ -2,9 +2,10 @@
 //!
 //! **Members.** A wire in a jacketed cable (F7) whose part lists an OD is that cable, once. A
 //! wire whose `type` part is a catalog `cable` with `n` conductors (1 when unset) shares it:
-//! `k` such wires make `ceil(k / n)` cables. Any other wire is itself, at its part's OD. A
-//! twisted group without a jacket is its wires. The section is unknown when any member has
-//! no OD, or no wire runs through the bundle.
+//! `k` such wires make `ceil(k / n)` cables. Any other wire is itself, at its part's OD or
+//! the OD its spec gives (F21). Two or more wires of a twist (a cable without a jacket) are
+//! one `twist` member, as wide as they take up turning about one axis. The section is
+//! unknown when any member has no OD, or no wire runs through the bundle.
 //!
 //! **Packing.** Largest first, each circle goes where it touches two placed circles (or the
 //! first one) and overlaps none, as near the middle as it can. The outline is the smallest
@@ -15,6 +16,7 @@
 use super::super::Context;
 use crate::harness::Harness;
 use crate::out::{SectionMember, SectionOut, WireOut};
+use crate::wire_spec::twist_mm;
 use std::collections::BTreeMap;
 
 const STEPS: u32 = 200;
@@ -36,6 +38,44 @@ fn jacket(cx: &Context<'_>, h: &Harness, w: &WireOut) -> Option<(String, f64)> {
     Some((core.id.clone(), d))
 }
 
+/// A catalog part's OD for a wire whose `type` it is, unless the part is a multi-core cable.
+pub(crate) fn part_od(cx: &Context<'_>, mpn: Option<&str>) -> Option<f64> {
+    let facts = cx.catalog.by_mpn(mpn?)?.harness.as_ref()?;
+    (facts.role.as_deref() != Some("cable"))
+        .then_some(facts.od_mm)
+        .flatten()
+        .and_then(|d| positive(Some(d)))
+}
+
+/// The catalog cable part a wire shares, with its OD and conductor count.
+fn shared_part(cx: &Context<'_>, w: &WireOut) -> Option<(String, f64, u32)> {
+    let part = cx.catalog.by_mpn(w.wire_type.as_deref()?)?;
+    let facts = part.harness.as_ref()?;
+    (facts.role.as_deref() == Some("cable")).then_some(())?;
+    let n = facts.conductors.unwrap_or(1).max(1);
+    Some((part.mpn.clone(), positive(facts.od_mm)?, n))
+}
+
+/// Twisted groups as members: one wire alone is itself; more are a twist around their axis.
+fn twists(groups: BTreeMap<String, Vec<(String, f64)>>) -> impl Iterator<Item = Member> {
+    groups.into_iter().map(|(id, ws)| {
+        let d = ws.iter().map(|w| w.1).fold(0.0, f64::max);
+        let ids: Vec<String> = ws.into_iter().map(|w| w.0).collect();
+        match ids.as_slice() {
+            [one] => ("wire", one.clone(), ids.clone(), d),
+            _ => ("twist", id, ids.clone(), twist_mm(ids.len(), d)),
+        }
+    })
+}
+
+/// Each twist member takes its cable's lay.
+pub(crate) fn with_lays(h: &Harness, mut s: SectionOut) -> SectionOut {
+    for m in s.members.iter_mut().filter(|m| m.kind == "twist") {
+        m.lay_mm = h.cable(&m.id).and_then(|c| c.lay_mm);
+    }
+    s
+}
+
 /// The members of `bundle`'s section; None when any has no OD or nothing runs through it.
 pub(crate) fn members(
     cx: &Context<'_>,
@@ -50,6 +90,7 @@ pub(crate) fn members(
     });
     let mut cables: BTreeMap<String, (f64, Vec<String>)> = BTreeMap::new();
     let mut shared: BTreeMap<String, (f64, u32, Vec<String>)> = BTreeMap::new();
+    let mut twisted: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     let mut out = Vec::new();
     for w in through {
         if let Some((id, d)) = jacket(cx, h, w) {
@@ -60,20 +101,24 @@ pub(crate) fn members(
                 .push(w.id.clone());
             continue;
         }
-        let part = cx.catalog.by_mpn(w.wire_type.as_deref()?)?;
-        let facts = part.harness.as_ref()?;
-        let d = positive(facts.od_mm)?;
-        if facts.role.as_deref() == Some("cable") {
-            let n = facts.conductors.unwrap_or(1).max(1);
+        if let Some((mpn, d, n)) = shared_part(cx, w) {
             shared
-                .entry(part.mpn.clone())
+                .entry(mpn)
                 .or_insert((d, n, Vec::new()))
                 .2
                 .push(w.id.clone());
-        } else {
-            out.push(("wire", w.id.clone(), vec![w.id.clone()], d));
+            continue;
+        }
+        let d = positive(w.od_mm)?;
+        match w.cable.as_ref().filter(|c| !c.jacket) {
+            Some(c) => twisted
+                .entry(c.id.clone())
+                .or_default()
+                .push((w.id.clone(), d)),
+            None => out.push(("wire", w.id.clone(), vec![w.id.clone()], d)),
         }
     }
+    out.extend(twists(twisted));
     out.extend(cables.into_iter().map(|(id, (d, ws))| ("cable", id, ws, d)));
     for (mpn, (d, n, ws)) in shared {
         for (i, chunk) in ws.chunks(n as usize).enumerate() {
@@ -211,6 +256,7 @@ pub(crate) fn pack(mut members: Vec<Member>) -> SectionOut {
                 d_mm: d,
                 x_mm: round(p.0 - cx),
                 y_mm: round(p.1 - cy),
+                lay_mm: None,
             })
             .collect(),
     }

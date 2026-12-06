@@ -2524,6 +2524,7 @@ pub struct SystemHarnessCable {
 ///  "description": "A cavity: the pin it mates with, and the wire on it.",
 ///  "type": "object",
 ///  "required": [
+///    "atMm",
 ///    "contact",
 ///    "name",
 ///    "net",
@@ -2533,6 +2534,20 @@ pub struct SystemHarnessCable {
 ///    "wire"
 ///  ],
 ///  "properties": {
+///    "atMm": {
+///      "description": "Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "number"
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "contact": {
 ///      "description": "The cavity's own contact MPN (F6); null when it takes the end's.",
 ///      "oneOf": [
@@ -2622,6 +2637,9 @@ pub struct SystemHarnessCavity {
     pub contact: ::std::option::Option<::std::string::String>,
     ///Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port.
     pub pads: ::std::vec::Vec<SystemHarnessPadCentre>,
+    ///Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum.
+    #[serde(rename = "atMm")]
+    pub at_mm: ::std::option::Option<::std::vec::Vec<f64>>,
 }
 ///A bundle's covering along its length (F6).
 ///
@@ -3334,7 +3352,8 @@ pub struct SystemHarnessSection {
 ///  "type": "string",
 ///  "enum": [
 ///    "wire",
-///    "cable"
+///    "cable",
+///    "twist"
 ///  ]
 ///}
 /// ```
@@ -3356,12 +3375,15 @@ pub enum SystemHarnessSectionKind {
     Wire,
     #[serde(rename = "cable")]
     Cable,
+    #[serde(rename = "twist")]
+    Twist,
 }
 impl ::std::fmt::Display for SystemHarnessSectionKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Wire => f.write_str("wire"),
             Self::Cable => f.write_str("cable"),
+            Self::Twist => f.write_str("twist"),
         }
     }
 }
@@ -3371,6 +3393,7 @@ impl ::std::str::FromStr for SystemHarnessSectionKind {
         match value {
             "wire" => Ok(Self::Wire),
             "cable" => Ok(Self::Cable),
+            "twist" => Ok(Self::Twist),
             _ => Err("invalid value".into()),
         }
     }
@@ -3409,6 +3432,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessSectionKind
 ///    "dMm",
 ///    "id",
 ///    "kind",
+///    "layMm",
 ///    "wires",
 ///    "xMm",
 ///    "yMm"
@@ -3425,6 +3449,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessSectionKind
 ///    "kind": {
 ///      "description": "A wire or a cable.",
 ///      "$ref": "#/$defs/SystemHarnessSectionKind"
+///    },
+///    "layMm": {
+///      "description": "A twist's lay length, mm; null when unset or not a twist.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "wires": {
 ///      "description": "The wires it carries, in the order they run through the bundle.",
@@ -3464,6 +3499,9 @@ pub struct SystemHarnessSectionMember {
     ///Its centre's y about the outline's centre, mm.
     #[serde(rename = "yMm")]
     pub y_mm: f64,
+    ///A twist's lay length, mm; null when unset or not a twist.
+    #[serde(rename = "layMm")]
+    pub lay_mm: ::std::option::Option<f64>,
 }
 ///A wire's piece inside one assembly.
 ///
@@ -3666,14 +3704,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///    "b",
 ///    "cable",
 ///    "colour",
+///    "conductorMm",
 ///    "id",
 ///    "lengthMm",
 ///    "lengthSource",
 ///    "net",
+///    "odMm",
 ///    "route",
 ///    "segments",
 ///    "signal",
 ///    "signalTyped",
+///    "spec",
 ///    "type"
 ///  ],
 ///  "properties": {
@@ -3718,6 +3759,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///        }
 ///      ]
 ///    },
+///    "conductorMm": {
+///      "description": "The conductor's diameter, mm; null without a gauge or strand data.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "id": {
 ///      "description": "The wire id.",
 ///      "type": "string"
@@ -3742,6 +3794,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "odMm": {
+///      "description": "The outer diameter, mm: the type part's, else conductor and wall; null without either.",
+///      "oneOf": [
+///        {
+///          "type": "number"
 ///        },
 ///        {
 ///          "type": "null"
@@ -3776,6 +3839,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///    "signalTyped": {
 ///      "description": "The signal was typed on the wire (F10).",
 ///      "type": "boolean"
+///    },
+///    "spec": {
+///      "description": "Its construction over the harness default's (F21); null when neither gives one.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemWireSpec"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "type": {
 ///      "description": "The wire type MPN; null when unset.",
@@ -3816,6 +3890,14 @@ pub struct SystemHarnessWire {
     ///The wire type MPN; null when unset.
     #[serde(rename = "type")]
     pub type_: ::std::option::Option<::std::string::String>,
+    ///Its construction over the harness default's (F21); null when neither gives one.
+    pub spec: ::std::option::Option<SystemWireSpec>,
+    ///The conductor's diameter, mm; null without a gauge or strand data.
+    #[serde(rename = "conductorMm")]
+    pub conductor_mm: ::std::option::Option<f64>,
+    ///The outer diameter, mm: the type part's, else conductor and wall; null without either.
+    #[serde(rename = "odMm")]
+    pub od_mm: ::std::option::Option<f64>,
     ///The cable it is a core of; null when loose.
     pub cable: ::std::option::Option<SystemWireCable>,
     ///Bundle ids, in order from A to B; null when the ends are not joined.
@@ -7700,6 +7782,151 @@ pub struct SystemWireColour {
     ///The stripe colour, when there is one.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub stripe: ::std::option::Option<::std::string::String>,
+}
+///Solid or stranded copper.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Solid or stranded copper.",
+///  "type": "string",
+///  "enum": [
+///    "solid",
+///    "stranded"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemWireConductor {
+    #[serde(rename = "solid")]
+    Solid,
+    #[serde(rename = "stranded")]
+    Stranded,
+}
+impl ::std::fmt::Display for SystemWireConductor {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Solid => f.write_str("solid"),
+            Self::Stranded => f.write_str("stranded"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemWireConductor {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "solid" => Ok(Self::Solid),
+            "stranded" => Ok(Self::Stranded),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemWireConductor {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemWireConductor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemWireConductor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A wire's construction (F21); every field optional.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire's construction (F21); every field optional.",
+///  "type": "object",
+///  "properties": {
+///    "conductor": {
+///      "description": "Solid or stranded.",
+///      "$ref": "#/$defs/SystemWireConductor"
+///    },
+///    "insulation": {
+///      "description": "The insulation material.",
+///      "type": "string"
+///    },
+///    "strandMm": {
+///      "description": "One strand's diameter, mm.",
+///      "type": "number"
+///    },
+///    "strands": {
+///      "description": "The strand count.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "wallMm": {
+///      "description": "The insulation wall, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemWireSpec {
+    ///Solid or stranded.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub conductor: ::std::option::Option<SystemWireConductor>,
+    ///The strand count.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub strands: ::std::option::Option<Count>,
+    ///One strand's diameter, mm.
+    #[serde(
+        rename = "strandMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub strand_mm: ::std::option::Option<f64>,
+    ///The insulation wall, mm.
+    #[serde(
+        rename = "wallMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub wall_mm: ::std::option::Option<f64>,
+    ///The insulation material.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub insulation: ::std::option::Option<::std::string::String>,
+}
+impl ::std::default::Default for SystemWireSpec {
+    fn default() -> Self {
+        Self {
+            conductor: Default::default(),
+            insulation: Default::default(),
+            strand_mm: Default::default(),
+            strands: Default::default(),
+            wall_mm: Default::default(),
+        }
+    }
 }
 impl<'de> ::serde::Deserialize<'de> for SystemAcceptTo {
     #[allow(

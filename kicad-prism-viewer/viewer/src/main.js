@@ -71,6 +71,7 @@ import {
   DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
 } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
+import { drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
@@ -1466,19 +1467,29 @@ function frameSystem(now, token) {
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
+    // X-ray as on the 3D tab: a board with a lit net shows it among faint copper, the body and
+    // unconnected parts out of the way, with the outline, halo and ping.
+    const lit = litNetIds(b);
+    const xray = lit.size > 0 && Boolean(b.analytic) && Boolean(b.renderer.stencil);
+    applyXrayParts(xray ? lit : null, b);
     inputs.set(b.renderer, {
       activeNetId: selected ? state.activeNetId : 0,
       selectedFeatureId: selected ? state.selectedFeatureId : 0,
       time: now / 1000,
       layerOffsets: layerZOffsets,
       visibleLayers: b.visible3dLayers,
-      showBoard: state.showBoard,
+      showBoard: state.showBoard && !xray,
       showComponents: state.showComponents,
       // Paste, parts and mask opacity follow each placement's own separation
       // (explodeFor on a mesh board's occurrences; here for an analytic board).
       showPaste: separation === 0,
-      componentOpacity: clamp(1 - separation / 0.1, 0, 1),
-      boardOpacity: emphasis ? 0.34 : 1 - separation * 0.72,
+      componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - separation / 0.1, 0, 1),
+      xrayParts: xray ? b.xrayParts : null,
+      boardOpacity: xray ? XRAY_BOARD_OPACITY : emphasis ? 0.34 : 1 - separation * 0.72,
+      xray,
+      highlight: xray,
+      // Each system board pings on its own when its lit nets change.
+      pingAge: xray ? highlightPingAge(now, lit, (b.highlightPing ||= { key: "", at: -Infinity })) : Infinity,
       isolateNet: state.isolateNet,
       compareMode: false,
       compareOffsets: new Map(),
@@ -2410,7 +2421,8 @@ function syncSystemHarnesses() {
   system.harnessSignature = signature;
   if (!system.showHarnesses) cancelHarnessDrag();
   system.harnessTubes = harnessTubes(system.showHarnesses ? shownHarnesses() : []);
-  system.scene.setTubes(system.harnessTubes, tubeColor);
+  // Bundles with a known section draw wire by wire; picking keeps the bundle tubes.
+  system.scene.setTubes(drawnTubes(system.harnessTubes), tubeColor);
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
@@ -2432,6 +2444,7 @@ function setRouteMode(on) {
     cancelHarnessDrag();
     if (canvas?.style.cursor === "grab") canvas.style.cursor = "";
   }
+  updateHarnessOverlay();
 }
 
 /** Screen pixels per mm at a world point (mm), along the view's right axis. */
@@ -2562,9 +2575,13 @@ function buildHarnessOverlay() {
     return;
   }
   const shown = shownHarnesses();
-  const signature = JSON.stringify(shown.map((entry) => [entry.harness, entry.handles ?? null, entry.flags ?? null]));
+  // Waypoints and branch points are Route-mode tools: outside it only the flags show.
+  const routing = Boolean(system.routeMode);
+  const signature = JSON.stringify([routing, shown.map((entry) => [entry.harness, routing ? entry.handles ?? null : null, entry.flags ?? null])]);
   if (signature === system.harnessOverlay.signature) return;
-  const { handles, flags } = harnessOverlayItems(shown);
+  const items0 = harnessOverlayItems(shown);
+  const flags = items0.flags;
+  const handles = routing ? items0.handles : [];
   const nodes = [];
   const items = [];
   for (const flag of flags) {
@@ -2755,6 +2772,7 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",
+      options?.xrayParts ? options.xrayParts.size : -1,
     );
   }
   const key = parts.join("|");
@@ -3834,28 +3852,27 @@ const XRAY_PART_OPACITY = 0.28;
  * parts come from the pack's pad bindings (netParts), read once per net in
  * the background: until they are known, no part shows.
  */
-function applyXrayParts(litNets) {
+function applyXrayParts(litNets, b = board) {
   const key = litNets ? [...litNets].sort((a, b) => a - b).join(",") : "";
-  if (key === board.xrayKey || !board.renderer) return;
-  board.xrayKey = key;
-  const groups = componentFeatureGroups();
-  const own = planComponentVisibility(board.hiddenComponentRequest || [], groups).hiddenFeatureIds;
+  if (key === b.xrayKey || !b.renderer) return;
+  b.xrayKey = key;
+  const groups = componentFeatureGroups(b);
+  const own = planComponentVisibility(b.hiddenComponentRequest || [], groups).hiddenFeatureIds;
   if (!litNets) {
-    board.xrayParts = null;
-    board.renderer.setHiddenFeatureIds(own);
+    b.xrayParts = null;
+    b.renderer.setHiddenFeatureIds(own);
     return;
   }
   const show = (references) => {
     const plan = planXrayVisibility(groups, references, own);
-    board.xrayParts = plan.shownFeatureIds;
-    board.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
+    b.xrayParts = plan.shownFeatureIds;
+    b.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
   };
   show([]);
-  const b = board;
-  const analytic = board.analytic;
+  const analytic = b.analytic;
   void netParts(b, litNets).then((references) => {
     // A reloaded pack can light the same ids: its parts come from its own bindings.
-    if (board !== b || b.analytic !== analytic || board.xrayKey !== key) return;
+    if (b.analytic !== analytic || b.xrayKey !== key) return;
     show(references);
   }).catch(() => {});
 }
@@ -3898,13 +3915,13 @@ async function netPartLookup(analytic, net) {
 const highlightPing = { key: "", at: -Infinity };
 
 /** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
-function highlightPingAge(now, litNets) {
+function highlightPingAge(now, litNets, ping = highlightPing) {
   const key = `${[...litNets].sort((a, b) => a - b).join(",")}|${state.selectedFeatureId || 0}`;
-  if (key !== highlightPing.key) {
-    highlightPing.key = key;
-    highlightPing.at = key === "|0" ? -Infinity : now;
+  if (key !== ping.key) {
+    ping.key = key;
+    ping.at = key === "|0" ? -Infinity : now;
   }
-  return (now - highlightPing.at) / 1000;
+  return (now - ping.at) / 1000;
 }
 const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0, movedAt: 0, interactive: false };
 

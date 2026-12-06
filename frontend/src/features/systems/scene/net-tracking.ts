@@ -30,6 +30,13 @@ export function bundlesOn(view: SystemView | undefined, net: string): Set<string
   return out;
 }
 
+/** Each harness's wires on `net`, as `harness/wire` ids. */
+export function wiresOn(view: SystemView | undefined, net: string): Set<string> {
+  const out = new Set<string>();
+  for (const h of view?.harnesses ?? []) for (const w of h.wires) if (w.net === net) out.add(`${h.id}/${w.id}`);
+  return out;
+}
+
 /** `#rrggbb` as the RGBA a tube takes. */
 export function hexColor(hex: string): [number, number, number, number] | null {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);

@@ -1910,6 +1910,9 @@ model SystemHarnessCavity {
 
   /** Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port. */
   pads: SystemHarnessPadCentre[];
+
+  /** Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum. */
+  atMm: float64[] | null;
 }
 
 /** A pad centre, `[x, y]` in mm. */
@@ -2008,6 +2011,9 @@ enum SystemHarnessSectionKind {
 
   /** A jacketed cable, or one of a catalog cable part's cables, with the wires it carries. */
   cable,
+
+  /** Two or more wires of an unjacketed cable, twisted about one axis. */
+  twist,
 }
 
 /** One circle of a cross section: a wire, or a cable with the wires it carries here. */
@@ -2029,6 +2035,36 @@ model SystemHarnessSectionMember {
 
   /** Its centre's y about the outline's centre, mm. */
   yMm: float64;
+
+  /** A twist's lay length, mm; null when unset or not a twist. */
+  layMm: float64 | null;
+}
+
+/** Solid or stranded copper. */
+enum SystemWireConductor {
+  /** One solid conductor. */
+  solid,
+
+  /** Many strands. */
+  stranded,
+}
+
+/** A wire's construction (F21); every field optional. */
+model SystemWireSpec {
+  /** Solid or stranded. */
+  conductor?: SystemWireConductor;
+
+  /** The strand count. */
+  strands?: Count;
+
+  /** One strand's diameter, mm. */
+  strandMm?: float64;
+
+  /** The insulation wall, mm. */
+  wallMm?: float64;
+
+  /** The insulation material. */
+  insulation?: string;
 }
 
 /** What a connector accessory is. */
@@ -2198,6 +2234,15 @@ model SystemHarnessWire {
 
   /** The wire type MPN; null when unset. */
   type: string | null;
+
+  /** Its construction over the harness default's (F21); null when neither gives one. */
+  spec: SystemWireSpec | null;
+
+  /** The conductor's diameter, mm; null without a gauge or strand data. */
+  conductorMm: float64 | null;
+
+  /** The outer diameter, mm: the type part's, else conductor and wall; null without either. */
+  odMm: float64 | null;
 
   /** The cable it is a core of; null when loose. */
   cable: SystemWireCable | null;

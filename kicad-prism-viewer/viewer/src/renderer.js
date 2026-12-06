@@ -2243,7 +2243,9 @@ export class Renderer {
     const targetView = this.context.getCurrentTexture().createView();
     let triangles = 0;
     let draws = 0;
-    const highlightRuns = Boolean(options.highlight && panels.length === 1 && !options.compareMode && this.identityOnly);
+    // A system scene's analytic board is one occurrence: its X-ray reads row 0 of the mask, which is the plain table.
+    const oneCopy = this.identityOnly || (options.xray && this.analytic && this.occurrenceMatrices.length === 1);
+    const highlightRuns = Boolean(options.highlight && panels.length === 1 && !options.compareMode && oneCopy);
     // The pass outlines a selected part in place of its tint, so the tint stays wherever the
     // pass will not run, or runs only for lit copper (X-ray).
     const drawOptions = highlightRuns && !options.xray ? options : { ...options, selectionOutline: false };
@@ -2343,6 +2345,8 @@ export class Renderer {
   litNets(activeNetId) {
     const nets = new Set(this.emphasizedNetIds);
     if (activeNetId) nets.add(Number(activeNetId));
+    // A system scene lights nets per occurrence (setOccurrenceEmphasis).
+    for (const row of this.occurrenceEmphasis || []) if (row) for (const id of row.keys()) nets.add(Number(id));
     return nets;
   }
 

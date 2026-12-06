@@ -2584,6 +2584,39 @@
                     ],
                     "description": "The wire type MPN; null when unset."
                 },
+                "spec": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemWireSpec"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its construction over the harness default's (F21); null when neither gives one."
+                },
+                "conductorMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The conductor's diameter, mm; null without a gauge or strand data."
+                },
+                "odMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The outer diameter, mm: the type part's, else conductor and wall; null without either."
+                },
                 "cable": {
                     "anyOf": [
                         {
@@ -2642,6 +2675,9 @@
                 "awg",
                 "colour",
                 "type",
+                "spec",
+                "conductorMm",
+                "odMm",
                 "cable",
                 "route",
                 "segments",
@@ -3409,6 +3445,20 @@
                         "$ref": "#/$defs/SystemHarnessPadCentre"
                     },
                     "description": "Its pads' centres in the board connector's footprint frame, mm (F13), in footprint pad order; empty for a device or package port."
+                },
+                "atMm": {
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "number"
+                            }
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its first pad on the board connector's mating face, ordered `[x, y, z]`, in the root frame, mm: where its wire terminates in 3D. Null while unplaced or without a footprint or datum."
                 }
             },
             "required": [
@@ -3418,7 +3468,8 @@
                 "net",
                 "wire",
                 "contact",
-                "pads"
+                "pads",
+                "atMm"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3561,6 +3612,35 @@
                 "not": {}
             },
             "description": "Insulation colour."
+        },
+        "SystemWireSpec": {
+            "type": "object",
+            "properties": {
+                "conductor": {
+                    "$ref": "#/$defs/SystemWireConductor",
+                    "description": "Solid or stranded."
+                },
+                "strands": {
+                    "$ref": "#/$defs/Count",
+                    "description": "The strand count."
+                },
+                "strandMm": {
+                    "type": "number",
+                    "description": "One strand's diameter, mm."
+                },
+                "wallMm": {
+                    "type": "number",
+                    "description": "The insulation wall, mm."
+                },
+                "insulation": {
+                    "type": "string",
+                    "description": "The insulation material."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire's construction (F21); every field optional."
         },
         "SystemWireCable": {
             "type": "object",
@@ -3933,6 +4013,17 @@
                 "yMm": {
                     "type": "number",
                     "description": "Its centre's y about the outline's centre, mm."
+                },
+                "layMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "A twist's lay length, mm; null when unset or not a twist."
                 }
             },
             "required": [
@@ -3941,7 +4032,8 @@
                 "wires",
                 "dMm",
                 "xMm",
-                "yMm"
+                "yMm",
+                "layMm"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3955,6 +4047,14 @@
                 "open"
             ],
             "description": "A wire end that takes no cavity."
+        },
+        "SystemWireConductor": {
+            "type": "string",
+            "enum": [
+                "solid",
+                "stranded"
+            ],
+            "description": "Solid or stranded copper."
         },
         "SystemHarnessSegmentPoint": {
             "type": "object",
@@ -4094,7 +4194,8 @@
             "type": "string",
             "enum": [
                 "wire",
-                "cable"
+                "cable",
+                "twist"
             ],
             "description": "What a cross-section member is."
         },

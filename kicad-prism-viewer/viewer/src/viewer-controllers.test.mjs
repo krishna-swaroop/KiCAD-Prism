@@ -197,9 +197,9 @@ test("system net sets are normalised: keys, palette colours and only well-formed
     { members: "nope" },
   ]);
   assert.deepEqual(sets[0], { key: "spi", mark: 0x01ff8000, color: "#ff8000", members: [{ occurrence: "/a", net: "SCK" }] });
-  // The second palette colour (amber) for the second set, keyed by its index.
+  // The 3D tab's second cross-probe colour (amber) for the second set, keyed by its index.
   assert.equal(sets[1].key, "1");
-  assert.equal(sets[1].color, "#ffb81a");
+  assert.equal(sets[1].color, "#f59e0b");
   assert.deepEqual(sets[1].members, []);
   assert.deepEqual(normalizeEmphasisSets("nope"), []);
 });

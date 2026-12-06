@@ -10,6 +10,7 @@ use parts::{set_bundle_covering, set_cavity_contact, set_end_accessory};
 use restore::restore_harness;
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
+use spec::{defaults, set_wire_spec};
 use std::collections::BTreeMap;
 use wiring::{autowire, colour_wires};
 
@@ -18,6 +19,7 @@ mod nodes;
 mod parts;
 mod restore;
 pub(super) mod route;
+mod spec;
 mod splices;
 mod wiring;
 
@@ -28,7 +30,7 @@ const AWG: std::ops::RangeInclusive<u64> = 0..=40;
 /// The longest bundle, in millimetres.
 const MAX_LENGTH_MM: f64 = 1_000_000.0;
 
-pub(super) const HANDLERS: [(&str, super::Handler); 31] = [
+pub(super) const HANDLERS: [(&str, super::Handler); 32] = [
     ("add-harness", add_harness),
     ("set-harness", set_harness),
     ("remove-harness", remove_harness),
@@ -58,6 +60,7 @@ pub(super) const HANDLERS: [(&str, super::Handler); 31] = [
     ("set-cable", set_cable),
     ("remove-cable", remove_cable),
     ("set-wire-cable", set_wire_cable),
+    ("set-wire-spec", set_wire_spec),
     ("autowire", autowire),
     ("colour-wires", colour_wires),
 ];
@@ -173,34 +176,6 @@ fn colour(value: &Value) -> Step<Colour> {
         Some(s) => Some(text(Some(s), "colour.stripe", MAX_NAME).map_err(|_| invalid())?),
     };
     Ok(Colour { base, stripe })
-}
-
-fn defaults(value: &Value) -> Step<Defaults> {
-    let object = value.as_object().ok_or_else(|| {
-        reject(
-            "invalid",
-            "defaults must be {awg?, type?, endAllowanceMm?, bendRatio?}",
-        )
-    })?;
-    let mut found = Defaults::default();
-    if let Some(v) = object.get("awg").filter(|v| !v.is_null()) {
-        found.awg = Some(awg(v)?);
-    }
-    if let Some(v) = object.get("type").filter(|v| !v.is_null()) {
-        found.wire_type = Some(text(Some(v), "defaults.type", MAX_NAME)?);
-    }
-    if let Some(v) = object.get("endAllowanceMm").filter(|v| !v.is_null()) {
-        found.end_allowance_mm = Some(length(v).map_err(|_| {
-            reject(
-                "invalid",
-                "endAllowanceMm must be a number of millimetres, 0 or more",
-            )
-        })?);
-    }
-    if let Some(v) = object.get("bendRatio").filter(|v| !v.is_null()) {
-        found.bend_ratio = Some(route::bend_ratio(v)?);
-    }
-    Ok(found)
 }
 
 fn cavity_text(value: Option<&Value>, field: &str) -> Step<String> {
@@ -897,6 +872,7 @@ fn add_wire(b: &mut Batch<'_>, op: &Op) -> Step {
         signal: optional(op, "signal", mpn("signal"))?.flatten(),
         cable: None,
         twist: None,
+        spec: None,
         via: optional(op, "via", |v| vias(harness, v))?
             .flatten()
             .unwrap_or_default(),

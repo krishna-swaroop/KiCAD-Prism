@@ -20,6 +20,31 @@ const rgba = (value) => (Array.isArray(value) && value.length >= 3
   ? [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0, value.length > 3 ? Math.max(0, Math.min(1, Number(value[3]))) : 1]
   : [...DEFAULT_HARNESS_COLOR]);
 
+/** The control path a segment was drawn from and its end normals (tube-path.js), for the Route preview. */
+function routeOf(segment) {
+  const path = list(segment.pathMm);
+  if (path.length < 2 || !path.every(point3)) return {};
+  const normal = (n) => (point3(n) ? n.slice(0, 3).map(Number) : null);
+  const normals = Array.isArray(segment.normals) ? [normal(segment.normals[0]), normal(segment.normals[1])] : [null, null];
+  return { pathMm: path.map((p) => p.slice(0, 3).map(Number)), normals };
+}
+
+/** A segment's wires (harness-strands.js): each needs a positive radius; others are left out. */
+function strandsOf(value) {
+  const strands = [];
+  for (const s of list(value)) {
+    const radiusMm = Number(s?.radiusMm);
+    if (!(radiusMm > 0)) continue;
+    const num = (v) => (finite(Number(v)) ? Number(v) : 0);
+    const pin = (p) => (point3(p) ? p.slice(0, 3).map(Number) : null);
+    const ends = Array.isArray(s.endsMm) ? [pin(s.endsMm[0]), pin(s.endsMm[1])] : null;
+    strands.push({ xMm: num(s.xMm), yMm: num(s.yMm), radiusMm, color: rgba(s.color),
+      ringMm: num(s.ringMm), layMm: num(s.layMm), phase: num(s.phase),
+      ...(ends && (ends[0] || ends[1]) ? { endsMm: ends } : {}) });
+  }
+  return strands.length ? { strands } : {};
+}
+
 /**
  * Every drawable segment of `harnesses` as a tube: `{harness, id, samplesMm,
  * radiusMm, color, selected, preview}`. A segment needs at least two samples
@@ -45,6 +70,8 @@ export function harnessTubes(harnesses) {
         selected: Boolean(segment.selected),
         preview: Boolean(segment.preview),
         ...(typeof segment.pattern === "string" ? { pattern: segment.pattern } : {}),
+        ...strandsOf(segment.strands),
+        ...routeOf(segment),
       });
     }
   }

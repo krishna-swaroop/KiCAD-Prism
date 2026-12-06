@@ -22,6 +22,7 @@ pub mod sources;
 pub mod text;
 pub mod trace;
 pub mod view;
+pub mod wire_spec;
 
 use document::Document;
 use out::View;

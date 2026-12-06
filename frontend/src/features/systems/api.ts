@@ -75,11 +75,20 @@ export interface HarnessWireEnd {
 }
 
 /** A harness (PHASE2-DESIGN §2): its ids are its own and never reused. */
+/** A wire's construction (F21): a wire's own fields win over the harness default's. */
+export interface WireSpec {
+  conductor?: "solid" | "stranded";
+  strands?: number;
+  strandMm?: number;
+  wallMm?: number;
+  insulation?: string;
+}
+
 export interface DocumentHarness {
   id: string;
   name: string;
   numbering?: HarnessNumbering;
-  defaults?: { awg?: number; type?: string; endAllowanceMm?: number };
+  defaults?: { awg?: number; type?: string; endAllowanceMm?: number; bendRatio?: number; spec?: WireSpec };
   /** The block's ports (D-H1): unbound until `occ` and `conn` are set; `subport` shares a connector (D-H11). */
   ends: {
     id: string; occ?: string; conn?: string; subport?: string; side?: "left" | "right";
@@ -105,8 +114,10 @@ export interface DocumentHarness {
     /** Its cable and core: `1`… or `S` for the shield (F7). */
     cable?: { cable: string; core: string };
     via?: { node: string; cavity: string }[];
+    spec?: WireSpec;
   }[];
-  cables?: { id: string; name: string; jacket: boolean; shield: boolean; mpn?: string }[];
+  /** `layMm`: a twist's lay length. */
+  cables?: { id: string; name: string; jacket: boolean; shield: boolean; mpn?: string; layMm?: number }[];
   retiredIds?: string[];
 }
 
@@ -248,6 +259,8 @@ export interface HarnessCavity extends ViewPin {
   contact?: string | null;
   /** Its pads' centres in the board footprint's frame, mm (F13); empty for a device or package port. */
   pads?: [number, number][];
+  /** Its first pad on the board connector's mating face, root frame, mm: where its wire ends in 3D. */
+  atMm?: [number, number, number] | null;
 }
 
 /** A connector accessory (F6). */
@@ -303,6 +316,11 @@ export interface ViewHarnessWire {
   awg: number | null;
   colour: WireColour | null;
   type: string | null;
+  /** Its construction over the harness default's; null when neither gives one. */
+  spec?: WireSpec | null;
+  conductorMm?: number | null;
+  /** The type part's OD, else conductor and wall; null without either. */
+  odMm?: number | null;
   /** The cable it is a core of; `label` is `CB1.2`. Without a jacket the cable is a twist. */
   cable: { id: string; name: string; core: string; label: string; jacket: boolean } | null;
   route: string[] | null;
@@ -363,7 +381,8 @@ export function designator(shown: Pick<ViewHarness, "designators">, id: string):
 /** A bundle's cross section (F12): members packed in a circle, mm about its centre, largest first. */
 export interface HarnessSection {
   packedMm: number;
-  members: { kind: "wire" | "cable"; id: string; wires: string[]; dMm: number; xMm: number; yMm: number }[];
+  /** A `twist` is an unjacketed cable's wires turning about one axis, once per `layMm`. */
+  members: { kind: "wire" | "cable" | "twist"; id: string; wires: string[]; dMm: number; xMm: number; yMm: number; layMm?: number | null }[];
 }
 
 export interface ViewExport {

@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import type { SystemScene, SystemView } from "../api";
-import { bundlesOn, emphasisSet, hexColor, systemNetOf } from "./net-tracking";
+import { bundlesOn, emphasisSet, hexColor, systemNetOf, wiresOn } from "./net-tracking";
 import { bodyForSelection, sheetOccurrence } from "./scene-descriptor";
 
 /** The bundles a tracked net runs through (`harness/bundle`) and the colour it is lit in. */
-export interface LitNet { bundles: Set<string>; color: [number, number, number, number] }
+export interface LitNet { bundles: Set<string>; wires: Set<string>; color: [number, number, number, number] }
 
 /**
  * A net (or a pin on one) picked in the view lights its whole system net: the
@@ -37,7 +37,7 @@ export function useNetTracking(element: PrismSemanticViewerElement | null, view:
       }
       const bodyOf = (occ: string) => (bodies ? bodyForSelection(bodies, occ) : null);
       const [result] = element.setNetEmphasis([emphasisSet(net, bodyOf)]);
-      setLit({ bundles: bundlesOn(now, net.id), color: hexColor(result?.color ?? "") ?? [0.22, 0.74, 0.97, 1] });
+      setLit({ bundles: bundlesOn(now, net.id), wires: wiresOn(now, net.id), color: hexColor(result?.color ?? "") ?? [0.22, 0.74, 0.97, 1] });
     };
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
     return () => element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);

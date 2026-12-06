@@ -199,6 +199,28 @@ describe("harness tubes", () => {
     expect(h.handles).toEqual([]);
   });
 
+  it("draws a bundle with a known section wire by wire, a twist turning, the tracked net's wires lit", () => {
+    const section = { packedMm: 3, members: [
+      { kind: "twist", id: "cb1", wires: ["w1", "w2"], dMm: 2, xMm: -0.5, yMm: 0, layMm: 12 },
+      { kind: "wire", id: "w3", wires: ["w3"], dMm: 1, xMm: 1, yMm: 0 },
+    ] } as const;
+    const wire = (id: string, base: string) => ({ id, colour: { base }, odMm: 1 });
+    const sectioned = [{ ...view[0], wires: [wire("w1", "red"), wire("w2", "black"), wire("w3", "blue")],
+      bundles: [{ ...view[0].bundles[0], section }] }] as unknown as ViewHarness[];
+    const lit = { bundles: new Set(["h1/b1"]), wires: new Set(["h1/w3"]), color: [0, 1, 0, 1] as [number, number, number, number] };
+    const [tube] = harnessDescriptors(sectioned, doc, null, () => null, lit)[0].segments;
+    expect(tube.radiusMm).toBe(1.5);
+    expect(tube.strands).toHaveLength(3);
+    expect(tube.strands?.[0]).toMatchObject({ ringMm: 0.5, layMm: 12, phase: 0, radiusMm: 0.5 });
+    expect(tube.strands?.[1].phase).toBeCloseTo(Math.PI);
+    expect(tube.strands?.[2]).toMatchObject({ xMm: 1, radiusMm: 0.5, color: [0, 1, 0, 1] });
+    // Covered, the covering draws alone, sized from the section.
+    const covered = [{ ...sectioned[0], bundles: [{ ...sectioned[0].bundles[0], covering: { kind: "heat-shrink" } }] }] as ViewHarness[];
+    const [sleeve] = harnessDescriptors(covered, doc, null)[0].segments;
+    expect(sleeve.strands).toBeUndefined();
+    expect(sleeve.radiusMm).toBeCloseTo(1.8);
+  });
+
   it("names the bodies a tube's ends hang on, and none at a node", () => {
     const ended = [{ ...view[0], ends: [{ id: "e1", occ: "occ1" }] }] as unknown as ViewHarness[];
     const [tube] = harnessDescriptors(ended, doc, null, (occ) => `${occ}-body`)[0].segments;

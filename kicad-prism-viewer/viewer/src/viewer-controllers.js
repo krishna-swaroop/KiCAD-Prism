@@ -73,7 +73,7 @@
  * Plus the system members in SYSTEM_MEMBERS (setSystemScene, setMoveAllowed, setMoveMode, …).
  */
 
-import { EMPHASIS_PALETTE, findNetByName, packEmphasisColor, resolveNetIds } from "./net-emphasis.js";
+import { CROSS_PROBE_COLORS, findNetByName, packEmphasisColor, resolveNetIds } from "./net-emphasis.js";
 import { DEFAULT_MOVE_SNAP, normalizeMoveSnap } from "./move-gizmo.js";
 import { insetSurfaceZ, insetTarget, projectInsetPoint } from "./inset-view.js";
 
@@ -146,7 +146,8 @@ export function emphasisChange(had, has) {
  */
 export function normalizeEmphasisSets(sets) {
   return (Array.isArray(sets) ? sets : []).map((set, index) => {
-    const mark = packEmphasisColor(set?.color ?? EMPHASIS_PALETTE[index % EMPHASIS_PALETTE.length]);
+    // The 3D tab's cross-probe colours: Prism blue first.
+    const mark = packEmphasisColor(set?.color ?? CROSS_PROBE_COLORS[index % CROSS_PROBE_COLORS.length]);
     return {
       key: String(set?.key ?? index),
       mark,

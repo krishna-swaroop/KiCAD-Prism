@@ -4,6 +4,7 @@
 // move. Pure, so main.js only projects and dispatches.
 
 import { dragInViewPlane, isDrag } from "./route-drag.js";
+import { tubeSamples } from "./tube-path.js";
 
 /**
  * A pending press on a tube or handle. `target` is `{kind, id}`; `fromMm` is
@@ -68,6 +69,9 @@ export function previewHarnesses(harnesses, drag) {
   return harnesses.map((entry) => {
     if (entry?.harness !== drag.harness) return entry;
     const segments = (entry.segments ?? []).map((segment) => {
+      // With the route it was drawn from, the tube is rebuilt as the drop will store it.
+      const path = draggedPath(segment, kind, id, segment.id === bundle, drag);
+      if (path) return { ...segment, samplesMm: tubeSamples(path, ...(segment.normals ?? [null, null])).flat() };
       const pin = pinnedSample(segment.samplesMm, kind, segment.id === bundle, drag.fromMm);
       return pin == null ? segment : { ...segment, samplesMm: bent(segment.samplesMm, pin, offset) };
     });
@@ -78,6 +82,48 @@ export function previewHarnesses(harnesses, drag) {
 }
 
 const END_TOLERANCE_MM = 0.5;
+
+const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= END_TOLERANCE_MM;
+
+function distanceToSegment(p, a, b) {
+  const ab = [0, 1, 2].map((k) => b[k] - a[k]);
+  const ap = [0, 1, 2].map((k) => p[k] - a[k]);
+  const length = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  const t = length > 0 ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length)) : 0;
+  return Math.hypot(ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]);
+}
+
+/**
+ * The control path (`segment.pathMm`: anchors and waypoints) as the drop will store it,
+ * or null when this drag leaves the segment alone or it has no path. A waypoint moves; a
+ * pressed tube gains a waypoint in the leg nearest the press (route-edit.ts
+ * insertWaypointOps); a branch point moves the ends that sit on it.
+ */
+function draggedPath(segment, kind, id, named, drag) {
+  const path = Array.isArray(segment.pathMm) && segment.pathMm.length >= 2 ? segment.pathMm.map((p) => [...p]) : null;
+  if (!path) return null;
+  const to = [...drag.pointMm];
+  if (kind === "branch-point") {
+    const last = path.length - 1;
+    if (!near(path[0], drag.fromMm) && !near(path[last], drag.fromMm)) return null;
+    if (near(path[0], drag.fromMm)) path[0] = to;
+    if (near(path[last], drag.fromMm)) path[last] = to;
+    return path;
+  }
+  if (!named) return null;
+  if (kind === "waypoint") {
+    const index = Number(String(id).slice(String(id).lastIndexOf(":") + 1));
+    if (!Number.isInteger(index) || index + 1 >= path.length - 1) return null;
+    path[index + 1] = to;
+    return path;
+  }
+  let best = 0;
+  for (let i = 1; i + 1 < path.length; i += 1) {
+    if (distanceToSegment(drag.fromMm, path[i], path[i + 1]) < distanceToSegment(drag.fromMm, path[best], path[best + 1])) best = i;
+  }
+  path.splice(best + 1, 0, to);
+  return path;
+}
 
 /** The sample a drag holds on this tube, or null when the drag leaves it alone. */
 function pinnedSample(samples, kind, named, fromMm) {
