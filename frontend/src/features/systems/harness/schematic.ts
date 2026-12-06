@@ -374,20 +374,25 @@ export function tracePoints(wire: Pick<SchWire, "points" | "merge">): Point[] {
   return wire.merge === "start" ? [...curve, far] : [far, ...curve.reverse()];
 }
 
-function nearSegment(at: Point, p: Point, q: Point, slop: number): boolean {
+function segmentDistance(at: Point, p: Point, q: Point): number {
   const [dx, dy] = [q.x - p.x, q.y - p.y];
   const len = dx * dx + dy * dy;
   const u = len ? Math.max(0, Math.min(1, ((at.x - p.x) * dx + (at.y - p.y) * dy) / len)) : 0;
-  return Math.hypot(at.x - (p.x + u * dx), at.y - (p.y + u * dy)) <= slop;
+  return Math.hypot(at.x - (p.x + u * dx), at.y - (p.y + u * dy));
 }
 
-/** The wire whose drawn path passes within 5 px of `at`. */
+/** The wire whose drawn path passes nearest `at`, within 5 px. */
 export function wireAt(sch: Schematic, at: Point): SchWire | null {
+  let best: SchWire | null = null;
+  let bestDistance = 5;
   for (const wire of sch.wires) {
     const trace = tracePoints(wire);
-    for (let i = 1; i < trace.length; i += 1) if (nearSegment(at, trace[i - 1], trace[i], 5)) return wire;
+    for (let i = 1; i < trace.length; i += 1) {
+      const distance = segmentDistance(at, trace[i - 1], trace[i]);
+      if (distance <= bestDistance) [best, bestDistance] = [wire, distance];
+    }
   }
-  return null;
+  return best;
 }
 
 /** The waypoint of the selected wire under `at`. */
