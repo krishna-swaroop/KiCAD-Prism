@@ -244,8 +244,10 @@ export class SceneRenderer {
   /**
    * Pick at canvas pixel (x, y) across every asset: its key, renderer and
    * local hit. Each asset is picked into the shared target in turn, so an
-   * analytic hit (whose tags are pack-local) still names its board; boards
-   * that overlap on screen are resolved in placement order.
+   * analytic hit (whose tags are pack-local) still names its board. Depth is
+   * kept from one asset's pass to the next, so an asset only writes the pixel
+   * where it is nearer than every asset picked before it: the last hit is the
+   * front one (a part on a board, not the board under it).
    */
   pick(panel, x, y, optionsFor) {
     const operation = this.host.pickSerial.then(() => this.performPick(panel, x, y, optionsFor));
@@ -258,15 +260,19 @@ export class SceneRenderer {
     host.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
+    let front = null;
+    let first = true;
     for (const renderer of this.renderers) {
       if (renderer.occurrenceCount === 0) continue;
       const options = optionsFor(renderer);
       writeLayerOffsets(renderer, options);
       if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
       const encoder = this.device.createCommandEncoder();
+      const depth = { ...host.depthAttachment(true), depthLoadOp: first ? "clear" : "load", depthStoreOp: "store" };
+      first = false;
       const pass = encoder.beginRenderPass({
         colorAttachments: [{ view: host.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
-        depthStencilAttachment: host.depthAttachment(true),
+        depthStencilAttachment: depth,
       });
       setViewport(pass, panel.viewport, this.canvas);
       renderer.encodePick(pass, panel, options);
@@ -275,7 +281,7 @@ export class SceneRenderer {
       if (hit.kind === "analytic" || hit.occurrenceIndex >= 0) {
         // The read names a scene-wide occurrence; this asset's keys are local.
         const local = hit.occurrenceIndex - renderer.occurrenceBase;
-        return {
+        front = {
           ...hit,
           occurrenceKey: local >= 0 ? renderer.occurrenceKeys[local] ?? null : renderer.occurrenceKeys[0] ?? null,
           renderer,
@@ -283,7 +289,7 @@ export class SceneRenderer {
         };
       }
     }
-    return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
+    return front ?? { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
   }
 
   gpuMemoryBytes() {

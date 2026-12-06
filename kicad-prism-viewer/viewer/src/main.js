@@ -2342,8 +2342,9 @@ function handleSystemKey(event, key) {
     else if (cancelHarnessDrag()) { /* the harness drag is undone */ }
     else if (abortGizmoDrag()) { /* the drag is undone */ }
     else if (move.preview) cancelMove();
-    else if (move.enabled) setMoveMode(false);
-    else return false; // the 3D tab's Esc: clear the selection
+    // Something selected: the 3D tab's Esc deselects it; with nothing left, Esc leaves move mode.
+    else if (move.enabled && selectionKey() == null && !hasSystemSelection()) setMoveMode(false);
+    else return false;
     return true;
   }
   if (key === "m" && move.allowed) setMoveMode(!move.enabled);
@@ -2762,7 +2763,7 @@ function sharedPortMembers(token) {
     selectNet,
     selectFeature,
     selectComponent: selectComponentReference,
-    clearSelection,
+    clearSelection: deselect,
     anyEmphasis,
     showNetProbe: applyNetProbeVisibility,
     restoreVisibility: restoreViewVisibilityPrefs,
@@ -5136,6 +5137,20 @@ function clearSelection() {
   emitSelectionChange(null);
 }
 
+/**
+ * Deselect everything (Esc, or the host clearing its selection): the emphasis
+ * clearSelection drops, and in a system scene the selected body, stand-in or
+ * board too, which clearSelection keeps for the select functions that call it.
+ */
+function deselect() {
+  clearSelection();
+  if (!system) return;
+  system.bodyKey = null;
+  system.standInKey = null;
+  system.boardSelected = false;
+  retargetMove();
+}
+
 function selectionProperties(items) {
   return `<div class="selection-properties">${items.map(([label, value]) => `
     <div class="selection-property">
@@ -6051,7 +6066,7 @@ function handleKey(event) {
     event.preventDefault();
     openTab("search");
     searchControlsEl.querySelector("#entity-search").focus();
-  } else if (key === "escape") clearSelection();
+  } else if (key === "escape") deselect();
   else if (key === "i" && state.workspace === "pcb" && anyEmphasis()) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);

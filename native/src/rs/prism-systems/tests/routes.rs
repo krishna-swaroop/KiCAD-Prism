@@ -359,7 +359,8 @@ fn nodes_anchor_at_their_pose_and_dissolving_one_joins_the_routes() {
     close(&bundles[0]["routedMm"], 30.0);
     close(&bundles[1]["routedMm"], 58.4);
     close(&v["harnesses"][0]["wires"][0]["lengthMm"], 108.4);
-    // Without the node's pose neither bundle is anchored.
+    // Without its pose the node sits midway between the points it joins, so both bundles still
+    // route and follow the parts; no unplaced finding.
     let unposed = apply(
         &doc,
         json!([{ "op": "set-node-pose", "harness": "h1", "node": "n1", "pose": null }]),
@@ -367,7 +368,46 @@ fn nodes_anchor_at_their_pose_and_dissolving_one_joins_the_routes() {
     .unwrap();
     assert!(unposed["harnesses"][0]["nodes"][0].get("pose").is_none());
     let u = view(&unposed, &sources);
-    assert_eq!(u["harnesses"][0]["bundles"][0]["routedMm"], Value::Null);
+    let ub = &u["harnesses"][0]["bundles"];
+    let first = ub[0]["pointsMm"][0].as_array().unwrap().clone();
+    let last = ub[1]["pointsMm"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let node = ub[0]["pointsMm"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    for i in 0..3 {
+        close(
+            &node[i],
+            (first[i].as_f64().unwrap() + last[i].as_f64().unwrap()) / 2.0,
+        );
+    }
+    assert_eq!(
+        ub[1]["pointsMm"][0],
+        ub[0]["pointsMm"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    );
+    assert!(
+        !u["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "harness.unplaced")
+    );
     // Removing the breakout joins the two routes through its pose.
     let joined = apply(
         &doc,
@@ -385,6 +425,75 @@ fn nodes_anchor_at_their_pose_and_dissolving_one_joins_the_routes() {
         &view(&joined, &sources)["harnesses"][0]["bundles"][0]["routedMm"],
         88.4,
     );
+}
+
+#[test]
+fn an_unplaced_splice_follows_the_parts_it_joins() {
+    let split = json!([{ "op": "split-bundle", "harness": "h1", "bundle": "b1", "ids": ["b2", "b3"],
+        "node": { "id": "sp1", "kind": "splice", "name": "SP1" } }]);
+    let (doc, sources) = routed(split);
+    let at = |doc: &Value| {
+        let v = view(doc, &sources);
+        v["harnesses"][0]["bundles"][1]["pointsMm"][0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect::<Vec<f64>>()
+    };
+    let before = at(&doc);
+    let moved = apply(
+        &doc,
+        json!([{ "op": "set-pose", "id": "top", "pose": { "x": 40, "z": 90 } }]),
+    )
+    .unwrap();
+    let after = at(&moved);
+    // The top end moved by (40, 0, 40) from z 50; the splice, midway, by half of it.
+    assert!(
+        (after[0] - before[0] - 20.0).abs() < 1e-6 && (after[2] - before[2] - 20.0).abs() < 1e-6,
+        "{before:?} {after:?}"
+    );
+}
+
+#[test]
+fn an_unplaced_splice_sits_halfway_along_the_clear_route_round_a_board() {
+    // TOP under BASE: the straight midpoint is inside a board; the splice takes the route round.
+    let (doc, sources) = routed(json!([{ "op": "set-pose", "id": "top", "pose": { "z": -50 } }]));
+    let v = view(&doc, &sources);
+    let ends = v["harnesses"][0]["bundles"][0]["pointsMm"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let point = |p: &Value| -> [f64; 3] { [0, 1, 2].map(|i| p[i].as_f64().unwrap()) };
+    let mut path = vec![point(&ends[0])];
+    path.extend(suggestion(&v));
+    path.push(point(&ends[ends.len() - 1]));
+    let total: f64 = path.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let split = apply(
+        &doc,
+        json!([{ "op": "split-bundle", "harness": "h1", "bundle": "b1", "ids": ["b2", "b3"],
+        "node": { "id": "sp1", "kind": "splice", "name": "SP1" } }]),
+    )
+    .unwrap();
+    let sv = view(&split, &sources);
+    let at = point(&sv["harnesses"][0]["bundles"][1]["pointsMm"][0]);
+    // On the route, half its length from each end.
+    let mut walked = 0.0;
+    let mut on = None;
+    for w in path.windows(2) {
+        let (run, to) = (dist(w[0], w[1]), dist(w[0], at));
+        if (to + dist(at, w[1]) - run).abs() < 1e-6 {
+            on = Some(walked + to);
+            break;
+        }
+        walked += run;
+    }
+    let along = on.unwrap_or_else(|| panic!("{at:?} is not on {path:?}"));
+    assert!((along - total / 2.0).abs() < 1e-6, "{along} of {total}");
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 #[test]

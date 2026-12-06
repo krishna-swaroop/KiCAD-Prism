@@ -155,13 +155,25 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       });
     }
     for (const node of doc?.nodes ?? []) {
-      if (!node.pose) continue;
-      handles.push({ id: node.id, kind: "branch-point", positionMm: [node.pose.x, node.pose.y, node.pose.z],
-        selected: selected === `${h.id}/${node.id}` });
+      // A node the author hasn't placed sits where the engine put it: the shared end of its bundles.
+      const at = node.pose ? [node.pose.x, node.pose.y, node.pose.z] as [number, number, number] : derivedAt(h.bundles, node.id);
+      if (!at) continue;
+      handles.push({ id: node.id, kind: "branch-point", positionMm: at, selected: selected === `${h.id}/${node.id}` });
     }
     if (segments.length > 0 || handles.length > 0) out.push({ harness: h.id, segments, handles });
   }
   return out;
+}
+
+/** Where the engine anchored node `id`: the end its bundles share, else null. */
+function derivedAt(bundles: { a: string; b: string; pointsMm?: [number, number, number][] | null }[], id: string): [number, number, number] | null {
+  for (const bundle of bundles) {
+    const points = bundle.pointsMm;
+    if (!points?.length) continue;
+    if (bundle.a === id) return points[0];
+    if (bundle.b === id) return points[points.length - 1];
+  }
+  return null;
 }
 
 /** The bodies drawn with each model, by model key; bodies without a model (or a known one) draw nothing. */

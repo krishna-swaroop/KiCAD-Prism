@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import { Button } from "@/components/ui/button";
 import { useServerState } from "@/lib/server-state";
-import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
+import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
 import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence } from "./scene-descriptor";
@@ -53,6 +53,17 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     viewer.setMoveMode(mode === "move");
     viewer.setRouteMode(mode === "route");
   }), [element, mode]);
+  // The viewer leaves (or enters) move mode itself on Esc and M: the buttons follow.
+  useEffect(() => {
+    if (!element) return undefined;
+    const onMove = (event: CustomEvent<PrismSystemSceneMoveState>) => {
+      if (event.detail.phase !== "mode") return;
+      const on = event.detail.enabled;
+      setMode((now) => (on ? "move" : now === "move" ? null : now));
+    };
+    element.addEventListener("prism-semantic-viewer:move", onMove as EventListener);
+    return () => element.removeEventListener("prism-semantic-viewer:move", onMove as EventListener);
+  }, [element]);
   const body = scene.data ? bodyForSelection(scene.data, selected) : null;
   // The page's selection a click in the view made: the viewer already shows it (a net, a feature), so it is not sent back.
   const fromView = useRef<string | null | undefined>(undefined);

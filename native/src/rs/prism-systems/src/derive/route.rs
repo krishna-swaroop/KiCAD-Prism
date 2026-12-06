@@ -167,9 +167,9 @@ fn round(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
-/// Where a harness point sits in the root frame: an end at its connector's datum origin, a
-/// node at its pose.
-fn anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option<Vec3> {
+/// Where a harness point sits in the root frame by itself: an end at its connector's datum
+/// origin, a node at its pose.
+fn fixed_anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option<Vec3> {
     if let Some(end) = h.end(point) {
         let (occ, conn) = end.bound()?;
         return bodies.connector_origin(cx, occ, conn);
@@ -177,12 +177,111 @@ fn anchor(cx: &Context<'_>, bodies: &Bodies, h: &Harness, point: &str) -> Option
     h.node(point)?.pose.map(|p| [p.x, p.y, p.z])
 }
 
+/// The clearance search a derived node position may use: the bodies, the pathway network and
+/// the expansion budget shared with the bundles' suggestions.
+type Search<'s> = (&'s [Body], &'s super::pathways::Network, &'s mut usize);
+
+/// Every harness point that has a 3D position. A node the author has not placed follows the
+/// parts it joins whenever they move: between two placed points it sits halfway along the
+/// clear route between them (with `search`), else at the centroid of the placed points its
+/// bundles join, worked outward through chains of unplaced nodes. A pose the author sets wins.
+fn anchors(
+    cx: &Context<'_>,
+    bodies: &Bodies,
+    h: &Harness,
+    mut search: Option<Search<'_>>,
+) -> HashMap<String, Vec3> {
+    let mut at: HashMap<String, Vec3> = HashMap::new();
+    for point in h.bundles.iter().flat_map(|b| [b.a.as_str(), b.b.as_str()]) {
+        if !at.contains_key(point)
+            && let Some(p) = fixed_anchor(cx, bodies, h, point)
+        {
+            at.insert(point.to_owned(), p);
+        }
+    }
+    loop {
+        let found: Vec<(String, Vec3)> = h
+            .nodes
+            .iter()
+            .filter(|n| n.pose.is_none() && !at.contains_key(&n.id))
+            .filter_map(|node| {
+                derived(cx, bodies, h, &node.id, &at, search.as_mut()).map(|p| (node.id.clone(), p))
+            })
+            .collect();
+        if found.is_empty() {
+            return at;
+        }
+        at.extend(found);
+    }
+}
+
+/// Where unplaced node `id` sits, from the placed points its bundles join (see `anchors`).
+fn derived(
+    cx: &Context<'_>,
+    bodies: &Bodies,
+    h: &Harness,
+    id: &str,
+    at: &HashMap<String, Vec3>,
+    search: Option<&mut Search<'_>>,
+) -> Option<Vec3> {
+    let near: Vec<(&str, Vec3)> = h
+        .bundles
+        .iter()
+        .filter_map(|b| {
+            let other = if b.a == id {
+                &b.b
+            } else if b.b == id {
+                &b.a
+            } else {
+                return None;
+            };
+            at.get(other).map(|p| (other.as_str(), *p))
+        })
+        .collect();
+    if near.is_empty() {
+        return None;
+    }
+    let n = near.len() as f64;
+    let mean = [0, 1, 2].map(|i| near.iter().map(|(_, p)| p[i]).sum::<f64>() / n);
+    let along = match (near.as_slice(), search) {
+        ([(a, pa), (b, pb)], Some((boxes, network, budget))) => {
+            let (sa, sb) = (
+                search_anchor(cx, bodies, h, a, *pa),
+                search_anchor(cx, bodies, h, b, *pb),
+            );
+            clearance::suggest(&sa, &sb, boxes, network, budget).map(|route| {
+                let mut path = vec![*pa];
+                path.extend(route);
+                path.push(*pb);
+                halfway(&path)
+            })
+        }
+        _ => None,
+    };
+    Some(along.unwrap_or(mean))
+}
+
+/// The point halfway along a polyline by length.
+fn halfway(points: &[Vec3]) -> Vec3 {
+    let mut left = length(points) / 2.0;
+    for w in points.windows(2) {
+        let run = norm(sub(w[1], w[0]));
+        if run >= left && run > 0.0 {
+            let t = left / run;
+            return [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
+        }
+        left -= run;
+    }
+    points[points.len() - 1]
+}
+
 /// The points bundles join that have no 3D position, by name: an end whose occurrence is
 /// unplaced or whose connector has no datum, or a node with no pose.
 fn unplaced(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> Vec<String> {
+    let at = anchors(cx, bodies, h, None);
     let mut ids: Vec<&str> = Vec::new();
     for point in h.bundles.iter().flat_map(|b| [b.a.as_str(), b.b.as_str()]) {
-        if !ids.contains(&point) && anchor(cx, bodies, h, point).is_none() {
+        if !ids.contains(&point) && !at.contains_key(point) {
             ids.push(point);
         }
     }
@@ -270,11 +369,9 @@ pub(crate) fn routed(cx: &Context<'_>, bodies: &Bodies, h: &Harness) -> HashMap<
     let boxes = bodies.boxes(cx);
     let mut budget = clearance::EXPANSIONS;
     let network = super::pathways::Network::new(&cx.document.pathways);
+    let at = anchors(cx, bodies, h, Some((&boxes, &network, &mut budget)));
     for bundle in &h.bundles {
-        let (Some(a), Some(b)) = (
-            anchor(cx, bodies, h, &bundle.a),
-            anchor(cx, bodies, h, &bundle.b),
-        ) else {
+        let (Some(&a), Some(&b)) = (at.get(&bundle.a), at.get(&bundle.b)) else {
             continue;
         };
         let mut points = vec![a];
