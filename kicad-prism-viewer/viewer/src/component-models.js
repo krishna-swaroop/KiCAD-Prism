@@ -34,24 +34,32 @@ export function componentDraws(models, minInstances = MIN_INSTANCES) {
 /** A model at one placement, in the board frame, as the flattening loader produced it. */
 export function bake(primitive, placement) {
   const { rows, featureId, bounds } = placement;
-  const count = primitive.position.length / 3;
+  const srcPos = primitive.position;
+  const srcNorm = primitive.normal;
+  const srcObj = primitive.objectFeatureId;
+  const count = srcPos.length / 3;
   const position = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
   const objectFeatureId = new Uint32Array(count);
+  const r0 = rows[0], r1 = rows[1], r2 = rows[2], r3 = rows[3];
+  const r4 = rows[4], r5 = rows[5], r6 = rows[6], r7 = rows[7];
+  const r8 = rows[8], r9 = rows[9], r10 = rows[10], r11 = rows[11];
+  const fallbackId = featureId || 0;
   for (let index = 0; index < count; index += 1) {
     const at = index * 3;
-    const [x, y, z] = [primitive.position[at], primitive.position[at + 1], primitive.position[at + 2]];
-    const [nx, ny, nz] = [primitive.normal[at], primitive.normal[at + 1], primitive.normal[at + 2]];
-    let size = 0;
-    for (let axis = 0; axis < 3; axis += 1) {
-      const r = axis * 4;
-      position[at + axis] = rows[r] * x + rows[r + 1] * y + rows[r + 2] * z + rows[r + 3];
-      normal[at + axis] = rows[r] * nx + rows[r + 1] * ny + rows[r + 2] * nz;
-      size += normal[at + axis] ** 2;
-    }
-    size = Math.sqrt(size) || 1;
-    for (let axis = 0; axis < 3; axis += 1) normal[at + axis] /= size;
-    objectFeatureId[index] = primitive.objectFeatureId[index] || featureId || 0;
+    const x = srcPos[at], y = srcPos[at + 1], z = srcPos[at + 2];
+    const nx = srcNorm[at], ny = srcNorm[at + 1], nz = srcNorm[at + 2];
+    position[at] = r0 * x + r1 * y + r2 * z + r3;
+    position[at + 1] = r4 * x + r5 * y + r6 * z + r7;
+    position[at + 2] = r8 * x + r9 * y + r10 * z + r11;
+    const tnx = r0 * nx + r1 * ny + r2 * nz;
+    const tny = r4 * nx + r5 * ny + r6 * nz;
+    const tnz = r8 * nx + r9 * ny + r10 * nz;
+    const inv = 1 / (Math.hypot(tnx, tny, tnz) || 1);
+    normal[at] = tnx * inv;
+    normal[at + 1] = tny * inv;
+    normal[at + 2] = tnz * inv;
+    objectFeatureId[index] = srcObj[index] || fallbackId;
   }
   return {
     position,

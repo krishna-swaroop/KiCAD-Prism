@@ -601,7 +601,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                             active={activeSection === "visualizers"}
                             fill
                         >
-                            {projectId && (
+                            {projectId && (currentCommit || !branchesLoading) ? (
                                 <ErrorBoundary label="the visualizer" resetKeys={[projectId, viewerCommit]}>
                                     <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading visualizers...</div>}>
                                         <Visualizer
@@ -616,7 +616,9 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                                         />
                                     </Suspense>
                                 </ErrorBoundary>
-                            )}
+                            ) : projectId ? (
+                                <div className="p-6 text-sm text-muted-foreground">Loading visualizers...</div>
+                            ) : null}
                         </ProjectSectionPanel>
                     )}
 

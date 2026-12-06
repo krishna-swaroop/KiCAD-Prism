@@ -10,9 +10,6 @@ folder visibility and response shapes are the API's. ``governance`` decides
 which projects and tools an administrator has made reachable, and ``audit``
 records every finished call. Write tools never approve, publish or perform
 catalog QA; a step only a person may take is handed back as a URL.
-
-``AGENTS.md`` here maps the modules; ``.agents/skills/prism-mcp-tool`` is the
-procedure for adding a tool.
 """
 
 from __future__ import annotations

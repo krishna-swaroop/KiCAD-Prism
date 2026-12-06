@@ -138,37 +138,54 @@ export class SceneRenderer {
    * (visible layers and so on, as `Renderer.render` takes them); `layerOffsets`
    * there, when given, is that board's exploded-stackup offsets.
    */
-  render(panel, optionsFor) {
+  render(panel, optionsFor, { interactive = false } = {}) {
     const host = this.host;
     host.resize();
     const live = this.renderers.filter((renderer) => renderer.occurrenceCount > 0);
-    const options = new Map(live.map((renderer) => [renderer, optionsFor(renderer)]));
+    const options = new Map(live.map((renderer) => [renderer, { ...optionsFor(renderer), interactive: Boolean(interactive) }]));
     const viewport = clampedViewport(panel.viewport, this.canvas);
     for (const [renderer, value] of options) {
       writeLayerOffsets(renderer, value);
       // An analytic board draws through its own viewport, as the one-board path sets it.
       if (renderer.analytic) renderer.analytic.viewport = viewport;
     }
+    const useInteractive1x = Boolean(
+      interactive
+      && host.sampleCount > 1
+      && !this.tubes?.counts.segments
+      && (host.pickDepthView || host.pickDepth)
+      && live.every((renderer) => !renderer.meshOverlay?.shown && !renderer.relief?.ready && !renderer.analytic?.arrows),
+    );
+    const prevHostSamples = host.activeSampleCount;
+    const prevSamples = live.map((renderer) => renderer.activeSampleCount);
+    const activeSamples = useInteractive1x ? 1 : host.sampleCount;
+    host.activeSampleCount = activeSamples;
+    for (const renderer of live) renderer.activeSampleCount = activeSamples;
     const encoder = this.device.createCommandEncoder();
     const reads = live.filter((renderer) => renderer.encodeCull(encoder, panel));
     this.tubes?.encodeCompute(encoder);
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [host.colorAttachment(host.context.getCurrentTexture().createView())],
-      depthStencilAttachment: host.depthAttachment(),
-    });
-    setViewport(pass, panel.viewport, this.canvas);
     let triangles = 0;
     let draws = 0;
-    for (const renderer of live) {
-      const counted = renderer.encodeDraws(pass, panel, options.get(renderer));
-      triangles += counted.triangles;
-      draws += counted.draws;
+    try {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [host.colorAttachment(host.context.getCurrentTexture().createView())],
+        depthStencilAttachment: host.depthAttachment(),
+      });
+      setViewport(pass, panel.viewport, this.canvas);
+      for (const renderer of live) {
+        const counted = renderer.encodeDraws(pass, panel, options.get(renderer));
+        triangles += counted.triangles;
+        draws += counted.draws;
+      }
+      if (this.tubes?.counts.segments) {
+        triangles += this.tubes.draw(pass, panel.matrix, performance.now() / 1000);
+        draws += 1;
+      }
+      pass.end();
+    } finally {
+      host.activeSampleCount = prevHostSamples;
+      for (let i = 0; i < live.length; i += 1) live[i].activeSampleCount = prevSamples[i];
     }
-    if (this.tubes?.counts.segments) {
-      triangles += this.tubes.draw(pass, panel.matrix, performance.now() / 1000);
-      draws += 1;
-    }
-    pass.end();
     this.device.queue.submit([encoder.finish()]);
     for (const renderer of reads) renderer.readCullCounts();
     this.frameStats = { triangles: Math.round(triangles), draws };

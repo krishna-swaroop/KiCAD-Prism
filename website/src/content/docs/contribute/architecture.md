@@ -6,8 +6,8 @@ sidebar:
 ---
 
 This page is the map you need before changing a service boundary, a job, a
-storage path or a permission. It names the files to start from; the code and
-the scoped `AGENTS.md` files next to it have the details.
+storage path or a permission. It names the files to start from; the code has
+the details.
 
 ## Services
 
@@ -114,8 +114,7 @@ of each branch and every tag. Bundles are a cache rebuilt from Git.
 
 `native/` holds the Rust workspace: the KiCad parser, the bundle writer, the
 comparison engine, the artwork and vendor-file generators and the WebAssembly
-build the 3D viewer uses. Its contracts live in `native/contracts/`. Start at
-`native/AGENTS.md`.
+build the 3D viewer uses. Its contracts live in `native/contracts/`.
 
 ## Viewers
 
@@ -164,14 +163,6 @@ folder visibility as the web app. Tokens can never perform a sign-off. See
 - Signed catalog asset URLs are short-lived bearer capabilities.
 - The backend and workers clone repositories and run KiCad tools. Keep them,
   and PostgreSQL, off the public network.
-
-## Feature traces
-
-`AGENTS.md` in the repository root traces each main feature (import,
-design data, 3D, comparison, release build and publish, catalog, comments,
-trackers, variants, remote placement) from its API module to its frontend
-component. Read the trace for the feature you are changing, and the scoped
-`AGENTS.md` beside the code.
 
 ## Design records
 

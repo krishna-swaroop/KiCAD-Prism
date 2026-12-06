@@ -11,8 +11,7 @@ behavior.
 - Report bugs with the repository issue form.
 - Discuss large features, schema changes, API breaks, or workflow redesigns
   before implementation.
-- If you use a coding agent, start it at [AGENTS.md](AGENTS.md). The scoped maps
-  and task playbooks reduce repository-wide context loading; this contributing
+- If you use a coding agent, start it at [AGENTS.md](AGENTS.md); this contributing
   guide remains the authority for branch, test, and pull-request policy.
 - During an announced feature freeze, obtain maintainer approval before starting
   behavior, schema, API, or deployment-contract changes.
@@ -119,7 +118,7 @@ npm run build
 
 ### Native parser and design bundle (Rust)
 
-When `native/` changed (see `native/AGENTS.md`):
+When `native/` changed:
 
 ```bash
 cd native

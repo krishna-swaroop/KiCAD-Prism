@@ -27,7 +27,7 @@ LINK_TARGET = re.compile(r"\[[^\]]*\]\(([^)#\s]+)")
 
 # A path we should check: contains a slash or a known source extension, and no
 # spaces or glob characters.
-SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".md", ".yml", ".yaml", ".json", ".conf", ".sh"}
+SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".md", ".yml", ".yaml", ".json", ".conf", ".sh", ".rs", ".toml", ".mjs", ".js", ".tsp"}
 SKIP_PREFIXES = ("http://", "https://", "mailto:", "#")
 CANONICAL_SKILLS = REPO / ".agents" / "skills"
 CLAUDE_SKILLS = REPO / ".claude" / "skills"
@@ -92,7 +92,22 @@ def resolve(doc: Path, token: str) -> Path | None:
             continue
         if candidate.exists():
             return candidate
+    if "/" not in bare.rstrip("/"):
+        # A bare file name in an area map names a file somewhere in that area.
+        for match in doc.parent.rglob(bare):
+            if "node_modules" not in match.parts:
+                return match
+    if build_output(bare):
+        return REPO / bare
     return None
+
+
+def build_output(bare: str) -> bool:
+    """A path a build writes: git ignores it, so it is absent from a clean checkout."""
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "--no-index", bare], cwd=REPO, capture_output=True
+    )
+    return result.returncode == 0
 
 
 def skill_metadata(path: Path) -> dict[str, str]:

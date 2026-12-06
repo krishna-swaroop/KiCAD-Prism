@@ -1,4 +1,8 @@
-import { CameraController } from "./camera.js";
+import {
+  CameraController,
+  DEFAULT_NAVIGATION_SENSITIVITY,
+  clampNavigationSensitivity,
+} from "./camera.js";
 import { BomViewer } from "./bom-viewer.js";
 import {
   boardRole,
@@ -30,8 +34,8 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
-import { componentDraws } from "./component-models.js";
-import { loadGltf, loadGltfModels } from "./gltf-loader.js";
+import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
+import { loadGltf } from "./gltf-loader.js";
 import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
   AXES, DEFAULT_MOVE_SNAP, axisAmount, canonicalPose, localAxes, moveDescriptor, moveTarget, normalizeMoveSnap, perpendicular,
@@ -52,7 +56,7 @@ import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
 import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPack } from "./analytic-pack.js";
 import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
-import { hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
+import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
@@ -98,6 +102,7 @@ let fallbackEl;
 let labelsEl;
 let schematicLabelsEl;
 let gizmo;
+let navGizmoEl;
 let selectionCardEl;
 let primaryHeadingEl;
 let primaryDescriptionEl;
@@ -132,6 +137,7 @@ function resolveDom(root = document) {
   labelsEl = query("#panel-labels");
   schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
+  navGizmoEl = query("#nav-gizmo");
   selectionCardEl = query("#selection-card");
   primaryHeadingEl = query("#primary-heading");
   primaryDescriptionEl = query("#primary-description");
@@ -155,6 +161,26 @@ const BOARD_LAYERS = Object.freeze([
   { role: "paste", side: "back", name: "B.Paste" },
 ]);
 const BOARD_LAYER_COLORS = { soldermask: "#1f6b45", silkscreen: "#f2f2f2", paste: "#a0a3a8" };
+
+const NAVIGATION_SENSITIVITY_STORAGE_KEY = "prism.3d.navigationSensitivity";
+
+function readStoredNavigationSensitivity() {
+  try {
+    const raw = globalThis.localStorage?.getItem(NAVIGATION_SENSITIVITY_STORAGE_KEY);
+    if (raw == null) return DEFAULT_NAVIGATION_SENSITIVITY;
+    return clampNavigationSensitivity(raw);
+  } catch {
+    return DEFAULT_NAVIGATION_SENSITIVITY;
+  }
+}
+
+function writeStoredNavigationSensitivity(value) {
+  try {
+    globalThis.localStorage?.setItem(NAVIGATION_SENSITIVITY_STORAGE_KEY, String(value));
+  } catch {
+    // Storage may be unavailable in private browsing or headless contexts.
+  }
+}
 
 function initialState() {
   return {
@@ -180,6 +206,7 @@ function initialState() {
     /** Snapshot of showBoard taken when entering Isolate (I); restored on exit. */
     preIsolationShowBoard: null,
     separation: 0,
+    navigationSensitivity: readStoredNavigationSensitivity(),
     dragging: false,
     dragMode: "orbit",
     lastX: 0,
@@ -415,6 +442,7 @@ function disposeRuntimeResources() {
     board.renderer = null;
   }
   releaseAnalytic();
+  terminateGltfDecodeWorker();
   board.renderer?.dispose?.();
   board.renderer = null;
   schematicRenderer = null;
@@ -435,6 +463,17 @@ function beginViewerSession() {
   resetObject(compareTransition, initialCompareTransition());
   resetObject(schematicScene, initialSchematicScene());
   gizmoHits = [];
+  gizmoHover = null;
+  gizmoSphereHover = false;
+  gizmoDragging = false;
+  lastGizmoAzimuth = NaN;
+  lastGizmoPolar = NaN;
+  lastGizmoKey = "";
+  lastFrameInputs = null;
+  lastRender.at = 0;
+  lastRender.movedAt = 0;
+  lastRender.interactive = false;
+  lastRender.key = "";
   camera = null;
   panel = null;
   compareOffsets = new Map();
@@ -449,8 +488,11 @@ function disposeViewerSession(token) {
 }
 
 function scheduleFrame(token) {
-  if (token !== activeViewerToken) return;
-  animationFrameId = requestAnimationFrame((now) => frame(now, token));
+  if (token !== activeViewerToken || animationFrameId) return;
+  animationFrameId = requestAnimationFrame((now) => {
+    animationFrameId = 0;
+    frame(now, token);
+  });
 }
 
 function viewerSessionActive(token) {
@@ -743,6 +785,10 @@ async function fetchAssetBytesOnce(url, b) {
 async function openAnalyticSource(b, token, performanceTimings) {
   const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
+  // Start downloading and streaming-compiling the analytic WASM immediately
+  // in parallel with board.kmpack and stackup.json instead of waiting until
+  // board.kmpack finishes downloading.
+  void compiledWasm(analyticWasmUrl());
   let started = performance.now();
   const [bytes, stackup] = await Promise.all([
     fetchAssetBytes(assets.analytic_pack, b),
@@ -969,6 +1015,7 @@ export async function mountSystemViewer(options = {}) {
   // No board is selected yet: an empty one stands in until a pick picks one.
   board = createBoard({ key: "" });
   camera = new CameraController([-0.1, -0.1, -0.01, 0.1, 0.1, 0.01]);
+  camera.setNavigationSensitivity(state.navigationSensitivity);
   renderControls();
   bindInteractions();
   bindPanelTabs();
@@ -1436,7 +1483,8 @@ function frameSystem(now, token) {
     : selectedModelOccurrence());
   // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
   if (systemFrameNeedsRender(now, inputs, emphasis)) {
-    system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now));
+    system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
+    system.scene.host?.prewarmInteractive?.();
     drawGizmo();
     updateSystemLabels();
   }
@@ -2617,7 +2665,7 @@ function updateSystemLabels() {
 // SB2-30a: a frame draws only when something it shows changed: the renderers'
 // version (placements, moves, components and parts loading all bump it), the
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
-const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0 };
+const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
 
 function systemFrameNeedsRender(now, inputs, emphasis) {
   const matrix = panel.matrix;
@@ -2628,15 +2676,20 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       break;
     }
   }
-  // A new scene (another system, or the same one reloaded) always draws its first frame.
+  // A new scene (another system, or the same one reloaded) always draws its first frame at full quality.
+  let sceneReset = false;
   if (lastSystemRender.scene !== system.scene) {
     lastSystemRender.scene = system.scene;
+    sceneReset = true;
     moved = true;
   }
   if (moved) {
+    const interactive = !sceneReset && lastSystemRender.at > 0;
     lastSystemRender.matrix.set(matrix);
     lastSystemRender.key = "";
     lastSystemRender.at = now;
+    if (interactive) lastSystemRender.movedAt = now;
+    lastSystemRender.interactive = interactive;
     return true;
   }
   const parts = [
@@ -2672,8 +2725,11 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
-  const stale = changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
+  const settleDue = lastSystemRender.interactive && now - lastSystemRender.movedAt >= INTERACTIVE_SETTLE_MS;
+  const stale = settleDue || changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
+  const keepInteractive = lastSystemRender.interactive && !settleDue && state.dragging;
+  lastSystemRender.interactive = keepInteractive;
   lastSystemRender.key = key;
   lastSystemRender.at = now;
   return true;
@@ -2731,6 +2787,7 @@ function sharedPortMembers(token) {
     setRealisticColors,
     setBoardLayerVisible,
     setSeparation,
+    setNavigationSensitivity,
     showNetLayers,
   };
 }
@@ -2772,6 +2829,7 @@ function pcbViewState() {
     showPlaceholders: state.showPlaceholders,
     realisticColors: state.realisticColors,
     separation: system ? system.separation.get(selectedBoardKey()) || 0 : state.separation,
+    navigationSensitivity: state.navigationSensitivity,
     isolateNet: state.isolateNet,
     hasNet: Boolean(state.activeNetId) || anyEmphasis(),
     // SB2-31e: a layer section per placed board, and the placement holding the selection.
@@ -2956,6 +3014,17 @@ async function indexBoardScene(b, token, performanceTimings = {}) {
 
 async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   const bootStarted = performance.now();
+  // Start fetching components.glb in parallel with analytic_pack, WASM compile,
+  // and WebGPU pipeline prewarm on machines with >4 GB RAM; on <=4 GB devices,
+  // defer the raw GLB fetch until analytic lowering completes to cap peak RAM.
+  const componentsAssetPath = board.semanticGeometry.assets?.components_glb;
+  const lowRamDevice =
+    typeof navigator !== "undefined"
+    && typeof navigator.deviceMemory === "number"
+    && navigator.deviceMemory <= 4;
+  const prefetchedComponents = componentsAssetPath && !board.deferComponents && !lowRamDevice
+    ? fetchAssetBytes(componentsAssetPath, board).catch(() => null)
+    : null;
   // An analytic board's renderer starts at once and its pipelines compile
   // while the pack is fetched, opened and lowered (V2a), not at the first frame.
   const early = board.semanticGeometry.analytic
@@ -2985,6 +3054,7 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   if (!viewerSessionActive(token)) return;
   board.scene.runtimeBounds = boardBounds || runtimeBoundsFromGltf(board.scene.manifest.bbox);
   camera = new CameraController(board.scene.runtimeBounds);
+  camera.setNavigationSensitivity(state.navigationSensitivity);
   if (legacyWorkspacesEnabled) {
     await loadSchematicWorld(token);
     if (!viewerSessionActive(token)) return;
@@ -3007,14 +3077,16 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
     "semantic-ready": "WebGPU semantic glTF active",
   };
   statusEl.textContent = stageLabels[board.viewerReadiness.stage] || "Loading 3D assets";
+  // Progressive reveal: render the analytic PCB immediately on first frame and
+  // stream 3D components in asynchronously (decoded off the main thread in a worker).
+  scheduleFrame(token);
   if (board.semanticGeometry.assets?.components_glb && !board.deferComponents) {
     const componentsStarted = performance.now();
-    // An analytic board shows once, whole: board and parts together (V2a).
-    const components = loadComponents(token);
-    if (board.analytic) await components.catch(() => {});
+    const components = loadComponents(token, board, prefetchedComponents);
     void components.then(() => {
       if (!viewerSessionActive(token)) return;
       addFootprintPlaceholders(boardBounds);
+      board.renderer?.invalidate?.();
       onPerformanceEvent?.({
         schema: "prism.semantic_viewer_performance.a0",
         milestone: "components-loaded",
@@ -3022,11 +3094,10 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
         elapsed_ms: performance.now() - componentsStarted,
         bytes_loaded: board.loadedBytes,
       });
-    });
+    }).catch(() => {});
   } else {
     addFootprintPlaceholders(boardBounds);
   }
-  scheduleFrame(token);
   started = performance.now();
   await new Promise((resolve) => requestAnimationFrame(resolve));
   performanceTimings.first_frame_wait_ms = performance.now() - started;
@@ -3243,10 +3314,11 @@ function isInnerCopperLayer(layerId, b = board) {
 // pixels per runtime unit at unit distance (perspective) or flat (orthographic).
 function cameraLod(viewportHeight, orthographic) {
   const { back } = camera.basis();
+  const useOrtho = Boolean(orthographic || camera.orthographic);
   return {
     eye: add(camera.focus, scale(back, camera.distance)),
-    orthographic,
-    pixelScale: orthographic
+    orthographic: useOrtho,
+    pixelScale: useOrtho
       ? viewportHeight / Math.max(1e-9, camera.orthoScale)
       : viewportHeight / 2 / Math.tan(camera.fov / 2),
   };
@@ -3336,15 +3408,24 @@ function pasteLayerId(primitive, b = board) {
   return pasteLayerIdFor(primitive, b.scene.copperLayers);
 }
 
-async function loadComponents(token = activeViewerToken, b = board) {
+async function loadComponents(token = activeViewerToken, b = board, prefetchedBytes = null) {
   const path = b.semanticGeometry.assets?.components_glb;
   if (!path || b.scene.componentTier !== "idle") return;
   b.scene.componentTier = "loading";
-  let loaded;
+  let decoded;
   try {
-    loaded = await loadGltfModels(new URL(path, location.href).toString(), {
+    const url = new URL(path, location.href).toString();
+    const bytes = (prefetchedBytes ? await prefetchedBytes : null)
+      || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
+        if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+        return res.arrayBuffer();
+      })));
+    if (!viewerSessionActive(token)) {
+      b.scene.componentTier = "idle";
+      return;
+    }
+    decoded = await decodeComponentGlbBytes(bytes, {
       componentFeatures: b.scene.componentFeatures,
-      fetchBytes: assetFetcher(b),
       zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
     });
   } catch (error) {
@@ -3361,7 +3442,7 @@ async function loadComponents(token = activeViewerToken, b = board) {
     b.scene.componentTier = "idle";
     return;
   }
-  const draws = componentDraws(loaded.models);
+  const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
   // SB2-87: the upload waits its turn (per-frame cap); the tier stays "loading" meanwhile.
   await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
     .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
@@ -3374,16 +3455,14 @@ async function loadComponents(token = activeViewerToken, b = board) {
   // Only consecutive failures count toward the retry cap.
   b.scene.componentFailures = 0;
   b.scene.componentRetryAt = 0;
-  b.loadedBytes += loaded.byteLength;
-  for (const model of loaded.models) {
-    for (const placement of model.placements) {
-      const component = b.scene.componentFeatures.get(placement.designator);
-      if (component) mergeFeatureBounds(component.featureId, placement.bounds, b);
-    }
+  b.loadedBytes += byteLength;
+  for (const [designator, bounds] of featureBounds || []) {
+    const component = b.scene.componentFeatures.get(designator);
+    if (component) mergeFeatureBounds(component.featureId, bounds, b);
   }
   // A reference whose GLB has two top-level model nodes is an
   // alternate-footprint pair; the group builder keeps it visible.
-  for (const [designator, count] of loaded.componentNodeCounts || []) {
+  for (const [designator, count] of componentNodeCounts || []) {
     b.scene.componentModelCounts.set(designator, count);
   }
   // A hidden set that arrived before the models were counted treated
@@ -3607,6 +3686,14 @@ function frame(now, token = activeViewerToken) {
     return;
   }
   if (token !== activeViewerToken || !board.renderer || !camera) return;
+  // Pause WebGPU rendering while the 3D tab is hidden (after the initial frame
+  // has populated lastFrameInputs for any inset views) so hidden tabs consume
+  // zero GPU and negligible CPU.
+  if (!viewerIsActive() && lastFrameInputs) {
+    lastFrame = now;
+    scheduleFrame(token);
+    return;
+  }
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
   if (state.workspace === "schematic" && schematicRenderer) {
@@ -3681,6 +3768,7 @@ function frame(now, token = activeViewerToken) {
   lastFrameInputs = inputs;
   if (frameNeedsRender(now, inputs)) {
     board.renderer.render(inputs);
+    board.renderer.prewarmInteractive?.();
     drawGizmo();
     updateLayerLabels();
     // IN-60: what the main view shows changed; insets showing it redraw.
@@ -3697,6 +3785,7 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
+const INTERACTIVE_SETTLE_MS = 24;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
@@ -3780,7 +3869,7 @@ function highlightPingAge(now, litNets) {
   }
   return (now - highlightPing.at) / 1000;
 }
-const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0 };
+const lastRender = { key: "", matrix: new Float32Array(16), tiles: null, at: 0, movedAt: 0, interactive: false };
 
 // --- IN-60/IN-61: inset views ------------------------------------------
 //
@@ -3856,7 +3945,7 @@ function renderInsetView(target, view, key = "inset") {
       height: insetGpu.height,
     },
     insetPanel,
-    { ...lastFrameInputs, panels: [insetPanel], visibleTileIds },
+    { ...lastFrameInputs, panels: [insetPanel], visibleTileIds, interactive: false },
   );
   if (target.width !== width) target.width = width;
   if (target.height !== height) target.height = height;
@@ -3878,10 +3967,16 @@ function frameNeedsRender(now, inputs) {
     }
   }
   if (moved) {
+    // Use interactive motion LOD (1x MSAA + barrel/skirt LOD) during active 3D
+    // camera motion, never on the initial landing frame.
+    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode;
+    inputs.interactive = interactive;
     // While the camera moves nothing else needs comparing.
     lastRender.matrix.set(matrix);
     lastRender.key = "";
     lastRender.at = now;
+    if (interactive) lastRender.movedAt = now;
+    lastRender.interactive = interactive;
     return true;
   }
   const key = [
@@ -3912,11 +4007,18 @@ function frameNeedsRender(now, inputs) {
     : Boolean(meshPulse || inputs.selectedFeatureId);
   // A highlight only pulses (a 2 s period): 30 frames a second show it smoothly.
   const pulseDue = animating && now - lastRender.at >= PULSE_FRAME_MS;
-  const stale = pulseDue
+  const settleDue = lastRender.interactive && now - lastRender.movedAt >= INTERACTIVE_SETTLE_MS;
+  const stale = settleDue
+    || pulseDue
     || key !== lastRender.key
     || !sameSet(inputs.visibleTileIds, lastRender.tiles)
     || now - lastRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
+  // Once the camera stops moving (even if the pointer is held still), snap
+  // back to full 4x MSAA analytical quality immediately on the next frame.
+  const keepInteractive = lastRender.interactive && !settleDue && state.dragging && state.mode === "3d" && !inputs.compareMode;
+  inputs.interactive = keepInteractive;
+  lastRender.interactive = keepInteractive;
   lastRender.key = key;
   // The tile set is replaced, never mutated, so keeping the reference is enough.
   lastRender.tiles = inputs.visibleTileIds;
@@ -4173,6 +4275,9 @@ function renderControls() {
     </div>
     <label class="control-field range-field"><span>Stackup separation</span>
       <input id="separation" type="range" min="0" max="1" step="0.002">
+    </label>
+    <label class="control-field range-field"><span>Pan &amp; orbit sensitivity</span>
+      <input id="navigation-sensitivity" type="range" min="0.2" max="2" step="0.05">
     </label>`;
   refreshControls();
   bindControlEvents();
@@ -4575,6 +4680,8 @@ function refreshControls() {
   viewControlsEl.querySelector("#show-board").checked = state.showBoard;
   viewControlsEl.querySelector("#show-components").checked = state.showComponents;
   viewControlsEl.querySelector("#separation").value = state.separation;
+  const navSensInput = viewControlsEl.querySelector("#navigation-sensitivity");
+  if (navSensInput) navSensInput.value = state.navigationSensitivity;
   const list = layersEl.querySelector(".layer-list");
   const selected = state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers;
   list.innerHTML = board.scene.copperLayers.map((layer, index) => `
@@ -4609,6 +4716,7 @@ function setLayerVisible(layerId, visible, placementKey = null) {
   }
   if (state.mode === "3d") {
     visible ? board.visible3dLayers.add(layerId) : board.visible3dLayers.delete(layerId);
+    board.renderer?.invalidate?.();
   } else {
     const target = new Set(board.desiredCompareLayers);
     visible ? target.add(layerId) : target.delete(layerId);
@@ -4639,7 +4747,8 @@ function applyLayerPreset(preset, placementKey = null) {
       || (preset === "inner" && index > 0 && index < board.scene.copperLayers.length - 1);
     if (include) target.add(Number(layer.id));
   }
-  if (state.mode !== "3d") beginCompareLayerTransition(target);
+  if (state.mode === "3d") board.renderer?.invalidate?.();
+  else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -4718,6 +4827,16 @@ function setSeparation(value, placementKey = null) {
   notifyViewStateChange();
 }
 
+function setNavigationSensitivity(value) {
+  const next = clampNavigationSensitivity(value);
+  state.navigationSensitivity = next;
+  camera?.setNavigationSensitivity(next);
+  writeStoredNavigationSensitivity(next);
+  const input = viewControlsEl?.querySelector("#navigation-sensitivity");
+  if (input) input.value = next;
+  notifyViewStateChange();
+}
+
 function bindControlEvents() {
   (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => button.addEventListener("click", () => {
     setViewMode(button.dataset.mode);
@@ -4733,6 +4852,9 @@ function bindControlEvents() {
   });
   viewControlsEl.querySelector("#separation").addEventListener("input", (event) => {
     setSeparation(event.target.value);
+  });
+  viewControlsEl.querySelector("#navigation-sensitivity")?.addEventListener("input", (event) => {
+    setNavigationSensitivity(event.target.value);
   });
   searchControlsEl.querySelector("#clear-selection").addEventListener("click", clearSelection);
   searchControlsEl.querySelector("#isolate-net").addEventListener("click", () => {
@@ -4772,7 +4894,8 @@ function showNetLayers() {
   for (const layer of board.scene.copperLayers) {
     if (names.has(layer.name)) target.add(Number(layer.id));
   }
-  if (state.mode !== "3d") beginCompareLayerTransition(target);
+  if (state.mode === "3d") board.renderer?.invalidate?.();
+  else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -5363,6 +5486,19 @@ function frameSelection() {
   }
 }
 
+function cursorNdc(event) {
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, rect.width || canvas.clientWidth || 1);
+  const height = Math.max(1, rect.height || canvas.clientHeight || 1);
+  const ndcX = ((event.clientX - rect.left) / width) * 2 - 1;
+  const ndcY = 1 - ((event.clientY - rect.top) / height) * 2;
+  return { ndcX, ndcY, width, height };
+}
+
+function activeBoardBounds() {
+  return system ? (system.bounds || sceneRuntimeBounds()) : sceneRuntimeBounds();
+}
+
 function bindInteractions() {
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
@@ -5389,6 +5525,12 @@ function bindInteractions() {
       || event.button !== 0
         ? "pan"
         : "orbit";
+    if (state.dragMode === "orbit" && camera) {
+      const { ndcX, ndcY, width, height } = cursorNdc(event);
+      camera.beginOrbitPivot(ndcX, ndcY, width, height, state.mode === "layer", activeBoardBounds());
+    } else {
+      camera?.clearOrbitPivot?.();
+    }
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
@@ -5413,6 +5555,7 @@ function bindInteractions() {
       return;
     }
     state.dragging = false;
+    camera?.clearOrbitPivot?.();
     canvas.releasePointerCapture(event.pointerId);
     if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) {
       if (system) system.harnessClick = null;
@@ -5433,6 +5576,7 @@ function bindInteractions() {
   canvas.addEventListener("pointercancel", () => {
     cancelHarnessDrag();
     state.dragging = false;
+    camera?.clearOrbitPivot?.();
     if (system) system.harnessClick = null;
   });
   canvas.addEventListener("dblclick", async (event) => {
@@ -5440,15 +5584,32 @@ function bindInteractions() {
     // A double-click on a tube is still a harness gesture, never a board pick.
     if (system && tubeAt(event)) return;
     await pickAt(event);
-    frameSelection();
+    if (state.selectedFeatureId || state.activeNetId) frameSelection();
+    else camera?.frame(activeBoardBounds());
   });
   canvas.addEventListener("wheel", (event) => {
+    if (!camera) return;
     if (system) system.framed = true;
     event.preventDefault();
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY) * 0.4) {
-      camera.pan(-event.deltaX, 0, canvas.clientHeight, state.mode === "layer");
+    const isOrtho = state.mode === "layer";
+    const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, canvas.clientHeight) : 1;
+    const dx = event.deltaX * modeScale;
+    const dy = event.deltaY * modeScale;
+    const { ndcX, ndcY, width, height } = cursorNdc(event);
+    const bounds = activeBoardBounds();
+    const planeZ = bounds ? (bounds[2] + bounds[5]) * 0.5 : 0;
+    // Trackpad pinch-to-zoom arrives with ctrlKey and small deltaY: zoom smoothly toward cursor.
+    if (event.ctrlKey) {
+      camera.dollyAt(dy * 3.5, ndcX, ndcY, width, height, isOrtho, planeZ);
+      return;
+    }
+    // Shift + wheel or horizontal/diagonal two-finger trackpad swipe pans both axes cleanly.
+    if (event.shiftKey || (Math.abs(dx) > 0.5 && Math.abs(dx) > Math.abs(dy) * 0.35)) {
+      const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
+      const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
+      camera.pan(panX, panY, canvas.clientHeight, isOrtho);
     } else {
-      camera.dolly(event.deltaY, state.mode === "layer");
+      camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ);
     }
   }, { passive: false });
   window.addEventListener("keydown", handleKey);
@@ -5559,6 +5720,7 @@ function switchWorkspace(workspace) {
     stackupWorkspaceViewEl.hidden = !stackup;
   }
   gizmo.hidden = schematic || bom || stackup;
+  if (navGizmoEl) navGizmoEl.hidden = schematic || bom || stackup;
   labelsEl.hidden = schematic || bom || stackup;
   if (schematicLabelsEl) schematicLabelsEl.hidden = !schematic;
   
@@ -5893,8 +6055,9 @@ function handleKey(event) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);
   }
-  else if (key === "home") camera.frame(system ? system.bounds || sceneRuntimeBounds() : sceneRuntimeBounds());
+  else if (key === "home") camera.frame(activeBoardBounds());
   else if (key === "`") setStatsOverlay(!state.showStats);
+  else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
   else if (key === "f") camera.flip();
   else if (key === "r") camera.rotateZ(event.shiftKey ? -1 : 1);
@@ -5927,82 +6090,301 @@ function openTab(tab) {
   });
 }
 
+let lastGizmoAzimuth = NaN;
+let lastGizmoPolar = NaN;
+let lastGizmoKey = "";
+let gizmoHover = null;
+let gizmoSphereHover = false;
+let gizmoDragging = false;
+
+const GIZMO_CSS_SIZE = 96;
+const GIZMO_VIEW_NAMES = {
+  "x:1": "Right (+X)",
+  "x:-1": "Left (-X)",
+  "y:1": "Back (+Y)",
+  "y:-1": "Front (-Y)",
+  "z:1": "Top (+Z)",
+  "z:-1": "Bottom (-Z)",
+};
+
+function toggleProjectionMode() {
+  if (!camera || state.mode === "layer") return;
+  camera.setOrthographic(!camera.orthographic);
+}
+
 function drawGizmo() {
-  const context = gizmo.getContext("2d");
-  context.clearRect(0, 0, gizmo.width, gizmo.height);
-  const center = [gizmo.width / 2, gizmo.height / 2];
+  if (!gizmo || !camera) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const backing = Math.round(GIZMO_CSS_SIZE * dpr);
+  const hoverKey = gizmoHover ? `${gizmoHover.axis}:${gizmoHover.sign}` : "";
+  const key = `${dpr}|${hoverKey}|${gizmoSphereHover ? 1 : 0}|${gizmoDragging ? 1 : 0}`;
+  if (
+    camera.azimuth === lastGizmoAzimuth
+    && camera.polar === lastGizmoPolar
+    && gizmo.width === backing
+    && gizmo.height === backing
+    && key === lastGizmoKey
+  ) {
+    return;
+  }
+  if (gizmo.width !== backing || gizmo.height !== backing) {
+    gizmo.width = backing;
+    gizmo.height = backing;
+  }
+  lastGizmoAzimuth = camera.azimuth;
+  lastGizmoPolar = camera.polar;
+  lastGizmoKey = key;
+
+  const ctx = gizmo.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, GIZMO_CSS_SIZE, GIZMO_CSS_SIZE);
+
+  const cx = GIZMO_CSS_SIZE / 2;
+  const cy = GIZMO_CSS_SIZE / 2;
+  const arm = 31;
+
+  // Blender-style translucent orbit sphere backdrop (subtle at rest, emphasized on hover/drag).
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.fillStyle = gizmoDragging
+    ? "rgba(15, 23, 42, 0.42)"
+    : gizmoSphereHover
+      ? "rgba(15, 23, 42, 0.28)"
+      : "rgba(15, 23, 42, 0.14)";
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = gizmoDragging || gizmoSphereHover
+    ? "rgba(226, 232, 240, 0.34)"
+    : "rgba(148, 163, 184, 0.22)";
+  ctx.stroke();
+
   const basis = camera.basis();
   const worldAxes = [
-    { axis: "x", label: "X", color: "#e23838", vector: [1, 0, 0] },
-    { axis: "y", label: "Y", color: "#2dbd50", vector: [0, 1, 0] },
-    { axis: "z", label: "Z", color: "#3157d5", vector: [0, 0, 1] },
+    { axis: "x", label: "X", color: "#ef4444", vector: [1, 0, 0] },
+    { axis: "y", label: "Y", color: "#22c55e", vector: [0, 1, 0] },
+    { axis: "z", label: "Z", color: "#3b82f6", vector: [0, 0, 1] },
   ];
   const endpoints = [];
   for (const axis of worldAxes) {
     for (const sign of [-1, 1]) {
       const vector = axis.vector.map((value) => value * sign);
-      const projected = [
-        dot3(vector, basis.right),
-        -dot3(vector, basis.up),
-        dot3(vector, basis.back),
-      ];
+      // depth = dot(vector, basis.back): +1 closest to camera, -1 farthest from camera.
+      const px = dot3(vector, basis.right);
+      const py = -dot3(vector, basis.up);
+      const pz = dot3(vector, basis.back);
       endpoints.push({
         ...axis,
         sign,
-        depth: projected[2],
-        point: [center[0] + projected[0] * 34, center[1] + projected[1] * 34],
+        depth: pz,
+        point: [cx + px * arm, cy + py * arm],
       });
     }
   }
-  for (const axis of worldAxes) {
-    const positive = endpoints.find((item) => item.axis === axis.axis && item.sign === 1);
-    context.strokeStyle = axis.color;
-    context.lineWidth = 2.4;
-    context.beginPath();
-    context.moveTo(...center);
-    context.lineTo(...positive.point);
-    context.stroke();
-  }
+
+  // True back-to-front painter's order: draw farthest (smallest depth) first, closest last.
+  const ordered = endpoints.sort((a, b) => a.depth - b.depth);
+  let drewOrigin = false;
+  const drawOrigin = () => {
+    if (drewOrigin) return;
+    drewOrigin = true;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(226, 232, 240, 0.72)";
+    ctx.fill();
+  };
+
   gizmoHits = [];
-  for (const endpoint of endpoints.sort((a, b) => b.depth - a.depth)) {
-    const front = endpoint.sign === 1;
-    const radius = front ? 13 : 9;
-    context.beginPath();
-    context.arc(endpoint.point[0], endpoint.point[1], radius, 0, Math.PI * 2);
-    context.fillStyle = front ? endpoint.color : `${endpoint.color}66`;
-    context.fill();
-    context.lineWidth = 2;
-    context.strokeStyle = darken(endpoint.color, front ? 0.45 : 0.58);
-    context.stroke();
-    if (front) {
-      context.fillStyle = "#07101c";
-      context.font = "700 13px system-ui";
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.fillText(endpoint.label, endpoint.point[0], endpoint.point[1] + 0.5);
+  for (const ep of ordered) {
+    if (ep.depth >= 0) drawOrigin();
+    const front = ep.sign === 1;
+    const hovered = Boolean(gizmoHover && gizmoHover.axis === ep.axis && gizmoHover.sign === ep.sign);
+    const depthMix = clamp((ep.depth + 1) * 0.5, 0, 1); // 0 far .. 1 near
+    const radius = (front ? 10.5 : 8.2) + (hovered ? 1.4 : 0);
+
+    // Draw axis stem from origin to knob edge (solid for positive, subtle for negative when facing forward/hovered).
+    const dx = ep.point[0] - cx;
+    const dy = ep.point[1] - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > radius * 0.5 && (front || hovered || ep.depth > 0.1)) {
+      const stop = Math.max(0, dist - radius + 1);
+      const ex = cx + (dx / dist) * stop;
+      const ey = cy + (dy / dist) * stop;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(ex, ey);
+      ctx.lineCap = "round";
+      ctx.strokeStyle = ep.color;
+      ctx.lineWidth = front ? (hovered ? 2.8 : 2.3) : 1.4;
+      ctx.globalAlpha = front ? 0.55 + depthMix * 0.45 : (hovered ? 0.75 : 0.32 * depthMix);
+      ctx.stroke();
+      ctx.restore();
     }
-    gizmoHits.push({ ...endpoint, radius: radius + 5 });
+
+    // Draw knob circle.
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ep.point[0], ep.point[1], radius, 0, Math.PI * 2);
+    if (front) {
+      ctx.globalAlpha = 0.62 + depthMix * 0.38;
+      ctx.fillStyle = ep.color;
+      ctx.fill();
+      ctx.lineWidth = hovered ? 2 : 1.25;
+      ctx.strokeStyle = hovered ? "#ffffff" : "rgba(15, 23, 42, 0.42)";
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = hovered ? 0.95 : 0.48 + depthMix * 0.42;
+      ctx.fillStyle = hovered ? ep.color : "rgba(15, 23, 42, 0.72)";
+      ctx.fill();
+      ctx.lineWidth = hovered ? 2 : 1.75;
+      ctx.strokeStyle = hovered ? "#ffffff" : ep.color;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Draw axis label: always on positive knobs; on negative knobs when hovered or rotated to the front.
+    const showNegativeLabel = !front && (hovered || ep.depth > 0.35);
+    if (front || showNegativeLabel) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = front
+        ? "700 11px Inter, system-ui, -apple-system, sans-serif"
+        : "700 9px Inter, system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha = front ? (0.72 + depthMix * 0.28) : (hovered ? 1 : 0.9);
+      ctx.fillText(front ? ep.label : `-${ep.label}`, ep.point[0], ep.point[1] + 0.5);
+      ctx.restore();
+    }
+
+    gizmoHits.push({ ...ep, radius: radius + 4 });
   }
+  drawOrigin();
+}
+
+function hitGizmoEndpoint(event) {
+  const rect = gizmo.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  let best = null;
+  for (const item of gizmoHits) {
+    const dist = Math.hypot(px - item.point[0], py - item.point[1]);
+    if (dist > item.radius) continue;
+    // Prefer the closest-to-camera (largest depth) endpoint when axes overlap.
+    if (!best || item.depth > best.item.depth + 0.05 || (Math.abs(item.depth - best.item.depth) <= 0.05 && dist < best.dist)) {
+      best = { item, dist };
+    }
+  }
+  return best?.item || null;
 }
 
 function bindGizmoInteraction() {
   if (!gizmo || gizmo.dataset.bound === "true") return;
   gizmo.dataset.bound = "true";
-  gizmo.addEventListener("click", (event) => {
-    const scaleX = gizmo.width / gizmo.clientWidth;
-    const scaleY = gizmo.height / gizmo.clientHeight;
-    const point = [event.offsetX * scaleX, event.offsetY * scaleY];
-    const hit = gizmoHits
-      .map((item) => ({ item, distance: Math.hypot(point[0] - item.point[0], point[1] - item.point[1]) }))
-      .filter(({ item, distance }) => distance <= item.radius)
-      .sort((a, b) => a.distance - b.distance)[0]?.item;
-    if (hit) camera.setAxis(hit.axis, hit.sign < 0);
+
+  let pointerDown = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+
+  gizmo.addEventListener("pointerenter", () => {
+    gizmoSphereHover = true;
+    drawGizmo();
   });
+
+  gizmo.addEventListener("pointerleave", () => {
+    if (pointerDown) return;
+    gizmoSphereHover = false;
+    gizmoHover = null;
+    gizmo.classList.remove("axis-hover");
+    gizmo.title = "Click an axis to align · drag to orbit";
+    drawGizmo();
+  });
+
+  gizmo.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !camera) return;
+    event.stopPropagation();
+    pointerDown = true;
+    moved = false;
+    startX = lastX = event.clientX;
+    startY = lastY = event.clientY;
+    gizmoSphereHover = true;
+    gizmo.setPointerCapture?.(event.pointerId);
+  });
+
+  gizmo.addEventListener("pointermove", (event) => {
+    if (pointerDown && camera) {
+      const dx = event.clientX - lastX;
+      const dy = event.clientY - lastY;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      if (!moved && Math.hypot(event.clientX - startX, event.clientY - startY) >= 3) {
+        moved = true;
+        gizmoDragging = true;
+        gizmoHover = null;
+        gizmo.classList.remove("axis-hover");
+        gizmo.classList.add("dragging");
+        camera.clearOrbitPivot();
+        state.dragging = true;
+      }
+      if (moved) {
+        if (system) system.framed = true;
+        if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
+        else camera.orbit(dx, dy);
+      }
+      return;
+    }
+    const hit = hitGizmoEndpoint(event);
+    const changed = (hit?.axis !== gizmoHover?.axis) || (hit?.sign !== gizmoHover?.sign);
+    if (changed) {
+      gizmoHover = hit ? { axis: hit.axis, sign: hit.sign } : null;
+      gizmo.classList.toggle("axis-hover", Boolean(hit));
+      gizmo.title = hit
+        ? `${GIZMO_VIEW_NAMES[`${hit.axis}:${hit.sign}`]} · click to align, drag to orbit`
+        : "Click an axis to align · drag to orbit";
+      drawGizmo();
+    }
+  });
+
+  const endGizmoPointer = (event, cancelled = false) => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    const wasDrag = moved;
+    moved = false;
+    gizmoDragging = false;
+    state.dragging = false;
+    gizmo.classList.remove("dragging");
+    if (gizmo.hasPointerCapture?.(event.pointerId)) gizmo.releasePointerCapture(event.pointerId);
+    const rect = gizmo.getBoundingClientRect();
+    const inside = !cancelled
+      && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    gizmoSphereHover = inside;
+    if (!inside) {
+      gizmoHover = null;
+      gizmo.classList.remove("axis-hover");
+    }
+    if (!cancelled && !wasDrag && camera) {
+      const hit = hitGizmoEndpoint(event);
+      if (hit) {
+        if (system) system.framed = true;
+        const wantOpposite = hit.sign < 0;
+        const alreadyAligned = camera.isAlignedWith(hit.axis, wantOpposite);
+        camera.setAxis(hit.axis, alreadyAligned ? !wantOpposite : wantOpposite);
+      }
+    }
+    drawGizmo();
+  };
+
+  gizmo.addEventListener("pointerup", (event) => endGizmoPointer(event, false));
+  gizmo.addEventListener("pointercancel", (event) => endGizmoPointer(event, true));
 }
 
 function updateLayerLabels() {
   if (state.mode !== "layer" || !panel) {
-    labelsEl.innerHTML = "";
+    if (labelsEl.firstChild) labelsEl.textContent = "";
     return;
   }
   const bounds = sceneRuntimeBounds();
