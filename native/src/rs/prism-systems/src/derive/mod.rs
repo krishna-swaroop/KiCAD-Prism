@@ -7,6 +7,7 @@
 //! of each occurrence's local nets through the mapped pins; exports with the
 //! pins each exposes; and findings (§6), each with a stable key.
 
+mod clearance;
 mod exports;
 mod findings;
 pub mod geometry;
@@ -165,6 +166,7 @@ fn not_read() -> Interface {
         connectors: Vec::new(),
         device_errors: Vec::new(),
         thickness_mm: None,
+        body_box: None,
     }
 }
 

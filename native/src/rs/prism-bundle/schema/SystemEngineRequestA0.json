@@ -606,6 +606,10 @@
                 "latestReleased": {
                     "type": "string",
                     "description": "The component's released revision; absent when none is released."
+                },
+                "modelBoxMm": {
+                    "$ref": "#/$defs/SystemModelBox",
+                    "description": "Its first converted 3D model's box, placed by the footprint's model entry, in the footprint library frame (KiCad: Y down), mm; absent without a converted model. Suggested harness routes keep clear of it."
                 }
             },
             "required": [
@@ -939,6 +943,33 @@
                 "not": {}
             },
             "description": "A release-blocking device error."
+        },
+        "SystemModelBox": {
+            "type": "object",
+            "properties": {
+                "minMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The least corner, in axis order `[x, y, z]`."
+                },
+                "maxMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "The greatest corner, in axis order `[x, y, z]`."
+                }
+            },
+            "required": [
+                "minMm",
+                "maxMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An axis-aligned box, mm."
         },
         "SystemKeyRelation": {
             "type": "string",

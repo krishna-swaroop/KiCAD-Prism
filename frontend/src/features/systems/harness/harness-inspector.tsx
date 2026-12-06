@@ -139,6 +139,12 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         {v?.section && shown ? <CrossSection section={v.section} wires={shown.wires} /> : null}
         <LengthField label="Length (mm)" value={bundle.lengthMm} disabled={!canEdit}
           onCommit={(lengthMm) => apply({ op: "set-bundle", bundle: bundle.id, lengthMm })} />
+        {v?.suggestedMm && !bundle.route ? (
+          <Button size="sm" variant="outline" className="w-full" disabled={!canEdit}
+            onClick={() => apply({ op: "set-bundle-route", bundle: bundle.id, route: v.suggestedMm!.map(([x, y, z]) => ({ x, y, z })) })}>
+            Use suggested route
+          </Button>
+        ) : null}
         <BundleCovering bundle={bundle} canEdit={canEdit} apply={apply} />
       </section>
     );

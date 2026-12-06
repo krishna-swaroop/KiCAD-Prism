@@ -2235,6 +2235,7 @@ pub struct SystemHarnessBomLine {
 ///    "pointsMm",
 ///    "routedMm",
 ///    "section",
+///    "suggestedMm",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -2337,6 +2338,23 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "suggestedMm": {
+///      "description": "For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "array",
+///            "items": {
+///              "type": "number"
+///            }
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "wires": {
 ///      "description": "Wires routed through it, in document order.",
 ///      "type": "array",
@@ -2370,6 +2388,9 @@ pub struct SystemHarnessBundle {
     ///The polyline in route order: the `a` anchor, each waypoint, then the `b` anchor; each point is `[x, y, z]` in mm in the root frame. Null while an anchor is not placed.
     #[serde(rename = "pointsMm")]
     pub points_mm: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
+    ///For a bundle with no route: suggested waypoints in route order from `a` to `b`, each `[x, y, z]` in mm in the root frame, that leave each connector along its datum normal and keep clear of the placed bodies. Null when routed, while an anchor is not placed, or when no path is found. A suggestion is never a route and has no length (D55) until an author uses it.
+    #[serde(rename = "suggestedMm")]
+    pub suggested_mm: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
     ///Which length its wires use: typed wins over routed (D55).
     #[serde(rename = "lengthSource")]
     pub length_source: SystemLengthSource,

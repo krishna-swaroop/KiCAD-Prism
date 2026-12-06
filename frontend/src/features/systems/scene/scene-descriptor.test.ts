@@ -179,6 +179,19 @@ describe("harness tubes", () => {
     expect(buildSceneDescriptor(scene([]), [h]).showHarnesses).toBe(true);
   });
 
+  it("draws an unrouted bundle translucent along its suggested route, with no waypoint handles", () => {
+    const suggested = [{ ...view[0], bundles: [{ id: "b3", a: "e1", b: "e2", lengthMm: null, assembly: null, wires: [],
+      pointsMm: [[0, 0, 0], [0, 0, -20]], suggestedMm: [[0, 0, 10], [40, 0, 10], [40, 0, -30], [0, 0, -30]] }] }] as ViewHarness[];
+    const [h] = harnessDescriptors(suggested, [], null);
+    const [tube] = h.segments;
+    expect(tube.preview).toBe(true);
+    expect(tube.samplesMm.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(tube.samplesMm.slice(-3)).toEqual([0, 0, -20]);
+    expect(Math.max(...tube.samplesMm.filter((_, i) => i % 3 === 0))).toBeGreaterThan(30);
+    expect(h.handles).toEqual([]);
+    expect(harnessDescriptors(view, doc, null)[0].segments[0].preview).toBeUndefined();
+  });
+
   it("reads a waypoint handle back to its bundle and index", () => {
     expect(parseWaypoint(waypointId("b-1", 3))).toEqual({ bundle: "b-1", index: 3 });
     expect(parseWaypoint("n1")).toBeNull();

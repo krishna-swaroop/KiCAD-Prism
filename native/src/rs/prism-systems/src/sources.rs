@@ -8,6 +8,7 @@
 use crate::board::{self, Occurrences, SystemInterface};
 use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::document::{Document, Kind, Occurrence, Source};
+use crate::pose::{Vec3, library};
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -282,6 +283,17 @@ pub struct Device {
     pub errors: Vec<DeviceError>,
     #[serde(default)]
     pub latest_released: Option<String>,
+    /// Its model's box in the footprint library frame (Y down), mm.
+    #[serde(default)]
+    pub model_box_mm: Option<ModelBox>,
+}
+
+/// An axis-aligned box, mm.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelBox {
+    pub min_mm: Vec3,
+    pub max_mm: Vec3,
 }
 
 /// One device connector.
@@ -350,6 +362,10 @@ pub struct Interface {
     pub device_errors: Vec<DeviceError>,
     /// A board's thickness, mm, for back-side connectors (phase 3).
     pub thickness_mm: Option<f64>,
+    /// The occurrence's body as a box in its body frame, mm: a board's outline from its bottom
+    /// face to its top (z = 0; parts on it are not included), a device's model. None for a
+    /// package, or without an outline or a model.
+    pub body_box: Option<(Vec3, Vec3)>,
 }
 
 impl Interface {
@@ -360,6 +376,7 @@ impl Interface {
             connectors: Vec::new(),
             device_errors: Vec::new(),
             thickness_mm: None,
+            body_box: None,
         }
     }
 
@@ -453,6 +470,13 @@ fn board_interface(
         connectors: board::connectors(si, occurrences, connector_mpns, named),
         device_errors: Vec::new(),
         thickness_mm: si.board_thickness_mm,
+        body_box: si.board_outline_mm.map(|o| {
+            let t = si.board_thickness_mm.unwrap_or(0.0);
+            (
+                [o.min_mm[0], o.min_mm[1], -t],
+                [o.max_mm[0], o.max_mm[1], 0.0],
+            )
+        }),
     }
 }
 
@@ -477,6 +501,14 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors: device.connectors.iter().map(device_connector).collect(),
         device_errors: device.errors,
         thickness_mm: None,
+        // The library frame is Y down; the body frame turns it right-handed (Y negated).
+        body_box: device.model_box_mm.map(|b| {
+            let (p, q) = (library(b.min_mm), library(b.max_mm));
+            (
+                [0, 1, 2].map(|i| p[i].min(q[i])),
+                [0, 1, 2].map(|i| p[i].max(q[i])),
+            )
+        }),
     }
 }
 
@@ -560,6 +592,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors,
         device_errors: Vec::new(),
         thickness_mm: None,
+        body_box: None,
     }
 }
 

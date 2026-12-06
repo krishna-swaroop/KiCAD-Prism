@@ -255,6 +255,29 @@ class DeviceStoreTests(unittest.TestCase):
         self.assertIsNone(found["latestReleased"])
         self.assertEqual(facts["devices"][f"other|{revision}"], {"found": False, "latestReleased": None})
 
+    def test_system_parts_gives_a_converted_devices_model_box_in_the_footprint_frame(self) -> None:
+        from app.services.catalog import models as catalog_models
+
+        device = self._part("BOXED", FIELDS)
+        self._attach_model(device)
+        revision = self._revision(device)
+        with self.service.connection() as conn:
+            (asset,) = catalog_models.step_assets(conn, device, revision)
+            catalog_models.store_glb(
+                conn, Path(self.service.store_root) / "glb", key=catalog_models.glb_key(str(asset["sha256"]), "conv"),
+                step_sha256=str(asset["sha256"]), converter="conv", now="2026-12-06T00:00:00Z",
+                converted={"glb": b"glTF", "bounds": {"minMm": [-20, -5, 0], "maxMm": [20, 15, 5]}, "materials": 1})
+        with patch.object(catalog_models, "converter_id", return_value="conv"):
+            facts = self.service.part_relations.system_parts([], [(device, revision)])
+        # The STEP is Y up and the footprint Y down: the model's y from -5..15 lands at -15..5.
+        self.assertEqual(facts["devices"][f"{device}|{revision}"]["modelBoxMm"],
+                         {"minMm": [-20.0, -15.0, 0.0], "maxMm": [20.0, 5.0, 5.0]})
+
+        unconverted = self._part("BARE", FIELDS)
+        self._attach_model(unconverted)
+        bare = self._revision(unconverted)
+        self.assertNotIn("modelBoxMm", self.service.part_relations.system_parts([], [(unconverted, bare)])["devices"][f"{unconverted}|{bare}"])
+
     def test_system_parts_adds_cable_partners_and_contacts_by_family(self) -> None:
         socket = self._part("HSOCK", {})
         housing = self._part("HSG", {})

@@ -311,6 +311,8 @@ export interface ViewHarness {
     routedMm?: number | null; minBendMm?: number | null; lengthSource?: "typed" | "routed" | "none";
     /** The polyline from `a` through the route to `b` (root frame, mm); null while an anchor is unplaced. */
     pointsMm?: [number, number, number][] | null;
+    /** An unrouted bundle's suggested waypoints, clear of the placed bodies (R3); never a route until used. */
+    suggestedMm?: [number, number, number][] | null;
     covering?: HarnessCovering | null;
     /** The packed cross section (F12), whose outline is the bundle OD the bend check uses; null when a member has no OD. */
     section?: HarnessSection | null;
