@@ -162,22 +162,28 @@ fn detail(footprint: f32, cells: f32) -> f32 {
   return 1.0 - smoothstep(0.35, 0.9, footprint * cells);
 }
 
-// Interlaced strands crossing as helices, each a flat ribbon of \`ends\` filaments, over-under in turn.
-// \`u\` runs along the tube in radii, \`v\` round it in turns; \`fw\` is the pixel footprint in strand cells.
+// Interlaced strands crossing as helices, each a flat ribbon of \`ends\` filaments, two over and two under
+// (a diamond braid). \`u\` runs along the tube in radii, \`v\` round it in turns; \`fw\` is the pixel footprint
+// in strand cells.
 fn woven(u: f32, v: f32, carriers: f32, lay: f32, ends: f32, fill: f32, fw: f32) -> Look {
   let x1 = (v + u / lay) * carriers;
   let x2 = (v - u / lay) * carriers;
-  let over = ((i32(floor(x1)) + i32(floor(x2))) & 1) == 0;
-  let across = select(fract(x2), fract(x1), over); // across the strand on top
-  let lengthwise = select(fract(x1), fract(x2), over); // along it, where it rises over the crossing and dives
+  let i = i32(floor(x1));
+  let j = i32(floor(x2));
+  let phase = ((i + j) % 4 + 4) % 4;
+  let over = phase < 2; // the first lay's strand is on top
+  let across = select(fract(x2), fract(x1), over);
+  // Where along its two-cell run over the other lay the top strand is: it rises, crosses and dives.
+  let run = select(f32(phase - 2), f32(phase), over);
+  let lengthwise = (run + select(fract(x1), fract(x2), over)) / 2.0;
   let ribbon = clamp(1.0 - abs(across - 0.5) * 2.0 / fill, 0.0, 1.0); // 1 mid-strand, 0 at its edges
-  let edge = smoothstep(0.0, 0.25, ribbon);
+  let edge = smoothstep(0.0, 0.3, ribbon);
   let t = clamp((across - 0.5) / fill + 0.5, 0.0, 1.0); // across the strand, 0..1
-  let filament = mix(1.0, 0.55 + 0.45 * sqrt(abs(sin(PI * t * ends))), detail(fw, ends));
-  let arch = 0.45 + 0.55 * sin(PI * lengthwise);
+  let filament = mix(1.0, 0.6 + 0.4 * sqrt(abs(sin(PI * t * ends))), detail(fw, ends));
+  let arch = 0.35 + 0.65 * sin(PI * lengthwise);
   let height = edge * filament * arch;
   let keep = detail(fw, 1.0);
-  return Look(mix(0.5, height, keep), mix(0.8, 0.35 + 0.65 * edge * mix(1.0, arch, 0.6), keep), 1.0, 0.0);
+  return Look(mix(0.5, height, keep), mix(0.85, 0.3 + 0.7 * edge * mix(1.0, arch, 0.5) * filament, keep), 1.0, 0.0);
 }
 
 fn covering(kind: u32, u: f32, v: f32, fwU: f32, fwV: f32) -> Look {
@@ -252,7 +258,7 @@ fn bumped(n: vec3f, p: vec3f, dhx: f32, dhy: f32) -> vec3f {
   // Metal: little diffuse, highlights and a sky reflection in its own colour.
   let sky = mix(0.45, 1.0, reflect(-e, n).z * 0.5 + 0.5);
   let plain = base * (hemi + 0.6 * diffuse) + vec3f(specular);
-  let metal = base * (0.25 * hemi + 0.25 * diffuse + 0.55 * sky) + base * specular * 2.0;
+  let metal = base * (0.45 * hemi + 0.35 * diffuse + 0.6 * sky) + mix(base, vec3f(1.0), 0.3) * specular * 2.5;
   return vec4f(select(plain, metal, look.metal > 0.5), entry.a);
 }
 `;
