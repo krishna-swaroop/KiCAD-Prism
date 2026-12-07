@@ -1,5 +1,6 @@
 import { parseGltfModelsBytes } from "./gltf-loader.js";
 import { componentDraws } from "./component-models.js";
+import { extractComponentBoxes } from "./component-proxy.js";
 
 function collectBuffers(draws) {
   const seen = new Set();
@@ -37,6 +38,7 @@ self.onmessage = async ({ data }) => {
       defaultFeatureId,
     });
     const draws = componentDraws(loaded.models);
+    const componentBoxes = extractComponentBoxes(loaded.models);
     const featureBounds = [];
     for (const model of loaded.models) {
       for (const placement of model.placements) {
@@ -49,6 +51,7 @@ self.onmessage = async ({ data }) => {
       id,
       byteLength: loaded.byteLength,
       draws,
+      componentBoxes,
       featureBounds,
       componentNodeCounts: [...loaded.componentNodeCounts.entries()],
     };

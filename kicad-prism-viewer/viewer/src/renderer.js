@@ -1,3 +1,5 @@
+import { BoardImpostor } from "./board-impostor.js";
+import { ComponentProxyRenderer } from "./component-proxy.js";
 import { GeometryArena } from "./geometry-arena.js";
 import { buildVariant, featureKey, hook, sortedFeatures, stripHooks } from "./shader-variants.js";
 import {
@@ -21,15 +23,19 @@ import {
   IDENTITY,
   OCCURRENCE_STRIDE,
   OCCURRENCE_WGSL,
+  LOD_BOARD,
+  LOD_BODY,
   LOD_CULLED,
   LOD_FULL,
   LOD_THRESHOLDS,
+  chooseLod,
   decodePick,
   frustumPlanes,
   isIdentity,
   normalizeLodThresholds,
   normalizeOccurrences,
   packOccurrences,
+  transformBounds,
 } from "./occurrences.js";
 import {
   BARREL_INPUT_WGSL,
@@ -967,7 +973,10 @@ export class Renderer {
     // SB2-85: "all" inner copper, only the "lit" nets', or "none" (an opaque board with nothing lit).
     this.innerCopperMode = "all";
     this.cullCounts = { full: 0, board: 0, body: 0, box: 0, culled: 0 };
+    this._cpuLod = LOD_CULLED;
     this.frameStats = { triangles: 0, draws: 0 };
+    this.impostor = null;
+    this.componentProxy = null;
     this.boxColor = [0.24, 0.36, 0.28, 1]; // solder-mask green, darkened
     if (shareFrom) {
       for (const key of ["bindGroupLayout", "pipelineLayout", "vertexBuffers", "pipeline", "pickPipeline",
@@ -1436,6 +1445,8 @@ export class Renderer {
       this.featureMaskBuffer, this.netMaskBuffer, this.cull?.lods]) bytes += buffer?.size || 0;
     bytes += this.analytic?.gpuMemoryBytes() || 0;
     bytes += this.meshOverlay?.gpuMemoryBytes() || 0;
+    bytes += this.impostor?.gpuMemoryBytes() || 0;
+    bytes += this.componentProxy?.gpuMemoryBytes() || 0;
     // Depth (4 bytes) and pick (rg32uint, 8 bytes) targets.
     bytes += this.canvas.width * this.canvas.height * 12;
     bytes += this.highlightPass?.gpuMemoryBytes() || 0;
@@ -2111,8 +2122,50 @@ export class Renderer {
     else setTimeout(warm, 16);
   }
 
+  /** Synchronous CPU mirror of `CULL_SHADER` for single-occurrence boards so proxies never lag by 1 frame. */
+  singleOccurrenceLod(panel) {
+    if (this.lodOverride != null) return (this._cpuLod = this.lodOverride);
+    if (!panel?.lod || !this.boardBounds) return (this._cpuLod = LOD_FULL);
+    if (this.selectedOccurrence === 0) return (this._cpuLod = LOD_FULL);
+    const model = this.occurrenceMatrices[0];
+    const box = model ? transformBounds(model, this.boardBounds) : this.boardBounds;
+    if (!box) return (this._cpuLod = LOD_FULL);
+    const cx = (box[0] + box[3]) * 0.5;
+    const cy = (box[1] + box[4]) * 0.5;
+    const cz = (box[2] + box[5]) * 0.5;
+    const radius = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * 0.5;
+    const { eye, orthographic, pixelScale } = panel.lod;
+    const distance = orthographic ? 1 : Math.max(Math.hypot(cx - eye[0], cy - eye[1], cz - eye[2]), 1e-6);
+    const pixels = radius * (pixelScale || 0) / distance;
+    this._cpuLod = chooseLod(this._cpuLod, pixels, this.lodThresholds);
+    return this._cpuLod;
+  }
+
+  /** Upload coloured 3D proxy boxes (passive-first, hero-second) for LOD/motion fallback. */
+  setComponentProxies(boxes) {
+    if (!boxes?.length) {
+      this.componentProxy?.dispose();
+      this.componentProxy = null;
+      return;
+    }
+    this.componentProxy ??= new ComponentProxyRenderer(this);
+    this.componentProxy.setBoxes(boxes);
+  }
+
+  /** Lazily bake the top/bottom mipmapped board-face impostor when stale or absent. */
+  ensureBoardImpostor(options, key) {
+    if (!this.analytic || !this.boardBounds || !this.stencil) return false;
+    if (this.impostor?.ready && this.impostor.key === key) return false;
+    this.impostor ??= new BoardImpostor(this);
+    return this.impostor.bake(options, key);
+  }
+
   dispose() {
     this.disposed = true;
+    this.impostor?.dispose();
+    this.impostor = null;
+    this.componentProxy?.dispose();
+    this.componentProxy = null;
     this.highlightPass?.dispose();
     this.highlightPass = null;
     this.meshOverlay?.destroy();
@@ -2529,6 +2582,50 @@ export class Renderer {
       }
       return true;
     };
+    // Proxy LODs for single-occurrence / one-board assets:
+    // - Far zoom (LOD_BOARD / LOD_BODY): all components draw as 1-draw coloured 3D boxes instead of vanishing.
+    // - Heavy interactive motion: hero parts keep full meshes while small passives draw as coloured 3D boxes.
+    const singleOccurrence = !this.identityOnly && this.occurrenceMatrices.length === 1;
+    const singleMatrix = this.identityOnly || singleOccurrence;
+    const activeLod = singleOccurrence ? this.singleOccurrenceLod(panel) : null;
+    const farProxyAll = Boolean(
+      singleOccurrence
+      && showComponents
+      && componentOpacity > 0.001
+      && !xray
+      && !compareMode
+      && panel.layerId === 0
+      && this.componentProxy?.totalIndexCount
+      && (activeLod === LOD_BOARD || activeLod === LOD_BODY),
+    );
+    const simplifyPassives = Boolean(
+      interactive
+      && singleMatrix
+      && showComponents
+      && componentOpacity > 0.001
+      && !xray
+      && !compareMode
+      && panel.layerId === 0
+      && this.componentProxy?.passiveIndexCount
+      && !farProxyAll,
+    );
+    const useBoardImpostor = Boolean(
+      this.impostor?.ready
+      && this.analytic
+      && singleMatrix
+      && !compareMode
+      && !xray
+      && !activeNetId
+      && !this.netHighlightActive
+      && !isolateNet
+      && !this.analytic.separated
+      && showBoard
+      && boardOpacity >= 0.999
+      && panel.layerId === 0
+      && !this.analytic.arrows
+      && !this.meshOverlay?.shown
+      && (bodyOnly || (interactive && !this.identityOnly) || activeLod === LOD_BODY),
+    );
     const canReuseDrawState = !dynamicPerFrame
       && cache !== null
       && cache.version === this.version
@@ -2537,6 +2634,7 @@ export class Renderer {
       && cache.showComponents === showComponents
       && cache.hidePaste === hidePaste
       && cache.ghosting === ghosting
+      && cache.simplifyPassives === simplifyPassives
       && cache.componentOpacity === componentOpacity
       && cache.boardOpacity === boardOpacity
       && cache.isolateNet === isolateNet
@@ -2558,6 +2656,7 @@ export class Renderer {
     } else {
       visibleEntries = this.entries.filter((entry) =>
         this.visible(entry, panel.layerId, visibleLayers, showBoard, showComponents, componentOpacity, compareMode, visibleTileIds)
+        && !(simplifyPassives && entry.kind === "component" && entry.componentTier === "passive")
         && !(hidePaste && entry.boardRole === "paste")
         && !(entry.side && this.hiddenBoardLayers?.has(`${entry.boardRole}:${entry.side}`)));
       // Blended entries (mask, silkscreen, placeholders, or faded components/board) draw after
@@ -2606,6 +2705,7 @@ export class Renderer {
           showComponents,
           hidePaste,
           ghosting,
+          simplifyPassives,
           componentOpacity,
           boardOpacity,
           isolateNet,
@@ -2634,13 +2734,42 @@ export class Renderer {
     for (const entry of visibleEntries) triangles += entry.indexCount / 3 * this.countFor(entry.drawClass) * (entry.placementCount || 1);
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
+    // When a baked mipmapped board-face impostor is active (heavy motion / bodyOnly / distant LOD_BODY),
+    // draw its 2 textured quads + board edge walls instead of blank slabs or full stencil passes.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive), bodyOnly: Boolean(bodyOnly) };
-      draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
-      // The pack's barrels, exact, in place of the mesh barrels.
-      draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
-      // Result arrows lie on the copper just drawn.
-      draws += this.analytic.encodeArrows(pass);
+      const analyticMvp = this.analyticView(panel.matrix);
+      analyticContext = { matrix: analyticMvp, showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive), bodyOnly: Boolean(bodyOnly) };
+      if (useBoardImpostor) {
+        if (this.analytic.boundNetMask !== this.netMaskBuffer) this.analytic.rebind();
+        this.analytic.context = analyticContext;
+        this.analytic.writeView(analyticMvp, layerOffsets, analyticContext);
+        draws += this.impostor.draw(pass, analyticMvp);
+        triangles += 4;
+        draws += this.analytic.encodeWalls(pass, false);
+        if (this.stencil) pass.setStencilReference(1);
+      } else {
+        draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
+        // The pack's barrels, exact, in place of the mesh barrels.
+        draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticMvp);
+        // Result arrows lie on the copper just drawn.
+        draws += this.analytic.encodeArrows(pass);
+      }
+    }
+    // Coloured 3D component proxy boxes (1 draw call): passive-only during heavy motion,
+    // or all components when GPU cull drops full meshes at LOD_BOARD / LOD_BODY.
+    if (farProxyAll || simplifyPassives) {
+      const proxyMvp = this.analyticView(panel.matrix);
+      const lightDir = !this.identityOnly && this.occurrenceMatrices.length === 1
+        ? lightInModel(this.occurrenceMatrices[0])
+        : LIGHT_DIRECTION;
+      const proxyCounted = this.componentProxy.draw(
+        pass,
+        proxyMvp,
+        farProxyAll ? "all" : "passive",
+        { opacity: componentOpacity, time, selectedFeatureId: selectionOutline ? 0 : selectedFeatureId, lightDirection: lightDir },
+      );
+      triangles += proxyCounted.triangles;
+      draws += proxyCounted.draws;
     }
     if (this.analytic && compareMode) {
       const layers = this.analyticFlatLayers({ compareMode, visibleLayers, compareOffsets });
@@ -2657,7 +2786,7 @@ export class Renderer {
       triangles += 12 * this.countFor(3);
       draws += 1;
     }
-    if (analyticContext) {
+    if (analyticContext && !useBoardImpostor) {
       // Barrels off the lit nets, in a separated stack: translucent, before the other blended layers.
       draws += this.analytic.encodeGhostBarrels(pass);
       draws += this.analytic.encodeBlended(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);

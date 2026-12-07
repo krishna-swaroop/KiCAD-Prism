@@ -58,6 +58,7 @@ import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPac
 import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
 import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
+import { boardLightKey, impostorBakeKey } from "./board-impostor.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
@@ -1519,6 +1520,22 @@ function frameSystem(now, token) {
     system.scene.tubes?.prewarmInteractive?.();
     drawGizmo();
     updateSystemLabels();
+  } else if (!lastSystemRender.interactive && !state.dragging && !emphasis && state.showBoard) {
+    // Lazily bake at most one single-occurrence board's mipmapped top/bottom texture impostor per idle frame.
+    for (const b of systemBoards()) {
+      const opt = inputs.get(b.renderer);
+      const single = b.renderer && (b.renderer.identityOnly || b.renderer.occurrenceMatrices.length === 1);
+      if (!single || !b.renderer.analytic || !opt || opt.xray || b.renderer.analytic.separated) continue;
+      const key = impostorBakeKey({
+        copperRealism: b.scene.copperRealism,
+        visibleLayers: opt.visibleLayers,
+        hiddenBoardLayers: b.renderer.hiddenBoardLayers,
+        showPaste: opt.showPaste,
+        lightKey: boardLightKey(b.renderer),
+        sliceCount: b.renderer.analytic.slices?.length || 0,
+      });
+      if (b.renderer.ensureBoardImpostor(opt, key)) break;
+    }
   }
   updateHarnessOverlay();
   updateMoveGizmo();
@@ -2822,6 +2839,8 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       renderer.occurrenceCount,
       renderer.selectedOccurrence,
       renderer.dimCopper,
+      renderer._cpuLod ?? -1,
+      renderer.impostor?.ready ? 1 : 0,
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",
@@ -3564,7 +3583,7 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
     b.scene.componentTier = "idle";
     return;
   }
-  const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
+  const { draws, componentBoxes, byteLength, featureBounds, componentNodeCounts } = decoded;
   // SB2-87: the upload waits its turn (per-frame cap); the tier stays "loading" meanwhile.
   await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
     .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
@@ -3592,15 +3611,22 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   // that the pairs are known, so load order never changes what is hidden.
   if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest);
   // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
-  const metadataOf = (primitive) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor });
+  const metadataOf = (primitive, componentTier = "hero") => ({
+    kind: "component",
+    layerId: 0,
+    material: primitive.material,
+    color: primitive.material.baseColor,
+    componentTier,
+  });
   b.scene.componentEntries = [
     ...b.renderer.addInstancedPrimitives(draws.instanced.map((model) => ({
       primitive: model.primitive,
       placements: model.placements,
-      metadata: metadataOf(model.primitive),
+      metadata: metadataOf(model.primitive, model.tier || "hero"),
     }))),
-    ...draws.baked.map((primitive) => b.renderer.addPrimitive(primitive, metadataOf(primitive))),
+    ...draws.baked.map((primitive) => b.renderer.addPrimitive(primitive, metadataOf(primitive, "hero"))),
   ];
+  b.renderer.setComponentProxies(componentBoxes);
 }
 
 // Bundle assets through the browser cache when this bundle is final (SB2-26).
