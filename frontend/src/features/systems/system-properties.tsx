@@ -83,17 +83,24 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect
         <section className="space-y-1.5">
           <Heading>Connectors</Heading>
           <ul className="divide-y text-xs">
-            {occurrence.connectors.map((connector) => (
-              <li key={connector.name}>
-                <button type="button" onClick={() => onSelect(`${occurrence.id}/${connector.name}`)}
-                  className="grid w-full grid-cols-[4rem_minmax(0,1fr)_3.5rem_2.5rem] gap-2 rounded py-1.5 text-left hover:bg-accent">
-                  <span className="font-medium">{connector.name}</span>
-                  <span className="truncate text-muted-foreground">{connector.part?.mpn ?? connector.mpn ?? "—"}</span>
-                  <span className="text-muted-foreground">{connector.mount ?? "—"}</span>
-                  <span className="text-right tabular-nums">{connector.pinCount}</span>
-                </button>
-              </li>
-            ))}
+            {occurrence.connectors.map((connector) => {
+              const mpn = connector.part?.mpn ?? connector.mpn ?? "—";
+              return (
+                <li key={connector.name}>
+                  <button type="button" onClick={() => onSelect(`${occurrence.id}/${connector.name}`)}
+                    className="block w-full rounded px-1 py-1.5 text-left hover:bg-accent">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="min-w-0 truncate font-medium" title={connector.name}>{connector.name}</span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">{connector.pinCount}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="min-w-0 truncate font-mono" title={mpn}>{mpn}</span>
+                      {connector.mount ? <span className="shrink-0">{connector.mount}</span> : null}
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness, Matrix4, SceneBody, SystemScene, ViewHarness } from "../api";
 import {
-  bodyForSelection, buildSceneDescriptor, coveringLook, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
+  boardBodiesOf, bodyForSelection, buildSceneDescriptor, coveringLook, type DescriptorOccurrence, harnessDescriptors, mateAnchors, modelInstances,
   parseWaypoint, PATHWAYS, pathwayDescriptor, SYSTEM_SCENE_SCHEMA, TUBE_RADIUS_MM, waypointId,
 } from "./scene-descriptor";
 
@@ -245,5 +245,28 @@ describe("pathways", () => {
     expect(drawn.segments[0]).toMatchObject({ id: "p1", samplesMm: [0, 0, 0, 0, 0, 50, 20, 0, 50], radiusMm: TUBE_RADIUS_MM / 2, selected: false });
     expect(drawn.segments[0].color).toHaveLength(4);
     expect(pathwayDescriptor([])).toEqual([]);
+  });
+});
+
+describe("boardBodiesOf", () => {
+  it("expands a package occurrence to every drawn child board body and skips non-board devices", () => {
+    const pkgScene: SystemScene = {
+      systemId: "sys_pkg", revision: 1, status: "ready", root: "eps",
+      models: {
+        hpdrm: { url: "/api/hpdrm.glb", toBody: GLTF_TO_BODY, bundleUrl: "/api/hpdrm/bundle" },
+        mppt: { url: "/api/mppt.glb", toBody: GLTF_TO_BODY, bundleUrl: "/api/mppt/bundle" },
+        box: { url: "/api/box.glb", toBody: GLTF_TO_BODY },
+      },
+      bodies: [
+        { id: "eps", path: ["eps"], name: "EPS", kind: "package", source: "root", model: null, matrix: translate(0, 0, 0) },
+        { id: "eps/hpdrm", path: ["eps", "hpdrm"], name: "HPDRM", kind: "board", source: "root", parent: "eps", model: "hpdrm", matrix: translate(0, 0, 0) },
+        { id: "eps/mppt", path: ["eps", "mppt"], name: "MPPT", kind: "board", source: "mate", parent: "eps", model: "mppt", matrix: translate(0, 0, 20) },
+        { id: "eps/box", path: ["eps", "box"], name: "BOX", kind: "device", source: "free", parent: "eps", model: "box", matrix: translate(0, 0, 40) },
+      ],
+    };
+    expect(bodyForSelection(pkgScene, "eps")).toBe("eps");
+    expect(boardBodiesOf(pkgScene, "eps")).toEqual(["eps/hpdrm", "eps/mppt"]);
+    expect(boardBodiesOf(pkgScene, "eps/hpdrm")).toEqual(["eps/hpdrm"]);
+    expect(boardBodiesOf(pkgScene, "missing")).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import type { PrismSemanticViewerElement, PrismSystemViewerSelection } from "@/t
 
 import type { SystemNet, SystemScene, SystemView } from "../api";
 import { bundlesOn, emphasisSet, hexColor, systemNetOf, wiresOn } from "./net-tracking";
-import { bodyForSelection, sheetOccurrence } from "./scene-descriptor";
+import { boardBodiesOf, sheetOccurrence } from "./scene-descriptor";
 
 type Rgba = [number, number, number, number];
 const FALLBACK_COLOR: Rgba = [0.22, 0.74, 0.97, 1];
@@ -46,8 +46,8 @@ export function useNetTracking(element: PrismSemanticViewerElement | null, view:
     }
     if (!viewer) return;
     if (clearBoardSelection) viewer.setSelection(null);
-    const bodyOf = (occ: string) => (bodies ? bodyForSelection(bodies, occ) : null);
-    const results = viewer.setNetEmphasis(nextNets.map((n) => emphasisSet(n, bodyOf)));
+    const bodiesOf = (occ: string) => (bodies ? boardBodiesOf(bodies, occ) : []);
+    const results = viewer.setNetEmphasis(nextNets.map((n) => emphasisSet(n, bodiesOf)));
     const bundles = new Map<string, Rgba>();
     const wires = new Map<string, Rgba>();
     const badges: TrackedNetBadge[] = [];

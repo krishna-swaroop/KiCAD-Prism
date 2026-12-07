@@ -12,12 +12,20 @@ export function systemNetOf(view: SystemView | undefined, occ: string, net: stri
   return view?.nets?.find((n) => n.nets.some((local) => local.occ === occ && local.net === net)) ?? null;
 }
 
-/** The viewer's emphasis set for `net`: its board nets on each drawn board (`bodyOf` names the board). */
-export function emphasisSet(net: SystemNet, bodyOf: (occ: string) => string | null) {
-  const members = net.nets.flatMap((local) => {
-    const occurrence = bodyOf(local.occ);
-    return occurrence ? [{ occurrence, net: local.net }] : [];
-  });
+/** The viewer's emphasis set for `net`: its board nets on each drawn board (`bodiesOf` names an occurrence's drawn board(s)). */
+export function emphasisSet(net: SystemNet, bodiesOf: (occ: string) => string | readonly string[] | null) {
+  const members: { occurrence: string; net: string }[] = [];
+  const seen = new Set<string>();
+  for (const local of net.nets) {
+    const resolved = bodiesOf(local.occ);
+    const list = !resolved ? [] : typeof resolved === "string" ? [resolved] : resolved;
+    for (const occurrence of list) {
+      const key = `${occurrence}\0${local.net}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      members.push({ occurrence, net: local.net });
+    }
+  }
   return { key: net.id, members };
 }
 
