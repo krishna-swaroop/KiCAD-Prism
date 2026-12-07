@@ -124,6 +124,30 @@ class SystemNxConnector(BaseModel):
     cavities: list[SystemNxCavity]
 
 
+class SystemNxBundle(BaseModel):
+    id: str
+    a: str | None = None
+    b: str | None = None
+    assembly: str | None = None
+    length_mm: float | None = None
+    routed_mm: float | None = None
+    od_mm: float | None = None
+    covering: str | None = None
+    points_mm: list[list[float]] = Field(default_factory=list)
+    wires: list[str] = Field(default_factory=list)
+
+
+class SystemNxNode(BaseModel):
+    id: str
+    kind: str | None = None
+    name: str | None = None
+    ways: int | None = None
+    plug: str | None = None
+    receptacle: str | None = None
+    mpn: str | None = None
+    pose: dict[str, float] | None = None
+
+
 class SystemNxExport(BaseModel):
     #: ``prism-harness-exchange``.
     format: str
@@ -136,6 +160,8 @@ class SystemNxExport(BaseModel):
     connectors: list[SystemNxConnector]
     wires: list[SystemWireRow]
     parts: list[SystemBomRow]
+    bundles: list[SystemNxBundle] = Field(default_factory=list)
+    nodes: list[SystemNxNode] = Field(default_factory=list)
 
 
 class SystemDrawingRequest(BaseModel):

@@ -1,4 +1,4 @@
-import { Check, Loader2, Magnet, Move3d, Plug, Redo2, Route, Spline, Undo2, X } from "lucide-react";
+import { Box, Check, Download, Loader2, Magnet, Move3d, Plug, Redo2, Route, Spline, Undo2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { shortcutLabel } from "@/lib/shortcuts";
@@ -77,7 +77,9 @@ const EXIT_PRESETS_MM = [0, 5, 10, 15] as const;
 
 export function Scene3dToolbar({
   leftInset, mode, canUndo, canRedo, surfaceOffsetMm, exitMm, snapToTrunk, sketchCount,
+  structureOpen, meshClashCount, canExportNx,
   onModeChange, onUndo, onRedo, onOffsetChange, onExitChange, onSnapToggle, onFinishPathway, onCancelPathway,
+  onToggleStructure, onExportNx,
 }: {
   leftInset: number;
   mode: Mode3d;
@@ -87,6 +89,9 @@ export function Scene3dToolbar({
   exitMm: number;
   snapToTrunk: boolean;
   sketchCount: number;
+  structureOpen: boolean;
+  meshClashCount: number;
+  canExportNx: boolean;
   onModeChange: (next: Mode3d) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -95,6 +100,8 @@ export function Scene3dToolbar({
   onSnapToggle: () => void;
   onFinishPathway: () => void;
   onCancelPathway: () => void;
+  onToggleStructure: () => void;
+  onExportNx: () => void;
 }) {
   return (
     <div
@@ -126,6 +133,35 @@ export function Scene3dToolbar({
       <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
         <Redo2 className="h-4 w-4" />
       </Button>
+      <div className="mx-0.5 h-4 w-px bg-border" />
+      <Button
+        variant={structureOpen ? "secondary" : "ghost"}
+        size="xs"
+        className="h-7 gap-1 px-2 text-[11px]"
+        title="Reference mechanical structure (GLB), ghost opacity & 3D BVH clash detection"
+        aria-pressed={structureOpen}
+        onClick={onToggleStructure}
+      >
+        <Box className="h-3.5 w-3.5" />
+        <span>Structure</span>
+        {meshClashCount > 0 ? (
+          <span className="ml-0.5 rounded-full bg-destructive px-1.5 text-[10px] font-mono text-destructive-foreground">
+            {meshClashCount}
+          </span>
+        ) : null}
+      </Button>
+      {canExportNx ? (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="h-7 gap-1 px-2 text-[11px]"
+          title="Export 3D STEP centerlines, Siemens NX .cmp/.hrn & JSON/CSV exchange archive"
+          onClick={onExportNx}
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>NX 3D</span>
+        </Button>
+      ) : null}
       {mode === "route" || mode === "pathway" ? (
         <>
           <div className="mx-0.5 h-4 w-px bg-border" />

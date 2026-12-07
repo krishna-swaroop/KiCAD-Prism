@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { anySurfaceHit, boxSurfaceHit, cameraRay, invert4, rayTriangles, surfaceHit } from "./model-pick.js";
+import { anySurfaceHit, boxSurfaceHit, cameraRay, invert4, rayTriangles, surfaceHit, tubeMeshClashes } from "./model-pick.js";
 
 const close = (actual, expected, tolerance = 1e-9) =>
   actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) <= tolerance, `${actual} != ${expected}`));
@@ -105,4 +105,34 @@ test("boxSurfaceHit and anySurfaceHit pick oriented board faces with outward nor
   );
   assert.equal(nearest.key, "chassis");
   close(nearest.point, [50, 30, 15]);
+});
+
+test("tubeMeshClashes detects chassis penetrations and clears offset routes via BVH", () => {
+  // Unit cube scaled to 100x100x10 mm (0.1x0.1x0.01 m) at origin.
+  const chassisMatrix = [0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1];
+  const models = [{ key: "@structure/chassis", matrix: chassisMatrix, primitives: cube() }];
+
+  // Tube piercing right through the 10 mm thick plate at z = 5 mm.
+  const piercing = [{
+    harness: "h1",
+    id: "b1",
+    radiusMm: 2,
+    samplesMm: [-20, 50, 5, 50, 50, 5, 120, 50, 5],
+  }];
+  const hit = tubeMeshClashes(piercing, models);
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].bundle, "b1");
+  assert.equal(hit[0].occurrence, "@structure/chassis");
+  assert.ok(hit[0].penetrationMm > 0);
+
+  // Tube cleanly offset at z = 14 mm (radius 2 mm => 2 mm air gap above z = 10 mm top face).
+  const clear = [{
+    harness: "h1",
+    id: "b2",
+    radiusMm: 2,
+    samplesMm: [10, 50, 14, 50, 50, 14, 90, 50, 14],
+  }];
+  assert.equal(tubeMeshClashes(clear, models, { clearanceMm: 0 }).length, 0);
+  // Adding a 3 mm clearance rule catches the 2 mm gap!
+  assert.equal(tubeMeshClashes(clear, models, { clearanceMm: 3 }).length, 1);
 });

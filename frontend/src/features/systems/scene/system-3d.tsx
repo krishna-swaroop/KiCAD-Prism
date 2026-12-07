@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { DesignSearchField } from "@/components/design-search-field";
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
-import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
 import type {
-  PrismSemanticViewerElement, PrismSystemHarnessInjectPointDetail, PrismSystemHarnessLiveMetrics,
-  PrismSystemSceneMoveState, PrismSystemViewerSelection,
+  PrismSemanticViewerElement, PrismSystemHarnessClash, PrismSystemHarnessInjectPointDetail,
+  PrismSystemHarnessLiveMetrics,
 } from "@/types/prism-semantic-viewer";
 
-import { nextId, readScene, realizeLogicalOps, usedIds, type Point3, type SystemRecord, type SystemView, type ViewConnection } from "../api";
+import { harnessNxUrl, nextId, readScene, realizeLogicalOps, usedIds, type Point3, type SystemRecord, type SystemView, type ViewConnection } from "../api";
 import { InjectPopover, type InjectCommitPayload } from "./inject-popover";
 import { searchSystemNets } from "./net-tracking";
 import { splitBundle3dOp } from "./route-edit";
@@ -21,21 +20,18 @@ import { RoutingQueue } from "./routing-queue";
 import { Scene3dStatusOverlays, Scene3dToolbar, type Mode3d } from "./scene-3d-toolbar";
 import {
   airwireDescriptors, bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor,
-  PATHWAYS, sheetOccurrence, TUBE_RADIUS_MM,
+  PATHWAYS,
 } from "./scene-descriptor";
 import { useSceneHistory } from "./scene-history";
+import { StructurePanel } from "./structure-panel";
 import { useNetTracking } from "./use-net-tracking";
+import { useReferenceStructures } from "./use-reference-structures";
 import { useSceneEdits } from "./use-scene-edits";
+import { useSystemViewerSync } from "./use-viewer-sync";
 
 const PENDING_RETRY_MS = 3000;
 
 const noApply = async () => false;
-
-/** Run `command` once the element's script has defined it. */
-function whenReady(element: PrismSemanticViewerElement | null, command: (element: PrismSemanticViewerElement) => void) {
-  if (!element) return;
-  void customElements.whenDefined("prism-semantic-viewer").then(() => command(element));
-}
 
 function modeBannerText(mode: Mode3d, activeBundle: ReturnType<typeof resolveActiveBundle>, surfaceOffsetMm: number, snapToTrunk: boolean): string {
   if (mode === "move") return "Move mode — drag gizmo handles to position boards · M or Esc to exit";
@@ -85,6 +81,8 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const [pathwaySketch, setPathwaySketch] = useState<Point3[]>([]);
   const [injectTarget, setInjectTarget] = useState<PrismSystemHarnessInjectPointDetail | null>(null);
   const [liveMetrics, setLiveMetrics] = useState<PrismSystemHarnessLiveMetrics | null>(null);
+  const [meshClashes, setMeshClashes] = useState<PrismSystemHarnessClash[]>([]);
+  const refStruct = useReferenceStructures();
   // Only pass harness/pathway-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
     if (!selected) return null;
@@ -101,7 +99,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     () => [
       ...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
         (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit,
-        { exitMm, findings: view?.findings }),
+        { exitMm, findings: view?.findings, meshClashes }),
       ...pathwayDescriptor(record.document.pathways ?? [], {
         selected: harnessSelected,
         editableHandles: mode === "pathway",
@@ -109,11 +107,31 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       }),
       ...airwireDescriptors(view?.connections ?? [], harnessSelected),
     ],
-    [view?.harnesses, view?.findings, view?.connections, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm, mode, pathwaySketch],
+    [view?.harnesses, view?.findings, view?.connections, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm, mode, pathwaySketch, meshClashes],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
-  const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
-    [scene.data, harnesses, anchors]);
+  const descriptor = useMemo(
+    () => (scene.data
+      ? buildSceneDescriptor(scene.data, harnesses, anchors, {
+        structures: refStruct.structures,
+        mechanicalOpacity: refStruct.mechanicalOpacity,
+      })
+      : null),
+    [scene.data, harnesses, anchors, refStruct.structures, refStruct.mechanicalOpacity],
+  );
+  const hasMechanicalBodies = useMemo(
+    () => Boolean(scene.data?.bodies.some((b) => b.model != null && scene.data?.models[b.model] && !scene.data.models[b.model].bundleUrl)),
+    [scene.data],
+  );
+  const exportNx3d = useCallback(() => {
+    const targetHarness = activeBundle?.harness ?? view?.harnesses?.[0];
+    if (!targetHarness) return;
+    const link = document.createElement("a");
+    link.href = harnessNxUrl(record.id, targetHarness.id, null);
+    link.download = `${record.id}-${targetHarness.id}-nx-3d.zip`;
+    link.click();
+    toast.success(`Downloading NX 3D archive for ${targetHarness.name}`);
+  }, [activeBundle?.harness, view?.harnesses, record.id]);
   const history = useSceneHistory(record, onApply ?? noApply);
   const addSketchPoint = useCallback((pt: Point3) => setPathwaySketch((prev) => [...prev, pt]), []);
   const finishPathway = useCallback(async () => {
@@ -164,6 +182,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   useSceneEdits({
     element, record, view, scene: scene.data, onApply: history.apply, onSelect,
     onLiveMetrics: setLiveMetrics, onPathwaySketchPoint: addSketchPoint, onInjectPoint: setInjectTarget,
+    onMeshClashes: setMeshClashes,
   });
   const editing = canEdit && Boolean(onApply) && !hidden;
   useHotkeys([
@@ -175,71 +194,19 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     { combo: "enter", handler: () => { if (mode === "pathway" && pathwaySketch.length >= 2) void finishPathway(); } },
     { combo: "escape", handler: () => { if (injectTarget) setInjectTarget(null); else if (pathwaySketch.length > 0) setPathwaySketch([]); else if (mode === "pathway" || mode === "route" || mode === "inject") setMode(null); } },
   ], { enabled: editing });
-  useEffect(() => whenReady(element, (viewer) => {
-    viewer.setMoveMode(mode === "move");
-    viewer.setRouteMode(mode === "route" || mode === "pathway" || mode === "inject");
-  }), [element, mode]);
-  useEffect(() => {
-    const bundleRef = mode === "route" && activeBundle
-      ? {
-        harness: activeBundle.harness.id,
-        bundle: activeBundle.bundleId,
-        radiusMm: (activeBundle.harness.bundles.find((b) => b.id === activeBundle.bundleId)?.section?.packedMm ?? TUBE_RADIUS_MM * 2) / 2,
-      }
-      : null;
-    whenReady(element, (viewer) => viewer.setRouteOptions?.({
-      surfaceOffsetMm,
-      snapToTrunk,
-      snapThresholdMm: 8,
-      pathwaySketch: mode === "pathway",
-      injectMode: mode === "inject",
-      activeBundle: bundleRef,
-    }));
-  }, [element, mode, surfaceOffsetMm, snapToTrunk, activeBundle]);
-  // The viewer leaves (or enters) move mode itself on Esc and M: the buttons follow.
-  useEffect(() => {
-    if (!element) return undefined;
-    const onMove = (event: CustomEvent<PrismSystemSceneMoveState>) => {
-      if (event.detail.phase !== "mode") return;
-      const on = event.detail.enabled;
-      setMode((now) => (on ? "move" : now === "move" ? null : now));
-    };
-    element.addEventListener("prism-semantic-viewer:move", onMove as EventListener);
-    return () => element.removeEventListener("prism-semantic-viewer:move", onMove as EventListener);
-  }, [element]);
-  const body = scene.data ? bodyForSelection(scene.data, selected) : null;
-  // The page's selection a click in the view made: the viewer already shows it (a net, a feature), so it is not sent back.
-  const fromView = useRef<string | null | undefined>(undefined);
-  const latest = useCommittedRef({ scene: scene.data, onSelect, clear });
-
-  useEffect(() => whenReady(element, (viewer) => viewer.setLabelsVisible(false)), [element]);
-  useEffect(() => {
-    if (descriptor) whenReady(element, (viewer) => viewer.setSystemScene(descriptor));
-  }, [element, descriptor]);
-  useEffect(() => {
-    if (fromView.current !== undefined && fromView.current === selected) return;
-    fromView.current = undefined;
-    // External selection change: clear tracked net state and viewer emphasis in lockstep.
-    latest.current.clear();
-    whenReady(element, (viewer) => {
-      viewer.setNetEmphasis([]);
-      viewer.setSelection(body ? { occurrence: body } : null);
-    });
-  }, [element, body, selected, latest]);
-
-  useEffect(() => {
-    if (!element) return undefined;
-    const onSelection = (event: CustomEvent<{ selection: unknown }>) => {
-      const selection = event.detail.selection as PrismSystemViewerSelection | null;
-      const key = selection && "occurrence" in selection ? selection.occurrence : undefined;
-      const hit = key ? latest.current.scene?.bodies.find((b) => b.id === key) : undefined;
-      const occurrence = hit ? sheetOccurrence(hit) : null;
-      fromView.current = occurrence;
-      latest.current.onSelect(occurrence);
-    };
-    element.addEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
-    return () => element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
-  }, [element, latest]);
+  useSystemViewerSync({
+    element,
+    scene: scene.data,
+    descriptor,
+    selected,
+    mode,
+    surfaceOffsetMm,
+    snapToTrunk,
+    activeBundle,
+    setMode,
+    onSelect,
+    clearNets: clear,
+  });
 
   if (scene.error && !scene.data) return <p className="p-6 text-sm text-destructive">{scene.error.message}</p>;
   const emptyScene = Boolean(scene.data && !pending && scene.data.bodies.length === 0 && harnesses.length === 0);
@@ -269,6 +236,9 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           exitMm={exitMm}
           snapToTrunk={snapToTrunk}
           sketchCount={pathwaySketch.length}
+          structureOpen={refStruct.open}
+          meshClashCount={meshClashes.length}
+          canExportNx={Boolean(view?.harnesses?.length)}
           onModeChange={(next) => { setMode(next); if (next !== "pathway") setPathwaySketch([]); if (next !== "inject") setInjectTarget(null); }}
           onUndo={history.undo}
           onRedo={history.redo}
@@ -277,6 +247,22 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           onSnapToggle={() => setSnapToTrunk((v) => !v)}
           onFinishPathway={() => void finishPathway()}
           onCancelPathway={() => setPathwaySketch([])}
+          onToggleStructure={() => refStruct.setOpen((v) => !v)}
+          onExportNx={exportNx3d}
+        />
+      ) : null}
+      {refStruct.open ? (
+        <StructurePanel
+          structures={refStruct.structures}
+          mechanicalOpacity={refStruct.mechanicalOpacity}
+          hasMechanicalBodies={hasMechanicalBodies}
+          clashes={meshClashes}
+          onAttachFile={refStruct.attachFile}
+          onUpdateStructure={refStruct.updateStructure}
+          onRemoveStructure={refStruct.removeStructure}
+          onMechanicalOpacityChange={refStruct.setMechanicalOpacity}
+          onSelectClash={(hId, bId) => { setMode("route"); onSelect(`${hId}/${bId}`); }}
+          onClose={() => refStruct.setOpen(false)}
         />
       ) : null}
       {mode ? (
@@ -324,6 +310,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           findings={view?.findings ?? []}
           connections={view?.connections ?? []}
           liveMetrics={liveMetrics}
+          meshClashes={meshClashes}
         />
       ) : null}
     </div>

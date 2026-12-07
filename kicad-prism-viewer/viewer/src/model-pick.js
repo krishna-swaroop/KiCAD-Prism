@@ -323,3 +323,214 @@ export function surfaceHit(models, ray) {
   if (!best) return null;
   return { key: best.key, point: best.point, normal: best.normal };
 }
+
+function aabbOverlap(a, b) {
+  return a[0] <= b[3] && a[3] >= b[0]
+    && a[1] <= b[4] && a[4] >= b[1]
+    && a[2] <= b[5] && a[5] >= b[2];
+}
+
+/** Squared distance from point `pt` to triangle `(a, b, c)` (Ericson, Real-Time Collision Detection). */
+function pointTriangleDistSq(pt, a, b, c) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const ap = [pt[0] - a[0], pt[1] - a[1], pt[2] - a[2]];
+  const d1 = dot(ab, ap);
+  const d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return dot(ap, ap);
+
+  const bp = [pt[0] - b[0], pt[1] - b[1], pt[2] - b[2]];
+  const d3 = dot(ab, bp);
+  const d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return dot(bp, bp);
+
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    const q = [a[0] + v * ab[0] - pt[0], a[1] + v * ab[1] - pt[1], a[2] + v * ab[2] - pt[2]];
+    return dot(q, q);
+  }
+
+  const cp = [pt[0] - c[0], pt[1] - c[1], pt[2] - c[2]];
+  const d5 = dot(ab, cp);
+  const d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return dot(cp, cp);
+
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    const q = [a[0] + w * ac[0] - pt[0], a[1] + w * ac[1] - pt[1], a[2] + w * ac[2] - pt[2]];
+    return dot(q, q);
+  }
+
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    const q = [b[0] + w * (c[0] - b[0]) - pt[0], b[1] + w * (c[1] - b[1]) - pt[1], b[2] + w * (c[2] - b[2]) - pt[2]];
+    return dot(q, q);
+  }
+
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  const q = [a[0] + ab[0] * v + ac[0] * w - pt[0], a[1] + ab[1] * v + ac[1] * w - pt[1], a[2] + ab[2] * v + ac[2] * w - pt[2]];
+  return dot(q, q);
+}
+
+/**
+ * Closest squared distance between segment `s0..s1` and triangle `(a, b, c)` in local coordinates.
+ * Tests exact segment-vs-triangle piercing first (returns 0), then samples endpoints & midpoint.
+ */
+function segmentTriangleDistSq(s0, s1, a, b, c) {
+  const seg = [s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]];
+  const len = Math.hypot(seg[0], seg[1], seg[2]);
+  if (len > 1e-12) {
+    const dir = [seg[0] / len, seg[1] / len, seg[2] / len];
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const h = cross(dir, e2);
+    const det = dot(e1, h);
+    if (Math.abs(det) > 1e-15) {
+      const sv = [s0[0] - a[0], s0[1] - a[1], s0[2] - a[2]];
+      const u = dot(sv, h) / det;
+      if (u >= 0 && u <= 1) {
+        const q = cross(sv, e1);
+        const v = dot(dir, q) / det;
+        if (v >= 0 && u + v <= 1) {
+          const t = dot(e2, q) / det;
+          if (t >= 0 && t <= len) return 0;
+        }
+      }
+    }
+  }
+  const mid = [(s0[0] + s1[0]) * 0.5, (s0[1] + s1[1]) * 0.5, (s0[2] + s1[2]) * 0.5];
+  return Math.min(
+    pointTriangleDistSq(s0, a, b, c),
+    pointTriangleDistSq(s1, a, b, c),
+    pointTriangleDistSq(mid, a, b, c),
+  );
+}
+
+function minSegmentPrimitiveDistSq(primitive, s0, s1, queryBox, rSq) {
+  if (primitive.bounds && !aabbOverlap(primitive.bounds, queryBox)) return Infinity;
+  const p = primitive.position;
+  const indices = primitive.indices;
+  let best = rSq;
+  const checkTri = (triIndex) => {
+    const base = triIndex * 3;
+    const i0 = (indices ? indices[base] : base) * 3;
+    const i1 = (indices ? indices[base + 1] : base + 1) * 3;
+    const i2 = (indices ? indices[base + 2] : base + 2) * 3;
+    const a = [p[i0], p[i0 + 1], p[i0 + 2]];
+    const b = [p[i1], p[i1 + 1], p[i1 + 2]];
+    const c = [p[i2], p[i2 + 1], p[i2 + 2]];
+    const d2 = segmentTriangleDistSq(s0, s1, a, b, c);
+    if (d2 < best) best = d2;
+  };
+  const bvh = primitiveBvh(primitive);
+  if (bvh) {
+    const stack = [bvh.root];
+    while (stack.length > 0 && best > 0) {
+      const node = stack.pop();
+      if (!aabbOverlap(node.box, queryBox)) continue;
+      if (node.left) {
+        stack.push(node.left, node.right);
+      } else {
+        for (let i = node.start; i < node.end; i += 1) {
+          checkTri(bvh.order[i]);
+          if (best === 0) break;
+        }
+      }
+    }
+    return best;
+  }
+  const triCount = Math.floor((indices ? indices.length : p.length / 3) / 3);
+  for (let t = 0; t < triCount; t += 1) {
+    checkTri(t);
+    if (best === 0) break;
+  }
+  return best;
+}
+
+/**
+ * BVH-accelerated 3D tube-vs-structure triangle clash detector (Phase 5).
+ * `tubes`: `{harness, id, samplesMm, radiusMm}[]` in world mm.
+ * `models`: `{key, matrix, primitives}[]` where `matrix` maps model local space -> world units
+ * (`unitScale` converts mm to world units, default `0.001` for metres).
+ * Returns one deepest clash per `(harness, bundle, occurrence)`:
+ * `{harness, bundle, occurrence, atMm, penetrationMm}`.
+ */
+export function tubeMeshClashes(tubes, models, { clearanceMm = 0, unitScale = 0.001 } = {}) {
+  if (!tubes?.length || !models?.length) return [];
+  const prepared = [];
+  for (const model of models) {
+    if (!model?.primitives?.length || !model.matrix) continue;
+    const inverse = invert4(model.matrix);
+    if (!inverse) continue;
+    // Max column length of `inverse` bounds how much a world radius stretches in model-local space.
+    const colScale = Math.max(
+      Math.hypot(inverse[0], inverse[1], inverse[2]),
+      Math.hypot(inverse[4], inverse[5], inverse[6]),
+      Math.hypot(inverse[8], inverse[9], inverse[10]),
+    );
+    const invScale = colScale > 1e-12 ? colScale : 1;
+    prepared.push({ key: model.key, inverse, invScale, primitives: model.primitives });
+  }
+  if (!prepared.length) return [];
+
+  const clashes = [];
+  for (const tube of tubes) {
+    if (!tube || tube.violation || tube.harness === "@pathways" || tube.harness === "@airwires") continue;
+    if (String(tube.id).includes(":")) continue;
+    const s = tube.samplesMm;
+    const count = Math.floor((s?.length ?? 0) / 3);
+    if (count < 2) continue;
+    const radiusMm = (Number(tube.radiusMm) || 1.5) + Math.max(0, Number(clearanceMm) || 0);
+    const radiusWorld = radiusMm * unitScale;
+
+    for (const model of prepared) {
+      const rLocal = radiusWorld * model.invScale;
+      const rLocalSq = rLocal * rLocal;
+      let deepest = null;
+      // Skip the very first and last connector-entry spans so board-mating connectors don't false-positive.
+      const startSpan = count > 4 ? 1 : 0;
+      const endSpan = count > 4 ? count - 2 : count - 1;
+      for (let i = startSpan; i < endSpan; i += 1) {
+        const w0 = [s[i * 3] * unitScale, s[i * 3 + 1] * unitScale, s[i * 3 + 2] * unitScale];
+        const w1 = [s[i * 3 + 3] * unitScale, s[i * 3 + 4] * unitScale, s[i * 3 + 5] * unitScale];
+        const l0 = point(model.inverse, w0);
+        const l1 = point(model.inverse, w1);
+        const queryBox = [
+          Math.min(l0[0], l1[0]) - rLocal,
+          Math.min(l0[1], l1[1]) - rLocal,
+          Math.min(l0[2], l1[2]) - rLocal,
+          Math.max(l0[0], l1[0]) + rLocal,
+          Math.max(l0[1], l1[1]) + rLocal,
+          Math.max(l0[2], l1[2]) + rLocal,
+        ];
+        for (const primitive of model.primitives) {
+          const d2 = minSegmentPrimitiveDistSq(primitive, l0, l1, queryBox, rLocalSq);
+          if (d2 < rLocalSq) {
+            const distMm = Math.sqrt(d2) / (model.invScale * unitScale);
+            const penetrationMm = Math.max(0.01, Math.round((radiusMm - distMm) * 100) / 100);
+            if (!deepest || penetrationMm > deepest.penetrationMm) {
+              deepest = {
+                harness: tube.harness,
+                bundle: String(tube.id),
+                occurrence: model.key,
+                atMm: [
+                  Math.round(((s[i * 3] + s[i * 3 + 3]) * 0.5) * 100) / 100,
+                  Math.round(((s[i * 3 + 1] + s[i * 3 + 4]) * 0.5) * 100) / 100,
+                  Math.round(((s[i * 3 + 2] + s[i * 3 + 5]) * 0.5) * 100) / 100,
+                ],
+                penetrationMm,
+              };
+            }
+          }
+        }
+      }
+      if (deepest) clashes.push(deepest);
+    }
+  }
+  return clashes;
+}

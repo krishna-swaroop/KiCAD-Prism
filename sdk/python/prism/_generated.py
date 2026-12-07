@@ -7204,6 +7204,19 @@ class SystemNxAccessory(TypedDict, total=True):
     qty: int
 
 
+class SystemNxBundle(TypedDict, total=False):
+    a: str | None
+    assembly: str | None
+    b: str | None
+    covering: str | None
+    id: str
+    length_mm: float | None
+    od_mm: float | None
+    points_mm: list[list[float]]
+    routed_mm: float | None
+    wires: list[str]
+
+
 class SystemNxCavity(TypedDict, total=True):
     cavity: str
     contact: str | None
@@ -7229,17 +7242,30 @@ class SystemNxConnector(TypedDict, total=True):
     subport: str | None
 
 
-class SystemNxExport(TypedDict, total=True):
+class SystemNxExport(TypedDict, total=False):
+    bundles: list[SystemNxBundle]
     connectors: list[SystemNxConnector]
     format: str
     frame: str
     harness: str
     name: str
+    nodes: list[SystemNxNode]
     parts: list[SystemBomRow]
     release: int | None
     system: str
     version: int
     wires: list[SystemWireRow]
+
+
+class SystemNxNode(TypedDict, total=False):
+    id: str
+    kind: str | None
+    mpn: str | None
+    name: str | None
+    plug: str | None
+    pose: dict[str, float] | None
+    receptacle: str | None
+    ways: int | None
 
 
 class SystemNxPose(TypedDict, total=True):

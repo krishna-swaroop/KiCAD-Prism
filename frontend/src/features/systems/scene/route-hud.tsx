@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { PrismSystemHarnessLiveMetrics } from "@/types/prism-semantic-viewer";
+import type { PrismSystemHarnessClash, PrismSystemHarnessLiveMetrics } from "@/types/prism-semantic-viewer";
 
 import type { DocumentHarness, ViewConnection, ViewFinding, ViewHarness } from "../api";
 import { parseWaypoint, TUBE_RADIUS_MM } from "./scene-descriptor";
@@ -59,10 +59,11 @@ export interface RouteHudProps {
   findings: ViewFinding[];
   connections: ViewConnection[];
   liveMetrics: PrismSystemHarnessLiveMetrics | null;
+  meshClashes?: readonly PrismSystemHarnessClash[];
 }
 
 /** Floating live 3D manufacturability HUD for the selected/active harness bundle. */
-export function RouteHud({ harness, docHarness, bundleId, findings, connections, liveMetrics }: RouteHudProps) {
+export function RouteHud({ harness, docHarness, bundleId, findings, connections, liveMetrics, meshClashes = [] }: RouteHudProps) {
   const bundle = harness.bundles.find((b) => b.id === bundleId);
   if (!bundle) return null;
 
@@ -76,9 +77,13 @@ export function RouteHud({ harness, docHarness, bundleId, findings, connections,
     ? liveMetrics.violations > 0
     : (minBendMm != null && minBendMm < reqBendMm);
   const bundleKey = `${harness.id}/${bundle.id}`;
-  const collisions = findings.filter(
+  const findingCollisions = findings.filter(
     (f) => !f.accepted && f.code === "harness.route-collides" && (f.items.includes(bundleKey) || f.items.includes(harness.id)),
   ).length;
+  const meshCollisionCount = meshClashes.filter(
+    (c) => c.harness === harness.id && c.bundle === bundle.id,
+  ).length;
+  const collisions = findingCollisions + meshCollisionCount;
   const massG = estimateBundleMassG(harness, bundle, lengthMm);
   const dropMv = estimateBundleDropMv(harness, bundle, lengthMm, connections);
 

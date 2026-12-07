@@ -1,15 +1,12 @@
-"""A harness's exchange package for mechanical CAD (D-H13, HB-6a).
+"""A harness's exchange package for mechanical CAD / Siemens NX (D-H13, HB-6a, Phase 5).
 
-Prism owns connectivity; Siemens NX owns the harness geometry, routing and
-lengths. This lays out what NX needs from a derived view (nothing is derived
-here): every port's connector with its parts, cavities and pose, every wire, and
-the BOM. The format is neutral JSON, with CSV connection and component lists for
-spreadsheets; an NX-native list format waits on EAIT naming the one they import.
-
-A pose is the board connector's mating datum in the system's root frame, in mm:
-``origin``, ``normal`` (z, out of the mating face) and ``key`` (x). The harness
-connector mates there. It is null while the occurrence is unplaced or the part
-has no datum; the view's ``harness.unplaced`` finding names those.
+Exports:
+- ``harness.json``: full exchange document (connectors, poses, cavities, bundles with 3D
+  centerlines & packed ODs, inline patch/breakout/splice nodes, wires, BOM)
+- ``components.csv`` & ``connections.csv``: tabular connector & wire lists
+- ``centerlines.json`` & ``centerlines.csv``: 3D centerline polylines, bundle ODs, and inline poses
+- ``routing.cmp`` & ``routing.hrn``: Siemens NX Routing Electrical component & connection lists
+- ``harness_3d.stp``: ISO-10303-21 AP214 3D STEP centerlines & section rings (mm)
 """
 
 from __future__ import annotations
@@ -20,6 +17,7 @@ import zipfile
 from typing import Any, Mapping
 
 from app.systems import harness_docs
+from app.systems.harness_step import build_harness_step
 
 FORMAT = "prism-harness-exchange"
 VERSION = 1
@@ -28,6 +26,10 @@ FRAME = "system root frame, right-handed, mm; pose z = mating normal, x = key"
 COMPONENT_COLUMNS = (
     "end", "ref", "occurrence", "connector", "subport", "status", "board_mpn", "housing", "contact", "backshell",
     "assembly", "origin_x", "origin_y", "origin_z", "normal_x", "normal_y", "normal_z", "key_x", "key_y", "key_z",
+)
+
+CENTERLINE_COLUMNS = (
+    "bundle", "point_index", "x_mm", "y_mm", "z_mm", "od_mm", "assembly", "covering",
 )
 
 
@@ -68,13 +70,63 @@ def connectors(h: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def bundles(h: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each bundle's 3D centerline points, packed OD, covering, and length in system root frame (mm)."""
+
+    out = []
+    for b in h.get("bundles") or []:
+        section = b.get("section") or {}
+        packed = section.get("packedMm")
+        points = b.get("pointsMm")
+        pts = [[round(float(c), 4) for c in p[:3]] for p in points] if points else []
+        cov = b.get("covering")
+        out.append({
+            "id": b["id"],
+            "a": b.get("a"),
+            "b": b.get("b"),
+            "assembly": b.get("assembly"),
+            "length_mm": b.get("usedMm") if b.get("usedMm") is not None else b.get("lengthMm"),
+            "routed_mm": b.get("routedMm"),
+            "od_mm": round(float(packed), 4) if packed else None,
+            "covering": cov.get("kind") if isinstance(cov, Mapping) else None,
+            "points_mm": pts,
+            "wires": list(b.get("wires") or []),
+        })
+    return out
+
+
+def nodes(h: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Inline patch connectors, breakouts, and splices with 3D poses and catalog MPNs."""
+
+    out = []
+    for n in h.get("nodes") or []:
+        raw_pose = n.get("pose")
+        pose = (
+            {k: round(float(raw_pose.get(k, 0.0)), 4) for k in ("x", "y", "z", "rx", "ry", "rz")}
+            if isinstance(raw_pose, Mapping) and "x" in raw_pose
+            else None
+        )
+        out.append({
+            "id": n["id"],
+            "kind": n.get("kind"),
+            "name": n.get("name"),
+            "ways": n.get("ways"),
+            "plug": n.get("plug"),
+            "receptacle": n.get("receptacle"),
+            "mpn": n.get("mpn"),
+            "pose": pose,
+        })
+    return out
+
+
 def package(h: Mapping[str, Any], *, system_id: str, release: int | None) -> dict[str, Any]:
-    """The exchange document for one harness."""
+    """The exchange document for one harness (electrical connectivity + 3D routed geometry)."""
 
     return {
         "format": FORMAT, "version": VERSION, "system": system_id, "release": release,
         "harness": h["id"], "name": h["name"], "frame": FRAME,
         "connectors": connectors(h), "wires": harness_docs.wire_rows(h), "parts": harness_docs.bom_rows(h),
+        "bundles": bundles(h), "nodes": nodes(h),
     }
 
 
@@ -92,12 +144,102 @@ def component_rows(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def centerline_rows(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each routed bundle's 3D centerline vertices flattened for CAD point-cloud / spline import."""
+
+    rows = []
+    for b in document.get("bundles") or []:
+        for idx, pt in enumerate(b.get("points_mm") or []):
+            rows.append({
+                "bundle": b["id"],
+                "point_index": idx,
+                "x_mm": pt[0],
+                "y_mm": pt[1],
+                "z_mm": pt[2],
+                "od_mm": b.get("od_mm"),
+                "assembly": b.get("assembly"),
+                "covering": b.get("covering"),
+            })
+    return rows
+
+
+def _nx_token(value: Any, fallback: str = "-") -> str:
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return fallback
+    return f'"{text}"' if any(ch.isspace() for ch in text) else text
+
+
+def nx_cmp_text(document: Mapping[str, Any]) -> str:
+    """Siemens NX Routing Electrical Component List (``.cmp``)."""
+
+    lines = [
+        "! KiCAD-Prism Siemens NX Routing Electrical Component List",
+        "FORMAT = NX_ROUTING_CMP_V1",
+        "HEADER",
+        "UNIQUE_ID PART_NAME REF_DES DEVICE_ID COMPONENT_TYPE",
+        "DATA",
+    ]
+    for c in document.get("connectors") or []:
+        uid = _nx_token(c.get("end"))
+        part = _nx_token(c.get("housing") or c.get("board_mpn") or "CONNECTOR")
+        ref = _nx_token(c.get("ref") or c.get("end"))
+        occ = _nx_token(c.get("occurrence") or c.get("end"))
+        lines.append(f"{uid} {part} {ref} {occ} CONNECTOR")
+    for n in document.get("nodes") or []:
+        if n.get("kind") == "patch":
+            uid = _nx_token(n.get("id"))
+            part = _nx_token(n.get("plug") or n.get("receptacle") or "INLINE_PATCH")
+            ref = _nx_token(n.get("name") or n.get("id"))
+            lines.append(f"{uid} {part} {ref} {uid} INLINE_CONNECTOR")
+    return "\n".join(lines) + "\n"
+
+
+def nx_hrn_text(document: Mapping[str, Any]) -> str:
+    """Siemens NX Routing Electrical Connection List (``.hrn``)."""
+
+    lines = [
+        "! KiCAD-Prism Siemens NX Routing Electrical Connection List",
+        "FORMAT = NX_ROUTING_HRN_V1",
+        "HEADER",
+        "WIRE_NAME SIGNAL FROM_COMP FROM_PIN TO_COMP TO_PIN GAUGE COLOR LENGTH_MM",
+        "DATA",
+    ]
+    for w in document.get("wires") or []:
+        name = _nx_token(w.get("ref") or w.get("wire"))
+        sig = _nx_token(w.get("signal"))
+        fc = _nx_token(w.get("from_connector") or w.get("from_occurrence"))
+        fp = _nx_token(w.get("from_cavity"))
+        tc = _nx_token(w.get("to_connector") or w.get("to_occurrence"))
+        tp = _nx_token(w.get("to_cavity"))
+        awg = _nx_token(f"AWG{w['awg']}" if w.get("awg") is not None else "-")
+        col = _nx_token(w.get("colour"))
+        length = _nx_token(w.get("length_mm"))
+        lines.append(f"{name} {sig} {fc} {fp} {tc} {tp} {awg} {col} {length}")
+    return "\n".join(lines) + "\n"
+
+
 def archive(document: Mapping[str, Any]) -> bytes:
-    """``harness.json``, ``connections.csv`` (the wire list) and ``components.csv`` in one zip."""
+    """Complete NX 3D exchange zip: JSON, CSVs, 3D centerlines, NX ``.cmp``/``.hrn``, and 3D STEP."""
 
     out = io.BytesIO()
+    centerlines_doc = {
+        "format": "prism-harness-centerlines",
+        "version": 1,
+        "frame": document.get("frame", FRAME),
+        "harness": document.get("harness"),
+        "name": document.get("name"),
+        "connectors": [{"end": c["end"], "ref": c["ref"], "pose": c["pose"]} for c in document.get("connectors") or []],
+        "nodes": document.get("nodes") or [],
+        "bundles": document.get("bundles") or [],
+    }
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("harness.json", json.dumps(document, indent=2) + "\n")
         zf.writestr("connections.csv", harness_docs.csv_text(harness_docs.WIRE_COLUMNS, document["wires"]))
         zf.writestr("components.csv", harness_docs.csv_text(COMPONENT_COLUMNS, component_rows(document)))
+        zf.writestr("centerlines.json", json.dumps(centerlines_doc, indent=2) + "\n")
+        zf.writestr("centerlines.csv", harness_docs.csv_text(CENTERLINE_COLUMNS, centerline_rows(document)))
+        zf.writestr("routing.cmp", nx_cmp_text(document))
+        zf.writestr("routing.hrn", nx_hrn_text(document))
+        zf.writestr("harness_3d.stp", build_harness_step(document))
     return out.getvalue()
