@@ -164,6 +164,33 @@ fn norm_net(pin: &Pin) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
+fn prefix_compatible(ka: &str, kb: &str) -> bool {
+    (ka.starts_with(kb) || kb.starts_with(ka)) && ka.len().min(kb.len()) >= 3
+}
+
+fn match_pass<'b>(
+    ca: &Connector,
+    cb: &'b Connector,
+    used_a: &HashSet<String>,
+    used_b: &mut HashSet<&'b str>,
+    matched: &mut Mapping,
+    cmp: impl Fn(&str, &str) -> bool,
+) {
+    for pa in &ca.pins {
+        if used_a.contains(&pa.number) {
+            continue;
+        }
+        let Some(ka) = norm_net(pa) else { continue };
+        let partner = cb.pins.iter().find(|pb| {
+            !used_b.contains(pb.number.as_str()) && norm_net(pb).is_some_and(|kb| cmp(&ka, &kb))
+        });
+        if let Some(pb) = partner {
+            used_b.insert(pb.number.as_str());
+            matched.push((pa.number.clone(), pb.number.clone()));
+        }
+    }
+}
+
 /// Auto-map a logical connection: exact/normalized net-name match first, else 1:1 order when equal pin counts.
 fn logical_auto_mapping(
     ca: &Connector,
@@ -172,46 +199,23 @@ fn logical_auto_mapping(
 ) -> Option<Mapping> {
     let mut matched = Vec::new();
     let mut used_b: HashSet<&str> = HashSet::new();
-    // Pass 1: exact normalized net match (e.g. GND == GND, CAN_H == CAN-H).
-    for pa in &ca.pins {
-        let Some(ka) = norm_net(pa) else { continue };
-        if let Some(pb) = cb.pins.iter().find(|pb| {
-            !used_b.contains(pb.number.as_str()) && norm_net(pb).as_deref() == Some(ka.as_str())
-        }) {
-            used_b.insert(pb.number.as_str());
-            matched.push((pa.number.clone(), pb.number.clone()));
-        }
-    }
-    // Pass 2: prefix/ground compatibility (e.g. GND ↔ GNDREF) for remaining unmatched pins.
+    let empty: HashSet<String> = HashSet::new();
+    match_pass(ca, cb, &empty, &mut used_b, &mut matched, |a, b| a == b);
     let used_a: HashSet<String> = matched.iter().map(|(a, _)| a.clone()).collect();
-    for pa in &ca.pins {
-        if used_a.contains(&pa.number) {
-            continue;
-        }
-        let Some(ka) = norm_net(pa) else { continue };
-        if let Some(pb) = cb.pins.iter().find(|pb| {
-            !used_b.contains(pb.number.as_str())
-                && norm_net(pb).is_some_and(|kb| {
-                    (ka.starts_with(&kb) || kb.starts_with(&ka)) && ka.len().min(kb.len()) >= 3
-                })
-        }) {
-            used_b.insert(pb.number.as_str());
-            matched.push((pa.number.clone(), pb.number.clone()));
-        }
-    }
+    match_pass(ca, cb, &used_a, &mut used_b, &mut matched, prefix_compatible);
     if !matched.is_empty() {
         entry.basis = Some("net-match");
         return Some(matched);
     }
     if !ca.pins.is_empty() && ca.pins.len() == cb.pins.len() {
         entry.basis = Some("by-order");
-        return Some(
-            ca.pins
-                .iter()
-                .zip(cb.pins.iter())
-                .map(|(pa, pb)| (pa.number.clone(), pb.number.clone()))
-                .collect(),
-        );
+        let zipped = ca
+            .pins
+            .iter()
+            .zip(cb.pins.iter())
+            .map(|(pa, pb)| (pa.number.clone(), pb.number.clone()))
+            .collect();
+        return Some(zipped);
     }
     None
 }
@@ -222,91 +226,92 @@ struct HarnessGraph<'a> {
     ends_by_conn: HashMap<(&'a str, &'a str), Vec<&'a str>>,
 }
 
-/// Populate `allocation` on every `logical` connection from the system's derived harnesses.
-pub(crate) fn annotate_allocations(connections: &mut [ConnectionOut], harnesses: &[HarnessOut]) {
-    // Build one union-find per harness over endpoint keys so wires through splices/patches still count.
-    let mut harness_graphs: Vec<HarnessGraph<'_>> = harnesses
-        .iter()
-        .map(|h| {
-            let mut uf = Union::default();
-            for w in &h.wires {
-                let ka = if w.a.cavity.is_empty() {
-                    w.a.end.clone()
-                } else {
-                    format!("{}:{}", w.a.end, w.a.cavity)
-                };
-                let kb = if w.b.cavity.is_empty() {
-                    w.b.end.clone()
-                } else {
-                    format!("{}:{}", w.b.end, w.b.cavity)
-                };
-                uf.union(&ka, &kb);
-            }
-            let mut ends_by_conn: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
-            for e in &h.ends {
-                if !e.occ.is_empty() && !e.conn.is_empty() {
-                    ends_by_conn
-                        .entry((e.occ.as_str(), e.conn.as_str()))
-                        .or_default()
-                        .push(e.id.as_str());
-                }
-            }
-            HarnessGraph {
-                id: h.id.as_str(),
-                uf,
-                ends_by_conn,
-            }
-        })
-        .collect();
+fn wire_key(end: &str, cavity: &str) -> String {
+    if cavity.is_empty() {
+        end.to_owned()
+    } else {
+        format!("{end}:{cavity}")
+    }
+}
 
-    for conn in connections.iter_mut().filter(|c| c.kind == "logical") {
-        let total_pins = conn.pins.len();
-        let mut wired_pins = 0usize;
-        let mut harness_ids: BTreeSet<String> = BTreeSet::new();
-        for pin in &conn.pins {
-            let mut pin_wired = false;
-            for graph in &mut harness_graphs {
-                let (Some(a_ends), Some(b_ends)) = (
-                    graph
-                        .ends_by_conn
-                        .get(&(conn.a.occ.as_str(), conn.a.conn.as_str())),
-                    graph
-                        .ends_by_conn
-                        .get(&(conn.b.occ.as_str(), conn.b.conn.as_str())),
-                ) else {
-                    continue;
-                };
-                let joined = a_ends.iter().any(|ae| {
-                    let ra = graph.uf.find(&format!("{ae}:{}", pin.a.number));
-                    b_ends
-                        .iter()
-                        .any(|be| graph.uf.find(&format!("{be}:{}", pin.b.number)) == ra)
-                });
-                if joined {
-                    pin_wired = true;
-                    harness_ids.insert(graph.id.to_owned());
-                }
-            }
-            if pin_wired {
-                wired_pins += 1;
+fn build_harness_graph(h: &HarnessOut) -> HarnessGraph<'_> {
+    let mut uf = Union::default();
+    for w in &h.wires {
+        uf.union(&wire_key(&w.a.end, &w.a.cavity), &wire_key(&w.b.end, &w.b.cavity));
+    }
+    let mut ends_by_conn: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    for e in &h.ends {
+        if !e.occ.is_empty() && !e.conn.is_empty() {
+            ends_by_conn
+                .entry((e.occ.as_str(), e.conn.as_str()))
+                .or_default()
+                .push(e.id.as_str());
+        }
+    }
+    HarnessGraph {
+        id: h.id.as_str(),
+        uf,
+        ends_by_conn,
+    }
+}
+
+fn pin_wired_in(
+    graph: &mut HarnessGraph<'_>,
+    conn: &ConnectionOut,
+    pin_a: &str,
+    pin_b: &str,
+) -> bool {
+    let Some(a_ends) = graph.ends_by_conn.get(&(conn.a.occ.as_str(), conn.a.conn.as_str())) else {
+        return false;
+    };
+    let Some(b_ends) = graph.ends_by_conn.get(&(conn.b.occ.as_str(), conn.b.conn.as_str())) else {
+        return false;
+    };
+    a_ends.iter().any(|ae| {
+        let ra = graph.uf.find(&format!("{ae}:{pin_a}"));
+        b_ends
+            .iter()
+            .any(|be| graph.uf.find(&format!("{be}:{pin_b}")) == ra)
+    })
+}
+
+fn compute_allocation(conn: &ConnectionOut, graphs: &mut [HarnessGraph<'_>]) -> LogicalAllocation {
+    let total_pins = conn.pins.len();
+    let mut wired_pins = 0usize;
+    let mut harness_ids: BTreeSet<String> = BTreeSet::new();
+    for pin in &conn.pins {
+        let mut wired = false;
+        for graph in graphs.iter_mut() {
+            if pin_wired_in(graph, conn, &pin.a.number, &pin.b.number) {
+                wired = true;
+                harness_ids.insert(graph.id.to_owned());
             }
         }
-        let status = if total_pins > 0 && wired_pins == total_pins {
-            "routed"
-        } else if wired_pins > 0 {
-            "partial"
-        } else {
-            "unallocated"
-        };
-        let estimated_od_mm = (total_pins > 0)
-            .then(|| ((1.4 * (1.0 + (total_pins as f64).sqrt() * 0.85)) * 10.0).round() / 10.0);
-        conn.allocation = Some(LogicalAllocation {
-            status,
-            wired_pins,
-            total_pins,
-            harness_ids: harness_ids.into_iter().collect(),
-            estimated_od_mm,
-        });
+        wired_pins += usize::from(wired);
+    }
+    let status = if total_pins > 0 && wired_pins == total_pins {
+        "routed"
+    } else if wired_pins > 0 {
+        "partial"
+    } else {
+        "unallocated"
+    };
+    let estimated_od_mm = (total_pins > 0)
+        .then(|| ((1.4 * (1.0 + (total_pins as f64).sqrt() * 0.85)) * 10.0).round() / 10.0);
+    LogicalAllocation {
+        status,
+        wired_pins,
+        total_pins,
+        harness_ids: harness_ids.into_iter().collect(),
+        estimated_od_mm,
+    }
+}
+
+/// Populate `allocation` on every `logical` connection from the system's derived harnesses.
+pub(crate) fn annotate_allocations(connections: &mut [ConnectionOut], harnesses: &[HarnessOut]) {
+    let mut graphs: Vec<HarnessGraph<'_>> = harnesses.iter().map(build_harness_graph).collect();
+    for conn in connections.iter_mut().filter(|c| c.kind == "logical") {
+        conn.allocation = Some(compute_allocation(conn, &mut graphs));
     }
 }
 
