@@ -328,13 +328,83 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       // A node the author hasn't placed sits where the engine put it: the shared end of its bundles.
       const at = node.pose ? [node.pose.x, node.pose.y, node.pose.z] as [number, number, number] : derivedAt(h.bundles, node.id);
       if (!at) continue;
-      handles.push({ id: node.id, kind: "branch-point", positionMm: at, selected: selected === `${h.id}/${node.id}` });
+      const isSelected = selected === `${h.id}/${node.id}`;
+      handles.push({ id: node.id, kind: "branch-point", positionMm: at, selected: isSelected });
+      if (node.kind === "patch") {
+        const tangent = nodeTangent(h.bundles, node.id, node.pose);
+        const radiusMm = Math.max(incidentRadius(h.bundles, node.id) * 1.65, 3.6);
+        const halfLen = 9;
+        const pMid = at;
+        const pPlug: Vec3 = [at[0] - tangent[0] * halfLen, at[1] - tangent[1] * halfLen, at[2] - tangent[2] * halfLen];
+        const pRec: Vec3 = [at[0] + tangent[0] * halfLen, at[1] + tangent[1] * halfLen, at[2] + tangent[2] * halfLen];
+        segments.push(
+          {
+            id: `${node.id}:plug`,
+            samplesMm: [...pPlug, ...pMid],
+            radiusMm,
+            selected: isSelected,
+            color: [0.18, 0.38, 0.58, 1],
+          },
+          {
+            id: `${node.id}:receptacle`,
+            samplesMm: [...pMid, ...pRec],
+            radiusMm: radiusMm * 1.08,
+            selected: isSelected,
+            color: [0.22, 0.25, 0.3, 1],
+          },
+        );
+      }
     }
     if (segments.length > 0 || handles.length > 0) {
       out.push({ harness: h.id, segments, handles, ...(flags.length ? { flags } : {}) });
     }
   }
   return out;
+}
+
+/** Unit 3D tangent vector through an inline node, inferred from incident bundles or stored Euler pose. */
+function nodeTangent(
+  bundles: { a: string; b: string; pointsMm?: [number, number, number][] | null }[],
+  nodeId: string,
+  pose?: { rx: number; ry: number; rz: number } | null,
+): Vec3 {
+  let vx = 0;
+  let vy = 0;
+  let vz = 0;
+  for (const bundle of bundles) {
+    const pts = bundle.pointsMm;
+    if (!pts || pts.length < 2) continue;
+    if (bundle.b === nodeId) {
+      const a = pts[pts.length - 2];
+      const b = pts[pts.length - 1];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      if (len > 1e-6) { vx += (b[0] - a[0]) / len; vy += (b[1] - a[1]) / len; vz += (b[2] - a[2]) / len; }
+    } else if (bundle.a === nodeId) {
+      const a = pts[0];
+      const b = pts[1];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      if (len > 1e-6) { vx += (b[0] - a[0]) / len; vy += (b[1] - a[1]) / len; vz += (b[2] - a[2]) / len; }
+    }
+  }
+  const mag = Math.hypot(vx, vy, vz);
+  if (mag > 1e-6) return [vx / mag, vy / mag, vz / mag];
+  if (pose) {
+    const ry = (pose.ry * Math.PI) / 180;
+    const rz = (pose.rz * Math.PI) / 180;
+    return [Math.cos(ry) * Math.cos(rz), Math.cos(ry) * Math.sin(rz), -Math.sin(ry)];
+  }
+  return [1, 0, 0];
+}
+
+/** Max outer radius (mm) of bundles incident on `nodeId`. */
+function incidentRadius(bundles: { a: string; b: string; section?: { packedMm?: number | null } | null }[], nodeId: string): number {
+  let maxR = TUBE_RADIUS_MM;
+  for (const bundle of bundles) {
+    if (bundle.a !== nodeId && bundle.b !== nodeId) continue;
+    const od = bundle.section?.packedMm;
+    if (od && od > 0) maxR = Math.max(maxR, od / 2);
+  }
+  return maxR;
 }
 
 /** Where the engine anchored node `id`: the end its bundles share, else null. */

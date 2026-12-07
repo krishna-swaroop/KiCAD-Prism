@@ -126,3 +126,104 @@ export function removePathwayVertexOps(pathways: readonly DocumentPathway[] | un
   const points = pathway.points.filter((_, i) => i !== index);
   return [{ op: "set-pathway", id: pathwayId, points }];
 }
+
+function nextInnerId(prefix: string, used: Set<string>): string {
+  for (let i = 1; ; i += 1) {
+    const candidate = `${prefix}${i}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+/** Collect every live and retired id inside a harness so newly generated ids never collide. */
+function harnessUsedIds(harness: DocumentHarness): Set<string> {
+  const ids = new Set<string>(harness.retiredIds ?? []);
+  for (const e of harness.ends) ids.add(e.id);
+  for (const n of harness.nodes) ids.add(n.id);
+  for (const b of harness.bundles) ids.add(b.id);
+  for (const w of harness.wires) ids.add(w.id);
+  for (const c of harness.cables ?? []) ids.add(c.id);
+  return ids;
+}
+
+/** Convert a unit 3D bundle tangent vector into an Euler orientation `{rx, ry, rz}` in degrees. */
+function tangentToEulerDeg(tangent: Vec): { rx: number; ry: number; rz: number } {
+  const len = Math.hypot(tangent[0], tangent[1], tangent[2]);
+  if (len < 1e-6) return { rx: 0, ry: 0, rz: 0 };
+  const [tx, ty, tz] = [tangent[0] / len, tangent[1] / len, tangent[2] / len];
+  const rz = (Math.atan2(ty, tx) * 180) / Math.PI;
+  const ry = (-Math.asin(Math.max(-1, Math.min(1, tz))) * 180) / Math.PI;
+  return { rx: 0, ry: round(ry), rz: round(rz) };
+}
+
+export interface SplitBundle3dParams {
+  harness: DocumentHarness;
+  bundleId: string;
+  polyline: readonly Vec[];
+  pointMm: Vec;
+  tangent: Vec;
+  stationT: number;
+  kind: "patch" | "breakout" | "splice";
+  name: string;
+  ways?: number;
+  plug?: string;
+  receptacle?: string;
+  mpn?: string;
+}
+
+/**
+ * Build an atomic route-preserving `split-bundle` op for 3D inline patch connector,
+ * breakout, or splice injection. Partitions authored interior waypoints cleanly around
+ * `pointMm` without losing route geometry.
+ */
+export function splitBundle3dOp(params: SplitBundle3dParams): { ops: Op[]; nodeId: string; bundleIds: [string, string] } {
+  const { harness, bundleId, polyline, pointMm, tangent, stationT, kind, name, ways, plug, receptacle, mpn } = params;
+  const used = harnessUsedIds(harness);
+  const nodeId = nextInnerId(kind === "patch" ? "p" : kind === "breakout" ? "n" : "sp", used);
+  const firstId = nextInnerId("b", used);
+  const secondId = nextInnerId("b", used);
+  const stored = routeOf(harness, bundleId);
+
+  let routes: [Point3[], Point3[]] | undefined;
+  if (stored.length > 0) {
+    const anchors = polyline.length >= 2
+      ? [polyline[0], ...stored.map((p): Vec => [p.x, p.y, p.z]), polyline[polyline.length - 1]]
+      : stored.map((p): Vec => [p.x, p.y, p.z]);
+    const seg = nearestSegment(anchors, pointMm);
+    const splitIdx = polyline.length >= 2 ? Math.max(0, Math.min(stored.length, seg)) : Math.max(0, Math.min(stored.length, seg + 1));
+    const nearSplit = (p: Point3) => Math.hypot(p.x - pointMm[0], p.y - pointMm[1], p.z - pointMm[2]) < 0.05;
+    routes = [
+      stored.slice(0, splitIdx).filter((p) => !nearSplit(p)),
+      stored.slice(splitIdx).filter((p) => !nearSplit(p)),
+    ];
+  } else {
+    routes = [[], []];
+  }
+
+  const rot = tangentToEulerDeg(tangent);
+  const pose = { x: round(pointMm[0]), y: round(pointMm[1]), z: round(pointMm[2]), ...rot };
+  const node: Record<string, unknown> = { id: nodeId, kind, name: name.trim() || nodeId };
+  if (kind === "patch") {
+    if (ways && ways > 0) node.ways = ways;
+    if (plug?.trim()) node.plug = plug.trim();
+    if (receptacle?.trim()) node.receptacle = receptacle.trim();
+  } else if (kind === "splice" && mpn?.trim()) {
+    node.mpn = mpn.trim();
+  }
+
+  const op: Op = {
+    op: "split-bundle",
+    harness: harness.id,
+    bundle: bundleId,
+    ids: [firstId, secondId],
+    node,
+    pose,
+    routes,
+  };
+  if (Number.isFinite(stationT) && stationT > 0.01 && stationT < 0.99) {
+    op.splitFraction = Math.round(stationT * 1000) / 1000;
+  }
+  return { ops: [op], nodeId, bundleIds: [firstId, secondId] };
+}

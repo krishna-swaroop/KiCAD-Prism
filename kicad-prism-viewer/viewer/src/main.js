@@ -980,8 +980,9 @@ export async function mountSystemViewer(options = {}) {
     gizmo: null,
     // The Route tool: on only while the host runs it. `move.allowed` still gates dragging.
     routeMode: false,
-    routeOptions: { surfaceOffsetMm: 2.5, snapToTrunk: true, snapThresholdMm: 8, pathwaySketch: false, activeBundle: null },
+    routeOptions: { surfaceOffsetMm: 2.5, snapToTrunk: true, snapThresholdMm: 8, pathwaySketch: false, injectMode: false, activeBundle: null },
     surfaceHover: null,
+    injectHover: null,
     waypointGizmo: null,
     // Harnesses from the descriptor, in world mm (the host sends ready polylines).
     showHarnesses: true,
@@ -2502,7 +2503,7 @@ function setRouteMode(on) {
   updateHarnessOverlay();
 }
 
-/** Route tool parameters: surface offset standoff (mm), snap-to-trunk, pathway sketch mode, and active bundle. */
+/** Route tool parameters: surface offset standoff (mm), snap-to-trunk, pathway sketch mode, inject mode, and active bundle. */
 function setRouteOptions(options = {}) {
   if (!system) return;
   const offset = Number(options?.surfaceOffsetMm);
@@ -2512,9 +2513,11 @@ function setRouteOptions(options = {}) {
     snapToTrunk: options?.snapToTrunk !== undefined ? Boolean(options.snapToTrunk) : system.routeOptions.snapToTrunk,
     snapThresholdMm: Number.isFinite(snap) && snap > 0 ? snap : system.routeOptions.snapThresholdMm,
     pathwaySketch: Boolean(options?.pathwaySketch),
+    injectMode: Boolean(options?.injectMode),
     activeBundle: options?.activeBundle ?? null,
   };
   if (!system.routeOptions.activeBundle && !system.routeOptions.pathwaySketch) system.surfaceHover = null;
+  if (!system.routeOptions.injectMode) system.injectHover = null;
   updateHarnessOverlay();
 }
 
@@ -2547,15 +2550,29 @@ function pxPerMmAt(point) {
   return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
 }
 
-/** The tube under the pointer: `{tube, pointMm}`, or null. Route mode is forgiving: a thin tube is hard to hit. */
-function tubeAt(event) {
+/** The tube under the pointer: `{tube, pointMm, tangent, arcLengthMm, totalLengthMm, stationT}`, or null. */
+function tubeAt(event, { realBundlesOnly = false } = {}) {
   if (!system?.harnessTubes.length || !panel) return null;
-  const pickable = system.harnessTubes.filter((t) => !t.violation);
+  const pickable = system.harnessTubes.filter((t) => {
+    if (t.violation) return false;
+    if (!realBundlesOnly) return true;
+    if (t.harness === "@pathways" || t.harness === "@airwires") return false;
+    return !String(t.id).includes(":");
+  });
   if (!pickable.length) return null;
   const rect = canvas.getBoundingClientRect();
   const slack = system.routeMode ? 10 : 5;
   const hit = pickTube(pickable, [event.clientX - rect.left, event.clientY - rect.top], screenOfMm, pxPerMmAt, slack);
-  return hit ? { tube: pickable[hit.index], pointMm: hit.pointMm } : null;
+  return hit
+    ? {
+      tube: pickable[hit.index],
+      pointMm: hit.pointMm,
+      tangent: hit.tangent,
+      arcLengthMm: hit.arcLengthMm,
+      totalLengthMm: hit.totalLengthMm,
+      stationT: hit.stationT,
+    }
+    : null;
 }
 
 /** Compute the offset waypoint position for a surface hit using active bundle radius + configured standoff, with magnetic trunk snap. */
@@ -2692,9 +2709,28 @@ function cancelHarnessDrag() {
   return true;
 }
 
-/** Route mode: `grab` over a tube, `crosshair` + live 3D surface reticle when routing onto a surface or sketching pathways. */
+/** Route mode: sliding station ring in inject mode, `grab` over a tube, or `crosshair` + live 3D surface reticle. */
 function updateHarnessCursor(event) {
   if (!system?.routeMode || !canvas) return;
+  if (system.move.allowed && system.routeOptions?.injectMode) {
+    system.surfaceHover = null;
+    const hit = tubeAt(event, { realBundlesOnly: true });
+    system.injectHover = hit
+      ? {
+        harness: hit.tube.harness,
+        bundle: hit.tube.id,
+        pointMm: hit.pointMm,
+        tangent: hit.tangent,
+        arcLengthMm: hit.arcLengthMm,
+        totalLengthMm: hit.totalLengthMm,
+        stationT: hit.stationT,
+      }
+      : null;
+    canvas.style.cursor = system.injectHover ? "crosshair" : "";
+    updateHarnessOverlay();
+    return;
+  }
+  system.injectHover = null;
   if (!system.routeOptions?.pathwaySketch && tubeAt(event)) {
     system.surfaceHover = null;
     canvas.style.cursor = "grab";
@@ -2796,12 +2832,23 @@ function buildHarnessOverlay() {
   reticleGroup.style.display = "none";
   nodes.push(reticleGroup);
 
+  const injectGroup = overlayNode("g", { class: "inject-station", "data-inject-station": "true" });
+  injectGroup.append(
+    overlayNode("circle", { r: 9, fill: "none", stroke: "#0ea5e9", "stroke-width": "2.2" }),
+    overlayNode("circle", { r: 3.5, fill: "#0ea5e9" }),
+    overlayNode("line", { class: "inject-tangent", stroke: "#38bdf8", "stroke-width": "2.2", "stroke-linecap": "round" }),
+    overlayNode("rect", { rx: 4, height: 18, fill: "rgb(15 23 42 / 0.92)", stroke: "#0ea5e9", "stroke-width": "1", class: "inject-pill" }),
+    overlayNode("text", { fill: "#f8fafc", "font-size": "10", "font-family": "ui-monospace, monospace", class: "inject-label" }),
+  );
+  injectGroup.style.display = "none";
+  nodes.push(injectGroup);
+
   svg.replaceChildren(...nodes);
-  svg.toggleAttribute("hidden", !items.length && !system.surfaceHover);
-  system.harnessOverlay = { signature, items, wpGizmoGroup, reticleGroup };
+  svg.toggleAttribute("hidden", !items.length && !system.surfaceHover && !system.injectHover);
+  system.harnessOverlay = { signature, items, wpGizmoGroup, reticleGroup, injectGroup };
 }
 
-/** Project every handle, flag, selected waypoint X/Y/Z triad, and surface-offset reticle for this frame. */
+/** Project every handle, flag, selected waypoint X/Y/Z triad, surface reticle, and inject station ring. */
 function updateHarnessOverlay() {
   const svg = harnessOverlayEl;
   if (!svg || !system) return;
@@ -2810,9 +2857,10 @@ function updateHarnessOverlay() {
     return;
   }
   buildHarnessOverlay();
-  const { items, wpGizmoGroup, reticleGroup } = system.harnessOverlay;
+  const { items, wpGizmoGroup, reticleGroup, injectGroup } = system.harnessOverlay;
   const showReticle = Boolean(system.routeMode && system.move.allowed && system.surfaceHover && !system.harnessDrag);
-  svg.toggleAttribute("hidden", !items.length && !showReticle);
+  const showInject = Boolean(system.routeMode && system.move.allowed && system.injectHover && !system.harnessDrag);
+  svg.toggleAttribute("hidden", !items.length && !showReticle && !showInject);
   if (!panel) return;
   let selectedHandle = null;
   for (const item of items) {
@@ -2891,6 +2939,48 @@ function updateHarnessOverlay() {
       }
     } else {
       reticleGroup.style.display = "none";
+    }
+  }
+  if (injectGroup) {
+    if (showInject) {
+      const hover = system.injectHover;
+      const ptPx = screenOfMm(hover.pointMm);
+      const scalePx = pxPerMmAt(hover.pointMm);
+      if (ptPx) {
+        injectGroup.style.display = "";
+        const circles = injectGroup.querySelectorAll("circle");
+        circles.forEach((c) => {
+          c.setAttribute("cx", ptPx[0].toFixed(1));
+          c.setAttribute("cy", ptPx[1].toFixed(1));
+        });
+        const tanLine = injectGroup.querySelector(".inject-tangent");
+        const arrowMm = scalePx > 1e-6 ? 20 / scalePx : 10;
+        const tipPx = screenOfMm(add(hover.pointMm, scale(hover.tangent, arrowMm)));
+        if (tipPx) {
+          tanLine.style.display = "";
+          tanLine.setAttribute("x1", ptPx[0].toFixed(1));
+          tanLine.setAttribute("y1", ptPx[1].toFixed(1));
+          tanLine.setAttribute("x2", tipPx[0].toFixed(1));
+          tanLine.setAttribute("y2", tipPx[1].toFixed(1));
+        } else {
+          tanLine.style.display = "none";
+        }
+        const pct = Math.round(hover.stationT * 100);
+        const label = `${Math.round(hover.arcLengthMm)}mm (${pct}%) · Click to inject`;
+        const w = Math.max(120, label.length * 6.1 + 14);
+        const pill = injectGroup.querySelector(".inject-pill");
+        pill.setAttribute("x", (ptPx[0] + 13).toFixed(1));
+        pill.setAttribute("y", (ptPx[1] - 9).toFixed(1));
+        pill.setAttribute("width", w.toFixed(1));
+        const txt = injectGroup.querySelector(".inject-label");
+        txt.setAttribute("x", (ptPx[0] + 19).toFixed(1));
+        txt.setAttribute("y", (ptPx[1] + 3.5).toFixed(1));
+        txt.textContent = label;
+      } else {
+        injectGroup.style.display = "none";
+      }
+    } else {
+      injectGroup.style.display = "none";
     }
   }
 }
@@ -5910,9 +6000,10 @@ function bindInteractions() {
   canvas.addEventListener("pointerdown", (event) => {
     if (system) {
       system.framed = true;
-      const hit = event.button === 0 ? tubeAt(event) : null;
-      // Route mode (with moving allowed) owns a press on a tube: no camera orbit.
-      if (hit && system.routeMode && system.move.allowed && !event.shiftKey) {
+      const injecting = Boolean(system.routeMode && system.move.allowed && system.routeOptions?.injectMode);
+      const hit = event.button === 0 ? tubeAt(event, { realBundlesOnly: injecting }) : null;
+      // Route mode (with moving allowed, outside inject mode) owns a press on a tube: no camera orbit.
+      if (hit && system.routeMode && system.move.allowed && !injecting && !event.shiftKey) {
         beginHarnessPress(event, { harness: hit.tube.harness, kind: "segment", id: hit.tube.id, fromMm: hit.pointMm });
         canvas.setPointerCapture(event.pointerId);
         return;
@@ -5972,10 +6063,25 @@ function bindInteractions() {
       if (system) system.harnessClick = null;
       return;
     }
-    // A click on a tube is a harness selection, not a board pick.
+    // A click on a tube is a harness selection, or an inline patch/breakout injection in injectMode.
     const harnessHit = system?.harnessClick || null;
     if (system) system.harnessClick = null;
     if (harnessHit) {
+      if (system?.routeMode && system.move.allowed && system.routeOptions?.injectMode) {
+        system.onHarness?.({
+          type: "inject-point",
+          harness: harnessHit.tube.harness,
+          bundle: harnessHit.tube.id,
+          pointMm: [...harnessHit.pointMm],
+          tangent: [...harnessHit.tangent],
+          stationT: harnessHit.stationT,
+          arcLengthMm: harnessHit.arcLengthMm,
+          totalLengthMm: harnessHit.totalLengthMm,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        });
+        return;
+      }
       emitHarnessSelect({ harness: harnessHit.tube.harness, kind: "segment", id: harnessHit.tube.id, pointMm: harnessHit.pointMm }, event.shiftKey);
       return;
     }

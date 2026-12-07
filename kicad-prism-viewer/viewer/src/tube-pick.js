@@ -12,12 +12,35 @@ function nearestOnSegment(a, b, p) {
   return { t, distance: Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]) };
 }
 
+/** Unit 3D tangent vector along sample span `sample -> sample + 1`. */
+export function tubeTangentAt(samplesMm, sample) {
+  const count = Math.floor(samplesMm.length / 3);
+  const i = Math.max(0, Math.min(count - 2, sample));
+  const dx = samplesMm[i * 3 + 3] - samplesMm[i * 3];
+  const dy = samplesMm[i * 3 + 4] - samplesMm[i * 3 + 1];
+  const dz = samplesMm[i * 3 + 5] - samplesMm[i * 3 + 2];
+  const len = Math.hypot(dx, dy, dz);
+  return len > 1e-9 ? [dx / len, dy / len, dz / len] : [1, 0, 0];
+}
+
+/** Total polyline arc length in mm across all samples. */
+export function tubeLengthMm(samplesMm) {
+  const count = Math.floor(samplesMm.length / 3);
+  let total = 0;
+  for (let i = 0; i + 1 < count; i += 1) {
+    const dx = samplesMm[i * 3 + 3] - samplesMm[i * 3];
+    const dy = samplesMm[i * 3 + 4] - samplesMm[i * 3 + 1];
+    const dz = samplesMm[i * 3 + 5] - samplesMm[i * 3 + 2];
+    total += Math.hypot(dx, dy, dz);
+  }
+  return total;
+}
+
 /**
  * The tube under screen point `point`, or null.
  * `tubes` are `{samplesMm (flat), radiusMm}`; `project(mm)` gives `[x, y]` in
  * the same pixels as `point` (null behind the camera); `pxPerMm(mm)` the scale
- * there. Returns `{index, sample, t, pointMm, distancePx}`: the tube, the
- * sample starting the hit span, the fraction along it, and the world point.
+ * there. Returns `{index, sample, t, pointMm, tangent, arcLengthMm, totalLengthMm, stationT, distancePx}`.
  */
 export function pickTube(tubes, point, project, pxPerMm, slackPx = 5) {
   let best = null;
@@ -39,7 +62,18 @@ export function pickTube(tubes, point, project, pxPerMm, slackPx = 5) {
       previous = next;
     }
   });
-  return best;
+  if (!best) return null;
+  const s = tubes[best.index].samplesMm;
+  const arcLengthMm = arcTo(s, best.sample, best.t);
+  const totalLengthMm = tubeLengthMm(s);
+  const stationT = totalLengthMm > 1e-6 ? Math.max(0, Math.min(1, arcLengthMm / totalLengthMm)) : 0.5;
+  return {
+    ...best,
+    tangent: tubeTangentAt(s, best.sample),
+    arcLengthMm,
+    totalLengthMm,
+    stationT,
+  };
 }
 
 /** Arc length along a tube's samples to (sample, t), in mm. */
