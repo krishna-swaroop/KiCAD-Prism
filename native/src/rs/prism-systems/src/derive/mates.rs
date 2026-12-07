@@ -6,10 +6,11 @@ use super::nets::Union;
 use super::{Context, datum, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
-use crate::out::{ConnectionOut, PairOut, PinRow, Severity, Unpaired};
+use crate::out::{ConnectionOut, HarnessOut, LogicalAllocation, PairOut, PinRow, Severity, Unpaired};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Pin types that drive a net; two of the same kind on one mapped pair conflict (§6).
 const DRIVERS: [&str; 2] = ["output", "power_out"];
@@ -36,7 +37,7 @@ pub(crate) fn connections(
 
 fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
     let mut usage: Vec<((&str, &str), Vec<&str>)> = Vec::new();
-    for connection in &cx.document.connections {
+    for connection in cx.document.connections.iter().filter(|c| c.kind == "b2b") {
         for end in [&connection.a, &connection.b] {
             let key = (end.occ.as_str(), end.conn.as_str());
             match usage.iter_mut().find(|(k, _)| *k == key) {
@@ -75,14 +76,33 @@ fn connection(
         pair: None,
         pins: Vec::new(),
         unpaired: Vec::new(),
+        requirements: connection.requirements.clone(),
+        allocation: None,
     };
     if !(cx.ready(&a.occ) && cx.ready(&b.occ)) {
         entry.status = "unknown";
         return entry;
     }
-    let (Some(ca), Some(cb)) = ends(cx, connection, findings) else {
+    let (Some(raw_a), Some(raw_b)) = ends(cx, connection, findings) else {
         return entry;
     };
+    if connection.kind == "logical" {
+        let ca = slice_connector(cx, a, raw_a);
+        let cb = slice_connector(cx, b, raw_b);
+        let mapping = if let Some(authored) = connection.mapping.as_ref() {
+            entry.basis = Some("system");
+            Some(authored_rows(authored, &ca, &cb))
+        } else {
+            logical_auto_mapping(&ca, &cb, &mut entry)
+        };
+        if let Some(mapping) = mapping
+            && !mapping.is_empty()
+        {
+            rows((a, &ca), (b, &cb), &mapping, &mut entry, findings, union);
+        }
+        return entry;
+    }
+    let (ca, cb) = (raw_a, raw_b);
     if ca.pins.len() != cb.pins.len() {
         let message = format!(
             "{cid}: {} has {} pins, {} has {}",
@@ -102,6 +122,192 @@ fn connection(
     };
     rows((a, ca), (b, cb), &mapping, &mut entry, findings, union);
     entry
+}
+
+/// Slice a connector down to its sub-port's ordered pins when `end.subport` is set.
+fn slice_connector<'a>(cx: &Context<'_>, end: &End, conn: &'a Connector) -> Cow<'a, Connector> {
+    let Some(sub_id) = end.subport.as_deref() else {
+        return Cow::Borrowed(conn);
+    };
+    let Some(sub) = cx.document.subports.iter().find(|s| s.id == sub_id) else {
+        return Cow::Borrowed(conn);
+    };
+    let lookup = by_number(conn);
+    let pins: Vec<Pin> = sub
+        .pins
+        .iter()
+        .filter_map(|num| lookup.get(num.as_str()).map(|p| (*p).clone()))
+        .collect();
+    let mut sliced = conn.clone();
+    sliced.pins = pins;
+    Cow::Owned(sliced)
+}
+
+/// Normalized comparable net key: `CAN-H`, `can_h`, and `/Bus/CAN_H` agree.
+fn norm_net(pin: &Pin) -> Option<String> {
+    let raw = pin
+        .net
+        .as_deref()
+        .filter(|n| connected(Some(n)))
+        .map(short)
+        .or_else(|| pin.name.as_deref().filter(|n| !n.trim().is_empty()))?;
+    let key: String = raw
+        .to_uppercase()
+        .chars()
+        .flat_map(|ch| match ch {
+            '+' => Some('P'),
+            '-' => Some('N'),
+            c if c.is_ascii_alphanumeric() => Some(c),
+            _ => None,
+        })
+        .collect();
+    (!key.is_empty()).then_some(key)
+}
+
+/// Auto-map a logical connection: exact/normalized net-name match first, else 1:1 order when equal pin counts.
+fn logical_auto_mapping(
+    ca: &Connector,
+    cb: &Connector,
+    entry: &mut ConnectionOut,
+) -> Option<Mapping> {
+    let mut matched = Vec::new();
+    let mut used_b: HashSet<&str> = HashSet::new();
+    // Pass 1: exact normalized net match (e.g. GND == GND, CAN_H == CAN-H).
+    for pa in &ca.pins {
+        let Some(ka) = norm_net(pa) else { continue };
+        if let Some(pb) = cb.pins.iter().find(|pb| {
+            !used_b.contains(pb.number.as_str()) && norm_net(pb).as_deref() == Some(ka.as_str())
+        }) {
+            used_b.insert(pb.number.as_str());
+            matched.push((pa.number.clone(), pb.number.clone()));
+        }
+    }
+    // Pass 2: prefix/ground compatibility (e.g. GND ↔ GNDREF) for remaining unmatched pins.
+    let used_a: HashSet<String> = matched.iter().map(|(a, _)| a.clone()).collect();
+    for pa in &ca.pins {
+        if used_a.contains(&pa.number) {
+            continue;
+        }
+        let Some(ka) = norm_net(pa) else { continue };
+        if let Some(pb) = cb.pins.iter().find(|pb| {
+            !used_b.contains(pb.number.as_str())
+                && norm_net(pb).is_some_and(|kb| {
+                    (ka.starts_with(&kb) || kb.starts_with(&ka)) && ka.len().min(kb.len()) >= 3
+                })
+        }) {
+            used_b.insert(pb.number.as_str());
+            matched.push((pa.number.clone(), pb.number.clone()));
+        }
+    }
+    if !matched.is_empty() {
+        entry.basis = Some("net-match");
+        return Some(matched);
+    }
+    if !ca.pins.is_empty() && ca.pins.len() == cb.pins.len() {
+        entry.basis = Some("by-order");
+        return Some(
+            ca.pins
+                .iter()
+                .zip(cb.pins.iter())
+                .map(|(pa, pb)| (pa.number.clone(), pb.number.clone()))
+                .collect(),
+        );
+    }
+    None
+}
+
+struct HarnessGraph<'a> {
+    id: &'a str,
+    uf: Union,
+    ends_by_conn: HashMap<(&'a str, &'a str), Vec<&'a str>>,
+}
+
+/// Populate `allocation` on every `logical` connection from the system's derived harnesses.
+pub(crate) fn annotate_allocations(connections: &mut [ConnectionOut], harnesses: &[HarnessOut]) {
+    // Build one union-find per harness over endpoint keys so wires through splices/patches still count.
+    let mut harness_graphs: Vec<HarnessGraph<'_>> = harnesses
+        .iter()
+        .map(|h| {
+            let mut uf = Union::default();
+            for w in &h.wires {
+                let ka = if w.a.cavity.is_empty() {
+                    w.a.end.clone()
+                } else {
+                    format!("{}:{}", w.a.end, w.a.cavity)
+                };
+                let kb = if w.b.cavity.is_empty() {
+                    w.b.end.clone()
+                } else {
+                    format!("{}:{}", w.b.end, w.b.cavity)
+                };
+                uf.union(&ka, &kb);
+            }
+            let mut ends_by_conn: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+            for e in &h.ends {
+                if !e.occ.is_empty() && !e.conn.is_empty() {
+                    ends_by_conn
+                        .entry((e.occ.as_str(), e.conn.as_str()))
+                        .or_default()
+                        .push(e.id.as_str());
+                }
+            }
+            HarnessGraph {
+                id: h.id.as_str(),
+                uf,
+                ends_by_conn,
+            }
+        })
+        .collect();
+
+    for conn in connections.iter_mut().filter(|c| c.kind == "logical") {
+        let total_pins = conn.pins.len();
+        let mut wired_pins = 0usize;
+        let mut harness_ids: BTreeSet<String> = BTreeSet::new();
+        for pin in &conn.pins {
+            let mut pin_wired = false;
+            for graph in &mut harness_graphs {
+                let (Some(a_ends), Some(b_ends)) = (
+                    graph
+                        .ends_by_conn
+                        .get(&(conn.a.occ.as_str(), conn.a.conn.as_str())),
+                    graph
+                        .ends_by_conn
+                        .get(&(conn.b.occ.as_str(), conn.b.conn.as_str())),
+                ) else {
+                    continue;
+                };
+                let joined = a_ends.iter().any(|ae| {
+                    let ra = graph.uf.find(&format!("{ae}:{}", pin.a.number));
+                    b_ends
+                        .iter()
+                        .any(|be| graph.uf.find(&format!("{be}:{}", pin.b.number)) == ra)
+                });
+                if joined {
+                    pin_wired = true;
+                    harness_ids.insert(graph.id.to_owned());
+                }
+            }
+            if pin_wired {
+                wired_pins += 1;
+            }
+        }
+        let status = if total_pins > 0 && wired_pins == total_pins {
+            "routed"
+        } else if wired_pins > 0 {
+            "partial"
+        } else {
+            "unallocated"
+        };
+        let estimated_od_mm = (total_pins > 0)
+            .then(|| ((1.4 * (1.0 + (total_pins as f64).sqrt() * 0.85)) * 10.0).round() / 10.0);
+        conn.allocation = Some(LogicalAllocation {
+            status,
+            wired_pins,
+            total_pins,
+            harness_ids: harness_ids.into_iter().collect(),
+            estimated_od_mm,
+        });
+    }
 }
 
 /// What the catalog says: a mapping and its basis, or the finding that says why there is
@@ -337,7 +543,7 @@ fn rows(
     let unmapped = pins_a.len() + pins_b.len() - rows.len() - mapped_b.len();
     let cid = entry.id.clone();
     entry.status = if unmapped == 0 { "mapped" } else { "partial" };
-    if unmapped > 0 {
+    if unmapped > 0 && entry.kind == "b2b" {
         findings.add(
             "mate.unmapped-pins",
             Severity::Warning,

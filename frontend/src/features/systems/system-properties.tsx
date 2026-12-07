@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 
-import { ExternalLink } from "lucide-react";
+import { Box, ExternalLink } from "lucide-react";
 
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import {
   type ViewConnection, type ViewFinding, type ViewHarness, type ViewOccurrence,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
+import { LogicalRequirementsForm } from "./logical-requirements-form";
 import { MatePair } from "./mate-pair";
 import { MateSuggestionProperties, netsText } from "./mate-suggestion-properties";
 import { ExportProperties } from "./export-properties";
@@ -35,6 +36,16 @@ function sourceText(occurrence: ViewOccurrence): string {
 const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive"> = {
   mapped: "success", partial: "warning", unmapped: "warning",
 };
+
+const ALLOC_VARIANT: Record<string, "success" | "warning" | "outline"> = {
+  routed: "success", partial: "warning", unallocated: "outline",
+};
+
+function allocLabel(alloc: NonNullable<ViewConnection["allocation"]>): string {
+  if (alloc.status === "routed") return `Routed (${alloc.wiredPins}/${alloc.totalPins})`;
+  if (alloc.status === "partial") return `Partial (${alloc.wiredPins}/${alloc.totalPins})`;
+  return `Unallocated (0/${alloc.totalPins})`;
+}
 
 /** Suggestions by group, then most nets agreeing first. */
 function byAgreement(suggestions: MateSuggestion[]): MateSuggestion[] {
@@ -110,26 +121,75 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect
   );
 }
 
-/** A b2b connection: its ends and basis, the pair data it used, and its pin table (§9 columns). */
-function ConnectionProperties({ connection, names, findings, pair, accepted, canEdit, onApply, onSelect }: {
-  connection: ViewConnection; names: Map<string, string>; findings: ViewFinding[]; pair: ReactNode;
+/** A b2b or logical connection: its ends, allocation/pair data, requirements, and pin table. */
+function ConnectionProperties({ connection, names, subportNames, findings, pair, accepted, canEdit, onApply, onSelect, onOpenHarness, onRouteIn3d }: {
+  connection: ViewConnection; names: Map<string, string>; subportNames: Map<string, string>; findings: ViewFinding[]; pair: ReactNode;
   accepted: { key: string; note: string }[];
   canEdit: boolean; onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; onSelect: (id: string) => void;
+  onOpenHarness?: (id: string) => void;
+  onRouteIn3d?: (connection: ViewConnection) => void;
 }) {
-  const end = (e: ViewConnection["a"]) => `${names.get(e.occ) ?? e.occ} / ${e.conn}${e.subport ? ` / ${e.subport}` : ""}`;
+  const isLogical = connection.kind === "logical";
+  const alloc = connection.allocation;
+  const end = (e: ViewConnection["a"]) => {
+    const sp = e.subport ? subportNames.get(e.subport) ?? e.subport : null;
+    return `${names.get(e.occ) ?? e.occ} / ${e.conn}${sp ? ` {${sp}}` : ""}`;
+  };
   return (
     <div className="space-y-4">
       <DefinitionRows rows={[
-        { label: "Kind", value: connection.kind === "b2b" ? "B2B" : connection.kind },
+        { label: "Kind", value: connection.kind === "b2b" ? "B2B" : isLogical ? "Logical" : connection.kind },
         { label: "A", value: end(connection.a) },
         { label: "B", value: end(connection.b) },
         { label: "Basis", value: connection.basis ?? "—" },
         { label: "Status", value: <Badge variant={STATUS_VARIANT[connection.status] ?? "outline"}>{connection.status}</Badge> },
+        ...(isLogical && alloc ? [
+          { label: "Allocation", value: <Badge variant={ALLOC_VARIANT[alloc.status] ?? "outline"}>{allocLabel(alloc)}</Badge> },
+          ...(alloc.estimatedOdMm != null ? [{ label: "Est. OD", value: <span className="font-mono">{`${alloc.estimatedOdMm.toFixed(1)} mm`}</span> }] : []),
+        ] : []),
       ]} />
-      <section className="space-y-1.5">
-        <Heading>Pair</Heading>
-        {pair}
-      </section>
+      {isLogical && onRouteIn3d ? (
+        <div className="space-y-1.5">
+          <Button
+            size="sm"
+            variant={alloc?.status === "routed" ? "outline" : "default"}
+            className="w-full gap-1.5"
+            disabled={!canEdit && alloc?.status !== "routed"}
+            onClick={() => onRouteIn3d(connection)}
+          >
+            <Box className="h-3.5 w-3.5" />
+            {alloc?.status === "routed" ? "View Routed Harness in 3D" : "Route in 3D"}
+          </Button>
+          {alloc && alloc.harnessIds.length > 0 && onOpenHarness ? (
+            <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+              <span>Harnesses:</span>
+              {alloc.harnessIds.map((hid) => (
+                <button key={hid} type="button" onClick={() => onOpenHarness(hid)}
+                  className="rounded border px-1.5 py-0.5 font-mono text-foreground hover:bg-accent">
+                  {hid}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {isLogical ? (
+        <section className="space-y-1.5">
+          <Heading>Electrical requirements</Heading>
+          <LogicalRequirementsForm
+            key={connection.id}
+            connectionId={connection.id}
+            requirements={connection.requirements}
+            canEdit={canEdit}
+            onApply={onApply}
+          />
+        </section>
+      ) : (
+        <section className="space-y-1.5">
+          <Heading>Pair</Heading>
+          {pair}
+        </section>
+      )}
       <section className="space-y-1.5">
         <Heading>{`Pins · ${connection.pins.length} mapped`}</Heading>
         <MatePinTable connection={connection} accepted={accepted} canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
@@ -157,13 +217,49 @@ interface SystemPropertiesProps {
   onCatalogChanged?: () => void;
   /** Open a harness's editor tab. */
   onOpenHarness?: (id: string) => void;
+  /** Realize (if needed) and open a logical connection in the 3D tab. */
+  onRouteIn3d?: (connection: ViewConnection) => void;
   /** Shown under the system's findings when nothing is selected. */
   children?: ReactNode;
 }
 
 const NO_APPLY = async () => false;
 
-/** The system's harnesses with their counts; a click opens one's editor. Draw one with the Harness tool (W). */
+/** Decoupled logical links defined on the Sheet with their physical harness realization status. */
+function LogicalLinksList({ connections, names, onSelect }: {
+  connections: ViewConnection[]; names: Map<string, string>; onSelect: (id: string) => void;
+}) {
+  const links = connections.filter((c) => c.kind === "logical");
+  if (!links.length) return null;
+  return (
+    <section className="space-y-1.5" aria-label="Logical links">
+      <Heading>{`Logical links · ${links.length}`}</Heading>
+      <ul className="space-y-0.5 text-xs">
+        {links.map((c) => {
+          const label = c.requirements?.signalClass
+            ? `${c.requirements.signalClass} (${c.id})`
+            : `${names.get(c.a.occ) ?? c.a.occ}/${c.a.conn} ↔ ${names.get(c.b.occ) ?? c.b.occ}/${c.b.conn}`;
+          const alloc = c.allocation;
+          return (
+            <li key={c.id}>
+              <button type="button" onClick={() => onSelect(c.id)}
+                className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-accent">
+                <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+                {alloc ? (
+                  <Badge variant={ALLOC_VARIANT[alloc.status] ?? "outline"}>
+                    {alloc.status === "routed" ? "Routed" : alloc.status === "partial" ? `${alloc.wiredPins}/${alloc.totalPins}` : "Unrouted"}
+                  </Badge>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** The system's harnesses with their counts; a click opens one's editor. */
 function HarnessList({ harnesses, documentHarnesses, findings, onOpen }: {
   harnesses: ViewHarness[]; documentHarnesses: DocumentHarness[]; findings: ViewFinding[]; onOpen?: (id: string) => void;
 }) {
@@ -196,7 +292,7 @@ function HarnessList({ harnesses, documentHarnesses, findings, onOpen }: {
 /** The properties rail: the selection, or the system and all its findings when nothing is selected. */
 export function SystemProperties(props: SystemPropertiesProps) {
   const { system, view, selected, onSelect, canEdit = false, onApply = NO_APPLY, canPair = false, offerPair = null,
-    onPairOffered, onCatalogChanged = () => undefined, onOpenHarness, children } = props;
+    onPairOffered, onCatalogChanged = () => undefined, onOpenHarness, onRouteIn3d, children } = props;
   const document = system.document;
   const occurrence = view?.occurrences.find((o) => o.id === selected);
   const connection = view?.connections.find((c) => c.id === selected);
@@ -212,6 +308,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
   const shown = occurrence ?? connection ?? subport ?? exported ?? suggestion ?? connector;
   const findings = (view?.findings ?? []).filter((f) => (selected && shown ? f.items.includes(selected) : true));
   const names = new Map((view?.occurrences ?? []).map((o) => [o.id, o.name]));
+  const subportNames = new Map((document.subports ?? []).map((s) => [s.id, s.name]));
   const title = occurrence?.name ?? connection?.id ?? subport?.name ?? exported?.name
     ?? (suggestion ? "Suggested mate" : undefined)
     ?? (connector ? `${connectorOwner?.name} / ${connector.name}` : system.name);
@@ -223,7 +320,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
       bodyClassName="min-h-0 flex-1 overflow-y-auto p-3"
       headerExtra={(
         <>
-          {connection ? <Badge variant="outline">B2B</Badge> : null}
+          {connection ? <Badge variant="outline">{connection.kind === "logical" ? "Logical" : "B2B"}</Badge> : null}
           {subport ? <Badge variant="outline">Sub-port</Badge> : null}
           {exported ? <Badge variant="outline">Export</Badge> : null}
           {suggestion?.ambiguous ? <Badge variant="warning">{`group ${suggestion.group}`}</Badge> : null}
@@ -235,8 +332,9 @@ export function SystemProperties(props: SystemPropertiesProps) {
             onSelect={onSelect}
             placement={view?.placement} />
         ) : connection ? (
-          <ConnectionProperties connection={connection} names={names} findings={findings} canEdit={canEdit} onApply={onApply}
+          <ConnectionProperties connection={connection} names={names} subportNames={subportNames} findings={findings} canEdit={canEdit} onApply={onApply}
             onSelect={onSelect} accepted={document.acceptedFindings ?? []}
+            onOpenHarness={onOpenHarness} onRouteIn3d={onRouteIn3d}
             pair={<MatePair key={connection.id} connection={connection} a={portOf(connection.a.occ, connection.a.conn)?.part ?? null}
               b={portOf(connection.b.occ, connection.b.conn)?.part ?? null} canPair={canPair}
               offer={offerPair === connection.id} onOffered={onPairOffered} onSaved={onCatalogChanged} />} />
@@ -284,6 +382,7 @@ export function SystemProperties(props: SystemPropertiesProps) {
                 </ul>
               </section>
             ) : null}
+            <LogicalLinksList connections={view?.connections ?? []} names={names} onSelect={onSelect} />
             <HarnessList harnesses={view?.harnesses ?? []} documentHarnesses={document.harnesses ?? []}
               findings={view?.findings ?? []} onOpen={onOpenHarness} />
             <PathwayList pathways={document.pathways ?? []} canEdit={canEdit} onApply={onApply} />

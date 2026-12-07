@@ -7,7 +7,7 @@
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
 import { connectorKey, snap, type ConnectionEnd, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
-import { harnessBlocks, labelTip, sourceOf, type SheetBlock, type SheetLink, type Source } from "./blocks";
+import { labelTip, sourceOf, type SheetBlock, type SheetLink, type Source } from "./blocks";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { longestVertical, MARGIN, markUsed, routeAround, type Box, type Used } from "./router";
 
@@ -55,9 +55,17 @@ export interface SheetItem {
 
 export interface SheetWire {
   id: string;
+  /** `"b2b"` mate or `"logical"` electrical link. */
+  kind: string;
   points: Point[];
   mark: Point;
   status: string;
+  /** Mapped pin count (for logical link badges). */
+  pinCount: number;
+  /** Allocation status for logical connections (`unallocated` | `partial` | `routed`). */
+  allocationStatus?: "unallocated" | "partial" | "routed";
+  /** Optional signal class tag (e.g. `CAN-FD`, `28V Power`). */
+  signalClass?: string | null;
   /** Where the wire turns across: dragging that run sideways moves it. */
   turnX: number;
   /** No path round the bodies: drawn on its lane, marked. */
@@ -126,12 +134,10 @@ function origin(document: SystemDocument, id: string, index: number): Point {
 }
 
 /**
- * Each connector's side: towards the partner of its first connection, else towards
- * the harness block bound to it, else alternating right then left in connector
- * order so bodies stay balanced.
+ * Each connector's side: towards the partner of its first connection, else alternating
+ * right then left in connector order so bodies stay balanced.
  */
-function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connections: ViewConnection[],
-  harnessed: Map<string, number>): Map<string, Side> {
+function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connections: ViewConnection[]): Map<string, Side> {
   const out = new Map<string, Side>();
   const here = centres.get(occurrence.id) ?? 0;
   let free = 0;
@@ -141,8 +147,6 @@ function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connect
     if (link) {
       const other = link.a.occ === occurrence.id && link.a.conn === connector.name ? link.b.occ : link.a.occ;
       out.set(connector.name, (centres.get(other) ?? here) >= here ? "right" : "left");
-    } else if (harnessed.has(connectorKey(occurrence.id, connector.name))) {
-      out.set(connector.name, harnessed.get(connectorKey(occurrence.id, connector.name))! >= here ? "right" : "left");
     } else {
       out.set(connector.name, free % 2 === 0 ? "right" : "left");
       free += 1;
@@ -355,12 +359,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     const key = connectorKey(sp.occ, sp.conn);
     subportsOf.set(key, [...(subportsOf.get(key) ?? []), sp]);
   }
-  const harnessed = new Map<string, number>();
-  (document.harnesses ?? []).forEach((h, i) => {
-    const x = origin(document, h.id, occurrences.length + i).x;
-    for (const e of h.ends) if (e.occ && e.conn && !harnessed.has(connectorKey(e.occ, e.conn))) harnessed.set(connectorKey(e.occ, e.conn), x);
-  });
-  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections, harnessed),
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections),
     (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn)), document.layout?.[o.id]));
   const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
   const buses: SheetBus[] = [];
@@ -383,37 +382,25 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const hierLabels = labels(document, pins, branches);
   for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
 
-  const isStored = (id: string) => {
-    const at = document.layout?.[id];
-    return Boolean(at && typeof at.x === "number" && typeof at.y === "number");
+  // Harness blocks are intentionally excluded from the Sheet tab (logical EE design lives here;
+  // physical harness topology and 3D routing live in the 3D & Harness tabs).
+  const blocks: SheetBlock[] = [];
+  const links: SheetLink[] = [];
+
+  const endpointOf = (end: ConnectionEnd): { end: Point; side: Side } | undefined => {
+    const src = sourceOf(end, pins, branches, hierLabels);
+    return src ? { end: src.end, side: src.side } : undefined;
   };
-  const blocks = harnessBlocks(document, (id, index) => origin(document, id, index), occurrences.length, {
-    stored: isStored,
-    source: (e) => (e.occ && e.conn
-      ? sourceOf({ occ: e.occ, conn: e.conn, subport: e.subport }, pins, branches, hierLabels)?.end ?? null
-      : null),
-    walls,
-  });
-  walls.push(...blocks.map(body));
-  const linked = blocks.flatMap((block) => block.ports.flatMap((port) => {
-    const end = document.harnesses?.find((h) => h.id === port.harness)?.ends.find((e) => e.id === port.end);
-    const source = end?.occ && end.conn
-      ? sourceOf({ occ: end.occ, conn: end.conn, subport: end.subport }, pins, branches, hierLabels)
-      : null;
-    return source ? [{ port, source }] : [];
-  }));
 
   const placed = [
-    ...connections.map((c) => ({ kind: "wire" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
+    ...connections.map((c) => ({ kind: "wire" as const, c, a: endpointOf(c.a), b: endpointOf(c.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
-  ].filter((p): p is typeof p & { a: SheetPin; b: SheetPin } => p.a != null && p.b != null);
+  ].filter((p): p is typeof p & { a: { end: Point; side: Side }; b: { end: Point; side: Side } } => p.a != null && p.b != null);
   const shapeOf = (p: (typeof placed)[number]) =>
     (p.kind === "wire" ? document.layout?.[p.c.id] : undefined) as WireLayout | undefined;
-  const linkId = (l: (typeof linked)[number]) => `${l.port.harness}/${l.port.end}`;
   const routes = routeAll(
-    [...placed.map((p) => [p.a, p.b] as [SheetPin, SheetPin]),
-      ...linked.map((l) => [l.source, { end: l.port.at, side: l.port.side }] as [{ end: Point; side: Side }, { end: Point; side: Side }])],
-    [...placed.map((p) => shapeOf(p)?.turnX), ...linked.map((l) => (document.layout?.[linkId(l)] as WireLayout | undefined)?.turnX)],
+    placed.map((p) => [p.a, p.b] as [{ end: Point; side: Side }, { end: Point; side: Side }]),
+    placed.map((p) => shapeOf(p)?.turnX),
     walls,
   );
 
@@ -423,12 +410,20 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     const { points, turnX, blocked } = routes[i];
     const mark = shapeOf(p)?.mark;
     if (p.kind === "wire") {
-      wires.push({ id: p.c.id, points, mark: mark ? nearestOn(points, mark) : markOf(points), status: p.c.status, turnX, blocked });
+      wires.push({
+        id: p.c.id,
+        kind: p.c.kind,
+        points,
+        mark: mark ? nearestOn(points, mark) : markOf(points),
+        status: p.c.status,
+        pinCount: p.c.pins.length,
+        allocationStatus: p.c.allocation?.status,
+        signalClass: p.c.requirements?.signalClass ?? null,
+        turnX,
+        blocked,
+      });
     } else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
   });
-  const links: SheetLink[] = linked.map((l, i) => ({
-    id: linkId(l), harness: l.port.harness, end: l.port.end, ...routes[placed.length + i],
-  }));
 
   const worst = new Map<string, "error" | "warning">();
   for (const finding of view?.findings ?? []) {

@@ -8,8 +8,8 @@
 //! goes to `retiredIds`.
 
 use crate::document::{
-    AcceptedFinding, AuthoredMapping, Connection, Document, End, Export, Kind, Occurrence, Source,
-    Subport,
+    AcceptedFinding, AuthoredMapping, Connection, Document, End, Export, Kind, LogicalRequirements,
+    Occurrence, Source, Subport,
 };
 use crate::sources::Sources;
 use crate::text::py_str;
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Connection kinds a document may hold.
-pub const CONNECTION_KINDS: [&str; 1] = ["b2b"];
+pub const CONNECTION_KINDS: [&str; 2] = ["b2b", "logical"];
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 120;
 /// The longest acceptance note, in characters.
@@ -139,7 +139,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 23] = [
+const HANDLERS: [(&str, Handler); 24] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -148,6 +148,7 @@ const HANDLERS: [(&str, Handler); 23] = [
     ("connect", connect),
     ("disconnect", disconnect),
     ("set-mapping", set_mapping),
+    ("set-connection-requirements", set_connection_requirements),
     ("add-subport", add_subport),
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
@@ -661,19 +662,22 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
     let Some(kind) = kind else {
         return Err(reject(
             "invalid",
-            "kind must be b2b; a harness is a block whose ends bind connectors (D-H2)",
+            "kind must be one of b2b, logical",
         ));
     };
+    let is_b2b = kind == "b2b";
     let id = b.new_id(op.get("id"))?;
-    let a = b.end(op.get("a"), "a", true)?;
-    let z = b.end(op.get("b"), "b", true)?;
+    let a = b.end(op.get("a"), "a", is_b2b)?;
+    let z = b.end(op.get("b"), "b", is_b2b)?;
     if (&a.occ, &a.conn) == (&z.occ, &z.conn) {
         return Err(reject(
             "same-connector",
             "a connection joins two different connectors",
         ));
     }
-    b.rigid([&a, &z])?;
+    if is_b2b {
+        b.rigid([&a, &z])?;
+    }
     let wanted = pair(&a, &z);
     if let Some(existing) = b
         .doc
@@ -686,21 +690,33 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
             format!("{} already joins these connectors", existing.id),
         ));
     }
+    let mapping = authored(op.get("mapping"))?;
+    let requirements = match op.get("requirements") {
+        None | Some(Value::Null) => None,
+        Some(_) if is_b2b => {
+            return Err(reject(
+                "invalid",
+                "only a logical connection carries requirements",
+            ));
+        }
+        Some(v) => parse_requirements(Some(v))?,
+    };
     b.doc.connections.push(Connection {
         id,
         kind: kind.to_owned(),
         a,
         b: z,
-        mapping: None,
+        mapping,
+        requirements,
     });
     Ok(())
 }
 
-/// The two ends of a connection as an unordered pair.
-fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str); 2] {
+/// The two ends of a connection as an unordered pair (including optional sub-ports).
+fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str, Option<&'e str>); 2] {
     let mut ends = [
-        (x.occ.as_str(), x.conn.as_str()),
-        (y.occ.as_str(), y.conn.as_str()),
+        (x.occ.as_str(), x.conn.as_str(), x.subport.as_deref()),
+        (y.occ.as_str(), y.conn.as_str(), y.subport.as_deref()),
     ];
     ends.sort_unstable();
     ends
@@ -713,12 +729,80 @@ fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// An authored pin mapping for a mate the catalog cannot map (D35): `"by-number"`,
-/// a pin map `{a pin: b pin}`, or null to let the catalog decide again.
+/// An authored pin mapping for a mate or logical link (D35): `"by-number"`,
+/// a pin map `{a pin: b pin}`, or null to let the engine decide again.
 fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.connections, op.get("id"), "connection")?;
     b.doc.connections[at].mapping = authored(op.get("mapping"))?;
     Ok(())
+}
+
+/// Update or clear electrical/routing requirements on a logical connection.
+fn set_connection_requirements(b: &mut Batch<'_>, op: &Op) -> Step {
+    let at = position(&b.doc.connections, op.get("id"), "connection")?;
+    if b.doc.connections[at].kind != "logical" {
+        return Err(reject(
+            "invalid",
+            "only a logical connection carries requirements",
+        ));
+    }
+    b.doc.connections[at].requirements = parse_requirements(op.get("requirements"))?;
+    Ok(())
+}
+
+fn parse_requirements(value: Option<&Value>) -> Step<Option<LogicalRequirements>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(obj) = value.as_object() else {
+        return Err(reject(
+            "invalid",
+            "requirements must be an object or null",
+        ));
+    };
+    let opt_str = |key: &str, max: usize| -> Step<Option<String>> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+            Some(v) => Ok(Some(text(Some(v), key, max)?)),
+        }
+    };
+    let opt_pos = |key: &str| -> Step<Option<f64>> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => {
+                let n = v
+                    .as_f64()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .ok_or_else(|| reject("invalid", format!("{key} must be a positive number")))?;
+                Ok(Some(n))
+            }
+        }
+    };
+    let opt_bool = |key: &str| -> Step<Option<bool>> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Bool(v)) => Ok(Some(*v)),
+            Some(_) => Err(reject("invalid", format!("{key} must be a boolean"))),
+        }
+    };
+    let req = LogicalRequirements {
+        signal_class: opt_str("signalClass", MAX_NAME)?,
+        max_current_a: opt_pos("maxCurrentA")?,
+        max_drop_mv: opt_pos("maxDropMv")?,
+        shielded: opt_bool("shielded")?,
+        twisted_pair: opt_bool("twistedPair")?,
+        emc_class: opt_str("emcClass", MAX_NAME)?,
+        note: opt_str("note", MAX_NOTE)?,
+    };
+    if req == LogicalRequirements::default() {
+        Ok(None)
+    } else {
+        Ok(Some(req))
+    }
 }
 
 fn authored(value: Option<&Value>) -> Step<Option<AuthoredMapping>> {

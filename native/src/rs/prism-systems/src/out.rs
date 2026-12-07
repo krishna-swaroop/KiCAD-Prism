@@ -2,7 +2,7 @@
 //! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
 
 use crate::connector::{Datum, Pad, Pin};
-use crate::document::{AuthoredMapping, End, Source};
+use crate::document::{AuthoredMapping, End, LogicalRequirements, Source};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -88,6 +88,19 @@ pub struct Unpaired {
     pub pin: PinOut,
 }
 
+/// Physical harness allocation status for a logical connection.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogicalAllocation {
+    /// `"unallocated"`, `"partial"`, or `"routed"`.
+    pub status: &'static str,
+    pub wired_pins: usize,
+    pub total_pins: usize,
+    pub harness_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_od_mm: Option<f64>,
+}
+
 /// A connection with its pin mapping.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct ConnectionOut {
@@ -103,6 +116,12 @@ pub struct ConnectionOut {
     pub pins: Vec<PinRow>,
     /// Pins without a partner when mapped or partial: A's, then B's, each in connector order.
     pub unpaired: Vec<Unpaired>,
+    /// Electrical/routing requirements on a logical connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<LogicalRequirements>,
+    /// Physical harness realization status for a logical connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allocation: Option<LogicalAllocation>,
 }
 
 /// One board-local net in a system net.

@@ -130,9 +130,36 @@ export type DocumentHarnessNode = DocumentHarness["nodes"][number];
 export type DocumentHarnessBundle = DocumentHarness["bundles"][number];
 export type DocumentHarnessWire = DocumentHarness["wires"][number];
 
+/** Electrical intent carried by a decoupled logical connection (`kind: "logical"`). */
+export interface LogicalRequirements {
+  signalClass?: string | null;
+  maxCurrentA?: number | null;
+  maxDropMv?: number | null;
+  shielded?: boolean | null;
+  twistedPair?: boolean | null;
+  emcClass?: string | null;
+  note?: string | null;
+}
+
+/** How much of a logical connection is physically realized in harnesses. */
+export interface LogicalAllocation {
+  status: "unallocated" | "partial" | "routed";
+  wiredPins: number;
+  totalPins: number;
+  harnessIds: string[];
+  estimatedOdMm: number | null;
+}
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
-  connections?: { id: string; kind: string; a: ConnectionEnd; b: ConnectionEnd }[];
+  connections?: {
+    id: string;
+    kind: string;
+    a: ConnectionEnd;
+    b: ConnectionEnd;
+    mapping?: Record<string, string>;
+    requirements?: LogicalRequirements | null;
+  }[];
   subports?: DocumentSubport[];
   exports?: DocumentExport[];
   layout?: Record<string, ItemLayout>;
@@ -209,6 +236,8 @@ export interface ViewConnection {
   } | null;
   pins: ViewPinRow[];
   unpaired: { side: "a" | "b"; pin: ViewPin }[];
+  requirements?: LogicalRequirements | null;
+  allocation?: LogicalAllocation | null;
 }
 
 export interface ViewFinding {
@@ -862,6 +891,108 @@ export function nextId(prefix: string, used: Set<string>): string {
 /** An unused connection id: m1, m2, … */
 export function newConnectionId(used: Set<string>): string {
   return nextId("m", used);
+}
+
+/** An unused logical connection id: link1, link2, … */
+export function newLogicalConnectionId(used: Set<string>): string {
+  return nextId("link", used);
+}
+
+function sameEnd(end: DocumentHarnessEnd, target: ConnectionEnd): boolean {
+  return end.occ === target.occ && end.conn === target.conn && (end.subport ?? null) === (target.subport ?? null);
+}
+
+function nextInnerId(harness: DocumentHarness | null, extra: Set<string>, prefix: string): string {
+  const used = new Set<string>(extra);
+  if (harness) {
+    for (const e of harness.ends) used.add(e.id);
+    for (const n of harness.nodes) used.add(n.id);
+    for (const b of harness.bundles) used.add(b.id);
+    for (const w of harness.wires) used.add(w.id);
+    for (const c of harness.cables ?? []) used.add(c.id);
+    for (const r of harness.retiredIds ?? []) used.add(r);
+  }
+  const id = nextId(prefix, used);
+  extra.add(id);
+  return id;
+}
+
+/**
+ * Atomic op batch that realizes a logical connection into a physical harness + bundle + wires
+ * so it can be routed immediately in the 3D tab. Reuses an existing harness if one already binds
+ * either endpoint (adding only missing ends, bundle, and wires).
+ */
+export function realizeLogicalOps(
+  document: SystemDocument,
+  connection: ViewConnection,
+): { harnessId: string; bundleId: string | null; ops: Op[] } {
+  const harnesses = document.harnesses ?? [];
+  const endMatch = (h: DocumentHarness, target: ConnectionEnd) => h.ends.find((e) => sameEnd(e, target));
+  const shared = harnesses.find((h) => endMatch(h, connection.a) && endMatch(h, connection.b))
+    ?? harnesses.find((h) => endMatch(h, connection.a) || endMatch(h, connection.b))
+    ?? null;
+
+  const ops: Op[] = [];
+  const extra = new Set<string>();
+  let harnessId: string;
+  if (shared) {
+    harnessId = shared.id;
+  } else {
+    harnessId = nextId("h", usedIds(document));
+    const names = new Set(harnesses.map((h) => h.name));
+    const baseName = connection.requirements?.signalClass?.trim() || `H${harnesses.length + 1}`;
+    const name = freeName(baseName, names);
+    ops.push({ op: "add-harness", id: harnessId, name });
+  }
+
+  const endOp = (id: string, target: ConnectionEnd, side: "left" | "right"): Op => ({
+    op: "add-harness-end",
+    harness: harnessId,
+    id,
+    occ: target.occ,
+    conn: target.conn,
+    ...(target.subport ? { subport: target.subport } : {}),
+    side,
+  });
+
+  const existingA = shared ? endMatch(shared, connection.a) : undefined;
+  const existingB = shared ? endMatch(shared, connection.b) : undefined;
+  const endA = existingA?.id ?? nextInnerId(shared, extra, "e");
+  if (!existingA) ops.push(endOp(endA, connection.a, "left"));
+  const endB = existingB?.id ?? nextInnerId(shared, extra, "e");
+  if (!existingB) ops.push(endOp(endB, connection.b, "right"));
+
+  const existingBundle = shared?.bundles.find(
+    (b) => (b.a === endA && b.b === endB) || (b.a === endB && b.b === endA),
+  );
+  let bundleId: string | null = existingBundle?.id ?? null;
+  if (!existingBundle) {
+    bundleId = nextInnerId(shared, extra, "b");
+    ops.push({ op: "add-bundle", harness: harnessId, id: bundleId, a: endA, b: endB });
+  }
+
+  const usedCavities = new Set<string>();
+  for (const w of shared?.wires ?? []) {
+    if (w.a.cavity) usedCavities.add(`${w.a.end}/${w.a.cavity}`);
+    if (w.b.cavity) usedCavities.add(`${w.b.end}/${w.b.cavity}`);
+  }
+  for (const row of connection.pins) {
+    const keyA = `${endA}/${row.a.number}`;
+    const keyB = `${endB}/${row.b.number}`;
+    if (usedCavities.has(keyA) || usedCavities.has(keyB)) continue;
+    usedCavities.add(keyA);
+    usedCavities.add(keyB);
+    const wireId = nextInnerId(shared, extra, "w");
+    ops.push({
+      op: "add-wire",
+      harness: harnessId,
+      id: wireId,
+      a: { end: endA, cavity: row.a.number },
+      b: { end: endB, cavity: row.b.number },
+    });
+  }
+
+  return { harnessId, bundleId, ops };
 }
 
 /** A connector's selection key: `occ/conn` (ids never hold '/'). */
