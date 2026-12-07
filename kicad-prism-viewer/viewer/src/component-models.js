@@ -5,6 +5,7 @@
 // draw per material, so a board keeps to a few hundred draws.
 
 import { mergePrimitivesByMaterial } from "./bundle-geometry.js";
+import { isHeroBounds } from "./component-proxy.js";
 
 export const MIN_INSTANCES = 4;
 
@@ -24,10 +25,14 @@ export function componentDraws(models, minInstances = MIN_INSTANCES) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(model);
   }
-  const instanced = [...groups.values()].map((group) => ({
-    primitive: concatenate(group.map((model) => model.primitive)),
-    placements: group[0].placements,
-  }));
+  const instanced = [...groups.values()].map((group) => {
+    const primitive = concatenate(group.map((model) => model.primitive));
+    return {
+      primitive,
+      placements: group[0].placements,
+      tier: isHeroBounds(primitive.bounds) ? "hero" : "passive",
+    };
+  });
   return { instanced, baked: mergePrimitivesByMaterial(baked) };
 }
 

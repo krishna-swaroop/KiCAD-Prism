@@ -1,5 +1,6 @@
 import { parseGltfModelsBytes } from "./gltf-loader.js";
 import { componentDraws } from "./component-models.js";
+import { extractComponentBoxes } from "./component-proxy.js";
 
 export const GLTF_DECODE_WORKER_NAME = "prism-semantic-viewer-gltf.js";
 
@@ -85,6 +86,7 @@ function ensureWorker() {
 async function decodeOnMainThread(bytes, options) {
   const loaded = await parseGltfModelsBytes(bytes, options);
   const draws = componentDraws(loaded.models);
+  const componentBoxes = extractComponentBoxes(loaded.models);
   const featureBounds = [];
   for (const model of loaded.models) {
     for (const placement of model.placements) {
@@ -96,6 +98,7 @@ async function decodeOnMainThread(bytes, options) {
   return {
     byteLength: loaded.byteLength,
     draws,
+    componentBoxes,
     featureBounds,
     componentNodeCounts: [...loaded.componentNodeCounts.entries()],
   };
