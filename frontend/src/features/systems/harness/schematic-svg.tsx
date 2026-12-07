@@ -1,15 +1,15 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
 import { designator, type ViewHarness } from "../api";
 import { wiringOf, type WiringCell } from "./connections";
-import { destOf, pinOptions, type CavityRef } from "./destinations";
+import { cavityLabel, destIndex, destKey, pinOptions, type CavityRef, type DestTarget } from "./destinations";
 import { needsOutline } from "./geometry";
 import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
-import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, wirePath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
+import { BEND_R, HEAD, NODE_W, ROW, SPLICE_R, wirePath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
 
 /** What the bottom toolbar shows or hides (HB-4). */
 export interface SchematicDisplay {
@@ -109,48 +109,173 @@ function TwistMark({ twist, dim }: { twist: SchTwist; dim: boolean }) {
   );
 }
 
-/** A row's Destination port and pin (D-H12). */
-function DestCells({ shown, at, canEdit, onDest }: {
-  shown: ViewHarness; at: CavityRef; canEdit: boolean; onDest: (from: CavityRef, to: CavityRef | null) => void;
+const PORT_X = NODE_W + 6;
+const PORT_W = 110;
+const PIN_X = NODE_W + 122;
+const PIN_W = 120;
+const CELL_Y = 3;
+const CELL_H = 20;
+
+interface ActiveDestEdit {
+  end: string;
+  cavity: string;
+  field: "port" | "pin";
+  x: number;
+  y: number;
+}
+
+function clipText(text: string, maxChars: number): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+}
+
+/** Lightweight pure-SVG Destination cells (D-H12); mounts a real Radix Select only for the one cell being edited. */
+function DestRowCells({
+  nodeX, nodeY, top, end, cavity, dest, pendingPort, portLabels, pinLabels, canEdit, activeField, onOpen,
+}: {
+  nodeX: number; nodeY: number; top: number; end: string; cavity: string;
+  dest: DestTarget | null; pendingPort: string | null;
+  portLabels: ReadonlyMap<string, string>; pinLabels: ReadonlyMap<string, string>;
+  canEdit: boolean; activeField: "port" | "pin" | null;
+  onOpen: (edit: ActiveDestEdit, wireId: string | null) => void;
 }) {
-  const dest = destOf(shown, at);
-  const [pending, setPending] = useState<string | null>(null);
-  const port = dest?.end ?? pending;
-  const others = shown.ends.filter((e) => e.id !== at.end && e.status !== "unbound");
-  const pins = port ? pinOptions(shown, at, port) : [];
+  const port = dest?.end ?? pendingPort;
+  const portText = port ? (portLabels.get(port) ?? port) : "—";
+  const pinText = dest?.cavity ? (pinLabels.get(`${dest.end}:${dest.cavity}`) ?? dest.cavity) : "—";
+  const y = top + CELL_Y;
+  const pinDisabled = !canEdit || !port;
   return (
-    <div className="flex h-full items-center gap-1.5" onPointerDown={(event) => event.stopPropagation()}>
-      <Select value={port ?? NONE} disabled={!canEdit} onValueChange={(v) => {
-        if (v === NONE) {
-          setPending(null);
-          onDest(at, null);
-        } else {
-          setPending(v);
-          if (dest) onDest(at, null);
-        }
-      }}>
-        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[108px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NONE}>—</SelectItem>
-          {others.map((e) => (
-            <SelectItem key={e.id} value={e.id}>{`${e.occurrence} ${e.conn}${e.subport ? ` {${e.subport}}` : ""}`}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={dest?.cavity ?? NONE} disabled={!canEdit || !port} onValueChange={(v) => {
-        if (port) onDest(at, v === NONE ? null : { end: port, cavity: v });
-      }}>
-        <SelectTrigger size="sm" className="data-[size=sm]:h-5 w-[118px] px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NONE}>—</SelectItem>
-          {pins.map((p) => <SelectItem key={p.cavity} value={p.cavity} disabled={p.disabled}>{p.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </div>
+    <g data-dest-row={`${end}:${cavity}`}>
+      {activeField === "port" ? null : (
+        <g
+          data-dest-cell="port"
+          role={canEdit ? "button" : undefined}
+          aria-label={`${end}.${cavity} port`}
+          className={canEdit ? "cursor-pointer" : undefined}
+          opacity={canEdit ? 1 : 0.6}
+          onPointerDown={canEdit ? (event) => event.stopPropagation() : undefined}
+          onClick={canEdit ? (event) => {
+            event.stopPropagation();
+            onOpen({ end, cavity, field: "port", x: nodeX + PORT_X, y: nodeY + y }, dest?.wire ?? null);
+          } : undefined}
+        >
+          <title>{portText}</title>
+          <rect x={PORT_X} y={y} width={PORT_W} height={CELL_H} rx={4} strokeWidth={1}
+            className="fill-background stroke-border hover:stroke-foreground/50" />
+          <text x={PORT_X + 6} y={y + 13.5} fontSize={10.5}
+            className={port ? "fill-foreground" : "fill-muted-foreground"}>
+            {clipText(portText, 15)}
+          </text>
+          <path d={`M${PORT_X + PORT_W - 11},${y + 8.5} l3,3 l3,-3`} fill="none" strokeWidth={1.25}
+            className="stroke-muted-foreground" />
+        </g>
+      )}
+      {activeField === "pin" ? null : (
+        <g
+          data-dest-cell="pin"
+          role={!pinDisabled ? "button" : undefined}
+          aria-label={`${end}.${cavity} pin`}
+          className={!pinDisabled ? "cursor-pointer" : undefined}
+          opacity={pinDisabled ? 0.5 : 1}
+          onPointerDown={!pinDisabled ? (event) => event.stopPropagation() : undefined}
+          onClick={!pinDisabled ? (event) => {
+            event.stopPropagation();
+            onOpen({ end, cavity, field: "pin", x: nodeX + PIN_X, y: nodeY + y }, dest?.wire ?? null);
+          } : undefined}
+        >
+          <title>{pinText}</title>
+          <rect x={PIN_X} y={y} width={PIN_W} height={CELL_H} rx={4} strokeWidth={1}
+            className="fill-background stroke-border hover:stroke-foreground/50" />
+          <text x={PIN_X + 6} y={y + 13.5} fontSize={10.5}
+            className={dest?.cavity ? "fill-foreground" : "fill-muted-foreground"}>
+            {clipText(pinText, 17)}
+          </text>
+          <path d={`M${PIN_X + PIN_W - 11},${y + 8.5} l3,3 l3,-3`} fill="none" strokeWidth={1.25}
+            className="stroke-muted-foreground" />
+        </g>
+      )}
+    </g>
+  );
+}
+
+/** Single on-demand Radix Select mounted only while the user is actively picking one Destination cell. */
+function ActiveDestEditor({
+  edit, shown, dests, pendingPort, portLabels, onPendingPort, onDest, onAdvanceToPin, onClose,
+}: {
+  edit: ActiveDestEdit; shown: ViewHarness; dests: ReadonlyMap<string, DestTarget>;
+  pendingPort: string | null; portLabels: ReadonlyMap<string, string>;
+  onPendingPort: (port: string | null) => void;
+  onDest: (from: CavityRef, to: CavityRef | null) => void;
+  onAdvanceToPin: () => void;
+  onClose: () => void;
+}) {
+  const { end: editEnd, cavity: editCavity, field: editField } = edit;
+  const at: CavityRef = { end: editEnd, cavity: editCavity };
+  const dest = dests.get(destKey(at)) ?? null;
+  const port = dest?.end ?? pendingPort;
+  const width = editField === "port" ? PORT_W : PIN_W;
+  const others = useMemo(
+    () => (editField === "port" ? shown.ends.filter((e) => e.id !== editEnd && e.status !== "unbound") : []),
+    [editField, shown.ends, editEnd],
+  );
+  const pins = useMemo(
+    () => (editField === "pin" && port ? pinOptions(shown, { end: editEnd, cavity: editCavity }, port, dests) : []),
+    [editField, port, shown, editEnd, editCavity, dests],
+  );
+  return (
+    <foreignObject x={edit.x} y={edit.y} width={width} height={CELL_H} data-dest-editor="true">
+      <div className="h-full w-full" onPointerDown={(event) => event.stopPropagation()}>
+        {edit.field === "port" ? (
+          <Select
+            open
+            value={port ?? NONE}
+            onOpenChange={(open) => { if (!open) onClose(); }}
+            onValueChange={(v) => {
+              if (v === NONE) {
+                onPendingPort(null);
+                onDest(at, null);
+                onClose();
+              } else {
+                onPendingPort(v);
+                if (dest && dest.end !== v) onDest(at, null);
+                onAdvanceToPin();
+              }
+            }}
+          >
+            <SelectTrigger size="sm" className="data-[size=sm]:h-5 h-5 w-full px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} port`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>—</SelectItem>
+              {others.map((e) => (
+                <SelectItem key={e.id} value={e.id}>{portLabels.get(e.id) ?? e.id}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <Select
+            open
+            value={dest?.cavity ?? NONE}
+            disabled={!port}
+            onOpenChange={(open) => { if (!open) onClose(); }}
+            onValueChange={(v) => {
+              if (port) {
+                onPendingPort(null);
+                onDest(at, v === NONE ? null : { end: port, cavity: v });
+              }
+              onClose();
+            }}
+          >
+            <SelectTrigger size="sm" className="data-[size=sm]:h-5 h-5 w-full px-1.5 text-[11px]" aria-label={`${at.end}.${at.cavity} pin`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>—</SelectItem>
+              {pins.map((p) => <SelectItem key={p.cavity} value={p.cavity} disabled={p.disabled}>{p.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+    </foreignObject>
   );
 }
 
@@ -169,9 +294,14 @@ function CardHead({ node, housing }: { node: SchNode; housing: string | null }) 
   );
 }
 
-function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDest }: {
+function Card({
+  node, shown, selected, dim, warn, display, hotRow, canEdit, dests, portLabels, pinLabels, pendingPort, editing, onOpenDest,
+}: {
   node: SchNode; shown: ViewHarness; selected: boolean; dim: boolean; warn: "error" | "warning" | null; display: SchematicDisplay;
-  hotRow: string | null; canEdit: boolean; onDest: (from: CavityRef, to: CavityRef | null) => void;
+  hotRow: string | null; canEdit: boolean;
+  dests: ReadonlyMap<string, DestTarget>; portLabels: ReadonlyMap<string, string>; pinLabels: ReadonlyMap<string, string>;
+  pendingPort: { key: string; port: string } | null; editing: ActiveDestEdit | null;
+  onOpenDest: (edit: ActiveDestEdit, wireId: string | null) => void;
 }) {
   const { x, y, w, h } = node;
   const wiring = display.wiring && !display.destinations ? wiringOf(shown, node.end) : null;
@@ -202,7 +332,9 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
       )) : null}
       {node.rows.map((row, i) => {
         const top = HEAD + i * ROW;
-        const hot = hotRow === `${node.end}:${row.cavity}`;
+        const rowId = `${node.end}:${row.cavity}`;
+        const hot = hotRow === rowId;
+        const activeField = editing && editing.end === node.end && editing.cavity === row.cavity ? editing.field : null;
         return (
           <g key={row.cavity} opacity={row.dnc ? 0.45 : 1}>
             {hot ? <rect y={top} width={w} height={ROW} className="fill-accent" /> : null}
@@ -216,9 +348,13 @@ function Card({ node, shown, selected, dim, warn, display, hotRow, canEdit, onDe
             <circle cx={node.side === "left" ? w : 0} cy={top + ROW / 2} r={3.5} strokeWidth={1.2}
               className={cn("fill-card", row.wire || row.held ? "stroke-foreground" : "stroke-muted-foreground")} />
             {display.destinations && !row.dnc && !row.term && !node.unbound ? (
-              <foreignObject x={NODE_W + 4} y={top + 2} width={DEST_W - 10} height={ROW - 4}>
-                <DestCells shown={shown} at={{ end: node.end, cavity: row.cavity }} canEdit={canEdit} onDest={onDest} />
-              </foreignObject>
+              <DestRowCells
+                nodeX={x} nodeY={y} top={top} end={node.end} cavity={row.cavity}
+                dest={dests.get(rowId) ?? null}
+                pendingPort={pendingPort?.key === rowId ? pendingPort.port : null}
+                portLabels={portLabels} pinLabels={pinLabels}
+                canEdit={canEdit} activeField={activeField} onOpen={onOpenDest}
+              />
             ) : null}
           </g>
         );
@@ -257,27 +393,50 @@ function GroupMark({ group, dim }: { group: SchGroup; dim: boolean }) {
 }
 
 /** The Schematic view's drawing: wires under cards; the selection dims what it does not touch. */
-export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow, drawing, canEdit, onDest }: {
+export const SchematicSvg = memo(function SchematicSvg({
+  sch, shown, item, lit, display, warnings, hotRow, drawing, canEdit, onDest, onSelectWire,
+}: {
   sch: Schematic; shown: ViewHarness; item: string | null; lit: Set<string> | null; display: SchematicDisplay;
   warnings: Map<string, "error" | "warning">; hotRow: string | null; drawing: [Point, Point] | null; canEdit: boolean;
   onDest: (from: CavityRef, to: CavityRef | null) => void;
+  onSelectWire?: (wireId: string) => void;
 }) {
+  const [editing, setEditing] = useState<ActiveDestEdit | null>(null);
+  const [pendingPort, setPendingPort] = useState<{ key: string; port: string } | null>(null);
+  const dests = useMemo(() => (display.destinations ? destIndex(shown) : new Map<string, DestTarget>()), [display.destinations, shown]);
+  const portLabels = useMemo(() => {
+    const out = new Map<string, string>();
+    if (!display.destinations) return out;
+    for (const e of shown.ends) out.set(e.id, `${e.occurrence} ${e.conn}${e.subport ? ` {${e.subport}}` : ""}`);
+    return out;
+  }, [display.destinations, shown.ends]);
+  const pinLabels = useMemo(() => {
+    const out = new Map<string, string>();
+    if (!display.destinations) return out;
+    for (const e of shown.ends) {
+      for (const c of e.cavities) out.set(`${e.id}:${c.number}`, cavityLabel(c));
+    }
+    return out;
+  }, [display.destinations, shown.ends]);
+
+  const activeEdit = display.destinations && canEdit ? editing : null;
+  const openDest = (edit: ActiveDestEdit, wireId: string | null) => {
+    if (wireId) onSelectWire?.(wireId);
+    setEditing(edit);
+  };
+
   const dim = (id: string) => display.highlight && lit !== null && !lit.has(id);
   const picked = new Set(item?.split("+") ?? []);
   return (
     <g>
       {sch.groups.map((g) => <GroupMark key={g.key} group={g} dim={g.ends.every(dim)} />)}
-      {display.destinations ? null : (
-        <>
-          {sch.wires.map((wire) => (
-            <WireMark key={wire.id} wire={wire} selected={picked.has(wire.id)} dim={dim(wire.id)}
-              dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit}
-              warn={display.warnings ? warnings.get(wire.id) ?? null : null} />
-          ))}
-          {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
-        </>
-      )}
-      {display.destinations ? null : sch.splices.map((s) => (
+      {sch.wires.map((wire) => (
+        <WireMark key={wire.id} wire={wire} selected={picked.has(wire.id)} dim={dim(wire.id)}
+          dashed={display.dashUnrouted && !wire.routed} ids={display.ids ? designator(shown, wire.id) : null} bends={canEdit}
+          warn={display.warnings ? warnings.get(wire.id) ?? null : null} />
+      ))}
+      {sch.twists.map((t) => <TwistMark key={t.id} twist={t} dim={dim(t.wires[0]) && dim(t.wires[1])} />)}
+      {sch.splices.map((s) => (
         <SpliceMark key={s.id} splice={s} colour={spliceColour(sch, s.id)} selected={item === s.id} dim={dim(s.id)}
           warn={display.warnings ? warnings.get(s.id) ?? null : null} id={display.ids ? s.name : null} />
       ))}
@@ -287,12 +446,27 @@ export function SchematicSvg({ sch, shown, item, lit, display, warnings, hotRow,
       })() : null}
       {sch.nodes.map((node) => (
         <Card key={node.end} node={node} shown={shown} selected={item === node.end} dim={dim(node.end)}
-          warn={warnings.get(node.end) ?? null} display={display} hotRow={hotRow} canEdit={canEdit} onDest={onDest} />
+          warn={warnings.get(node.end) ?? null} display={display} hotRow={hotRow} canEdit={canEdit}
+          dests={dests} portLabels={portLabels} pinLabels={pinLabels}
+          pendingPort={pendingPort} editing={activeEdit} onOpenDest={openDest} />
       ))}
       {drawing ? (
         <path d={`M${drawing[0].x},${drawing[0].y} L${drawing[1].x},${drawing[1].y}`} fill="none" strokeWidth={2}
           strokeDasharray="5 4" className="stroke-foreground" />
       ) : null}
+      {activeEdit ? (
+        <ActiveDestEditor
+          edit={activeEdit}
+          shown={shown}
+          dests={dests}
+          pendingPort={pendingPort?.key === `${activeEdit.end}:${activeEdit.cavity}` ? pendingPort.port : null}
+          portLabels={portLabels}
+          onPendingPort={(port) => setPendingPort(port ? { key: `${activeEdit.end}:${activeEdit.cavity}`, port } : null)}
+          onDest={onDest}
+          onAdvanceToPin={() => setEditing((cur) => (cur ? { ...cur, field: "pin", x: cur.x + (PIN_X - PORT_X) } : null))}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
     </g>
   );
-}
+});

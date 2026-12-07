@@ -1,5 +1,6 @@
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { Apply, SystemRecord, ViewFinding, ViewHarness } from "../api";
@@ -72,9 +73,27 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
   }) : null),
     [record.document, harness, shown, display.destinations, display.pinouts, display.boardSide, display.groups, display.wiring, movedCard, bent]);
   const warnings = useMemo(() => warningsOf(findings, harnessId), [findings, harnessId]);
+  const lit = useMemo(() => (sch ? related(sch, item, shown.bundles) : null), [sch, item, shown.bundles]);
+  const drawing = useMemo<[Point, Point] | null>(() => (wiring ? [wiring.start, wiring.at] : null), [wiring]);
+  const latestDest = useCommittedRef({ harness, shown, onApply, onSelect });
+  const onDest = useCallback((from: CavityRef, to: CavityRef | null) => {
+    const { harness: curHarness, shown: curShown, onApply: apply, onSelect: selectItem } = latestDest.current;
+    if (!curHarness) return;
+    const ops = destOps(curHarness, curShown, from, to);
+    if (!ops.length) return;
+    const wireId = (ops[0].op === "add-wire" || ops[0].op === "set-wire") && typeof ops[0].id === "string"
+      ? ops[0].id
+      : null;
+    void apply(ops).then((done) => {
+      if (done && wireId) selectItem(wireId);
+    });
+  }, [latestDest]);
+  const onSelectWire = useCallback((wireId: string) => {
+    latestDest.current.onSelect(wireId);
+  }, [latestDest]);
 
   const { host, camera, setCamera, world, viewBox: computedViewBox } = useSvgViewport(sch?.bounds ?? null, {
-    fitRequest: fit, minZoom: 0.1, maxZoom: 6, fitPadding: 0.92, maxFitZoom: 1.6, ignoreWheelSelector: "foreignObject",
+    fitRequest: fit, minZoom: 0.1, maxZoom: 6, fitPadding: 0.92, maxFitZoom: 1.6, ignoreWheelSelector: "[data-dest-editor]",
   });
   useImperativeHandle(ref, () => ({
     zoom: (factor) => {
@@ -139,18 +158,18 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       setHover(null);
       return;
     }
-    const handle = display.destinations ? null : handleAt(sch, at);
+    const handle = handleAt(sch, at);
     if (handle && canEdit && !handle.row.wire && !handle.row.dnc) {
       gesture.current = { kind: "wire", from: { end: handle.node.end, cavity: handle.row.cavity }, at };
       setWiring({ from: { end: handle.node.end, cavity: handle.row.cavity }, start: handle.row.handle, at });
       return;
     }
-    const grabbed = display.destinations || !canEdit ? null : waypointAt(sch, item, at);
+    const grabbed = !canEdit ? null : waypointAt(sch, item, at);
     if (grabbed) {
       gesture.current = { kind: "bend", wire: grabbed.wire.id, index: grabbed.index, from: at, origin: grabbed.wire.waypoints, moved: false };
       return;
     }
-    const splice = display.destinations ? null : spliceAt(sch, at);
+    const splice = spliceAt(sch, at);
     if (splice) {
       onSelect(splice.id);
       gesture.current = canEdit
@@ -158,7 +177,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
         : { kind: "pan", from: screen, camera, moved: true };
       return;
     }
-    const wire = display.destinations ? null : wireAt(sch, at);
+    const wire = wireAt(sch, at);
     const group = canEdit ? groupAt(sch.groups, at) : null;
     if (group) {
       const members = new Set(group.ends);
@@ -168,7 +187,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     }
     const card = nodeAt(sch, at);
     if (card) {
-      onSelect(card.row?.wire && !display.destinations && handle ? card.row.wire : card.node.end);
+      onSelect(card.row?.wire && handle ? card.row.wire : card.node.end);
       gesture.current = canEdit
         ? { kind: "move", ends: [{ id: card.node.end, origin: { x: card.node.x, y: card.node.y } }], from: at, moved: false }
         : { kind: "pan", from: screen, camera, moved: true };
@@ -233,7 +252,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
 
   /** Double-click a wire to add a waypoint there; double-click a waypoint to take it away. */
   const doubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (outside(event) || !canEdit || display.destinations) return;
+    if (outside(event) || !canEdit) return;
     const at = world(event);
     if (!at) return;
     const grabbed = waypointAt(sch, item, at);
@@ -251,10 +270,6 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     void onApply([waypointsOp(record.document, harnessId, wire.id, points)]);
   };
 
-  const onDest = (from: CavityRef, to: CavityRef | null) => {
-    const ops = destOps(harness, shown, from, to);
-    if (ops.length) void onApply(ops);
-  };
   const viewBox = computedViewBox ?? `${sch.bounds.x} ${sch.bounds.y} ${sch.bounds.w} ${sch.bounds.h}`;
 
   return (
@@ -297,8 +312,8 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       data-testid="harness-schematic"
     >
       <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="block select-none">
-        <SchematicSvg sch={sch} shown={shown} item={item} lit={related(sch, item, shown.bundles)} display={display} warnings={warnings}
-          hotRow={hover} drawing={wiring ? [wiring.start, wiring.at] : null} canEdit={canEdit} onDest={onDest} />
+        <SchematicSvg sch={sch} shown={shown} item={item} lit={lit} display={display} warnings={warnings}
+          hotRow={hover} drawing={drawing} canEdit={canEdit} onDest={onDest} onSelectWire={onSelectWire} />
       </svg>
       <CanvasMenu menu={menu} onClose={() => setMenu(null)} record={record} harness={harness} shown={shown} sch={sch}
         onApply={onApply} />
