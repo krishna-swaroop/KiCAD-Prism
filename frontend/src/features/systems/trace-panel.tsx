@@ -1,11 +1,11 @@
 import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { ResizablePanel } from "@/components/ui/resizable-panel";
 import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 
 import { connectorKey, readTrace, type TraceHop } from "./api";
+import { SystemRail } from "./systems-ui";
 
 interface TracePanelProps {
   systemId: string;
@@ -97,16 +97,19 @@ export function TracePanel(props: TracePanelProps) {
   const start = short(hops[0]?.net ?? null);
   const boards = new Set(hops.map((h) => [...(h.within ?? []), h.occ].join(">"))).size;
   return (
-    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
-      className="bg-card" aria-label="Trace">
-      <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
-        <span className="min-w-0 flex-1 truncate" title={heading}>{heading}</span>
-        <span className="text-xs font-normal tabular-nums text-muted-foreground">{`${hops.length} pins · ${boards} boards`}</span>
-        <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close trace" onClick={onClose}>
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+    <SystemRail
+      ariaLabel="Trace"
+      bodyClassName="min-h-0 flex-1 overflow-y-auto p-3"
+      title={<span className="truncate" title={heading}>{heading}</span>}
+      headerExtra={(
+        <>
+          <span className="text-xs font-normal tabular-nums text-muted-foreground">{`${hops.length} pins · ${boards} boards`}</span>
+          <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close trace" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </Button>
+        </>
+      )}
+    >
         {trace.error ? <p className="text-xs text-destructive">{trace.error.message}</p> : null}
         <table className="w-full table-fixed text-xs" aria-label="Hops">
           <thead className="text-left text-muted-foreground">
@@ -142,7 +145,6 @@ export function TracePanel(props: TracePanelProps) {
             })}
           </tbody>
         </table>
-      </div>
-    </ResizablePanel>
+    </SystemRail>
   );
 }

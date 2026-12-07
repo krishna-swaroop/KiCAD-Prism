@@ -11,7 +11,7 @@ import { endPins, offNet, sectionStrands, type DescriptorStrand } from "./strand
 /** The viewer's colour for a bundle with no covering (harness-descriptor.js DEFAULT_HARNESS_COLOR). */
 const BUNDLE_COLOR: [number, number, number, number] = [0.96, 0.62, 0.04, 1];
 type Vec3 = [number, number, number];
-import { tubeSamples } from "./tube-path";
+type Rgba = [number, number, number, number];
 
 export const SYSTEM_SCENE_SCHEMA = "prism.system_scene.a0";
 
@@ -89,13 +89,13 @@ export interface DescriptorAsset {
 /** One harness's tubes and handles (viewer CONTRACTS §16.6), world mm. */
 export interface DescriptorHarness {
   harness: string;
-  segments: { id: string; samplesMm: number[]; radiusMm: number; selected: boolean; preview?: boolean;
-    color?: [number, number, number, number]; pattern?: HarnessCovering["kind"];
+  segments: { id: string; samplesMm?: number[]; radiusMm: number; selected: boolean; preview?: boolean;
+    color?: Rgba; pattern?: HarnessCovering["kind"];
     /** The bodies its two ends hang on (null at a node): the viewer carries those ends while a body moves. */
     ends?: [string | null, string | null];
     /** Its wires, drawn one tube each in place of the bundle tube (F21). */
     strands?: DescriptorStrand[];
-    /** The anchors and waypoints it was drawn from, and its end normals: the viewer redraws a Route drag the way the drop stores it. */
+    /** The anchors and waypoints the viewer derives rounded tube samples from (tube-path.js). */
     pathMm?: Vec3[]; normals?: [Vec3 | null, Vec3 | null] }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
 }
@@ -168,7 +168,7 @@ export function isMovable(body: SceneBody): boolean {
  */
 export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
   bodyOf: (occurrence: string) => string | null = () => null,
-  lit: { bundles: ReadonlySet<string>; wires?: ReadonlySet<string>; color: [number, number, number, number] } | null = null): DescriptorHarness[] {
+  lit: { bundles: ReadonlyMap<string, Rgba>; wires?: ReadonlyMap<string, Rgba> } | null = null): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
   for (const h of view) {
@@ -179,8 +179,13 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
     const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
     const wires = new Map(h.wires.map((w) => [w.id, w]));
     const pins = endPins(h.ends);
-    const litWires = lit?.wires ? new Set<string>() : null;
-    for (const w of h.wires) if (lit?.wires?.has(`${h.id}/${w.id}`)) litWires?.add(w.id);
+    const litWires = lit ? new Map<string, Rgba>() : null;
+    if (litWires && lit?.wires) {
+      for (const w of h.wires) {
+        const c = lit.wires.get(`${h.id}/${w.id}`);
+        if (c) litWires.set(w.id, c);
+      }
+    }
     for (const bundle of h.bundles) {
       const points = bundle.pointsMm;
       if (!points || points.length < 2) continue;
@@ -188,15 +193,14 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const suggested = bundle.suggestedMm;
       const path = suggested ? [points[0], ...suggested, points[points.length - 1]] : points;
       const ends: [Vec3 | null, Vec3 | null] = [normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null];
-      const samples = tubeSamples(path, ...ends);
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
-      // A bundle carrying the tracked net takes its colour, keeping its covering's pattern.
+      // A bundle carrying a tracked net takes its colour, keeping its covering's pattern.
       const look = coveringLook(covering, bundle.section?.packedMm);
-      if (lit) look.color = lit.bundles.has(`${h.id}/${bundle.id}`) ? lit.color : offNet(look.color ?? BUNDLE_COLOR);
+      if (lit) look.color = lit.bundles.get(`${h.id}/${bundle.id}`) ?? offNet(look.color ?? BUNDLE_COLOR);
       // Uncovered with a known section: each wire draws, the tracked net's wires lit.
-      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires, lit?.color ?? null,
+      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires,
         [pins.get(bundle.a) ?? null, pins.get(bundle.b) ?? null]) : undefined;
-      segments.push({ id: bundle.id, samplesMm: samples.flat(), ...look, ...(strands ? { strands } : {}), pathMm: path, normals: ends,
+      segments.push({ id: bundle.id, ...look, ...(strands ? { strands } : {}), pathMm: path, normals: ends,
         selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);

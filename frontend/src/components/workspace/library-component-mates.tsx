@@ -5,8 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addMate, listComponents, listMates, removeMate } from "./catalog-client";
-import { KEY_RELATION_LABELS } from "./catalog-pair";
-import { PairDialog } from "./catalog-pair-dialog";
+import { KEY_RELATION_LABELS, PairDialog } from "./catalog-pair-dialog";
 import { EmptyState, LoadingState, PanelCard } from "./library-component-chrome";
 
 export type KeyRelation = "aligned" | "opposite" | "either";

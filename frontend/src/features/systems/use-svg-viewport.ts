@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useCommittedRef } from "@/hooks/use-committed-ref";
+
+export interface SvgCamera { cx: number; cy: number; zoom: number }
+export interface SvgBounds { x: number; y: number; w: number; h: number }
+
+export interface SvgViewportOptions {
+  fitRequest: number;
+  minZoom: number;
+  maxZoom: number;
+  /** Fraction of the viewport to fill on fit (e.g. 0.95 or 0.92). */
+  fitPadding: number;
+  /** Optional upper cap on the auto-fitted zoom. */
+  maxFitZoom?: number;
+  /** Ignore wheel events inside elements matching this CSS selector. */
+  ignoreWheelSelector?: string;
+}
+
+const ZOOM_SPEED = 0.005;
+
+/**
+ * Shared 2D SVG pan/zoom viewport used by SystemSheet and Harness SchematicCanvas:
+ * tracks host size via ResizeObserver, computes a fitted camera, maps client
+ * coordinates to world coordinates, and binds a non-passive cursor-centered
+ * wheel zoom listener (scaling Firefox line-mode deltas properly).
+ */
+export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOptions) {
+  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector } = options;
+  const host = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(null);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const fitted: SvgCamera | null = bounds && size.w > 0 && size.h > 0
+    ? {
+      cx: bounds.x + bounds.w / 2,
+      cy: bounds.y + bounds.h / 2,
+      zoom: Math.min(size.w / bounds.w, size.h / bounds.h, maxFitZoom ?? Infinity) * fitPadding,
+    }
+    : null;
+  const camera = moved && moved.fit === fitRequest ? moved.camera : fitted;
+  const setCamera = (value: SvgCamera) => setMoved({ camera: value, fit: fitRequest });
+
+  const world = (event: { clientX: number; clientY: number }, cam = camera): { x: number; y: number } | null => {
+    const box = host.current?.getBoundingClientRect();
+    if (!box || !cam) return null;
+    return {
+      x: cam.cx + (event.clientX - box.left - box.width / 2) / cam.zoom,
+      y: cam.cy + (event.clientY - box.top - box.height / 2) / cam.zoom,
+    };
+  };
+
+  const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector });
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      const cfg = fallback.current;
+      if (cfg.ignoreWheelSelector && (event.target as Element | null)?.closest(cfg.ignoreWheelSelector)) return;
+      event.preventDefault();
+      const box = element.getBoundingClientRect();
+      setMoved((prev) => {
+        const cam = prev && prev.fit === cfg.fitRequest ? prev.camera : cfg.fitted;
+        if (!cam) return prev;
+        const dy = Math.sign(event.deltaY) * Math.min(24, Math.abs(event.deltaMode === 1 ? event.deltaY * 8 : event.deltaY));
+        const zoom = Math.min(cfg.maxZoom, Math.max(cfg.minZoom, cam.zoom * Math.exp(-dy * ZOOM_SPEED)));
+        const sx = event.clientX - box.left - box.width / 2;
+        const sy = event.clientY - box.top - box.height / 2;
+        return { camera: { zoom, cx: cam.cx + sx / cam.zoom - sx / zoom, cy: cam.cy + sy / cam.zoom - sy / zoom }, fit: cfg.fitRequest };
+      });
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [fallback]);
+
+  const viewBox = camera && size.w > 0 && size.h > 0
+    ? `${camera.cx - size.w / (2 * camera.zoom)} ${camera.cy - size.h / (2 * camera.zoom)} ${size.w / camera.zoom} ${size.h / camera.zoom}`
+    : undefined;
+
+  return { host, size, camera, setCamera, world, viewBox };
+}

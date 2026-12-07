@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Callable, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import harness_docs, harness_job, harness_nx, icd_job, store as system_store
-from app.api.systems import _expected, _store, _view_service
+from app.systems import harness_docs, harness_job, harness_nx, icd_job
+from app.api.systems import _IF_MATCH, _apply_pending_headers, _read_checked, _store, _view_service
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _RELEASE = Query(default=None, ge=1, description="A release number; absent for the current revision.")
@@ -106,6 +106,7 @@ class SystemNxAccessory(BaseModel):
 
 class SystemNxConnector(BaseModel):
     end: str
+    ref: str
     occurrence: str | None
     connector: str | None
     subport: str | None
@@ -168,6 +169,12 @@ class SystemDrawingQueued(BaseModel):
     status: str
 
 
+def _attachment(content: str | bytes, media_type: str, filename: str, response: Response) -> Response:
+    headers = {k: v for k, v in response.headers.items() if k.lower() in ("etag", "retry-after")}
+    headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return Response(content=content, media_type=media_type, status_code=response.status_code or 200, headers=headers)
+
+
 def _view(user: AuthenticatedUser, system_id: str, release: int | None, response: Response) -> dict[str, Any]:
     if release is not None:
         view = _store.release_view(user.role, system_id, release)
@@ -176,10 +183,7 @@ def _view(user: AuthenticatedUser, system_id: str, release: int | None, response
         return view
     system = _store.read(user.role, system_id)
     view = _view_service().view(system)
-    response.headers["ETag"] = system["etag"]
-    if view["status"] == "pending":
-        response.status_code = 202
-        response.headers["Retry-After"] = str(view["retryAfterSeconds"])
+    _apply_pending_headers(response, system["etag"], view["status"], view.get("retryAfterSeconds"))
     return view
 
 
@@ -189,11 +193,8 @@ def _rows(user: AuthenticatedUser, system_id: str, harness_id: str, release: int
     h = harness_docs.harness(_view(user, system_id, release, response), harness_id)
     items = rows(h)
     if fmt == "csv":
-        name = f"{system_id}-{harness_id}-{suffix}.csv"
-        headers = {k: v for k, v in response.headers.items() if k.lower() in ("etag", "retry-after")}
-        headers["Content-Disposition"] = f'attachment; filename="{name}"'
-        return Response(content=harness_docs.csv_text(columns, items), media_type="text/csv; charset=utf-8",
-                        status_code=response.status_code or 200, headers=headers)
+        return _attachment(harness_docs.csv_text(columns, items), "text/csv; charset=utf-8",
+                           f"{system_id}-{harness_id}-{suffix}.csv", response)
     return {"harness": h["id"], "name": h["name"], "items": items}
 
 
@@ -227,10 +228,8 @@ def get_harness_nx_export(system_id: str, harness_id: str, response: Response, r
     h = harness_docs.harness(_view(user, system_id, release, response), harness_id)
     document = harness_nx.package(h, system_id=system_id, release=release)
     if format == "zip":
-        headers = {k: v for k, v in response.headers.items() if k.lower() in ("etag", "retry-after")}
-        headers["Content-Disposition"] = f'attachment; filename="{system_id}-{harness_id}-nx.zip"'
-        return Response(content=harness_nx.archive(document), media_type="application/zip",
-                        status_code=response.status_code or 200, headers=headers)
+        return _attachment(harness_nx.archive(document), "application/zip",
+                           f"{system_id}-{harness_id}-nx.zip", response)
     return document
 
 
@@ -238,14 +237,9 @@ def get_harness_nx_export(system_id: str, harness_id: str, response: Response, r
              summary="Queue a harness drawing (PDF)",
              responses={**_NOT_FOUND, 412: {"description": "If-Match names an older revision."}})
 def generate_harness_drawing(system_id: str, harness_id: str, body: SystemDrawingRequest,
-                             if_match: str | None = Header(
-                                 default=None, alias="If-Match",
-                                 description="The system's etag; the drawing is refused if the system moved on."),
+                             if_match: str | None = _IF_MATCH,
                              user: AuthenticatedUser = Depends(require_designer)):
-    system = _store.read(user.role, system_id)
-    expected = _expected(if_match, system_id) if if_match else None
-    if expected is not None and expected != system["revision"]:
-        raise system_store.StaleSystem(system_id, system["revision"])
+    system = _read_checked(user.role, system_id, if_match)
     return harness_job.queue(system, harness_id=harness_id, release=body.release, requested_by=user.email,
                              options=body.options())
 

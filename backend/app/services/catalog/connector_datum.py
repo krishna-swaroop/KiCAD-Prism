@@ -70,6 +70,9 @@ class Datum:
     normal: Vector
     key: Vector
 
+    def as_dict(self) -> dict[str, list[float]]:
+        return {"origin": list(self.origin), "normal": list(self.normal), "key": list(self.key)}
+
 
 def parse_origin(text: str) -> Vector:
     """``"x y z"`` (spaces or commas) in mm."""

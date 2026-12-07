@@ -5,8 +5,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { SystemRecord, SystemView } from "../api";
-import type { HarnessHistory } from "./history";
-import { HarnessDesigner } from "./harness-designer";
 import { HarnessOutputs } from "./harness-outputs";
 import { harnessNets } from "./drawing-dialog";
 
@@ -21,6 +19,7 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
   const [tabs, setTabs] = useState<string[]>([]);
   const [tab, setTab] = useState<string | null>(null);
   const [scene, setScene] = useState(false);
+  const [sceneOpened, setSceneOpened] = useState(false);
   const harnesses = record?.document.harnesses ?? [];
   const open = tabs.filter((id) => harnesses.some((h) => h.id === id));
   const active = !scene && tab && open.includes(tab) ? tab : null;
@@ -31,6 +30,7 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
     open,
     active,
     scene,
+    sceneOpened,
     harness: harnesses.find((h) => h.id === focus),
     shown: view?.harnesses?.find((h) => h.id === focus),
     item: focus && selected?.startsWith(`${focus}/`) ? selected.slice(focus.length + 1) : null,
@@ -40,7 +40,10 @@ export function useHarnessTabs(record: SystemRecord | undefined, view: SystemVie
       setScene(false);
       setTab(id);
     },
-    showScene: () => setScene(true),
+    showScene: () => {
+      setScene(true);
+      setSceneOpened(true);
+    },
     openHarness: (id: string) => {
       setScene(false);
       setTabs((current) => (current.includes(id) ? current : [...current, id]));
@@ -87,17 +90,5 @@ export function PageTabs({ record, tabs }: { record: SystemRecord; tabs: Harness
       <span className="flex-1" />
       {tabs.harness ? <HarnessOutputs record={record} harness={tabs.harness} nets={harnessNets(tabs.shown)} /> : null}
     </div>
-  );
-}
-
-/** The open harness, in the designer (HB-3). */
-export function HarnessPage({ record, tabs, canEdit, onSelect, history }: {
-  record: SystemRecord; tabs: HarnessTabs; canEdit: boolean;
-  onSelect: (id: string | null) => void; history: HarnessHistory;
-}) {
-  if (!tabs.active) return null;
-  return (
-    <HarnessDesigner key={tabs.active} record={record} tabs={tabs} canEdit={canEdit} onSelect={onSelect} history={history}
-      onBack={() => tabs.show(null)} />
   );
 }

@@ -8,7 +8,7 @@ revision is refused, so the agent reads again and re-plans.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from app.services.mcp import invoke
@@ -200,14 +200,29 @@ register(
 )
 
 
-async def _delete_system(app: Any, arguments: dict[str, Any], authorization: str,
-                         request: RouteRequest) -> dict[str, Any]:
-    system_id = arguments["system_id"]
-    status, raw = await request(app, "delete", _path(system_id), "", authorization, None,
-                                if_match=_etag(system_id, arguments["revision"]))
-    if not 200 <= status < 300:
-        return invoke.route_error(status, raw)
-    return invoke.success_result({"system_id": system_id, "deleted": True})
+def _guarded(method: str, suffix: Callable[[dict[str, Any]], str],
+             body: Callable[[dict[str, Any]], dict[str, Any] | None],
+             on_ok: Callable[[dict[str, Any], bytes], dict[str, Any]] | None = None):
+    """Build an MCP tool executor that forwards optional `revision` as `If-Match`."""
+    async def _run(app: Any, arguments: dict[str, Any], authorization: str,
+                   request: RouteRequest) -> dict[str, Any]:
+        system_id = arguments["system_id"]
+        revision = arguments.get("revision")
+        status, raw = await request(
+            app, method, _path(system_id, suffix(arguments)), "", authorization, body(arguments),
+            if_match=_etag(system_id, revision) if revision is not None else None,
+        )
+        if not 200 <= status < 300:
+            return invoke.route_error(status, raw)
+        if on_ok is not None:
+            return invoke.success_result(on_ok(arguments, raw))
+        return invoke.success_result(json.loads(raw.decode("utf-8")))
+
+    return _run
+
+
+_delete_system = _guarded("delete", lambda _a: "", lambda _a: None,
+                          on_ok=lambda a, _raw: {"system_id": a["system_id"], "deleted": True})
 
 
 register(
@@ -228,15 +243,10 @@ register(
 )
 
 
-async def _apply_system_ops(app: Any, arguments: dict[str, Any], authorization: str,
-                            request: RouteRequest) -> dict[str, Any]:
-    system_id = arguments["system_id"]
-    body = {"ops": arguments["ops"], "dryRun": bool(arguments.get("dry_run", False))}
-    status, raw = await request(app, "post", _path(system_id, "/ops"), "", authorization, body,
-                                if_match=_etag(system_id, arguments["revision"]))
-    if not 200 <= status < 300:
-        return invoke.route_error(status, raw)
-    return invoke.success_result(json.loads(raw.decode("utf-8")))
+_apply_system_ops = _guarded(
+    "post", lambda _a: "/ops",
+    lambda a: {"ops": a["ops"], "dryRun": bool(a.get("dry_run", False))},
+)
 
 
 register(
@@ -346,15 +356,7 @@ register(
 )
 
 
-async def _release_system(app: Any, arguments: dict[str, Any], authorization: str,
-                          request: RouteRequest) -> dict[str, Any]:
-    system_id = arguments["system_id"]
-    status, raw = await request(app, "post", _path(system_id, "/releases"), "", authorization,
-                                {"label": arguments.get("label") or ""},
-                                if_match=_etag(system_id, arguments["revision"]))
-    if not 200 <= status < 300:
-        return invoke.route_error(status, raw)
-    return invoke.success_result(json.loads(raw.decode("utf-8")))
+_release_system = _guarded("post", lambda _a: "/releases", lambda a: {"label": a.get("label") or ""})
 
 
 register(
@@ -381,16 +383,10 @@ register(
 )
 
 
-async def _generate_system_icd(app: Any, arguments: dict[str, Any], authorization: str,
-                               request: RouteRequest) -> dict[str, Any]:
-    system_id = arguments["system_id"]
-    body = {"format": arguments.get("format") or "pdf", "release": arguments.get("release")}
-    revision = arguments.get("revision")
-    status, raw = await request(app, "post", _path(system_id, "/icd"), "", authorization, body,
-                                if_match=_etag(system_id, revision) if revision is not None else None)
-    if not 200 <= status < 300:
-        return invoke.route_error(status, raw)
-    return invoke.success_result(json.loads(raw.decode("utf-8")))
+_generate_system_icd = _guarded(
+    "post", lambda _a: "/icd",
+    lambda a: {"format": a.get("format") or "pdf", "release": a.get("release")},
+)
 
 
 register(
@@ -488,18 +484,12 @@ register(_harness_read(
 _DRAWING_OPTIONS = ("pages", "size", "title", "drawing_number", "drawing_revision", "author", "approver", "nets")
 
 
-async def _generate_harness_drawing(app: Any, arguments: dict[str, Any], authorization: str,
-                                    request: RouteRequest) -> dict[str, Any]:
-    system_id = arguments["system_id"]
-    suffix = f"/harnesses/{quote(str(arguments['harness_id']), safe='')}/drawing"
-    revision = arguments.get("revision")
-    body = {"release": arguments.get("release"),
-            **{k: arguments[k] for k in _DRAWING_OPTIONS if arguments.get(k) is not None}}
-    status, raw = await request(app, "post", _path(system_id, suffix), "", authorization, body,
-                                if_match=_etag(system_id, revision) if revision is not None else None)
-    if not 200 <= status < 300:
-        return invoke.route_error(status, raw)
-    return invoke.success_result(json.loads(raw.decode("utf-8")))
+_generate_harness_drawing = _guarded(
+    "post",
+    lambda a: f"/harnesses/{quote(str(a['harness_id']), safe='')}/drawing",
+    lambda a: {"release": a.get("release"),
+               **{k: a[k] for k in _DRAWING_OPTIONS if a.get(k) is not None}},
+)
 
 
 register(

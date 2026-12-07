@@ -5,7 +5,14 @@ import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import type { ViewFinding } from "./api";
+import type { Apply, Op, ViewFinding } from "./api";
+import { RailHeading } from "./systems-ui";
+
+/** The inner item a harness finding is about, from its key (`code:h1/e1`). */
+export function findingItem(finding: ViewFinding, harness: string): string | null {
+  const at = finding.key.indexOf(`:${harness}/`);
+  return at < 0 ? null : finding.key.slice(at + harness.length + 2);
+}
 
 const SEVERITY_ICON = {
   error: [CircleX, "text-destructive"], warning: [TriangleAlert, "text-warning"], info: [Info, "text-primary"],
@@ -28,7 +35,7 @@ function acceptedNote(accepted: unknown): string {
 }
 
 /** The ops that accept a finding with a note, or reopen it. */
-export function acceptFindingOps(key: string, note: string | null): Record<string, unknown>[] {
+export function acceptFindingOps(key: string, note: string | null): Op[] {
   return note === null ? [{ op: "unaccept-finding", key }] : [{ op: "accept-finding", key, note }];
 }
 
@@ -60,24 +67,27 @@ export function NoteField({ onSubmit, onCancel }: { onSubmit: (note: string) => 
 }
 
 /** Findings with their severity; an editor accepts one with a note, reopens it, or applies its fix. */
-export function FindingsList({ findings, canEdit = false, onSelect, onApply }: {
-  findings: ViewFinding[]; canEdit?: boolean; onSelect?: (id: string) => void;
-  onApply?: (ops: Record<string, unknown>[]) => Promise<boolean>;
+export function FindingsList({ findings, canEdit = false, onSelect, onApply, itemOf, showHeading = true }: {
+  findings: ViewFinding[]; canEdit?: boolean; onSelect?: (id: string) => void; onApply?: Apply;
+  /** Resolve the selectable item id for a finding (defaults to `finding.items[0]`). */
+  itemOf?: (finding: ViewFinding) => string | null;
+  showHeading?: boolean;
 }) {
   const [noting, setNoting] = useState<string | null>(null);
   if (findings.length === 0) return null;
   const editable = canEdit && onApply;
   return (
     <section className="space-y-1.5">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Findings</h3>
+      {showHeading ? <RailHeading>Findings</RailHeading> : null}
       <ul className="-mx-1.5 space-y-0.5">
         {findings.map((finding) => {
           const accepted = Boolean(finding.accepted);
           const op = finding.action?.op;
+          const target = itemOf ? itemOf(finding) : (finding.items[0] ?? null);
           return (
             <li key={finding.key} className="rounded-md px-1.5 py-1 hover:bg-accent/50">
-              <button type="button" disabled={!onSelect || !finding.items[0]} title={finding.message}
-                onClick={() => finding.items[0] && onSelect?.(finding.items[0])}
+              <button type="button" disabled={!onSelect || !target} title={finding.message}
+                onClick={() => target && onSelect?.(target)}
                 className="flex w-full min-w-0 items-start gap-2 text-left text-xs enabled:cursor-pointer">
                 <Mark finding={finding} />
                 <span className={`line-clamp-3 min-w-0 break-words ${accepted ? "text-muted-foreground" : ""}`}>{finding.message}</span>

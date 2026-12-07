@@ -89,14 +89,11 @@ fn pins(connector: &Connector) -> BTreeMap<&str, &crate::connector::Pin> {
 }
 
 fn datum_moved(a: Option<&Datum>, b: Option<&Datum>) -> bool {
-    let dist = |x: [f64; 3], y: [f64; 3]| {
-        ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
-    };
     match (a, b) {
         (Some(a), Some(b)) => {
-            dist(a.origin, b.origin) > MOVE_TOLERANCE_MM
-                || dist(a.normal, b.normal) > 1e-6
-                || dist(a.key, b.key) > 1e-6
+            crate::pose::dist(a.origin, b.origin) > MOVE_TOLERANCE_MM
+                || crate::pose::dist(a.normal, b.normal) > 1e-6
+                || crate::pose::dist(a.key, b.key) > 1e-6
         }
         (a, b) => a.is_some() != b.is_some(),
     }

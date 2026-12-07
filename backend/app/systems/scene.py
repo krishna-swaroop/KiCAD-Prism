@@ -149,8 +149,8 @@ class SceneBuilder:
         found: str | None = None
         if answer.get("status") == "pending":
             self.pending = True
-        elif answer.get("status") == "ready" and answer.get("url"):
-            entry: dict[str, Any] = {"url": str(answer["url"])}
+        elif answer.get("status") == "ready" and (answer.get("url") or (kind == "board" and answer.get("bundleUrl"))):
+            entry: dict[str, Any] = {"url": str(answer.get("url") or "")}
             if kind == "board":
                 entry["toBody"] = board_to_body(answer.get("stackup") or {})
                 if answer.get("bundleUrl"):
@@ -236,13 +236,19 @@ def read_board_model(project_id: str, commit: str, *, requested_by: str = "") ->
         return {"status": "none"}
     revision_key, generator = str(status["sourceRevisionKey"]), str(status["build_fingerprint"])
     stackup = viewer_3d_bundle.member(project_id, revision_key, generator, viewer_3d_bundle.STACKUP)
-    if stackup is None or "components_glb" not in status["readiness"]["available_assets"]:
+    available = status["readiness"]["available_assets"]
+    bundle_url = _v1(str(status.get("bundle_url") or "")) or None
+    has_components = "components_glb" in available
+    if stackup is None or (not has_components and not bundle_url):
         return {"status": "none"}
     return {
         "status": "ready",
-        "url": f"/api/v1/projects/{project_id}/webgpu-3d/assets/{revision_key}/{generator}/"
-               f"{viewer_3d_bundle.ASSET_PREFIX}{viewer_3d_bundle.COMPONENTS}",
-        "bundleUrl": _v1(str(status.get("bundle_url") or "")) or None,
+        "url": (
+            f"/api/v1/projects/{project_id}/webgpu-3d/assets/{revision_key}/{generator}/"
+            f"{viewer_3d_bundle.ASSET_PREFIX}{viewer_3d_bundle.COMPONENTS}"
+            if has_components else ""
+        ),
+        "bundleUrl": bundle_url,
         "stackup": json.loads(stackup[0]),
     }
 

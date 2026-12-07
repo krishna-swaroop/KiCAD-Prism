@@ -42,8 +42,16 @@ fn transpose(a: &Mat3) -> Mat3 {
     [0, 1, 2].map(|i| [a[0][i], a[1][i], a[2][i]])
 }
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+pub(crate) fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+pub(crate) fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
@@ -54,8 +62,12 @@ pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
-fn norm(v: Vec3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+pub(crate) fn norm(v: Vec3) -> f64 {
+    dot(v, v).sqrt()
+}
+
+pub(crate) fn dist(a: Vec3, b: Vec3) -> f64 {
+    norm(sub(a, b))
 }
 
 fn unit(v: Vec3) -> Option<Vec3> {

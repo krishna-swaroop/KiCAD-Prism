@@ -8,6 +8,8 @@
 // read, builds the index buffer (it depends only on sample counts), and keeps a
 // CPU reference of the frames and rings for the tests to check the WGSL against.
 
+import { cross, dot, scale, sub } from "./math.js";
+
 export const RING_SEGMENTS = 24;
 const MM = 0.001; // descriptor millimetres → renderer metres
 
@@ -76,10 +78,6 @@ export function packTubes(tubes) {
   return { samples, segments: segmentU32, indices, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
 }
 
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const normalize = (a) => {
   const length = Math.hypot(a[0], a[1], a[2]);
   return length > 1e-12 ? scale(a, 1 / length) : [0, 0, 1];

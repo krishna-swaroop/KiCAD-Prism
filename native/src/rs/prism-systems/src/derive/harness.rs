@@ -9,9 +9,8 @@ use super::route::{self, Bodies, Lengths, Routed, lengths, source};
 use crate::connector::{Connector, Pin};
 use crate::harness::{AccessoryKind, Harness, HarnessEnd, NodeKind, Side, Wire, WireEnd, route};
 use crate::out::{
-    Action, AssemblyOut, BundleOut, CavityOut, EndPoseOut, HarnessEndOut, HarnessNodeOut,
-    HarnessOut, OpAction, PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut,
-    WireOut,
+    Action, AssemblyOut, BundleOut, CavityOut, HarnessEndOut, HarnessNodeOut, HarnessOut, OpAction,
+    PartProposals, PinOut, SegmentOut, SegmentPoint, Severity, WireEndOut, WireOut,
 };
 use crate::pose::body_datum;
 use crate::text::{connected, short};
@@ -519,14 +518,7 @@ impl Pass<'_, '_, '_> {
             pose: end
                 .bound()
                 .and_then(|(occ, conn)| self.bodies.connector_pose(self.cx, occ, conn))
-                .map(|pose| {
-                    let datum = body_datum(&pose);
-                    EndPoseOut {
-                        origin: datum.origin,
-                        normal: datum.normal,
-                        key: datum.key,
-                    }
-                }),
+                .map(|pose| body_datum(&pose)),
         }
     }
 
@@ -881,7 +873,7 @@ fn harness(
     gauges(cx, h, &wires, pass.findings);
     let nodes = pass.nodes();
     let bundles = pass.bundles(&wires);
-    route::checks(cx, bodies, h, &pass.routed, &wires, pass.findings);
+    route::checks(cx, bodies, h, &pass.routed, &bundles, pass.findings);
     let mut assemblies = std::mem::take(&mut pass.asm.list);
     for s in wires.iter().flat_map(|w| &w.segments) {
         if let Some(a) = assemblies

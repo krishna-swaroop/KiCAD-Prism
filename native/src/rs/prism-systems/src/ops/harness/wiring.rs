@@ -2,19 +2,19 @@
 
 use super::super::{Batch, MAX_NAME, Op, Step, reject, text};
 use super::harness_at;
-use crate::harness::{Colour, Harness, Wire, WireEnd};
+use crate::harness::{Colour, Wire, WireEnd};
+use crate::sources::Interfaces;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The connector behind each named end, from the sources the batch was given; for an end
+/// The connector behind each named end, from pre-resolved `interfaces`; for an end
 /// bound to a sub-port, only the sub-port's pins (D-H11).
-fn end_connector(b: &Batch<'_>, at: usize, end: &str) -> Step<crate::connector::Connector> {
-    let Some(sources) = b.sources else {
-        return Err(reject(
-            "needs-sources",
-            "this op reads the boards; send it through the API",
-        ));
-    };
+fn end_connector(
+    b: &Batch<'_>,
+    interfaces: &Interfaces,
+    at: usize,
+    end: &str,
+) -> Step<crate::connector::Connector> {
     let harness = &b.doc.harnesses[at];
     let e = harness
         .end(end)
@@ -22,7 +22,7 @@ fn end_connector(b: &Batch<'_>, at: usize, end: &str) -> Step<crate::connector::
     let (occ, conn) = e
         .bound()
         .ok_or_else(|| reject("not-bound", format!("{end} is not bound to a connector")))?;
-    let mut found = crate::sources::interfaces(&b.doc, sources)
+    let mut found = interfaces
         .get(occ)
         .and_then(|i| i.connector(conn))
         .cloned()
@@ -41,6 +41,16 @@ fn end_connector(b: &Batch<'_>, at: usize, end: &str) -> Step<crate::connector::
         found.pins.retain(|p| pins.contains(&p.number));
     }
     Ok(found)
+}
+
+fn require_interfaces(b: &Batch<'_>) -> Step<Interfaces> {
+    let Some(sources) = b.sources else {
+        return Err(reject(
+            "needs-sources",
+            "this op reads the boards; send it through the API",
+        ));
+    };
+    Ok(crate::sources::interfaces(&b.doc, sources))
 }
 
 /// What a pin is matched by: its net's short name on a board, its name on a device;
@@ -63,11 +73,6 @@ fn match_key(pin: &crate::connector::Pin) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
-/// The first `<prefix><N>` from 1 that is neither live nor retired in the harness.
-fn free_inner_id(harness: &Harness, prefix: &str, taken: &[String]) -> String {
-    harness.free_id(prefix, taken)
-}
-
 /// D47: one wire per pin pair whose nets (or device pin names) match, skipping do-not-connect
 /// and unconnected pins and cavities already wired. Pins sharing a name pair up in order.
 /// Then, unless `fallback` is `none`, the pins still free on both sides pair by pin number.
@@ -88,7 +93,11 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
         Some(Value::String(s)) if s == "none" => false,
         Some(_) => return Err(reject("invalid", "fallback is number or none")),
     };
-    let (ca, cb) = (end_connector(b, at, &from)?, end_connector(b, at, &to)?);
+    let interfaces = require_interfaces(b)?;
+    let (ca, cb) = (
+        end_connector(b, &interfaces, at, &from)?,
+        end_connector(b, &interfaces, at, &to)?,
+    );
     let harness = &b.doc.harnesses[at];
     let free = |end: &str, pins: &[crate::connector::Pin]| -> Vec<(String, String)> {
         let used = |cavity: &str| {
@@ -114,7 +123,7 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
     let new: Vec<Wire> = pairs
         .into_iter()
         .map(|(pa, pb)| {
-            let id = free_inner_id(harness, &prefix, &ids);
+            let id = harness.free_id(&prefix, &ids);
             ids.push(id.clone());
             let end = |end: &str, cavity: String| WireEnd {
                 end: end.to_owned(),
@@ -245,21 +254,25 @@ pub(super) fn colour_wires(b: &mut Batch<'_>, op: &Op) -> Step {
         return Err(reject("invalid", "policy must be function"));
     }
     let harness = b.doc.harnesses[at].clone();
-    if b.sources.is_none() {
-        return Err(reject(
-            "needs-sources",
-            "this op reads the boards; send it through the API",
-        ));
-    }
+    let interfaces = require_interfaces(b)?;
     let connectors: BTreeMap<String, crate::connector::Connector> = harness
         .ends
         .iter()
-        .filter_map(|e| end_connector(b, at, &e.id).ok().map(|c| (e.id.clone(), c)))
+        .filter_map(|e| {
+            end_connector(b, &interfaces, at, &e.id)
+                .ok()
+                .map(|c| (e.id.clone(), c))
+        })
         .collect();
     let pin = |e: &WireEnd| connectors.get(&e.end).and_then(|c| c.pin(&e.cavity));
     let mut families: Vec<String> = Vec::new();
     for (index, wire) in harness.wires.iter().enumerate() {
-        let signal = crate::derive::harness::signal(pin(&wire.a), pin(&wire.b));
+        let signal = wire
+            .signal
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::derive::harness::signal(pin(&wire.a), pin(&wire.b)));
         let colour = function_colour(&signal, &mut families);
         b.doc.harnesses[at].wires[index].colour = Some(colour);
     }

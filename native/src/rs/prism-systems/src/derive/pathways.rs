@@ -12,7 +12,7 @@
 
 use super::clearance::{Aabb, clear};
 use crate::document::Pathway;
-use crate::pose::Vec3;
+use crate::pose::{Vec3, dist, dot, sub};
 
 /// Points of different pathways this close are one vertex, mm.
 const JOIN_MM: f64 = 0.5;
@@ -24,19 +24,14 @@ pub(crate) struct Network {
     runs: Vec<(usize, usize)>,
 }
 
-fn dist(a: Vec3, b: Vec3) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
 /// The parameter in [0, 1] of the point of run `a`–`b` nearest `p`.
 fn along(a: Vec3, b: Vec3, p: Vec3) -> f64 {
-    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    let d = sub(b, a);
+    let len2 = dot(d, d);
     if len2 == 0.0 {
         return 0.0;
     }
-    let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2;
-    t.clamp(0.0, 1.0)
+    (dot(sub(p, a), d) / len2).clamp(0.0, 1.0)
 }
 
 fn at(a: Vec3, b: Vec3, t: f64) -> Vec3 {

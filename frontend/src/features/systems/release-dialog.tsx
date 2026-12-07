@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -56,22 +57,28 @@ export function ReleaseDialog({ open, onOpenChange, system, view, onReleased }: 
           <Input autoFocus aria-label="Label" placeholder="Label" maxLength={200} value={label}
             onChange={(event) => setLabel(event.target.value)} />
           {pending ? (
-            <div className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">Boards pending</div>
+            <Alert className="border-warning/40 bg-warning/10 py-2 text-xs text-warning">
+              <AlertDescription className="text-xs">Boards pending</AlertDescription>
+            </Alert>
           ) : null}
           {errors.length > 0 ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2" aria-label="Blocking errors">
-              <div className="mb-1 text-xs font-semibold text-destructive">{`${errors.length} unaccepted error${errors.length === 1 ? "" : "s"}`}</div>
-              <ul className="max-h-48 space-y-0.5 overflow-y-auto text-xs">
-                {errors.map((f) => <li key={f.key}>{f.message}</li>)}
-              </ul>
-            </div>
+            <Alert variant="destructive" className="py-2" aria-label="Blocking errors">
+              <AlertTitle className="mb-1 text-xs font-semibold">{`${errors.length} unaccepted error${errors.length === 1 ? "" : "s"}`}</AlertTitle>
+              <AlertDescription>
+                <ul className="max-h-48 space-y-0.5 overflow-y-auto text-xs">
+                  {errors.map((f) => <li key={f.key}>{f.message}</li>)}
+                </ul>
+              </AlertDescription>
+            </Alert>
           ) : null}
           {refused ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
-              {refused.blockers.length > 0
-                ? <ul className="space-y-0.5">{refused.blockers.map((b) => <li key={b.reason}>{b.detail}</li>)}</ul>
-                : refused.message}
-            </div>
+            <Alert variant="destructive" className="py-2 text-xs">
+              <AlertDescription className="text-xs">
+                {refused.blockers.length > 0
+                  ? <ul className="space-y-0.5">{refused.blockers.map((b) => <li key={b.reason}>{b.detail}</li>)}</ul>
+                  : refused.message}
+              </AlertDescription>
+            </Alert>
           ) : null}
           <DialogFooter>
             <Button type="submit" disabled={busy || blocked}>Release</Button>

@@ -3,18 +3,9 @@
 // moving body goes with it, and the tube bends like a rope from there to its
 // first waypoint (or its far end), so the harness never lags the gizmo.
 
+import { segmentSamples } from "./harness-descriptor.js";
+import { mat4Multiply64 } from "./math.js";
 import { rigidInverse } from "./move-gizmo.js";
-
-/** `a · b`, column-major 4×4. */
-function multiply(a, b) {
-  const out = new Array(16).fill(0);
-  for (let c = 0; c < 4; c += 1) {
-    for (let r = 0; r < 4; r += 1) {
-      for (let k = 0; k < 4; k += 1) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
-    }
-  }
-  return out;
-}
 
 const sameMatrix = (a, b) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) < 1e-9);
 
@@ -26,7 +17,7 @@ export function moveDeltas(base, shown) {
   for (const item of shown.occurrences ?? []) {
     const was = before.get(item.path);
     if (was && item.worldMatrix && !sameMatrix(was, item.worldMatrix)) {
-      deltas.set(item.path, multiply(item.worldMatrix, rigidInverse(was)));
+      deltas.set(item.path, mat4Multiply64(item.worldMatrix, rigidInverse(was)));
     }
   }
   return deltas;
@@ -91,17 +82,18 @@ export function carryHarnesses(harnesses, deltas) {
       const [a, b] = Array.isArray(segment.ends) ? segment.ends : [];
       const ma = (a != null && deltas.get(a)) || null;
       const mb = (b != null && deltas.get(b)) || null;
-      if ((!ma && !mb) || !Array.isArray(segment.samplesMm) || segment.samplesMm.length < 6) return segment;
+      const samples = segmentSamples(segment);
+      if ((!ma && !mb) || !samples) return segment;
       changed = true;
       const prefix = `${segment.id}:`;
       const waypoints = (entry.handles ?? []).filter((h) => h.kind === "waypoint" && String(h.id).startsWith(prefix));
-      const pins = nearestSamples(segment.samplesMm, waypoints.map((h) => h.positionMm));
+      const pins = nearestSamples(samples, waypoints.map((h) => h.positionMm));
       // Wires terminate in pins on the moving bodies: the pins go with them.
       const move = (m, at) => (m && at ? at.map((_, k) => at[k] + shift(m, at, 0)[k]) : at);
       const strands = Array.isArray(segment.strands)
         ? segment.strands.map((s) => (s.endsMm ? { ...s, endsMm: [move(ma, s.endsMm[0]), move(mb, s.endsMm[1])] } : s))
         : segment.strands;
-      return { ...segment, samplesMm: carried(segment.samplesMm, ma, mb, pins), ...(strands ? { strands } : {}) };
+      return { ...segment, samplesMm: carried(samples, ma, mb, pins), ...(strands ? { strands } : {}) };
     });
     return changed ? { ...entry, segments } : entry;
   });

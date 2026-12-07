@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
-import type { SystemRecord, ViewFinding, ViewHarness } from "../api";
+import type { Apply, SystemRecord, ViewFinding, ViewHarness } from "../api";
+import { findingItem } from "../findings-list";
+import { type SvgCamera, useSvgViewport } from "../use-svg-viewport";
 import { destOps, pasteOps, type CavityRef } from "./destinations";
-import { findingItem } from "./harness-tables";
 import { CanvasMenu, type Menu } from "./canvas-menu";
 import { addWireOp, removeOps } from "./ops";
 import { groupAt } from "./groups";
@@ -13,24 +14,16 @@ import { GRID, insertIndex, nearestSegment, snap, waypointsOp } from "./waypoint
 import { SchematicSvg, type SchematicDisplay } from "./schematic-svg";
 import { adds, toggleWire } from "./multi";
 
-type Op = Record<string, unknown>;
-
 /** What the designer's bottom toolbar drives. */
 export interface CanvasHandle {
   zoom: (factor: number) => void;
   fit: () => void;
 }
 
-interface Camera {
-  cx: number;
-  cy: number;
-  zoom: number;
-}
-
 const CLICK_SLOP = 4;
 
 type Gesture =
-  | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
+  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean }
   | { kind: "move"; ends: { id: string; origin: Point }[]; from: Point; moved: boolean }
   | { kind: "wire"; from: CavityRef; at: Point }
   | { kind: "bend"; wire: string; index: number; from: Point; origin: Point[]; moved: boolean };
@@ -59,13 +52,10 @@ function warningsOf(findings: ViewFinding[], harness: string): Map<string, "erro
 export const SchematicCanvas = forwardRef<CanvasHandle, {
   record: SystemRecord; shown: ViewHarness; harnessId: string; item: string | null; canEdit: boolean;
   findings: ViewFinding[]; display: SchematicDisplay;
-  onSelect: (inner: string | null) => void; onApply: (ops: Op[]) => Promise<boolean>; onEscape: () => void;
+  onSelect: (inner: string | null) => void; onApply: Apply; onEscape: () => void;
 }>(function SchematicCanvas({ record, shown, harnessId, item, canEdit, findings, display, onSelect, onApply, onEscape }, ref) {
   const harness = record.document.harnesses?.find((h) => h.id === harnessId);
-  const host = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
   const [fit, setFit] = useState(0);
-  const [moved, setMoved] = useState<{ camera: Camera; fit: number } | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const [drag, setDrag] = useState<{ at: Record<string, Point>; revision: number } | null>(null);
   const [wiring, setWiring] = useState<{ from: CavityRef; start: Point; at: Point } | null>(null);
@@ -83,45 +73,15 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     [record.document, harness, shown, display.destinations, display.pinouts, display.boardSide, display.groups, display.wiring, movedCard, bent]);
   const warnings = useMemo(() => warningsOf(findings, harnessId), [findings, harnessId]);
 
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  const fitted: Camera | null = sch && size.w > 0 && size.h > 0 ? {
-    cx: sch.bounds.x + sch.bounds.w / 2, cy: sch.bounds.y + sch.bounds.h / 2,
-    zoom: Math.min(size.w / sch.bounds.w, size.h / sch.bounds.h, 1.6) * 0.92,
-  } : null;
-  const camera = moved && moved.fit === fit ? moved.camera : fitted;
+  const { host, camera, setCamera, world, viewBox: computedViewBox } = useSvgViewport(sch?.bounds ?? null, {
+    fitRequest: fit, minZoom: 0.1, maxZoom: 6, fitPadding: 0.92, maxFitZoom: 1.6, ignoreWheelSelector: "foreignObject",
+  });
   useImperativeHandle(ref, () => ({
     zoom: (factor) => {
-      if (camera) setMoved({ camera: { ...camera, zoom: Math.min(6, Math.max(0.1, camera.zoom * factor)) }, fit });
+      if (camera) setCamera({ ...camera, zoom: Math.min(6, Math.max(0.1, camera.zoom * factor)) });
     },
     fit: () => setFit((n) => n + 1),
-  }), [camera, fit]);
-
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const onWheel = (event: WheelEvent) => {
-      if ((event.target as Element | null)?.closest("foreignObject")) return;
-      event.preventDefault();
-      const box = element.getBoundingClientRect();
-      setMoved((prev) => {
-        const cam = prev && prev.fit === fit ? prev.camera : fitted;
-        if (!cam) return prev;
-        const zoom = Math.min(6, Math.max(0.1, cam.zoom * Math.exp(-Math.sign(event.deltaY) * Math.min(24, Math.abs(event.deltaY)) * 0.005)));
-        const sx = event.clientX - box.left - box.width / 2;
-        const sy = event.clientY - box.top - box.height / 2;
-        return { camera: { zoom, cx: cam.cx + sx / cam.zoom - sx / zoom, cy: cam.cy + sy / cam.zoom - sy / zoom }, fit };
-      });
-    };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => element.removeEventListener("wheel", onWheel);
-  });
+  }), [camera, setCamera]);
 
   const remove = () => {
     if (!harness || !item || !canEdit) return;
@@ -148,11 +108,6 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
 
   if (!harness || !sch) return <div className="flex-1" />;
 
-  const world = (event: { clientX: number; clientY: number }): Point | null => {
-    const box = host.current?.getBoundingClientRect();
-    if (!box || !camera) return null;
-    return { x: camera.cx + (event.clientX - box.left - box.width / 2) / camera.zoom, y: camera.cy + (event.clientY - box.top - box.height / 2) / camera.zoom };
-  };
   /** Wire `from` to the free cavity under `at` on another card; true when it did. */
   const finishWire = (from: CavityRef, at: Point): boolean => {
     const splice = spliceAt(sch, at);
@@ -242,7 +197,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
       const dy = event.clientY - g.from.y;
       if (!g.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
       g.moved = true;
-      setMoved({ camera: { ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom }, fit });
+      setCamera({ ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom });
     } else if (g.kind === "move" && camera) {
       const dx = at.x - g.from.x;
       const dy = at.y - g.from.y;
@@ -300,9 +255,7 @@ export const SchematicCanvas = forwardRef<CanvasHandle, {
     const ops = destOps(harness, shown, from, to);
     if (ops.length) void onApply(ops);
   };
-  const viewBox = camera && size.w > 0
-    ? `${camera.cx - size.w / 2 / camera.zoom} ${camera.cy - size.h / 2 / camera.zoom} ${size.w / camera.zoom} ${size.h / camera.zoom}`
-    : `${sch.bounds.x} ${sch.bounds.y} ${sch.bounds.w} ${sch.bounds.h}`;
+  const viewBox = computedViewBox ?? `${sch.bounds.x} ${sch.bounds.y} ${sch.bounds.w} ${sch.bounds.h}`;
 
   return (
     <div

@@ -312,14 +312,15 @@ export class CameraController {
   }
 
   /** Pan; with `depth` (perspective), a point that far in front of the eye follows the cursor exactly. */
-  pan(dx, dy, viewportHeight, orthographicMode = false, depth = null) {
+  pan(dx, dy, viewportHeight, orthographicMode = false, depth = null, applySensitivity = false) {
     this._orbitPivot = null;
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const { right, up } = this.targetBasis();
-    // A grabbed point stays under the cursor; without one, the sensitivity setting scales the pan.
+    // A grabbed pointer drag stays 1:1 under the cursor; wheel pans & ungrabbed drags scale with sensitivity.
     const grabbed = !useOrtho && depth > 0;
     const worldPerPixel = grabbed
-      ? (2 * depth * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight)
+      ? ((2 * depth * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))
+        * (applySensitivity ? this.navigationSensitivity : 1)
       : (useOrtho
         ? this.targetOrthoScale / Math.max(1, viewportHeight)
         : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))

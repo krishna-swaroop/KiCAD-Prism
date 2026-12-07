@@ -31,8 +31,8 @@ use super::Context;
 use super::clearance::{self, Anchor, Body};
 use super::findings::Findings;
 use crate::harness::Harness;
-use crate::out::{Action, OpAction, PlacementView, Severity, WireOut};
-use crate::pose::{Pose, Vec3};
+use crate::out::{Action, BundleOut, OpAction, PlacementView, Severity};
+use crate::pose::{Pose, Vec3, norm, sub};
 use crate::sources::Interfaces;
 use std::collections::HashMap;
 
@@ -44,6 +44,18 @@ const MISMATCH: f64 = 0.05;
 pub(crate) struct Bodies(HashMap<String, Pose>);
 
 impl Bodies {
+    /// The bodies directly from exact derived `Poses` (avoids matrix round-tripping).
+    pub(crate) fn from_poses(poses: Option<&super::place::Poses<'_>>) -> Self {
+        Self(
+            poses
+                .into_iter()
+                .flatten()
+                .filter(|(_, (_, source))| *source != "unplaced")
+                .map(|(&occ, (pose, _))| (occ.to_owned(), *pose))
+                .collect(),
+        )
+    }
+
     /// The bodies the placement view places (`root`, `mate` or `free`), from its matrices.
     pub(crate) fn new(placement: Option<&PlacementView>) -> Self {
         let placed = placement.into_iter().flat_map(|p| &p.occurrences);
@@ -144,14 +156,6 @@ pub(crate) struct Routed {
     pub suggested_mm: Option<f64>,
     /// For a routed bundle: the occurrences its polyline passes through (R5), sorted.
     pub collides: Vec<String>,
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn norm(v: Vec3) -> f64 {
-    v.iter().map(|c| c * c).sum::<f64>().sqrt()
 }
 
 /// The points without repeats (within 1e-9 mm of the previous one).
@@ -337,16 +341,19 @@ fn unplaced_occurrences(
     findings: &mut Findings<'_>,
 ) {
     let mut seen: Vec<&str> = Vec::new();
+    let mut edge_cache: Option<f64> = None;
     for (occ, _) in h.ends.iter().filter_map(|e| e.bound()) {
         if bodies.0.contains_key(occ) || seen.contains(&occ) || cx.interface(occ).is_none() {
             continue;
         }
         seen.push(occ);
-        let edge = bodies
-            .boxes(cx)
-            .iter()
-            .map(|b| b.aabb.hi[0])
-            .fold(0.0_f64, f64::max);
+        let edge = *edge_cache.get_or_insert_with(|| {
+            bodies
+                .boxes(cx)
+                .iter()
+                .map(|b| b.aabb.hi[0])
+                .fold(0.0_f64, f64::max)
+        });
         let own = cx.interface(occ).map_or(0.0, |i| {
             i.body_boxes.iter().map(|b| b.0[0]).fold(0.0_f64, f64::min)
         });
@@ -490,20 +497,14 @@ pub(crate) fn sum(lengths: &Lengths, bundles: &[String]) -> Option<f64> {
     bundles.iter().map(|id| lengths.get(id).map(|l| l.0)).sum()
 }
 
-/// The bundle's outer diameter from its section's members (module comment), mm.
-fn od(cx: &Context<'_>, h: &Harness, bundle: &str, wires: &[WireOut]) -> Option<f64> {
-    super::harness::section::members(cx, h, bundle, wires)
-        .map(|m| super::harness::section::pack(m).packed_mm)
-}
-
 /// `harness.unplaced`, `harness.length-mismatch`, `harness.tight-bend` and `harness.od-missing`
-/// for one harness.
+/// for one harness. Uses each bundle's already-packed cross-section OD (avoiding duplicate packing).
 pub(crate) fn checks(
     cx: &Context<'_>,
     bodies: &Bodies,
     h: &Harness,
     routed: &HashMap<String, Routed>,
-    wires: &[WireOut],
+    bundles: &[BundleOut],
     findings: &mut Findings<'_>,
 ) {
     unplaced_occurrences(cx, bodies, h, findings);
@@ -559,7 +560,11 @@ pub(crate) fn checks(
         let (Some(ratio), Some(bend)) = (h.defaults.bend_ratio, r.min_bend_mm) else {
             continue;
         };
-        let Some(d) = od(cx, h, &bundle.id, wires) else {
+        let Some(d) = bundles
+            .iter()
+            .find(|b| b.id == bundle.id)
+            .and_then(|b| b.section.as_ref().map(|s| s.packed_mm))
+        else {
             no_od.push(bundle.id.clone());
             continue;
         };

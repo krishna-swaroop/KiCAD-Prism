@@ -3,6 +3,8 @@
 // mm, and the viewer only shapes them for the GPU (tube-mesh.js) and the SVG
 // overlay. No route maths lives here.
 
+import { tubeSamples } from "./tube-path.js";
+
 /** A harness segment's default colour: amber. */
 export const DEFAULT_HARNESS_COLOR = [0.96, 0.62, 0.04, 1];
 /** A selected segment's tint/halo: sky blue. */
@@ -45,10 +47,22 @@ function strandsOf(value) {
   return strands.length ? { strands } : {};
 }
 
+/** Flat world-mm samples for `segment`: its explicit `samplesMm`, or derived from `pathMm` + `normals`. */
+export function segmentSamples(segment) {
+  const explicit = segment?.samplesMm;
+  if (Array.isArray(explicit) && explicit.length >= 6 && explicit.length % 3 === 0 && explicit.every(finite)) {
+    return [...explicit];
+  }
+  const route = routeOf(segment);
+  if (!route.pathMm) return null;
+  const derived = tubeSamples(route.pathMm, ...route.normals).flat();
+  return derived.length >= 6 && derived.every(finite) ? derived : null;
+}
+
 /**
  * Every drawable segment of `harnesses` as a tube: `{harness, id, samplesMm,
  * radiusMm, color, selected, preview}`. A segment needs at least two samples
- * and a positive radius; malformed ones are left out.
+ * (explicit `samplesMm` or derived from `pathMm`) and a positive radius; malformed ones are left out.
  */
 export function harnessTubes(harnesses) {
   const tubes = [];
@@ -56,15 +70,14 @@ export function harnessTubes(harnesses) {
     const harness = entry?.harness;
     if (typeof harness !== "string") continue;
     for (const segment of list(entry.segments)) {
-      const samplesMm = segment?.samplesMm;
-      if (!Array.isArray(samplesMm) || samplesMm.length < 6 || samplesMm.length % 3 !== 0) continue;
-      if (!samplesMm.every(finite)) continue;
+      const samplesMm = segmentSamples(segment);
+      if (!samplesMm) continue;
       const radiusMm = Number(segment.radiusMm);
       if (!(radiusMm > 0)) continue;
       tubes.push({
         harness,
         id: String(segment.id ?? tubes.length),
-        samplesMm: [...samplesMm],
+        samplesMm,
         radiusMm,
         color: rgba(segment.color),
         selected: Boolean(segment.selected),
@@ -115,4 +128,23 @@ export function harnessOverlayItems(harnesses) {
 /** A stable signature of what the harness rendering needs; upload only when it changes. */
 export function harnessSignature(showHarnesses, harnesses) {
   return JSON.stringify([Boolean(showHarnesses), list(harnesses)]);
+}
+
+/** Signature of tube geometry only (omitting colours/selection/preview/pattern & overlay handles). */
+export function harnessGeometrySignature(showHarnesses, harnesses) {
+  if (!showHarnesses) return "off";
+  return JSON.stringify(list(harnesses).map((entry) => ({
+    harness: entry?.harness,
+    segments: list(entry?.segments).map((seg) => ({
+      id: seg?.id,
+      samplesMm: seg?.samplesMm,
+      pathMm: seg?.pathMm,
+      normals: seg?.normals,
+      radiusMm: seg?.radiusMm,
+      strands: list(seg?.strands).map((s) => ({
+        xMm: s?.xMm, yMm: s?.yMm, radiusMm: s?.radiusMm,
+        ringMm: s?.ringMm, layMm: s?.layMm, phase: s?.phase, endsMm: s?.endsMm,
+      })),
+    })),
+  })));
 }

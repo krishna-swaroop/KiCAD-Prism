@@ -176,10 +176,9 @@ describe("harness tubes", () => {
     const [h] = harnessDescriptors(view, doc, "h1/b1:0");
     const [tube] = h.segments;
     expect(tube).toMatchObject({ id: "b1", radiusMm: TUBE_RADIUS_MM, selected: false });
-    // The corner at (0, 10) is drawn as an arc: its ends are kept, the corner point itself is not.
-    expect(tube.samplesMm.slice(0, 3)).toEqual([0, 0, 0]);
-    expect(tube.samplesMm.slice(-3)).toEqual([5, 10, 0]);
-    expect(tube.samplesMm.length).toBeGreaterThan(9);
+    // The viewer derives rounded tube samples from `pathMm` + `normals` (tube-path.js).
+    expect(tube.pathMm).toEqual([[0, 0, 0], [0, 10, 0], [5, 10, 0]]);
+    expect(tube.normals).toEqual([null, null]);
     expect(h.handles).toEqual([
       { id: waypointId("b1", 0), kind: "waypoint", positionMm: [0, 10, 0], selected: true },
       { id: "n1", kind: "branch-point", positionMm: [5, 10, 0], selected: false },
@@ -193,9 +192,9 @@ describe("harness tubes", () => {
     const [h] = harnessDescriptors(suggested, [], null);
     const [tube] = h.segments;
     expect(tube.preview).toBeUndefined();
-    expect(tube.samplesMm.slice(0, 3)).toEqual([0, 0, 0]);
-    expect(tube.samplesMm.slice(-3)).toEqual([0, 0, -20]);
-    expect(Math.max(...tube.samplesMm.filter((_, i) => i % 3 === 0))).toBeGreaterThan(30);
+    expect(tube.pathMm?.[0]).toEqual([0, 0, 0]);
+    expect(tube.pathMm?.[tube.pathMm.length - 1]).toEqual([0, 0, -20]);
+    expect(Math.max(...(tube.pathMm ?? []).map((p) => p[0]))).toBeGreaterThan(30);
     expect(h.handles).toEqual([]);
   });
 
@@ -207,7 +206,8 @@ describe("harness tubes", () => {
     const wire = (id: string, base: string) => ({ id, colour: { base }, odMm: 1 });
     const sectioned = [{ ...view[0], wires: [wire("w1", "red"), wire("w2", "black"), wire("w3", "blue")],
       bundles: [{ ...view[0].bundles[0], section }] }] as unknown as ViewHarness[];
-    const lit = { bundles: new Set(["h1/b1"]), wires: new Set(["h1/w3"]), color: [0, 1, 0, 1] as [number, number, number, number] };
+    const green: [number, number, number, number] = [0, 1, 0, 1];
+    const lit = { bundles: new Map([["h1/b1", green]]), wires: new Map([["h1/w3", green]]) };
     const [tube] = harnessDescriptors(sectioned, doc, null, () => null, lit)[0].segments;
     expect(tube.radiusMm).toBe(1.5);
     expect(tube.strands).toHaveLength(3);

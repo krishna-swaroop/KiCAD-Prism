@@ -11,7 +11,7 @@ describe("wire termination", () => {
       { kind: "wire" as const, id: "w1", wires: ["w1"], dMm: 1, xMm: -0.5, yMm: 0 },
       { kind: "wire" as const, id: "w2", wires: ["w2"], dMm: 1, xMm: 0.5, yMm: 0 },
     ] };
-    const [a, b] = sectionStrands(section, wires, null, null, [pins.get("e1") ?? null, pins.get("e2") ?? null]);
+    const [a, b] = sectionStrands(section, wires, null, [pins.get("e1") ?? null, pins.get("e2") ?? null]);
     expect(a.endsMm).toEqual([[1, 2, 3], null]);
     expect(b.endsMm).toBeUndefined();
   });
@@ -25,8 +25,8 @@ describe("net tracking on wires", () => {
   ] };
   const blue: [number, number, number, number] = [0.2, 0.5, 0.9, 1];
 
-  it("lights the tracked net's wire and fades the others", () => {
-    const [on, off] = sectionStrands(section, wires, new Set(["w1"]), blue);
+  it("lights each tracked net's wire in its own colour and fades the others", () => {
+    const [on, off] = sectionStrands(section, wires, new Map([["w1", blue]]));
     expect(on.color).toEqual(blue);
     expect(off.color[3]).toBe(OFF_NET_ALPHA);
   });

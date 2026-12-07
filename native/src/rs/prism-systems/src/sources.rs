@@ -149,6 +149,12 @@ impl Catalog {
         self.parts.get(&mpn.trim().to_lowercase())
     }
 
+    /// Mating pair record between parts `a` and `b`, if paired in the catalog.
+    pub fn pair(&self, a: &Part, b: &Part) -> Option<&Pair> {
+        self.pairs
+            .get(&format!("{}|{}", a.component_id, b.component_id))
+    }
+
     /// Cable-side parts paired with `part` in the catalog (housings, or parts mounted on a
     /// cable), in MPN order.
     pub fn cable_partners(&self, part: &Part) -> Vec<&Part> {

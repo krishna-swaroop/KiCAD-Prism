@@ -1,14 +1,8 @@
-import { useState, type ReactNode } from "react";
+import type { Apply as SystemsApply, ViewPin } from "./api";
+import { CommitInput, RailHeading } from "./systems-ui";
 
-import { Input } from "@/components/ui/input";
-
-import type { ViewPin } from "./api";
-
-export type Apply = (ops: Record<string, unknown>[]) => Promise<boolean>;
-
-export function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
-}
+export type Apply = SystemsApply;
+export const Heading = RailHeading;
 
 export function PinTable({ pins, onTrace }: { pins: ViewPin[]; onTrace?: (number: string) => void }) {
   return (
@@ -41,21 +35,15 @@ export function PinNumber({ number, onTrace }: { number: string; onTrace?: (numb
   );
 }
 
-/** A name that saves on Enter or when it loses focus. */
+/** A name that saves on Enter or when it loses focus (resets automatically on external renames). */
 export function NameField({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (name: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  const save = () => {
-    const name = draft.trim();
-    if (name && name !== value) onSave(name);
-    else setDraft(value);
-  };
   return (
-    <Input aria-label="Name" value={draft} disabled={disabled} maxLength={120} className="h-7 text-xs"
-      onChange={(event) => setDraft(event.target.value)} onBlur={save}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setDraft(value);
-      }} />
+    <CommitInput
+      value={value}
+      ariaLabel="Name"
+      disabled={disabled}
+      onCommit={(name) => { if (name) onSave(name); }}
+    />
   );
 }
 

@@ -4,10 +4,11 @@ import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ResizablePanel } from "@/components/ui/resizable-panel";
 
-import { designator, type DocumentHarness, type FreePose, type HarnessNumbering, type ViewFinding, type ViewHarness, type ViewHarnessWire } from "../api";
+import { designator, type DocumentHarness, type DocumentHarnessWire, type FreePose, type HarnessNumbering, type Op, type ViewFinding, type ViewHarness, type ViewHarnessWire } from "../api";
+import { findingItem, FindingsList } from "../findings-list";
 import { PoseGrid } from "../pose-fields";
+import { SystemRail } from "../systems-ui";
 import { CableFields } from "./cable-fields";
 import { CrossSection } from "./cross-section";
 import { EndBinding, type bindTargets } from "./end-binding";
@@ -16,16 +17,42 @@ import { Choice, Field, Group, Heading, LengthField, ROW_CLASS } from "./rail-fi
 import { WIRE_COLOURS } from "./geometry";
 import { colourOption, gaugeOption } from "./rail-options";
 import { GAUGES, wiresOf } from "./multi";
-import { MultiWireFields } from "./multi-wire";
 import { arrangeViaOps, patchWires, shiftViaOps } from "./ops";
 import { WireChip } from "./wire-chip";
 import { WireSpecFields } from "./wire-spec-fields";
 import { WireEnd } from "./wire-ends";
 
-type Op = Record<string, unknown>;
 const NODE_KIND: Record<string, string> = { patch: "Patch", splice: "Splice" };
 const NUMBERING: HarnessNumbering[] = ["static", "position"];
 const UNPLACED: FreePose = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
+
+function shared(values: (string | null | undefined)[]): string | null {
+  const first = values[0] ?? null;
+  return values.every((v) => (v ?? null) === first) ? first : null;
+}
+
+/** Shared conductor fields for one or several selected wires (gauge, colour, stripe, type). */
+function ConductorFields({ harness, wires, canEdit, onApply }: {
+  harness: DocumentHarness; wires: DocumentHarnessWire[]; canEdit: boolean; onApply: (ops: Op[]) => Promise<boolean>;
+}) {
+  const all = (fields: (w: DocumentHarnessWire) => Op) =>
+    void onApply(wires.map((w) => ({ harness: harness.id, op: "set-wire", id: w.id, ...fields(w) })));
+  return (
+    <>
+      <Choice label="Gauge" value={shared(wires.map((w) => (w.awg ? String(w.awg) : null)))} options={GAUGES.map(String)}
+        render={gaugeOption} disabled={!canEdit}
+        placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
+        onChange={(v) => all(() => ({ awg: v === null ? null : Number(v) }))} />
+      <Choice label="Colour" value={shared(wires.map((w) => w.colour?.base))} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit}
+        onChange={(v) => all((w) => ({ colour: v ? { base: v, ...(w.colour?.stripe ? { stripe: w.colour.stripe } : {}) } : null }))} />
+      <Choice label="Stripe" value={shared(wires.map((w) => w.colour?.stripe))} options={WIRE_COLOURS} render={colourOption}
+        disabled={!canEdit || wires.some((w) => !w.colour)}
+        onChange={(v) => all((w) => ({ colour: { base: w.colour!.base, ...(v ? { stripe: v } : {}) } }))} />
+      <Field label="Type" value={shared(wires.map((w) => w.type))} placeholder={harness.defaults?.type} disabled={!canEdit}
+        onCommit={(type) => all(() => ({ type }))} />
+    </>
+  );
+}
 
 function length(mm: number | null | undefined): string {
   return mm === null || mm === undefined ? "—" : `${Math.round(mm)} mm`;
@@ -67,7 +94,12 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
 
   let body: React.ReactNode;
   if (several.length > 1) {
-    body = <MultiWireFields harness={harness} ids={several} canEdit={canEdit} onApply={onApply} />;
+    const wanted = new Set(several);
+    body = (
+      <section className="space-y-2" aria-label="Selected wires">
+        <ConductorFields harness={harness} wires={harness.wires.filter((w) => wanted.has(w.id))} canEdit={canEdit} onApply={onApply} />
+      </section>
+    );
   } else if (end) {
     const v = shown?.ends.find((e) => e.id === end.id);
     body = (
@@ -175,8 +207,6 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     );
   } else if (wire) {
     const v = shown?.wires.find((w) => w.id === wire.id);
-    const colour = (base: string | null, stripe: string | null) =>
-      apply({ op: "set-wire", id: wire.id, colour: base ? { base, ...(stripe ? { stripe } : {}) } : null });
     body = (
       <>
         {v && shown ? (
@@ -188,15 +218,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         <Group title="Conductor">
           <Field label="Signal" value={wire.signal} placeholder={v && !v.signalTyped ? v.signal : undefined} disabled={!canEdit}
             onCommit={(signal) => apply({ op: "set-wire", id: wire.id, signal })} />
-          <Choice label="Gauge" value={wire.awg ? String(wire.awg) : null} options={GAUGES.map(String)} render={gaugeOption} disabled={!canEdit}
-            placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
-            onChange={(awg) => apply({ op: "set-wire", id: wire.id, awg: awg === null ? null : Number(awg) })} />
-          <Choice label="Colour" value={wire.colour?.base} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit}
-            onChange={(base) => colour(base, wire.colour?.stripe ?? null)} />
-          <Choice label="Stripe" value={wire.colour?.stripe} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit || !wire.colour}
-            onChange={(stripe) => colour(wire.colour?.base ?? null, stripe)} />
-          <Field label="Type" value={wire.type} placeholder={harness.defaults?.type} disabled={!canEdit}
-            onCommit={(type) => apply({ op: "set-wire", id: wire.id, type })} />
+          <ConductorFields harness={harness} wires={[wire]} canEdit={canEdit} onApply={onApply} />
           <div className={ROW_CLASS}>
             <span className="text-muted-foreground">Length</span>
             <span className="font-mono">{length(v?.lengthMm)}</span>
@@ -243,26 +265,21 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     );
   }
 
-  const mine = findings.filter((f) => (item ? f.key.endsWith(`:${h}/${item}`) : true));
+  const mine = findings.filter((f) => (item ? findingItem(f, h) === item : true));
   return (
-    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
-      className="bg-card" aria-label="Harness properties">
-      <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
-        {wire && several.length <= 1 ? <WireChip base={wire.colour?.base ?? null} stripe={wire.colour?.stripe} /> : null}
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
-      </div>
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
-        {body}
-        {mine.length ? (
-          <section className="space-y-1.5">
-            <Heading>Findings</Heading>
-            <ul className="space-y-1 text-xs">
-              {mine.map((f) => <li key={f.key}>{f.message}</li>)}
-            </ul>
-          </section>
-        ) : null}
-      </div>
-    </ResizablePanel>
+    <SystemRail
+      ariaLabel="Harness properties"
+      bodyClassName="min-h-0 flex-1 space-y-5 overflow-y-auto p-3"
+      title={(
+        <>
+          {wire && several.length <= 1 ? <WireChip base={wire.colour?.base ?? null} stripe={wire.colour?.stripe} /> : null}
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+        </>
+      )}
+      headerExtra={node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
+    >
+      {body}
+      <FindingsList findings={mine} canEdit={canEdit} onApply={onApply} />
+    </SystemRail>
   );
 }

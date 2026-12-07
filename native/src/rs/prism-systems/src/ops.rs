@@ -24,8 +24,6 @@ pub const MAX_NAME: usize = 120;
 pub const MAX_NOTE: usize = 2000;
 /// A stored document larger than this is refused, in characters of ASCII-escaped compact JSON.
 pub const MAX_DOCUMENT_CHARS: usize = 2 * 1024 * 1024;
-/// Ops whose derivation lands in a later work package.
-pub const LATER_OPS: [(&str, &str); 0] = [];
 
 /// Op `index` of the batch cannot be applied, for `reason`. `index` is −1 for an empty batch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -121,13 +119,6 @@ pub fn apply_checked(
                 "each op is an object with an 'op' name".to_owned(),
             ));
         };
-        if let Some((_, package)) = LATER_OPS.iter().find(|(later, _)| *later == name) {
-            return Err(refuse(
-                name,
-                "op-not-available",
-                format!("{name} arrives with {package}"),
-            ));
-        }
         let Some(handler) = handler(name) else {
             return Err(refuse(name, "unknown-op", format!("unknown op {name}")));
         };
@@ -684,12 +675,11 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
     }
     b.rigid([&a, &z])?;
     let wanted = pair(&a, &z);
-    let whole = a.subport.is_none() && z.subport.is_none();
     if let Some(existing) = b
         .doc
         .connections
         .iter()
-        .find(|c| whole && pair(&c.a, &c.b) == wanted)
+        .find(|c| pair(&c.a, &c.b) == wanted)
     {
         return Err(reject(
             "duplicate",

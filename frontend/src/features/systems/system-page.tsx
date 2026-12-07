@@ -20,9 +20,10 @@ import {
   applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
   resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemView,
 } from "./api";
+import { HarnessDesigner } from "./harness/harness-designer";
 import { HarnessInspector } from "./harness/harness-inspector";
 import { useHarnessHistory } from "./harness/history";
-import { HarnessPage, PageTabs, useHarnessTabs } from "./harness/harness-tabs";
+import { PageTabs, useHarnessTabs } from "./harness/harness-tabs";
 import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { bindTargets } from "./harness/end-binding";
 import { ReleaseDialog } from "./release-dialog";
@@ -166,9 +167,6 @@ export function SystemPage({ user }: { user: User | null }) {
   const [drawn, setDrawn] = useState<string | null>(null);
   const clearDrawn = useCallback(() => setDrawn(null), []);
   const harnessTabs = useHarnessTabs(record, view.data, selected, setSelected);
-  // Once opened, the 3D tab stays mounted (hidden) so switching back does not reload every board.
-  const [sceneOpened, setSceneOpened] = useState(false);
-  if (harnessTabs.scene && !sceneOpened) setSceneOpened(true);
   const activeTab = harnessTabs.active;
   const openHarness = harnessTabs.openHarness;
 
@@ -211,19 +209,14 @@ export function SystemPage({ user }: { user: User | null }) {
       void apply([{ op, harness: hid, end }]).then((done) => done && setSelected(op === "unbind-harness-end" ? selected : hid));
       return;
     }
-    if ((record.document.harnesses ?? []).some((h) => h.id === selected)) {
-      void apply([{ op: "remove-harness", harness: selected }]).then((done) => done && setSelected(null));
-      return;
-    }
-    if ((record.document.connections ?? []).some((c) => c.id === selected)) {
-      void apply([{ op: "disconnect", id: selected }]).then((done) => done && setSelected(null));
-    } else if ((record.document.occurrences ?? []).some((o) => o.id === selected)) {
-      void apply([{ op: "remove-occurrence", id: selected }]).then((done) => done && setSelected(null));
-    } else if ((record.document.subports ?? []).some((sp) => sp.id === selected)) {
-      void apply([{ op: "delete-subport", id: selected }]).then((done) => done && setSelected(null));
-    } else if ((record.document.exports ?? []).some((x) => x.id === selected)) {
-      void apply([{ op: "unexport", id: selected }]).then((done) => done && setSelected(null));
-    }
+    const doc = record.document;
+    const op = (doc.harnesses ?? []).some((h) => h.id === selected) ? { op: "remove-harness", harness: selected }
+      : (doc.connections ?? []).some((c) => c.id === selected) ? { op: "disconnect", id: selected }
+      : (doc.occurrences ?? []).some((o) => o.id === selected) ? { op: "remove-occurrence", id: selected }
+      : (doc.subports ?? []).some((sp) => sp.id === selected) ? { op: "delete-subport", id: selected }
+      : (doc.exports ?? []).some((x) => x.id === selected) ? { op: "unexport", id: selected }
+      : null;
+    if (op) void apply([op]).then((done) => done && setSelected(null));
   };
 
   useHotkeys([
@@ -316,12 +309,13 @@ export function SystemPage({ user }: { user: User | null }) {
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <PageTabs record={record} tabs={harnessTabs} />
-            {sceneOpened ? (
+            {harnessTabs.sceneOpened ? (
               <System3d record={record} view={view.data} selected={selected} onSelect={setSelected} canEdit={canEdit} onApply={apply}
                 hidden={!harnessTabs.scene} />
             ) : null}
             {harnessTabs.scene ? null : activeTab ? (
-              <HarnessPage record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} history={history} />
+              <HarnessDesigner key={activeTab} record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} history={history}
+                onBack={() => harnessTabs.show(null)} />
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1">
                 <SystemSheet
@@ -363,8 +357,8 @@ export function SystemPage({ user }: { user: User | null }) {
               onOpenHarness={openHarness} onClose={() => setTraced(null)} />
           ) : harnessTabs.harness ? (
             <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
-              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record!.document))}
-              targets={bindTargets(view.data?.occurrences ?? [], record!.document)}
+              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record.document))}
+              targets={bindTargets(view.data?.occurrences ?? [], record.document)}
               onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
           ) : (
           <SystemProperties system={record} view={view.data} selected={selected} onSelect={select}

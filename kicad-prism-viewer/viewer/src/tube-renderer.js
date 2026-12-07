@@ -300,35 +300,65 @@ export class TubeRenderer {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } },
       ],
     });
-    this.drawPipeline = device.createRenderPipeline({
-      label: "harness-tubes",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.drawLayout] }),
-      vertex: {
-        module: drawModule,
-        entryPoint: "vs",
-        buffers: [{ arrayStride: VERTEX_BYTES, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 1, offset: 16, format: "float32x4" },
-          { shaderLocation: 2, offset: 32, format: "float32x4" }] }],
-      },
-      fragment: {
-        module: drawModule,
-        entryPoint: "fs",
-        targets: [{
-          format: host.format,
-          blend: {
-            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
-            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-          },
-        }],
-      },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: host.depthStencilState(),
-      multisample: { count: host.sampleCount },
-    });
+    this.drawModule = drawModule;
+    this.drawPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.drawLayout] });
+    this.drawPipelines = new Map();
+    this.drawPipeline = this.pipelineFor(host.sampleCount, true);
+    this.tubeSpans = [];
+    this.opaqueRuns = [];
+    this.translucentRuns = [];
     this.globals = device.createBuffer({ label: "harness-tubes-globals", size: GLOBAL_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.countBuffer = device.createBuffer({ label: "harness-tubes-counts", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.buffers = {};
     this.capacity = { samples: 0, segments: 0, vertices: 0, indices: 0 };
     this.globalScratch = new Float32Array(GLOBAL_BYTES / 4);
+  }
+
+  /** Render pipeline for `(sampleCount, depthWrite)` (cached so 1× interactive LOD & translucency share one module). */
+  pipelineFor(sampleCount, depthWrite) {
+    const key = `${sampleCount}:${depthWrite ? 1 : 0}`;
+    let pipeline = this.drawPipelines.get(key);
+    if (!pipeline) {
+      pipeline = this.device.createRenderPipeline({
+        label: `harness-tubes-${sampleCount}x-${depthWrite ? "opaque" : "blend"}`,
+        layout: this.drawPipelineLayout,
+        vertex: {
+          module: this.drawModule,
+          entryPoint: "vs",
+          buffers: [{
+            arrayStride: VERTEX_BYTES,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x4" },
+              { shaderLocation: 1, offset: 16, format: "float32x4" },
+              { shaderLocation: 2, offset: 32, format: "float32x4" },
+            ],
+          }],
+        },
+        fragment: {
+          module: this.drawModule,
+          entryPoint: "fs",
+          targets: [{
+            format: this.host.format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          }],
+        },
+        primitive: { topology: "triangle-list", cullMode: "none" },
+        depthStencil: this.host.depthStencilState(null, depthWrite),
+        multisample: { count: sampleCount },
+      });
+      this.drawPipelines.set(key, pipeline);
+    }
+    return pipeline;
+  }
+
+  /** Pre-compile 1× interactive pipelines during idle frames so first drag never hitches. */
+  prewarmInteractive() {
+    if (this.host.sampleCount <= 1 || this.drawPipelines.has("1:1")) return;
+    this.pipelineFor(1, true);
+    this.pipelineFor(1, false);
   }
 
   /** A buffer of at least `bytes`, grown by half again when it must grow. */
@@ -348,9 +378,19 @@ export class TubeRenderer {
     const packed = packTubes(tubes);
     this.kept = packed.kept.map((index) => tubes[index]);
     this.counts = { segments: packed.kept.length, samples: packed.sampleCount, vertices: packed.vertexCount, indices: packed.indexCount };
+    this.tubeSpans = [];
+    this.opaqueRuns = [];
+    this.translucentRuns = [];
     if (!this.counts.segments) {
       this.dirty = false;
       return;
+    }
+    let firstIndex = 0;
+    for (const tube of this.kept) {
+      const count = Math.floor(tube.samplesMm.length / 3);
+      const indexCount = (count - 1) * RING_SEGMENTS * 6 + 2 * RING_SEGMENTS * 3;
+      this.tubeSpans.push({ firstIndex, indexCount });
+      firstIndex += indexCount;
     }
     const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
     let rebind = false;
@@ -379,10 +419,22 @@ export class TubeRenderer {
   setColors(colorOf) {
     if (!this.counts.segments) return;
     const data = new Float32Array(this.counts.segments * 8);
+    const opaque = [];
+    const translucent = [];
+    const pushRun = (runs, span) => {
+      const last = runs[runs.length - 1];
+      if (last && last.firstIndex + last.indexCount === span.firstIndex) last.indexCount += span.indexCount;
+      else runs.push({ firstIndex: span.firstIndex, indexCount: span.indexCount });
+    };
     this.kept.forEach((tube, index) => {
-      data.set(colorOf(tube), index * 8);
+      const rgba = colorOf(tube);
+      data.set(rgba, index * 8);
       data[index * 8 + 4] = TUBE_PATTERNS[tube.pattern] ?? 0;
+      const span = this.tubeSpans[index];
+      if (span) pushRun((rgba[3] ?? 1) < 0.999 ? translucent : opaque, span);
     });
+    this.opaqueRuns = opaque;
+    this.translucentRuns = translucent;
     if (this.ensure("colors", data.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST) || !this.drawGroup || this.drawGroupColors !== this.buffers.colors) {
       this.drawGroup = this.device.createBindGroup({
         layout: this.drawLayout,
@@ -416,11 +468,18 @@ export class TubeRenderer {
     g.set([0.35, -0.45, 0.82, 0], 32);
     g[36] = time;
     this.device.queue.writeBuffer(this.globals, 0, g);
-    pass.setPipeline(this.drawPipeline);
+    const samples = this.host.activeSampleCount || this.host.sampleCount;
     pass.setBindGroup(0, this.drawGroup);
     pass.setVertexBuffer(0, this.buffers.vertices);
     pass.setIndexBuffer(this.buffers.indices, "uint32");
-    pass.drawIndexed(this.counts.indices);
+    if (this.opaqueRuns.length) {
+      pass.setPipeline(this.pipelineFor(samples, true));
+      for (const run of this.opaqueRuns) pass.drawIndexed(run.indexCount, 1, run.firstIndex);
+    }
+    if (this.translucentRuns.length) {
+      pass.setPipeline(this.pipelineFor(samples, false));
+      for (const run of this.translucentRuns) pass.drawIndexed(run.indexCount, 1, run.firstIndex);
+    }
     return this.counts.indices / 3;
   }
 

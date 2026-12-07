@@ -1,17 +1,14 @@
-// A bundle's drawn tube (display only, D54), the same construction as the host's
-// frontend/src/features/systems/scene/tube-path.ts: keep the two in step. The Route
-// preview rebuilds a dragged bundle with it, so a drag looks as the settled route will.
+// A bundle's drawn tube (display only, D54): exit legs along connector normals,
+// then rounded circular arcs at corners. Used both when rendering descriptors
+// and during live Route drag previews so the drag matches the settled route.
+
+import { add, dot, length as len, scale, sub } from "./math.js";
 
 /** How far a cable runs straight out of its connector before it may bend, mm (display only). */
 export const EXIT_MM = 10;
 /** Most degrees one arc sample may turn through. */
 const STEP_DEG = 10;
 
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a) => {
   const n = len(a);
   return n > 1e-9 ? scale(a, 1 / n) : null;

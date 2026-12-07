@@ -107,6 +107,21 @@ export function mat4Multiply(a, b) {
   return output;
 }
 
+/** Column-major 4×4 product in float64 (plain array), for placement & pose composition. */
+export function mat4Multiply64(a, b) {
+  const output = new Array(16);
+  for (let column = 0; column < 4; column += 1) {
+    for (let row = 0; row < 4; row += 1) {
+      output[column * 4 + row] =
+        a[row] * b[column * 4] +
+        a[4 + row] * b[column * 4 + 1] +
+        a[8 + row] * b[column * 4 + 2] +
+        a[12 + row] * b[column * 4 + 3];
+    }
+  }
+  return output;
+}
+
 export function lookAt(eye, target, up) {
   const z = normalize(sub(eye, target));
   const x = normalize(cross(up, z));

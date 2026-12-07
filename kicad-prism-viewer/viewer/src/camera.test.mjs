@@ -202,3 +202,15 @@ test("a pan at a depth moves a point that deep with the cursor", () => {
   const perPixel = (2 * depth * Math.tan(camera.fov / 2)) / 800;
   assert.ok(Math.abs(moved - 100 * perPixel) < 1e-12);
 });
+
+test("wheel pan at a depth scales by navigationSensitivity when requested", () => {
+  const camera = new CameraController([-0.1, -0.08, -0.001, 0.1, 0.08, 0.001]);
+  camera.setNavigationSensitivity(0.5);
+  camera.snap();
+  const focus = [...camera.targetFocus];
+  const depth = camera.targetDistance * 0.5;
+  camera.pan(100, 0, 800, false, depth, true);
+  const moved = Math.hypot(...camera.targetFocus.map((v, k) => v - focus[k]));
+  const perPixel = (2 * depth * Math.tan(camera.fov / 2)) / 800;
+  assert.ok(Math.abs(moved - 50 * perPixel) < 1e-12);
+});

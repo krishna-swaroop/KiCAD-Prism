@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
-import { ResizablePanel } from "@/components/ui/resizable-panel";
 
 import type {
   DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence,
@@ -16,9 +15,10 @@ import { ExportProperties } from "./export-properties";
 import { FindingsList } from "./findings-list";
 import { PoseFields } from "./pose-fields";
 import { PathwayList } from "./pathway-list";
-import { NameField } from "./port-parts";
+import { Heading, NameField } from "./port-parts";
 import { MatePinTable } from "./mate-pin-table";
 import { SubportProperties } from "./subport-properties";
+import { SystemRail } from "./systems-ui";
 
 function sourceText(occurrence: ViewOccurrence): string {
   const source = occurrence.source as Record<string, unknown>;
@@ -35,10 +35,6 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive"> = {
 function byAgreement(suggestions: MateSuggestion[]): MateSuggestion[] {
   const ratio = (x: MateSuggestion) => (x.nets?.compared ? x.nets.agree / x.nets.compared : -1);
   return [...suggestions].sort((p, q) => p.group - q.group || ratio(q) - ratio(p));
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
 function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect, placement }: {
@@ -191,16 +187,19 @@ export function SystemProperties(props: SystemPropertiesProps) {
     ?? (connector ? `${connectorOwner?.name} / ${connector.name}` : system.name);
   const portOf = (occ: string, conn: string) => view?.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn);
   return (
-    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640}
-      className="bg-card" aria-label="Properties">
-      <div className="flex h-10 items-center gap-2 border-b px-3 text-sm font-semibold">
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {connection ? <Badge variant="outline">B2B</Badge> : null}
-        {subport ? <Badge variant="outline">Sub-port</Badge> : null}
-        {exported ? <Badge variant="outline">Export</Badge> : null}
-        {suggestion?.ambiguous ? <Badge variant="warning">{`group ${suggestion.group}`}</Badge> : null}
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+    <SystemRail
+      ariaLabel="Properties"
+      title={title}
+      bodyClassName="min-h-0 flex-1 overflow-y-auto p-3"
+      headerExtra={(
+        <>
+          {connection ? <Badge variant="outline">B2B</Badge> : null}
+          {subport ? <Badge variant="outline">Sub-port</Badge> : null}
+          {exported ? <Badge variant="outline">Export</Badge> : null}
+          {suggestion?.ambiguous ? <Badge variant="warning">{`group ${suggestion.group}`}</Badge> : null}
+        </>
+      )}
+    >
         {occurrence ? (
           <OccurrenceProperties key={occurrence.id} occurrence={occurrence} findings={findings} canEdit={canEdit} onApply={onApply}
             onSelect={onSelect}
@@ -261,7 +260,6 @@ export function SystemProperties(props: SystemPropertiesProps) {
             {children}
           </div>
         )}
-      </div>
-    </ResizablePanel>
+    </SystemRail>
   );
 }
