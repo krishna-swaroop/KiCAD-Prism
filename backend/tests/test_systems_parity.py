@@ -34,6 +34,7 @@ CLI = {
     ("get", "/api/v1/systems/{system_id}/trace"): ["systems", "trace", "sys_1", "obc/J1/1"],
     ("get", "/api/v1/systems/{system_id}/scene"): ["systems", "scene", "sys_1"],
     ("get", "/api/v1/systems/{system_id}/releases"): ["systems", "releases", "sys_1"],
+    ("get", "/api/v1/systems/{system_id}/releases/{number}"): ["systems", "releases", "sys_1", "--number", "1"],
     ("get", "/api/v1/systems/{system_id}/parents"): ["systems", "parents", "sys_1"],
     ("post", "/api/v1/systems/{system_id}/releases"): ["systems", "release", "sys_1"],
     ("post", "/api/v1/systems/{system_id}/icd"): ["systems", "icd", "sys_1"],

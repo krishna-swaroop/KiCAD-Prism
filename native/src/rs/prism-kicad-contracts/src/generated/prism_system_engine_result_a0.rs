@@ -549,6 +549,40 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemAuthoredMappingKin
         value.parse()
     }
 }
+///A connector boolean attribute changed (such as DNP).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector boolean attribute changed (such as DNP).",
+///  "type": "object",
+///  "required": [
+///    "from",
+///    "to"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "Before.",
+///      "type": "boolean"
+///    },
+///    "to": {
+///      "description": "After.",
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBoolChange {
+    ///Before.
+    pub from: bool,
+    ///After.
+    pub to: bool,
+}
 ///One core of a cable.
 ///
 /// <details><summary>JSON schema</summary>
@@ -643,6 +677,13 @@ pub struct SystemCableCore {
 ///      "description": "The pinned value of the field the change moves.",
 ///      "$ref": "#/$defs/SystemSource"
 ///    },
+///    "harnesses": {
+///      "description": "Harnesses ending on changed or removed connectors, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "interface": {
 ///      "description": "The connector differences.",
 ///      "$ref": "#/$defs/SystemInterfaceDiff"
@@ -695,6 +736,9 @@ pub struct SystemChange {
     pub connections: ::std::vec::Vec<::std::string::String>,
     ///Exports on changed or removed connectors, sorted.
     pub exports: ::std::vec::Vec<::std::string::String>,
+    ///Harnesses ending on changed or removed connectors, sorted.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub harnesses: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     ///What accepting does to the view.
     pub delta: SystemDelta,
     ///The op that accepts it.
@@ -1011,6 +1055,17 @@ pub struct SystemConnector {
 ///      "description": "Whether the datum or a pad moved.",
 ///      "type": "boolean"
 ///    },
+///    "dnpChanged": {
+///      "description": "The DNP flag change; null when it is the same.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemBoolChange"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "mpnChanged": {
 ///      "description": "The MPN change; null when it is the same.",
 ///      "oneOf": [
@@ -1028,6 +1083,13 @@ pub struct SystemConnector {
 ///    },
 ///    "netsChanged": {
 ///      "description": "Nets changed, sorted by pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinChange"
+///      }
+///    },
+///    "pinTypesChanged": {
+///      "description": "Electrical pin types changed, sorted by pin.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemPinChange"
@@ -1076,9 +1138,24 @@ pub struct SystemConnectorChange {
     ///Nets changed, sorted by pin.
     #[serde(rename = "netsChanged")]
     pub nets_changed: ::std::vec::Vec<SystemPinChange>,
+    ///Electrical pin types changed, sorted by pin.
+    #[serde(
+        rename = "pinTypesChanged",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin_types_changed: ::std::option::Option<::std::vec::Vec<SystemPinChange>>,
     ///The MPN change; null when it is the same.
     #[serde(rename = "mpnChanged")]
     pub mpn_changed: ::std::option::Option<SystemMpnChange>,
+    ///The DNP flag change; null when it is the same.
+    #[serde(
+        rename = "dnpChanged",
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub dnp_changed: ::std::option::Option<::std::option::Option<SystemBoolChange>>,
     ///Whether the datum or a pad moved.
     #[serde(rename = "datumMoved")]
     pub datum_moved: bool,
@@ -1743,6 +1820,10 @@ pub struct SystemExported {
 ///      "description": "The finding code (PHASE1-DESIGN §6).",
 ///      "type": "string"
 ///    },
+///    "fingerprint": {
+///      "description": "SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change.",
+///      "type": "string"
+///    },
 ///    "items": {
 ///      "description": "The ids it concerns, sorted.",
 ///      "type": "array",
@@ -1784,6 +1865,9 @@ pub struct SystemFinding {
     pub action: ::std::option::Option<SystemFindingAction>,
     ///Its acceptance; null when open.
     pub accepted: ::std::option::Option<SystemAcceptance>,
+    ///SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub fingerprint: ::std::option::Option<::std::string::String>,
 }
 ///What resolves a finding when Prism can do it for the user (D35).
 ///
@@ -6374,7 +6458,8 @@ impl ::std::default::Default for SystemSource {
 ///  "enum": [
 ///    "ready",
 ///    "pending",
-///    "failed"
+///    "failed",
+///    "restricted"
 ///  ]
 ///}
 /// ```
@@ -6398,6 +6483,8 @@ pub enum SystemSourceStatus {
     Pending,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "restricted")]
+    Restricted,
 }
 impl ::std::fmt::Display for SystemSourceStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -6405,6 +6492,7 @@ impl ::std::fmt::Display for SystemSourceStatus {
             Self::Ready => f.write_str("ready"),
             Self::Pending => f.write_str("pending"),
             Self::Failed => f.write_str("failed"),
+            Self::Restricted => f.write_str("restricted"),
         }
     }
 }
@@ -6415,6 +6503,7 @@ impl ::std::str::FromStr for SystemSourceStatus {
             "ready" => Ok(Self::Ready),
             "pending" => Ok(Self::Pending),
             "failed" => Ok(Self::Failed),
+            "restricted" => Ok(Self::Restricted),
             _ => Err("invalid value".into()),
         }
     }

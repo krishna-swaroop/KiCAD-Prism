@@ -5987,6 +5987,14 @@ pub struct SystemPart {
 ///      "description": "The contact family a housing takes or a contact belongs to; absent when unset.",
 ///      "type": "string"
 ///    },
+///    "diameterMaxMm": {
+///      "description": "Maximum bundle diameter a covering fits, in mm; absent when unset.",
+///      "type": "number"
+///    },
+///    "diameterMinMm": {
+///      "description": "Minimum bundle diameter a covering fits, in mm; absent when unset.",
+///      "type": "number"
+///    },
 ///    "gaugeMaxAwg": {
 ///      "description": "The thinnest gauge a contact takes, as filed; absent when unset.",
 ///      "type": "string"
@@ -6002,6 +6010,14 @@ pub struct SystemPart {
 ///    "role": {
 ///      "description": "`housing`, `contact`, `cable` or another harness role.",
 ///      "type": "string"
+///    },
+///    "shielded": {
+///      "description": "Whether a cable has a shield; absent when unset.",
+///      "type": "boolean"
+///    },
+///    "shrinkRatio": {
+///      "description": "Heat-shrink recovery ratio; absent when unset.",
+///      "type": "number"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -6047,6 +6063,30 @@ pub struct SystemPartHarness {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub od_mm: ::std::option::Option<f64>,
+    ///Whether a cable has a shield; absent when unset.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub shielded: ::std::option::Option<bool>,
+    ///Minimum bundle diameter a covering fits, in mm; absent when unset.
+    #[serde(
+        rename = "diameterMinMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub diameter_min_mm: ::std::option::Option<f64>,
+    ///Maximum bundle diameter a covering fits, in mm; absent when unset.
+    #[serde(
+        rename = "diameterMaxMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub diameter_max_mm: ::std::option::Option<f64>,
+    ///Heat-shrink recovery ratio; absent when unset.
+    #[serde(
+        rename = "shrinkRatio",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub shrink_ratio: ::std::option::Option<f64>,
 }
 ///A pin as the view shows it.
 ///
@@ -6150,6 +6190,10 @@ pub struct SystemPin {
 ///      "items": {
 ///        "$ref": "#/$defs/SystemExport"
 ///      }
+///    },
+///    "restricted": {
+///      "description": "True when the caller is not authorized to read this release.",
+///      "type": "boolean"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -6171,6 +6215,9 @@ pub struct SystemRelease {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub body_boxes_mm: ::std::option::Option<::std::vec::Vec<SystemModelBox>>,
+    ///True when the caller is not authorized to read this release.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub restricted: ::std::option::Option<bool>,
 }
 ///What a release of the document would freeze, and what stops it (PHASE1-DESIGN §8).
 ///
@@ -6411,7 +6458,8 @@ impl ::std::default::Default for SystemSource {
 ///  "enum": [
 ///    "ready",
 ///    "pending",
-///    "failed"
+///    "failed",
+///    "restricted"
 ///  ]
 ///}
 /// ```
@@ -6435,6 +6483,8 @@ pub enum SystemSourceStatus {
     Pending,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "restricted")]
+    Restricted,
 }
 impl ::std::fmt::Display for SystemSourceStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -6442,6 +6492,7 @@ impl ::std::fmt::Display for SystemSourceStatus {
             Self::Ready => f.write_str("ready"),
             Self::Pending => f.write_str("pending"),
             Self::Failed => f.write_str("failed"),
+            Self::Restricted => f.write_str("restricted"),
         }
     }
 }
@@ -6452,6 +6503,7 @@ impl ::std::str::FromStr for SystemSourceStatus {
             "ready" => Ok(Self::Ready),
             "pending" => Ok(Self::Pending),
             "failed" => Ok(Self::Failed),
+            "restricted" => Ok(Self::Restricted),
             _ => Err("invalid value".into()),
         }
     }

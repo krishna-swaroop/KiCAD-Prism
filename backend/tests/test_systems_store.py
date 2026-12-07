@@ -324,10 +324,10 @@ class CatalogFactsTests(unittest.TestCase):
         from app.systems.engine import catalog_facts
 
         part = {"componentId": "h", "mpn": "HSG-1", "harness": {"role": "housing", "cavities": 4, "odMm": 3.0,
-                                                                  "contactFamily": "F", "shielded": True}}
+                                                                  "contactFamily": "F", "shielded": True, "notes": "ignore"}}
         facts = catalog_facts({"parts": {"hsg-1": part}, "contacts": {"f": ["CT-1"]}})
         self.assertEqual(facts["parts"]["hsg-1"]["harness"],
-                         {"role": "housing", "cavities": 4, "contactFamily": "F", "odMm": 3.0})
+                         {"role": "housing", "cavities": 4, "contactFamily": "F", "odMm": 3.0, "shielded": True})
         self.assertEqual(facts["contacts"], {"f": ["CT-1"]})
         self.assertNotIn("contacts", catalog_facts({}))
 

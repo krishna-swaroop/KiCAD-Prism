@@ -481,6 +481,10 @@
                         "$ref": "#/$defs/SystemModelBox"
                     },
                     "description": "Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body."
+                },
+                "restricted": {
+                    "type": "boolean",
+                    "description": "True when the caller is not authorized to read this release."
                 }
             },
             "required": [
@@ -663,7 +667,8 @@
             "enum": [
                 "ready",
                 "pending",
-                "failed"
+                "failed",
+                "restricted"
             ],
             "description": "How far a source could be read."
         },
@@ -1230,6 +1235,22 @@
                 "odMm": {
                     "type": "number",
                     "description": "A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset."
+                },
+                "shielded": {
+                    "type": "boolean",
+                    "description": "Whether a cable has a shield; absent when unset."
+                },
+                "diameterMinMm": {
+                    "type": "number",
+                    "description": "Minimum bundle diameter a covering fits, in mm; absent when unset."
+                },
+                "diameterMaxMm": {
+                    "type": "number",
+                    "description": "Maximum bundle diameter a covering fits, in mm; absent when unset."
+                },
+                "shrinkRatio": {
+                    "type": "number",
+                    "description": "Heat-shrink recovery ratio; absent when unset."
                 }
             },
             "required": [
