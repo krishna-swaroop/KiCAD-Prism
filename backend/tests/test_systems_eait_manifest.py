@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
 from app.systems import eait, firmware_manifest, harness_docs  # noqa: E402
 from prism import codegen  # noqa: E402
+from tests.release_studio_support import documents_stub  # noqa: E402
 
 
 def _sample_view() -> dict:
@@ -145,23 +146,24 @@ class Bucket4BTests(unittest.TestCase):
         self.assertIn("POWER_BUDGET", csv_out)
         self.assertIn("SAFE_TO_MATE", csv_out)
 
-        pdf_bytes = eait.eait_pdf({"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"}, pkg)
+        with documents_stub():
+            pdf_bytes = eait.eait_pdf({"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"}, pkg)
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertGreater(len(pdf_bytes), 1000)
 
     def test_harness_drawing_includes_connector_face_sheet(self) -> None:
         view = _sample_view()
-        pdf_bytes = harness_docs.drawing(
-            {"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"},
-            view["harnesses"][0],
-        )
+        with documents_stub():
+            pdf_bytes = harness_docs.drawing(
+                {"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"},
+                view["harnesses"][0],
+            )
+            face_sheets = harness_docs.connector_faces(
+                {"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"},
+                view["harnesses"][0],
+                key_prefix="faces",
+            )
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
-        # Confirm connector_faces helper builds at least one sheet for our 2 ends
-        face_sheets = harness_docs.connector_faces(
-            {"project": "SatBus", "revision": "Release 1", "date": "2026-12-07"},
-            view["harnesses"][0],
-            key_prefix="faces",
-        )
         self.assertEqual(len(face_sheets), 1)
 
     def test_firmware_manifest_and_sdk_codegen(self) -> None:
