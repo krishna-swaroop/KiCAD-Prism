@@ -40135,6 +40135,113 @@
         "title": "SystemNxAccessory",
         "type": "object"
       },
+      "SystemNxBundle": {
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "assembly": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assembly"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "covering": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covering"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "od_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Od Mm"
+          },
+          "points_mm": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Points Mm",
+            "type": "array"
+          },
+          "routed_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routed Mm"
+          },
+          "wires": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Wires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SystemNxBundle",
+        "type": "object"
+      },
       "SystemNxCavity": {
         "properties": {
           "cavity": {
@@ -40344,6 +40451,13 @@
       },
       "SystemNxExport": {
         "properties": {
+          "bundles": {
+            "items": {
+              "$ref": "#/components/schemas/SystemNxBundle"
+            },
+            "title": "Bundles",
+            "type": "array"
+          },
           "connectors": {
             "items": {
               "$ref": "#/components/schemas/SystemNxConnector"
@@ -40366,6 +40480,13 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/SystemNxNode"
+            },
+            "title": "Nodes",
+            "type": "array"
           },
           "parts": {
             "items": {
@@ -40414,6 +40535,99 @@
           "parts"
         ],
         "title": "SystemNxExport",
+        "type": "object"
+      },
+      "SystemNxNode": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "mpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mpn"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "plug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plug"
+          },
+          "pose": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pose"
+          },
+          "receptacle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receptacle"
+          },
+          "ways": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ways"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SystemNxNode",
         "type": "object"
       },
       "SystemNxPose": {
