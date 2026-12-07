@@ -26,7 +26,7 @@ const UNIT_BOX = [0, 0, 0, 1, 1, 1];
  * full geometry however small it is on screen, so a system of many boards is
  * vertex-bound while a single board is not.
  */
-export const INTERACTIVE_COPPER_BUDGET = 6_000_000;
+export const INTERACTIVE_COPPER_BUDGET = 30_000_000;
 
 /**
  * The boards that keep their copper this interaction: by on-screen size,

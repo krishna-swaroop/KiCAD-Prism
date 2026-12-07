@@ -73,6 +73,20 @@ export class CameraController {
       && near(this.orthoScale, this.targetOrthoScale, 1e-5 * Math.max(this.orthoScale, 1e-9));
   }
 
+  /**
+   * True while the camera is still visibly moving toward its target (excludes
+   * the long sub-pixel easing tail so detail settles before a dead stop).
+   */
+  inActiveMotion() {
+    const scale = Math.max(this.distance, 1e-9);
+    const far = (a, b, tolerance) => Math.abs(a - b) > tolerance;
+    return this.focus.some((value, index) => far(value, this.targetFocus[index], 2.5e-3 * scale))
+      || Math.abs(Math.atan2(Math.sin(this.targetAzimuth - this.azimuth), Math.cos(this.targetAzimuth - this.azimuth))) > 2.5e-3
+      || Math.abs(Math.atan2(Math.sin(this.targetPolar - this.polar), Math.cos(this.targetPolar - this.polar))) > 2.5e-3
+      || far(this.distance, this.targetDistance, 2.5e-3 * scale)
+      || far(this.orthoScale, this.targetOrthoScale, 2.5e-3 * Math.max(this.orthoScale, 1e-9));
+  }
+
   snap() {
     this.focus = [...this.targetFocus];
     this.azimuth = this.targetAzimuth;

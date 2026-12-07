@@ -214,3 +214,15 @@ test("wheel pan at a depth scales by navigationSensitivity when requested", () =
   const perPixel = (2 * depth * Math.tan(camera.fov / 2)) / 800;
   assert.ok(Math.abs(moved - 50 * perPixel) < 1e-12);
 });
+
+test("inActiveMotion clears before the long sub-pixel easing tail finishes", () => {
+  const camera = new CameraController([-0.1, -0.08, -0.001, 0.1, 0.08, 0.001]);
+  camera.snap();
+  assert.equal(camera.inActiveMotion(), false);
+  camera.orbit(40, 0);
+  assert.equal(camera.inActiveMotion(), true);
+  // Step ~330 ms: visually settled (inActiveMotion false) while still gently easing toward snap (~700 ms).
+  for (let i = 0; i < 20; i += 1) camera.update(1 / 60);
+  assert.equal(camera.inActiveMotion(), false);
+  assert.equal(camera.settled(), false);
+});

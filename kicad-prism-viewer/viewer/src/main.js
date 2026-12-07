@@ -2751,7 +2751,11 @@ function updateSystemLabels() {
 // SB2-30a: a frame draws only when something it shows changed: the renderers'
 // version (placements, moves, components and parts loading all bump it), the
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
-const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
+// Interactive LOD degradation only latches when consecutive motion frames miss
+// the 40 fps budget (~26 ms), avoiding MSAA/mask flicker and abrupt pop-in on fast scenes.
+const INTERACTIVE_SLOW_FRAME_MS = 26;
+const INTERACTIVE_SLOW_FRAMES_TRIGGER = 2;
+const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false, degrade: false, slowFrames: 0 };
 
 function systemFrameNeedsRender(now, inputs, emphasis) {
   const matrix = panel.matrix;
@@ -2766,16 +2770,33 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   let sceneReset = false;
   if (lastSystemRender.scene !== system.scene) {
     lastSystemRender.scene = system.scene;
+    lastSystemRender.degrade = false;
+    lastSystemRender.slowFrames = 0;
     sceneReset = true;
     moved = true;
   }
   if (moved) {
-    const interactive = !sceneReset && lastSystemRender.at > 0;
+    const dt = lastSystemRender.at > 0 ? now - lastSystemRender.at : 0;
+    const activelyMoving = state.dragging || Boolean(camera?.inActiveMotion?.());
+    if (!sceneReset && lastSystemRender.at > 0 && activelyMoving && dt > 0 && dt < 200) {
+      if (dt > INTERACTIVE_SLOW_FRAME_MS) {
+        lastSystemRender.slowFrames += 1;
+        if (lastSystemRender.slowFrames >= INTERACTIVE_SLOW_FRAMES_TRIGGER) lastSystemRender.degrade = true;
+      } else if (!lastSystemRender.degrade) {
+        lastSystemRender.slowFrames = 0;
+      }
+    }
+    const interactive = !sceneReset && lastSystemRender.at > 0 && lastSystemRender.degrade
+      && (activelyMoving || (lastSystemRender.interactive && now - lastSystemRender.movedAt < INTERACTIVE_SETTLE_MS));
     lastSystemRender.matrix.set(matrix);
     lastSystemRender.key = "";
     lastSystemRender.at = now;
-    if (interactive) lastSystemRender.movedAt = now;
+    if (activelyMoving) lastSystemRender.movedAt = now;
     lastSystemRender.interactive = interactive;
+    if (!interactive && !activelyMoving) {
+      lastSystemRender.degrade = false;
+      lastSystemRender.slowFrames = 0;
+    }
     return true;
   }
   const parts = [
@@ -2825,8 +2846,12 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   const settleDue = lastSystemRender.interactive && now - lastSystemRender.movedAt >= INTERACTIVE_SETTLE_MS;
   const stale = settleDue || changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
-  const keepInteractive = lastSystemRender.interactive && !settleDue && state.dragging;
+  const keepInteractive = lastSystemRender.interactive && !settleDue;
   lastSystemRender.interactive = keepInteractive;
+  if (!keepInteractive) {
+    lastSystemRender.degrade = false;
+    lastSystemRender.slowFrames = 0;
+  }
   lastSystemRender.key = key;
   lastSystemRender.at = now;
   return true;
@@ -3882,7 +3907,7 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
-const INTERACTIVE_SETTLE_MS = 24;
+const INTERACTIVE_SETTLE_MS = 96;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
@@ -4064,14 +4089,16 @@ function frameNeedsRender(now, inputs) {
   }
   if (moved) {
     // Use interactive motion LOD (1x MSAA + barrel/skirt LOD) during active 3D
-    // camera motion, never on the initial landing frame.
-    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode;
+    // camera motion, settling before the sub-pixel easing tail completes.
+    const activelyMoving = state.dragging || Boolean(camera?.inActiveMotion?.());
+    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode
+      && (activelyMoving || (lastRender.interactive && now - lastRender.movedAt < INTERACTIVE_SETTLE_MS));
     inputs.interactive = interactive;
     // While the camera moves nothing else needs comparing.
     lastRender.matrix.set(matrix);
     lastRender.key = "";
     lastRender.at = now;
-    if (interactive) lastRender.movedAt = now;
+    if (activelyMoving) lastRender.movedAt = now;
     lastRender.interactive = interactive;
     return true;
   }
@@ -4110,9 +4137,8 @@ function frameNeedsRender(now, inputs) {
     || !sameSet(inputs.visibleTileIds, lastRender.tiles)
     || now - lastRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
-  // Once the camera stops moving (even if the pointer is held still), snap
-  // back to full 4x MSAA analytical quality immediately on the next frame.
-  const keepInteractive = lastRender.interactive && !settleDue && state.dragging && state.mode === "3d" && !inputs.compareMode;
+  // Hold interactive mode across brief wheel/trackpad gaps until INTERACTIVE_SETTLE_MS elapses.
+  const keepInteractive = lastRender.interactive && !settleDue && state.mode === "3d" && !inputs.compareMode;
   inputs.interactive = keepInteractive;
   lastRender.interactive = keepInteractive;
   lastRender.key = key;

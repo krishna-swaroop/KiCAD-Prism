@@ -230,10 +230,10 @@ export const LOD_BOX = 3; // the board's bounding box
 export const LOD_CULLED = 4; // outside the view
 export const LOD_NAMES = Object.freeze(["full", "board", "body", "box"]);
 export const LOD_THRESHOLDS = Object.freeze({
-  fullPx: 140, // projected radius at or above which components draw
-  boardPx: 70, // at or above which copper, barrels, silkscreen and paste draw
-  boxPx: 18, // below this the board is a box
-  keep: 0.8, // hysteresis: a finer level holds until the size drops below threshold × keep
+  fullPx: 42, // projected radius (CSS px) at or above which components draw (~84 px across)
+  boardPx: 18, // at or above which copper, barrels, silkscreen and paste draw (~36 px across)
+  boxPx: 7, // below this the board is a box (~14 px across)
+  keep: 0.65, // hysteresis: a finer level holds until the size drops below threshold × keep
 });
 
 export function chooseLod(previous, pixels, thresholds = LOD_THRESHOLDS) {
