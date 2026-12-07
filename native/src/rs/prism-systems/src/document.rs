@@ -152,16 +152,39 @@ pub struct End {
     pub subport: Option<String>,
 }
 
-/// A connection between two connectors (D32).
+/// Electrical and routing intent attached to a logical connection.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogicalRequirements {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_current_a: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_drop_mv: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shielded: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twisted_pair: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emc_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A connection between two connectors or sub-ports (`b2b` direct mate, or `logical` electrical link).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Connection {
     pub id: String,
     pub kind: String,
     pub a: End,
     pub b: End,
-    /// The authored pin mapping (D35); absent when the catalog decides.
+    /// The authored pin mapping (D35); absent when the catalog or logical matcher decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<AuthoredMapping>,
+    /// Electrical/routing intent for `logical` connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<LogicalRequirements>,
 }
 
 /// A pin mapping the system's author decided (D35): pin number to pin number,

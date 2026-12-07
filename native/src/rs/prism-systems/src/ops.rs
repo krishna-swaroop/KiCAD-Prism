@@ -8,8 +8,7 @@
 //! goes to `retiredIds`.
 
 use crate::document::{
-    AcceptedFinding, AuthoredMapping, Connection, Document, End, Export, Kind, Occurrence, Source,
-    Subport,
+    AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
 };
 use crate::sources::Sources;
 use crate::text::py_str;
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Connection kinds a document may hold.
-pub const CONNECTION_KINDS: [&str; 1] = ["b2b"];
+pub const CONNECTION_KINDS: [&str; 2] = ["b2b", "logical"];
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 120;
 /// The longest acceptance note, in characters.
@@ -139,7 +138,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 23] = [
+const HANDLERS: [(&str, Handler); 24] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -147,7 +146,11 @@ const HANDLERS: [(&str, Handler); 23] = [
     ("accept-change", accept_change),
     ("connect", connect),
     ("disconnect", disconnect),
-    ("set-mapping", set_mapping),
+    ("set-mapping", logical::set_mapping),
+    (
+        "set-connection-requirements",
+        logical::set_connection_requirements,
+    ),
     ("add-subport", add_subport),
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
@@ -166,6 +169,7 @@ const HANDLERS: [(&str, Handler); 23] = [
 ];
 
 mod harness;
+mod logical;
 mod pathways;
 mod place;
 
@@ -659,21 +663,21 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         .and_then(Value::as_str)
         .filter(|k| CONNECTION_KINDS.contains(k));
     let Some(kind) = kind else {
-        return Err(reject(
-            "invalid",
-            "kind must be b2b; a harness is a block whose ends bind connectors (D-H2)",
-        ));
+        return Err(reject("invalid", "kind must be one of b2b, logical"));
     };
+    let is_b2b = kind == "b2b";
     let id = b.new_id(op.get("id"))?;
-    let a = b.end(op.get("a"), "a", true)?;
-    let z = b.end(op.get("b"), "b", true)?;
+    let a = b.end(op.get("a"), "a", is_b2b)?;
+    let z = b.end(op.get("b"), "b", is_b2b)?;
     if (&a.occ, &a.conn) == (&z.occ, &z.conn) {
         return Err(reject(
             "same-connector",
             "a connection joins two different connectors",
         ));
     }
-    b.rigid([&a, &z])?;
+    if is_b2b {
+        b.rigid([&a, &z])?;
+    }
     let wanted = pair(&a, &z);
     if let Some(existing) = b
         .doc
@@ -686,21 +690,33 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
             format!("{} already joins these connectors", existing.id),
         ));
     }
+    let mapping = logical::authored(op.get("mapping"))?;
+    let requirements = match op.get("requirements") {
+        None | Some(Value::Null) => None,
+        Some(_) if is_b2b => {
+            return Err(reject(
+                "invalid",
+                "only a logical connection carries requirements",
+            ));
+        }
+        Some(v) => logical::parse_requirements(Some(v))?,
+    };
     b.doc.connections.push(Connection {
         id,
         kind: kind.to_owned(),
         a,
         b: z,
-        mapping: None,
+        mapping,
+        requirements,
     });
     Ok(())
 }
 
-/// The two ends of a connection as an unordered pair.
-fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str); 2] {
+/// The two ends of a connection as an unordered pair (including optional sub-ports).
+fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str, Option<&'e str>); 2] {
     let mut ends = [
-        (x.occ.as_str(), x.conn.as_str()),
-        (y.occ.as_str(), y.conn.as_str()),
+        (x.occ.as_str(), x.conn.as_str(), x.subport.as_deref()),
+        (y.occ.as_str(), y.conn.as_str(), y.subport.as_deref()),
     ];
     ends.sort_unstable();
     ends
@@ -711,48 +727,6 @@ fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.doc.connections.remove(at).id;
     b.retire(id);
     Ok(())
-}
-
-/// An authored pin mapping for a mate the catalog cannot map (D35): `"by-number"`,
-/// a pin map `{a pin: b pin}`, or null to let the catalog decide again.
-fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = position(&b.doc.connections, op.get("id"), "connection")?;
-    b.doc.connections[at].mapping = authored(op.get("mapping"))?;
-    Ok(())
-}
-
-fn authored(value: Option<&Value>) -> Step<Option<AuthoredMapping>> {
-    let pairs = match value {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(kind)) if kind == "by-number" => {
-            return Ok(Some(AuthoredMapping::ByNumber));
-        }
-        Some(Value::Object(pairs)) if !pairs.is_empty() => pairs,
-        Some(_) => {
-            return Err(reject(
-                "invalid",
-                "mapping must be 'by-number', a pin map {a pin: b pin} or null",
-            ));
-        }
-    };
-    let mut pin_map = Map::new();
-    for (a, z) in pairs {
-        let z = z.as_str().map(str::trim).unwrap_or("");
-        if a.trim().is_empty() || z.is_empty() {
-            return Err(reject(
-                "invalid",
-                "a pin map joins pin numbers to pin numbers",
-            ));
-        }
-        pin_map.insert(a.trim().to_owned(), Value::from(z));
-    }
-    let mut targets: Vec<&str> = pin_map.values().filter_map(Value::as_str).collect();
-    targets.sort_unstable();
-    targets.dedup();
-    if targets.len() != pin_map.len() {
-        return Err(reject("invalid", "a b pin is mapped twice"));
-    }
-    Ok(Some(AuthoredMapping::PinMap { pin_map }))
 }
 
 fn add_subport(b: &mut Batch<'_>, op: &Op) -> Step {

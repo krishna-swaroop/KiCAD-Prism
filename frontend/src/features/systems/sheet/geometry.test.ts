@@ -85,13 +85,12 @@ describe("sheetGeometry", () => {
     expect(g.markers.map((m) => [m.item, m.severity])).toEqual([["obc", "error"], ["m1", "warning"]]);
   });
 
-  it("marks a harness block for its ports' findings (an unbound port)", () => {
+  it("omits physical harness blocks from the sheet canvas", () => {
     const harnesses = [{ id: "h1", name: "H1", ends: [{ id: "e1" }, { id: "e2" }], nodes: [], bundles: [], wires: [] }];
     const g = sheetGeometry({ layout: { ...layout, h1: { x: 76.2, y: 50.8 } }, harnesses },
-      view([occurrence("obc", ["J1"])], [], [
-        { key: "u", code: "harness.end-unbound", severity: "warning", message: "u", items: ["h1/e1"], accepted: null },
-      ]));
-    expect(g.markers.map((m) => [m.item, m.severity])).toEqual([["h1", "warning"]]);
+      view([occurrence("obc", ["J1"])]));
+    expect(g.blocks).toEqual([]);
+    expect(g.links).toEqual([]);
   });
 
   it("places unplaced occurrences on a grid and grows the page to hold everything", () => {
@@ -269,96 +268,85 @@ describe("suggested mates", () => {
   });
 });
 
-describe("harness blocks", () => {
-  const harness = (ends: { id: string; occ?: string; conn?: string; subport?: string; side?: "left" | "right" }[]) => ({
-    id: "h1", name: "H1", ends, nodes: [], bundles: [], wires: [],
-  });
+describe("logical connections", () => {
   const boards = [occurrence("obc", ["J1"]), occurrence("eps", ["J1"])];
 
-  it("draws a block with its ports on the stored or default side and a plus under each side", () => {
-    const g = sheetGeometry({ layout: { ...layout, h1: { x: 76.2, y: 25.4 } }, harnesses: [harness([{ id: "e1" }, { id: "e2" }, { id: "e3", side: "left" }])] },
-      view(boards));
-    const block = g.blocks[0];
-    expect(block.ports.map((p) => [p.end, p.side, p.bound])).toEqual([["e1", "left", false], ["e3", "left", false], ["e2", "right", false]]);
-    expect(block.ports[0].at).toEqual({ x: 76.2, y: 25.4 + 2.54 });
-    expect(block.plus.map((p) => p.at.y)).toEqual([25.4 + 3 * 2.54, 25.4 + 2 * 2.54]);
-    expect(itemAt(g, { x: 80, y: 28 })).toBe("h1");
-    expect(g.links).toHaveLength(0);
+  it("routes logical connections directly between connectors and carries allocation & signal metadata", () => {
+    const conn: ViewConnection = {
+      id: "link1",
+      kind: "logical",
+      a: { occ: "obc", conn: "J1" },
+      b: { occ: "eps", conn: "J1" },
+      status: "mapped",
+      basis: "net-match",
+      pair: null,
+      pins: [
+        { a: { number: "1", name: "CAN_H", type: null, net: "CAN_H" }, b: { number: "1", name: "CAN_H", type: null, net: "CAN_H" }, net: "CAN_H" },
+        { a: { number: "2", name: "CAN_L", type: null, net: "CAN_L" }, b: { number: "2", name: "CAN_L", type: null, net: "CAN_L" }, net: "CAN_L" },
+      ],
+      unpaired: [],
+      requirements: { signalClass: "CAN-FD", shielded: true },
+      allocation: { status: "unallocated", wiredPins: 0, totalPins: 2, harnessIds: [], estimatedOdMm: null },
+    };
+    const g = sheetGeometry({ layout }, view(boards, [conn]));
+    expect(g.blocks).toEqual([]);
+    expect(g.wires).toHaveLength(1);
+    const wire = g.wires[0];
+    expect(wire.kind).toBe("logical");
+    expect(wire.pinCount).toBe(2);
+    expect(wire.allocationStatus).toBe("unallocated");
+    expect(wire.signalClass).toBe("CAN-FD");
+    expect(wire.points[0]).toEqual(g.items[0].pins[0].end);
+    expect(wire.points.at(-1)).toEqual(g.items[1].pins[0].end);
   });
 
-  it("links a bound port from its pin and follows the block when it moves", () => {
-    const doc = (x: number) => ({
-      layout: { ...layout, h1: { x, y: 25.4 } },
-      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
+  it("attaches logical connections to sub-port branch tips when subport endpoints are specified", () => {
+    const detailed = (id: string): ViewOccurrence => ({
+      ...occurrence(id, ["J1"]),
+      connectors: [{
+        name: "J1", mpn: null, mount: "cable", pinCount: 2, part: null,
+        pins: [
+          { number: "1", name: "TX", type: null, net: "UART_TX" },
+          { number: "2", name: "RX", type: null, net: "UART_RX" },
+        ],
+      }],
     });
-    const before = sheetGeometry(doc(76.2), view(boards));
-    const pin = before.items[0].pins[0];
-    expect(before.links.map((l) => l.id)).toEqual(["h1/e1", "h1/e2"]);
-    expect(before.links[0].points[0]).toEqual(pin.end);
-    expect(before.links[0].points.at(-1)).toEqual(before.blocks[0].ports[0].at);
-    const after = sheetGeometry(doc(101.6), view(boards));
-    expect(after.links[0].points.at(-1)).toEqual(after.blocks[0].ports[0].at);
-    expect(after.links[0].points[0]).toEqual(pin.end);
-    for (const link of after.links) {
-      for (let i = 1; i < link.points.length; i += 1) {
-        const [p, q] = [link.points[i - 1], link.points[i]];
-        expect(p.x === q.x || p.y === q.y).toBe(true);
-      }
-    }
-  });
-
-  it("faces each port with no stored side towards what it binds, and seats an unplaced block between its ends", () => {
-    // eps's pin sits left of obc's: the default (first left) would wrap e1 round the block.
+    const conn: ViewConnection = {
+      id: "link1",
+      kind: "logical",
+      a: { occ: "obc", conn: "J1", subport: "sp1" },
+      b: { occ: "eps", conn: "J1" },
+      status: "mapped",
+      basis: "net-match",
+      pair: null,
+      pins: [],
+      unpaired: [],
+      allocation: { status: "routed", wiredPins: 2, totalPins: 2, harnessIds: ["h1"], estimatedOdMm: 3.2 },
+    };
     const g = sheetGeometry({
-      layout: { obc: { x: 127, y: 50.8 }, eps: { x: 25.4, y: 50.8 } },
-      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
-    }, view(boards));
-    const block = g.blocks[0];
-    expect(Object.fromEntries(block.ports.map((p) => [p.end, p.side]))).toEqual({ e1: "right", e2: "left" });
-    const [obc, eps] = g.items;
-    const ends = [obc, eps].map((i) => i.pins[0].end.x);
-    expect(block.x).toBeGreaterThan(Math.min(...ends));
-    expect(block.x + block.w).toBeLessThan(Math.max(...ends));
-    for (const item of g.items) {
-      const apart = block.x + block.w <= item.x || item.x + item.w <= block.x || block.y + block.h <= item.y || item.y + item.h <= block.y;
-      expect(apart).toBe(true);
-    }
-    expect(g.links.every((l) => !l.blocked)).toBe(true);
+      layout,
+      subports: [{ id: "sp1", occ: "obc", conn: "J1", name: "UART", pins: ["1", "2"] }],
+    }, view([detailed("obc"), detailed("eps")], [conn]));
+    const branch = g.groups.find((gr) => gr.id === "sp1")!;
+    expect(branch).toBeDefined();
+    expect(g.wires[0].points[0]).toEqual(branch.tip);
+    expect(g.wires[0].allocationStatus).toBe("routed");
   });
 
-  it("keeps a block the author placed where it is", () => {
-    const g = sheetGeometry({
-      layout: { obc: { x: 127, y: 50.8 }, eps: { x: 25.4, y: 50.8 }, h1: { x: 200, y: 100 } },
-      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }])],
-    }, view(boards));
-    expect([g.blocks[0].x, g.blocks[0].y]).toEqual([200, 100]);
-    expect(g.blocks[0].ports.every((p) => p.side === "left")).toBe(true);
-  });
-
-  it("keeps a link's dragged turn and starts it at the export label when the binding is exported", () => {
-    const g = sheetGeometry({
-      layout: { ...layout, h1: { x: 76.2, y: 25.4 }, "h1/e1": { turnX: 63.5 } },
-      exports: [{ id: "x1", name: "BUS", end: { occ: "obc", conn: "J1" } }],
-      harnesses: [harness([{ id: "e1", occ: "obc", conn: "J1" }])],
-    }, view(boards));
-    const label = g.labels[0];
-    expect(g.links[0].points[0]).toEqual({ x: label.at.x + label.w, y: label.at.y });
-    expect(g.links[0].turnX).toBe(63.5);
-    expect(wireHandleAt(g, { x: 63.5, y: (g.links[0].points[0].y + g.links[0].points.at(-1)!.y) / 2 })?.id).toBe("h1/e1");
-  });
-
-  it("draws a resized block at its stored size, never smaller than its ports need, and finds its corner", () => {
-    const at = { x: 76.2, y: 25.4 };
-    const ends = [{ id: "e1", occ: "obc", conn: "J1" }, { id: "e2", occ: "eps", conn: "J1" }];
-    const auto = sheetGeometry({ layout: { ...layout, h1: at }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
-    const big = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 50.8, h: 30.48 } }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
-    expect([big.w, big.h]).toEqual([50.8, 30.48]);
-    expect(big.ports.filter((p) => p.side === "right").every((p) => p.at.x === big.x + 50.8)).toBe(true);
-    const small = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 1.27, h: 1.27 } }, harnesses: [harness(ends)] }, view(boards)).blocks[0];
-    expect([small.w, small.h]).toEqual([auto.w, auto.h]);
-    const g = sheetGeometry({ layout: { ...layout, h1: { ...at, w: 50.8, h: 30.48 } }, harnesses: [harness(ends)] }, view(boards));
-    expect(resizeAt(g, { x: big.x + big.w + 0.5, y: big.y + big.h - 0.5 })?.id).toBe("h1");
-    expect(resizeAt(g, { x: big.x + big.w / 2, y: big.y + big.h })).toBeNull();
+  it("keeps a logical link's dragged turn handle", () => {
+    const conn: ViewConnection = {
+      id: "link1",
+      kind: "logical",
+      a: { occ: "obc", conn: "J1" },
+      b: { occ: "eps", conn: "J1" },
+      status: "mapped",
+      basis: "net-match",
+      pair: null,
+      pins: [],
+      unpaired: [],
+    };
+    const g = sheetGeometry({ layout: { ...layout, link1: { turnX: 63.5 } } }, view(boards, [conn]));
+    expect(g.wires[0].turnX).toBe(63.5);
   });
 });
 

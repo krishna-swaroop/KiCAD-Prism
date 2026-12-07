@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRightFromLine, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Network, Plus, Tag,
+  ArrowLeft, ArrowRightFromLine, CheckCheck, GitPullRequestArrow, Link2, MousePointer2, Network, Plus, Tag,
   UnfoldVertical, Unplug,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,14 +19,13 @@ import type { User } from "@/types/auth";
 import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
-  applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
-  resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemRecord, type SystemView,
+  applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newLogicalConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
+  realizeLogicalOps, resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemRecord, type SystemView, type ViewConnection,
 } from "./api";
 import { HarnessDesigner } from "./harness/harness-designer";
 import { HarnessInspector } from "./harness/harness-inspector";
 import { useHarnessHistory } from "./harness/history";
 import { PageTabs, useHarnessTabs } from "./harness/harness-tabs";
-import { addPortOps, bindOps, newBlockOps } from "./harness/ops";
 import { bindTargets } from "./harness/end-binding";
 import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
@@ -53,7 +52,7 @@ function Count({ label, value, tone, onClick }: { label: string; value: number |
 const TOOLS: { tool: SheetTool; title: string; label: string; icon: typeof Plus; edits: boolean }[] = [
   { tool: "select", title: "Select (Esc)", label: "Select", icon: MousePointer2, edits: false },
   { tool: "mate", title: "Mate B2B (M)", label: "Mate", icon: Unplug, edits: true },
-  { tool: "harness", title: "Harness (W)", label: "Harness", icon: Cable, edits: true },
+  { tool: "link", title: "Logical Link (W)", label: "Link", icon: Link2, edits: true },
   { tool: "unfold", title: "Unfold (U)", label: "Unfold", icon: UnfoldVertical, edits: true },
   { tool: "export", title: "Export (H)", label: "Export", icon: ArrowRightFromLine, edits: true },
   { tool: "add", title: "Add (A)", label: "Add", icon: Plus, edits: true },
@@ -172,7 +171,7 @@ function deleteTargetOf(record: SystemRecord, targetId: string): ConfirmDeleteSt
   return op ? { op } : null;
 }
 
-function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs, activeTab, canEdit, canPair, drawn, releases, icd, historyApply, onApply, onSelect, onOpenHarness, onCloseTrace, onPairOffered }: {
+function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs, activeTab, canEdit, canPair, drawn, releases, icd, historyApply, onApply, onSelect, onOpenHarness, onRouteIn3d, onCloseTrace, onPairOffered }: {
   systemId: string;
   record: SystemRecord;
   view: SystemView | undefined;
@@ -189,6 +188,7 @@ function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
   onSelect: (id: string | null) => void;
   onOpenHarness: (id: string) => void;
+  onRouteIn3d: (connection: ViewConnection) => void;
   onCloseTrace: () => void;
   onPairOffered: () => void;
 }) {
@@ -213,6 +213,7 @@ function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs
   return (
     <SystemProperties system={record} view={view} selected={selected} onSelect={onSelect}
       onOpenHarness={onOpenHarness}
+      onRouteIn3d={onRouteIn3d}
       canEdit={canEdit} onApply={onApply} canPair={canPair} offerPair={drawn}
       onPairOffered={onPairOffered}
       onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
@@ -334,6 +335,82 @@ function SystemHeader({ record, view, sceneActive, unambiguous, changeCount, can
   );
 }
 
+function SystemWorkspacePane({ record, view, selected, tool, canEdit, placing, harnessTabs, activeTab, history, sheetHistory, findOpen, fitRequest, onSelect, onSetSelected, onApply, onPlace, onMate, onLink, onGroup, onExport, onFindOpenChange, onRequestFit, onPickTool, onArrange, onDeleteItem }: {
+  record: SystemRecord;
+  view: SystemView | undefined;
+  selected: string | null;
+  tool: SheetTool;
+  canEdit: boolean;
+  placing: SystemAddable | null;
+  harnessTabs: ReturnType<typeof useHarnessTabs>;
+  activeTab: string | null;
+  history: ReturnType<typeof useHarnessHistory>;
+  sheetHistory: ReturnType<typeof useSheetHistory>;
+  findOpen: boolean;
+  fitRequest: number;
+  onSelect: (id: string | null) => void;
+  onSetSelected: (id: string | null) => void;
+  onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  onPlace: (at: { x: number; y: number }) => Promise<void>;
+  onMate: (a: SheetPin, b: SheetPin) => Promise<void>;
+  onLink: (a: ConnectionEnd, b: ConnectionEnd) => Promise<void>;
+  onGroup: (occ: string, conn: string, pins: string[], name: string) => Promise<boolean>;
+  onExport: (end: ConnectionEnd, name: string) => Promise<boolean>;
+  onFindOpenChange: (open: boolean) => void;
+  onRequestFit: () => void;
+  onPickTool: (tool: SheetTool) => void;
+  onArrange: () => Promise<void>;
+  onDeleteItem: (id: string) => void;
+}) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PageTabs record={record} tabs={harnessTabs} />
+      {harnessTabs.sceneOpened ? (
+        <System3d record={record} view={view} selected={selected} onSelect={onSetSelected} canEdit={canEdit} onApply={onApply}
+          hidden={!harnessTabs.scene} />
+      ) : null}
+      {harnessTabs.scene ? null : activeTab ? (
+        <HarnessDesigner key={activeTab} record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={onSetSelected} history={history}
+          onBack={() => harnessTabs.show(null)} />
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <SystemSheet
+            record={record}
+            view={view}
+            selected={selected}
+            onSelect={onSelect}
+            tool={tool}
+            canEdit={canEdit}
+            onPlace={placing ? (at) => void onPlace(at) : null}
+            placingName={placing?.name ?? null}
+            onMove={(id, at) => void sheetHistory.apply(moveOps(record.document, { [id]: at }))}
+            onResize={(id, size) => void sheetHistory.apply(resizeOps(record.document, id, size))}
+            onReshape={(id, shape) => void sheetHistory.apply(reshapeOps(record.document, id, shape))}
+            onMate={(a, b) => void onMate(a, b)}
+            onLink={(a, b) => void onLink(a, b)}
+            onUnfold={(occ, conn) => void sheetHistory.apply(unfoldOps(record.document, occ, conn))}
+            onGroup={onGroup}
+            onSetSubportPins={(id, pins) => void sheetHistory.apply([{ op: "set-subport-pins", id, pins }])}
+            onExport={onExport}
+            findOpen={findOpen}
+            onFindOpenChange={onFindOpenChange}
+            fitRequest={fitRequest}
+            canUndo={sheetHistory.canUndo}
+            canRedo={sheetHistory.canRedo}
+            onUndo={sheetHistory.undo}
+            onRedo={sheetHistory.redo}
+            onRequestFit={onRequestFit}
+            onOpenAdd={() => onPickTool("add")}
+            onDeleteItem={onDeleteItem}
+            onCancelTool={() => onPickTool("select")}
+          />
+          <SheetTools tool={tool} canEdit={canEdit} onPick={onPickTool} onArrange={onArrange} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
   // Keying the inner page by systemId resets all transient UI state cleanly on route navigation.
@@ -451,7 +528,7 @@ function SystemPageInner({ systemId, user }: { systemId: string; user: User | nu
     { combo: "mod+shift+z", handler: sheetHistory.redo },
     { combo: "mod+y", handler: sheetHistory.redo },
     { combo: "m", handler: () => pick("mate") },
-    { combo: "w", handler: () => pick("harness") },
+    { combo: "w", handler: () => pick("link") },
     { combo: "a", handler: () => pick("add") },
     { combo: "u", handler: () => pick("unfold") },
     { combo: "h", handler: () => pick("export") },
@@ -481,10 +558,36 @@ function SystemPageInner({ systemId, user }: { systemId: string; user: User | nu
     }
   };
 
-  const addHarness = async (at: { x: number; y: number }) => {
+  const link = async (a: ConnectionEnd, b: ConnectionEnd) => {
     if (!record) return;
-    const made = newBlockOps(record.document, at);
-    if (await apply(made.ops)) setSelected(made.id);
+    const id = newLogicalConnectionId(usedIds(record.document));
+    const endOf = (e: ConnectionEnd) => (e.subport ? { occ: e.occ, conn: e.conn, subport: e.subport } : { occ: e.occ, conn: e.conn });
+    const op = { op: "connect", id, kind: "logical", a: endOf(a), b: endOf(b) };
+    if (await sheetHistory.apply([op])) {
+      setSelected(id);
+    }
+  };
+
+  const routeIn3d = async (connection: ViewConnection) => {
+    if (!record) return;
+    const alloc = connection.allocation;
+    if (alloc?.status === "routed" && alloc.harnessIds[0]) {
+      const hid = alloc.harnessIds[0];
+      const h = (record.document.harnesses ?? []).find((x) => x.id === hid);
+      const firstBundle = h?.bundles[0]?.id;
+      harnessTabs.showScene();
+      setSelected(firstBundle ? `${hid}/${firstBundle}` : hid);
+      return;
+    }
+    if (!canEdit) return;
+    const realized = realizeLogicalOps(record.document, connection);
+    if (realized.ops.length > 0) {
+      const ok = await apply(realized.ops);
+      if (!ok) return;
+      toast.success(`Created ${realized.harnessId} from ${connection.id} — ready to route in 3D`);
+    }
+    harnessTabs.showScene();
+    setSelected(realized.bundleId ? `${realized.harnessId}/${realized.bundleId}` : realized.harnessId);
   };
 
   const group = async (occ: string, conn: string, pins: string[], name: string) => {
@@ -532,60 +635,33 @@ function SystemPageInner({ systemId, user }: { systemId: string; user: User | nu
         <p className="p-6 text-sm text-destructive">{system.error.message}</p>
       ) : record ? (
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <PageTabs record={record} tabs={harnessTabs} />
-            {harnessTabs.sceneOpened ? (
-              <System3d record={record} view={view.data} selected={selected} onSelect={setSelected} canEdit={canEdit} onApply={apply}
-                hidden={!harnessTabs.scene} />
-            ) : null}
-            {harnessTabs.scene ? null : activeTab ? (
-              <HarnessDesigner key={activeTab} record={record} tabs={harnessTabs} canEdit={canEdit} onSelect={setSelected} history={history}
-                onBack={() => harnessTabs.show(null)} />
-            ) : (
-              <div className="flex min-h-0 min-w-0 flex-1">
-                <SystemSheet
-                  record={record}
-                  view={view.data}
-                  selected={selected}
-                  onSelect={select}
-                  tool={tool}
-                  canEdit={canEdit}
-                  onPlace={placing ? (at) => void place(at) : null}
-                  placingName={placing?.name ?? null}
-                  onMove={(id, at) => void sheetHistory.apply(moveOps(record.document, { [id]: at }))}
-                  onResize={(id, size) => void sheetHistory.apply(resizeOps(record.document, id, size))}
-                  onReshape={(id, shape) => void sheetHistory.apply(reshapeOps(record.document, id, shape))}
-                  onMate={(a, b) => void mate(a, b)}
-                  onAddHarness={(at) => void addHarness(at)}
-                  onAddPort={(id, side) => {
-                    const h = harnessOf(id);
-                    if (h) void sheetHistory.apply(addPortOps(h, side));
-                  }}
-                  onBind={(id, end, source) => {
-                    const h = harnessOf(id);
-                    if (h) void sheetHistory.apply(bindOps(h, end, source)).then((done) => done && setSelected(`${id}/${end}`));
-                  }}
-                  onOpenHarness={openHarness}
-                  onUnfold={(occ, conn) => void sheetHistory.apply(unfoldOps(record.document, occ, conn))}
-                  onGroup={group}
-                  onSetSubportPins={(id, pins) => void sheetHistory.apply([{ op: "set-subport-pins", id, pins }])}
-                  onExport={exportEnd}
-                  findOpen={findOpen}
-                  onFindOpenChange={setFindOpen}
-                  fitRequest={fitRequest}
-                  canUndo={sheetHistory.canUndo}
-                  canRedo={sheetHistory.canRedo}
-                  onUndo={sheetHistory.undo}
-                  onRedo={sheetHistory.redo}
-                  onRequestFit={() => setFitRequest((n) => n + 1)}
-                  onOpenAdd={() => pick("add")}
-                  onDeleteItem={removeById}
-                  onCancelTool={() => pick("select")}
-                />
-                <SheetTools tool={tool} canEdit={canEdit} onPick={pick} onArrange={arrange} />
-              </div>
-            )}
-          </div>
+          <SystemWorkspacePane
+            record={record}
+            view={view.data}
+            selected={selected}
+            tool={tool}
+            canEdit={canEdit}
+            placing={placing}
+            harnessTabs={harnessTabs}
+            activeTab={activeTab}
+            history={history}
+            sheetHistory={sheetHistory}
+            findOpen={findOpen}
+            fitRequest={fitRequest}
+            onSelect={select}
+            onSetSelected={setSelected}
+            onApply={apply}
+            onPlace={place}
+            onMate={mate}
+            onLink={link}
+            onGroup={group}
+            onExport={exportEnd}
+            onFindOpenChange={setFindOpen}
+            onRequestFit={() => setFitRequest((n) => n + 1)}
+            onPickTool={pick}
+            onArrange={arrange}
+            onDeleteItem={removeById}
+          />
           <SystemRightRail
             systemId={systemId}
             record={record}
@@ -603,6 +679,7 @@ function SystemPageInner({ systemId, user }: { systemId: string; user: User | nu
             onApply={apply}
             onSelect={select}
             onOpenHarness={openHarness}
+            onRouteIn3d={(c) => void routeIn3d(c)}
             onCloseTrace={() => setTraced(null)}
             onPairOffered={clearDrawn}
           />
