@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewFinding, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { endPins, offNet, sectionStrands, type DescriptorStrand } from "./strands";
 /** The viewer's colour for a bundle with no covering (harness-descriptor.js DEFAULT_HARNESS_COLOR). */
@@ -96,8 +96,13 @@ export interface DescriptorHarness {
     /** Its wires, drawn one tube each in place of the bundle tube (F21). */
     strands?: DescriptorStrand[];
     /** The anchors and waypoints the viewer derives rounded tube samples from (tube-path.js). */
-    pathMm?: Vec3[]; normals?: [Vec3 | null, Vec3 | null] }[];
+    pathMm?: Vec3[]; normals?: [Vec3 | null, Vec3 | null];
+    /** Straight connector exit stub length, mm. */
+    exitMm?: number;
+    /** Minimum allowable bend radius (mm) for live crimson MBR violation arc overlays. */
+    minBendRadiusMm?: number }[];
   handles: { id: string; kind: "waypoint" | "branch-point"; positionMm: [number, number, number]; selected: boolean }[];
+  flags?: { id: string; kind: "bend" | "clearance"; atMm: Vec3; label: string }[];
 }
 
 export interface SystemSceneDescriptor {
@@ -162,23 +167,50 @@ export function isMovable(body: SceneBody): boolean {
   return body.path.length <= 1 && body.source !== "mate";
 }
 
+export interface HarnessDescriptorOptions {
+  /** Override connector exit stub length (mm) for tube preview. */
+  exitMm?: number;
+  /** Open system findings used to render 3D collision & bend-radius warning flags. */
+  findings?: ViewFinding[];
+}
+
+function midpointOf(path: Vec3[]): Vec3 {
+  if (path.length === 0) return [0, 0, 0];
+  if (path.length === 1) return path[0];
+  const mid = Math.floor(path.length / 2);
+  if (path.length % 2 === 1) return path[mid];
+  const [a, b] = [path[mid - 1], path[mid]];
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+}
+
 /**
  * Each harness's bundles with a known polyline as tubes, their waypoints and placed breakouts as handles.
  * `bodyOf` names the drawn body of an occurrence, so a tube end knows what it hangs on.
  */
 export function harnessDescriptors(view: ViewHarness[], document: DocumentHarness[], selected: string | null,
   bodyOf: (occurrence: string) => string | null = () => null,
-  lit: { bundles: ReadonlyMap<string, Rgba>; wires?: ReadonlyMap<string, Rgba> } | null = null): DescriptorHarness[] {
+  lit: { bundles: ReadonlyMap<string, Rgba>; wires?: ReadonlyMap<string, Rgba> } | null = null,
+  options: HarnessDescriptorOptions = {}): DescriptorHarness[] {
   const out: DescriptorHarness[] = [];
   const docs = new Map(document.map((d) => [d.id, d]));
+  const { exitMm } = options;
+  const collidingItems = new Set<string>();
+  const bendErrorItems = new Set<string>();
+  for (const f of options.findings ?? []) {
+    if (f.accepted || f.severity === "info") continue;
+    if (f.code === "harness.route-collides") for (const item of f.items) collidingItems.add(item);
+    else if (f.code === "harness.bend-radius") for (const item of f.items) bendErrorItems.add(item);
+  }
   for (const h of view) {
     const doc = docs.get(h.id);
     const segments: DescriptorHarness["segments"] = [];
     const handles: DescriptorHarness["handles"] = [];
+    const flags: NonNullable<DescriptorHarness["flags"]> = [];
     const normals = new Map(h.ends.map((e) => [e.id, e.pose?.normal ?? null]));
     const bodies = new Map(h.ends.map((e) => [e.id, bodyOf(e.occ)]));
     const wires = new Map(h.wires.map((w) => [w.id, w]));
     const pins = endPins(h.ends);
+    const bendRatio = doc?.defaults?.bendRatio ?? 6;
     const litWires = lit ? new Map<string, Rgba>() : null;
     if (litWires && lit?.wires) {
       for (const w of h.wires) {
@@ -195,13 +227,35 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       const ends: [Vec3 | null, Vec3 | null] = [normals.get(bundle.a) ?? null, normals.get(bundle.b) ?? null];
       const covering = bundle.covering ?? doc?.bundles.find((b) => b.id === bundle.id)?.covering;
       // A bundle carrying a tracked net takes its colour, keeping its covering's pattern.
-      const look = coveringLook(covering, bundle.section?.packedMm);
-      if (lit) look.color = lit.bundles.get(`${h.id}/${bundle.id}`) ?? offNet(look.color ?? BUNDLE_COLOR);
+      const section = bundle.section;
+      const packedMm = section?.packedMm;
+      const look = coveringLook(covering, packedMm);
+      const bundleKey = `${h.id}/${bundle.id}`;
+      const hasCollision = collidingItems.has(bundleKey);
+      const hasBendError = bendErrorItems.has(bundleKey);
+      if (lit) look.color = lit.bundles.get(bundleKey) ?? offNet(look.color ?? BUNDLE_COLOR);
+      else if (hasCollision) look.color = [0.88, 0.2, 0.22, 1];
       // Uncovered with a known section: each wire draws, the tracked net's wires lit.
-      const strands = !covering && bundle.section ? sectionStrands(bundle.section, wires, litWires,
+      const strands = !covering && section ? sectionStrands(section, wires, litWires,
         [pins.get(bundle.a) ?? null, pins.get(bundle.b) ?? null]) : undefined;
-      segments.push({ id: bundle.id, ...look, ...(strands ? { strands } : {}), pathMm: path, normals: ends,
-        selected: selected === `${h.id}/${bundle.id}`, ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null] });
+      const odMm = packedMm && packedMm > 0 ? packedMm : look.radiusMm * 2;
+      const minBendRadiusMm = Math.round(odMm * bendRatio * 10) / 10;
+      segments.push({
+        id: bundle.id,
+        ...look,
+        ...(strands ? { strands } : {}),
+        pathMm: path,
+        normals: ends,
+        ...(exitMm != null ? { exitMm } : {}),
+        minBendRadiusMm,
+        selected: selected === bundleKey,
+        ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null],
+      });
+      if (hasCollision) {
+        flags.push({ id: `${bundle.id}:clash`, kind: "clearance", atMm: midpointOf(path), label: "Clash" });
+      } else if (hasBendError) {
+        flags.push({ id: `${bundle.id}:bend`, kind: "bend", atMm: midpointOf(path), label: "MBR" });
+      }
       points.slice(1, -1).forEach((at, index) => {
         const id = waypointId(bundle.id, index);
         handles.push({ id, kind: "waypoint", positionMm: at, selected: selected === `${h.id}/${id}` });
@@ -213,7 +267,9 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
       if (!at) continue;
       handles.push({ id: node.id, kind: "branch-point", positionMm: at, selected: selected === `${h.id}/${node.id}` });
     }
-    if (segments.length > 0 || handles.length > 0) out.push({ harness: h.id, segments, handles });
+    if (segments.length > 0 || handles.length > 0) {
+      out.push({ harness: h.id, segments, handles, ...(flags.length ? { flags } : {}) });
+    }
   }
   return out;
 }

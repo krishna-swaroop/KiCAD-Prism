@@ -66,6 +66,34 @@ export function insertWaypointOps(harness: DocumentHarness | undefined, harnessI
   return setRoute(harnessId, bundle, route);
 }
 
+/**
+ * NX-style surface-offset click-to-route: places a new waypoint at `to` on `bundle`.
+ * Starts a clean route on the first click if the bundle is unrouted, or inserts into
+ * the geometrically nearest segment of the current polyline. Returns the op batch and
+ * the index of the newly inserted waypoint so the 3D X/Y/Z gizmo can focus it.
+ */
+export function appendSurfaceWaypointOps(
+  harness: DocumentHarness | undefined,
+  harnessId: string,
+  bundle: string,
+  polyline: readonly Vec[],
+  to: Vec,
+): { ops: Op[]; index: number } {
+  const stored = routeOf(harness, bundle);
+  const pt = point(to);
+  if (stored.length === 0) {
+    return { ops: setRoute(harnessId, bundle, [pt]), index: 0 };
+  }
+  const anchors = polyline.length >= 2
+    ? [polyline[0], ...stored.map((p): Vec => [p.x, p.y, p.z]), polyline[polyline.length - 1]]
+    : stored.map((p): Vec => [p.x, p.y, p.z]);
+  const seg = nearestSegment(anchors, to);
+  const insertAt = Math.max(0, Math.min(stored.length, seg));
+  const next = [...stored];
+  next.splice(insertAt, 0, pt);
+  return { ops: setRoute(harnessId, bundle, next), index: insertAt };
+}
+
 /** Waypoint `index` taken out of the route. */
 export function removeWaypointOps(harness: DocumentHarness | undefined, harnessId: string, bundle: string,
   index: number): Op[] {

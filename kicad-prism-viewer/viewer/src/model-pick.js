@@ -67,12 +67,12 @@ function direction(m, d) {
   return [0, 1, 2].map((r) => m[r] * d[0] + m[4 + r] * d[1] + m[8 + r] * d[2]);
 }
 
-function hitsBox(origin, dir, b) {
+function hitsBoxDistance(origin, dir, b) {
   let near = -Infinity;
   let far = Infinity;
   for (let k = 0; k < 3; k += 1) {
     if (Math.abs(dir[k]) < 1e-15) {
-      if (origin[k] < b[k] || origin[k] > b[k + 3]) return false;
+      if (origin[k] < b[k] || origin[k] > b[k + 3]) return null;
       continue;
     }
     const a = (b[k] - origin[k]) / dir[k];
@@ -80,41 +80,219 @@ function hitsBox(origin, dir, b) {
     near = Math.max(near, Math.min(a, c));
     far = Math.min(far, Math.max(a, c));
   }
-  return far >= Math.max(near, 0);
+  if (far < Math.max(near, 0)) return null;
+  return near > 0 ? near : 0;
+}
+
+function hitsBox(origin, dir, b) {
+  return hitsBoxDistance(origin, dir, b) !== null;
+}
+
+const BVH_THRESHOLD = 48;
+const BVH_LEAF = 8;
+const bvhCache = new WeakMap();
+
+/** Build a lightweight midpoint-split AABB-BVH over a primitive's triangles for 60 FPS hover picking. */
+function primitiveBvh(primitive) {
+  if (bvhCache.has(primitive)) return bvhCache.get(primitive);
+  const p = primitive.position;
+  const indices = primitive.indices;
+  const triCount = Math.floor((indices ? indices.length : p.length / 3) / 3);
+  if (triCount <= BVH_THRESHOLD) {
+    bvhCache.set(primitive, null);
+    return null;
+  }
+  const order = new Uint32Array(triCount);
+  const centroids = new Float32Array(triCount * 3);
+  const triBounds = new Float32Array(triCount * 6);
+  for (let t = 0; t < triCount; t += 1) {
+    order[t] = t;
+    const i0 = (indices ? indices[t * 3] : t * 3) * 3;
+    const i1 = (indices ? indices[t * 3 + 1] : t * 3 + 1) * 3;
+    const i2 = (indices ? indices[t * 3 + 2] : t * 3 + 2) * 3;
+    for (let k = 0; k < 3; k += 1) {
+      const a = p[i0 + k];
+      const b = p[i1 + k];
+      const c = p[i2 + k];
+      triBounds[t * 6 + k] = Math.min(a, b, c);
+      triBounds[t * 6 + k + 3] = Math.max(a, b, c);
+      centroids[t * 3 + k] = (a + b + c) / 3;
+    }
+  }
+  const build = (start, end) => {
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const cMin = [Infinity, Infinity, Infinity];
+    const cMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = start; i < end; i += 1) {
+      const t = order[i];
+      for (let k = 0; k < 3; k += 1) {
+        if (triBounds[t * 6 + k] < box[k]) box[k] = triBounds[t * 6 + k];
+        if (triBounds[t * 6 + k + 3] > box[k + 3]) box[k + 3] = triBounds[t * 6 + k + 3];
+        const c = centroids[t * 3 + k];
+        if (c < cMin[k]) cMin[k] = c;
+        if (c > cMax[k]) cMax[k] = c;
+      }
+    }
+    if (end - start <= BVH_LEAF) return { box, start, end };
+    let axis = 0;
+    let span = cMax[0] - cMin[0];
+    if (cMax[1] - cMin[1] > span) { axis = 1; span = cMax[1] - cMin[1]; }
+    if (cMax[2] - cMin[2] > span) { axis = 2; span = cMax[2] - cMin[2]; }
+    if (span < 1e-12) return { box, start, end };
+    const midVal = (cMin[axis] + cMax[axis]) * 0.5;
+    let left = start;
+    let right = end - 1;
+    while (left <= right) {
+      if (centroids[order[left] * 3 + axis] < midVal) left += 1;
+      else {
+        const tmp = order[left];
+        order[left] = order[right];
+        order[right] = tmp;
+        right -= 1;
+      }
+    }
+    if (left === start || left === end) left = (start + end) >> 1;
+    return { box, left: build(start, left), right: build(left, end) };
+  };
+  const bvh = { order, root: build(0, triCount) };
+  bvhCache.set(primitive, bvh);
+  return bvh;
+}
+
+function testTriangle(p, indices, triIndex, origin, dir, best) {
+  const base = triIndex * 3;
+  const a = (indices ? indices[base] : base) * 3;
+  const b = (indices ? indices[base + 1] : base + 1) * 3;
+  const c = (indices ? indices[base + 2] : base + 2) * 3;
+  const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
+  const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+  const h = cross(dir, e2);
+  const det = dot(e1, h);
+  if (Math.abs(det) < 1e-18) return best;
+  const s = [origin[0] - p[a], origin[1] - p[a + 1], origin[2] - p[a + 2]];
+  const u = dot(s, h) / det;
+  if (u < 0 || u > 1) return best;
+  const q = cross(s, e1);
+  const v = dot(dir, q) / det;
+  if (v < 0 || u + v > 1) return best;
+  const t = dot(e2, q) / det;
+  if (t > 1e-12 && (!best || t < best.t)) return { t, normal: cross(e1, e2) };
+  return best;
 }
 
 /**
  * The nearest triangle a local-space ray meets (Möller–Trumbore), as the ray parameter and the
  * triangle's geometric normal; null without a hit. Primitives are `loadGltf`'s: `position`, `indices`
- * (or none: a triangle list), `bounds`.
+ * (or none: a triangle list), `bounds`. Large primitives automatically use a cached AABB-BVH.
  */
 export function rayTriangles(primitives, origin, dir) {
   let best = null;
   for (const primitive of primitives) {
-    if (primitive.bounds && !hitsBox(origin, dir, primitive.bounds)) continue;
+    if (primitive.bounds) {
+      const boxT = hitsBoxDistance(origin, dir, primitive.bounds);
+      if (boxT === null || (best && boxT >= best.t)) continue;
+    }
     const p = primitive.position;
     const indices = primitive.indices;
-    const count = indices ? indices.length : p.length / 3;
-    for (let i = 0; i + 2 < count; i += 3) {
-      const a = (indices ? indices[i] : i) * 3;
-      const b = (indices ? indices[i + 1] : i + 1) * 3;
-      const c = (indices ? indices[i + 2] : i + 2) * 3;
-      const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
-      const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
-      const h = cross(dir, e2);
-      const det = dot(e1, h);
-      if (Math.abs(det) < 1e-18) continue;
-      const s = [origin[0] - p[a], origin[1] - p[a + 1], origin[2] - p[a + 2]];
-      const u = dot(s, h) / det;
-      if (u < 0 || u > 1) continue;
-      const q = cross(s, e1);
-      const v = dot(dir, q) / det;
-      if (v < 0 || u + v > 1) continue;
-      const t = dot(e2, q) / det;
-      if (t > 1e-12 && (!best || t < best.t)) best = { t, normal: cross(e1, e2) };
+    const bvh = primitiveBvh(primitive);
+    if (bvh) {
+      const stack = [bvh.root];
+      while (stack.length) {
+        const node = stack.pop();
+        const boxT = hitsBoxDistance(origin, dir, node.box);
+        if (boxT === null || (best && boxT >= best.t)) continue;
+        if (node.left) {
+          const tL = hitsBoxDistance(origin, dir, node.left.box);
+          const tR = hitsBoxDistance(origin, dir, node.right.box);
+          if (tL !== null && tR !== null) {
+            if (tL < tR) { stack.push(node.right, node.left); }
+            else { stack.push(node.left, node.right); }
+          } else if (tL !== null) stack.push(node.left);
+          else if (tR !== null) stack.push(node.right);
+        } else {
+          for (let i = node.start; i < node.end; i += 1) {
+            best = testTriangle(p, indices, bvh.order[i], origin, dir, best);
+          }
+        }
+      }
+      continue;
+    }
+    const count = Math.floor((indices ? indices.length : p.length / 3) / 3);
+    for (let t = 0; t < count; t += 1) {
+      best = testTriangle(p, indices, t, origin, dir, best);
     }
   }
   return best;
+}
+
+function rayBoxFace(origin, dir, b) {
+  let near = -Infinity;
+  let far = Infinity;
+  let nearAxis = 0;
+  let nearSign = 1;
+  let farAxis = 0;
+  let farSign = 1;
+  for (let k = 0; k < 3; k += 1) {
+    if (Math.abs(dir[k]) < 1e-15) {
+      if (origin[k] < b[k] || origin[k] > b[k + 3]) return null;
+      continue;
+    }
+    const t0 = (b[k] - origin[k]) / dir[k];
+    const t1 = (b[k + 3] - origin[k]) / dir[k];
+    const lo = t0 <= t1 ? t0 : t1;
+    const hi = t0 <= t1 ? t1 : t0;
+    const loSign = t0 <= t1 ? -1 : 1;
+    const hiSign = t0 <= t1 ? 1 : -1;
+    if (lo > near) { near = lo; nearAxis = k; nearSign = loSign; }
+    if (hi < far) { far = hi; farAxis = k; farSign = hiSign; }
+  }
+  if (far < Math.max(near, 1e-12)) return null;
+  const hitT = near > 1e-12 ? near : far;
+  const axis = near > 1e-12 ? nearAxis : farAxis;
+  const sign = near > 1e-12 ? nearSign : farSign;
+  const normal = [0, 0, 0];
+  normal[axis] = sign;
+  return { t: hitT, normal };
+}
+
+/**
+ * Where a world ray meets the nearest oriented bounding box (`{key, matrix, bounds}`,
+ * matrix: local space → world, column-major): `{key, point, normal}` in world space,
+ * with unit normal facing the camera; null when nothing is hit.
+ */
+export function boxSurfaceHit(boxes, ray) {
+  let best = null;
+  for (const box of boxes) {
+    if (!box?.bounds || box.bounds.length < 6) continue;
+    const inverse = invert4(box.matrix);
+    if (!inverse) continue;
+    const origin = point(inverse, ray.origin);
+    const dir = direction(inverse, ray.direction);
+    const hit = rayBoxFace(origin, dir, box.bounds);
+    if (!hit) continue;
+    const world = point(box.matrix, add(origin, scale(dir, hit.t)));
+    const distance = Math.hypot(world[0] - ray.origin[0], world[1] - ray.origin[1], world[2] - ray.origin[2]);
+    if (best && distance >= best.distance) continue;
+    const transposed = [inverse[0], inverse[4], inverse[8], 0, inverse[1], inverse[5], inverse[9], 0,
+      inverse[2], inverse[6], inverse[10], 0, 0, 0, 0, 1];
+    let normal = normalize(direction(transposed, hit.normal));
+    if (dot(normal, ray.direction) > 0) normal = scale(normal, -1);
+    best = { key: box.key, point: world, normal, distance };
+  }
+  return best ? { key: best.key, point: best.point, normal: best.normal } : null;
+}
+
+/**
+ * Nearest surface hit across both GLB triangle models and oriented board boxes.
+ */
+export function anySurfaceHit(models, boxes, ray) {
+  const mHit = models.length ? surfaceHit(models, ray) : null;
+  const bHit = boxes.length ? boxSurfaceHit(boxes, ray) : null;
+  if (!mHit) return bHit;
+  if (!bHit) return mHit;
+  const dM = Math.hypot(mHit.point[0] - ray.origin[0], mHit.point[1] - ray.origin[1], mHit.point[2] - ray.origin[2]);
+  const dB = Math.hypot(bHit.point[0] - ray.origin[0], bHit.point[1] - ray.origin[1], bHit.point[2] - ray.origin[2]);
+  return dM <= dB ? mHit : bHit;
 }
 
 /**

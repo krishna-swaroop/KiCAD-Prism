@@ -4,15 +4,17 @@
 // move. Pure, so main.js only projects and dispatches.
 
 import { segmentSamples } from "./harness-descriptor.js";
+import { axisAmount, snapTo } from "./move-gizmo.js";
 import { dragInViewPlane, isDrag } from "./route-drag.js";
-import { tubeSamples } from "./tube-path.js";
+import { EXIT_MM, tubePathMetrics } from "./tube-path.js";
 
 /**
- * A pending press on a tube or handle. `target` is `{kind, id}`; `fromMm` is
- * the picked tube point or the handle's position, in world mm; `basis` is the
- * camera's `{right, up}` and `pxPerMm` the scale there.
+ * A pending press on a tube, handle, or waypoint axis arrow. `target` is `{kind, id}`;
+ * `fromMm` is the picked tube point or the handle's position, in world mm; `basis` is
+ * the camera's `{right, up}` and `pxPerMm` the scale there. Optional `axis` +
+ * `axisPxPerMm` lock the drag along one 3D world axis (X/Y/Z waypoint gizmo).
  */
-export function beginHarnessDrag({ harness, target, fromMm, startPx, basis, pxPerMm }) {
+export function beginHarnessDrag({ harness, target, fromMm, startPx, basis, pxPerMm, axis = null, axisPxPerMm = null }) {
   return {
     harness,
     target: { kind: target.kind, id: target.id },
@@ -21,6 +23,8 @@ export function beginHarnessDrag({ harness, target, fromMm, startPx, basis, pxPe
     startPx: [...startPx],
     basis: { right: [...basis.right], up: [...basis.up] },
     pxPerMm,
+    axis: axis ? [...axis] : null,
+    axisPxPerMm: axisPxPerMm ? [...axisPxPerMm] : null,
     moved: false,
   };
 }
@@ -29,17 +33,32 @@ export function beginHarnessDrag({ harness, target, fromMm, startPx, basis, pxPe
  * Advance a pending press to `nowPx`: null while it is still a click; otherwise
  * `{drag, phase}` where `phase` is `start` on the move that crosses the
  * threshold and `move` after that.
+ * Optional `options`: `{ surfacePointMm, snapMm }` — `surfacePointMm` slides the
+ * point onto a 3D surface (`Alt`-drag); `snapMm` snaps axis-locked moves.
  */
-export function advanceHarnessDrag(drag, nowPx, thresholdPx = 3) {
+export function advanceHarnessDrag(drag, nowPx, thresholdPx = 3, options = {}) {
   if (!drag) return null;
   if (!drag.moved && !isDrag(drag.startPx, nowPx, thresholdPx)) return null;
-  const pointMm = dragInViewPlane(
-    drag.fromMm,
-    nowPx[0] - drag.startPx[0],
-    nowPx[1] - drag.startPx[1],
-    drag.pxPerMm,
-    drag.basis,
-  );
+  let pointMm;
+  if (options.surfacePointMm) {
+    pointMm = [...options.surfacePointMm];
+  } else if (drag.axis && drag.axisPxPerMm) {
+    const rawMm = axisAmount([nowPx[0] - drag.startPx[0], nowPx[1] - drag.startPx[1]], drag.axisPxPerMm);
+    const amountMm = options.snapMm > 0 ? snapTo(rawMm, options.snapMm) : rawMm;
+    pointMm = [
+      drag.fromMm[0] + drag.axis[0] * amountMm,
+      drag.fromMm[1] + drag.axis[1] * amountMm,
+      drag.fromMm[2] + drag.axis[2] * amountMm,
+    ];
+  } else {
+    pointMm = dragInViewPlane(
+      drag.fromMm,
+      nowPx[0] - drag.startPx[0],
+      nowPx[1] - drag.startPx[1],
+      drag.pxPerMm,
+      drag.basis,
+    );
+  }
   return {
     drag: { ...drag, moved: true, pointMm },
     phase: drag.moved ? "move" : "start",
@@ -58,9 +77,8 @@ export function settleHarnessDrag(drag) {
 
 /**
  * The harnesses as they look mid-drag: the dragged handle at the drag point and
- * its tubes bent towards it like a rope, their far ends held. A press on a tube
- * bends it from the pressed sample; a waypoint bends its bundle; a branch point
- * pulls the ends of the tubes that meet there.
+ * its tubes bent towards it like a rope, their far ends held. Also keeps `pathMm`
+ * updated so `harnessTubes` renders live red MBR bend-violation arcs mid-drag.
  */
 export function previewHarnesses(harnesses, drag) {
   if (!drag?.moved || !Array.isArray(harnesses)) return harnesses;
@@ -70,9 +88,17 @@ export function previewHarnesses(harnesses, drag) {
   return harnesses.map((entry) => {
     if (entry?.harness !== drag.harness) return entry;
     const segments = (entry.segments ?? []).map((segment) => {
-      // With the route it was drawn from, the tube is rebuilt as the drop will store it.
+      // With the route it was drawn from, update `pathMm` so `harnessTubes` computes
+      // both rounded tube samples and live crimson MBR violation overlays.
       const path = draggedPath(segment, kind, id, segment.id === bundle, drag);
-      if (path) return { ...segment, samplesMm: tubeSamples(path, ...(segment.normals ?? [null, null])).flat() };
+      if (path) {
+        const normals = segment.normals ?? [null, null];
+        const rawExit = segment.exitMm;
+        const exitA = Array.isArray(rawExit) ? Number(rawExit[0]) : rawExit != null ? Number(rawExit) : EXIT_MM;
+        const exitB = Array.isArray(rawExit) ? Number(rawExit[1]) : rawExit != null ? Number(rawExit) : EXIT_MM;
+        const samplesMm = tubePathMetrics(path, { normalA: normals[0], normalB: normals[1], exitA, exitB }).samples.flat();
+        return { ...segment, pathMm: path, samplesMm };
+      }
       const samples = segmentSamples(segment);
       const pin = pinnedSample(samples, kind, segment.id === bundle, drag.fromMm);
       return pin == null ? segment : { ...segment, samplesMm: bent(samples, pin, offset) };
@@ -81,6 +107,31 @@ export function previewHarnesses(harnesses, drag) {
       handle.id === id && kind !== "segment" ? { ...handle, positionMm: [...drag.pointMm] } : handle);
     return { ...entry, segments, handles };
   });
+}
+
+/** Live length and minimum bend radius for the dragged bundle during preview, or null. */
+export function dragLiveMetrics(harnesses, drag) {
+  if (!drag?.moved || !Array.isArray(harnesses)) return null;
+  const entry = harnesses.find((e) => e?.harness === drag.harness);
+  if (!entry) return null;
+  const { kind, id } = drag.target;
+  const bundle = kind === "waypoint" ? String(id).slice(0, String(id).lastIndexOf(":")) : id;
+  const segment = (entry.segments ?? []).find((s) => s.id === bundle);
+  if (!segment) return null;
+  const path = draggedPath(segment, kind, id, true, drag);
+  if (!path) return null;
+  const normals = segment.normals ?? [null, null];
+  const rawExit = segment.exitMm;
+  const exitA = Array.isArray(rawExit) ? Number(rawExit[0]) : rawExit != null ? Number(rawExit) : EXIT_MM;
+  const exitB = Array.isArray(rawExit) ? Number(rawExit[1]) : rawExit != null ? Number(rawExit) : EXIT_MM;
+  const minBendRadiusMm = Number(segment.minBendRadiusMm) > 0 ? Number(segment.minBendRadiusMm) : 0;
+  const m = tubePathMetrics(path, { normalA: normals[0], normalB: normals[1], exitA, exitB, minBendRadiusMm });
+  return {
+    bundle,
+    lengthMm: Math.round(m.lengthMm * 10) / 10,
+    minBendMm: m.minRadiusMm != null ? Math.round(m.minRadiusMm * 10) / 10 : null,
+    violations: m.violations.length,
+  };
 }
 
 const END_TOLERANCE_MM = 0.5;
