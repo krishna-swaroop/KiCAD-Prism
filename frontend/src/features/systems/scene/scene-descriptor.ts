@@ -315,3 +315,16 @@ export function bodyForSelection(scene: SystemScene, selected: string | null): s
   const drawn = scene.bodies.filter((body) => body.model != null && scene.models[body.model]);
   return (drawn.find((body) => body.id === selected) ?? drawn.find((body) => sheetOccurrence(body) === selected))?.id ?? null;
 }
+
+/**
+ * Every drawn board body belonging to occurrence `occ` (itself if it is a board,
+ * or every nested board inside a package). Used for cross-board net emphasis.
+ */
+export function boardBodiesOf(scene: SystemScene, occ: string): string[] {
+  const out: string[] = [];
+  for (const body of scene.bodies) {
+    if (body.model == null || !scene.models[body.model]?.bundleUrl) continue;
+    if (body.id === occ || sheetOccurrence(body) === occ) out.push(body.id);
+  }
+  return out;
+}

@@ -23,6 +23,14 @@ describe("net tracking", () => {
     const net = systemNetOf(view, "som", "GND")!;
     expect(emphasisSet(net, (occ) => (occ === "som" ? null : `${occ}-body`))).toEqual({
       key: "net:fan/P1/1", members: [{ occurrence: "carrier-body", net: "GND" }] });
+    expect(emphasisSet(net, (occ) => (occ === "som" ? ["som/a", "som/b"] : ["carrier/main"]))).toEqual({
+      key: "net:fan/P1/1",
+      members: [
+        { occurrence: "carrier/main", net: "GND" },
+        { occurrence: "som/a", net: "GND" },
+        { occurrence: "som/b", net: "GND" },
+      ],
+    });
     expect([...bundlesOn(view, net.id)]).toEqual(["h2/b2"]);
     expect([...bundlesOn(view, "net:carrier#+5V")]).toEqual(["h2/b2", "h2/b3"]);
   });

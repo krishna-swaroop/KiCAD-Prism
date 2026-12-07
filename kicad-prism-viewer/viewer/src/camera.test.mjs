@@ -226,3 +226,20 @@ test("inActiveMotion clears before the long sub-pixel easing tail finishes", () 
   assert.equal(camera.inActiveMotion(), false);
   assert.equal(camera.settled(), false);
 });
+
+test("perspective near plane stays tight enough not to clip close foreground geometry in stacked scenes", () => {
+  const camera = new CameraController([-0.3, -0.3, 0, 0.3, 0.3, 0.3]);
+  camera.targetFocus = [0, 0, 0];
+  camera.targetDistance = 0.5;
+  camera.targetPolar = 0.85;
+  camera.snap();
+  const { back } = camera.basis();
+  const eye = camera.focus.map((v, i) => v + back[i] * camera.distance);
+  // Point 0.008 * distance (4 mm) in front of the eye — previously clipped when near was 0.01 * distance.
+  const pt = eye.map((v, i) => v - back[i] * (camera.distance * 0.008));
+  const m = camera.matrix(1200, 800, false);
+  const clipZ = m[2] * pt[0] + m[6] * pt[1] + m[10] * pt[2] + m[14];
+  const clipW = m[3] * pt[0] + m[7] * pt[1] + m[11] * pt[2] + m[15];
+  const ndcZ = clipZ / clipW;
+  assert.ok(clipW > 0 && ndcZ > 0 && ndcZ < 1, `foreground point clipped: clipW=${clipW} ndcZ=${ndcZ}`);
+});

@@ -112,9 +112,11 @@ export class CameraController {
     const eyeDistance = useOrtho ? Math.max(this.distance, this.sceneRadius * 4) : this.distance;
     const eye = add(this.focus, scale(back, eyeDistance));
     const view = lookAt(eye, this.focus, up);
+    // Reversed-Z float depth maintains precision over wide near/far ratios; keep
+    // near tight so tall stacked boards close to the camera do not clip early.
     const near = Math.max(
       this.sceneRadius * 0.00005,
-      Math.min(this.distance * 0.05, Math.max(this.distance * 0.01, this.distance - this.sceneRadius * 3.5)),
+      Math.min(this.distance * 0.005, Math.max(this.distance * 0.001, this.distance - this.sceneRadius * 3.5)),
     );
     const projection = useOrtho
       ? orthographic(
