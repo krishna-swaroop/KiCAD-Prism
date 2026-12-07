@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness } from "../api";
-import { insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps } from "./route-edit";
+import { appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps } from "./route-edit";
 
 const harness = {
   id: "h1", name: "H", ends: [], wires: [],
@@ -45,5 +45,16 @@ describe("route edits", () => {
   it("moves a breakout and keeps its rotation", () => {
     expect(moveNodeOps(harness, "h1", "n1", [1, 2, 3])).toEqual([{ op: "set-node-pose", harness: "h1", node: "n1",
       pose: { x: 1, y: 2, z: 3, rx: 0, ry: 0, rz: 45 } }]);
+  });
+
+  it("places a clean initial surface-offset waypoint and inserts subsequent surface clicks along the nearest leg", () => {
+    const empty = { ...harness, bundles: [{ id: "b1", a: "e1", b: "e2" }] } as DocumentHarness;
+    const first = appendSurfaceWaypointOps(empty, "h1", "b1", [[0, 0, 0], [100, 0, 0]], [30, 5, 4]);
+    expect(first.index).toBe(0);
+    expect(first.ops[0].route).toEqual([{ x: 30, y: 5, z: 4 }]);
+
+    const second = appendSurfaceWaypointOps(harness, "h1", "b1", polyline, [5, 11, 2]);
+    expect(second.index).toBe(1);
+    expect(second.ops[0].route).toEqual([{ x: 0, y: 10, z: 0 }, { x: 5, y: 11, z: 2 }, { x: 10, y: 10, z: 0 }]);
   });
 });

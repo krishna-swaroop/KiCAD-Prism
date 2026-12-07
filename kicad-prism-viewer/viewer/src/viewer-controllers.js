@@ -613,7 +613,7 @@ export class BoardModeController extends ModeController {
 export const SYSTEM_MEMBERS = Object.freeze([
   "setSystemScene", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
   "setMoveMode", "setMoveSpace", "previewPose", "cancelMove", "getMoveState",
-  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "clearHarnessPreview",
+  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "setRouteOptions", "clearHarnessPreview",
   "setLabelsVisible", "setHelpVisible", "isHelpVisible", "viewAxis",
 ]);
 
@@ -628,6 +628,7 @@ export class SystemModeController extends ModeController {
   #labels = null;
   #moveAllowed = false;
   #routeMode = false;
+  #routeOptions = null;
   #assemblyExplode = 0;
   #moveSnap = { ...DEFAULT_MOVE_SNAP };
 
@@ -643,6 +644,7 @@ export class SystemModeController extends ModeController {
     if (this.#netEmphasis) this.#applyNetEmphasis(port, this.#netEmphasis);
     port.setMoveAllowed(this.#moveAllowed);
     port.setRouteMode(this.#routeMode);
+    if (this.#routeOptions) port.setRouteOptions?.({ ...this.#routeOptions });
     port.setAssemblyExplode(this.#assemblyExplode);
     port.setMoveSnap({ ...this.#moveSnap });
     if (this.#labels != null) port.setLabelsVisible(this.#labels);
@@ -724,6 +726,17 @@ export class SystemModeController extends ModeController {
     this.port?.setRouteMode(this.#routeMode);
   }
 
+  /** Route tool parameters: surface offset standoff (mm) and active bundle for click-to-route. */
+  setRouteOptions(options = {}) {
+    const offset = Number(options?.surfaceOffsetMm);
+    const prevOffset = this.#routeOptions?.surfaceOffsetMm ?? 2.5;
+    this.#routeOptions = {
+      surfaceOffsetMm: Number.isFinite(offset) && offset >= 0 ? offset : prevOffset,
+      activeBundle: options?.activeBundle ?? null,
+    };
+    this.port?.setRouteOptions?.({ ...this.#routeOptions });
+  }
+
   /** Put back the descriptor's harnesses after a Route drag the host could not save. */
   clearHarnessPreview() {
     this.port?.clearHarnessPreview();
@@ -753,9 +766,9 @@ export class SystemModeController extends ModeController {
     this.port?.setMoveSnap({ ...this.#moveSnap });
   }
 
-  /** Where a client point meets a `pickSurface` model occurrence, in world mm; null off the models. */
-  pickSurfaceAt(clientX, clientY) {
-    return this.port?.pickSurfaceAt(clientX, clientY) ?? null;
+  /** Where a client point meets a model (or any body when `options.allBodies`), in world mm; null off the models. */
+  pickSurfaceAt(clientX, clientY, options) {
+    return this.port?.pickSurfaceAt(clientX, clientY, options) ?? null;
   }
 
   /** Board name labels (on by default); the last call is replayed on the next mount. */

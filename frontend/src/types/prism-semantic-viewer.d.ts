@@ -405,6 +405,14 @@ export interface PrismSystemHarnessSelectDetail extends PrismSystemHarnessTarget
     shiftKey: boolean;
 }
 
+/** Live length and minimum bend radius emitted mid-drag for the 3D Route HUD. */
+export interface PrismSystemHarnessLiveMetrics {
+    bundle: string;
+    lengthMm: number;
+    minBendMm: number | null;
+    violations: number;
+}
+
 /** `prism-semantic-viewer:harness-drag`: a route drag's phases, in world millimetres. */
 export interface PrismSystemHarnessDragDetail {
     type: "drag";
@@ -415,6 +423,27 @@ export interface PrismSystemHarnessDragDetail {
     fromMm: [number, number, number];
     /** The pointer now. */
     pointMm: [number, number, number];
+    /** Live length and bend-radius telemetry while dragging. */
+    liveMetrics?: PrismSystemHarnessLiveMetrics;
+}
+
+/** `prism-semantic-viewer:harness-route-point`: NX-style surface-offset click-to-route waypoint placement. */
+export interface PrismSystemHarnessRoutePointDetail {
+    harness: string;
+    bundle: string;
+    /** Offset waypoint position in world mm. */
+    pointMm: [number, number, number];
+    /** Surface contact point in world mm. */
+    surfaceMm: [number, number, number];
+    /** Outward surface normal (unit vector). */
+    normal: [number, number, number];
+    /** Occurrence path of the board or mechanical body that was clicked. */
+    occurrence: string;
+}
+
+export interface PrismSystemRouteOptions {
+    surfaceOffsetMm?: number;
+    activeBundle?: { harness: string; bundle: string; radiusMm?: number } | null;
 }
 
 /** `mode="system"`: several boards from a system scene descriptor (System Builder stage 3b). */
@@ -432,6 +461,8 @@ export interface PrismSemanticSystemMode {
     setMoveMode(enabled: boolean): void;
     /** Route tool: a press on a tube or handle drags it (only while moving is allowed). */
     setRouteMode(on: boolean): void;
+    /** Route tool parameters: surface standoff offset (mm) and active bundle for click-to-route. */
+    setRouteOptions(options: PrismSystemRouteOptions): void;
     /** Put back the descriptor's harnesses after a Route drag the host could not save. */
     clearHarnessPreview(): void;
     setMoveSpace(space: "world" | "local"): void;
@@ -444,10 +475,10 @@ export interface PrismSemanticSystemMode {
     /** Slide mated boards apart along their mate axes, 0 (assembled)..1. */
     setAssemblyExplode(amount: number): void;
     /**
-     * Where a client point meets the triangles of a catalog model occurrence
-     * marked `pickSurface`, in world millimetres; null on empty space.
+     * Where a client point meets a model (or any placed board/body when `options.allBodies` is true),
+     * in world millimetres; null on empty space.
      */
-    pickSurfaceAt(clientX: number, clientY: number): PrismSurfacePick | null;
+    pickSurfaceAt(clientX: number, clientY: number, options?: { allBodies?: boolean }): PrismSurfacePick | null;
     /** Board name labels (on by default). */
     setLabelsVisible(visible: boolean): void;
     setHelpVisible(visible: boolean): void;
@@ -477,6 +508,7 @@ declare global {
         "prism-semantic-viewer:move": CustomEvent<PrismSystemSceneMoveState>;
         "prism-semantic-viewer:harness-select": CustomEvent<PrismSystemHarnessSelectDetail>;
         "prism-semantic-viewer:harness-drag": CustomEvent<PrismSystemHarnessDragDetail>;
+        "prism-semantic-viewer:harness-route-point": CustomEvent<PrismSystemHarnessRoutePointDetail>;
     }
 
     namespace JSX {

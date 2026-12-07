@@ -9,16 +9,19 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
 import { shortcutLabel } from "@/lib/shortcuts";
-import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
+import type { PrismSemanticViewerElement, PrismSystemHarnessLiveMetrics, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
-import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence } from "./scene-descriptor";
+import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence, TUBE_RADIUS_MM } from "./scene-descriptor";
 import { searchSystemNets } from "./net-tracking";
+import { resolveActiveBundle, RouteHud } from "./route-hud";
 import { useSceneHistory } from "./scene-history";
 import { useNetTracking } from "./use-net-tracking";
 import { useSceneEdits } from "./use-scene-edits";
 
 const PENDING_RETRY_MS = 3000;
+const OFFSET_PRESETS_MM = [0, 2.5, 5, 10] as const;
+const EXIT_PRESETS_MM = [0, 5, 10, 15] as const;
 
 const noApply = async () => false;
 
@@ -26,6 +29,72 @@ const noApply = async () => false;
 function whenReady(element: PrismSemanticViewerElement | null, command: (element: PrismSemanticViewerElement) => void) {
   if (!element) return;
   void customElements.whenDefined("prism-semantic-viewer").then(() => command(element));
+}
+
+function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, exitMm, onModeChange, onUndo, onRedo, onOffsetChange, onExitChange }: {
+  leftInset: number;
+  mode: "move" | "route" | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  surfaceOffsetMm: number;
+  exitMm: number;
+  onModeChange: (next: "move" | "route" | null) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onOffsetChange: (mm: number) => void;
+  onExitChange: (mm: number) => void;
+}) {
+  return (
+    <div
+      className="absolute top-2 z-20 flex flex-wrap items-center gap-1 rounded-md border bg-card/95 p-1 shadow-sm backdrop-blur-sm"
+      style={{ left: leftInset + 8 }}
+      role="toolbar"
+      aria-label="3D tools"
+    >
+      <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move (M)" aria-label="Move"
+        aria-pressed={mode === "move"} onClick={() => onModeChange(mode === "move" ? null : "move")}>
+        <Move3d className="h-4 w-4" />
+      </Button>
+      <Button variant={mode === "route" ? "secondary" : "ghost"} size="icon-sm" title="Route harness in 3D" aria-label="Route"
+        aria-pressed={mode === "route"} onClick={() => onModeChange(mode === "route" ? null : "route")}>
+        <Spline className="h-4 w-4" />
+      </Button>
+      <div className="mx-0.5 h-4 w-px bg-border" />
+      <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
+        <Undo2 className="h-4 w-4" />
+      </Button>
+      <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
+        <Redo2 className="h-4 w-4" />
+      </Button>
+      {mode === "route" ? (
+        <>
+          <div className="mx-0.5 h-4 w-px bg-border" />
+          <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Standoff height above clicked board/chassis surfaces">
+            <span>Offset</span>
+            <select
+              aria-label="Surface offset (mm)"
+              value={String(surfaceOffsetMm)}
+              onChange={(e) => onOffsetChange(Number(e.target.value))}
+              className="h-6 rounded border bg-background px-1 font-mono text-[11px] text-foreground"
+            >
+              {OFFSET_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`+${v}mm`}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Straight connector exit stub length">
+            <span>Exit</span>
+            <select
+              aria-label="Connector exit stub (mm)"
+              value={String(exitMm)}
+              onChange={(e) => onExitChange(Number(e.target.value))}
+              className="h-6 rounded border bg-background px-1 font-mono text-[11px] text-foreground"
+            >
+              {EXIT_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`${v}mm`}</option>)}
+            </select>
+          </label>
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -59,24 +128,32 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     track(net, options);
     if (net) requestAnimationFrame(() => element?.frameNetEmphasis?.(net.id));
   };
+  const [mode, setMode] = useState<"move" | "route" | null>(null);
+  const [surfaceOffsetMm, setSurfaceOffsetMm] = useState(2.5);
+  const [exitMm, setExitMm] = useState(10);
+  const [liveMetrics, setLiveMetrics] = useState<PrismSystemHarnessLiveMetrics | null>(null);
   // Only pass harness-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
     if (!selected) return null;
     const isHarness = (record.document.harnesses ?? []).some((h) => selected === h.id || selected.startsWith(`${h.id}/`));
     return isHarness ? selected : null;
   }, [record.document.harnesses, selected]);
+  const activeBundle = useMemo(
+    () => resolveActiveBundle(harnessSelected, view?.harnesses ?? [], mode === "route"),
+    [harnessSelected, view?.harnesses, mode],
+  );
   const harnesses = useMemo(
     () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
-      (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit),
+      (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit,
+      { exitMm, findings: view?.findings }),
     ...pathwayDescriptor(record.document.pathways ?? [])],
-    [view?.harnesses, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit],
+    [view?.harnesses, view?.findings, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
   const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
     [scene.data, harnesses, anchors]);
-  const [mode, setMode] = useState<"move" | "route" | null>(null);
   const history = useSceneHistory(record, onApply ?? noApply);
-  useSceneEdits({ element, record, view, scene: scene.data, onApply: history.apply, onSelect });
+  useSceneEdits({ element, record, view, scene: scene.data, onApply: history.apply, onSelect, onLiveMetrics: setLiveMetrics });
   const editing = canEdit && Boolean(onApply) && !hidden;
   useHotkeys([
     { combo: "mod+z", handler: history.undo },
@@ -87,6 +164,16 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     viewer.setMoveMode(mode === "move");
     viewer.setRouteMode(mode === "route");
   }), [element, mode]);
+  useEffect(() => {
+    const bundleRef = mode === "route" && activeBundle
+      ? {
+        harness: activeBundle.harness.id,
+        bundle: activeBundle.bundleId,
+        radiusMm: (activeBundle.harness.bundles.find((b) => b.id === activeBundle.bundleId)?.section?.packedMm ?? TUBE_RADIUS_MM * 2) / 2,
+      }
+      : null;
+    whenReady(element, (viewer) => viewer.setRouteOptions?.({ surfaceOffsetMm, activeBundle: bundleRef }));
+  }, [element, mode, surfaceOffsetMm, activeBundle]);
   // The viewer leaves (or enters) move mode itself on Esc and M: the buttons follow.
   useEffect(() => {
     if (!element) return undefined;
@@ -151,34 +238,27 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       {/* Portals into the page header's search slot while this tab shows. */}
       <DesignSearchField semanticIndex={null} active={!hidden} onPick={pickNet} search={(query) => searchSystemNets(view, query)} />
       {canEdit && onApply ? (
-        <div
-          className="absolute top-2 z-20 flex gap-1 rounded-md border bg-card/95 p-1 shadow-sm backdrop-blur-sm"
-          style={{ left: leftInset + 8 }}
-          role="toolbar"
-          aria-label="3D tools"
-        >
-          <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move (M)" aria-label="Move"
-            aria-pressed={mode === "move"} onClick={() => setMode(mode === "move" ? null : "move")}>
-            <Move3d className="h-4 w-4" />
-          </Button>
-          <Button variant={mode === "route" ? "secondary" : "ghost"} size="icon-sm" title="Route" aria-label="Route"
-            aria-pressed={mode === "route"} onClick={() => setMode(mode === "route" ? null : "route")}>
-            <Spline className="h-4 w-4" />
-          </Button>
-          <div className="mx-0.5 w-px bg-border" />
-          <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
-            <Undo2 className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!history.canRedo} onClick={history.redo}>
-            <Redo2 className="h-4 w-4" />
-          </Button>
-        </div>
+        <Scene3dToolbar
+          leftInset={leftInset}
+          mode={mode}
+          canUndo={history.canUndo}
+          canRedo={history.canRedo}
+          surfaceOffsetMm={surfaceOffsetMm}
+          exitMm={exitMm}
+          onModeChange={setMode}
+          onUndo={history.undo}
+          onRedo={history.redo}
+          onOffsetChange={setSurfaceOffsetMm}
+          onExitChange={setExitMm}
+        />
       ) : null}
       {mode ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm">
           {mode === "move"
             ? "Move mode — drag gizmo handles to position boards · M or Esc to exit"
-            : "Route mode — click along a harness bundle to place waypoints · Esc to exit"}
+            : activeBundle
+              ? `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click any board or wall to add +${surfaceOffsetMm}mm waypoint · drag X/Y/Z arrows · Alt-drag to slide · Shift-click to delete`
+              : "Route mode — select a harness bundle to place surface-offset waypoints · Esc to exit"}
         </div>
       ) : null}
       {scene.loading && !scene.data ? (
@@ -224,6 +304,16 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {activeBundle ? (
+        <RouteHud
+          harness={activeBundle.harness}
+          docHarness={(record.document.harnesses ?? []).find((h) => h.id === activeBundle.harness.id)}
+          bundleId={activeBundle.bundleId}
+          findings={view?.findings ?? []}
+          connections={view?.connections ?? []}
+          liveMetrics={liveMetrics}
+        />
       ) : null}
     </div>
   );

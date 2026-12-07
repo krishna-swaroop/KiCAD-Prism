@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
-import { tubeSamples } from "./tube-path.js";
+import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
+import { tubePathMetrics, tubeSamples } from "./tube-path.js";
 
 const basis = { right: [1, 0, 0], up: [0, 0, 1] };
 const press = () => beginHarnessDrag({
@@ -83,4 +83,39 @@ test("with its route, a tube drag adds a waypoint in the leg it was pressed on",
   const drag = { harness: "h1", target: { kind: "segment", id: "b1" }, fromMm: [75, 0, 0], pointMm: [75, 20, 0], moved: true };
   const [moved] = previewHarnesses([{ harness: "h1", segments: [segment], handles: [] }], drag)[0].segments;
   assert.deepEqual(moved.samplesMm, tubeSamples([[0, 0, 0], [50, 0, 0], [75, 20, 0], [100, 0, 0]]).flat());
+});
+
+test("axis-locked waypoint drag translates cleanly along a single world axis with snap", () => {
+  const drag = beginHarnessDrag({
+    harness: "h1",
+    target: { kind: "waypoint", id: "b1:0" },
+    fromMm: [10, 20, 5],
+    startPx: [100, 100],
+    basis,
+    pxPerMm: 2,
+    axis: [0, 0, 1],
+    axisPxPerMm: [0, -2], // up on screen is +Z at 2 px/mm
+  });
+  const res = advanceHarnessDrag(drag, [130, 89], 3, { snapMm: 0.5 });
+  // dy = -11 -> raw = 5.5 mm -> snapped 5.5 mm along +Z (X and Y untouched despite dx=30)
+  assert.deepEqual(res.drag.pointMm, [10, 20, 10.5]);
+});
+
+test("surface slide overrides pointer projection when Alt surfacePointMm is supplied", () => {
+  const drag = press();
+  const res = advanceHarnessDrag(drag, [120, 100], 3, { surfacePointMm: [42, 18, 4.5] });
+  assert.deepEqual(res.drag.pointMm, [42, 18, 4.5]);
+});
+
+test("tubePathMetrics and dragLiveMetrics detect tight MBR bend violations", () => {
+  // Tight 90-degree bend with 10mm legs -> L=5mm -> r=5mm, violates minBendRadiusMm=12.
+  const tight = tubePathMetrics([[0, 0, 0], [10, 0, 0], [10, 10, 0]], { exitA: 0, exitB: 0, minBendRadiusMm: 12 });
+  assert.ok(tight.minRadiusMm < 12);
+  assert.equal(tight.violations.length, 1);
+  assert.ok(tight.violations[0].arcSamplesMm.length >= 6);
+
+  const harnesses = [{ harness: "h1", segments: [{ id: "b1", pathMm: [[0, 0, 0], [10, 0, 0], [10, 10, 0]], normals: [null, null], exitMm: 0, minBendRadiusMm: 12 }] }];
+  const live = dragLiveMetrics(harnesses, { harness: "h1", target: { kind: "waypoint", id: "b1:0" }, fromMm: [10, 0, 0], pointMm: [10, 0, 0], moved: true });
+  assert.equal(live.violations, 1);
+  assert.ok(live.lengthMm > 15);
 });

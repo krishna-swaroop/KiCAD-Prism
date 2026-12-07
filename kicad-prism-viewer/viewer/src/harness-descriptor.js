@@ -3,12 +3,14 @@
 // mm, and the viewer only shapes them for the GPU (tube-mesh.js) and the SVG
 // overlay. No route maths lives here.
 
-import { tubeSamples } from "./tube-path.js";
+import { EXIT_MM, tubePathMetrics, tubeSamples } from "./tube-path.js";
 
 /** A harness segment's default colour: amber. */
 export const DEFAULT_HARNESS_COLOR = [0.96, 0.62, 0.04, 1];
 /** A selected segment's tint/halo: sky blue. */
 export const SELECTED_HARNESS_COLOR = [0.22, 0.74, 0.97, 1];
+/** Minimum bend radius violation highlight arc: crimson red. */
+export const MBR_VIOLATION_COLOR = [0.94, 0.15, 0.18, 0.96];
 /** A drag preview draws translucent. */
 export const PREVIEW_ALPHA = 0.45;
 
@@ -22,13 +24,35 @@ const rgba = (value) => (Array.isArray(value) && value.length >= 3
   ? [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0, value.length > 3 ? Math.max(0, Math.min(1, Number(value[3]))) : 1]
   : [...DEFAULT_HARNESS_COLOR]);
 
+function exitOf(segment) {
+  const raw = segment?.exitMm;
+  if (Array.isArray(raw) && raw.length >= 2) {
+    return [
+      Number.isFinite(Number(raw[0])) && Number(raw[0]) >= 0 ? Number(raw[0]) : EXIT_MM,
+      Number.isFinite(Number(raw[1])) && Number(raw[1]) >= 0 ? Number(raw[1]) : EXIT_MM,
+    ];
+  }
+  if (raw != null && Number.isFinite(Number(raw)) && Number(raw) >= 0) {
+    const v = Number(raw);
+    return [v, v];
+  }
+  return [EXIT_MM, EXIT_MM];
+}
+
 /** The control path a segment was drawn from and its end normals (tube-path.js), for the Route preview. */
 function routeOf(segment) {
   const path = list(segment.pathMm);
   if (path.length < 2 || !path.every(point3)) return {};
   const normal = (n) => (point3(n) ? n.slice(0, 3).map(Number) : null);
   const normals = Array.isArray(segment.normals) ? [normal(segment.normals[0]), normal(segment.normals[1])] : [null, null];
-  return { pathMm: path.map((p) => p.slice(0, 3).map(Number)), normals };
+  const exitMm = exitOf(segment);
+  const minBendRadiusMm = Number(segment.minBendRadiusMm) > 0 ? Number(segment.minBendRadiusMm) : 0;
+  return {
+    pathMm: path.map((p) => p.slice(0, 3).map(Number)),
+    normals,
+    exitMm,
+    ...(minBendRadiusMm > 0 ? { minBendRadiusMm } : {}),
+  };
 }
 
 /** A segment's wires (harness-strands.js): each needs a positive radius; others are left out. */
@@ -55,7 +79,8 @@ export function segmentSamples(segment) {
   }
   const route = routeOf(segment);
   if (!route.pathMm) return null;
-  const derived = tubeSamples(route.pathMm, ...route.normals).flat();
+  const [exitA, exitB] = route.exitMm ?? [EXIT_MM, EXIT_MM];
+  const derived = tubeSamples(route.pathMm, route.normals[0], route.normals[1], exitA, exitB).flat();
   return derived.length >= 6 && derived.every(finite) ? derived : null;
 }
 
@@ -63,6 +88,7 @@ export function segmentSamples(segment) {
  * Every drawable segment of `harnesses` as a tube: `{harness, id, samplesMm,
  * radiusMm, color, selected, preview}`. A segment needs at least two samples
  * (explicit `samplesMm` or derived from `pathMm`) and a positive radius; malformed ones are left out.
+ * When `minBendRadiusMm` is violated along a routed path, crimson arc overlays are appended.
  */
 export function harnessTubes(harnesses) {
   const tubes = [];
@@ -70,13 +96,43 @@ export function harnessTubes(harnesses) {
     const harness = entry?.harness;
     if (typeof harness !== "string") continue;
     for (const segment of list(entry.segments)) {
-      const samplesMm = segmentSamples(segment);
-      if (!samplesMm) continue;
+      const route = routeOf(segment);
       const radiusMm = Number(segment.radiusMm);
       if (!(radiusMm > 0)) continue;
+      let samplesMm = null;
+      let violations = [];
+      if (Array.isArray(segment?.samplesMm) && segment.samplesMm.length >= 6 && segment.samplesMm.length % 3 === 0 && segment.samplesMm.every(finite)) {
+        samplesMm = [...segment.samplesMm];
+        if (route.pathMm && route.minBendRadiusMm > 0) {
+          const [exitA, exitB] = route.exitMm ?? [EXIT_MM, EXIT_MM];
+          violations = tubePathMetrics(route.pathMm, {
+            normalA: route.normals[0],
+            normalB: route.normals[1],
+            exitA,
+            exitB,
+            minBendRadiusMm: route.minBendRadiusMm,
+          }).violations;
+        }
+      } else if (route.pathMm) {
+        const [exitA, exitB] = route.exitMm ?? [EXIT_MM, EXIT_MM];
+        const metrics = tubePathMetrics(route.pathMm, {
+          normalA: route.normals[0],
+          normalB: route.normals[1],
+          exitA,
+          exitB,
+          minBendRadiusMm: route.minBendRadiusMm ?? 0,
+        });
+        const flat = metrics.samples.flat();
+        if (flat.length >= 6 && flat.every(finite)) {
+          samplesMm = flat;
+          violations = metrics.violations;
+        }
+      }
+      if (!samplesMm) continue;
+      const segId = String(segment.id ?? tubes.length);
       tubes.push({
         harness,
-        id: String(segment.id ?? tubes.length),
+        id: segId,
         samplesMm,
         radiusMm,
         color: rgba(segment.color),
@@ -84,7 +140,21 @@ export function harnessTubes(harnesses) {
         preview: Boolean(segment.preview),
         ...(typeof segment.pattern === "string" ? { pattern: segment.pattern } : {}),
         ...strandsOf(segment.strands),
-        ...routeOf(segment),
+        ...route,
+      });
+      violations.forEach((v, idx) => {
+        if (v.arcSamplesMm.length >= 6) {
+          tubes.push({
+            harness,
+            id: `${segId}:mbr:${idx}`,
+            samplesMm: v.arcSamplesMm,
+            radiusMm: radiusMm * 1.18,
+            color: [...MBR_VIOLATION_COLOR],
+            selected: false,
+            preview: Boolean(segment.preview),
+            violation: true,
+          });
+        }
       });
     }
   }
@@ -140,6 +210,8 @@ export function harnessGeometrySignature(showHarnesses, harnesses) {
       samplesMm: seg?.samplesMm,
       pathMm: seg?.pathMm,
       normals: seg?.normals,
+      exitMm: seg?.exitMm,
+      minBendRadiusMm: seg?.minBendRadiusMm,
       radiusMm: seg?.radiusMm,
       strands: list(seg?.strands).map((s) => ({
         xMm: s?.xMm, yMm: s?.yMm, radiusMm: s?.radiusMm,

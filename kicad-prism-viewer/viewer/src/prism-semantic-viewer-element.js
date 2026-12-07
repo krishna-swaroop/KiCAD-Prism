@@ -62,6 +62,16 @@ function shellHtml() {
       #harness-overlay .flag-ring { fill: rgb(220 38 38 / 0.12); stroke: #dc2626; stroke-width: 2; stroke-dasharray: 4 3; }
       #harness-overlay .flag-pill { fill: #dc2626; }
       #harness-overlay .flag-label { fill: #fff; font: 600 10px system-ui, -apple-system, "Segoe UI", sans-serif; }
+      #harness-overlay .wp-axis { pointer-events: visiblePainted; cursor: grab; }
+      #harness-overlay .wp-axis line { stroke-width: 3; stroke-linecap: round; }
+      #harness-overlay .wp-axis:hover line { stroke-width: 5; }
+      #harness-overlay .wp-axis text { font: 700 10px system-ui, -apple-system, "Segoe UI", sans-serif; }
+      #harness-overlay .surface-reticle { pointer-events: none; }
+      #harness-overlay .reticle-contact { fill: rgb(6 182 212 / 0.16); stroke: #06b6d4; stroke-width: 1.8; }
+      #harness-overlay .reticle-stem { stroke: #06b6d4; stroke-width: 1.5; stroke-dasharray: 3 2; }
+      #harness-overlay .reticle-target { fill: #fff; stroke: #0284c7; stroke-width: 2; }
+      #harness-overlay .reticle-pill { fill: rgb(15 23 42 / 0.88); }
+      #harness-overlay .reticle-label { fill: #e0f2fe; font: 600 10px "SFMono-Regular", Consolas, monospace; }
       #system-help { position: absolute; right: 12px; bottom: 12px; z-index: 4; margin: 0; padding: 10px 12px; max-width: 340px;
         display: grid; grid-template-columns: auto 1fr; gap: 3px 12px;
         background: rgb(15 20 28 / 0.9); color: #e2e8f0; border-radius: 8px;
@@ -344,6 +354,7 @@ export class PrismSemanticViewerElement extends HTMLElement {
           const { type, ...event } = detail;
           if (type === "select") this.emit("harness-select", event);
           else if (type === "drag") this.emit("harness-drag", event);
+          else if (type === "route-point") this.emit("harness-route-point", event);
         },
       });
       if (!isCurrent()) {

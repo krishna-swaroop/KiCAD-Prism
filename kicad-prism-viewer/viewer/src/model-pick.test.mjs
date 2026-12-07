@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { cameraRay, invert4, rayTriangles, surfaceHit } from "./model-pick.js";
+import { anySurfaceHit, boxSurfaceHit, cameraRay, invert4, rayTriangles, surfaceHit } from "./model-pick.js";
 
 const close = (actual, expected, tolerance = 1e-9) =>
   actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) <= tolerance, `${actual} != ${expected}`));
@@ -66,4 +66,43 @@ test("matrixRay starts at the camera and points into the scene under reversed de
     const t = (z) => (z - ray.origin[2]) / ray.direction[2];
     assert.ok(t(0.0008) > 0 && t(0.0008) < t(-0.0008));
   }
+});
+
+test("BVH-accelerated rayTriangles hits large triangle meshes accurately", () => {
+  // Build a 10x10 quad grid (200 triangles > BVH_THRESHOLD) on z = 2.
+  const pos = [];
+  const idx = [];
+  for (let y = 0; y <= 10; y += 1) {
+    for (let x = 0; x <= 10; x += 1) pos.push(x, y, 2);
+  }
+  for (let y = 0; y < 10; y += 1) {
+    for (let x = 0; x < 10; x += 1) {
+      const i = y * 11 + x;
+      idx.push(i, i + 1, i + 12, i, i + 12, i + 11);
+    }
+  }
+  const mesh = [{ position: new Float32Array(pos), indices: new Uint32Array(idx), bounds: [0, 0, 2, 10, 10, 2] }];
+  const hit = rayTriangles(mesh, [4.3, 6.7, 10], [0, 0, -1]);
+  assert.ok(hit);
+  assert.ok(Math.abs(hit.t - 8) < 1e-6);
+  assert.ok(hit.normal[2] > 0);
+  assert.equal(rayTriangles(mesh, [12, 6.7, 10], [0, 0, -1]), null);
+});
+
+test("boxSurfaceHit and anySurfaceHit pick oriented board faces with outward normals", () => {
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const boxes = [{ key: "board1", matrix: identity, bounds: [0, 0, -1, 100, 60, 0] }];
+  const hit = boxSurfaceHit(boxes, { origin: [50, 30, 20], direction: [0, 0, -1] });
+  assert.equal(hit.key, "board1");
+  close(hit.point, [50, 30, 0]);
+  close(hit.normal, [0, 0, 1]);
+  // Closer GLB wins over farther board box in anySurfaceHit.
+  const glbMatrix = [10, 0, 0, 0, 0, 10, 0, 0, 0, 0, 10, 0, 45, 25, 5, 1];
+  const nearest = anySurfaceHit(
+    [{ key: "chassis", matrix: glbMatrix, primitives: cube() }],
+    boxes,
+    { origin: [50, 30, 30], direction: [0, 0, -1] },
+  );
+  assert.equal(nearest.key, "chassis");
+  close(nearest.point, [50, 30, 15]);
 });

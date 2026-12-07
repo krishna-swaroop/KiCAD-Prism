@@ -50,7 +50,7 @@ import { SceneRenderer } from "./scene-renderer.js";
 import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
 import { collectStackupViaData } from "./stackup-vias.js";
 import { SvgDomSchematicRenderer } from "./svg-dom-schematic-renderer.js";
-import { cameraRay, matrixRay, surfaceHit } from "./model-pick.js";
+import { anySurfaceHit, cameraRay, matrixRay, surfaceHit } from "./model-pick.js";
 import { InsetViews, insetMatrix } from "./inset-view.js";
 import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.js";
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
@@ -74,7 +74,7 @@ import {
 } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { drawnTubes } from "./harness-strands.js";
-import { advanceHarnessDrag, beginHarnessDrag, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
+import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
 const COPPER_TILE_GPU_BUDGET_BYTES = 512 * 1024 * 1024;
@@ -980,6 +980,9 @@ export async function mountSystemViewer(options = {}) {
     gizmo: null,
     // The Route tool: on only while the host runs it. `move.allowed` still gates dragging.
     routeMode: false,
+    routeOptions: { surfaceOffsetMm: 2.5, activeBundle: null },
+    surfaceHover: null,
+    waypointGizmo: null,
     // Harnesses from the descriptor, in world mm (the host sends ready polylines).
     showHarnesses: true,
     harnesses: [],
@@ -1048,6 +1051,7 @@ export async function mountSystemViewer(options = {}) {
     setMoveMode,
     setMoveSpace,
     setRouteMode,
+    setRouteOptions,
     previewPose,
     cancelMove,
     getMoveState: () => (system ? moveState() : null),
@@ -2491,8 +2495,22 @@ function setRouteMode(on) {
   system.routeMode = Boolean(on);
   if (!system.routeMode) {
     cancelHarnessDrag();
-    if (canvas?.style.cursor === "grab") canvas.style.cursor = "";
+    system.surfaceHover = null;
+    system.waypointGizmo = null;
+    if (canvas && (canvas.style.cursor === "grab" || canvas.style.cursor === "crosshair")) canvas.style.cursor = "";
   }
+  updateHarnessOverlay();
+}
+
+/** Route tool parameters: surface offset standoff (mm) and active bundle for click-to-route. */
+function setRouteOptions(options = {}) {
+  if (!system) return;
+  const offset = Number(options?.surfaceOffsetMm);
+  system.routeOptions = {
+    surfaceOffsetMm: Number.isFinite(offset) && offset >= 0 ? offset : system.routeOptions.surfaceOffsetMm,
+    activeBundle: options?.activeBundle ?? null,
+  };
+  if (!system.routeOptions.activeBundle) system.surfaceHover = null;
   updateHarnessOverlay();
 }
 
@@ -2507,10 +2525,28 @@ function pxPerMmAt(point) {
 /** The tube under the pointer: `{tube, pointMm}`, or null. Route mode is forgiving: a thin tube is hard to hit. */
 function tubeAt(event) {
   if (!system?.harnessTubes.length || !panel) return null;
+  const pickable = system.harnessTubes.filter((t) => !t.violation);
+  if (!pickable.length) return null;
   const rect = canvas.getBoundingClientRect();
   const slack = system.routeMode ? 10 : 5;
-  const hit = pickTube(system.harnessTubes, [event.clientX - rect.left, event.clientY - rect.top], screenOfMm, pxPerMmAt, slack);
-  return hit ? { tube: system.harnessTubes[hit.index], pointMm: hit.pointMm } : null;
+  const hit = pickTube(pickable, [event.clientX - rect.left, event.clientY - rect.top], screenOfMm, pxPerMmAt, slack);
+  return hit ? { tube: pickable[hit.index], pointMm: hit.pointMm } : null;
+}
+
+/** Compute the offset waypoint position for a surface hit using active bundle radius + configured standoff. */
+function offsetSurfacePoint(hit, radiusMm = 1.5) {
+  const standoff = (Number(radiusMm) > 0 ? Number(radiusMm) : 1.5) + (system?.routeOptions?.surfaceOffsetMm ?? 2.5);
+  return {
+    surfaceMm: hit.pointMm,
+    pointMm: [
+      hit.pointMm[0] + hit.normal[0] * standoff,
+      hit.pointMm[1] + hit.normal[1] * standoff,
+      hit.pointMm[2] + hit.normal[2] * standoff,
+    ],
+    normal: hit.normal,
+    occurrence: hit.occurrence,
+    standoffMm: standoff,
+  };
 }
 
 /** Report a click on a tube or handle; a harness replaces any board selection. */
@@ -2528,7 +2564,8 @@ function emitHarnessSelect(target, shiftKey = false) {
 }
 
 function emitHarnessDrag(phase, drag) {
-  system?.onHarness?.({ type: "drag", phase, ...settleHarnessDrag(drag) });
+  const liveMetrics = phase === "start" || phase === "move" ? dragLiveMetrics(system?.harnesses, drag) : null;
+  system?.onHarness?.({ type: "drag", phase, ...settleHarnessDrag(drag), ...(liveMetrics ? { liveMetrics } : {}) });
 }
 
 /** Remember a press; it becomes a drag only after the threshold. */
@@ -2540,10 +2577,13 @@ function beginHarnessPress(event, target) {
     startPx: [event.clientX, event.clientY],
     basis: camera.basis(),
     pxPerMm: pxPerMmAt(target.fromMm),
+    axis: target.axis || null,
+    axisPxPerMm: target.axisPxPerMm || null,
   });
   drag.pointerId = event.pointerId;
   drag.capture = target.capture || "canvas";
   system.harnessDrag = drag;
+  system.surfaceHover = null;
   return drag;
 }
 
@@ -2551,7 +2591,16 @@ function beginHarnessPress(event, target) {
 function advanceHarnessPointer(event) {
   const drag = system?.harnessDrag;
   if (!drag) return false;
-  const next = advanceHarnessDrag(drag, [event.clientX, event.clientY]);
+  let surfacePointMm = null;
+  if (event.altKey && !drag.axis && (drag.target.kind === "waypoint" || drag.target.kind === "branch-point")) {
+    const hit = pickSurfaceAt(event.clientX, event.clientY, { allBodies: true });
+    if (hit) {
+      const r = system.routeOptions?.activeBundle?.radiusMm ?? 1.5;
+      surfacePointMm = offsetSurfacePoint(hit, r).pointMm;
+    }
+  }
+  const snapMm = drag.axis ? (event.shiftKey ? 0.1 : 0.5) : 0;
+  const next = advanceHarnessDrag(drag, [event.clientX, event.clientY], 3, { surfacePointMm, snapMm });
   if (next) system.harnessDrag = { ...next.drag, pointerId: drag.pointerId, capture: drag.capture };
   if (next && system.routeMode && system.move.allowed) {
     showHarnessPreview(system.harnessDrag);
@@ -2599,10 +2648,25 @@ function cancelHarnessDrag() {
   return true;
 }
 
-/** Route mode: `grab` over a tube, unchanged elsewhere. */
+/** Route mode: `grab` over a tube, `crosshair` + live 3D surface reticle when routing onto a surface. */
 function updateHarnessCursor(event) {
   if (!system?.routeMode || !canvas) return;
-  canvas.style.cursor = tubeAt(event) ? "grab" : "";
+  if (tubeAt(event)) {
+    system.surfaceHover = null;
+    canvas.style.cursor = "grab";
+    updateHarnessOverlay();
+    return;
+  }
+  const active = system.move.allowed ? system.routeOptions?.activeBundle : null;
+  if (active) {
+    const hit = pickSurfaceAt(event.clientX, event.clientY, { allBodies: true });
+    system.surfaceHover = hit ? offsetSurfacePoint(hit, active.radiusMm) : null;
+    canvas.style.cursor = system.surfaceHover ? "crosshair" : "";
+    updateHarnessOverlay();
+    return;
+  }
+  system.surfaceHover = null;
+  canvas.style.cursor = "";
 }
 
 const SVG_NODE = "http://www.w3.org/2000/svg";
@@ -2661,12 +2725,36 @@ function buildHarnessOverlay() {
     nodes.push(group);
     items.push({ key, harness: handle.harness, kind: handle.kind, id: handle.id, positionMm: handle.positionMm, atMm: handle.positionMm, node: group });
   }
+  const wpGizmoGroup = overlayNode("g", { class: "waypoint-gizmo", "data-waypoint-gizmo": "true" });
+  AXIS_COLORS.forEach((color, idx) => {
+    const g = overlayNode("g", { class: "wp-axis", "data-wp-axis": String(idx), stroke: color, fill: color });
+    const title = overlayNode("title");
+    title.textContent = `Move waypoint along ${AXIS_NAMES[idx]} (Shift: 0.1 mm)`;
+    const label = overlayNode("text", { stroke: "none" });
+    label.textContent = AXIS_NAMES[idx];
+    g.append(title, overlayNode("line", {}), overlayNode("circle", { r: 4.5 }), label);
+    wpGizmoGroup.append(g);
+  });
+  wpGizmoGroup.style.display = "none";
+  nodes.push(wpGizmoGroup);
+
+  const reticleGroup = overlayNode("g", { class: "surface-reticle", "data-surface-reticle": "true" });
+  reticleGroup.append(
+    overlayNode("circle", { r: 6, class: "reticle-contact" }),
+    overlayNode("line", { class: "reticle-stem" }),
+    overlayNode("circle", { r: 4.5, class: "reticle-target" }),
+    overlayNode("rect", { rx: 4, height: 16, class: "reticle-pill" }),
+    overlayNode("text", { class: "reticle-label" }),
+  );
+  reticleGroup.style.display = "none";
+  nodes.push(reticleGroup);
+
   svg.replaceChildren(...nodes);
-  svg.toggleAttribute("hidden", !items.length);
-  system.harnessOverlay = { signature, items };
+  svg.toggleAttribute("hidden", !items.length && !system.surfaceHover);
+  system.harnessOverlay = { signature, items, wpGizmoGroup, reticleGroup };
 }
 
-/** Project every handle and flag for this frame. */
+/** Project every handle, flag, selected waypoint X/Y/Z triad, and surface-offset reticle for this frame. */
 function updateHarnessOverlay() {
   const svg = harnessOverlayEl;
   if (!svg || !system) return;
@@ -2675,21 +2763,119 @@ function updateHarnessOverlay() {
     return;
   }
   buildHarnessOverlay();
-  const items = system.harnessOverlay.items;
-  svg.toggleAttribute("hidden", !items.length);
-  if (!items.length || !panel) return;
+  const { items, wpGizmoGroup, reticleGroup } = system.harnessOverlay;
+  const showReticle = Boolean(system.routeMode && system.move.allowed && system.surfaceHover && !system.harnessDrag);
+  svg.toggleAttribute("hidden", !items.length && !showReticle);
+  if (!panel) return;
+  let selectedHandle = null;
   for (const item of items) {
     const at = screenOfMm(item.atMm);
     item.node.style.display = at ? "" : "none";
     if (at) item.node.setAttribute("transform", `translate(${at[0].toFixed(1)} ${at[1].toFixed(1)})`);
+    if (item.positionMm && item.node.classList.contains("selected") && (item.kind === "waypoint" || item.kind === "branch-point")) {
+      selectedHandle = item;
+    }
+  }
+  if (wpGizmoGroup) {
+    const canTriad = Boolean(system.routeMode && system.move.allowed && selectedHandle);
+    const origin = canTriad ? screenOfMm(selectedHandle.positionMm) : null;
+    const scalePx = canTriad ? pxPerMmAt(selectedHandle.positionMm) : 0;
+    if (origin && scalePx > 1e-6) {
+      wpGizmoGroup.style.display = "";
+      const armMm = 44 / scalePx;
+      const axes = [];
+      AXES.forEach((axis, idx) => {
+        const tip = screenOfMm(add(selectedHandle.positionMm, scale(axis, armMm)));
+        const g = wpGizmoGroup.querySelector(`[data-wp-axis="${idx}"]`);
+        const ok = tip && Math.hypot(tip[0] - origin[0], tip[1] - origin[1]) > 10;
+        g.style.display = ok ? "" : "none";
+        if (ok) {
+          const line = g.querySelector("line");
+          line.setAttribute("x1", origin[0].toFixed(1));
+          line.setAttribute("y1", origin[1].toFixed(1));
+          line.setAttribute("x2", tip[0].toFixed(1));
+          line.setAttribute("y2", tip[1].toFixed(1));
+          const dot = g.querySelector("circle");
+          dot.setAttribute("cx", tip[0].toFixed(1));
+          dot.setAttribute("cy", tip[1].toFixed(1));
+          const txt = g.querySelector("text");
+          txt.setAttribute("x", (tip[0] + 7).toFixed(1));
+          txt.setAttribute("y", (tip[1] - 5).toFixed(1));
+        }
+        axes.push({ axis, pxPerMm: tip ? [(tip[0] - origin[0]) / armMm, (tip[1] - origin[1]) / armMm] : [0, 0] });
+      });
+      system.waypointGizmo = { item: selectedHandle, axes };
+    } else {
+      wpGizmoGroup.style.display = "none";
+      system.waypointGizmo = null;
+    }
+  }
+  if (reticleGroup) {
+    if (showReticle) {
+      const surfPx = screenOfMm(system.surfaceHover.surfaceMm);
+      const offPx = screenOfMm(system.surfaceHover.pointMm);
+      if (surfPx && offPx) {
+        reticleGroup.style.display = "";
+        const contact = reticleGroup.querySelector(".reticle-contact");
+        contact.setAttribute("cx", surfPx[0].toFixed(1));
+        contact.setAttribute("cy", surfPx[1].toFixed(1));
+        const stem = reticleGroup.querySelector(".reticle-stem");
+        stem.setAttribute("x1", surfPx[0].toFixed(1));
+        stem.setAttribute("y1", surfPx[1].toFixed(1));
+        stem.setAttribute("x2", offPx[0].toFixed(1));
+        stem.setAttribute("y2", offPx[1].toFixed(1));
+        const target = reticleGroup.querySelector(".reticle-target");
+        target.setAttribute("cx", offPx[0].toFixed(1));
+        target.setAttribute("cy", offPx[1].toFixed(1));
+        const label = `+${(system.routeOptions?.surfaceOffsetMm ?? 2.5).toFixed(1)}mm`;
+        const w = Math.max(46, label.length * 6.2 + 10);
+        const pill = reticleGroup.querySelector(".reticle-pill");
+        pill.setAttribute("x", (offPx[0] + 9).toFixed(1));
+        pill.setAttribute("y", (offPx[1] - 8).toFixed(1));
+        pill.setAttribute("width", w.toFixed(1));
+        const txt = reticleGroup.querySelector(".reticle-label");
+        txt.setAttribute("x", (offPx[0] + 14).toFixed(1));
+        txt.setAttribute("y", (offPx[1] + 3.5).toFixed(1));
+        txt.textContent = label;
+      } else {
+        reticleGroup.style.display = "none";
+      }
+    } else {
+      reticleGroup.style.display = "none";
+    }
   }
 }
 
-/** A press on a handle (the overlay) starts a route drag or a click selection. */
+/** A press on a handle or waypoint axis arrow (the overlay) starts a route drag or a click selection. */
 function bindHarnessOverlay() {
   const svg = harnessOverlayEl;
   if (!svg) return;
   svg.addEventListener("pointerdown", (event) => {
+    const axisNode = event.target.closest?.("[data-wp-axis]");
+    if (system && axisNode && system.waypointGizmo) {
+      const idx = Number(axisNode.dataset.wpAxis);
+      const axisEntry = system.waypointGizmo.axes[idx];
+      const item = system.waypointGizmo.item;
+      if (axisEntry && item) {
+        event.preventDefault();
+        event.stopPropagation();
+        beginHarnessPress(event, {
+          harness: item.harness,
+          kind: item.kind,
+          id: item.id,
+          fromMm: item.positionMm,
+          capture: "overlay",
+          axis: axisEntry.axis,
+          axisPxPerMm: axisEntry.pxPerMm,
+        });
+        try {
+          svg.setPointerCapture(event.pointerId);
+        } catch {
+          // A synthetic pointer cannot be captured.
+        }
+        return;
+      }
+    }
     const node = event.target.closest?.("[data-harness-handle]");
     if (!system || !node) return;
     const item = system.harnessOverlay.items.find((entry) => entry.key === node.dataset.harnessHandle);
@@ -5744,6 +5930,25 @@ function bindInteractions() {
       emitHarnessSelect({ harness: harnessHit.tube.harness, kind: "segment", id: harnessHit.tube.id, pointMm: harnessHit.pointMm }, event.shiftKey);
       return;
     }
+    // NX-style surface-offset click-to-route: clicking any 3D board or mechanical surface while a bundle
+    // is active in Route mode places a surface-offset waypoint directly on that bundle.
+    if (event.button === 0 && system?.routeMode && system.move.allowed && system.routeOptions?.activeBundle) {
+      const hit = pickSurfaceAt(event.clientX, event.clientY, { allBodies: true });
+      if (hit) {
+        const active = system.routeOptions.activeBundle;
+        const placed = offsetSurfacePoint(hit, active.radiusMm);
+        system.onHarness?.({
+          type: "route-point",
+          harness: active.harness,
+          bundle: active.bundle,
+          pointMm: placed.pointMm,
+          surfaceMm: placed.surfaceMm,
+          normal: placed.normal,
+          occurrence: placed.occurrence,
+        });
+        return;
+      }
+    }
     // A host tool (a profile line, say) owns clicks while it runs; dragging still moves the camera.
     if (!state.clickSelect) return;
     if (event.button === 0) await pickAt(event);
@@ -6141,16 +6346,26 @@ function projectBoardPoint(local, model) {
  * `{occurrence, pointMm, normal, toCamera}` in world millimetres, the normal
  * and the vector to the camera unit length; null on empty space.
  */
-function pickSurfaceAt(clientX, clientY) {
+function pickSurfaceAt(clientX, clientY, options = {}) {
   if (!system || !canvas) return null;
   const rect = canvas.getBoundingClientRect();
   const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
   const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
   const ray = cameraRay(camera, ndcX, ndcY, rect.width / Math.max(rect.height, 1));
+  const allBodies = Boolean(options?.allBodies);
   const models = system.placed
-    .filter((item) => item.primitives && item.occurrence.pickSurface)
+    .filter((item) => item.primitives && (allBodies || item.occurrence.pickSurface))
     .map((item) => ({ key: item.occurrence.path, matrix: item.matrix, primitives: item.primitives }));
-  const hit = surfaceHit(models, ray);
+  const boxes = allBodies
+    ? system.placed
+        .filter((item) => !item.primitives && !item.group && item.matrix && (item.board?.scene?.runtimeBounds || item.standIn))
+        .map((item) => ({
+          key: item.occurrence.path,
+          matrix: item.matrix,
+          bounds: item.board?.scene?.runtimeBounds ?? [0, 0, 0, 1, 1, 1],
+        }))
+    : [];
+  const hit = allBodies ? anySurfaceHit(models, boxes, ray) : surfaceHit(models, ray);
   if (!hit) return null;
   return {
     occurrence: hit.key,
