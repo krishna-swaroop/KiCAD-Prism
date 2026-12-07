@@ -3,6 +3,7 @@
 // click threshold, and then reports `start` once and `move` on every further
 // move. Pure, so main.js only projects and dispatches.
 
+import { segmentSamples } from "./harness-descriptor.js";
 import { dragInViewPlane, isDrag } from "./route-drag.js";
 import { tubeSamples } from "./tube-path.js";
 
@@ -72,8 +73,9 @@ export function previewHarnesses(harnesses, drag) {
       // With the route it was drawn from, the tube is rebuilt as the drop will store it.
       const path = draggedPath(segment, kind, id, segment.id === bundle, drag);
       if (path) return { ...segment, samplesMm: tubeSamples(path, ...(segment.normals ?? [null, null])).flat() };
-      const pin = pinnedSample(segment.samplesMm, kind, segment.id === bundle, drag.fromMm);
-      return pin == null ? segment : { ...segment, samplesMm: bent(segment.samplesMm, pin, offset) };
+      const samples = segmentSamples(segment);
+      const pin = pinnedSample(samples, kind, segment.id === bundle, drag.fromMm);
+      return pin == null ? segment : { ...segment, samplesMm: bent(samples, pin, offset) };
     });
     const handles = (entry.handles ?? []).map((handle) =>
       handle.id === id && kind !== "segment" ? { ...handle, positionMm: [...drag.pointMm] } : handle);

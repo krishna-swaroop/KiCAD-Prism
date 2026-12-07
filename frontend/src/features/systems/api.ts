@@ -1,5 +1,9 @@
 import { fetchChecked, fetchJson } from "@/lib/api";
-import { fetchAuthConfig } from "@/lib/auth";
+
+/** One system-engine op payload. */
+export type Op = Record<string, unknown>;
+/** Commits a batch of system ops, returning whether the save succeeded. */
+export type Apply = (ops: Op[]) => Promise<boolean>;
 
 /** A system as the list shows it (design note §10). */
 export interface SystemSummary {
@@ -121,12 +125,19 @@ export interface DocumentHarness {
   retiredIds?: string[];
 }
 
+export type DocumentHarnessEnd = DocumentHarness["ends"][number];
+export type DocumentHarnessNode = DocumentHarness["nodes"][number];
+export type DocumentHarnessBundle = DocumentHarness["bundles"][number];
+export type DocumentHarnessWire = DocumentHarness["wires"][number];
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
   connections?: { id: string; kind: string; a: ConnectionEnd; b: ConnectionEnd }[];
   subports?: DocumentSubport[];
   exports?: DocumentExport[];
   layout?: Record<string, ItemLayout>;
+  layout3d?: Record<string, FreePose>;
+  rootOccurrence?: string;
   dismissedSubportSuggestions?: string[];
   harnesses?: DocumentHarness[];
   /** Guides every suggested harness route follows (R4), root frame, mm. */
@@ -139,7 +150,7 @@ export interface SystemDocument {
 export interface DocumentPathway {
   id: string;
   name: string;
-  points: { x: number; y: number; z: number }[];
+  points: Point3[];
 }
 
 export interface SystemRecord {
@@ -488,25 +499,13 @@ export interface ReleaseBlocker {
 export type IcdFormat = "pdf" | "csv";
 
 const BASE = "/api/systems";
+const systemUrl = (id: string, path = "") => `${BASE}/${encodeURIComponent(id)}${path}`;
+const harnessUrl = (id: string, harness: string, path = "") => systemUrl(id, `/harnesses/${encodeURIComponent(harness)}${path}`);
 const json = (method: string, body: unknown, headers?: Record<string, string>): RequestInit => ({
   method,
   body: JSON.stringify(body),
   headers,
 });
-
-let availability: Promise<boolean> | null = null;
-
-/** Whether the backend serves System Builder (PRISM_SYSTEMS_ENABLED); its routes 404 otherwise. */
-export function systemsAvailable(): Promise<boolean> {
-  availability ??= fetchAuthConfig().then(
-    (config) => config.systems_enabled === true,
-    () => {
-      availability = null;
-      return false;
-    },
-  );
-  return availability;
-}
 
 export function listSystems(signal?: AbortSignal): Promise<{ items: SystemSummary[] }> {
   return fetchJson(BASE, { signal }, "Could not load systems");
@@ -517,7 +516,7 @@ export function createSystem(name: string, folderId: string | null): Promise<Sys
 }
 
 export function readSystem(id: string, signal?: AbortSignal): Promise<SystemRecord> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}`, { signal }, "Could not load the system");
+  return fetchJson(systemUrl(id), { signal }, "Could not load the system");
 }
 
 /** How a traced pin was reached: a board's net, a package's inner net, a mate, a harness wire. */
@@ -552,7 +551,7 @@ export interface SystemTrace {
 
 /** Every connector pin joined to `pin` (`occ/conn/number`) through nets, mates and harness wires. */
 export function readTrace(id: string, pin: string, signal?: AbortSignal): Promise<SystemTrace> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/trace?pin=${encodeURIComponent(pin)}`, { signal }, "Could not trace the pin");
+  return fetchJson(systemUrl(id, `/trace?pin=${encodeURIComponent(pin)}`), { signal }, "Could not trace the pin");
 }
 
 /** The selection id that opens a pin's trace. */
@@ -562,9 +561,9 @@ export function traceId(occ: string, conn: string, number: string): string {
   return `${TRACE_PREFIX}${occ}/${conn}/${number}`;
 }
 
-/** The derived view. A 202 carries a partial view while a board is prepared. */
+/** The derived view. A 202 carries a partial view while a board is prepared (intentionally uses fetchChecked, not fetchJson). */
 export async function readView(id: string, signal?: AbortSignal): Promise<SystemView> {
-  const response = await fetchChecked(`${BASE}/${encodeURIComponent(id)}/view`, { signal }, "Could not derive the view");
+  const response = await fetchChecked(systemUrl(id, "/view"), { signal }, "Could not derive the view");
   return (await response.json()) as SystemView;
 }
 
@@ -604,25 +603,25 @@ export interface SystemScene {
   bodies: SceneBody[];
 }
 
-/** The 3D scene. A pending one is read again until it is ready. */
+/** The 3D scene. A 202 pending response is rendered/polled directly (uses fetchChecked, not fetchJson). */
 export async function readScene(id: string, signal?: AbortSignal): Promise<SystemScene> {
-  const response = await fetchChecked(`${BASE}/${encodeURIComponent(id)}/scene`, { signal }, "Could not load the 3D scene");
+  const response = await fetchChecked(systemUrl(id, "/scene"), { signal }, "Could not load the 3D scene");
   return (await response.json()) as SystemScene;
 }
 
-export function applyOps(id: string, etag: string, ops: Record<string, unknown>[]): Promise<SystemRecord> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/ops`, json("POST", { ops }, { "If-Match": etag }),
+export function applyOps(id: string, etag: string, ops: Op[]): Promise<SystemRecord> {
+  return fetchJson(systemUrl(id, "/ops"), json("POST", { ops }, { "If-Match": etag }),
     "Could not change the system");
 }
 
 /** What a batch would store, without storing it (D25). */
-export function previewOps(id: string, etag: string, ops: Record<string, unknown>[], signal?: AbortSignal): Promise<SystemRecord> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/ops`, { ...json("POST", { ops, dryRun: true }, { "If-Match": etag }), signal },
+export function previewOps(id: string, etag: string, ops: Op[], signal?: AbortSignal): Promise<SystemRecord> {
+  return fetchJson(systemUrl(id, "/ops"), { ...json("POST", { ops, dryRun: true }, { "If-Match": etag }), signal },
     "Could not preview the change");
 }
 
 export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes: SystemChange[]; revision: number }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/changes`, { signal }, "Could not review changes");
+  return fetchJson(systemUrl(id, "/changes"), { signal }, "Could not review changes");
 }
 
 /** A part with pins on a board occurrence (D35: naming one in an op makes it a connector). */
@@ -636,7 +635,7 @@ export interface SystemPart {
 }
 
 export function listParts(id: string, occ: string, signal?: AbortSignal): Promise<{ status: string; items: SystemPart[] }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/occurrences/${encodeURIComponent(occ)}/parts`, { signal },
+  return fetchJson(systemUrl(id, `/occurrences/${encodeURIComponent(occ)}/parts`), { signal },
     "Could not list the board's parts");
 }
 
@@ -649,22 +648,22 @@ export interface SystemParent {
 }
 
 export function listParents(id: string, signal?: AbortSignal): Promise<{ items: SystemParent[] }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/parents`, { signal }, "Could not load the parent systems");
+  return fetchJson(systemUrl(id, "/parents"), { signal }, "Could not load the parent systems");
 }
 
 export function listReleases(id: string, signal?: AbortSignal): Promise<{ items: SystemRelease[] }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/releases`, { signal }, "Could not load releases");
+  return fetchJson(systemUrl(id, "/releases"), { signal }, "Could not load releases");
 }
 
 /** Release the system at the shown revision. A refusal is an `ApiHttpError` whose payload carries `blockers`. */
 export function makeRelease(id: string, etag: string, label: string): Promise<SystemRelease> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/releases`, json("POST", { label }, { "If-Match": etag }),
+  return fetchJson(systemUrl(id, "/releases"), json("POST", { label }, { "If-Match": etag }),
     "Could not release the system");
 }
 
 /** Queue the ICD of a release, or of the shown revision (`release` null, at `etag`). */
 export function queueIcd(id: string, format: IcdFormat, release: number | null, etag?: string): Promise<{ job_id: string }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/icd`,
+  return fetchJson(systemUrl(id, "/icd"),
     json("POST", { format, release }, release === null && etag ? { "If-Match": etag } : undefined),
     "Could not queue the ICD");
 }
@@ -685,19 +684,19 @@ export interface DrawingOptions {
 /** Queue a harness drawing of a release, or of the shown revision (`release` null, at `etag`). */
 export function queueHarnessDrawing(id: string, harness: string, release: number | null, etag?: string,
   options: DrawingOptions = {}): Promise<{ job_id: string }> {
-  return fetchJson(`${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/drawing`,
+  return fetchJson(harnessUrl(id, harness, "/drawing"),
     json("POST", { release, ...options }, release === null && etag ? { "If-Match": etag } : undefined),
     "Could not queue the drawing");
 }
 
 /** Where a harness's wire list or BOM downloads as CSV. */
 export function harnessCsvUrl(id: string, harness: string, kind: "wirelist" | "bom"): string {
-  return `${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/${kind}?format=csv`;
+  return harnessUrl(id, harness, `/${kind}?format=csv`);
 }
 
 /** Where a harness's exchange package for NX downloads: a zip of JSON and CSV lists (D-H13). */
 export function harnessNxUrl(id: string, harness: string): string {
-  return `${BASE}/${encodeURIComponent(id)}/harnesses/${encodeURIComponent(harness)}/nx?format=zip`;
+  return harnessUrl(id, harness, "/nx?format=zip");
 }
 
 export function jobArtifactUrl(jobId: string): string {

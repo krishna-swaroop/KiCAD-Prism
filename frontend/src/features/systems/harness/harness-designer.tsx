@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft, CircleAlert, Columns2, CircleDot, FlipHorizontal2, Group, Hash, Highlighter, Maximize, Minus, Network, Package, Plus, Search, SeparatorHorizontal,
   Rows3, TableProperties, TriangleAlert, Redo2, Undo2,
@@ -11,14 +11,13 @@ import { ResizablePanel } from "@/components/ui/resizable-panel";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import { designator, type SystemRecord, type ViewHarness } from "../api";
+import { findingItem, FindingsList } from "../findings-list";
 import { SchematicCanvas, type CanvasHandle } from "./schematic-canvas";
 import type { SchematicDisplay } from "./schematic-svg";
 import type { HarnessTabs } from "./harness-tabs";
 import type { HarnessHistory } from "./history";
-import { FindingsList } from "./harness-tables";
 import { WireMenu } from "./canvas-menu";
 import { DesignerTable, VIEWS, ViewTabs, type DesignerView } from "./designer-tables";
-import { useNarrow } from "./use-narrow";
 
 const TOGGLES: { key: keyof SchematicDisplay; title: string; icon: typeof Network }[] = [
   { key: "highlight", title: "Highlight nets", icon: Highlighter },
@@ -137,7 +136,14 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
   });
   const canvas = useRef<CanvasHandle>(null);
   const root = useRef<HTMLDivElement>(null);
-  const compact = useNarrow(root, 820);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 820));
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
   const id = tabs.active;
   const shown = tabs.shown;
   const item = tabs.item;
@@ -252,8 +258,9 @@ export function HarnessDesigner({ record, tabs, canEdit, onSelect, history, onBa
             </Button>
           </PopoverTrigger>
           {shown ? (
-            <PopoverContent align="end" side="top" className="max-h-80 w-[28rem] overflow-y-auto p-0">
-              <FindingsList shown={shown} findings={tabs.findings} canEdit={canEdit} onSelect={select} onApply={onApply} />
+            <PopoverContent align="end" side="top" className="max-h-80 w-[28rem] overflow-y-auto p-2">
+              <FindingsList findings={tabs.findings} canEdit={canEdit} showHeading={false}
+                itemOf={(f) => findingItem(f, shown.id)} onSelect={select} onApply={onApply} />
             </PopoverContent>
           ) : null}
         </Popover>

@@ -151,17 +151,13 @@ def gather(conn: Any, *, mpns: Iterable[str], device_sources: Iterable[tuple[str
     device_parts = [c.get("part") or "" for d in devices.values() if d.get("interface")
                     for c in d["interface"].get("connectors") or []]
     parts = _parts(conn, [*mpns, *device_parts])
-    found = _partners(conn, parts)
+    _partners(conn, parts)
     ids = {p["componentId"] for p in parts.values()}
     by_footprint = footprint_datums.engine_datums(conn, ids)
     for part in parts.values():
         if part["componentId"] in by_footprint:
             part["footprintDatums"] = by_footprint[part["componentId"]]
-    pairs: dict[str, dict[str, Any]] = {}
-    for a, b in found:
-        if a in ids and b in ids:
-            pairs[f"{a}|{b}"] = mates.pair_data(conn, a, b)
-            pairs[f"{b}|{a}"] = mates.pair_data(conn, b, a)
+    pairs = mates.pair_data_among(conn, ids)
     return {"parts": parts, "devices": devices, "pairs": pairs, "contacts": _contacts(conn, parts)}
 
 

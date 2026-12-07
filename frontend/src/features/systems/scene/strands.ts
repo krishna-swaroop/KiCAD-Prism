@@ -36,12 +36,15 @@ function wireColor(wire: ViewHarnessWire | undefined): Rgba {
   return hexColor(insulation(wire?.colour?.base)) ?? JACKET;
 }
 
-/** The strands of `section`; with a tracked net (`litColor`), `lit` wires (ids) take its colour and the rest fade. */
+/**
+ * The strands of `section`; when `lit` is non-null, wires mapped in `lit` take
+ * their tracked net's colour and all other wires fade to `OFF_NET_ALPHA`.
+ */
 export function sectionStrands(section: HarnessSection, wires: ReadonlyMap<string, ViewHarnessWire>,
-  lit: ReadonlySet<string> | null = null, litColor: Rgba | null = null,
+  lit: ReadonlyMap<string, Rgba> | null = null,
   pins: [PinsAt | null, PinsAt | null] = [null, null]): DescriptorStrand[] {
-  const tint = (on: boolean, own: Rgba) => (!litColor ? own : on ? litColor : offNet(own));
-  const color = (id: string) => tint(Boolean(lit?.has(id)), wireColor(wires.get(id)));
+  const tint = (hit: Rgba | undefined, own: Rgba) => (!lit ? own : hit ?? offNet(own));
+  const color = (id: string) => tint(lit?.get(id), wireColor(wires.get(id)));
   const ends = (id: string): { endsMm?: [Point | null, Point | null] } => {
     const [a, b] = [pins[0]?.get(id) ?? null, pins[1]?.get(id) ?? null];
     return a || b ? { endsMm: [a, b] } : {};
@@ -56,8 +59,8 @@ export function sectionStrands(section: HarnessSection, wires: ReadonlyMap<strin
       m.wires.forEach((w, i) => out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: (wires.get(w)?.odMm ?? d) / 2,
         color: color(w), ringMm: (m.dMm - d) / 2, layMm, phase: (2 * Math.PI * i) / m.wires.length, ...ends(w) }));
     } else {
-      const on = m.wires.some((w) => lit?.has(w));
-      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: tint(on, JACKET) });
+      const hit = m.wires.map((w) => lit?.get(w)).find(Boolean);
+      out.push({ xMm: m.xMm, yMm: m.yMm, radiusMm: m.dMm / 2, color: tint(hit, JACKET) });
     }
   }
   return out;

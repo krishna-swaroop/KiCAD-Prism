@@ -198,7 +198,8 @@ class SystemStore:
 
     def apply(self, role: Role, system_id: str, ops: list[Any], *, expected_revision: Optional[int], dry_run: bool,
               actor: str, actor_type: str, now: str,
-              read_sources: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None) -> dict[str, Any]:
+              read_sources: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+              on_before: Optional[Callable[[dict[str, Any]], None]] = None) -> dict[str, Any]:
         """Apply ``ops`` atomically; with ``dry_run``, return the result without storing it.
 
         A batch that leaves the document unchanged stores nothing and keeps the revision. With
@@ -213,6 +214,8 @@ class SystemStore:
             revision = int(row["revision"])
             if expected_revision is not None and expected_revision != revision:
                 raise StaleSystem(system_id, revision)
+            if on_before is not None:
+                on_before(dict(row["document"] or {}))
             occurrences = system_document.placed(row["document"], ops) if read_sources else None
             sources = read_sources(occurrences) if read_sources and occurrences else None
             try:

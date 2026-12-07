@@ -96,7 +96,51 @@ pub(super) fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<
     }
 }
 
-/// Per end, the wires whose gauge is outside the end's contact's range.
+fn wire_cavity_at<'a>(w: &'a WireOut, end_id: &str) -> Option<&'a str> {
+    if w.a.end == end_id {
+        Some(&w.a.cavity)
+    } else if w.b.end == end_id {
+        Some(&w.b.cavity)
+    } else {
+        None
+    }
+}
+
+fn out_of_range_by_contact<'a>(
+    cx: &Context<'_>,
+    end: &'a crate::harness::HarnessEnd,
+    wires: &[WireOut],
+) -> std::collections::BTreeMap<&'a str, ((u32, u32), Vec<String>)> {
+    let mut by_contact: std::collections::BTreeMap<&'a str, ((u32, u32), Vec<String>)> =
+        std::collections::BTreeMap::new();
+    for w in wires {
+        let Some(cavity) = wire_cavity_at(w, &end.id) else {
+            continue;
+        };
+        let Some(awg) = w.awg else { continue };
+        let Some(contact) = end.contact_of(cavity).map(String::as_str) else {
+            continue;
+        };
+        let Some((thick, thin)) = cx
+            .catalog
+            .by_mpn(contact)
+            .and_then(|p| p.harness.as_ref()?.gauges())
+        else {
+            continue;
+        };
+        if !(thick..=thin).contains(&awg) {
+            by_contact
+                .entry(contact)
+                .or_insert_with(|| ((thick, thin), Vec::new()))
+                .1
+                .push(format!("{} {awg} AWG", w.id));
+        }
+    }
+    by_contact
+}
+
+/// Per end, the wires whose gauge is outside their cavity's effective contact range
+/// (the cavity's own override if set, otherwise the end's default contact).
 pub(super) fn gauges(
     cx: &Context<'_>,
     h: &Harness,
@@ -104,29 +148,16 @@ pub(super) fn gauges(
     findings: &mut Findings<'_>,
 ) {
     for end in &h.ends {
-        let Some((thick, thin)) = end
-            .contact
-            .as_deref()
-            .and_then(|c| cx.catalog.by_mpn(c))
-            .and_then(|p| p.harness.as_ref()?.gauges())
-        else {
-            continue;
-        };
-        let outside: Vec<String> = wires
-            .iter()
-            .filter(|w| w.a.end == end.id || w.b.end == end.id)
-            .filter_map(|w| {
-                w.awg
-                    .filter(|g| !(thick..=thin).contains(g))
-                    .map(|g| format!("{} {g} AWG", w.id))
-            })
-            .collect();
-        if !outside.is_empty() {
-            let contact = end.contact.as_deref().unwrap_or_default();
+        for (contact, ((thick, thin), outside)) in out_of_range_by_contact(cx, end, wires) {
+            let subject = if end.contact.as_deref() == Some(contact) {
+                format!("{}/{}", h.id, end.id)
+            } else {
+                format!("{}/{}/{contact}", h.id, end.id)
+            };
             findings.add(
                 "harness.gauge-out-of-range",
                 Severity::Error,
-                &format!("{}/{}", h.id, end.id),
+                &subject,
                 format!(
                     "{}: {contact} takes {thick}–{thin} AWG: {}",
                     h.name,

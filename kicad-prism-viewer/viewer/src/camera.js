@@ -73,6 +73,20 @@ export class CameraController {
       && near(this.orthoScale, this.targetOrthoScale, 1e-5 * Math.max(this.orthoScale, 1e-9));
   }
 
+  /**
+   * True while the camera is still visibly moving toward its target (excludes
+   * the long sub-pixel easing tail so detail settles before a dead stop).
+   */
+  inActiveMotion() {
+    const scale = Math.max(this.distance, 1e-9);
+    const far = (a, b, tolerance) => Math.abs(a - b) > tolerance;
+    return this.focus.some((value, index) => far(value, this.targetFocus[index], 2.5e-3 * scale))
+      || Math.abs(Math.atan2(Math.sin(this.targetAzimuth - this.azimuth), Math.cos(this.targetAzimuth - this.azimuth))) > 2.5e-3
+      || Math.abs(Math.atan2(Math.sin(this.targetPolar - this.polar), Math.cos(this.targetPolar - this.polar))) > 2.5e-3
+      || far(this.distance, this.targetDistance, 2.5e-3 * scale)
+      || far(this.orthoScale, this.targetOrthoScale, 2.5e-3 * Math.max(this.orthoScale, 1e-9));
+  }
+
   snap() {
     this.focus = [...this.targetFocus];
     this.azimuth = this.targetAzimuth;
@@ -312,14 +326,15 @@ export class CameraController {
   }
 
   /** Pan; with `depth` (perspective), a point that far in front of the eye follows the cursor exactly. */
-  pan(dx, dy, viewportHeight, orthographicMode = false, depth = null) {
+  pan(dx, dy, viewportHeight, orthographicMode = false, depth = null, applySensitivity = false) {
     this._orbitPivot = null;
     const useOrtho = Boolean(orthographicMode || this.orthographic);
     const { right, up } = this.targetBasis();
-    // A grabbed point stays under the cursor; without one, the sensitivity setting scales the pan.
+    // A grabbed pointer drag stays 1:1 under the cursor; wheel pans & ungrabbed drags scale with sensitivity.
     const grabbed = !useOrtho && depth > 0;
     const worldPerPixel = grabbed
-      ? (2 * depth * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight)
+      ? ((2 * depth * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))
+        * (applySensitivity ? this.navigationSensitivity : 1)
       : (useOrtho
         ? this.targetOrthoScale / Math.max(1, viewportHeight)
         : (2 * this.targetDistance * Math.tan(this.fov / 2)) / Math.max(1, viewportHeight))

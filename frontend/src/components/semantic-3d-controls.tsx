@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Box } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,23 @@ import type {
     PrismSemanticViewState,
 } from "@/types/prism-semantic-viewer";
 
+/** Shared theme token bridge for `<prism-semantic-viewer>` wrappers (Board 3D and System 3D). */
+export function prismViewerThemeStyle(leftInsetPx = 0): CSSProperties {
+    return {
+        "--prism-shell": "hsl(var(--background))",
+        "--prism-panel": "hsl(var(--card))",
+        "--prism-panel-raised": "hsl(var(--muted))",
+        "--prism-control": "hsl(var(--secondary))",
+        "--prism-control-hover": "hsl(var(--accent))",
+        "--prism-foreground": "hsl(var(--foreground))",
+        "--prism-muted": "hsl(var(--muted-foreground))",
+        "--prism-border": "hsl(var(--border))",
+        "--prism-primary": "hsl(var(--primary))",
+        "--prism-primary-foreground": "hsl(var(--primary-foreground))",
+        "--prism-viewport-inset-left": `${leftInsetPx}px`,
+    } as CSSProperties;
+}
+
 const LAYER_PRESETS: readonly (readonly [PrismSemanticLayerPreset, string])[] = [
     ["all", "Show all"],
     ["none", "Hide all"],
@@ -32,19 +49,25 @@ const LAYER_PRESETS: readonly (readonly [PrismSemanticLayerPreset, string])[] = 
 ];
 
 /**
- * The PCB 3D side menu. Same frame and parts as the Schematic/PCB menu; the
- * viewer runs with `hide-panel` and this drives it through its element API.
- * Finding things is the global design search, not this rail.
+ * The 3D side menu shared by Board 3D and System 3D. Same frame and parts as
+ * the Schematic/PCB menu; the viewer runs with `hide-panel` and this drives it
+ * through its element API.
  */
 export function Semantic3dControls({
     viewer,
+    mode = "board",
+    defaultOpen = true,
     onVisibleWidthChange,
 }: {
     viewer: PrismSemanticViewerElement | null;
+    mode?: "board" | "system";
+    defaultOpen?: boolean;
     onVisibleWidthChange?: (width: number) => void;
 }) {
-    const [section, setSection] = useState<"layers" | "settings">("layers");
+    const isSystem = mode === "system";
+    const [section, setSection] = useState<"layers" | "settings">(isSystem ? "settings" : "layers");
     const [viewState, setViewState] = useState<PrismSemanticViewState | null>(null);
+    const [pickedBoard, setPickedBoard] = useState<string | null>(null);
 
     useEffect(() => {
         if (!viewer) return;
@@ -56,37 +79,57 @@ export function Semantic3dControls({
         return () => viewer.removeEventListener("prism-semantic-viewer:viewstatechange", onChange);
     }, [viewer]);
 
-    const layers = useMemo(
-        () => (viewState?.layers ?? []).map((layer) => ({ ...layer, highlighted: false })),
+    const systemBoards = useMemo(
+        () => (viewState?.boards ?? []).filter((b) => b.layers.length > 0),
         [viewState],
     );
+    const activeBoard = useMemo(() => {
+        if (!isSystem) return null;
+        const preferred = pickedBoard ?? viewState?.selectedBoard ?? null;
+        return systemBoards.find((b) => b.key === preferred) ?? systemBoards[0] ?? null;
+    }, [isSystem, pickedBoard, viewState?.selectedBoard, systemBoards]);
+
+    const activeLayers = useMemo(
+        () => (isSystem ? (activeBoard?.layers ?? []) : (viewState?.layers ?? [])),
+        [isSystem, activeBoard, viewState],
+    );
+    const activePlacement = isSystem ? (activeBoard?.key ?? null) : null;
+    const activeSeparation = isSystem ? (activeBoard?.separation ?? 0) : (viewState?.separation ?? 0);
+
+    const layers = useMemo(
+        () => activeLayers.map((layer) => ({ ...layer, highlighted: false })),
+        [activeLayers],
+    );
     const layerIdByName = useMemo(
-        () => new Map((viewState?.layers ?? []).map((layer) => [layer.name, layer.id])),
-        [viewState],
+        () => new Map(activeLayers.map((layer) => [layer.name, layer.id])),
+        [activeLayers],
     );
 
     return (
         <ViewerSideRail
             ariaLabel="3D display controls"
             icon={<Box className="size-4" />}
-            title="Board 3D"
+            title={isSystem ? "System 3D" : "Board 3D"}
+            defaultOpen={defaultOpen}
             onVisibleWidthChange={onVisibleWidthChange}
         >
             <div className="shrink-0 space-y-2 border-b p-3">
-                <div className="grid grid-cols-2 gap-1">
-                    {([["3d", "3D"], ["layer", "2D"]] as const).map(([mode, label]) => (
-                        <Button
-                            key={mode}
-                            variant={viewState?.mode === mode ? "secondary" : "ghost"}
-                            size="sm"
-                            className="h-8 text-xs"
-                            aria-pressed={viewState?.mode === mode}
-                            onClick={() => viewer?.setViewMode?.(mode)}
-                        >
-                            {label}
-                        </Button>
-                    ))}
-                </div>
+                {!isSystem && (
+                    <div className="grid grid-cols-2 gap-1">
+                        {([["3d", "3D"], ["layer", "2D"]] as const).map(([viewMode, label]) => (
+                            <Button
+                                key={viewMode}
+                                variant={viewState?.mode === viewMode ? "secondary" : "ghost"}
+                                size="sm"
+                                className="h-8 text-xs"
+                                aria-pressed={viewState?.mode === viewMode}
+                                onClick={() => viewer?.setViewMode?.(viewMode)}
+                            >
+                                {label}
+                            </Button>
+                        ))}
+                    </div>
+                )}
                 <div className="grid grid-cols-2 gap-1">
                     <Button
                         variant="outline"
@@ -120,29 +163,45 @@ export function Semantic3dControls({
 
             {section === "layers" ? (
                 <>
-                    {viewState?.mode !== "layer" && (
+                    {isSystem && systemBoards.length > 1 && (
+                        <div className="border-b p-3">
+                            <Select value={activeBoard?.key ?? ""} onValueChange={setPickedBoard}>
+                                <SelectTrigger className="w-full" aria-label="Board">
+                                    <SelectValue placeholder="Select board" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {systemBoards.map((board) => (
+                                        <SelectItem key={board.key} value={board.key}>{board.name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+                    {(isSystem || viewState?.mode !== "layer") && (!isSystem || activeBoard) && (
                         <div className="border-b p-3">
                             <RailSlider
                                 label="Stackup separation"
-                                value={viewState?.separation ?? 0}
-                                onChange={(value) => viewer?.setSeparation?.(value)}
+                                value={activeSeparation}
+                                onChange={(value) => viewer?.setSeparation?.(value, activePlacement)}
                             />
                         </div>
                     )}
-                    <div className="border-b p-3">
-                        <Select
-                            onValueChange={(value) => viewer?.applyLayerPreset?.(value as PrismSemanticLayerPreset)}
-                        >
-                            <SelectTrigger className="w-full">
-                                <SelectValue placeholder="Layer preset" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {LAYER_PRESETS.map(([value, label]) => (
-                                    <SelectItem key={value} value={value}>{label}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
+                    {(!isSystem || activeBoard) && (
+                        <div className="border-b p-3">
+                            <Select
+                                onValueChange={(value) => viewer?.applyLayerPreset?.(value as PrismSemanticLayerPreset, activePlacement)}
+                            >
+                                <SelectTrigger className="w-full">
+                                    <SelectValue placeholder="Layer preset" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {LAYER_PRESETS.map(([value, label]) => (
+                                        <SelectItem key={value} value={value}>{label}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
                     <ScrollArea className="themed-scrollbar min-h-0 flex-1">
                         <div className="p-2">
                             <PcbLayerList
@@ -150,12 +209,14 @@ export function Semantic3dControls({
                                 onToggleVisibility={(names, visible) => {
                                     for (const name of names) {
                                         const id = layerIdByName.get(name);
-                                        if (id !== undefined) viewer?.setLayerVisible?.(id, visible);
+                                        if (id !== undefined) viewer?.setLayerVisible?.(id, visible, activePlacement);
                                     }
                                 }}
                             />
                             {!layers.length && (
-                                <p className="px-2 py-8 text-center text-xs text-muted-foreground">Layers are loading…</p>
+                                <p className="px-2 py-8 text-center text-xs text-muted-foreground">
+                                    {isSystem ? "No board layers loaded" : "Layers are loading…"}
+                                </p>
                             )}
                         </div>
                     </ScrollArea>
@@ -183,6 +244,13 @@ export function Semantic3dControls({
                             checked={viewState?.realisticColors ?? true}
                             onChange={(checked) => viewer?.setRealisticColors?.(checked)}
                         />
+                        {isSystem && (
+                            <RailCheckbox
+                                label="Board labels"
+                                checked={viewState?.labelsVisible ?? false}
+                                onChange={(checked) => viewer?.setLabelsVisible?.(checked)}
+                            />
+                        )}
                         <Separator />
                         <RailSlider
                             label="Pan & orbit sensitivity"

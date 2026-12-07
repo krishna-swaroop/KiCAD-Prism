@@ -6,24 +6,10 @@ import { fetchBlob } from "@/lib/api";
 import { isAbortError, throwIfJobFailed } from "@/lib/jobs";
 
 import { jobArtifactUrl, queueIcd, type IcdFormat } from "./api";
-
-/** Save a finished job's artifact under `filename`. */
-function save(jobId: string, filename: string): void {
-  const link = document.createElement("a");
-  link.href = jobArtifactUrl(jobId);
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  toast.success(filename);
-}
+import { fileSafe, JOB_POLL_OPTIONS, triggerDownload } from "./systems-ui";
 
 /** A PDF ICD shown in the app: its title and the PDF. */
 export interface IcdPreview { title: string; pdf: Blob }
-
-function fileSafe(text: string): string {
-  return text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "system";
-}
 
 /**
  * The ICD of a release, or of the shown revision (`release` null): queue the
@@ -43,14 +29,14 @@ export function useIcdDownload(system: { id: string; name: string; revision: num
     setBusy((current) => new Set([...current, key]));
     try {
       const { job_id: jobId } = await queueIcd(system.id, format, release, system.etag);
-      const job = await watch(jobId, { intervalMs: 750, backoff: 1.5, maxIntervalMs: 4000 });
+      const job = await watch(jobId, JOB_POLL_OPTIONS);
       throwIfJobFailed(job, "The ICD could not be made");
       const edition = release === null ? `rev${system.revision}` : `r${release}`;
-      const filename = `${fileSafe(system.name)}-ICD-${edition}.${format}`;
+      const filename = `${fileSafe(system.name, "system")}-ICD-${edition}.${format}`;
       if (show) {
         const blob = await fetchBlob(jobArtifactUrl(jobId));
         setPreview({ title: filename, pdf: new Blob([blob], { type: "application/pdf" }) });
-      } else save(jobId, filename);
+      } else triggerDownload(jobArtifactUrl(jobId), filename);
     } catch (caught) {
       if (!isAbortError(caught)) toast.error(caught instanceof Error ? caught.message : String(caught));
     } finally {

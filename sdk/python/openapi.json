@@ -40052,6 +40052,10 @@
               }
             ]
           },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -40070,6 +40074,7 @@
         },
         "required": [
           "end",
+          "ref",
           "occurrence",
           "connector",
           "subport",
@@ -71924,7 +71929,7 @@
             }
           },
           {
-            "description": "The system's etag; the drawing is refused if the system moved on.",
+            "description": "The system's etag from the read the change is based on.",
             "in": "header",
             "name": "If-Match",
             "required": false,
@@ -71937,7 +71942,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The system's etag; the drawing is refused if the system moved on.",
+              "description": "The system's etag from the read the change is based on.",
               "title": "If-Match"
             }
           }
@@ -72178,7 +72183,7 @@
             }
           },
           {
-            "description": "The system's etag; the ICD is refused if the system moved on.",
+            "description": "The system's etag from the read the change is based on.",
             "in": "header",
             "name": "If-Match",
             "required": false,
@@ -72191,7 +72196,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The system's etag; the ICD is refused if the system moved on.",
+              "description": "The system's etag from the read the change is based on.",
               "title": "If-Match"
             }
           }

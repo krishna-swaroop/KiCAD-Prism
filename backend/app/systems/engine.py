@@ -85,7 +85,7 @@ HARNESS_FACTS = ("role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAw
 
 
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
-    slim = {**_present(part, ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError")),
+    slim = {**_present(part, ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError", "footprintDatums")),
             "connector": bool(part.get("connector"))}
     if part.get("harness"):
         slim["harness"] = _present(part["harness"], HARNESS_FACTS)
@@ -133,10 +133,13 @@ def catalog_facts(facts: Mapping[str, Any]) -> dict[str, Any]:
 
 def harness_mpns(document: Mapping[str, Any]) -> list[str]:
     """The part MPNs a document's harnesses name: end housings, contacts (the end's and each cavity's),
-    accessories and backshells, patch plugs and receptacles, splices, bundle coverings, and wire types
-    (their OD feeds the bend check, D56)."""
+    accessories and backshells, patch plugs and receptacles, splices, bundle coverings, jacketed cables,
+    and wire types (including harness defaults; their OD feeds the bend check, D56)."""
     found: set[str] = set()
     for harness in document.get("harnesses") or []:
+        default_type = (harness.get("defaults") or {}).get("type")
+        if default_type:
+            found.add(str(default_type))
         for item in [*(harness.get("ends") or []), *(harness.get("nodes") or [])]:
             found.update(str(item[k]) for k in ("housing", "contact", "backshell", "plug", "receptacle", "mpn")
                          if item.get(k))
@@ -144,6 +147,7 @@ def harness_mpns(document: Mapping[str, Any]) -> list[str]:
             found.update(str(a["mpn"]) for a in item.get("accessories") or [] if a.get("mpn"))
         found.update(str(b["covering"]["mpn"]) for b in harness.get("bundles") or []
                      if (b.get("covering") or {}).get("mpn"))
+        found.update(str(c["mpn"]) for c in harness.get("cables") or [] if c.get("mpn"))
         found.update(str(w["type"]) for w in harness.get("wires") or [] if w.get("type"))
     return sorted(found)
 
@@ -306,7 +310,9 @@ class Engine:
                     if candidates:
                         commits.append(tip)
             for commit in commits:
-                boards.setdefault(f"{source['projectId']}@{commit}", self._board(source["projectId"], commit))
+                key = f"{source['projectId']}@{commit}"
+                if key not in boards:
+                    boards[key] = self._board(source["projectId"], commit)
         releases: dict[str, dict[str, Any]] = {}
         latest_releases: dict[str, int] = {}
         for occ in (o for o in occurrences if o["kind"] == "package"):
@@ -317,11 +323,14 @@ class Engine:
                 latest_releases[system_id] = int(latest)
                 if candidates:
                     numbers.append(int(latest))
-            for number in numbers:
+            for number in dict.fromkeys(numbers):
+                key = f"{system_id}@{number}"
+                if key in releases:
+                    continue
                 release = self._read_release(system_id, number)
                 if release is not None:
-                    releases[f"{system_id}@{number}"] = release_exports(release["view"], release.get("contains") or (),
-                                                                      release.get("scene"))
+                    releases[key] = release_exports(release["view"], release.get("contains") or (),
+                                                    release.get("scene"))
         return {"boards": boards, "releases": releases,
                 "catalog": catalog_facts(self._catalog(occurrences, boards, candidates, harness_mpns(document))),
                 "tips": tips, "latestReleases": latest_releases}
@@ -347,8 +356,9 @@ class Engine:
         """The derived view of a stored system (``store`` shape), with its id, revision and status; with
         ``baseline``, also ``delta``, what changed from the baseline document (D25)."""
         both = [*(system["document"].get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
+        harnesses = [*(system["document"].get("harnesses") or []), *((baseline or {}).get("harnesses") or [])]
         operation: dict[str, Any] = {"kind": "view", "document": _text(system["document"]),
-                                     "sources": self.sources({"occurrences": both})}
+                                     "sources": self.sources({"occurrences": both, "harnesses": harnesses})}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
         wanted = {k: v for k, v in (filter or {}).items() if v}

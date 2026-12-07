@@ -16,6 +16,7 @@
 // remaining bundles draw as single tubes, so a system of hundreds of bundles
 // stays within a fixed vertex budget.
 
+import { cross } from "./math.js";
 import { rmfNormals, tangents } from "./tube-mesh.js";
 
 /** The most samples all strand tubes together may take (×24 ring vertices each). */
@@ -28,8 +29,6 @@ const FAN_MM = 15;
 const FAN_STEPS = 10;
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 function pointsOf(samplesMm) {
   const out = [];
@@ -121,18 +120,18 @@ function strandCost(tube) {
 export function drawnTubes(tubes, budget = STRAND_SAMPLE_BUDGET) {
   const out = [];
   let left = budget;
-  for (const tube of tubes) {
+  tubes.forEach((tube, sourceIndex) => {
     const cost = tube.strands?.length ? strandCost(tube) : 0;
     if (!cost || cost > left) {
-      out.push(tube);
-      continue;
+      out.push({ ...tube, sourceIndex, strandIndex: -1 });
+      return;
     }
     left -= cost;
-    strandSamples(tube.samplesMm, tube.strands).forEach((samplesMm, i) => {
-      const s = tube.strands[i];
+    strandSamples(tube.samplesMm, tube.strands).forEach((samplesMm, strandIndex) => {
+      const s = tube.strands[strandIndex];
       out.push({ harness: tube.harness, id: tube.id, samplesMm, radiusMm: s.radiusMm, color: s.color,
-        selected: tube.selected, preview: tube.preview });
+        selected: tube.selected, preview: tube.preview, sourceIndex, strandIndex });
     });
-  }
+  });
   return out;
 }

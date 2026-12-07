@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import { Box, Eye, EyeOff, Focus, Layers3, Loader2, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +22,7 @@ import { canManageProjects } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { dnpVisibilityNotice } from "./design-variants/dnp-visibility";
-import { Semantic3dControls } from "./semantic-3d-controls";
+import { Semantic3dControls, prismViewerThemeStyle } from "./semantic-3d-controls";
 import type { User } from "@/types/auth";
 import type { PrismSelection } from "@/types/prism-selection";
 import { LibraryVariablesNote, type VariableCount } from "@/features/kicad-libraries/library-variables-note";
@@ -570,19 +569,7 @@ export function WebGpu3dTab({
          */
         <div
             className="relative h-full min-h-0 overflow-hidden bg-muted/20"
-            style={{
-                "--prism-shell": "hsl(var(--background))",
-                "--prism-panel": "hsl(var(--card))",
-                "--prism-panel-raised": "hsl(var(--muted))",
-                "--prism-control": "hsl(var(--secondary))",
-                "--prism-control-hover": "hsl(var(--accent))",
-                "--prism-foreground": "hsl(var(--foreground))",
-                "--prism-muted": "hsl(var(--muted-foreground))",
-                "--prism-border": "hsl(var(--border))",
-                "--prism-primary": "hsl(var(--primary))",
-                "--prism-primary-foreground": "hsl(var(--primary-foreground))",
-                "--prism-viewport-inset-left": `${isStackup ? 0 : leftInset}px`,
-            } as CSSProperties}
+            style={prismViewerThemeStyle(isStackup ? 0 : leftInset)}
         >
             <prism-semantic-viewer
                 key={`${status?.sourceRevisionKey ?? projectId}-${status?.generator?.build ?? "build"}-${readiness?.revision || viewerRevision}`}

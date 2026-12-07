@@ -1,8 +1,10 @@
 import { Move3d, Redo2, Spline, Undo2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DesignSearchField } from "@/components/design-search-field";
+import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
 import { Button } from "@/components/ui/button";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
@@ -27,16 +29,18 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
 
 /**
  * The system page's 3D tab (D58): the scene's bodies on the board 3D tab's
- * WebGPU viewer, one instanced model per distinct model key. A click selects
- * the body's occurrence on the page; the page's selection lights its body.
+ * WebGPU viewer, sharing its display controls rail, X-ray net tracking, and
+ * camera navigation. A click selects the body's occurrence on the page; the
+ * page's selection lights its body.
  */
 export function System3d({ record, view, selected, onSelect, canEdit = false, onApply, hidden = false }: {
   record: SystemRecord; view?: SystemView; selected: string | null; onSelect: (id: string | null) => void;
   canEdit?: boolean; onApply?: (ops: Record<string, unknown>[]) => Promise<boolean>;
-  /** Kept mounted behind another tab: drawn nothing, loaded boards kept. */
+  /** Kept mounted behind another tab: paused when hidden, loaded boards kept. */
   hidden?: boolean;
 }) {
   const [pending, setPending] = useState(false);
+  const [leftInset, setLeftInset] = useState(0);
   const scene = useServerState(
     ["systems", "scene", record.id, record.revision],
     (signal) => readScene(record.id, signal),
@@ -47,11 +51,11 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     },
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
-  const { lit, track } = useNetTracking(element, view, scene.data);
-  // A net picked in the search lights everywhere it runs, and the view frames it.
-  const pickNet = (hit: DesignSearchHit) => {
+  const { lit, track } = useNetTracking(element, view, scene.data, selected);
+  // A net picked in the search lights everywhere it runs, and the view frames it; Shift adds another net.
+  const pickNet = (hit: DesignSearchHit, options?: { additive?: boolean }) => {
     const net = view?.nets?.find((n) => n.id === hit.id) ?? null;
-    track(net);
+    track(net, options);
     if (net) requestAnimationFrame(() => element?.frameNetEmphasis?.(net.id));
   };
   const harnesses = useMemo(
@@ -90,10 +94,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const body = scene.data ? bodyForSelection(scene.data, selected) : null;
   // The page's selection a click in the view made: the viewer already shows it (a net, a feature), so it is not sent back.
   const fromView = useRef<string | null | undefined>(undefined);
-  const latest = useRef({ scene: scene.data, onSelect });
-  useEffect(() => {
-    latest.current = { scene: scene.data, onSelect };
-  });
+  const latest = useCommittedRef({ scene: scene.data, onSelect });
 
   useEffect(() => whenReady(element, (viewer) => viewer.setLabelsVisible(false)), [element]);
   useEffect(() => {
@@ -102,7 +103,11 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   useEffect(() => {
     if (fromView.current !== undefined && fromView.current === selected) return;
     fromView.current = undefined;
-    whenReady(element, (viewer) => viewer.setSelection(body ? { occurrence: body } : null));
+    // External selection change: clear viewer net emphasis so stale X-ray doesn't linger.
+    whenReady(element, (viewer) => {
+      viewer.setNetEmphasis([]);
+      viewer.setSelection(body ? { occurrence: body } : null);
+    });
   }, [element, body, selected]);
 
   useEffect(() => {
@@ -117,38 +122,32 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     };
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
     return () => element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
-  }, [element]);
+  }, [element, latest]);
 
   if (scene.error && !scene.data) return <p className="p-6 text-sm text-destructive">{scene.error.message}</p>;
   return (
-    // The theme bridge sits on a wrapper, as on the board 3D tab (webgpu-3d-tab.tsx).
     <div
       className={hidden ? "hidden" : "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/20"}
-      style={{
-        "--prism-shell": "hsl(var(--background))",
-        "--prism-panel": "hsl(var(--card))",
-        "--prism-panel-raised": "hsl(var(--muted))",
-        "--prism-control": "hsl(var(--secondary))",
-        "--prism-control-hover": "hsl(var(--accent))",
-        "--prism-foreground": "hsl(var(--foreground))",
-        "--prism-muted": "hsl(var(--muted-foreground))",
-        "--prism-border": "hsl(var(--border))",
-        "--prism-primary": "hsl(var(--primary))",
-        "--prism-primary-foreground": "hsl(var(--primary-foreground))",
-      } as CSSProperties}
+      style={prismViewerThemeStyle(leftInset)}
     >
       <prism-semantic-viewer
         ref={setElement}
         mode="system"
         hide-panel="true"
-        active="true"
+        active={!hidden ? "true" : undefined}
         move-allowed={canEdit && onApply ? "true" : "false"}
         className="block h-full min-h-0 w-full"
       />
+      <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setLeftInset} />
       {/* Portals into the page header's search slot while this tab shows. */}
       <DesignSearchField semanticIndex={null} active={!hidden} onPick={pickNet} search={(query) => searchSystemNets(view, query)} />
       {canEdit && onApply ? (
-        <div className="absolute left-2 top-2 flex gap-1 rounded-md border bg-card p-1" role="toolbar" aria-label="3D tools">
+        <div
+          className="absolute top-2 z-20 flex gap-1 rounded-md border bg-card p-1"
+          style={{ left: leftInset + 8 }}
+          role="toolbar"
+          aria-label="3D tools"
+        >
           <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move" aria-label="Move"
             aria-pressed={mode === "move"} onClick={() => setMode(mode === "move" ? null : "move")}>
             <Move3d className="h-4 w-4" />

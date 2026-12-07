@@ -4,9 +4,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import { connectorKey, listParts, traceId, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView, type ViewConnector } from "./api";
+import { type SvgCamera, useSvgViewport } from "./use-svg-viewport";
 import { blockAt, plusAt, portAt, type Source } from "./sheet/blocks";
 import { useItemDrag, type ItemGesture } from "./sheet/use-item-drag";
 import {
@@ -21,21 +21,13 @@ import { SCH } from "./sheet/theme";
 
 export type SheetTool = "select" | "mate" | "harness" | "unfold" | "export" | "add";
 
-interface Camera {
-  cx: number;
-  cy: number;
-  /** Screen pixels per sheet millimetre. */
-  zoom: number;
-}
-
-const ZOOM_SPEED = 0.005;
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 80;
 /** Screen pixels a press may wander and still count as a click. */
 const CLICK_SLOP = 4;
 
 type Gesture =
-  | { kind: "pan"; from: Point; camera: Camera; moved: boolean }
+  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean }
   | ItemGesture
   | WireGesture;
 
@@ -118,10 +110,6 @@ export function signalTargets(view: SystemView): FindTarget[] {
 export function SystemSheet(props: SystemSheetProps) {
   const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onResize, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onSetSubportPins, onExport, findOpen,
     onFindOpenChange, fitRequest } = props;
-  const host = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  // The camera the user moved to, for this fit request; until then (and after Home) the sheet is fitted.
-  const [moved, setMoved] = useState<{ camera: Camera; fit: number } | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const items = useItemDrag(record.revision, CLICK_SLOP, onMove, onResize);
   const wires = useWireReshape(record.revision, onReshape);
@@ -157,51 +145,10 @@ export function SystemSheet(props: SystemSheetProps) {
     [document, view, openKey, pickKey],
   );
 
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  const fitted: Camera | null = size.w > 0 && size.h > 0
-    ? { cx: geometry.page.w / 2, cy: geometry.page.h / 2, zoom: Math.min(size.w / geometry.page.w, size.h / geometry.page.h) * 0.95 }
-    : null;
-  const camera = moved && moved.fit === fitRequest ? moved.camera : fitted;
-  const setCamera = (value: Camera) => setMoved({ camera: value, fit: fitRequest });
-
-  const world = (event: { clientX: number; clientY: number }, cam = camera): Point | null => {
-    const box = host.current?.getBoundingClientRect();
-    if (!box || !cam) return null;
-    return { x: cam.cx + (event.clientX - box.left - box.width / 2) / cam.zoom, y: cam.cy + (event.clientY - box.top - box.height / 2) / cam.zoom };
-  };
-
-  // The wheel zooms about the cursor, as the schematic tab does. React's onWheel is passive, so bind it here.
-  // Updates are functional so fast wheel events each build on the last; the fitted camera comes from a ref.
-  const fallback = useCommittedRef({ fitted, fitRequest });
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const box = element.getBoundingClientRect();
-      const { fitted: base, fitRequest: fit } = fallback.current;
-      setMoved((prev) => {
-        const cam = prev && prev.fit === fit ? prev.camera : base;
-        if (!cam) return prev;
-        const dy = Math.sign(event.deltaY) * Math.min(24, Math.abs(event.deltaMode === 1 ? event.deltaY * 8 : event.deltaY));
-        const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.zoom * Math.exp(-dy * ZOOM_SPEED)));
-        const sx = event.clientX - box.left - box.width / 2;
-        const sy = event.clientY - box.top - box.height / 2;
-        const wx = cam.cx + sx / cam.zoom;
-        const wy = cam.cy + sy / cam.zoom;
-        return { camera: { zoom, cx: wx - sx / zoom, cy: wy - sy / zoom }, fit };
-      });
-    };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => element.removeEventListener("wheel", onWheel);
-  }, [fallback]);
+  const { host, size, camera, setCamera, world, viewBox: computedViewBox } = useSvgViewport(
+    { x: 0, y: 0, w: geometry.page.w, h: geometry.page.h },
+    { fitRequest, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.95 },
+  );
 
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
     const at = world(event);
@@ -337,9 +284,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const drawing = held && cursor
     ? route(held, { end: hot?.end ?? cursor, side: hot?.side ?? (cursor.x >= held.end.x ? "left" : "right") })
     : null;
-  const viewBox = camera && size.w > 0
-    ? `${camera.cx - size.w / 2 / camera.zoom} ${camera.cy - size.h / 2 / camera.zoom} ${size.w / camera.zoom} ${size.h / camera.zoom}`
-    : `0 0 ${geometry.page.w} ${geometry.page.h}`;
+  const viewBox = computedViewBox ?? `0 0 ${geometry.page.w} ${geometry.page.h}`;
 
   return (
     <div
@@ -416,7 +361,7 @@ export function SystemSheet(props: SystemSheetProps) {
 }
 
 /** Where the sub-port name box goes: beside the first picked row, past the connector's labels, in screen pixels. */
-function pickedAnchor(geometry: SheetGeometry, picked: { occ: string; conn: string; pins: string[] }, camera: Camera,
+function pickedAnchor(geometry: SheetGeometry, picked: { occ: string; conn: string; pins: string[] }, camera: SvgCamera,
   size: { w: number; h: number }): { left: number; top: number } | undefined {
   const bus = geometry.buses.find((b) => b.occ === picked.occ && b.conn === picked.conn);
   const row = bus?.entries.find((e) => e.pin === picked.pins[0]);

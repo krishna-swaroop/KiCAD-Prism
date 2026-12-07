@@ -16,8 +16,6 @@ KEY_RELATIONS = ("aligned", "opposite", "either")
 #: Pair data a caller may set; ``None`` clears one.
 PAIR_FIELDS = ("matedGapMm", "matedGapTolMm", "keyRelation", "pinMap")
 
-MPN_FIELDS = ("mpn", "manufacturer_part_number", "mfr_pn", "mfr. no.", "mfr no", "manufacturer part number")
-
 
 def ordered(a: str, b: str) -> tuple[str, str]:
     return (a, b) if a < b else (b, a)
@@ -208,6 +206,23 @@ def pairs_among(conn: Any, component_ids: Iterable[str]) -> set[tuple[str, str]]
         "SELECT part_a, part_b FROM catalog_mates_with WHERE part_a = ANY(%s) OR part_b = ANY(%s)", (ids, ids)
     ).fetchall()
     return {(str(r["part_a"]), str(r["part_b"])) for r in rows}
+
+
+def pair_data_among(conn: Any, component_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Both directions (`a|b` and `b|a`) of pair data for every mate pair whose ends are both in `component_ids`."""
+    ids = sorted(set(component_ids))
+    if not ids:
+        return {}
+    rows = conn.execute(
+        "SELECT * FROM catalog_mates_with WHERE part_a = ANY(%s) AND part_b = ANY(%s)", (ids, ids)
+    ).fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for raw in rows:
+        row = dict(raw)
+        a, b = str(row["part_a"]), str(row["part_b"])
+        out[f"{a}|{b}"] = _pair_doc(row, a)
+        out[f"{b}|{a}"] = _pair_doc(row, b)
+    return out
 
 
 def _natural(pin: str) -> tuple:

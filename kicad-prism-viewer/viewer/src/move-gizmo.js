@@ -7,7 +7,7 @@
 // top-level instance of the system (a board, or a child system as one rigid
 // group), so its pose is in the world frame.
 
-import { cross, dot, normalize, quatAxis, quatMultiply, quatRotate } from "./math.js";
+import { cross, dot, mat4Multiply64, normalize, quatAxis, quatMultiply, quatRotate } from "./math.js";
 
 // Snapping: the host may set its own steps (setMoveSnap); Shift uses the fine
 // ones, a tenth of the translation step and one degree.
@@ -56,17 +56,6 @@ export function poseMatrix(pose) {
     2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0,
     tx, ty, tz, 1,
   ];
-}
-
-function multiply(a, b) {
-  const out = new Array(16);
-  for (let column = 0; column < 4; column += 1) {
-    for (let row = 0; row < 4; row += 1) {
-      out[column * 4 + row] = a[row] * b[column * 4] + a[4 + row] * b[column * 4 + 1]
-        + a[8 + row] * b[column * 4 + 2] + a[12 + row] * b[column * 4 + 3];
-    }
-  }
-  return out;
 }
 
 /** The inverse of a rotation-plus-translation matrix: `Rᵀ`, `−Rᵀ·t`. */
@@ -158,7 +147,7 @@ export function moveDescriptor(descriptor, path, pose) {
   // A nested descriptor only moves its top-level instances; a flat one has none.
   if (!target || (target.depth != null && target.depth !== 1)) return descriptor;
   const world = poseMatrix(pose);
-  const delta = multiply(world, rigidInverse(target.worldMatrix));
+  const delta = mat4Multiply64(world, rigidInverse(target.worldMatrix));
   // Its mated group (`moveWith`) follows it, as a placement re-run would put them.
   const roots = [path, ...descriptor.occurrences.filter((item) => item.moveWith === path).map((item) => item.path)];
   const moves = (item) => roots.some((root) => item.path === root || item.path.startsWith(`${root}/`));
@@ -168,7 +157,7 @@ export function moveDescriptor(descriptor, path, pose) {
       if (item.path === path) {
         return { ...item, pose: { ...canonicalPose(pose), source: "manual" }, worldMatrix: world };
       }
-      if (moves(item)) return { ...item, worldMatrix: multiply(delta, item.worldMatrix) };
+      if (moves(item)) return { ...item, worldMatrix: mat4Multiply64(delta, item.worldMatrix) };
       return item;
     }),
   };

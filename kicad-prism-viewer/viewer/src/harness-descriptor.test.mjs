@@ -5,9 +5,11 @@ import {
   DEFAULT_HARNESS_COLOR,
   PREVIEW_ALPHA,
   SELECTED_HARNESS_COLOR,
+  harnessGeometrySignature,
   harnessOverlayItems,
   harnessSignature,
   harnessTubes,
+  segmentSamples,
 } from "./harness-descriptor.js";
 
 test("shapes descriptor segments into tubes, with the amber default and flags", () => {
@@ -67,4 +69,31 @@ test("the signature changes with the harnesses or their visibility", () => {
   assert.equal(harnessSignature(true, harnesses), harnessSignature(true, [...harnesses]));
   assert.notEqual(harnessSignature(true, harnesses), harnessSignature(false, harnesses));
   assert.notEqual(harnessSignature(true, harnesses), harnessSignature(true, [{ harness: "H1", segments: [], handles: [] }]));
+});
+
+test("derives samples from pathMm and normals when samplesMm is omitted", () => {
+  const tubes = harnessTubes([{
+    harness: "H1",
+    segments: [{ id: "b1", pathMm: [[0, 0, 0], [50, 0, 0], [50, 50, 0]], normals: [[0, 0, 1], null], radiusMm: 1.5 }],
+  }]);
+  assert.equal(tubes.length, 1);
+  assert.ok(tubes[0].samplesMm.length > 9);
+  assert.deepEqual(tubes[0].samplesMm.slice(0, 3), [0, 0, 0]);
+  assert.deepEqual(tubes[0].samplesMm.slice(-3), [50, 50, 0]);
+  assert.equal(segmentSamples({ pathMm: [[0, 0, 0]] }), null);
+});
+
+test("geometry signature ignores colour, selection, preview and overlay changes", () => {
+  const base = [{
+    harness: "H1",
+    segments: [{ id: "b1", pathMm: [[0, 0, 0], [40, 0, 0]], radiusMm: 1, color: [1, 0, 0, 1], selected: false }],
+    handles: [{ id: "h1", kind: "waypoint", positionMm: [20, 0, 0], selected: false }],
+  }];
+  const tinted = [{
+    harness: "H1",
+    segments: [{ id: "b1", pathMm: [[0, 0, 0], [40, 0, 0]], radiusMm: 1, color: [0, 1, 0, 0.2], selected: true, preview: true }],
+    handles: [{ id: "h1", kind: "waypoint", positionMm: [20, 0, 0], selected: true }],
+  }];
+  assert.equal(harnessGeometrySignature(true, base), harnessGeometrySignature(true, tinted));
+  assert.notEqual(harnessSignature(true, base), harnessSignature(true, tinted));
 });

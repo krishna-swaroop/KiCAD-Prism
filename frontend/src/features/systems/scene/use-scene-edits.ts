@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import type { PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSystemHarnessSelectDetail,
   PrismSystemSceneMoveState } from "@/types/prism-semantic-viewer";
@@ -37,10 +39,7 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect 
   element: PrismSemanticViewerElement | null; record: SystemRecord; view: SystemView | undefined;
   scene: SystemScene | undefined; onApply: (ops: Op[]) => Promise<boolean>; onSelect: (id: string | null) => void;
 }) {
-  const latest = useRef({ record, view, scene, onApply, onSelect });
-  useEffect(() => {
-    latest.current = { record, view, scene, onApply, onSelect };
-  });
+  const latest = useCommittedRef({ record, view, scene, onApply, onSelect });
 
   useEffect(() => {
     if (!element) return undefined;
@@ -82,5 +81,5 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect 
       element.removeEventListener("prism-semantic-viewer:harness-drag", onDrag as EventListener);
       element.removeEventListener("prism-semantic-viewer:harness-select", onHarnessSelect as EventListener);
     };
-  }, [element]);
+  }, [element, latest]);
 }

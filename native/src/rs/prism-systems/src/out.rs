@@ -432,12 +432,7 @@ pub struct HarnessEndOut {
 }
 
 /// A connector datum frame in the root frame, mm: origin, mating normal (z) and key (x).
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct EndPoseOut {
-    pub origin: [f64; 3],
-    pub normal: [f64; 3],
-    pub key: [f64; 3],
-}
+pub type EndPoseOut = crate::connector::Datum;
 
 /// Parts the catalog proposes for an end.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]

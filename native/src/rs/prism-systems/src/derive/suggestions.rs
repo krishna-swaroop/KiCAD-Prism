@@ -182,36 +182,21 @@ fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
 /// Number each connected group of candidates from 1 in key order, and mark the
 /// groups of more than two connectors ambiguous.
 fn group(found: &mut [MateSuggestion]) {
+    let mut union = super::nets::Union::default();
     let node = |e: &End| format!("{}/{}", e.occ, e.conn);
-    let mut parent: BTreeMap<String, String> = BTreeMap::new();
-    fn root(parent: &mut BTreeMap<String, String>, n: &str) -> String {
-        let up = parent.get(n).cloned().unwrap_or_else(|| n.to_owned());
-        if up == n {
-            return up;
-        }
-        let top = root(parent, &up);
-        parent.insert(n.to_owned(), top.clone());
-        top
-    }
     for s in found.iter() {
-        let (ra, rb) = (
-            root(&mut parent, &node(&s.a)),
-            root(&mut parent, &node(&s.b)),
-        );
-        if ra != rb {
-            parent.insert(ra, rb);
-        }
+        union.union(&node(&s.a), &node(&s.b));
     }
     let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
     let mut sizes: BTreeMap<String, usize> = BTreeMap::new();
     for s in found.iter() {
-        let r = root(&mut parent, &node(&s.a));
+        let r = union.find(&node(&s.a));
         let next = numbers.len() + 1;
         numbers.entry(r.clone()).or_insert(next);
         *sizes.entry(r).or_default() += 1;
     }
     for s in found.iter_mut() {
-        let r = root(&mut parent, &node(&s.a));
+        let r = union.find(&node(&s.a));
         s.group = numbers[&r];
         // One edge in a bipartite component means two connectors: unambiguous.
         s.ambiguous = sizes[&r] > 1;

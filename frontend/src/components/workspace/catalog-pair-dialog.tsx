@@ -15,8 +15,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { setPairData } from "./catalog-client";
-import { KEY_RELATION_LABELS } from "./catalog-pair";
 import type { KeyRelation, MatingPart, PairDataChange } from "./library-component-mates";
+
+/** How two parts' keys relate when mated, as the catalog labels it. */
+export const KEY_RELATION_LABELS: Record<KeyRelation, string> = { aligned: "Aligned", opposite: "Opposite", either: "Either" };
 
 const UNSET = "unset";
 

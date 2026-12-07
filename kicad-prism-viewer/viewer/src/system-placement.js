@@ -7,6 +7,8 @@
 // Bodies and parts draw a catalog GLB instead, and a child part follows its
 // parent's current frame through its own `localMatrix`.
 
+import { mat4Multiply64 } from "./math.js";
+
 const MM = 0.001; // descriptor millimetres → renderer metres
 const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -25,19 +27,6 @@ export const STAND_INS = Object.freeze({
 
 const SCALE_MM = Object.freeze([MM, 0, 0, 0, 0, MM, 0, 0, 0, 0, MM, 0, 0, 0, 0, 1]);
 
-// Column-major product in double precision: placement composes in float64 and is
-// narrowed to float32 once, when the occurrence buffer is written.
-function mat4Multiply(a, b) {
-  const output = new Array(16);
-  for (let column = 0; column < 4; column += 1) {
-    for (let row = 0; row < 4; row += 1) {
-      output[column * 4 + row] = a[row] * b[column * 4] + a[4 + row] * b[column * 4 + 1]
-        + a[8 + row] * b[column * 4 + 2] + a[12 + row] * b[column * 4 + 3];
-    }
-  }
-  return output;
-}
-
 function translation([x, y, z]) {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 }
@@ -48,7 +37,7 @@ function scaling([x, y, z]) {
 
 /** An asset occurrence's model matrix in renderer metres: S(1/1000) · world · bundleToBoard. */
 export function assetOccurrenceMatrix(worldMatrix, bundleToBoard) {
-  return mat4Multiply(SCALE_MM, mat4Multiply(worldMatrix, bundleToBoard));
+  return mat4Multiply64(SCALE_MM, mat4Multiply64(worldMatrix, bundleToBoard));
 }
 
 // A catalog GLB keeps the STEP's axes (z up) in metres; the loader reads glTF's
@@ -65,7 +54,7 @@ export const LOADER_TO_GLTF = Object.freeze([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0
  * (`url`) takes the file's glTF frame; a catalog model the STEP's mm.
  */
 export function modelOccurrenceMatrix(worldMatrix, model) {
-  const placed = mat4Multiply(worldMatrix, model.matrixMm || IDENTITY);
+  const placed = mat4Multiply64(worldMatrix, model.matrixMm || IDENTITY);
   return assetOccurrenceMatrix(placed, model.url ? LOADER_TO_GLTF : GLB_TO_STEP_MM);
 }
 
@@ -74,14 +63,14 @@ export function modelOccurrenceMatrix(worldMatrix, model) {
  * assembly explode and any move preview) times its local matrix, both in mm.
  */
 export function childWorldMatrix(parentWorldMatrix, localMatrix) {
-  return mat4Multiply(parentWorldMatrix, localMatrix || IDENTITY);
+  return mat4Multiply64(parentWorldMatrix, localMatrix || IDENTITY);
 }
 
 /** A stand-in's matrix: the unit box mapped onto the occurrence's box (own frame, mm), then placed. */
 export function standInMatrix(worldMatrix, boundsMm) {
   const min = boundsMm.minMm;
   const size = boundsMm.maxMm.map((value, index) => Math.max(value - min[index], 0.2));
-  return mat4Multiply(SCALE_MM, mat4Multiply(worldMatrix, mat4Multiply(translation(min), scaling(size))));
+  return mat4Multiply64(SCALE_MM, mat4Multiply64(worldMatrix, mat4Multiply64(translation(min), scaling(size))));
 }
 
 /**

@@ -15,9 +15,8 @@ export function shortSource(value: unknown): string {
   return /^[0-9a-f]{12,}$/i.test(text) ? text.slice(0, 7) : text.slice(0, 8);
 }
 
-function candidateOf(change: SystemChange): unknown {
-  const to = change.to as Record<string, unknown>;
-  return to.commit ?? to.revisionId ?? to.release;
+function sourceRef(source: Record<string, unknown>): unknown {
+  return source.commit ?? source.revisionId ?? source.release ?? Object.values(source)[0];
 }
 
 function Heading({ children }: { children: React.ReactNode }) {
@@ -71,7 +70,7 @@ function ChangeItem({ change, canEdit, onAccept, onKeep, onSelect }: {
         </button>
         <Badge variant="outline">{change.kind}</Badge>
         <span className="font-mono text-xs text-muted-foreground">
-          {`${shortSource(Object.values(change.from)[0])} → ${shortSource(candidateOf(change))}`}
+          {`${shortSource(sourceRef(change.from))} → ${shortSource(sourceRef(change.to))}`}
         </span>
         {!ready ? <Badge variant={change.status === "failed" ? "destructive" : "warning"}>{change.status}</Badge> : null}
       </header>

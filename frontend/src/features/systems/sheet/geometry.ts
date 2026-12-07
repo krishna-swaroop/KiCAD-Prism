@@ -6,14 +6,13 @@
  * its ports. A b2b connection is an orthogonal wire between two pin ends with
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
-import { connectorKey, snap } from "../api";
+import { connectorKey, snap, type ConnectionEnd, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
 import { harnessBlocks, labelTip, sourceOf, type SheetBlock, type SheetLink, type Source } from "./blocks";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { longestVertical, MARGIN, markUsed, routeAround, type Box, type Used } from "./router";
 
 /** Search windows round a wire's ends, tried in turn (S3). */
 const WINDOWS = [MARGIN, 2 * MARGIN, 4 * MARGIN];
-import type { ConnectionEnd, DocumentSubport, SystemDocument, SystemView, ViewConnection, ViewOccurrence } from "../api";
 
 export type { SheetBus, SheetEntry, SheetGroup };
 

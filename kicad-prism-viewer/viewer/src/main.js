@@ -68,7 +68,8 @@ import {
   explodedWorldMatrix, modelOccurrenceMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
 import {
-  DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
+  DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR,
+  harnessGeometrySignature, harnessOverlayItems, harnessSignature, harnessTubes,
 } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { drawnTubes } from "./harness-strands.js";
@@ -982,7 +983,9 @@ export async function mountSystemViewer(options = {}) {
     showHarnesses: true,
     harnesses: [],
     harnessTubes: [],
+    drawnHarnessTubes: [],
     harnessSignature: "",
+    harnessGeometrySignature: "",
     // The press/drag in flight, and the tube a click landed on.
     harnessDrag: null,
     // The harnesses bent by a Route drag, shown until the host's saved descriptor (or a cancel) replaces them.
@@ -1440,6 +1443,13 @@ function unfocusBoard() {
 // ----- frame ------------------------------------------------------------------
 
 function frameSystem(now, token) {
+  if (token !== activeViewerToken || !system) return;
+  // Pause WebGPU rendering while the 3D tab is hidden (matching Board 3D's frame()).
+  if (!viewerIsActive() && system.inputs) {
+    lastFrame = now;
+    scheduleFrame(token);
+    return;
+  }
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
@@ -1463,15 +1473,15 @@ function frameSystem(now, token) {
     const separation = b.analytic ? placementSeparation(b) : 0;
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
-    // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b), litNetIds(b).size > 0));
+    const lit = litNetIds(b);
+    // X-ray as on the 3D tab: a board with a lit net shows it among faint copper, the body and
+    // unconnected parts out of the way, with the outline, halo and ping.
+    const xray = lit.size > 0 && Boolean(b.analytic) && Boolean(b.renderer.stencil);
+    // As on the 3D tab (SB2-85): all inner copper once the board is exploded, hidden, or in X-ray.
+    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b) || xray, lit.size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
-    // X-ray as on the 3D tab: a board with a lit net shows it among faint copper, the body and
-    // unconnected parts out of the way, with the outline, halo and ping.
-    const lit = litNetIds(b);
-    const xray = lit.size > 0 && Boolean(b.analytic) && Boolean(b.renderer.stencil);
     applyXrayParts(xray ? lit : null, b);
     inputs.set(b.renderer, {
       activeNetId: selected ? state.activeNetId : 0,
@@ -1506,6 +1516,7 @@ function frameSystem(now, token) {
   if (systemFrameNeedsRender(now, inputs, emphasis)) {
     system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
     system.scene.host?.prewarmInteractive?.();
+    system.scene.tubes?.prewarmInteractive?.();
     drawGizmo();
     updateSystemLabels();
   }
@@ -2388,6 +2399,7 @@ function setLabelsVisible(visible) {
   if (!system) return;
   system.showLabels = Boolean(visible);
   if (systemLabelsEl) systemLabelsEl.hidden = !system.showLabels;
+  notifyViewStateChange();
 }
 
 // ----- harness tubes, handles and the Route tool (4c) ---------------------------
@@ -2415,16 +2427,34 @@ function showHarnessPreview(drag) {
   syncSystemHarnesses();
 }
 
-/** Upload the descriptor's harnesses only when they changed. */
+/** Upload the descriptor's harnesses only when they changed; colour-only changes reuse the GPU mesh. */
 function syncSystemHarnesses() {
   if (!system) return;
-  const signature = harnessSignature(system.showHarnesses, shownHarnesses());
+  const shown = shownHarnesses();
+  const signature = harnessSignature(system.showHarnesses, shown);
   if (signature === system.harnessSignature) return;
   system.harnessSignature = signature;
   if (!system.showHarnesses) cancelHarnessDrag();
-  system.harnessTubes = harnessTubes(system.showHarnesses ? shownHarnesses() : []);
-  // Bundles with a known section draw wire by wire; picking keeps the bundle tubes.
-  system.scene.setTubes(drawnTubes(system.harnessTubes), tubeColor);
+  const geometrySig = harnessGeometrySignature(system.showHarnesses, shown);
+  const nextTubes = harnessTubes(system.showHarnesses ? shown : []);
+  system.harnessTubes = nextTubes;
+  if (geometrySig === system.harnessGeometrySignature && system.drawnHarnessTubes.length) {
+    // Geometry is identical (e.g. net highlight or harness selection): recolour in place, zero compute pass.
+    for (const tube of system.drawnHarnessTubes) {
+      const src = nextTubes[tube.sourceIndex];
+      if (!src) continue;
+      tube.color = tube.strandIndex >= 0 ? (src.strands?.[tube.strandIndex]?.color ?? src.color) : src.color;
+      tube.selected = src.selected;
+      tube.preview = src.preview;
+      if (tube.strandIndex < 0) tube.pattern = src.pattern;
+    }
+    system.scene.setTubeColors(tubeColor);
+  } else {
+    system.harnessGeometrySignature = geometrySig;
+    // Bundles with a known section draw wire by wire; picking keeps the bundle tubes.
+    system.drawnHarnessTubes = drawnTubes(nextTubes);
+    system.scene.setTubes(system.drawnHarnessTubes, tubeColor);
+  }
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
@@ -2721,7 +2751,11 @@ function updateSystemLabels() {
 // SB2-30a: a frame draws only when something it shows changed: the renderers'
 // version (placements, moves, components and parts loading all bump it), the
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
-const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
+// Interactive LOD degradation only latches when consecutive motion frames miss
+// the 40 fps budget (~26 ms), avoiding MSAA/mask flicker and abrupt pop-in on fast scenes.
+const INTERACTIVE_SLOW_FRAME_MS = 26;
+const INTERACTIVE_SLOW_FRAMES_TRIGGER = 2;
+const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false, degrade: false, slowFrames: 0 };
 
 function systemFrameNeedsRender(now, inputs, emphasis) {
   const matrix = panel.matrix;
@@ -2736,16 +2770,33 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   let sceneReset = false;
   if (lastSystemRender.scene !== system.scene) {
     lastSystemRender.scene = system.scene;
+    lastSystemRender.degrade = false;
+    lastSystemRender.slowFrames = 0;
     sceneReset = true;
     moved = true;
   }
   if (moved) {
-    const interactive = !sceneReset && lastSystemRender.at > 0;
+    const dt = lastSystemRender.at > 0 ? now - lastSystemRender.at : 0;
+    const activelyMoving = state.dragging || Boolean(camera?.inActiveMotion?.());
+    if (!sceneReset && lastSystemRender.at > 0 && activelyMoving && dt > 0 && dt < 200) {
+      if (dt > INTERACTIVE_SLOW_FRAME_MS) {
+        lastSystemRender.slowFrames += 1;
+        if (lastSystemRender.slowFrames >= INTERACTIVE_SLOW_FRAMES_TRIGGER) lastSystemRender.degrade = true;
+      } else if (!lastSystemRender.degrade) {
+        lastSystemRender.slowFrames = 0;
+      }
+    }
+    const interactive = !sceneReset && lastSystemRender.at > 0 && lastSystemRender.degrade
+      && (activelyMoving || (lastSystemRender.interactive && now - lastSystemRender.movedAt < INTERACTIVE_SETTLE_MS));
     lastSystemRender.matrix.set(matrix);
     lastSystemRender.key = "";
     lastSystemRender.at = now;
-    if (interactive) lastSystemRender.movedAt = now;
+    if (activelyMoving) lastSystemRender.movedAt = now;
     lastSystemRender.interactive = interactive;
+    if (!interactive && !activelyMoving) {
+      lastSystemRender.degrade = false;
+      lastSystemRender.slowFrames = 0;
+    }
     return true;
   }
   const parts = [
@@ -2778,15 +2829,29 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
     );
   }
   const key = parts.join("|");
-  const animating = Boolean(emphasis || state.activeNetId || state.selectedFeatureId || selectedModelOccurrence() >= 0);
+  // Match Board 3D's frameNeedsRender: X-ray boards ping once for PING_SECONDS then hold still;
+  // only non-analytic mesh highlights keep a slow pulse.
+  let animating = false;
+  for (const [renderer, options] of inputs) {
+    if (options.highlight) {
+      if (options.pingAge < PING_SECONDS) { animating = true; break; }
+    } else if (!renderer.analytic && (options.activeNetId || options.selectedFeatureId || renderer.occurrenceEmphasis?.some((m) => m?.size))) {
+      animating = true;
+      break;
+    }
+  }
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
   const settleDue = lastSystemRender.interactive && now - lastSystemRender.movedAt >= INTERACTIVE_SETTLE_MS;
   const stale = settleDue || changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
-  const keepInteractive = lastSystemRender.interactive && !settleDue && state.dragging;
+  const keepInteractive = lastSystemRender.interactive && !settleDue;
   lastSystemRender.interactive = keepInteractive;
+  if (!keepInteractive) {
+    lastSystemRender.degrade = false;
+    lastSystemRender.slowFrames = 0;
+  }
   lastSystemRender.key = key;
   lastSystemRender.at = now;
   return true;
@@ -2890,7 +2955,7 @@ function pcbViewState() {
     isolateNet: state.isolateNet,
     hasNet: Boolean(state.activeNetId) || anyEmphasis(),
     // SB2-31e: a layer section per placed board, and the placement holding the selection.
-    ...(system ? { boards: systemBoardViews(), selectedBoard: selectedBoardKey() } : {}),
+    ...(system ? { boards: systemBoardViews(), selectedBoard: selectedBoardKey(), labelsVisible: system.showLabels } : {}),
   };
 }
 
@@ -2984,9 +3049,9 @@ function emphasizedNetIds() {
 }
 
 function applyNetProbeVisibility() {
-  // An analytic board shows a lit net in X-ray instead (3D; layer mode draws only copper), so the
+  // Analytic boards (single-board or system) show a lit net in X-ray instead, so the
   // board and parts stay as the user set them. The snapshot is still taken: clearing restores it.
-  if (!system && board.analytic) {
+  if (system ? systemBoards().some((b) => b.analytic) : board.analytic) {
     if (state.showBoard || state.showComponents) {
       state.savedShowBoard = state.showBoard;
       state.savedShowComponents = state.showComponents;
@@ -3842,7 +3907,7 @@ function frame(now, token = activeViewerToken) {
 // Highlights pulse, so they keep drawing; a slow refresh covers anything missed.
 const IDLE_REFRESH_MS = 1000;
 const PULSE_FRAME_MS = 1000 / 30;
-const INTERACTIVE_SETTLE_MS = 24;
+const INTERACTIVE_SETTLE_MS = 96;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
@@ -4024,14 +4089,16 @@ function frameNeedsRender(now, inputs) {
   }
   if (moved) {
     // Use interactive motion LOD (1x MSAA + barrel/skirt LOD) during active 3D
-    // camera motion, never on the initial landing frame.
-    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode;
+    // camera motion, settling before the sub-pixel easing tail completes.
+    const activelyMoving = state.dragging || Boolean(camera?.inActiveMotion?.());
+    const interactive = lastRender.at > 0 && state.mode === "3d" && !inputs.compareMode
+      && (activelyMoving || (lastRender.interactive && now - lastRender.movedAt < INTERACTIVE_SETTLE_MS));
     inputs.interactive = interactive;
     // While the camera moves nothing else needs comparing.
     lastRender.matrix.set(matrix);
     lastRender.key = "";
     lastRender.at = now;
-    if (interactive) lastRender.movedAt = now;
+    if (activelyMoving) lastRender.movedAt = now;
     lastRender.interactive = interactive;
     return true;
   }
@@ -4070,9 +4137,8 @@ function frameNeedsRender(now, inputs) {
     || !sameSet(inputs.visibleTileIds, lastRender.tiles)
     || now - lastRender.at > IDLE_REFRESH_MS;
   if (!stale) return false;
-  // Once the camera stops moving (even if the pointer is held still), snap
-  // back to full 4x MSAA analytical quality immediately on the next frame.
-  const keepInteractive = lastRender.interactive && !settleDue && state.dragging && state.mode === "3d" && !inputs.compareMode;
+  // Hold interactive mode across brief wheel/trackpad gaps until INTERACTIVE_SETTLE_MS elapses.
+  const keepInteractive = lastRender.interactive && !settleDue && state.mode === "3d" && !inputs.compareMode;
   inputs.interactive = keepInteractive;
   lastRender.interactive = keepInteractive;
   lastRender.key = key;
@@ -5692,7 +5758,7 @@ function bindInteractions() {
     if (event.shiftKey || (Math.abs(dx) > 0.5 && Math.abs(dx) > Math.abs(dy) * 0.35)) {
       const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
       const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
-      camera.pan(panX, panY, canvas.clientHeight, isOrtho, camera.depthOf(at));
+      camera.pan(panX, panY, canvas.clientHeight, isOrtho, camera.depthOf(at), true);
     } else {
       camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ, at);
     }

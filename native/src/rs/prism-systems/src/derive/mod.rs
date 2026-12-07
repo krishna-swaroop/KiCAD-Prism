@@ -133,7 +133,7 @@ pub fn derive(
         .collect();
     let (mut connections, mut union) = mates::connections(&cx, &mut findings);
     let placed = place::placement(&cx, &mut findings);
-    let bodies = route::Bodies::new(placed.as_ref().map(|(view, _)| view));
+    let bodies = route::Bodies::from_poses(placed.as_ref().map(|(_, poses)| poses));
     let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union, &bodies);
     let nets = nets::nets(&union, &mut connections, &mut harnesses);
     let mut exports = exports::exports(&cx, &mut findings);

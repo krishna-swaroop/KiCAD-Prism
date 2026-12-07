@@ -2306,7 +2306,14 @@ export class Renderer {
     // outline, halo and ping's reach: their cost follows what is lit, not the canvas.
     const reach = Math.ceil(HIGHLIGHT_REACH_PX * scale);
     const box = this.highlightBox(options);
-    const rect = box === undefined ? viewport : box && screenRect(box, panel.matrix, viewport, reach);
+    // `highlightBox` is in board-local space: apply the occurrence placement when
+    // projecting a displaced system board so its scissor rect matches what draws.
+    const boxMatrix = options.xray
+      ? this.analyticView(panel.matrix)
+      : (!this.identityOnly && this.occurrenceMatrices?.length === 1
+        ? mat4Multiply(panel.matrix, this.occurrenceMatrices[0])
+        : panel.matrix);
+    const rect = box === undefined ? viewport : box && screenRect(box, boxMatrix, viewport, reach);
     if (!rect) {
       this.frameStats.highlightDraws = 0;
       this.frameStats.highlightPixels = 0;

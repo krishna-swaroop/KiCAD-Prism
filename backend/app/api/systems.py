@@ -306,15 +306,31 @@ def delete_system(system_id: str, if_match: str | None = _IF_MATCH,
     return Response(status_code=204)
 
 
+def _read_checked(role: Any, system_id: str, if_match: str | None) -> dict[str, Any]:
+    system = _store.read(role, system_id)
+    expected = _expected(if_match, system_id) if if_match else None
+    if expected is not None and expected != system["revision"]:
+        raise system_store.StaleSystem(system_id, system["revision"])
+    return system
+
+
+def _apply_pending_headers(response: Response, etag: str, status: str, retry_after: int | None) -> None:
+    response.headers["ETag"] = etag
+    if status == "pending":
+        response.status_code = 202
+        response.headers["Retry-After"] = str(retry_after or system_engine.RETRY_AFTER_SECONDS)
+
+
 @router.post("/{system_id}/ops", response_model=SystemOpsResult, summary="Apply a batch of ops to a system")
 def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_match: str | None = _IF_MATCH,
                      user: AuthenticatedUser = Depends(require_designer)):
-    before = _store.read(user.role, system_id) if body.dryRun else None
+    before: list[dict[str, Any]] = []
     result = _store.apply(user.role, system_id, body.ops, expected_revision=_expected(if_match, system_id),
                           dry_run=body.dryRun, actor=user.email, actor_type=user.auth_type,
-                          now=datetime.now(timezone.utc).isoformat(), read_sources=_view_service().sources)
-    if before is not None:
-        result["delta"] = _view_service().view(result, baseline=before["document"])["delta"]
+                          now=datetime.now(timezone.utc).isoformat(), read_sources=_view_service().sources,
+                          on_before=before.append if body.dryRun else None)
+    if before:
+        result["delta"] = _view_service().view(result, baseline=before[0])["delta"]
     return _with_etag(result, response)
 
 
@@ -333,12 +349,9 @@ def get_system_view(
     system = _store.read(user.role, system_id)
     view = _view_service().view(system, filter={"occurrence": occurrence, "connection": connection, "net": net,
                                                 "severity": severity})
-    response.headers["ETag"] = system["etag"]
     if view["status"] == "ready" and not any((occurrence, connection, net, severity)):
         _store.remember_counts(system_id, system["revision"], view["counts"])
-    if view["status"] == "pending":
-        response.status_code = 202
-        response.headers["Retry-After"] = str(view["retryAfterSeconds"])
+    _apply_pending_headers(response, system["etag"], view["status"], view.get("retryAfterSeconds"))
     return view
 
 
@@ -355,10 +368,7 @@ def get_system_scene(
     if revision is not None and revision != system["revision"]:
         raise system_store.StaleSystem(system_id, system["revision"])
     scene = system_scene.build(system, _view_service().view(system), _scene_builder(user.email))
-    response.headers["ETag"] = system["etag"]
-    if scene["status"] == "pending":
-        response.status_code = 202
-        response.headers["Retry-After"] = str(system_engine.RETRY_AFTER_SECONDS)
+    _apply_pending_headers(response, system["etag"], scene["status"], system_engine.RETRY_AFTER_SECONDS)
     return scene
 
 
@@ -418,12 +428,7 @@ def release_system(system_id: str, body: SystemReleaseCreate, if_match: str | No
              summary="Queue a system's interface control document (PDF or CSV)",
              responses={404: {"description": "No such system or release."},
                         412: {"description": "If-Match names an older revision."}})
-def generate_system_icd(system_id: str, body: SystemIcdRequest, if_match: str | None = Header(
-                            default=None, alias="If-Match",
-                            description="The system's etag; the ICD is refused if the system moved on."),
+def generate_system_icd(system_id: str, body: SystemIcdRequest, if_match: str | None = _IF_MATCH,
                         user: AuthenticatedUser = Depends(require_designer)):
-    system = _store.read(user.role, system_id)
-    expected = _expected(if_match, system_id) if if_match else None
-    if expected is not None and expected != system["revision"]:
-        raise system_store.StaleSystem(system_id, system["revision"])
+    system = _read_checked(user.role, system_id, if_match)
     return icd_job.queue(system, fmt=body.format, release=body.release, requested_by=user.email)

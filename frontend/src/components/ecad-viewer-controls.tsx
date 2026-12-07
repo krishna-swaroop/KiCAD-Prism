@@ -217,6 +217,7 @@ export function ViewerSideRail({
     icon,
     title,
     actions,
+    defaultOpen = true,
     onVisibleWidthChange,
     children,
 }: {
@@ -224,10 +225,11 @@ export function ViewerSideRail({
     icon: ReactNode;
     title: string;
     actions?: ReactNode;
+    defaultOpen?: boolean;
     onVisibleWidthChange?: (width: number) => void;
     children: ReactNode;
 }) {
-    const [open, setOpen] = useState(true);
+    const [open, setOpen] = useState(defaultOpen);
     const [railWidth, setRailWidth] = useState(DEFAULT_RAIL_WIDTH);
     const [resizing, setResizing] = useState(false);
     const railRef = useRef<HTMLElement | null>(null);

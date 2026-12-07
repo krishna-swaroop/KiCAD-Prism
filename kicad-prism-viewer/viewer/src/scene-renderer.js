@@ -26,7 +26,7 @@ const UNIT_BOX = [0, 0, 0, 1, 1, 1];
  * full geometry however small it is on screen, so a system of many boards is
  * vertex-bound while a single board is not.
  */
-export const INTERACTIVE_COPPER_BUDGET = 6_000_000;
+export const INTERACTIVE_COPPER_BUDGET = 30_000_000;
 
 /**
  * The boards that keep their copper this interaction: by on-screen size,
@@ -188,11 +188,15 @@ export class SceneRenderer {
       key: renderer, size: screenSize(renderer, panel), weight: renderer.analytic.copperWeight(),
     })), this.copperBudget ?? INTERACTIVE_COPPER_BUDGET);
     const kept = this.copperKept;
-    const options = new Map(live.map((renderer) => [renderer, {
-      ...optionsFor(renderer),
-      interactive: Boolean(interactive),
-      bodyOnly: Boolean(kept && renderer.analytic && !kept.has(renderer)),
-    }]));
+    const options = new Map(live.map((renderer) => {
+      const value = optionsFor(renderer);
+      return [renderer, {
+        ...value,
+        interactive: Boolean(interactive),
+        // X-ray boards always keep their lit copper & halo active during drags.
+        bodyOnly: Boolean(kept && renderer.analytic && !kept.has(renderer) && !value.xray),
+      }];
+    }));
     const viewport = clampedViewport(panel.viewport, this.canvas);
     for (const [renderer, value] of options) {
       writeLayerOffsets(renderer, value);
@@ -202,7 +206,6 @@ export class SceneRenderer {
     const useInteractive1x = Boolean(
       interactive
       && host.sampleCount > 1
-      && !this.tubes?.counts.segments
       && (host.pickDepthView || host.pickDepth)
       && live.every((renderer) => !renderer.meshOverlay?.shown && !renderer.relief?.ready && !renderer.analytic?.arrows),
     );
@@ -229,7 +232,7 @@ export class SceneRenderer {
       }
       if (this.tubes?.counts.segments) {
         triangles += this.tubes.draw(pass, panel.matrix, performance.now() / 1000);
-        draws += 1;
+        draws += this.tubes.opaqueRuns.length + this.tubes.translucentRuns.length;
       }
       pass.end();
     } finally {
