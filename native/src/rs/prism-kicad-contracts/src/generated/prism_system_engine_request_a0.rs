@@ -5987,6 +5987,18 @@ pub struct SystemPart {
 ///      "description": "The contact family a housing takes or a contact belongs to; absent when unset.",
 ///      "type": "string"
 ///    },
+///    "contactResistanceMohm": {
+///      "description": "Contact resistance per mated contact, in milliohms; absent when unset.",
+///      "type": "number"
+///    },
+///    "currentRatingA": {
+///      "description": "Rated continuous current per contact or conductor, in amps; absent when unset.",
+///      "type": "number"
+///    },
+///    "dcResistanceOhmPerM": {
+///      "description": "Conductor DC resistance, in ohms per metre at 20 °C; absent when unset.",
+///      "type": "number"
+///    },
 ///    "diameterMaxMm": {
 ///      "description": "Maximum bundle diameter a covering fits, in mm; absent when unset.",
 ///      "type": "number"
@@ -6017,6 +6029,14 @@ pub struct SystemPart {
 ///    },
 ///    "shrinkRatio": {
 ///      "description": "Heat-shrink recovery ratio; absent when unset.",
+///      "type": "number"
+///    },
+///    "tempRatingC": {
+///      "description": "Maximum rated operating temperature, in °C; absent when unset.",
+///      "type": "number"
+///    },
+///    "voltageRatingV": {
+///      "description": "Rated working voltage, in volts; absent when unset.",
 ///      "type": "number"
 ///    }
 ///  },
@@ -6087,6 +6107,41 @@ pub struct SystemPartHarness {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub shrink_ratio: ::std::option::Option<f64>,
+    ///Rated continuous current per contact or conductor, in amps; absent when unset.
+    #[serde(
+        rename = "currentRatingA",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub current_rating_a: ::std::option::Option<f64>,
+    ///Rated working voltage, in volts; absent when unset.
+    #[serde(
+        rename = "voltageRatingV",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub voltage_rating_v: ::std::option::Option<f64>,
+    ///Contact resistance per mated contact, in milliohms; absent when unset.
+    #[serde(
+        rename = "contactResistanceMohm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub contact_resistance_mohm: ::std::option::Option<f64>,
+    ///Conductor DC resistance, in ohms per metre at 20 °C; absent when unset.
+    #[serde(
+        rename = "dcResistanceOhmPerM",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub dc_resistance_ohm_per_m: ::std::option::Option<f64>,
+    ///Maximum rated operating temperature, in °C; absent when unset.
+    #[serde(
+        rename = "tempRatingC",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub temp_rating_c: ::std::option::Option<f64>,
 }
 ///A pin as the view shows it.
 ///

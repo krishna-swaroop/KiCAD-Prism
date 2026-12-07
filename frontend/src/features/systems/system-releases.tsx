@@ -4,7 +4,7 @@ import { Download, Eye, GitCompareArrows, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-import type { IcdFormat, SystemRelease } from "./api";
+import { eaitPackageUrl, firmwareManifestUrl, type IcdFormat, type SystemRelease } from "./api";
 import { SystemDiffDialog } from "./system-diff-dialog";
 import type { IcdPreview } from "./use-icd-download";
 
@@ -63,7 +63,27 @@ function IcdPreviewDialog({ preview, onClose }: { preview: IcdPreview; onClose: 
   );
 }
 
-/** The ICD of the shown revision, and every release (newest first) with its ICD. */
+function PackageLinks({ systemId, edition }: { systemId?: string; edition: number | null }) {
+  if (!systemId) return null;
+  return (
+    <span className="flex shrink-0 gap-1">
+      <Button variant="outline" size="xs" className="gap-1" title="EAIT Ring-Out / Safe-to-Mate PDF" asChild>
+        <a href={eaitPackageUrl(systemId, "pdf", edition)} download>
+          <Download className="h-3 w-3" />
+          EAIT
+        </a>
+      </Button>
+      <Button variant="outline" size="xs" className="gap-1" title="Firmware Hardware Manifest JSON" asChild>
+        <a href={firmwareManifestUrl(systemId, edition)} download={`${systemId}${edition ? `-r${edition}` : ""}-firmware-manifest.json`}>
+          <Download className="h-3 w-3" />
+          FW
+        </a>
+      </Button>
+    </span>
+  );
+}
+
+/** The ICD of the shown revision, and every release (newest first) with its ICD, EAIT, and Firmware packages. */
 export function SystemReleases({ systemId, revision, releases, busy, onDownload, preview, onClosePreview }: SystemReleasesProps) {
   const [diffBase, setDiffBase] = useState<string | null>(null);
   return (
@@ -73,17 +93,20 @@ export function SystemReleases({ systemId, revision, releases, busy, onDownload,
         <SystemDiffDialog systemId={systemId} initialBase={diffBase} releases={releases ?? []}
           onClose={() => setDiffBase(null)} />
       ) : null}
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">ICD</h3>
-      <div className="flex items-center justify-between gap-2 py-1 text-xs">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Packages &amp; ICD</h3>
+      <div className="flex flex-wrap items-center justify-between gap-1.5 py-1 text-xs">
         <span>{`rev ${revision}`}</span>
-        <IcdButtons edition={null} busy={busy} onDownload={onDownload} />
+        <span className="flex flex-wrap items-center gap-1">
+          <IcdButtons edition={null} busy={busy} onDownload={onDownload} />
+          <PackageLinks systemId={systemId} edition={null} />
+        </span>
       </div>
       <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {`Releases · ${releases?.length ?? "—"}`}
       </h3>
       <ul className="divide-y">
         {(releases ?? []).map((release) => (
-          <li key={release.number} className="flex items-center justify-between gap-2 py-1.5 text-xs">
+          <li key={release.number} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs">
             <span className="min-w-0">
               <span className="font-medium">{`r${release.number}`}</span>
               {release.label ? <span className="ml-1.5">{release.label}</span> : null}
@@ -91,7 +114,7 @@ export function SystemReleases({ systemId, revision, releases, busy, onDownload,
                 {`rev ${release.revision ?? "—"} · ${release.releasedAt.slice(0, 10)} · ${release.releasedBy}`}
               </span>
             </span>
-            <span className="flex shrink-0 items-center gap-1">
+            <span className="flex flex-wrap shrink-0 items-center gap-1">
               {systemId ? (
                 <Button variant="outline" size="xs" className="gap-1" title={`Diff r${release.number} vs working`}
                   aria-label={`Diff r${release.number}`} onClick={() => setDiffBase(String(release.number))}>
@@ -99,6 +122,7 @@ export function SystemReleases({ systemId, revision, releases, busy, onDownload,
                 </Button>
               ) : null}
               <IcdButtons edition={release.number} busy={busy} onDownload={onDownload} />
+              <PackageLinks systemId={systemId} edition={release.number} />
             </span>
           </li>
         ))}

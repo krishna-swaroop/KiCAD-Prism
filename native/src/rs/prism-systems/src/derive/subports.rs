@@ -146,10 +146,22 @@ fn sheets(conn: &Connector, numbers: &[String]) -> Vec<Group> {
         .collect()
 }
 
-/// A net name's family stem: before its first `_`, or without a trailing `+`/`-`; none when it is only digits.
+/// A net name's family stem: preserves bus instance indices (`SPI_1_MOSI` → `SPI_1`,
+/// `I2C_0_SDA` → `I2C_0`), otherwise takes the segment before `_` or strips trailing `+`/`-`.
+/// Returns `None` when the stem is empty or purely numeric (`3_3V`).
 fn stem(name: &str) -> Option<&str> {
     let stem = match name.split_once('_') {
-        Some((head, _)) => head,
+        Some((head, rest)) => {
+            if let Some((idx, tail)) = rest.split_once('_')
+                && !idx.is_empty()
+                && idx.bytes().all(|b| b.is_ascii_digit())
+                && !tail.is_empty()
+            {
+                &name[..head.len() + 1 + idx.len()]
+            } else {
+                head
+            }
+        }
         None => name.strip_suffix(['+', '-'])?,
     };
     (!stem.is_empty() && !stem.bytes().all(|b| b.is_ascii_digit())).then_some(stem)

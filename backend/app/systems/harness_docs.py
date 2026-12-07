@@ -27,7 +27,7 @@ from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
 
 #: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
-VERSION = 5
+VERSION = 6
 #: The drawing's pages, in the order they print.
 PAGES = ("formboard", "connectors", "wires", "bom")
 #: Sheet sizes a drawing may take (landscape).
@@ -452,15 +452,108 @@ def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str,
     return builder.build()
 
 
+def _connector_face_box(builder: Any, box: Rect, h: Mapping[str, Any], end: Mapping[str, Any],
+                        wires: Mapping[str, Mapping[str, Any]]) -> None:
+    """Draw one fab-grade connector face diagram with explicit orientation legend, key notch, and Pin-1 mark."""
+    builder.rect(box, width=0.35, fill="#ffffff")
+    view_legend = "REAR CRIMP VIEW" if (end.get("mount") or "").lower() == "cable" else "MATING FACE"
+    hdr = f"{ref(h, end['id'])} · {_end_label(h, end['id'])}"
+    sub = " · ".join(p for p in (view_legend, end.get("housing"), end.get("contact")) if p)
+    builder.text(box.x + 3.0, box.y + 4.5, hdr[:54], size=2.4, anchor="start", bold=True)
+    builder.text(box.x + 3.0, box.y + 8.0, sub[:66], size=1.9, anchor="start")
+    # Inner connector housing outline with top keying notch
+    inner = Rect(box.x + 6.0, box.y + 12.0, box.width - 12.0, box.height - 17.0)
+    builder.rect(inner, width=0.45, fill="#f8fafc")
+    kx = inner.x + inner.width / 2.0
+    builder.rect(Rect(kx - 4.0, inner.y - 1.5, 8.0, 2.2), width=0.35, fill="#ffffff")
+    builder.text(kx, inner.y - 2.1, "KEY", size=1.6, anchor="middle", bold=True)
+
+    cavities = list(end.get("cavities") or [])
+    if not cavities:
+        builder.text(inner.x + inner.width / 2.0, inner.y + inner.height / 2.0, "No cavities", size=2.0, anchor="middle")
+        return
+
+    # Use real footprint pad coordinates when present; otherwise fall back to an indexed 2-row/grid layout.
+    raw_pts: list[tuple[float, float]] = []
+    has_pads = all(isinstance(c.get("pads"), list) and len(c["pads"]) > 0 for c in cavities)
+    if has_pads:
+        raw_pts = [(float(c["pads"][0][0]), float(c["pads"][0][1])) for c in cavities]
+    else:
+        cols = max(1, math.ceil(len(cavities) / (2 if len(cavities) > 6 else 1)))
+        raw_pts = [(float(i % cols), float(i // cols)) for i in range(len(cavities))]
+
+    xs = [p[0] for p in raw_pts]
+    ys = [p[1] for p in raw_pts]
+    span_x = max(xs) - min(xs) or 1.0
+    span_y = max(ys) - min(ys) or 1.0
+    pad_m = 8.0
+    usable_w = max(inner.width - 2 * pad_m, 4.0)
+    usable_h = max(inner.height - 2 * pad_m, 4.0)
+    r = max(1.6, min(3.4, min(usable_w / max(len(cavities), 2), usable_h / 3.0) * 0.45))
+
+    for idx, (cav, (rx, ry)) in enumerate(zip(cavities, raw_pts)):
+        cx = inner.x + pad_m + ((rx - min(xs)) / span_x if len(cavities) > 1 and (max(xs) > min(xs)) else 0.5) * usable_w
+        cy = inner.y + pad_m + ((ry - min(ys)) / span_y if len(cavities) > 1 and (max(ys) > min(ys)) else 0.5) * usable_h
+        num = _text(cav.get("number"))
+        wire = wires.get(cav.get("wire") or "")
+        fill = "#dbeafe" if wire else "#ffffff"
+        if idx == 0 or num == "1":
+            # Pin 1 square outline + corner triangle index
+            builder.rect(Rect(cx - r, cy - r, 2 * r, 2 * r), width=0.45, fill=fill)
+            builder.add(Polyline(((cx - r - 2.2, cy - r), (cx - r - 0.5, cy), (cx - r - 2.2, cy + r)),
+                                 width=0.35, close=True, fill="#000000"))
+        else:
+            steps = 14
+            builder.add(Polyline(
+                tuple((cx + r * math.cos(2 * math.pi * k / steps), cy + r * math.sin(2 * math.pi * k / steps))
+                      for k in range(steps)),
+                width=0.35, close=True, fill=fill,
+            ))
+        builder.text(cx, cy + 0.6, num[:4], size=1.7, anchor="middle", bold=True)
+        tag = ref(h, wire["id"]) if wire else ("DNC" if _is_dnc_pin(cav) else "—")
+        builder.text(cx, cy + r + 2.4, tag[:8], size=1.4, anchor="middle")
+
+
+def connector_faces(context: Mapping[str, Any], h: Mapping[str, Any], *, key_prefix: str,
+                    options: DrawingOptions = DrawingOptions()) -> list[Any]:
+    """Render fab-grade connector face diagrams (MATING FACE / REAR CRIMP VIEW + Pin-1 mark), 4 per sheet."""
+    ends = list(h.get("ends") or [])
+    if not ends:
+        return []
+    is_draft = not str(context.get("revision") or "").startswith("Release ")
+    sheet_title = f"{TITLE} — CONNECTOR FACES" + (" (DRAFT)" if is_draft else "")
+    fields = options.fields(is_draft=is_draft)
+    wires = {w["id"]: w for w in h.get("wires") or []}
+    pages: list[Any] = []
+    per_page = 4
+    for page_idx in range(0, len(ends), per_page):
+        chunk = ends[page_idx:page_idx + per_page]
+        builder, body = blank_sheet(context, key=f"{key_prefix}-{page_idx // per_page + 1}",
+                                    title=sheet_title, size=options.size, fields=fields)
+        cols = 2
+        rows = 2 if len(chunk) > 2 else 1
+        gap = 6.0
+        cell_w = (body.width - gap * (cols + 1)) / cols
+        cell_h = (body.height - gap * (rows + 1)) / rows
+        for i, end in enumerate(chunk):
+            c, r = i % cols, i // cols
+            box = Rect(body.x + gap + c * (cell_w + gap), body.y + gap + r * (cell_h + gap), cell_w, cell_h)
+            _connector_face_box(builder, box, h, end, wires)
+        pages.append(builder.build())
+    return pages
+
+
 def drawing(context: Mapping[str, Any], h: Mapping[str, Any], options: DrawingOptions = DrawingOptions()) -> bytes:
-    """The harness drawing as one PDF: the formboard, the connector tables, the wire list and the BOM, as
-    far as *options* asks for them."""
+    """The harness drawing as one PDF: the formboard, fab-grade connector face diagrams, connector tables,
+    the wire list and the BOM, as far as *options* asks for them."""
 
     is_draft = not str(context.get("revision") or "").startswith("Release ")
     sheet_title = f"{TITLE} — UNRELEASED DRAFT" if is_draft else TITLE
     fields = options.fields(is_draft=is_draft)
     sheets = [formboard(context, h, key="harness-1", options=options)] if "formboard" in options.pages else []
     listed = options.only_nets(h)
+    if "connectors" in options.pages:
+        sheets.extend(connector_faces(context, listed, key_prefix="harness-faces", options=options))
     carried: list[Table] = []
     if "connectors" in options.pages:
         carried.extend(_connector_tables(listed))

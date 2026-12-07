@@ -39813,6 +39813,125 @@
         "title": "SystemDrawingRequest",
         "type": "object"
       },
+      "SystemEaitPackage": {
+        "properties": {
+          "continuity": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Continuity",
+            "type": "array"
+          },
+          "isolation": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Isolation",
+            "type": "array"
+          },
+          "powerBudget": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Powerbudget",
+            "type": "array"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "safeToMate": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Safetomate",
+            "type": "array"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          },
+          "systemName": {
+            "title": "Systemname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "systemId",
+          "systemName",
+          "ref",
+          "summary",
+          "continuity",
+          "isolation",
+          "powerBudget",
+          "safeToMate"
+        ],
+        "title": "SystemEaitPackage",
+        "type": "object"
+      },
+      "SystemFirmwareManifest": {
+        "properties": {
+          "buses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Buses",
+            "type": "array"
+          },
+          "endpoints": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "powerTree": {
+            "additionalProperties": true,
+            "title": "Powertree",
+            "type": "object"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "system": {
+            "additionalProperties": true,
+            "title": "System",
+            "type": "object"
+          }
+        },
+        "required": [
+          "schema",
+          "system",
+          "summary",
+          "powerTree",
+          "buses",
+          "endpoints"
+        ],
+        "title": "SystemFirmwareManifest",
+        "type": "object"
+      },
       "SystemHarnessBom": {
         "properties": {
           "harness": {
@@ -72122,6 +72241,169 @@
           }
         },
         "summary": "Diff two snapshots (releases or working revision) of a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/eait": {
+      "get": {
+        "operationId": "get_system_eait_package",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Output format: json, csv, or pdf.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "Output format: json, csv, or pdf.",
+              "enum": [
+                "json",
+                "csv",
+                "pdf"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A frozen release number; absent for working revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A frozen release number; absent for working revision.",
+              "title": "Release"
+            }
+          },
+          {
+            "description": "Restrict to one harness id.",
+            "in": "query",
+            "name": "harness",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Restrict to one harness id.",
+              "title": "Harness"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemEaitPackage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system, release, or harness."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Build the EAIT ring-out, isolation, power/\u0394V budget, and safe-to-mate test package",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/firmware-manifest": {
+      "get": {
+        "operationId": "get_system_firmware_manifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A frozen release number; absent for working revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A frozen release number; absent for working revision.",
+              "title": "Release"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemFirmwareManifest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system or release."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export the typed firmware hardware manifest (buses, silicon endpoints, and power-tree DAG)",
         "tags": [
           "systems"
         ]

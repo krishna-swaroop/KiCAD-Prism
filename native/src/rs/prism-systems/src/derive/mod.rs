@@ -18,6 +18,7 @@ pub mod nets;
 mod parts;
 mod pathways;
 pub(crate) mod place;
+pub(crate) mod power;
 mod route;
 pub use route::placed_boxes;
 mod subports;
@@ -140,6 +141,7 @@ pub fn derive(
     let mut exports = exports::exports(&cx, &mut findings);
     board_safety_findings(&cx, &mut findings);
     erc::check(&cx, &nets, &connections, &harnesses, &mut findings);
+    power::check(&cx, &nets, &harnesses, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);

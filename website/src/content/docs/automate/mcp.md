@@ -96,6 +96,8 @@ These tools change nothing in Prism.
 | `trace_system_net` | every connector or board-silicon pin joined to one pin (`occurrence/connector/pin`) or system `net` through board nets, optional series passive bridges, mapped mates, and harness wires |
 | `batch_trace_system_nets` | batch-trace up to 200 pins or system nets in one call, optionally at silicon depth with passive bridging |
 | `diff_system_revisions` | compare two snapshots of a system (frozen releases or `working`) across occurrences, mates, harnesses, nets, and findings, with `firmwareImpact` and `reRingOutCount` |
+| `get_system_eait_package` | shop-floor EAIT verification package: continuity ring-out with expected mΩ, Hi-Pot/Megger isolation matrix, harness power/ampacity/ΔV budget, and safe-to-mate checklist |
+| `get_system_firmware_manifest` | typed firmware hardware manifest (`prism.system.firmware_manifest.v1`): typed buses, silicon-to-silicon IC endpoints, test points, and directed power-tree DAG |
 | `system_scene` | a system's 3D scene: each board commit's and device revision's GLB once, with the matrix into its body frame, and every body's pose in the root's frame (packages flattened) |
 | `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |
 | `get_system_release` | one frozen release snapshot of a system: its document, resolved sources, derived view, contained systems, and frozen 3D scene |

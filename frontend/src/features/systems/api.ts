@@ -780,6 +780,19 @@ export function harnessNxUrl(id: string, harness: string, release?: number | nul
   return harnessUrl(id, harness, `/nx?${qs}`);
 }
 
+/** Where the EAIT ring-out, isolation, power/ΔV, and safe-to-mate test package downloads. */
+export function eaitPackageUrl(id: string, format: "pdf" | "csv" | "json", release?: number | null): string {
+  const params = new URLSearchParams({ format });
+  if (release != null) params.set("release", String(release));
+  return systemUrl(id, `/eait?${params.toString()}`);
+}
+
+/** Where the typed Firmware Hardware Manifest JSON downloads. */
+export function firmwareManifestUrl(id: string, release?: number | null): string {
+  const qs = release != null ? `?release=${encodeURIComponent(String(release))}` : "";
+  return systemUrl(id, `/firmware-manifest${qs}`);
+}
+
 export function jobArtifactUrl(jobId: string): string {
   return `/api/jobs/${encodeURIComponent(jobId)}/artifact`;
 }

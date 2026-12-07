@@ -508,6 +508,9 @@ pub struct Wire {
     /// Its construction, over the harness default's (F21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<crate::wire_spec::WireSpec>,
+    /// Optional design current carried by this wire, A.
+    #[serde(default, rename = "currentA", skip_serializing_if = "Option::is_none")]
+    pub current_a: Option<f64>,
 }
 
 /// The shield's core name: the shield is a conductor of its cable, wired like a core.

@@ -1267,6 +1267,26 @@
                 "shrinkRatio": {
                     "type": "number",
                     "description": "Heat-shrink recovery ratio; absent when unset."
+                },
+                "currentRatingA": {
+                    "type": "number",
+                    "description": "Rated continuous current per contact or conductor, in amps; absent when unset."
+                },
+                "voltageRatingV": {
+                    "type": "number",
+                    "description": "Rated working voltage, in volts; absent when unset."
+                },
+                "contactResistanceMohm": {
+                    "type": "number",
+                    "description": "Contact resistance per mated contact, in milliohms; absent when unset."
+                },
+                "dcResistanceOhmPerM": {
+                    "type": "number",
+                    "description": "Conductor DC resistance, in ohms per metre at 20 °C; absent when unset."
+                },
+                "tempRatingC": {
+                    "type": "number",
+                    "description": "Maximum rated operating temperature, in °C; absent when unset."
                 }
             },
             "required": [

@@ -171,6 +171,9 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism systems trace <system> [<occ/ref/pin>] [--net ID] [--depth connector\|silicon] [--bridge-passives] [--release N]` | traces a pin or system net across mates, harnesses, and (at silicon depth) board ICs, test points, and series passives |
 | `prism systems batch-trace <system> <target>… [--depth connector\|silicon] [--bridge-passives] [--release N]` | batch-traces multiple pins or `net:<id>` targets in one request |
 | `prism systems diff <system> [--from REF] [--to REF]` | diffs two releases or `working` across occurrences, mates, harnesses, nets, and findings |
+| `prism systems eait <system> [--release N] [--harness ID] [--format json\|csv\|pdf] [--out FILE]` | exports the EAIT continuity ring-out, isolation matrix, power/ΔV budget, and safe-to-mate test package |
+| `prism systems firmware-manifest <system> [--release N] [--out FILE]` | exports the typed firmware hardware manifest (buses, silicon endpoints, power-tree DAG) |
+| `prism systems codegen <system> --format pinmux-h\|zephyr-dts\|hil-json [--release N] [--out FILE]` | generates C `pinmux.h`, Zephyr `.overlay`, or HIL pin-map JSON from the firmware manifest |
 | `prism systems scene <system> [--revision N]` | lists each 3D body, how it is placed, its model and position; `--json` gives the scene manifest |
 | `prism systems changes <system> [--occurrence ID]` | lists occurrences with a newer source and what moving would change; `--json` gives the full review |
 | `prism systems accept-change <system> <occurrence> [--to REF] [--dry-run]` | moves an occurrence to the newer source its review offers, or to `--to` |

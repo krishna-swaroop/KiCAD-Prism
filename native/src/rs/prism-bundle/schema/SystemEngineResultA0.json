@@ -2699,6 +2699,10 @@
                 "lengthSource": {
                     "$ref": "#/$defs/SystemLengthSource",
                     "description": "`typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`."
+                },
+                "currentA": {
+                    "type": "number",
+                    "description": "Optional design load current carried by this wire, in amps."
                 }
             },
             "required": [

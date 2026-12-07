@@ -3854,6 +3854,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessTermination
 ///        }
 ///      ]
 ///    },
+///    "currentA": {
+///      "description": "Optional design load current carried by this wire, in amps.",
+///      "type": "number"
+///    },
 ///    "id": {
 ///      "description": "The wire id.",
 ///      "type": "string"
@@ -3994,6 +3998,13 @@ pub struct SystemHarnessWire {
     ///`typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`.
     #[serde(rename = "lengthSource")]
     pub length_source: SystemLengthSource,
+    ///Optional design load current carried by this wire, in amps.
+    #[serde(
+        rename = "currentA",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub current_a: ::std::option::Option<f64>,
 }
 ///One end of a wire with the pin it lands on.
 ///

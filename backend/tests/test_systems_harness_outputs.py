@@ -174,8 +174,9 @@ class HarnessLayoutTests(unittest.TestCase):
         self.assertIn("b1 · 100 mm (typed)", texts)
         pages = lambda pdf: len(re.findall(rb"/Type\s*/Page[^s]", pdf))  # noqa: E731
         self.assertTrue(short.startswith(b"%PDF"))
-        self.assertEqual(pages(short), 2)
-        self.assertGreater(pages(long), 2)
+        # Page 1: formboard, Page 2: fab-grade connector face diagrams, Page 3: connector/wire/BOM tables.
+        self.assertEqual(pages(short), 3)
+        self.assertGreater(pages(long), 3)
 
     def test_drawing_options_pick_pages_size_title_fields_and_nets(self) -> None:
         context = {"document_name": "Openswitch · OBC to EPS", "revision": "Revision 3", "release_date": "2026-12-04"}

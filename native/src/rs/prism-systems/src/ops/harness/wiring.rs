@@ -142,6 +142,7 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
                 twist: None,
                 via: Vec::new(),
                 spec: None,
+                current_a: None,
             }
         })
         .collect();

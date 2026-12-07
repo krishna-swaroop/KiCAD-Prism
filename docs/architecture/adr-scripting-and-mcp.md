@@ -475,6 +475,8 @@ System Builder V4 is scoped in the maintainer's planning notes (scope and phase 
 | `trace_system_net` | read | `GET /systems/{id}/trace` |
 | `batch_trace_system_nets` | read | `POST /systems/{id}/trace` |
 | `diff_system_revisions` | read | `GET /systems/{id}/diff` |
+| `get_system_eait_package` | read | `GET /systems/{id}/eait` |
+| `get_system_firmware_manifest` | read | `GET /systems/{id}/firmware-manifest` |
 | `system_scene` | read | `GET /systems/{id}/scene` (PHASE3-DESIGN §8) |
 | `system_changes` | read | `GET /systems/{id}/changes` (D43); accepting is the `accept-change` op |
 | `create_system` | write, `design_write` | `POST /systems` |
