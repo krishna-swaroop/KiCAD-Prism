@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Loader2, Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { shortcutLabel } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 import { connectorKey, listParts, traceId, type ConnectionEnd, type SystemPart, type SystemRecord, type SystemView, type ViewConnector } from "./api";
@@ -47,6 +49,8 @@ interface SystemSheetProps {
   canEdit: boolean;
   /** While the Add tool holds a pick, a click places it here (millimetres). */
   onPlace: ((at: Point) => void) | null;
+  /** Label shown inside the placement ghost and tool banner while placing. */
+  placingName?: string | null;
   onMove: (id: string, at: Point) => void;
   /** A harness block or package sheet resized, or with null set back to the size its ports need. */
   onResize: (id: string, size: { w: number; h: number } | null) => void;
@@ -71,8 +75,17 @@ interface SystemSheetProps {
   onExport: (end: ConnectionEnd, name: string) => Promise<boolean>;
   findOpen: boolean;
   onFindOpenChange: (open: boolean) => void;
-  /** Bumped to ask for zoom-to-fit (Home). */
+  /** Bumped to ask for zoom-to-fit (Home/F). */
   fitRequest: number;
+  /** Optional Sheet toolbar & empty-state callbacks. */
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onRequestFit?: () => void;
+  onOpenAdd?: () => void;
+  onDeleteItem?: (id: string) => void;
+  onCancelTool?: () => void;
 }
 
 function findTargets(view: SystemView | undefined): FindTarget[] {
@@ -80,7 +93,10 @@ function findTargets(view: SystemView | undefined): FindTarget[] {
   const names = new Map(view.occurrences.map((o) => [o.id, o.name]));
   return [
     ...view.occurrences.map((o) => ({ label: o.name, detail: o.id, id: o.id })),
-    ...view.occurrences.flatMap((o) => o.connectors.map((c) => ({ label: `${o.name} / ${c.name}`, detail: c.part?.mpn ?? c.mpn ?? "", id: o.id }))),
+    ...view.occurrences.flatMap((o) => o.connectors.map((c) => ({
+      label: `${o.name} / ${c.name}`, detail: c.part?.mpn ?? c.mpn ?? "", id: connectorKey(o.id, c.name),
+    }))),
+    ...(view.harnesses ?? []).map((h) => ({ label: h.name, detail: `${h.id} · ${h.wires.length}w`, id: h.id })),
     ...view.connections.map((c) => ({
       label: c.id, detail: `${names.get(c.a.occ) ?? c.a.occ} / ${c.a.conn} ↔ ${names.get(c.b.occ) ?? c.b.occ} / ${c.b.conn}`, id: c.id,
     })),
@@ -106,11 +122,159 @@ export function signalTargets(view: SystemView): FindTarget[] {
   return out;
 }
 
+interface ContextMenuState {
+  x: number;
+  y: number;
+  actions: { label: string; destructive?: boolean; run: () => void }[];
+}
+
+function toolHint(tool: SheetTool, placingName?: string | null): string | null {
+  if (tool === "mate") return "Mate — click or drag between two connectors · Esc to exit";
+  if (tool === "harness") return "Harness — click empty space to add block, or drag between ports · Esc";
+  if (tool === "unfold") return "Unfold — click a connector to expand or collapse its pins · Esc";
+  if (tool === "export") return "Export — click a connector, sub-port, or board · Esc";
+  if (tool === "add") return placingName ? `Add — click sheet to place ${placingName} · Esc` : "Add — pick a board, device, or package · Esc";
+  return null;
+}
+
+function contextActionsAt(geometry: SheetGeometry, view: SystemView | undefined, at: Point, handlers: {
+  canEdit: boolean;
+  onSelect: (id: string | null) => void;
+  onOpenHarness: (id: string) => void;
+  onUnfold: (occ: string, conn: string) => void;
+  onExportConn: (occ: string, conn: string) => void;
+  onReshape: (id: string, shape: WireLayout | null) => void;
+  onPickParts: (occ: string) => void;
+  onDeleteItem?: (id: string) => void;
+}): ContextMenuState["actions"] {
+  const actions: ContextMenuState["actions"] = [];
+  const block = blockAt(geometry.blocks, at);
+  const pin = block ? null : pinAt(geometry, at);
+  const hit = !block && !pin ? itemAt(geometry, at) : null;
+  if (block) {
+    handlers.onSelect(block.id);
+    actions.push({ label: "Open Harness Designer", run: () => handlers.onOpenHarness(block.id) });
+    if (handlers.canEdit && handlers.onDeleteItem) {
+      actions.push({ label: "Delete harness…", destructive: true, run: () => handlers.onDeleteItem!(block.id) });
+    }
+  } else if (pin) {
+    handlers.onSelect(connectorKey(pin.occ, pin.conn));
+    if (handlers.canEdit) {
+      actions.push({ label: "Unfold / Fold connector", run: () => handlers.onUnfold(pin.occ, pin.conn) });
+      actions.push({ label: `Export ${pin.conn}…`, run: () => handlers.onExportConn(pin.occ, pin.conn) });
+    }
+  } else if (hit) {
+    handlers.onSelect(hit);
+    const isWire = geometry.wires.some((w) => w.id === hit);
+    if (isWire && handlers.canEdit) {
+      actions.push({ label: "Reset wire shape", run: () => handlers.onReshape(hit, null) });
+      if (handlers.onDeleteItem) actions.push({ label: "Disconnect mate", destructive: true, run: () => handlers.onDeleteItem!(hit) });
+    } else if (handlers.canEdit) {
+      const isBoard = view?.occurrences.some((o) => o.id === hit && o.kind !== "device");
+      if (isBoard) actions.push({ label: "Export connector…", run: () => handlers.onPickParts(hit) });
+      if (handlers.onDeleteItem) actions.push({ label: "Delete occurrence…", destructive: true, run: () => handlers.onDeleteItem!(hit) });
+    }
+  }
+  return actions;
+}
+
+function SheetOverlays({ hint, pending, emptySheet, canEdit, canUndo, canRedo, contextMenu, onCancelTool, onOpenAdd, onUndo, onRedo, onZoom, onRequestFit, onCloseMenu }: {
+  hint: string | null;
+  pending: boolean;
+  emptySheet: boolean;
+  canEdit: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  contextMenu: ContextMenuState | null;
+  onCancelTool?: () => void;
+  onOpenAdd?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onZoom: (factor: number) => void;
+  onRequestFit?: () => void;
+  onCloseMenu: () => void;
+}) {
+  return (
+    <>
+      {hint ? (
+        <div className="pointer-events-none absolute left-1/2 top-2.5 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm *:pointer-events-auto">
+          <span>{hint}</span>
+          {onCancelTool ? (
+            <button type="button" onClick={onCancelTool} className="text-muted-foreground hover:text-foreground">Done</button>
+          ) : null}
+        </div>
+      ) : null}
+      {pending ? (
+        <div className="pointer-events-none absolute right-3 top-2.5 z-10 flex items-center gap-1.5 rounded-full border bg-card/95 px-2.5 py-1 text-xs text-muted-foreground shadow-sm">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Loading board interfaces…
+        </div>
+      ) : null}
+      {emptySheet ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="pointer-events-auto flex flex-col items-center gap-2 rounded-lg border bg-card/95 px-5 py-4 text-center shadow-sm">
+            <p className="text-sm font-medium text-foreground">Empty system sheet</p>
+            <p className="max-w-xs text-xs text-muted-foreground">Place boards, devices, or package releases to connect them with B2B mates or wire harnesses.</p>
+            {canEdit && onOpenAdd ? (
+              <Button size="sm" variant="secondary" className="mt-1 gap-1.5" onClick={onOpenAdd}>
+                <Plus className="h-3.5 w-3.5" />
+                Add board, device, or package
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="absolute bottom-2.5 right-3 z-10 flex items-center gap-0.5 rounded-lg border bg-card/95 p-0.5 shadow-sm backdrop-blur-sm"
+        aria-label="Sheet controls" onPointerDown={(event) => event.stopPropagation()}>
+        {canEdit && onUndo && onRedo ? (
+          <>
+            <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
+              <Undo2 className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
+              <Redo2 className="h-4 w-4" />
+            </Button>
+            <div className="mx-0.5 h-4 w-px bg-border" />
+          </>
+        ) : null}
+        <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => onZoom(1.25)}>
+          <Plus className="h-4 w-4" />
+        </Button>
+        <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => onZoom(0.8)}>
+          <Minus className="h-4 w-4" />
+        </Button>
+        {onRequestFit ? (
+          <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={onRequestFit}>
+            <Maximize className="h-4 w-4" />
+          </Button>
+        ) : null}
+      </div>
+      {contextMenu ? (
+        <div
+          role="menu"
+          className="absolute z-20 min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {contextMenu.actions.map((action) => (
+            <button key={action.label} type="button" role="menuitem"
+              className={cn("flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-accent", action.destructive && "text-destructive")}
+              onClick={() => { onCloseMenu(); action.run(); }}>
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** The system sheet (D34): KiCad-style symbols and sheets, b2b wires, markers; pan, zoom, tools, Find. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { record, view, selected, onSelect, tool, canEdit, onPlace, onMove, onResize, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onSetSubportPins, onExport, findOpen,
-    onFindOpenChange, fitRequest } = props;
+  const { record, view, selected, onSelect, tool, canEdit, onPlace, placingName, onMove, onResize, onReshape, onMate, onAddHarness, onAddPort, onBind, onOpenHarness, onUnfold, onGroup, onSetSubportPins, onExport, findOpen,
+    onFindOpenChange, fitRequest, canUndo, canRedo, onUndo, onRedo, onRequestFit, onOpenAdd, onDeleteItem, onCancelTool } = props;
   const gesture = useRef<Gesture | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const items = useItemDrag(record.revision, CLICK_SLOP, onMove, onResize);
   const wires = useWireReshape(record.revision, onReshape);
   const [heldPin, setMateFrom] = useState<SheetPin | null>(null);
@@ -151,6 +315,7 @@ export function SystemSheet(props: SystemSheetProps) {
   );
 
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (contextMenu) setContextMenu(null);
     const at = world(event);
     if (!at || !camera) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -286,6 +451,33 @@ export function SystemSheet(props: SystemSheetProps) {
     : null;
   const viewBox = computedViewBox ?? `0 0 ${geometry.page.w} ${geometry.page.h}`;
 
+  const openContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const at = world(event);
+    const rect = host.current?.getBoundingClientRect();
+    if (!at || !rect) return;
+    const actions = contextActionsAt(geometry, view, at, {
+      canEdit, onSelect, onOpenHarness, onUnfold, onReshape, onDeleteItem,
+      onExportConn: (occ, conn) => setExporting({ end: { occ, conn }, name: conn }),
+      onPickParts: (occ) => setPartsOf(occ),
+    });
+    if (!actions.length) {
+      setContextMenu(null);
+      return;
+    }
+    const x = Math.max(8, Math.min(rect.width - 204, event.clientX - rect.left));
+    const y = Math.max(8, Math.min(rect.height - actions.length * 32 - 20, event.clientY - rect.top));
+    setContextMenu({ x, y, actions });
+  };
+
+  const zoomBy = (factor: number) => {
+    if (!camera) return;
+    setCamera({ ...camera, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camera.zoom * factor)) });
+  };
+
+  const hint = toolHint(tool, placingName);
+  const emptySheet = Boolean(view && view.status !== "pending" && view.occurrences.length === 0 && !(record.document.harnesses?.length));
+
   return (
     <div
       ref={host}
@@ -306,7 +498,7 @@ export function SystemSheet(props: SystemSheetProps) {
       }}
       onPointerCancel={() => { gesture.current = null; }}
       onPointerLeave={() => setCursor(null)}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={openContextMenu}
       data-testid="system-sheet"
     >
       <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="block">
@@ -316,8 +508,24 @@ export function SystemSheet(props: SystemSheetProps) {
           editable={canEdit}
           drawing={drawing}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
-        {tool === "add" && onPlace && cursor ? <PlaceGhost at={cursor} /> : null}
+        {tool === "add" && onPlace && cursor ? <PlaceGhost at={cursor} label={placingName} /> : null}
       </svg>
+      <SheetOverlays
+        hint={hint}
+        pending={view?.status === "pending"}
+        emptySheet={emptySheet}
+        canEdit={canEdit}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        contextMenu={contextMenu}
+        onCancelTool={onCancelTool}
+        onOpenAdd={onOpenAdd}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onZoom={zoomBy}
+        onRequestFit={onRequestFit}
+        onCloseMenu={() => setContextMenu(null)}
+      />
       {picked && !grouping.dragging && camera ? (
         <NameBox key={connectorKey(picked.occ, picked.conn)} label="Sub-port" action={String(picked.pins.length)}
           initial="" at={pickedAnchor(geometry, picked, camera, size)} onClose={grouping.clear}
@@ -349,9 +557,7 @@ export function SystemSheet(props: SystemSheetProps) {
           onPick={(id) => {
             onSelect(id);
             onFindOpenChange(false);
-            const item = geometry.items.find((i) => i.id === id);
-            const wire = geometry.wires.find((w) => w.id === id);
-            const at = item ? { x: item.x + item.w / 2, y: item.y + item.h / 2 } : wire?.mark;
+            const at = findPanTarget(geometry, id);
             if (at && camera) setCamera({ ...camera, cx: at.x, cy: at.y });
           }}
         />
@@ -360,7 +566,16 @@ export function SystemSheet(props: SystemSheetProps) {
   );
 }
 
-/** Where the sub-port name box goes: beside the first picked row, past the connector's labels, in screen pixels. */
+function findPanTarget(geometry: SheetGeometry, id: string): Point | undefined {
+  const occId = id.startsWith("trace:") ? id.slice(6).split("/")[0] : id.includes("/") ? id.slice(0, id.indexOf("/")) : id;
+  const item = geometry.items.find((i) => i.id === id || i.id === occId);
+  if (item) return { x: item.x + item.w / 2, y: item.y + item.h / 2 };
+  const block = geometry.blocks.find((b) => b.id === id);
+  if (block) return { x: block.x + block.w / 2, y: block.y + block.h / 2 };
+  return geometry.wires.find((w) => w.id === id)?.mark;
+}
+
+/** Where the sub-port name box goes: beside the first picked row, past the connector's labels, clamped in viewport. */
 function pickedAnchor(geometry: SheetGeometry, picked: { occ: string; conn: string; pins: string[] }, camera: SvgCamera,
   size: { w: number; h: number }): { left: number; top: number } | undefined {
   const bus = geometry.buses.find((b) => b.occ === picked.occ && b.conn === picked.conn);
@@ -369,8 +584,11 @@ function pickedAnchor(geometry: SheetGeometry, picked: { occ: string; conn: stri
   const dir = bus.side === "right" ? 1 : -1;
   const ends = [...bus.entries.map((e) => e.outer), ...geometry.groups.flatMap((g) => (g.occ === bus.occ && g.conn === bus.conn ? [g.tip.x] : []))];
   const far = dir > 0 ? Math.max(...ends) + 1.5 : Math.min(...ends) - 1.5;
-  const left = (far - camera.cx) * camera.zoom + size.w / 2 - (dir > 0 ? 0 : 224);
-  return { left, top: (row.y - camera.cy) * camera.zoom + size.h / 2 - 18 };
+  const rawLeft = (far - camera.cx) * camera.zoom + size.w / 2 - (dir > 0 ? 0 : 224);
+  const rawTop = (row.y - camera.cy) * camera.zoom + size.h / 2 - 18;
+  const left = size.w > 240 ? Math.max(8, Math.min(size.w - 232, rawLeft)) : 8;
+  const top = size.h > 60 ? Math.max(8, Math.min(size.h - 48, rawTop)) : 8;
+  return { left, top };
 }
 
 /** A name for what grouping or the Export tool makes: beside what it names, else at the sheet's top left. */
@@ -417,9 +635,20 @@ function exportTargetAt(geometry: SheetGeometry, document: SystemRecord["documen
 }
 
 /** Where a click in Add places the picked item. */
-function PlaceGhost({ at }: { at: Point }) {
-  return <rect x={snap(at.x)} y={snap(at.y)} width={20.32} height={15.24} fill="none" stroke={SCH.componentOutline}
-    strokeWidth={0.2} strokeDasharray="1 0.6" pointerEvents="none" data-testid="place-ghost" />;
+function PlaceGhost({ at, label }: { at: Point; label?: string | null }) {
+  const x = snap(at.x);
+  const y = snap(at.y);
+  return (
+    <g pointerEvents="none" data-testid="place-ghost">
+      <rect x={x} y={y} width={20.32} height={15.24} fill="none" stroke={SCH.componentOutline}
+        strokeWidth={0.2} strokeDasharray="1 0.6" />
+      {label ? (
+        <text x={x + 10.16} y={y + 8.2} textAnchor="middle" fontSize={2} fill={SCH.componentOutline}>
+          {label.length > 14 ? `${label.slice(0, 13)}…` : label}
+        </text>
+      ) : null}
+    </g>
+  );
 }
 
 /** Connectors of `occ` already exported whole. */
@@ -436,6 +665,7 @@ function PartBox({ systemId, occ, connectors, exported, onPick, onClose }: {
 }) {
   const [parts, setParts] = useState<SystemPart[] | null>(null);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
     listParts(systemId, occ, abort.signal).then((r) => setParts(r.items), () => setParts([]));
@@ -456,26 +686,36 @@ function PartBox({ systemId, occ, connectors, exported, onPick, onClose }: {
       hits.push({ reference: p.reference, label: p.mpn || p.value, pins: p.pins, connector: false });
     }
   }
+  const safeIndex = hits.length ? Math.min(activeIndex, hits.length - 1) : 0;
   return (
-    <div className="absolute left-3 top-3 w-96 rounded-md border bg-popover p-2 shadow-md"
+    <div className="absolute left-3 top-3 z-20 w-96 rounded-md border bg-popover p-2 shadow-md"
       onPointerDown={(event) => event.stopPropagation()}>
       <Input
         autoFocus
         aria-label="Part"
         placeholder={occ}
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
-          if (event.key === "Enter" && hits[0]) onPick(hits[0].reference);
+          else if (event.key === "ArrowDown" && hits.length) {
+            event.preventDefault();
+            setActiveIndex((i) => (i + 1) % hits.length);
+          } else if (event.key === "ArrowUp" && hits.length) {
+            event.preventDefault();
+            setActiveIndex((i) => (i - 1 + hits.length) % hits.length);
+          } else if (event.key === "Enter" && hits[safeIndex]) {
+            event.preventDefault();
+            onPick(hits[safeIndex].reference);
+          }
         }}
       />
       {hits.length > 0 ? (
         <ul className="mt-1 max-h-64 overflow-y-auto" aria-label="Parts">
-          {hits.map((part) => (
+          {hits.map((part, idx) => (
             <li key={part.reference}>
-              <button type="button" onClick={() => onPick(part.reference)}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent">
+              <button type="button" onClick={() => onPick(part.reference)} onMouseEnter={() => setActiveIndex(idx)}
+                className={cn("flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent", idx === safeIndex && "bg-accent")}>
                 <span className={cn("w-14 shrink-0 font-mono", part.connector && "font-semibold")}>{part.reference}</span>
                 <span className="min-w-0 flex-1 truncate">{part.label}</span>
                 {exported.has(part.reference) ? <Badge variant="outline">Exported</Badge> : null}
@@ -493,41 +733,54 @@ function PartBox({ systemId, occ, connectors, exported, onPick, onClose }: {
 
 function FindBox({ targets, onPick, onClose }: { targets: FindTarget[]; onPick: (id: string) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const needle = query.trim().toLowerCase();
   const unique = new Map<string, FindTarget>();
   for (const t of needle ? targets : []) {
-    if (unique.size >= 8) break;
+    if (unique.size >= 12) break;
     if (t.label.toLowerCase().includes(needle) || t.detail.toLowerCase().includes(needle)) {
       unique.set(`${t.id}\u0000${t.label}\u0000${t.detail}`, t);
     }
   }
   const hits = [...unique.entries()];
+  const safeIndex = hits.length ? Math.min(activeIndex, hits.length - 1) : 0;
   return (
-    <div className="absolute left-3 top-3 w-80 rounded-md border bg-popover p-2 shadow-md"
+    <div className="absolute left-3 top-3 z-20 w-80 rounded-md border bg-popover p-2 shadow-md"
       onPointerDown={(event) => event.stopPropagation()}>
       <Input
         autoFocus
         aria-label="Find"
-        placeholder="Find"
+        placeholder="Find boards, connectors, harnesses, nets…"
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
-          if (event.key === "Enter" && hits[0]) onPick(hits[0][1].id);
+          else if (event.key === "ArrowDown" && hits.length) {
+            event.preventDefault();
+            setActiveIndex((i) => (i + 1) % hits.length);
+          } else if (event.key === "ArrowUp" && hits.length) {
+            event.preventDefault();
+            setActiveIndex((i) => (i - 1 + hits.length) % hits.length);
+          } else if (event.key === "Enter" && hits[safeIndex]) {
+            event.preventDefault();
+            onPick(hits[safeIndex][1].id);
+          }
         }}
       />
       {hits.length > 0 ? (
         <ul className="mt-1 max-h-64 overflow-y-auto" aria-label="Matches">
-          {hits.map(([key, hit]) => (
+          {hits.map(([key, hit], idx) => (
             <li key={key}>
-              <button type="button" onClick={() => onPick(hit.id)}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent">
+              <button type="button" onClick={() => onPick(hit.id)} onMouseEnter={() => setActiveIndex(idx)}
+                className={cn("flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent", idx === safeIndex && "bg-accent")}>
                 <span className="min-w-0 flex-1 truncate">{hit.label}</span>
                 <span className="max-w-[45%] shrink-0 truncate font-mono text-xs text-muted-foreground">{hit.detail}</span>
               </button>
             </li>
           ))}
         </ul>
+      ) : needle ? (
+        <p className="mt-1 px-2 py-1 text-xs text-muted-foreground">No matching items</p>
       ) : null}
     </div>
   );

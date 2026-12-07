@@ -1,4 +1,4 @@
-import { Move3d, Redo2, Spline, Undo2 } from "lucide-react";
+import { Loader2, Move3d, Redo2, Spline, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DesignSearchField } from "@/components/design-search-field";
@@ -8,6 +8,7 @@ import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
+import { shortcutLabel } from "@/lib/shortcuts";
 import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { readScene, type SystemRecord, type SystemView } from "../api";
@@ -51,18 +52,24 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     },
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
-  const { lit, track } = useNetTracking(element, view, scene.data, selected);
+  const { lit, trackedNets, track, remove, clear } = useNetTracking(element, view, scene.data, selected);
   // A net picked in the search lights everywhere it runs, and the view frames it; Shift adds another net.
   const pickNet = (hit: DesignSearchHit, options?: { additive?: boolean }) => {
     const net = view?.nets?.find((n) => n.id === hit.id) ?? null;
     track(net, options);
     if (net) requestAnimationFrame(() => element?.frameNetEmphasis?.(net.id));
   };
+  // Only pass harness-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
+  const harnessSelected = useMemo(() => {
+    if (!selected) return null;
+    const isHarness = (record.document.harnesses ?? []).some((h) => selected === h.id || selected.startsWith(`${h.id}/`));
+    return isHarness ? selected : null;
+  }, [record.document.harnesses, selected]);
   const harnesses = useMemo(
-    () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], selected,
+    () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
       (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit),
     ...pathwayDescriptor(record.document.pathways ?? [])],
-    [view?.harnesses, record.document.harnesses, record.document.pathways, selected, scene.data, lit],
+    [view?.harnesses, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
   const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
@@ -94,7 +101,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const body = scene.data ? bodyForSelection(scene.data, selected) : null;
   // The page's selection a click in the view made: the viewer already shows it (a net, a feature), so it is not sent back.
   const fromView = useRef<string | null | undefined>(undefined);
-  const latest = useCommittedRef({ scene: scene.data, onSelect });
+  const latest = useCommittedRef({ scene: scene.data, onSelect, clear });
 
   useEffect(() => whenReady(element, (viewer) => viewer.setLabelsVisible(false)), [element]);
   useEffect(() => {
@@ -103,12 +110,13 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   useEffect(() => {
     if (fromView.current !== undefined && fromView.current === selected) return;
     fromView.current = undefined;
-    // External selection change: clear viewer net emphasis so stale X-ray doesn't linger.
+    // External selection change: clear tracked net state and viewer emphasis in lockstep.
+    latest.current.clear();
     whenReady(element, (viewer) => {
       viewer.setNetEmphasis([]);
       viewer.setSelection(body ? { occurrence: body } : null);
     });
-  }, [element, body, selected]);
+  }, [element, body, selected, latest]);
 
   useEffect(() => {
     if (!element) return undefined;
@@ -125,6 +133,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   }, [element, latest]);
 
   if (scene.error && !scene.data) return <p className="p-6 text-sm text-destructive">{scene.error.message}</p>;
+  const emptyScene = Boolean(scene.data && !pending && scene.data.bodies.length === 0 && harnesses.length === 0);
   return (
     <div
       className={hidden ? "hidden" : "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/20"}
@@ -143,12 +152,12 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       <DesignSearchField semanticIndex={null} active={!hidden} onPick={pickNet} search={(query) => searchSystemNets(view, query)} />
       {canEdit && onApply ? (
         <div
-          className="absolute top-2 z-20 flex gap-1 rounded-md border bg-card p-1"
+          className="absolute top-2 z-20 flex gap-1 rounded-md border bg-card/95 p-1 shadow-sm backdrop-blur-sm"
           style={{ left: leftInset + 8 }}
           role="toolbar"
           aria-label="3D tools"
         >
-          <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move" aria-label="Move"
+          <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move (M)" aria-label="Move"
             aria-pressed={mode === "move"} onClick={() => setMode(mode === "move" ? null : "move")}>
             <Move3d className="h-4 w-4" />
           </Button>
@@ -157,12 +166,63 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
             <Spline className="h-4 w-4" />
           </Button>
           <div className="mx-0.5 w-px bg-border" />
-          <Button variant="ghost" size="icon-sm" title="Undo (⌘Z)" aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
+          <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!history.canUndo} onClick={history.undo}>
             <Undo2 className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon-sm" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={!history.canRedo} onClick={history.redo}>
+          <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!history.canRedo} onClick={history.redo}>
             <Redo2 className="h-4 w-4" />
           </Button>
+        </div>
+      ) : null}
+      {mode ? (
+        <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm">
+          {mode === "move"
+            ? "Move mode — drag gizmo handles to position boards · M or Esc to exit"
+            : "Route mode — click along a harness bundle to place waypoints · Esc to exit"}
+        </div>
+      ) : null}
+      {scene.loading && !scene.data ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="flex items-center gap-2 rounded-md border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Loading 3D assembly…
+          </div>
+        </div>
+      ) : null}
+      {pending ? (
+        <div className="pointer-events-none absolute right-3 top-2 z-20 flex items-center gap-1.5 rounded-full border bg-card/95 px-2.5 py-1 text-xs text-muted-foreground shadow-sm">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Building 3D bodies…
+        </div>
+      ) : null}
+      {emptyScene ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="rounded-md border bg-card/95 px-4 py-3 text-center text-xs text-muted-foreground shadow-sm">
+            No 3D boards or routed harnesses in this system yet. Add boards on the Sheet tab to see them here.
+          </div>
+        </div>
+      ) : null}
+      {trackedNets.length > 0 ? (
+        <div
+          className="absolute bottom-3 z-20 flex flex-wrap items-center gap-1.5 rounded-md border bg-card/95 p-1.5 shadow-sm backdrop-blur-sm"
+          style={{ left: leftInset + 12 }}
+          aria-label="Tracked nets"
+        >
+          {trackedNets.map((net) => (
+            <span key={net.id} className="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: net.color }} />
+              <span className="max-w-44 truncate" title={net.label}>{net.label}</span>
+              <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Clear ${net.label}`}
+                onClick={() => remove(net.id)}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          {trackedNets.length > 1 ? (
+            <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[11px]" onClick={clear}>
+              Clear all
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>

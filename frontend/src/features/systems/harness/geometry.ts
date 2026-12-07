@@ -18,3 +18,18 @@ export const WIRE_COLOURS = ["black", "brown", "red", "orange", "yellow", "green
 export function insulation(name: string | undefined | null): string {
   return (name && COLOURS[name.toLowerCase()]) || COLOURS.grey;
 }
+
+/** True when an insulation colour needs a subtle contrast outline (black on dark canvases, white/yellow on light). */
+export function needsOutline(name: string | undefined | null): boolean {
+  const key = name?.toLowerCase();
+  return key === "black" || key === "white" || key === "yellow";
+}
+
+/** High-contrast foreground ink (`#111827` or `#f8fafc`) for text painted on top of an insulation colour. */
+export function wireInk(name: string | undefined | null): string {
+  const key = name?.toLowerCase();
+  if (key === "white" || key === "yellow" || key === "grey" || key === "gray" || key === "orange" || key === "pink") {
+    return "#111827";
+  }
+  return "#f8fafc";
+}

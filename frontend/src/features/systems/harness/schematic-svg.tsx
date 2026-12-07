@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { designator, type ViewHarness } from "../api";
 import { wiringOf, type WiringCell } from "./connections";
 import { destOf, pinOptions, type CavityRef } from "./destinations";
+import { needsOutline } from "./geometry";
 import { GROUP_HEAD, type SchGroup } from "./groups";
 import { PinoutMark } from "./pinout-svg";
 import { BEND_R, DEST_W, HEAD, NODE_W, ROW, SPLICE_R, wirePath, type Point, type SchNode, type Schematic, type SchSplice, type SchTwist, type SchWire } from "./schematic";
@@ -39,10 +40,11 @@ function WireMark({ wire, selected, dim, dashed, ids, bends, warn }: {
   const width = selected ? 4.5 : 3;
   const dash = dashed ? "8 6" : undefined;
   const mid = wire.points[1];
+  const outlined = wire.black || needsOutline(wire.colourName);
   return (
     <g data-wire={wire.id} opacity={dim ? 0.25 : 1}>
       {selected ? <path d={d} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeWidth={10} strokeLinecap="round" /> : null}
-      {wire.black ? <path d={d} fill="none" stroke={BLACK_OUTLINE} strokeWidth={width + 2} strokeDasharray={dash} /> : null}
+      {outlined ? <path d={d} fill="none" stroke={BLACK_OUTLINE} strokeWidth={width + 2} strokeDasharray={dash} /> : null}
       <path d={d} fill="none" stroke={wire.black ? BLACK : wire.colour} strokeWidth={width} strokeDasharray={dash} />
       {wire.stripe ? <path d={d} fill="none" stroke={wire.stripe} strokeWidth={width / 2.5} strokeDasharray="6 6" /> : null}
       {ids ? (

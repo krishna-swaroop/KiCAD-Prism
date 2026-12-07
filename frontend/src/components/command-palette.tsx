@@ -10,6 +10,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import Fuse from "fuse.js";
 import {
+  Boxes,
   Bug,
   CircuitBoard,
   Database,
@@ -176,6 +177,14 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
         icon: CircuitBoard,
         keywords: "workspace home boards",
         run: goToWorkspace(""),
+      },
+      {
+        id: "go:systems",
+        label: "Systems",
+        group: "Go to",
+        icon: Boxes,
+        keywords: "system builder harness interconnects assemblies",
+        run: goToWorkspace("?section=systems"),
       },
     ];
 

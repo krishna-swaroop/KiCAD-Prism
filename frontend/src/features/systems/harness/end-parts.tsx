@@ -15,10 +15,10 @@ export const ACCESSORIES: [AccessoryKind, string][] = [
 
 export const COVERINGS: HarnessCovering["kind"][] = ["sleeve", "heat-shrink", "tape", "conduit", "braid"];
 
-/** An input that applies on Enter or blur when its value changed. */
-function Cell({ label, value, placeholder, disabled, className, onCommit }: {
+/** An input that applies on Enter or blur when its value changed, optionally proposing catalog MPNs via datalist. */
+function Cell({ label, value, placeholder, disabled, className, options, listId, onCommit }: {
   label: string; value: string | number | null | undefined; placeholder?: string; disabled: boolean; className: string;
-  onCommit: (value: string | null) => void;
+  options?: string[]; listId?: string; onCommit: (value: string | null) => void;
 }) {
   const shown = value === null || value === undefined ? "" : String(value);
   const commit = (text: string) => {
@@ -26,10 +26,18 @@ function Cell({ label, value, placeholder, disabled, className, onCommit }: {
     if (next !== shown) onCommit(next === "" ? null : next);
   };
   return (
-    <Input key={shown} defaultValue={shown} placeholder={placeholder} disabled={disabled} aria-label={label}
-      className={`h-7 text-xs ${className}`}
-      onBlur={(event) => commit(event.currentTarget.value)}
-      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    <>
+      <Input key={shown} defaultValue={shown} placeholder={placeholder} disabled={disabled} aria-label={label}
+        list={options?.length ? listId : undefined}
+        className={`h-7 text-xs ${className}`}
+        onBlur={(event) => commit(event.currentTarget.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+      {options?.length && listId ? (
+        <datalist id={listId}>
+          {options.map((mpn) => <option key={mpn} value={mpn} />)}
+        </datalist>
+      ) : null}
+    </>
   );
 }
 
@@ -39,13 +47,23 @@ export function EndParts({ end, shown, canEdit, apply }: {
   const accessory = (kind: AccessoryKind) => end.accessories?.find((a) => a.kind === kind);
   const plugs = shown?.accessories?.find((a) => a.kind === "cavity-plug")?.qty;
   const wired = (shown?.cavities ?? []).filter((c) => c.wire);
+  const housingOptions = shown?.proposals.housing ?? [];
+  const contactOptions = shown?.proposals.contact ?? [];
   return (
     <>
       <Heading>Parts</Heading>
-      <Choice label="Housing" value={end.housing} options={shown?.proposals.housing ?? []} disabled={!canEdit}
-        onChange={(housing) => apply({ op: "set-harness-end-parts", end: end.id, housing })} />
-      <Choice label="Contact" value={end.contact} options={shown?.proposals.contact ?? []} disabled={!canEdit}
-        onChange={(contact) => apply({ op: "set-harness-end-parts", end: end.id, contact })} />
+      <div className={ROW_CLASS}>
+        <span className="text-muted-foreground">Housing</span>
+        <Cell label="Housing" value={end.housing} placeholder={housingOptions[0] ?? "MPN"} disabled={!canEdit}
+          className="min-w-0 font-mono" options={housingOptions} listId={`housing-${end.id}`}
+          onCommit={(housing) => apply({ op: "set-harness-end-parts", end: end.id, housing })} />
+      </div>
+      <div className={ROW_CLASS}>
+        <span className="text-muted-foreground">Contact</span>
+        <Cell label="Contact" value={end.contact} placeholder={contactOptions[0] ?? "MPN"} disabled={!canEdit}
+          className="min-w-0 font-mono" options={contactOptions} listId={`contact-${end.id}`}
+          onCommit={(contact) => apply({ op: "set-harness-end-parts", end: end.id, contact })} />
+      </div>
       <Heading>Accessories</Heading>
       {ACCESSORIES.map(([kind, label]) => {
         const a = accessory(kind);

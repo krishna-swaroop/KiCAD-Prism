@@ -45,7 +45,7 @@ export function RailSelect({ label, value, options, disabled, onChange, classNam
       <SelectTrigger size="sm" className={`w-full min-w-0 data-[size=sm]:h-7 ${className ?? ""}`} aria-label={label}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent position="popper" sideOffset={4} className="max-h-72 w-(--radix-select-trigger-width) min-w-44">
+      <SelectContent position="popper" sideOffset={4} className="max-h-72 w-[var(--radix-select-trigger-width)] min-w-44">
         {options.map((o) => (
           <OptionItem key={o.value} option={o} />
         ))}
