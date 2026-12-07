@@ -385,6 +385,8 @@ pub struct Interface {
     pub status: Status,
     pub detail: Option<String>,
     pub connectors: Vec<Connector>,
+    /// Non-connector board components (ICs, passives, test points) for silicon trace & ERC.
+    pub parts: Vec<board::BoardPart>,
     pub device_errors: Vec<DeviceError>,
     /// Board-level extraction diagnostics from `system-interface.json`.
     pub board_diagnostics: Vec<board::BoardDiagnostic>,
@@ -402,6 +404,7 @@ impl Interface {
             status: Status::Failed,
             detail: Some(detail.into()),
             connectors: Vec::new(),
+            parts: Vec::new(),
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             thickness_mm: None,
@@ -414,6 +417,7 @@ impl Interface {
             status: Status::Restricted,
             detail: Some(detail.into()),
             connectors: Vec::new(),
+            parts: Vec::new(),
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             thickness_mm: None,
@@ -513,10 +517,13 @@ fn board_interface(
         interface.detail = detail;
         return interface;
     };
+    let connectors = board::connectors(si, occurrences, connector_mpns, named);
+    let parts = board::board_parts(si, &connectors);
     Interface {
         status: Status::Ready,
         detail: None,
-        connectors: board::connectors(si, occurrences, connector_mpns, named),
+        connectors,
+        parts,
         device_errors: Vec::new(),
         board_diagnostics: si.diagnostics.clone(),
         thickness_mm: si.board_thickness_mm,
@@ -553,6 +560,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         status: Status::Ready,
         detail: None,
         connectors: device.connectors.iter().map(device_connector).collect(),
+        parts: Vec::new(),
         device_errors: device.errors,
         board_diagnostics: Vec::new(),
         thickness_mm: None,
@@ -660,6 +668,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         status: Status::Ready,
         detail: None,
         connectors,
+        parts: Vec::new(),
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         thickness_mm: None,

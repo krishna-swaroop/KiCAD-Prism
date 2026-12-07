@@ -152,6 +152,9 @@ impl FrozenView {
                             name: p.name.clone(),
                             kind: p.kind.clone(),
                             net: p.net.clone(),
+                            role: None,
+                            mpn: None,
+                            dnp: None,
                         },
                         package: o.kind == "package",
                         path: Vec::new(),
@@ -164,6 +167,7 @@ impl FrozenView {
                 kind: "mate",
                 id: Some(c.id.clone()),
                 label: None,
+                detail: None,
             };
             for row in &c.pins {
                 let a = pin_key(&c.a.occ, &c.a.conn, &row.a.number);
@@ -183,6 +187,7 @@ impl FrozenView {
                     kind: "wire",
                     id: Some(format!("{}/{}", h.id, w.id)),
                     label: Some(format!("{} {designator}", h.name)),
+                    detail: None,
                 };
                 graph.wire(vertex(&w.a), vertex(&w.b), &via);
             }

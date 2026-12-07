@@ -93,7 +93,9 @@ These tools change nothing in Prism.
 | `system_harness_nx_export` | a harness's exchange package for NX: each port's connector, parts, cavities and pose in the system frame, plus the wire list and BOM |
 | `system_changes` | a system's occurrences that have a newer source (a followed board's branch tip, a device's latest released revision, a package's latest release): what would change in their connectors, which connections and exports that touches, the findings it would raise and clear, and the op that accepts it |
 | `list_system_parts` | every part with pins on a board occurrence; naming one in an op makes it a connector of the system |
-| `trace_system_net` | every connector pin joined to one pin (`occurrence/connector/pin`) through board nets and mapped mates |
+| `trace_system_net` | every connector or board-silicon pin joined to one pin (`occurrence/connector/pin`) or system `net` through board nets, optional series passive bridges, mapped mates, and harness wires |
+| `batch_trace_system_nets` | batch-trace up to 200 pins or system nets in one call, optionally at silicon depth with passive bridging |
+| `diff_system_revisions` | compare two snapshots of a system (frozen releases or `working`) across occurrences, mates, harnesses, nets, and findings, with `firmwareImpact` and `reRingOutCount` |
 | `system_scene` | a system's 3D scene: each board commit's and device revision's GLB once, with the matrix into its body frame, and every body's pose in the root's frame (packages flattened) |
 | `list_system_releases` | a system's releases, newest first, with what each contains and the ports it exports |
 | `get_system_release` | one frozen release snapshot of a system: its document, resolved sources, derived view, contained systems, and frozen 3D scene |

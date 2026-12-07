@@ -7074,6 +7074,19 @@ class SystemAddablePage(TypedDict, total=True):
     items: list[SystemAddable]
 
 
+class SystemBatchTrace(TypedDict, total=True):
+    items: list[dict[str, Any]]
+    revision: int
+    systemId: str
+
+
+class SystemBatchTraceRequest(TypedDict, total=False):
+    bridgePassives: bool
+    depth: str
+    pins: list[str]
+    release: int | None
+
+
 class SystemBomRow(TypedDict, total=True):
     assembly: str | None
     awg: int | None
@@ -7097,6 +7110,18 @@ class SystemChanges(TypedDict, total=True):
 class SystemCreate(TypedDict, total=False):
     folderId: str | None
     name: str
+
+
+class SystemDiff(TypedDict, total=True):
+    connections: dict[str, Any]
+    findings: dict[str, Any]
+    fromRef: str
+    harnesses: dict[str, Any]
+    nets: dict[str, Any]
+    occurrences: dict[str, Any]
+    summary: dict[str, Any]
+    systemId: str
+    toRef: str
 
 
 class SystemDrawingQueued(TypedDict, total=True):
@@ -8403,6 +8428,15 @@ class GeneratedClient:
             body=body,
         )
 
+    def batch_trace_system_nets(self, system_id: str, *, body: dict[str, Any] | None = None) -> SystemBatchTrace:
+        """Batch-trace multiple pins or nets through a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/trace",
+            path_params={"system_id": system_id},
+            body=body,
+        )
+
     def begin_oauth(self, connector_id: str, *, returnTo: str = '/') -> OAuthBeginResponse:
         """Begin Oauth"""
         return self._request(
@@ -9141,6 +9175,15 @@ class GeneratedClient:
             "POST",
             "/api/v1/projects/{project_id}/detect-paths",
             path_params={"project_id": project_id},
+        )
+
+    def diff_system_revisions(self, system_id: str, *, base: str | None = None, head: str = 'working') -> SystemDiff:
+        """Diff two snapshots (releases or working revision) of a system"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/diff",
+            path_params={"system_id": system_id},
+            query={"base": base, "head": head},
         )
 
     def discover_folder_snapshot(self, snapshot_id: str, *, body: dict[str, Any] | None = None) -> FolderDiscovery:
@@ -12411,13 +12454,13 @@ class GeneratedClient:
             path_params={"request_id": request_id},
         )
 
-    def trace_system_net(self, system_id: str, *, pin: str, release: int | None = None) -> SystemTrace:
-        """Trace a pin through a system's mates and harnesses"""
+    def trace_system_net(self, system_id: str, *, pin: str | None = None, net: str | None = None, depth: str = 'connector', bridgePassives: bool = False, release: int | None = None) -> SystemTrace:
+        """Trace a pin or net through a system's mates, harnesses, and (optionally) board silicon"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/trace",
             path_params={"system_id": system_id},
-            query={"pin": pin, "release": release},
+            query={"pin": pin, "net": net, "depth": depth, "bridgePassives": bridgePassives, "release": release},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:

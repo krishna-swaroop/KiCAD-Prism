@@ -91,6 +91,7 @@ impl Graph {
                     kind,
                     id: None,
                     label: at.member.net.clone(),
+                    detail: None,
                 };
                 queue.push_back((self.pins[j].key.clone(), Some(me), v));
             }

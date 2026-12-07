@@ -66,6 +66,8 @@ pub struct Component {
     #[serde(default)]
     pub footprint: Option<String>,
     #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
     pub mpn: Option<String>,
     #[serde(default)]
     pub dnp: bool,
@@ -323,6 +325,128 @@ pub fn connectors(
         crate::connector::put(&mut found, connector);
     }
     found
+}
+
+/// Functional role of a non-connector component on a board, used for silicon-to-silicon
+/// tracing, passive bridging, and system-net ERC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartRole {
+    Ic,
+    Passive,
+    TestPoint,
+    Other,
+}
+
+impl PartRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PartRole::Ic => "ic",
+            PartRole::Passive => "passive",
+            PartRole::TestPoint => "test_point",
+            PartRole::Other => "component",
+        }
+    }
+}
+
+/// A non-connector component retained from `system-interface.json`.
+#[derive(Clone, Debug)]
+pub struct BoardPart {
+    pub reference: String,
+    pub lib_id: String,
+    pub value: Option<String>,
+    pub mpn: Option<String>,
+    pub dnp: bool,
+    pub role: PartRole,
+    pub pins: Vec<Pin>,
+}
+
+fn ref_prefix(reference: &str) -> String {
+    reference
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn is_active_pin_type(kind: Option<&str>) -> bool {
+    matches!(
+        kind.map(str::to_lowercase).as_deref(),
+        Some(
+            "output"
+                | "power_out"
+                | "input"
+                | "power_in"
+                | "bidirectional"
+                | "tri_state"
+                | "open_collector"
+                | "open_emitter"
+        )
+    )
+}
+
+fn classify_part_role(reference: &str, lib_id: &str, pins: &[Pin]) -> PartRole {
+    let sym = casefold(lib_id.rsplit(':').next().unwrap_or(lib_id));
+    let prefix = ref_prefix(reference);
+    if sym.starts_with("testpoint") || prefix == "TP" {
+        return PartRole::TestPoint;
+    }
+    if matches!(prefix.as_str(), "R" | "RN" | "L" | "FB" | "F" | "D" | "C") && pins.len() <= 2 {
+        return PartRole::Passive;
+    }
+    if matches!(prefix.as_str(), "U" | "IC" | "Q" | "M" | "Y" | "X")
+        || pins.iter().any(|p| is_active_pin_type(p.kind.as_deref()))
+    {
+        return PartRole::Ic;
+    }
+    PartRole::Other
+}
+
+impl BoardPart {
+    /// True for a 2-pin non-DNP series passive (`R`, `L`, `FB`, `F`, `D`) that conducts DC
+    /// between its two pins (excluding capacitors `C`, which block DC / decouple to ground).
+    pub fn is_series_bridgeable(&self) -> bool {
+        if self.dnp || self.pins.len() != 2 {
+            return false;
+        }
+        matches!(
+            ref_prefix(&self.reference).as_str(),
+            "R" | "L" | "FB" | "F" | "D"
+        )
+    }
+
+    /// True for a non-DNP resistor (`R*`, 2 pins), used for open-drain pull-up detection.
+    pub fn is_resistor(&self) -> bool {
+        !self.dnp && self.pins.len() == 2 && ref_prefix(&self.reference) == "R"
+    }
+}
+
+/// Non-connector components retained from `system-interface.json`, skipping anything already
+/// classified as a system connector.
+pub fn board_parts(si: &SystemInterface, connectors: &[Connector]) -> Vec<BoardPart> {
+    let conn_names: std::collections::HashSet<&str> =
+        connectors.iter().map(|c| c.name.as_str()).collect();
+    let mut out = Vec::new();
+    for component in &si.components {
+        let reference = py_str(&component.reference);
+        if reference.is_empty()
+            || reference.starts_with('#')
+            || conn_names.contains(reference.as_str())
+        {
+            continue;
+        }
+        let pins: Vec<Pin> = component.pins.iter().map(pin).collect();
+        let role = classify_part_role(&reference, &component.lib_id, &pins);
+        out.push(BoardPart {
+            reference,
+            lib_id: component.lib_id.clone(),
+            value: component.value.clone(),
+            mpn: component.mpn.clone(),
+            dnp: component.dnp,
+            role,
+            pins,
+        });
+    }
+    out
 }
 
 /// Every component MPN, for the catalog lookup of rule 4.

@@ -194,7 +194,8 @@ function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs
 }) {
   if (traced) {
     return (
-      <TracePanel systemId={record.id} revision={record.revision} pin={traced} onSelect={onSelect}
+      <TracePanel systemId={record.id} revision={record.revision} pin={traced}
+        occurrences={record.document.occurrences} onSelect={onSelect}
         onOpenHarness={onOpenHarness} onClose={onCloseTrace} />
     );
   }
@@ -215,7 +216,7 @@ function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs
       canEdit={canEdit} onApply={onApply} canPair={canPair} offerPair={drawn}
       onPairOffered={onPairOffered}
       onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
-      <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
+      <SystemReleases systemId={record.id} revision={record.revision} releases={releases.data?.items} busy={icd.busy}
         onDownload={(format, release, show) => void icd.download(format, release, show)}
         preview={icd.preview} onClosePreview={icd.closePreview} />
     </SystemProperties>

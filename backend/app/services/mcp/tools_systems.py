@@ -119,22 +119,93 @@ register(
 register(
     Tool(
         name="trace_system_net",
-        title="Trace a pin through a system",
+        title="Trace a pin or net through a system",
         description=(
-            "Every connector pin joined to one pin through its board's nets, the system's mapped mates and "
-            "harness wires, with the system net it belongs to. hops lists each pin once, nearest first, with "
-            "via (start, net, package, mate or wire) and from (the hop before it). The pin is "
-            "occurrence/connector/pin, such as obc1/J202/14."
+            "Every connector or board-silicon pin joined to one pin or system net through its board's nets, "
+            "optional series passive bridges (R/L/FB/F), mapped mates, and harness wires. hops lists each pin "
+            "once, nearest first, with via (start, net, package, mate, wire, or passive_bridge) and from. "
+            "Pass `pin` (occurrence/connector/pin or net:<id>) or `net` (system net id or name)."
         ),
         input_schema=_object({
             "system_id": _SYSTEM_ID,
-            "pin": {"type": "string", "minLength": 5, "maxLength": 300,
-                    "description": "occurrence/connector/pin, such as obc1/J202/14."},
+            "pin": {"type": "string", "minLength": 3, "maxLength": 300,
+                    "description": "occurrence/connector/pin (e.g. obc1/J202/14) or net:<id>."},
+            "net": {"type": "string", "minLength": 1, "maxLength": 200,
+                    "description": "System net id or name (alternative to pin)."},
+            "depth": {"type": "string", "enum": ["connector", "silicon"],
+                      "description": "connector (default) or silicon (ICs, test points, passives)."},
+            "bridge_passives": {"type": "boolean",
+                                "description": "At silicon depth, bridge non-DNP 2-pin series passives."},
             "release": {"type": "integer", "minimum": 1, "description": "A frozen release number; absent for working revision."},
-        }, ("system_id", "pin")),
+        }, ("system_id",)),
         route=("get", f"{_SYSTEM}/trace"),
-        args=lambda arguments: ({"system_id": arguments["system_id"]},
-                                {"pin": arguments["pin"], **({"release": arguments["release"]} if arguments.get("release") else {})}),
+        args=lambda arguments: (
+            {"system_id": arguments["system_id"]},
+            {
+                **({"pin": arguments["pin"]} if arguments.get("pin") else {}),
+                **({"net": arguments["net"]} if arguments.get("net") else {}),
+                **({"depth": arguments["depth"]} if arguments.get("depth") else {}),
+                **({"bridgePassives": "true"} if arguments.get("bridge_passives") else {}),
+                **({"release": arguments["release"]} if arguments.get("release") else {}),
+            },
+        ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="batch_trace_system_nets",
+        title="Batch-trace multiple pins or nets through a system",
+        description=(
+            "Trace up to 200 pin keys (occ/ref/pin) or net:<id> targets in one call, optionally at silicon depth "
+            "with series passive bridging. Returns each target with found=true/false and its trace."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "pins": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "string"},
+                     "description": "Pin keys (occ/ref/pin) or net:<id> targets."},
+            "depth": {"type": "string", "enum": ["connector", "silicon"]},
+            "bridge_passives": {"type": "boolean"},
+            "release": {"type": "integer", "minimum": 1},
+        }, ("system_id", "pins")),
+        route=("post", f"{_SYSTEM}/trace"),
+        args=lambda arguments: (
+            {"system_id": arguments["system_id"]},
+            {},
+            {
+                "pins": arguments["pins"],
+                "depth": arguments.get("depth", "connector"),
+                "bridgePassives": bool(arguments.get("bridge_passives", False)),
+                **({"release": arguments["release"]} if arguments.get("release") else {}),
+            },
+        ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="diff_system_revisions",
+        title="Diff two snapshots of a system",
+        description=(
+            "Compare two snapshots of a system (frozen release numbers or 'working') across occurrences, B2B "
+            "connections, harnesses/wires/BOM, system nets, and findings. Summarises firmwareImpact "
+            "(breaking/additive/none), reRingOutCount, and reworkHarnesses."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "base": {"type": "string", "description": "Baseline release number (e.g. '1') or 'working'; defaults to latest release."},
+            "head": {"type": "string", "description": "Target release number or 'working' (default)."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/diff"),
+        args=lambda arguments: (
+            {"system_id": arguments["system_id"]},
+            {
+                **({"base": arguments["base"]} if arguments.get("base") else {}),
+                **({"head": arguments["head"]} if arguments.get("head") else {}),
+            },
+        ),
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )

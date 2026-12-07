@@ -146,11 +146,19 @@
                 },
                 "pin": {
                     "type": "string",
-                    "description": "`occurrence/connector/pin`."
+                    "description": "`occurrence/connector/pin`, `occurrence/ref/pin` (silicon depth), or `net:<id>`."
                 },
                 "frozen": {
                     "$ref": "#/$defs/RecordSystemFrozenView",
                     "description": "The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them."
+                },
+                "depth": {
+                    "$ref": "#/$defs/SystemTraceDepth",
+                    "description": "Whether to stop at board connectors (`connector`) or expand to silicon ICs and test points (`silicon`)."
+                },
+                "bridgePassives": {
+                    "type": "boolean",
+                    "description": "When true at silicon depth, bridge 2-pin non-DNP series passives (R, L, FB, F, D) between non-power nets."
                 }
             },
             "required": [
@@ -162,7 +170,7 @@
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "Trace one pin through the system."
+            "description": "Trace one pin or net through the system."
         },
         "SystemChangesOperation": {
             "type": "object",
@@ -317,6 +325,14 @@
             "unevaluatedProperties": {
                 "$ref": "#/$defs/SystemFrozenView"
             }
+        },
+        "SystemTraceDepth": {
+            "type": "string",
+            "enum": [
+                "connector",
+                "silicon"
+            ],
+            "description": "How deep a trace expands inside each board."
         },
         "RecordSystemBoardSource": {
             "type": "object",

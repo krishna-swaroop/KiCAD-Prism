@@ -651,7 +651,16 @@ model SystemViewOperation {
   filter?: SystemViewFilter;
 }
 
-/** Trace one pin through the system. */
+/** How deep a trace expands inside each board. */
+enum SystemTraceDepth {
+  /** Connector pins only. */
+  connector,
+
+  /** Include board ICs, test points, and passives. */
+  silicon,
+}
+
+/** Trace one pin or net through the system. */
 model SystemTraceOperation {
   /** The operation. */
   kind: "trace";
@@ -662,11 +671,17 @@ model SystemTraceOperation {
   /** The document's sources. */
   sources: SystemSources;
 
-  /** `occurrence/connector/pin`. */
+  /** `occurrence/connector/pin`, `occurrence/ref/pin` (silicon depth), or `net:<id>`. */
   pin: string;
 
   /** The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them. */
   frozen?: Record<SystemFrozenView>;
+
+  /** Whether to stop at board connectors (`connector`) or expand to silicon ICs and test points (`silicon`). */
+  depth?: SystemTraceDepth;
+
+  /** When true at silicon depth, bridge 2-pin non-DNP series passives (R, L, FB, F, D) between non-power nets. */
+  bridgePassives?: boolean;
 }
 
 /** What a trace reads of a release's stored view. */
@@ -1445,6 +1460,15 @@ model SystemTraceMember {
 
   /** The board net; null when it has none. */
   net: string | null;
+
+  /** Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth. */
+  role?: string;
+
+  /** Component MPN when available (silicon depth). */
+  mpn?: string;
+
+  /** True when the component is marked DNP (silicon depth). */
+  dnp?: boolean;
 }
 
 /** Every pin joined to one pin. */
@@ -1478,6 +1502,9 @@ enum SystemTraceViaKind {
 
   /** A harness wire. */
   wire,
+
+  /** A 2-pin non-DNP series passive bridged in silicon trace mode. */
+  passive_bridge,
 }
 
 /** How a traced pin was reached. */
@@ -1485,11 +1512,14 @@ model SystemTraceVia {
   /** What joined it to the hop before. */
   kind: SystemTraceViaKind;
 
-  /** The mate's id, or `harness/wire`; null otherwise. */
+  /** The mate's id, `harness/wire`, or `occ/ref`; null otherwise. */
   id: string | null;
 
-  /** The net's name, the harness name and wire designator, or the port's name; null otherwise. */
+  /** The net's name, the harness name and wire designator, passive ref/value, or the port's name; null otherwise. */
   label: string | null;
+
+  /** Optional physical detail (AWG/colour/cable/length/patch vias on a wire, or MPN on a passive bridge). */
+  detail?: string;
 }
 
 /** A traced pin, in reach order. */

@@ -1,12 +1,17 @@
 import type { ReactNode } from "react";
 
 
+import { ExternalLink } from "lucide-react";
+
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
-import type {
-  DocumentHarness, MateSuggestion, Placement, SystemRecord, SystemView, ViewConnection, ViewFinding, ViewHarness, ViewOccurrence,
+import {
+  boardViewerUrl,
+  type DocumentHarness, type MateSuggestion, type Placement, type SystemRecord, type SystemView,
+  type ViewConnection, type ViewFinding, type ViewHarness, type ViewOccurrence,
 } from "./api";
 import { ConnectorProperties } from "./connector-properties";
 import { MatePair } from "./mate-pair";
@@ -42,10 +47,28 @@ function OccurrenceProperties({ occurrence, findings, canEdit, onApply, onSelect
   onApply: (ops: Record<string, unknown>[]) => Promise<boolean>; placement: Placement | null | undefined;
 }) {
   const follow = occurrence.kind === "board" && occurrence.source.follow === true;
+  const schUrl = boardViewerUrl(occurrence, "sch");
+  const pcbUrl = boardViewerUrl(occurrence, "pcb");
   return (
     <div className="space-y-4">
       <NameField key={occurrence.name} value={occurrence.name} disabled={!canEdit}
         onSave={(name) => void onApply([{ op: "rename-occurrence", id: occurrence.id, name }])} />
+      {schUrl && pcbUrl ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Button variant="outline" size="xs" className="gap-1" asChild>
+            <a href={schUrl} target="_blank" rel="noreferrer">
+              <ExternalLink className="h-3 w-3" />
+              Schematic
+            </a>
+          </Button>
+          <Button variant="outline" size="xs" className="gap-1" asChild>
+            <a href={pcbUrl} target="_blank" rel="noreferrer">
+              <ExternalLink className="h-3 w-3" />
+              PCB
+            </a>
+          </Button>
+        </div>
+      ) : null}
       <DefinitionRows rows={[
         { label: "Id", value: <span className="font-mono">{occurrence.id}</span> },
         { label: "Kind", value: occurrence.kind },

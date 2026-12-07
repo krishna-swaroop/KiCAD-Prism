@@ -521,11 +521,12 @@ export function readSystem(id: string, signal?: AbortSignal): Promise<SystemReco
   return fetchJson(systemUrl(id), { signal }, "Could not load the system");
 }
 
-/** How a traced pin was reached: a board's net, a package's inner net, a mate, a harness wire. */
+/** How a traced pin was reached: a board's net, a package's inner net, a mate, a harness wire, or a series passive. */
 export interface TraceVia {
-  kind: "start" | "net" | "package" | "mate" | "wire" | "port";
+  kind: "start" | "net" | "package" | "mate" | "wire" | "port" | "passive_bridge";
   id: string | null;
   label: string | null;
+  detail?: string | null;
 }
 
 /** One pin of a trace, nearest first; `from` indexes the hop before it. */
@@ -537,6 +538,9 @@ export interface TraceHop {
   name: string | null;
   type: string | null;
   net: string | null;
+  role?: "connector" | "ic" | "test_point" | "passive" | null;
+  mpn?: string | null;
+  dnp?: boolean | null;
   via: TraceVia;
   from: number | null;
   /** For a package's port: the inner occurrences it comes from, outermost first. */
@@ -551,9 +555,82 @@ export interface SystemTrace {
   hops: TraceHop[];
 }
 
-/** Every connector pin joined to `pin` (`occ/conn/number`) through nets, mates and harness wires. */
-export function readTrace(id: string, pin: string, signal?: AbortSignal): Promise<SystemTrace> {
-  return fetchJson(systemUrl(id, `/trace?pin=${encodeURIComponent(pin)}`), { signal }, "Could not trace the pin");
+export interface TraceOptions {
+  depth?: "connector" | "silicon";
+  bridgePassives?: boolean;
+  net?: string;
+  release?: number | null;
+}
+
+/** Every connector (or silicon) pin joined to `pin` (`occ/conn/number`) through nets, passives, mates and harness wires. */
+export function readTrace(id: string, pin: string, signal?: AbortSignal, options?: TraceOptions): Promise<SystemTrace> {
+  const params = new URLSearchParams();
+  if (options?.net) params.set("net", options.net);
+  else params.set("pin", pin);
+  if (options?.depth && options.depth !== "connector") params.set("depth", options.depth);
+  if (options?.bridgePassives) params.set("bridgePassives", "true");
+  if (options?.release != null) params.set("release", String(options.release));
+  return fetchJson(systemUrl(id, `/trace?${params.toString()}`), { signal }, "Could not trace the pin");
+}
+
+export interface SystemDiffSummary {
+  firmwareImpact: "breaking" | "additive" | "none";
+  reRingOutCount: number;
+  reworkHarnesses: string[];
+  findingsOpened: number;
+  findingsResolved: number;
+}
+
+export interface SystemDiff {
+  systemId: string;
+  fromRef: string;
+  toRef: string;
+  summary: SystemDiffSummary;
+  occurrences: {
+    added: { id: string; name: string; kind: string }[];
+    removed: { id: string; name: string; kind: string }[];
+    changed: { id: string; name: string; from: { source?: Record<string, unknown> }; to: { source?: Record<string, unknown> } }[];
+  };
+  connections: {
+    added: { id: string; status?: string }[];
+    removed: { id: string; status?: string }[];
+    changed: { id: string; statusFrom?: string; statusTo?: string; pinsChangedCount?: number }[];
+  };
+  harnesses: {
+    added: { id: string; name: string; wires: number }[];
+    removed: { id: string; name: string; wires: number }[];
+    changed: { id: string; name: string; wiresAdded: unknown[]; wiresRemoved: unknown[]; wiresChanged: unknown[]; bomChanged: unknown[] }[];
+  };
+  nets: {
+    added: { id: string; label: string }[];
+    removed: { id: string; label: string }[];
+    changed: { id: string; labelFrom: string; labelTo: string; addedMembers: string[]; removedMembers: string[] }[];
+  };
+  findings: {
+    opened: { key: string; code: string; severity: string; message: string }[];
+    resolved: { key: string; code: string; severity: string; message: string }[];
+  };
+}
+
+/** Diff two snapshots of a system (frozen release numbers or 'working'). */
+export function readSystemDiff(id: string, base?: string | null, head?: string | null, signal?: AbortSignal): Promise<SystemDiff> {
+  const params = new URLSearchParams();
+  if (base) params.set("base", base);
+  if (head) params.set("head", head);
+  const qs = params.toString();
+  return fetchJson(systemUrl(id, `/diff${qs ? `?${qs}` : ""}`), { signal }, "Could not diff system snapshots");
+}
+
+/** Deep link to a board occurrence's pinned schematic or PCB viewer, optionally selecting a component reference. */
+export function boardViewerUrl(occ: Pick<DocumentOccurrence, "kind" | "source"> | undefined, tab: "sch" | "pcb", ref?: string): string | null {
+  if (!occ || occ.kind !== "board") return null;
+  const source = occ.source as Record<string, unknown>;
+  const projectId = typeof source.projectId === "string" ? source.projectId : null;
+  if (!projectId) return null;
+  const params = new URLSearchParams({ section: "visualizers", tab });
+  if (typeof source.commit === "string" && source.commit) params.set("commit", source.commit);
+  if (ref) params.set("sel", ref);
+  return `/project/${encodeURIComponent(projectId)}?${params.toString()}`;
 }
 
 /** The selection id that opens a pin's trace. */

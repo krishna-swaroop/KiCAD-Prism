@@ -6586,13 +6586,86 @@ pub struct SystemSources {
     #[serde(rename = "latestReleases")]
     pub latest_releases: RecordInt32,
 }
-///Trace one pin through the system.
+///How deep a trace expands inside each board.
 ///
 /// <details><summary>JSON schema</summary>
 ///
 /// ```json
 ///{
-///  "description": "Trace one pin through the system.",
+///  "description": "How deep a trace expands inside each board.",
+///  "type": "string",
+///  "enum": [
+///    "connector",
+///    "silicon"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemTraceDepth {
+    #[serde(rename = "connector")]
+    Connector,
+    #[serde(rename = "silicon")]
+    Silicon,
+}
+impl ::std::fmt::Display for SystemTraceDepth {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Connector => f.write_str("connector"),
+            Self::Silicon => f.write_str("silicon"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemTraceDepth {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "connector" => Ok(Self::Connector),
+            "silicon" => Ok(Self::Silicon),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemTraceDepth {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemTraceDepth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemTraceDepth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///Trace one pin or net through the system.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Trace one pin or net through the system.",
 ///  "type": "object",
 ///  "required": [
 ///    "document",
@@ -6601,6 +6674,14 @@ pub struct SystemSources {
 ///    "sources"
 ///  ],
 ///  "properties": {
+///    "bridgePassives": {
+///      "description": "When true at silicon depth, bridge 2-pin non-DNP series passives (R, L, FB, F, D) between non-power nets.",
+///      "type": "boolean"
+///    },
+///    "depth": {
+///      "description": "Whether to stop at board connectors (`connector`) or expand to silicon ICs and test points (`silicon`).",
+///      "$ref": "#/$defs/SystemTraceDepth"
+///    },
 ///    "document": {
 ///      "description": "The `prism.system.v4` document as JSON text.",
 ///      "type": "string"
@@ -6615,7 +6696,7 @@ pub struct SystemSources {
 ///      "const": "trace"
 ///    },
 ///    "pin": {
-///      "description": "`occurrence/connector/pin`.",
+///      "description": "`occurrence/connector/pin`, `occurrence/ref/pin` (silicon depth), or `net:<id>`.",
 ///      "type": "string"
 ///    },
 ///    "sources": {
@@ -6636,11 +6717,21 @@ pub struct SystemTraceOperation {
     pub document: ::std::string::String,
     ///The document's sources.
     pub sources: SystemSources,
-    ///`occurrence/connector/pin`.
+    ///`occurrence/connector/pin`, `occurrence/ref/pin` (silicon depth), or `net:<id>`.
     pub pin: ::std::string::String,
     ///The stored views of the releases packages pin, at any depth; the keys are `systemId@release`. The trace goes on inside them.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub frozen: ::std::option::Option<RecordSystemFrozenView>,
+    ///Whether to stop at board connectors (`connector`) or expand to silicon ICs and test points (`silicon`).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub depth: ::std::option::Option<SystemTraceDepth>,
+    ///When true at silicon depth, bridge 2-pin non-DNP series passives (R, L, FB, F, D) between non-power nets.
+    #[serde(
+        rename = "bridgePassives",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bridge_passives: ::std::option::Option<bool>,
 }
 ///What to keep of a view.
 ///
