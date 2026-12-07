@@ -5,6 +5,8 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
+import type { PrismSystemHarnessClash } from "@/types/prism-semantic-viewer";
+
 import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, Point3, SceneBody, SystemScene, SystemView, ViewConnection, ViewFinding, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { endPins, offNet, sectionStrands, type DescriptorStrand } from "./strands";
@@ -36,6 +38,22 @@ export interface DescriptorOccurrence {
   localMatrix?: Matrix4;
   /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
   moveWith?: string;
+  /** Optional model opacity (0..1), e.g. for ghosted reference mechanical structures. */
+  opacity?: number;
+  /** Optional visibility flag (false hides the body from rendering & picking). */
+  visible?: boolean;
+}
+
+/** A user-attached mechanical reference structure (chassis / spacecraft CAD GLB) shown in the 3D tab. */
+export interface ReferenceStructure {
+  id: string;
+  name: string;
+  url: string;
+  opacity: number;
+  visible: boolean;
+  /** Scale factor from GLB units to mm (1000 for glTF standard metres, 1 for mm-authored GLBs). */
+  scaleToMm: number;
+  offsetMm: [number, number, number];
 }
 
 /** A package: V2's group entry. It draws nothing itself; its contents follow it as its children. */
@@ -55,6 +73,22 @@ export interface DescriptorEntry {
   localMatrix?: Matrix4;
   /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
   moveWith?: string;
+  /** Optional model opacity (0..1), e.g. for ghosted reference mechanical structures. */
+  opacity?: number;
+  /** Optional visibility flag (false hides the body from rendering & picking). */
+  visible?: boolean;
+}
+
+/** A user-attached mechanical reference structure (chassis / spacecraft CAD GLB) shown in the 3D tab. */
+export interface ReferenceStructure {
+  id: string;
+  name: string;
+  url: string;
+  opacity: number;
+  visible: boolean;
+  /** Scale factor from GLB units to mm (1000 for glTF standard metres, 1 for mm-authored GLBs). */
+  scaleToMm: number;
+  offsetMm: [number, number, number];
 }
 
 /**
@@ -76,6 +110,22 @@ export interface DescriptorBoard {
   localMatrix?: Matrix4;
   /** A mated body: the anchor of its mated group, which Move takes and which it follows (V2's group root). */
   moveWith?: string;
+  /** Optional model opacity (0..1), e.g. for ghosted reference mechanical structures. */
+  opacity?: number;
+  /** Optional visibility flag (false hides the body from rendering & picking). */
+  visible?: boolean;
+}
+
+/** A user-attached mechanical reference structure (chassis / spacecraft CAD GLB) shown in the 3D tab. */
+export interface ReferenceStructure {
+  id: string;
+  name: string;
+  url: string;
+  opacity: number;
+  visible: boolean;
+  /** Scale factor from GLB units to mm (1000 for glTF standard metres, 1 for mm-authored GLBs). */
+  scaleToMm: number;
+  offsetMm: [number, number, number];
 }
 
 /** One board occurrence's design bundle (V2: an analytic board draws one placement of its asset). */
@@ -235,6 +285,8 @@ export interface HarnessDescriptorOptions {
   exitMm?: number;
   /** Open system findings used to render 3D collision & bend-radius warning flags. */
   findings?: ViewFinding[];
+  /** Live BVH tube-vs-structure triangle clashes reported by the 3D viewer. */
+  meshClashes?: readonly PrismSystemHarnessClash[];
 }
 
 function midpointOf(path: Vec3[]): Vec3 {
@@ -259,10 +311,18 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
   const { exitMm } = options;
   const collidingItems = new Set<string>();
   const bendErrorItems = new Set<string>();
+  const clashesByBundle = new Map<string, PrismSystemHarnessClash[]>();
   for (const f of options.findings ?? []) {
     if (f.accepted || f.severity === "info") continue;
     if (f.code === "harness.route-collides") for (const item of f.items) collidingItems.add(item);
     else if (f.code === "harness.bend-radius") for (const item of f.items) bendErrorItems.add(item);
+  }
+  for (const clash of options.meshClashes ?? []) {
+    const key = `${clash.harness}/${clash.bundle}`;
+    collidingItems.add(key);
+    const list = clashesByBundle.get(key);
+    if (list) list.push(clash);
+    else clashesByBundle.set(key, [clash]);
   }
   for (const h of view) {
     const doc = docs.get(h.id);
@@ -314,7 +374,18 @@ export function harnessDescriptors(view: ViewHarness[], document: DocumentHarnes
         selected: selected === bundleKey,
         ends: [bodies.get(bundle.a) ?? null, bodies.get(bundle.b) ?? null],
       });
-      if (hasCollision) {
+      const meshHits = clashesByBundle.get(bundleKey);
+      if (meshHits?.length) {
+        meshHits.forEach((clash, idx) => {
+          const shortOcc = clash.occurrence.replace(/^@structure\//, "");
+          flags.push({
+            id: `${bundle.id}:mesh-clash:${idx}`,
+            kind: "clearance",
+            atMm: clash.atMm,
+            label: `Clash · ${shortOcc}`,
+          });
+        });
+      } else if (hasCollision) {
         flags.push({ id: `${bundle.id}:clash`, kind: "clearance", atMm: midpointOf(path), label: "Clash" });
       } else if (hasBendError) {
         flags.push({ id: `${bundle.id}:bend`, kind: "bend", atMm: midpointOf(path), label: "MBR" });
@@ -454,11 +525,16 @@ export function mateAnchors(view: SystemView | undefined,
   return out;
 }
 
-export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHarness[] = [],
-  anchors: ReadonlyMap<string, string> = new Map()): SystemSceneDescriptor {
+export function buildSceneDescriptor(
+  scene: SystemScene,
+  harnesses: DescriptorHarness[] = [],
+  anchors: ReadonlyMap<string, string> = new Map(),
+  options: { structures?: readonly ReferenceStructure[]; mechanicalOpacity?: number } = {},
+): SystemSceneDescriptor {
   const occurrences: (DescriptorOccurrence | DescriptorBoard | DescriptorEntry)[] = [];
   const assets: DescriptorAsset[] = [];
   const byId = new Map(scene.bodies.map((body) => [body.id, body]));
+  const mechOpacity = typeof options.mechanicalOpacity === "number" ? options.mechanicalOpacity : 1;
   const common = (body: SceneBody) => {
     const movable = isMovable(body);
     const parent = body.parent ? byId.get(body.parent) : undefined;
@@ -481,9 +557,35 @@ export function buildSceneDescriptor(scene: SystemScene, harnesses: DescriptorHa
       if (model.bundleUrl) assets.push({ assetId, status: "ready", bundleUrl: model.bundleUrl, bundleToBoard: null });
       occurrences.push(model.bundleUrl
         ? { ...common(body), kind: "board", assetId }
-        : { ...common(body), kind: "body", assetId: null,
-          model: { glbKey: key, url: model.url, matrixMm: model.toBody, boundsMm: null } });
+        : {
+          ...common(body),
+          kind: "body",
+          assetId: null,
+          opacity: mechOpacity,
+          visible: mechOpacity > 0,
+          model: { glbKey: key, url: model.url, matrixMm: model.toBody, boundsMm: null },
+        });
     }
+  }
+  for (const s of options.structures ?? []) {
+    const [ox, oy, oz] = s.offsetMm;
+    const k = s.scaleToMm;
+    const matrixMm: Matrix4 = [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1];
+    const worldMatrix: Matrix4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, oz, 1];
+    occurrences.push({
+      path: `@structure/${s.id}`,
+      label: s.name,
+      kind: "body",
+      assetId: null,
+      worldMatrix,
+      boundsMm: null,
+      restricted: false,
+      movable: false,
+      explode: null,
+      opacity: s.opacity,
+      visible: s.visible && s.opacity > 0,
+      model: { glbKey: `structure:${s.id}`, url: s.url, matrixMm, boundsMm: null },
+    });
   }
   return { schema: SYSTEM_SCENE_SCHEMA, occurrences, assets, harnesses, showHarnesses: harnesses.length > 0 };
 }

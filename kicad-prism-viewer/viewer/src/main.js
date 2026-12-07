@@ -50,7 +50,7 @@ import { SceneRenderer } from "./scene-renderer.js";
 import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
 import { collectStackupViaData } from "./stackup-vias.js";
 import { SvgDomSchematicRenderer } from "./svg-dom-schematic-renderer.js";
-import { anySurfaceHit, cameraRay, matrixRay, surfaceHit } from "./model-pick.js";
+import { anySurfaceHit, cameraRay, matrixRay, surfaceHit, tubeMeshClashes } from "./model-pick.js";
 import { InsetViews, insetMatrix } from "./inset-view.js";
 import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.js";
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
@@ -1059,6 +1059,7 @@ export async function mountSystemViewer(options = {}) {
     setAssemblyExplode,
     setMoveSnap,
     pickSurfaceAt,
+    checkHarnessClashes,
     setLabelsVisible,
     setHelpVisible: setSystemHelpVisible,
     isHelpVisible: () => Boolean(systemHelpEl && !systemHelpEl.hidden),
@@ -1331,13 +1332,15 @@ function placeSystem({ relabel = true } = {}) {
   }
   applySystemEmphasis();
   notifyViewStateChange();
+  emitHarnessClashesIfChanged();
 }
 
 /**
  * An occurrence's own catalog geometry: its GLB once loaded, or its proxy box
- * while the GLB loads or after it failed. Null with neither.
+ * while the GLB loads or after it failed. Null with neither or when hidden.
  */
 function ownGeometry(occurrence, world) {
+  if (occurrence.visible === false) return null;
   const model = occurrence.model;
   if (!model?.glbKey) return null;
   const placed = mat4Multiply(world, model.matrixMm || IDENTITY);
@@ -1345,6 +1348,10 @@ function ownGeometry(occurrence, world) {
   if (!entry) void loadModel(model.glbKey, model.url);
   if (entry?.state === "ready") {
     const matrix = modelOccurrenceMatrix(world, model);
+    const renderer = system.scene.assets.get(`model:${model.glbKey}`);
+    if (renderer) {
+      renderer.modelOpacity = typeof occurrence.opacity === "number" ? clamp(occurrence.opacity, 0, 1) : 1;
+    }
     return {
       rendererId: `model:${model.glbKey}`,
       matrix,
@@ -1568,14 +1575,24 @@ function standInInputs(now) {
 /**
  * A model's triangles draw as components; the board's body and layers do not.
  * The copy holding the selection lights as the 3D tab's selected part.
+ * Supports per-model `opacity` (e.g. ghosted reference mechanical structures).
  */
-function modelInputs(now, selected) {
-  return { ...standInInputs(now), showBoard: false, showComponents: true, selectedFeatureId: selected ? MODEL_FEATURE_ID : 0 };
+function modelInputs(now, selected, opacity = 1) {
+  const alpha = clamp(opacity, 0, 1);
+  return {
+    ...standInInputs(now),
+    showBoard: false,
+    showComponents: alpha > 0,
+    componentOpacity: alpha,
+    selectedFeatureId: selected ? MODEL_FEATURE_ID : 0,
+  };
 }
 
 /** Inputs for a renderer the boards' frame inputs don't cover: a model, or a stand-in box. */
 function extraInputs(renderer, now) {
-  return renderer.model ? modelInputs(now, renderer.selectedOccurrence >= 0) : standInInputs(now);
+  return renderer.model
+    ? modelInputs(now, renderer.selectedOccurrence >= 0, renderer.modelOpacity ?? 1)
+    : standInInputs(now);
 }
 
 /** The scene-wide number of the selected body's model occurrence, or -1. */
@@ -2481,6 +2498,26 @@ function syncSystemHarnesses() {
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
   lastSystemRender.key = "";
+  emitHarnessClashesIfChanged();
+}
+
+/** Run BVH tube-vs-structure triangle clash detection against all loaded mechanical models. */
+function checkHarnessClashes(clearanceMm = 0) {
+  if (!system?.harnessTubes?.length || !system.placed?.length) return [];
+  const models = system.placed
+    .filter((item) => item.primitives && item.occurrence.visible !== false)
+    .map((item) => ({ key: item.occurrence.path, matrix: item.matrix, primitives: item.primitives }));
+  if (!models.length) return [];
+  return tubeMeshClashes(system.harnessTubes, models, { clearanceMm: Number(clearanceMm) || 0, unitScale: MOVE_MM });
+}
+
+function emitHarnessClashesIfChanged() {
+  if (!system) return;
+  const clashes = checkHarnessClashes(0);
+  const sig = JSON.stringify(clashes);
+  if (sig === system.lastClashSignature) return;
+  system.lastClashSignature = sig;
+  system.onHarness?.({ type: "clashes", clashes });
 }
 
 /** A tube's colour: amber or its own, sky blue when selected, translucent while previewed. */
@@ -3166,6 +3203,7 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       renderer.dimCopper,
       renderer._cpuLod ?? -1,
       renderer.impostor?.ready ? 1 : 0,
+      renderer.model ? (renderer.modelOpacity ?? 1) : 1,
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",

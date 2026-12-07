@@ -613,7 +613,7 @@ export class BoardModeController extends ModeController {
 export const SYSTEM_MEMBERS = Object.freeze([
   "setSystemScene", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
   "setMoveMode", "setMoveSpace", "previewPose", "cancelMove", "getMoveState",
-  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "setRouteOptions", "clearHarnessPreview",
+  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "checkHarnessClashes", "setRouteMode", "setRouteOptions", "clearHarnessPreview",
   "setLabelsVisible", "setHelpVisible", "isHelpVisible", "viewAxis",
 ]);
 
@@ -718,6 +718,11 @@ export class SystemModeController extends ModeController {
 
   setMoveSpace(space) {
     this.port?.setMoveSpace(space);
+  }
+
+  /** BVH tube-vs-structure triangle clash check across all loaded mechanical models; [] before a mount. */
+  checkHarnessClashes(clearanceMm = 0) {
+    return this.port?.checkHarnessClashes?.(clearanceMm) ?? [];
   }
 
   /** The Route tool: presses on tubes and handles become harness drags. Replayed on the next mount. */

@@ -142,7 +142,19 @@ class HarnessLayoutTests(unittest.TestCase):
         h = harness_view()["harnesses"][0]
         document = harness_nx.package(h, system_id="sys_1", release=3)
         with zipfile.ZipFile(io.BytesIO(harness_nx.archive(document))) as zf:
-            self.assertEqual(sorted(zf.namelist()), ["components.csv", "connections.csv", "harness.json"])
+            self.assertEqual(
+                sorted(zf.namelist()),
+                [
+                    "centerlines.csv",
+                    "centerlines.json",
+                    "components.csv",
+                    "connections.csv",
+                    "harness.json",
+                    "harness_3d.stp",
+                    "routing.cmp",
+                    "routing.hrn",
+                ],
+            )
             self.assertEqual(json.loads(zf.read("harness.json"))["release"], 3)
             components = list(csv.DictReader(io.StringIO(zf.read("components.csv").decode())))
             self.assertEqual([(r["end"], r["ref"], r["housing"], r["origin_x"]) for r in components],

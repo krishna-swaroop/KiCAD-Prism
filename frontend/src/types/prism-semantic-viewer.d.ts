@@ -462,6 +462,15 @@ export interface PrismSystemHarnessInjectPointDetail {
     clientY: number;
 }
 
+/** One real-time BVH tube-vs-structure triangle clash detected by the 3D viewer. */
+export interface PrismSystemHarnessClash {
+    harness: string;
+    bundle: string;
+    occurrence: string;
+    atMm: [number, number, number];
+    penetrationMm: number;
+}
+
 export interface PrismSystemRouteOptions {
     surfaceOffsetMm?: number;
     snapToTrunk?: boolean;
@@ -504,6 +513,8 @@ export interface PrismSemanticSystemMode {
      * in world millimetres; null on empty space.
      */
     pickSurfaceAt(clientX: number, clientY: number, options?: { allBodies?: boolean }): PrismSurfacePick | null;
+    /** Run BVH tube-vs-structure triangle clash detection against all loaded mechanical models. */
+    checkHarnessClashes(clearanceMm?: number): PrismSystemHarnessClash[];
     /** Board name labels (on by default). */
     setLabelsVisible(visible: boolean): void;
     setHelpVisible(visible: boolean): void;
@@ -535,6 +546,7 @@ declare global {
         "prism-semantic-viewer:harness-drag": CustomEvent<PrismSystemHarnessDragDetail>;
         "prism-semantic-viewer:harness-route-point": CustomEvent<PrismSystemHarnessRoutePointDetail>;
         "prism-semantic-viewer:harness-inject-point": CustomEvent<PrismSystemHarnessInjectPointDetail>;
+        "prism-semantic-viewer:harness-clashes": CustomEvent<{ clashes: PrismSystemHarnessClash[] }>;
     }
 
     namespace JSX {
