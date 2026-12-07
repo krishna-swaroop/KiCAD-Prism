@@ -11,6 +11,7 @@ use restore::restore_harness;
 use route::{set_bundle_route, set_node_pose};
 use serde_json::Value;
 use spec::{defaults, set_wire_spec};
+use split::split_bundle;
 use std::collections::BTreeMap;
 use wiring::{autowire, colour_wires};
 
@@ -21,6 +22,7 @@ mod restore;
 pub(super) mod route;
 mod spec;
 mod splices;
+mod split;
 mod wiring;
 
 /// The most ways a patch connector may have.
@@ -772,85 +774,6 @@ fn remove_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
     let bundle = bundle_at(&b.doc.harnesses[at], op)?;
     let id = b.doc.harnesses[at].bundles.remove(bundle).id;
     retire(b, at, &id);
-    Ok(())
-}
-
-/// Insert a node in a bundle: the bundle is replaced by two (`ids`), lengths unknown. A patch
-/// takes a cavity, from 1 up, for each wire whose route crosses the bundle, and its ways
-/// default to that count.
-fn split_bundle(b: &mut Batch<'_>, op: &Op) -> Step {
-    let at = harness_at(b, op)?;
-    let harness = &b.doc.harnesses[at];
-    let bundle = bundle_at(harness, op)?;
-    let node_op = op
-        .get("node")
-        .and_then(Value::as_object)
-        .ok_or_else(|| reject("invalid", "node must be {id, kind, name, ways?}"))?;
-    let mut node = new_node(harness, node_op)?;
-    let ids = op
-        .get("ids")
-        .and_then(Value::as_array)
-        .filter(|ids| ids.len() == 2)
-        .ok_or_else(|| reject("invalid", "ids must name the two new bundles"))?;
-    let first = inner_id(harness, ids.first())?;
-    let second = inner_id(harness, ids.get(1))?;
-    if first == second || first == node.id || second == node.id {
-        return Err(reject(
-            "invalid",
-            "the new node and bundles need three different ids",
-        ));
-    }
-    let old = harness.bundles[bundle].clone();
-    let crossing: Vec<usize> = (0..harness.wires.len())
-        .filter(|&i| {
-            let w = &harness.wires[i];
-            route(&harness.bundles, &w.a.end, &w.b.end).is_some_and(|r| r.contains(&old.id))
-        })
-        .collect();
-    if node.kind == NodeKind::Patch {
-        let needed = u32::try_from(crossing.len()).unwrap_or(u32::MAX).max(1);
-        let ways = *node.ways.get_or_insert(needed);
-        if (ways as usize) < crossing.len() {
-            return Err(reject(
-                "patch-full",
-                format!(
-                    "{} has {ways} ways and {} wires cross it",
-                    node.name,
-                    crossing.len()
-                ),
-            ));
-        }
-    }
-    let node_id = node.id.clone();
-    let patch = node.kind == NodeKind::Patch;
-    let target = &mut b.doc.harnesses[at];
-    target.nodes.push(node);
-    target.bundles.remove(bundle);
-    target.bundles.push(Bundle {
-        id: first,
-        a: old.a.clone(),
-        b: node_id.clone(),
-        length_mm: None,
-        route: None,
-        covering: old.covering.clone(),
-    });
-    target.bundles.push(Bundle {
-        id: second,
-        a: node_id.clone(),
-        b: old.b.clone(),
-        length_mm: None,
-        route: None,
-        covering: old.covering.clone(),
-    });
-    if patch {
-        for (n, wire) in crossing.into_iter().enumerate() {
-            target.wires[wire].via.push(Via {
-                node: node_id.clone(),
-                cavity: (n + 1).to_string(),
-            });
-        }
-    }
-    retire(b, at, &old.id);
     Ok(())
 }
 

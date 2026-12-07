@@ -443,11 +443,31 @@ export interface PrismSystemHarnessRoutePointDetail {
     snappedTrunk?: string | null;
 }
 
+/** `prism-semantic-viewer:harness-inject-point`: click on a bundle trunk to insert an inline patch connector, breakout, or splice. */
+export interface PrismSystemHarnessInjectPointDetail {
+    harness: string;
+    bundle: string;
+    /** World-mm station point along the bundle centerline. */
+    pointMm: [number, number, number];
+    /** Unit 3D tangent vector along the bundle at `pointMm`. */
+    tangent: [number, number, number];
+    /** Normalized station fraction along the bundle (0..1). */
+    stationT: number;
+    /** Arc length from bundle start to `pointMm`, in mm. */
+    arcLengthMm: number;
+    /** Total arc length of the bundle, in mm. */
+    totalLengthMm: number;
+    /** Screen coordinates of the click for popover anchoring. */
+    clientX: number;
+    clientY: number;
+}
+
 export interface PrismSystemRouteOptions {
     surfaceOffsetMm?: number;
     snapToTrunk?: boolean;
     snapThresholdMm?: number;
     pathwaySketch?: boolean;
+    injectMode?: boolean;
     activeBundle?: { harness: string; bundle: string; radiusMm?: number } | null;
 }
 
@@ -514,6 +534,7 @@ declare global {
         "prism-semantic-viewer:harness-select": CustomEvent<PrismSystemHarnessSelectDetail>;
         "prism-semantic-viewer:harness-drag": CustomEvent<PrismSystemHarnessDragDetail>;
         "prism-semantic-viewer:harness-route-point": CustomEvent<PrismSystemHarnessRoutePointDetail>;
+        "prism-semantic-viewer:harness-inject-point": CustomEvent<PrismSystemHarnessInjectPointDetail>;
     }
 
     namespace JSX {

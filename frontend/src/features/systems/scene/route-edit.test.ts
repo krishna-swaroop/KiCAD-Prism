@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness } from "../api";
-import { appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps } from "./route-edit";
+import {
+  appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps,
+  splitBundle3dOp,
+} from "./route-edit";
 
 const harness = {
   id: "h1", name: "H", ends: [], wires: [],
@@ -56,5 +59,33 @@ describe("route edits", () => {
     const second = appendSurfaceWaypointOps(harness, "h1", "b1", polyline, [5, 11, 2]);
     expect(second.index).toBe(1);
     expect(second.ops[0].route).toEqual([{ x: 0, y: 10, z: 0 }, { x: 5, y: 11, z: 2 }, { x: 10, y: 10, z: 0 }]);
+  });
+
+  it("builds a route-preserving split-bundle op with tangential pose and catalog patch parts", () => {
+    const built = splitBundle3dOp({
+      harness,
+      bundleId: "b1",
+      polyline,
+      pointMm: [5, 10, 0],
+      tangent: [1, 0, 0],
+      stationT: 0.5,
+      kind: "patch",
+      name: "J-BULKHEAD-1",
+      ways: 9,
+      plug: "MDM-9PH001",
+      receptacle: "MDM-9SH001",
+    });
+    expect(built.nodeId).toBe("p1");
+    expect(built.bundleIds).toEqual(["b2", "b3"]);
+    expect(built.ops[0]).toMatchObject({
+      op: "split-bundle",
+      harness: "h1",
+      bundle: "b1",
+      ids: ["b2", "b3"],
+      node: { id: "p1", kind: "patch", name: "J-BULKHEAD-1", ways: 9, plug: "MDM-9PH001", receptacle: "MDM-9SH001" },
+      pose: { x: 5, y: 10, z: 0, rx: 0, ry: 0, rz: 0 },
+      routes: [[{ x: 0, y: 10, z: 0 }], [{ x: 10, y: 10, z: 0 }]],
+      splitFraction: 0.5,
+    });
   });
 });

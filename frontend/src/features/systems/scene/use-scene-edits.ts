@@ -3,8 +3,9 @@ import { useEffect } from "react";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 import type {
-  PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSystemHarnessLiveMetrics,
-  PrismSystemHarnessRoutePointDetail, PrismSystemHarnessSelectDetail, PrismSystemSceneMoveState,
+  PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSystemHarnessInjectPointDetail,
+  PrismSystemHarnessLiveMetrics, PrismSystemHarnessRoutePointDetail, PrismSystemHarnessSelectDetail,
+  PrismSystemSceneMoveState,
 } from "@/types/prism-semantic-viewer";
 
 import type { Point3, SystemRecord, SystemScene, SystemView } from "../api";
@@ -45,13 +46,14 @@ function dragOps(record: SystemRecord, view: SystemView | undefined, detail: Pri
  * or pathway drag stores waypoints/nodes, a click selects a tube/handle/airwire,
  * and a shift-click on a waypoint removes it.
  */
-export function useSceneEdits({ element, record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint }: {
+export function useSceneEdits({ element, record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint, onInjectPoint }: {
   element: PrismSemanticViewerElement | null; record: SystemRecord; view: SystemView | undefined;
   scene: SystemScene | undefined; onApply: (ops: Op[]) => Promise<boolean>; onSelect: (id: string | null) => void;
   onLiveMetrics?: (metrics: PrismSystemHarnessLiveMetrics | null) => void;
   onPathwaySketchPoint?: (pt: Point3) => void;
+  onInjectPoint?: (detail: PrismSystemHarnessInjectPointDetail) => void;
 }) {
-  const latest = useCommittedRef({ record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint });
+  const latest = useCommittedRef({ record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint, onInjectPoint });
 
   useEffect(() => {
     if (!element) return undefined;
@@ -117,17 +119,27 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect,
         if (ops.length) void now.onApply(ops).then((saved) => { if (saved) now.onSelect(`${harness}/${waypoint.bundle}`); });
         return;
       }
-      now.onSelect(`${harness}/${id}`);
+      const normalizedId = id.endsWith(":plug")
+        ? id.slice(0, -5)
+        : id.endsWith(":receptacle")
+          ? id.slice(0, -11)
+          : id;
+      now.onSelect(`${harness}/${normalizedId}`);
+    };
+    const onInject = (event: CustomEvent<PrismSystemHarnessInjectPointDetail>) => {
+      latest.current.onInjectPoint?.(event.detail);
     };
     element.addEventListener("prism-semantic-viewer:move", onMove as EventListener);
     element.addEventListener("prism-semantic-viewer:harness-drag", onDrag as EventListener);
     element.addEventListener("prism-semantic-viewer:harness-route-point", onRoutePoint as EventListener);
     element.addEventListener("prism-semantic-viewer:harness-select", onHarnessSelect as EventListener);
+    element.addEventListener("prism-semantic-viewer:harness-inject-point", onInject as EventListener);
     return () => {
       element.removeEventListener("prism-semantic-viewer:move", onMove as EventListener);
       element.removeEventListener("prism-semantic-viewer:harness-drag", onDrag as EventListener);
       element.removeEventListener("prism-semantic-viewer:harness-route-point", onRoutePoint as EventListener);
       element.removeEventListener("prism-semantic-viewer:harness-select", onHarnessSelect as EventListener);
+      element.removeEventListener("prism-semantic-viewer:harness-inject-point", onInject as EventListener);
     };
   }, [element, latest]);
 }

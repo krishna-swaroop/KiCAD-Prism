@@ -726,16 +726,17 @@ export class SystemModeController extends ModeController {
     this.port?.setRouteMode(this.#routeMode);
   }
 
-  /** Route tool parameters: surface offset standoff (mm), snap-to-trunk, pathway sketch mode, and active bundle. */
+  /** Route tool parameters: surface offset standoff (mm), snap-to-trunk, pathway sketch mode, inject mode, and active bundle. */
   setRouteOptions(options = {}) {
     const offset = Number(options?.surfaceOffsetMm);
     const snap = Number(options?.snapThresholdMm);
-    const prev = this.#routeOptions ?? { surfaceOffsetMm: 2.5, snapToTrunk: true, snapThresholdMm: 8, pathwaySketch: false, activeBundle: null };
+    const prev = this.#routeOptions ?? { surfaceOffsetMm: 2.5, snapToTrunk: true, snapThresholdMm: 8, pathwaySketch: false, injectMode: false, activeBundle: null };
     this.#routeOptions = {
       surfaceOffsetMm: Number.isFinite(offset) && offset >= 0 ? offset : prev.surfaceOffsetMm,
       snapToTrunk: options?.snapToTrunk !== undefined ? Boolean(options.snapToTrunk) : prev.snapToTrunk,
       snapThresholdMm: Number.isFinite(snap) && snap > 0 ? snap : prev.snapThresholdMm,
       pathwaySketch: Boolean(options?.pathwaySketch),
+      injectMode: Boolean(options?.injectMode),
       activeBundle: options?.activeBundle ?? null,
     };
     this.port?.setRouteOptions?.({ ...this.#routeOptions });

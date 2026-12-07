@@ -1,34 +1,33 @@
-import { Check, Loader2, Magnet, Move3d, Redo2, Route, Spline, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { DesignSearchField } from "@/components/design-search-field";
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
-import { Button } from "@/components/ui/button";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { DesignSearchHit } from "@/lib/design-search";
 import { useServerState } from "@/lib/server-state";
-import { shortcutLabel } from "@/lib/shortcuts";
-import type { PrismSemanticViewerElement, PrismSystemHarnessLiveMetrics, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
+import type {
+  PrismSemanticViewerElement, PrismSystemHarnessInjectPointDetail, PrismSystemHarnessLiveMetrics,
+  PrismSystemSceneMoveState, PrismSystemViewerSelection,
+} from "@/types/prism-semantic-viewer";
 
 import { nextId, readScene, realizeLogicalOps, usedIds, type Point3, type SystemRecord, type SystemView, type ViewConnection } from "../api";
+import { InjectPopover, type InjectCommitPayload } from "./inject-popover";
+import { searchSystemNets } from "./net-tracking";
+import { splitBundle3dOp } from "./route-edit";
+import { resolveActiveBundle, RouteHud } from "./route-hud";
+import { RoutingQueue } from "./routing-queue";
+import { Scene3dStatusOverlays, Scene3dToolbar, type Mode3d } from "./scene-3d-toolbar";
 import {
   airwireDescriptors, bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor,
   PATHWAYS, sheetOccurrence, TUBE_RADIUS_MM,
 } from "./scene-descriptor";
-import { searchSystemNets } from "./net-tracking";
-import { resolveActiveBundle, RouteHud } from "./route-hud";
-import { RoutingQueue } from "./routing-queue";
 import { useSceneHistory } from "./scene-history";
 import { useNetTracking } from "./use-net-tracking";
 import { useSceneEdits } from "./use-scene-edits";
 
-type Mode3d = "move" | "route" | "pathway" | null;
-
 const PENDING_RETRY_MS = 3000;
-const OFFSET_PRESETS_MM = [0, 2.5, 5, 10] as const;
-const EXIT_PRESETS_MM = [0, 5, 10, 15] as const;
 
 const noApply = async () => false;
 
@@ -38,106 +37,14 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
   void customElements.whenDefined("prism-semantic-viewer").then(() => command(element));
 }
 
-function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, exitMm, snapToTrunk, sketchCount, onModeChange, onUndo, onRedo, onOffsetChange, onExitChange, onSnapToggle, onFinishPathway, onCancelPathway }: {
-  leftInset: number;
-  mode: Mode3d;
-  canUndo: boolean;
-  canRedo: boolean;
-  surfaceOffsetMm: number;
-  exitMm: number;
-  snapToTrunk: boolean;
-  sketchCount: number;
-  onModeChange: (next: Mode3d) => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  onOffsetChange: (mm: number) => void;
-  onExitChange: (mm: number) => void;
-  onSnapToggle: () => void;
-  onFinishPathway: () => void;
-  onCancelPathway: () => void;
-}) {
-  return (
-    <div
-      className="absolute top-2 z-20 flex flex-wrap items-center gap-1 rounded-md border bg-card/95 p-1 shadow-sm backdrop-blur-sm"
-      style={{ left: leftInset + 8 }}
-      role="toolbar"
-      aria-label="3D tools"
-    >
-      <Button variant={mode === "move" ? "secondary" : "ghost"} size="icon-sm" title="Move (M)" aria-label="Move"
-        aria-pressed={mode === "move"} onClick={() => onModeChange(mode === "move" ? null : "move")}>
-        <Move3d className="h-4 w-4" />
-      </Button>
-      <Button variant={mode === "route" ? "secondary" : "ghost"} size="icon-sm" title="Route harness in 3D" aria-label="Route"
-        aria-pressed={mode === "route"} onClick={() => onModeChange(mode === "route" ? null : "route")}>
-        <Spline className="h-4 w-4" />
-      </Button>
-      <Button variant={mode === "pathway" ? "secondary" : "ghost"} size="icon-sm" title="Sketch or edit 3D Pathways (P)" aria-label="Pathway"
-        aria-pressed={mode === "pathway"} onClick={() => onModeChange(mode === "pathway" ? null : "pathway")}>
-        <Route className="h-4 w-4" />
-      </Button>
-      <div className="mx-0.5 h-4 w-px bg-border" />
-      <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
-        <Undo2 className="h-4 w-4" />
-      </Button>
-      <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
-        <Redo2 className="h-4 w-4" />
-      </Button>
-      {mode === "route" || mode === "pathway" ? (
-        <>
-          <div className="mx-0.5 h-4 w-px bg-border" />
-          <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Standoff height above clicked board/chassis surfaces">
-            <span>Offset</span>
-            <select
-              aria-label="Surface offset (mm)"
-              value={String(surfaceOffsetMm)}
-              onChange={(e) => onOffsetChange(Number(e.target.value))}
-              className="h-6 rounded border bg-background px-1 font-mono text-[11px] text-foreground"
-            >
-              {OFFSET_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`+${v}mm`}</option>)}
-            </select>
-          </label>
-        </>
-      ) : null}
-      {mode === "route" ? (
-        <>
-          <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Straight connector exit stub length">
-            <span>Exit</span>
-            <select
-              aria-label="Connector exit stub (mm)"
-              value={String(exitMm)}
-              onChange={(e) => onExitChange(Number(e.target.value))}
-              className="h-6 rounded border bg-background px-1 font-mono text-[11px] text-foreground"
-            >
-              {EXIT_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`${v}mm`}</option>)}
-            </select>
-          </label>
-          <Button
-            variant={snapToTrunk ? "secondary" : "ghost"}
-            size="xs"
-            className="h-6 gap-1 px-1.5 text-[11px]"
-            title="Magnetic snap to pathways & neighboring harness trunks within 8 mm"
-            aria-pressed={snapToTrunk}
-            onClick={onSnapToggle}
-          >
-            <Magnet className="h-3 w-3" />
-            Snap
-          </Button>
-        </>
-      ) : null}
-      {mode === "pathway" && sketchCount > 0 ? (
-        <>
-          <div className="mx-0.5 h-4 w-px bg-border" />
-          <Button size="xs" variant="default" className="h-6 gap-1 px-2 text-[11px]" disabled={sketchCount < 2} onClick={onFinishPathway}>
-            <Check className="h-3 w-3" />
-            {`Save (${sketchCount} pts)`}
-          </Button>
-          <Button size="xs" variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={onCancelPathway}>
-            Clear
-          </Button>
-        </>
-      ) : null}
-    </div>
-  );
+function modeBannerText(mode: Mode3d, activeBundle: ReturnType<typeof resolveActiveBundle>, surfaceOffsetMm: number, snapToTrunk: boolean): string {
+  if (mode === "move") return "Move mode — drag gizmo handles to position boards · M or Esc to exit";
+  if (mode === "pathway") return "Pathway mode — click board/wall surfaces to sketch a shared corridor · Enter to save · drag vertices · Esc";
+  if (mode === "inject") return "Inject mode — hover any harness trunk and click to insert a mated Patch Connector, Breakout, or Splice · Esc";
+  if (activeBundle) {
+    return `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click surfaces (+${surfaceOffsetMm}mm${snapToTrunk ? ", snap 8mm" : ""}) · drag X/Y/Z arrows · Alt-slide`;
+  }
+  return "Route mode — pick a link from the Routing Queue or click a bundle to route · Esc";
 }
 
 /**
@@ -176,6 +83,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const [exitMm, setExitMm] = useState(10);
   const [snapToTrunk, setSnapToTrunk] = useState(true);
   const [pathwaySketch, setPathwaySketch] = useState<Point3[]>([]);
+  const [injectTarget, setInjectTarget] = useState<PrismSystemHarnessInjectPointDetail | null>(null);
   const [liveMetrics, setLiveMetrics] = useState<PrismSystemHarnessLiveMetrics | null>(null);
   // Only pass harness/pathway-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
@@ -230,22 +138,46 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     onSelect(realized.bundleId ? `${realized.harnessId}/${realized.bundleId}` : realized.harnessId);
   }, [canEdit, onApply, record.document, history, onSelect]);
 
+  const commitInject = useCallback(async (payload: InjectCommitPayload) => {
+    if (!injectTarget) return;
+    const docHarness = (record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness);
+    const viewBundle = view?.harnesses?.find((h) => h.id === injectTarget.harness)?.bundles.find((b) => b.id === injectTarget.bundle);
+    if (!docHarness) return;
+    const built = splitBundle3dOp({
+      harness: docHarness,
+      bundleId: injectTarget.bundle,
+      polyline: viewBundle?.pointsMm ?? [],
+      pointMm: injectTarget.pointMm,
+      tangent: injectTarget.tangent,
+      stationT: injectTarget.stationT,
+      ...payload,
+    });
+    const ok = await history.apply(built.ops);
+    if (ok) {
+      setInjectTarget(null);
+      setMode("route");
+      onSelect(`${docHarness.id}/${built.nodeId}`);
+      toast.success(`Inserted ${payload.name || built.nodeId} on ${docHarness.name}`);
+    }
+  }, [injectTarget, record.document.harnesses, view?.harnesses, history, onSelect]);
+
   useSceneEdits({
     element, record, view, scene: scene.data, onApply: history.apply, onSelect,
-    onLiveMetrics: setLiveMetrics, onPathwaySketchPoint: addSketchPoint,
+    onLiveMetrics: setLiveMetrics, onPathwaySketchPoint: addSketchPoint, onInjectPoint: setInjectTarget,
   });
   const editing = canEdit && Boolean(onApply) && !hidden;
   useHotkeys([
     { combo: "mod+z", handler: history.undo },
     { combo: "mod+shift+z", handler: history.redo },
     { combo: "mod+y", handler: history.redo },
-    { combo: "p", handler: () => setMode((m) => (m === "pathway" ? null : "pathway")) },
+    { combo: "p", handler: () => { setInjectTarget(null); setMode((m) => (m === "pathway" ? null : "pathway")); } },
+    { combo: "i", handler: () => { setPathwaySketch([]); setMode((m) => (m === "inject" ? null : "inject")); } },
     { combo: "enter", handler: () => { if (mode === "pathway" && pathwaySketch.length >= 2) void finishPathway(); } },
-    { combo: "escape", handler: () => { if (pathwaySketch.length > 0) setPathwaySketch([]); else if (mode === "pathway" || mode === "route") setMode(null); } },
+    { combo: "escape", handler: () => { if (injectTarget) setInjectTarget(null); else if (pathwaySketch.length > 0) setPathwaySketch([]); else if (mode === "pathway" || mode === "route" || mode === "inject") setMode(null); } },
   ], { enabled: editing });
   useEffect(() => whenReady(element, (viewer) => {
     viewer.setMoveMode(mode === "move");
-    viewer.setRouteMode(mode === "route" || mode === "pathway");
+    viewer.setRouteMode(mode === "route" || mode === "pathway" || mode === "inject");
   }), [element, mode]);
   useEffect(() => {
     const bundleRef = mode === "route" && activeBundle
@@ -260,6 +192,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       snapToTrunk,
       snapThresholdMm: 8,
       pathwaySketch: mode === "pathway",
+      injectMode: mode === "inject",
       activeBundle: bundleRef,
     }));
   }, [element, mode, surfaceOffsetMm, snapToTrunk, activeBundle]);
@@ -336,7 +269,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           exitMm={exitMm}
           snapToTrunk={snapToTrunk}
           sketchCount={pathwaySketch.length}
-          onModeChange={(next) => { setMode(next); if (next !== "pathway") setPathwaySketch([]); }}
+          onModeChange={(next) => { setMode(next); if (next !== "pathway") setPathwaySketch([]); if (next !== "inject") setInjectTarget(null); }}
           onUndo={history.undo}
           onRedo={history.redo}
           onOffsetChange={setSurfaceOffsetMm}
@@ -348,14 +281,22 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       ) : null}
       {mode ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm">
-          {mode === "move"
-            ? "Move mode — drag gizmo handles to position boards · M or Esc to exit"
-            : mode === "pathway"
-              ? "Pathway mode — click board/wall surfaces to sketch a shared corridor · Enter to save · drag vertices to edit · Esc"
-              : activeBundle
-                ? `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click surfaces (+${surfaceOffsetMm}mm${snapToTrunk ? ", snap 8mm" : ""}) · drag X/Y/Z arrows · Alt-slide`
-                : "Route mode — pick a link from the Routing Queue or click a bundle to route · Esc"}
+          {modeBannerText(mode, activeBundle, surfaceOffsetMm, snapToTrunk)}
         </div>
+      ) : null}
+      {injectTarget ? (
+        <InjectPopover
+          target={injectTarget}
+          wireCount={
+            view?.harnesses?.find((h) => h.id === injectTarget.harness)?.bundles
+              .find((b) => b.id === injectTarget.bundle)?.wires.length
+            ?? (record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.wires.length
+            ?? 0
+          }
+          defaultIndex={((record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.nodes.length ?? 0) + 1}
+          onCommit={(payload) => void commitInject(payload)}
+          onClose={() => setInjectTarget(null)}
+        />
       ) : null}
       <RoutingQueue
         connections={view?.connections ?? []}
@@ -366,50 +307,15 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
         onSelect={onSelect}
         onRouteLink={(c) => void routeFromQueue(c)}
       />
-      {scene.loading && !scene.data ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <div className="flex items-center gap-2 rounded-md border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Loading 3D assembly…
-          </div>
-        </div>
-      ) : null}
-      {pending ? (
-        <div className="pointer-events-none absolute right-3 top-2 z-20 flex items-center gap-1.5 rounded-full border bg-card/95 px-2.5 py-1 text-xs text-muted-foreground shadow-sm">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Building 3D bodies…
-        </div>
-      ) : null}
-      {emptyScene ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <div className="rounded-md border bg-card/95 px-4 py-3 text-center text-xs text-muted-foreground shadow-sm">
-            No 3D boards or routed harnesses in this system yet. Add boards on the Sheet tab to see them here.
-          </div>
-        </div>
-      ) : null}
-      {trackedNets.length > 0 ? (
-        <div
-          className="absolute bottom-3 z-20 flex flex-wrap items-center gap-1.5 rounded-md border bg-card/95 p-1.5 shadow-sm backdrop-blur-sm"
-          style={{ left: leftInset + 12 }}
-          aria-label="Tracked nets"
-        >
-          {trackedNets.map((net) => (
-            <span key={net.id} className="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: net.color }} />
-              <span className="max-w-44 truncate" title={net.label}>{net.label}</span>
-              <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Clear ${net.label}`}
-                onClick={() => remove(net.id)}>
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-          {trackedNets.length > 1 ? (
-            <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[11px]" onClick={clear}>
-              Clear all
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <Scene3dStatusOverlays
+        leftInset={leftInset}
+        loading={Boolean(scene.loading && !scene.data)}
+        pending={pending}
+        emptyScene={emptyScene}
+        trackedNets={trackedNets}
+        onRemoveNet={remove}
+        onClearNets={clear}
+      />
       {activeBundle ? (
         <RouteHud
           harness={activeBundle.harness}

@@ -355,6 +355,7 @@ export class PrismSemanticViewerElement extends HTMLElement {
           if (type === "select") this.emit("harness-select", event);
           else if (type === "drag") this.emit("harness-drag", event);
           else if (type === "route-point") this.emit("harness-route-point", event);
+          else if (type === "inject-point") this.emit("harness-inject-point", event);
         },
       });
       if (!isCurrent()) {
