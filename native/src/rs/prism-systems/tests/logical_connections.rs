@@ -31,10 +31,22 @@ struct LogicalFixture {
 
 fn fixture_with_logical_subports() -> LogicalFixture {
     let (base_doc, sources, _) = case("aligned");
-    let occ_a = base_doc["connections"][0]["a"]["occ"].as_str().unwrap().to_owned();
-    let conn_a = base_doc["connections"][0]["a"]["conn"].as_str().unwrap().to_owned();
-    let occ_b = base_doc["connections"][0]["b"]["occ"].as_str().unwrap().to_owned();
-    let conn_b = base_doc["connections"][0]["b"]["conn"].as_str().unwrap().to_owned();
+    let occ_a = base_doc["connections"][0]["a"]["occ"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let conn_a = base_doc["connections"][0]["a"]["conn"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let occ_b = base_doc["connections"][0]["b"]["occ"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let conn_b = base_doc["connections"][0]["b"]["conn"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let doc = apply(
         &base_doc,
         &sources,
@@ -77,7 +89,12 @@ fn logical_links_subports_build_system_nets_and_update_requirements() {
     let f = fixture_with_logical_subports();
     let view = prism_systems::view(&document(&f.doc), &f.sources);
 
-    assert!(!view.findings.iter().any(|item| item.code == "mate.conn-reused"));
+    assert!(
+        !view
+            .findings
+            .iter()
+            .any(|item| item.code == "mate.conn-reused")
+    );
     assert!(!view.nets.is_empty());
 
     let l_low = view.connections.iter().find(|c| c.id == "l-low").unwrap();
@@ -85,7 +102,10 @@ fn logical_links_subports_build_system_nets_and_update_requirements() {
     assert_eq!(l_low.status, "mapped");
     assert_eq!(l_low.pins.len(), 2);
     assert_eq!(
-        l_low.requirements.as_ref().and_then(|r| r.signal_class.as_deref()),
+        l_low
+            .requirements
+            .as_ref()
+            .and_then(|r| r.signal_class.as_deref()),
         Some("power")
     );
     let alloc = l_low.allocation.as_ref().expect("allocation present");
@@ -95,7 +115,11 @@ fn logical_links_subports_build_system_nets_and_update_requirements() {
     assert!(alloc.estimated_od_mm.unwrap_or(0.0) > 2.0);
 
     if let Some(placement) = view.placement.as_ref() {
-        let b_place = placement.occurrences.iter().find(|o| o.occ == f.occ_b).unwrap();
+        let b_place = placement
+            .occurrences
+            .iter()
+            .find(|o| o.occ == f.occ_b)
+            .unwrap();
         assert_ne!(b_place.source, "mate");
     }
 
@@ -111,7 +135,10 @@ fn logical_links_subports_build_system_nets_and_update_requirements() {
     .unwrap();
     let view2 = prism_systems::view(&document(&doc), &f.sources);
     let l_high = view2.connections.iter().find(|c| c.id == "l-high").unwrap();
-    assert_eq!(l_high.requirements.as_ref().and_then(|r| r.twisted_pair), Some(true));
+    assert_eq!(
+        l_high.requirements.as_ref().and_then(|r| r.twisted_pair),
+        Some(true)
+    );
 }
 
 #[test]
@@ -135,7 +162,14 @@ fn logical_allocation_progresses_from_partial_to_routed() {
     )
     .unwrap();
     let v1 = prism_systems::view(&document(&doc_partial), &f.sources);
-    let a1 = v1.connections.iter().find(|c| c.id == "l-low").unwrap().allocation.as_ref().unwrap();
+    let a1 = v1
+        .connections
+        .iter()
+        .find(|c| c.id == "l-low")
+        .unwrap()
+        .allocation
+        .as_ref()
+        .unwrap();
     assert_eq!(a1.status, "partial");
     assert_eq!(a1.wired_pins, 1);
     assert_eq!(a1.harness_ids, vec!["h1".to_owned()]);
@@ -149,7 +183,14 @@ fn logical_allocation_progresses_from_partial_to_routed() {
     )
     .unwrap();
     let v2 = prism_systems::view(&document(&doc_routed), &f.sources);
-    let a2 = v2.connections.iter().find(|c| c.id == "l-low").unwrap().allocation.as_ref().unwrap();
+    let a2 = v2
+        .connections
+        .iter()
+        .find(|c| c.id == "l-low")
+        .unwrap()
+        .allocation
+        .as_ref()
+        .unwrap();
     assert_eq!(a2.status, "routed");
     assert_eq!(a2.wired_pins, 2);
 }

@@ -147,7 +147,10 @@ const HANDLERS: [(&str, Handler); 24] = [
     ("connect", connect),
     ("disconnect", disconnect),
     ("set-mapping", logical::set_mapping),
-    ("set-connection-requirements", logical::set_connection_requirements),
+    (
+        "set-connection-requirements",
+        logical::set_connection_requirements,
+    ),
     ("add-subport", add_subport),
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
@@ -660,10 +663,7 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         .and_then(Value::as_str)
         .filter(|k| CONNECTION_KINDS.contains(k));
     let Some(kind) = kind else {
-        return Err(reject(
-            "invalid",
-            "kind must be one of b2b, logical",
-        ));
+        return Err(reject("invalid", "kind must be one of b2b, logical"));
     };
     let is_b2b = kind == "b2b";
     let id = b.new_id(op.get("id"))?;

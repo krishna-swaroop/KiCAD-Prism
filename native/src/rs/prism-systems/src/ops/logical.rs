@@ -93,10 +93,7 @@ pub(super) fn parse_requirements(value: Option<&Value>) -> Step<Option<LogicalRe
         return Ok(None);
     };
     let Some(obj) = value.as_object() else {
-        return Err(reject(
-            "invalid",
-            "requirements must be an object or null",
-        ));
+        return Err(reject("invalid", "requirements must be an object or null"));
     };
     let req = LogicalRequirements {
         signal_class: opt_str(obj, "signalClass", MAX_NAME)?,

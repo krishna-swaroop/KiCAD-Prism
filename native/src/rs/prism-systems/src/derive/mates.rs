@@ -6,7 +6,9 @@ use super::nets::Union;
 use super::{Context, datum, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
-use crate::out::{ConnectionOut, HarnessOut, LogicalAllocation, PairOut, PinRow, Severity, Unpaired};
+use crate::out::{
+    ConnectionOut, HarnessOut, LogicalAllocation, PairOut, PinRow, Severity, Unpaired,
+};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
 use std::borrow::Cow;
@@ -202,7 +204,14 @@ fn logical_auto_mapping(
     let empty: HashSet<String> = HashSet::new();
     match_pass(ca, cb, &empty, &mut used_b, &mut matched, |a, b| a == b);
     let used_a: HashSet<String> = matched.iter().map(|(a, _)| a.clone()).collect();
-    match_pass(ca, cb, &used_a, &mut used_b, &mut matched, prefix_compatible);
+    match_pass(
+        ca,
+        cb,
+        &used_a,
+        &mut used_b,
+        &mut matched,
+        prefix_compatible,
+    );
     if !matched.is_empty() {
         entry.basis = Some("net-match");
         return Some(matched);
@@ -237,7 +246,10 @@ fn wire_key(end: &str, cavity: &str) -> String {
 fn build_harness_graph(h: &HarnessOut) -> HarnessGraph<'_> {
     let mut uf = Union::default();
     for w in &h.wires {
-        uf.union(&wire_key(&w.a.end, &w.a.cavity), &wire_key(&w.b.end, &w.b.cavity));
+        uf.union(
+            &wire_key(&w.a.end, &w.a.cavity),
+            &wire_key(&w.b.end, &w.b.cavity),
+        );
     }
     let mut ends_by_conn: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
     for e in &h.ends {
@@ -261,10 +273,16 @@ fn pin_wired_in(
     pin_a: &str,
     pin_b: &str,
 ) -> bool {
-    let Some(a_ends) = graph.ends_by_conn.get(&(conn.a.occ.as_str(), conn.a.conn.as_str())) else {
+    let Some(a_ends) = graph
+        .ends_by_conn
+        .get(&(conn.a.occ.as_str(), conn.a.conn.as_str()))
+    else {
         return false;
     };
-    let Some(b_ends) = graph.ends_by_conn.get(&(conn.b.occ.as_str(), conn.b.conn.as_str())) else {
+    let Some(b_ends) = graph
+        .ends_by_conn
+        .get(&(conn.b.occ.as_str(), conn.b.conn.as_str()))
+    else {
         return false;
     };
     a_ends.iter().any(|ae| {
