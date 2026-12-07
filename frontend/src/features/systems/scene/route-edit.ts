@@ -3,7 +3,7 @@
  * dragged (a new waypoint where it was pressed), a waypoint removed, a breakout
  * moved. Routes are waypoints only; the anchors at both ends come from the engine.
  */
-import type { DocumentHarness, Point3 } from "../api";
+import type { DocumentHarness, DocumentPathway, Point3 } from "../api";
 
 type Vec = [number, number, number];
 type Op = Record<string, unknown>;
@@ -109,4 +109,20 @@ export function moveNodeOps(harness: DocumentHarness | undefined, harnessId: str
   const [x, y, z] = to.map(round);
   return [{ op: "set-node-pose", harness: harnessId, node,
     pose: { x, y, z, rx: pose?.rx ?? 0, ry: pose?.ry ?? 0, rz: pose?.rz ?? 0 } }];
+}
+
+/** Move one vertex of an authored 3D pathway (`set-pathway`). */
+export function movePathwayVertexOps(pathways: readonly DocumentPathway[] | undefined, pathwayId: string, index: number, to: Vec): Op[] {
+  const pathway = pathways?.find((p) => p.id === pathwayId);
+  if (!pathway || index < 0 || index >= pathway.points.length) return [];
+  const points = pathway.points.map((p, i) => (i === index ? point(to) : p));
+  return [{ op: "set-pathway", id: pathwayId, points }];
+}
+
+/** Remove one vertex of an authored 3D pathway (only when at least 2 points remain). */
+export function removePathwayVertexOps(pathways: readonly DocumentPathway[] | undefined, pathwayId: string, index: number): Op[] {
+  const pathway = pathways?.find((p) => p.id === pathwayId);
+  if (!pathway || pathway.points.length <= 2 || index < 0 || index >= pathway.points.length) return [];
+  const points = pathway.points.filter((_, i) => i !== index);
+  return [{ op: "set-pathway", id: pathwayId, points }];
 }

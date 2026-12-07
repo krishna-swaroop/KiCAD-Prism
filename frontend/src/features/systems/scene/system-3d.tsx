@@ -1,5 +1,6 @@
-import { Loader2, Move3d, Redo2, Spline, Undo2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Loader2, Magnet, Move3d, Redo2, Route, Spline, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { DesignSearchField } from "@/components/design-search-field";
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
@@ -11,13 +12,19 @@ import { useServerState } from "@/lib/server-state";
 import { shortcutLabel } from "@/lib/shortcuts";
 import type { PrismSemanticViewerElement, PrismSystemHarnessLiveMetrics, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
-import { readScene, type SystemRecord, type SystemView } from "../api";
-import { bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor, sheetOccurrence, TUBE_RADIUS_MM } from "./scene-descriptor";
+import { nextId, readScene, realizeLogicalOps, usedIds, type Point3, type SystemRecord, type SystemView, type ViewConnection } from "../api";
+import {
+  airwireDescriptors, bodyForSelection, buildSceneDescriptor, harnessDescriptors, mateAnchors, pathwayDescriptor,
+  PATHWAYS, sheetOccurrence, TUBE_RADIUS_MM,
+} from "./scene-descriptor";
 import { searchSystemNets } from "./net-tracking";
 import { resolveActiveBundle, RouteHud } from "./route-hud";
+import { RoutingQueue } from "./routing-queue";
 import { useSceneHistory } from "./scene-history";
 import { useNetTracking } from "./use-net-tracking";
 import { useSceneEdits } from "./use-scene-edits";
+
+type Mode3d = "move" | "route" | "pathway" | null;
 
 const PENDING_RETRY_MS = 3000;
 const OFFSET_PRESETS_MM = [0, 2.5, 5, 10] as const;
@@ -31,18 +38,23 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
   void customElements.whenDefined("prism-semantic-viewer").then(() => command(element));
 }
 
-function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, exitMm, onModeChange, onUndo, onRedo, onOffsetChange, onExitChange }: {
+function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, exitMm, snapToTrunk, sketchCount, onModeChange, onUndo, onRedo, onOffsetChange, onExitChange, onSnapToggle, onFinishPathway, onCancelPathway }: {
   leftInset: number;
-  mode: "move" | "route" | null;
+  mode: Mode3d;
   canUndo: boolean;
   canRedo: boolean;
   surfaceOffsetMm: number;
   exitMm: number;
-  onModeChange: (next: "move" | "route" | null) => void;
+  snapToTrunk: boolean;
+  sketchCount: number;
+  onModeChange: (next: Mode3d) => void;
   onUndo: () => void;
   onRedo: () => void;
   onOffsetChange: (mm: number) => void;
   onExitChange: (mm: number) => void;
+  onSnapToggle: () => void;
+  onFinishPathway: () => void;
+  onCancelPathway: () => void;
 }) {
   return (
     <div
@@ -59,6 +71,10 @@ function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, ex
         aria-pressed={mode === "route"} onClick={() => onModeChange(mode === "route" ? null : "route")}>
         <Spline className="h-4 w-4" />
       </Button>
+      <Button variant={mode === "pathway" ? "secondary" : "ghost"} size="icon-sm" title="Sketch or edit 3D Pathways (P)" aria-label="Pathway"
+        aria-pressed={mode === "pathway"} onClick={() => onModeChange(mode === "pathway" ? null : "pathway")}>
+        <Route className="h-4 w-4" />
+      </Button>
       <div className="mx-0.5 h-4 w-px bg-border" />
       <Button variant="ghost" size="icon-sm" title={`Undo (${shortcutLabel("mod+z")})`} aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
         <Undo2 className="h-4 w-4" />
@@ -66,7 +82,7 @@ function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, ex
       <Button variant="ghost" size="icon-sm" title={`Redo (${shortcutLabel("mod+shift+z")})`} aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
         <Redo2 className="h-4 w-4" />
       </Button>
-      {mode === "route" ? (
+      {mode === "route" || mode === "pathway" ? (
         <>
           <div className="mx-0.5 h-4 w-px bg-border" />
           <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Standoff height above clicked board/chassis surfaces">
@@ -80,6 +96,10 @@ function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, ex
               {OFFSET_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`+${v}mm`}</option>)}
             </select>
           </label>
+        </>
+      ) : null}
+      {mode === "route" ? (
+        <>
           <label className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground" title="Straight connector exit stub length">
             <span>Exit</span>
             <select
@@ -91,6 +111,29 @@ function Scene3dToolbar({ leftInset, mode, canUndo, canRedo, surfaceOffsetMm, ex
               {EXIT_PRESETS_MM.map((v) => <option key={v} value={String(v)}>{`${v}mm`}</option>)}
             </select>
           </label>
+          <Button
+            variant={snapToTrunk ? "secondary" : "ghost"}
+            size="xs"
+            className="h-6 gap-1 px-1.5 text-[11px]"
+            title="Magnetic snap to pathways & neighboring harness trunks within 8 mm"
+            aria-pressed={snapToTrunk}
+            onClick={onSnapToggle}
+          >
+            <Magnet className="h-3 w-3" />
+            Snap
+          </Button>
+        </>
+      ) : null}
+      {mode === "pathway" && sketchCount > 0 ? (
+        <>
+          <div className="mx-0.5 h-4 w-px bg-border" />
+          <Button size="xs" variant="default" className="h-6 gap-1 px-2 text-[11px]" disabled={sketchCount < 2} onClick={onFinishPathway}>
+            <Check className="h-3 w-3" />
+            {`Save (${sketchCount} pts)`}
+          </Button>
+          <Button size="xs" variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={onCancelPathway}>
+            Clear
+          </Button>
         </>
       ) : null}
     </div>
@@ -128,41 +171,81 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     track(net, options);
     if (net) requestAnimationFrame(() => element?.frameNetEmphasis?.(net.id));
   };
-  const [mode, setMode] = useState<"move" | "route" | null>(null);
+  const [mode, setMode] = useState<Mode3d>(null);
   const [surfaceOffsetMm, setSurfaceOffsetMm] = useState(2.5);
   const [exitMm, setExitMm] = useState(10);
+  const [snapToTrunk, setSnapToTrunk] = useState(true);
+  const [pathwaySketch, setPathwaySketch] = useState<Point3[]>([]);
   const [liveMetrics, setLiveMetrics] = useState<PrismSystemHarnessLiveMetrics | null>(null);
-  // Only pass harness-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
+  // Only pass harness/pathway-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
     if (!selected) return null;
+    if (selected.startsWith(`${PATHWAYS}/`)) return selected;
     const isHarness = (record.document.harnesses ?? []).some((h) => selected === h.id || selected.startsWith(`${h.id}/`));
-    return isHarness ? selected : null;
-  }, [record.document.harnesses, selected]);
+    const isLogical = (view?.connections ?? []).some((c) => c.kind === "logical" && c.id === selected);
+    return isHarness || isLogical ? selected : null;
+  }, [record.document.harnesses, view?.connections, selected]);
   const activeBundle = useMemo(
     () => resolveActiveBundle(harnessSelected, view?.harnesses ?? [], mode === "route"),
     [harnessSelected, view?.harnesses, mode],
   );
   const harnesses = useMemo(
-    () => [...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
-      (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit,
-      { exitMm, findings: view?.findings }),
-    ...pathwayDescriptor(record.document.pathways ?? [])],
-    [view?.harnesses, view?.findings, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm],
+    () => [
+      ...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
+        (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit,
+        { exitMm, findings: view?.findings }),
+      ...pathwayDescriptor(record.document.pathways ?? [], {
+        selected: harnessSelected,
+        editableHandles: mode === "pathway",
+        sketchPoints: mode === "pathway" ? pathwaySketch : [],
+      }),
+      ...airwireDescriptors(view?.connections ?? [], harnessSelected),
+    ],
+    [view?.harnesses, view?.findings, view?.connections, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm, mode, pathwaySketch],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
   const descriptor = useMemo(() => (scene.data ? buildSceneDescriptor(scene.data, harnesses, anchors) : null),
     [scene.data, harnesses, anchors]);
   const history = useSceneHistory(record, onApply ?? noApply);
-  useSceneEdits({ element, record, view, scene: scene.data, onApply: history.apply, onSelect, onLiveMetrics: setLiveMetrics });
+  const addSketchPoint = useCallback((pt: Point3) => setPathwaySketch((prev) => [...prev, pt]), []);
+  const finishPathway = useCallback(async () => {
+    if (pathwaySketch.length < 2) return;
+    const id = nextId("path", usedIds(record.document));
+    const n = (record.document.pathways?.length ?? 0) + 1;
+    const ok = await history.apply([{ op: "add-pathway", id, name: `Pathway ${n}`, points: pathwaySketch }]);
+    if (ok) {
+      setPathwaySketch([]);
+      toast.success(`Saved Pathway ${n}`);
+    }
+  }, [pathwaySketch, record.document, history]);
+  const routeFromQueue = useCallback(async (connection: ViewConnection) => {
+    if (!canEdit || !onApply) return;
+    const realized = realizeLogicalOps(record.document, connection);
+    if (realized.ops.length > 0) {
+      const ok = await history.apply(realized.ops);
+      if (!ok) return;
+      toast.success(`Created ${realized.harnessId} — click surfaces to route in 3D`);
+    }
+    setMode("route");
+    onSelect(realized.bundleId ? `${realized.harnessId}/${realized.bundleId}` : realized.harnessId);
+  }, [canEdit, onApply, record.document, history, onSelect]);
+
+  useSceneEdits({
+    element, record, view, scene: scene.data, onApply: history.apply, onSelect,
+    onLiveMetrics: setLiveMetrics, onPathwaySketchPoint: addSketchPoint,
+  });
   const editing = canEdit && Boolean(onApply) && !hidden;
   useHotkeys([
     { combo: "mod+z", handler: history.undo },
     { combo: "mod+shift+z", handler: history.redo },
     { combo: "mod+y", handler: history.redo },
+    { combo: "p", handler: () => setMode((m) => (m === "pathway" ? null : "pathway")) },
+    { combo: "enter", handler: () => { if (mode === "pathway" && pathwaySketch.length >= 2) void finishPathway(); } },
+    { combo: "escape", handler: () => { if (pathwaySketch.length > 0) setPathwaySketch([]); else if (mode === "pathway" || mode === "route") setMode(null); } },
   ], { enabled: editing });
   useEffect(() => whenReady(element, (viewer) => {
     viewer.setMoveMode(mode === "move");
-    viewer.setRouteMode(mode === "route");
+    viewer.setRouteMode(mode === "route" || mode === "pathway");
   }), [element, mode]);
   useEffect(() => {
     const bundleRef = mode === "route" && activeBundle
@@ -172,8 +255,14 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
         radiusMm: (activeBundle.harness.bundles.find((b) => b.id === activeBundle.bundleId)?.section?.packedMm ?? TUBE_RADIUS_MM * 2) / 2,
       }
       : null;
-    whenReady(element, (viewer) => viewer.setRouteOptions?.({ surfaceOffsetMm, activeBundle: bundleRef }));
-  }, [element, mode, surfaceOffsetMm, activeBundle]);
+    whenReady(element, (viewer) => viewer.setRouteOptions?.({
+      surfaceOffsetMm,
+      snapToTrunk,
+      snapThresholdMm: 8,
+      pathwaySketch: mode === "pathway",
+      activeBundle: bundleRef,
+    }));
+  }, [element, mode, surfaceOffsetMm, snapToTrunk, activeBundle]);
   // The viewer leaves (or enters) move mode itself on Esc and M: the buttons follow.
   useEffect(() => {
     if (!element) return undefined;
@@ -245,22 +334,38 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
           canRedo={history.canRedo}
           surfaceOffsetMm={surfaceOffsetMm}
           exitMm={exitMm}
-          onModeChange={setMode}
+          snapToTrunk={snapToTrunk}
+          sketchCount={pathwaySketch.length}
+          onModeChange={(next) => { setMode(next); if (next !== "pathway") setPathwaySketch([]); }}
           onUndo={history.undo}
           onRedo={history.redo}
           onOffsetChange={setSurfaceOffsetMm}
           onExitChange={setExitMm}
+          onSnapToggle={() => setSnapToTrunk((v) => !v)}
+          onFinishPathway={() => void finishPathway()}
+          onCancelPathway={() => setPathwaySketch([])}
         />
       ) : null}
       {mode ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm">
           {mode === "move"
             ? "Move mode — drag gizmo handles to position boards · M or Esc to exit"
-            : activeBundle
-              ? `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click any board or wall to add +${surfaceOffsetMm}mm waypoint · drag X/Y/Z arrows · Alt-drag to slide · Shift-click to delete`
-              : "Route mode — select a harness bundle to place surface-offset waypoints · Esc to exit"}
+            : mode === "pathway"
+              ? "Pathway mode — click board/wall surfaces to sketch a shared corridor · Enter to save · drag vertices to edit · Esc"
+              : activeBundle
+                ? `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click surfaces (+${surfaceOffsetMm}mm${snapToTrunk ? ", snap 8mm" : ""}) · drag X/Y/Z arrows · Alt-slide`
+                : "Route mode — pick a link from the Routing Queue or click a bundle to route · Esc"}
         </div>
       ) : null}
+      <RoutingQueue
+        connections={view?.connections ?? []}
+        corridors={view?.corridors ?? []}
+        occurrences={view?.occurrences ?? []}
+        selected={selected}
+        canEdit={Boolean(canEdit && onApply)}
+        onSelect={onSelect}
+        onRouteLink={(c) => void routeFromQueue(c)}
+      />
       {scene.loading && !scene.data ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <div className="flex items-center gap-2 rounded-md border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm">

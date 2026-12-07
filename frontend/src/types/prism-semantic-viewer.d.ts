@@ -439,10 +439,15 @@ export interface PrismSystemHarnessRoutePointDetail {
     normal: [number, number, number];
     /** Occurrence path of the board or mechanical body that was clicked. */
     occurrence: string;
+    /** Trunk id magnetically snapped to, if within snap threshold. */
+    snappedTrunk?: string | null;
 }
 
 export interface PrismSystemRouteOptions {
     surfaceOffsetMm?: number;
+    snapToTrunk?: boolean;
+    snapThresholdMm?: number;
+    pathwaySketch?: boolean;
     activeBundle?: { harness: string; bundle: string; radiusMm?: number } | null;
 }
 

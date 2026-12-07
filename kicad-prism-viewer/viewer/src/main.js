@@ -74,7 +74,7 @@ import {
 } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { drawnTubes } from "./harness-strands.js";
-import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
+import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag, snapToNearestTrunk } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
 const COPPER_TILE_GPU_BUDGET_BYTES = 512 * 1024 * 1024;
@@ -980,7 +980,7 @@ export async function mountSystemViewer(options = {}) {
     gizmo: null,
     // The Route tool: on only while the host runs it. `move.allowed` still gates dragging.
     routeMode: false,
-    routeOptions: { surfaceOffsetMm: 2.5, activeBundle: null },
+    routeOptions: { surfaceOffsetMm: 2.5, snapToTrunk: true, snapThresholdMm: 8, pathwaySketch: false, activeBundle: null },
     surfaceHover: null,
     waypointGizmo: null,
     // Harnesses from the descriptor, in world mm (the host sends ready polylines).
@@ -2502,16 +2502,41 @@ function setRouteMode(on) {
   updateHarnessOverlay();
 }
 
-/** Route tool parameters: surface offset standoff (mm) and active bundle for click-to-route. */
+/** Route tool parameters: surface offset standoff (mm), snap-to-trunk, pathway sketch mode, and active bundle. */
 function setRouteOptions(options = {}) {
   if (!system) return;
   const offset = Number(options?.surfaceOffsetMm);
+  const snap = Number(options?.snapThresholdMm);
   system.routeOptions = {
     surfaceOffsetMm: Number.isFinite(offset) && offset >= 0 ? offset : system.routeOptions.surfaceOffsetMm,
+    snapToTrunk: options?.snapToTrunk !== undefined ? Boolean(options.snapToTrunk) : system.routeOptions.snapToTrunk,
+    snapThresholdMm: Number.isFinite(snap) && snap > 0 ? snap : system.routeOptions.snapThresholdMm,
+    pathwaySketch: Boolean(options?.pathwaySketch),
     activeBundle: options?.activeBundle ?? null,
   };
-  if (!system.routeOptions.activeBundle) system.surfaceHover = null;
+  if (!system.routeOptions.activeBundle && !system.routeOptions.pathwaySketch) system.surfaceHover = null;
   updateHarnessOverlay();
+}
+
+/** Collect all pathway and non-active bundle polylines for magnetic snap-to-trunk (8 mm). */
+function snapTrunksExcluding(excludeHarness = null, excludeBundle = null) {
+  const trunks = [];
+  for (const entry of system?.harnesses ?? []) {
+    if (!entry || entry.harness === "@airwires") continue;
+    for (const seg of entry.segments ?? []) {
+      if (entry.harness === excludeHarness && seg.id === excludeBundle) continue;
+      if (Array.isArray(seg.pathMm) && seg.pathMm.length >= 2) {
+        trunks.push({ id: entry.harness === "@pathways" ? seg.id : `${entry.harness}/${seg.id}`, points: seg.pathMm });
+      } else if (Array.isArray(seg.samplesMm) && seg.samplesMm.length >= 6) {
+        const pts = [];
+        for (let i = 0; i + 2 < seg.samplesMm.length; i += 3) {
+          pts.push([seg.samplesMm[i], seg.samplesMm[i + 1], seg.samplesMm[i + 2]]);
+        }
+        trunks.push({ id: entry.harness === "@pathways" ? seg.id : `${entry.harness}/${seg.id}`, points: pts });
+      }
+    }
+  }
+  return trunks;
 }
 
 /** Screen pixels per mm at a world point (mm), along the view's right axis. */
@@ -2533,19 +2558,30 @@ function tubeAt(event) {
   return hit ? { tube: pickable[hit.index], pointMm: hit.pointMm } : null;
 }
 
-/** Compute the offset waypoint position for a surface hit using active bundle radius + configured standoff. */
-function offsetSurfacePoint(hit, radiusMm = 1.5) {
-  const standoff = (Number(radiusMm) > 0 ? Number(radiusMm) : 1.5) + (system?.routeOptions?.surfaceOffsetMm ?? 2.5);
+/** Compute the offset waypoint position for a surface hit using active bundle radius + configured standoff, with magnetic trunk snap. */
+function offsetSurfacePoint(hit, radiusMm = 1.5, excludeHarness = null, excludeBundle = null) {
+  const opts = system?.routeOptions ?? {};
+  const standoff = (Number(radiusMm) > 0 ? Number(radiusMm) : 1.5) + (opts.surfaceOffsetMm ?? 2.5);
+  let pointMm = [
+    hit.pointMm[0] + hit.normal[0] * standoff,
+    hit.pointMm[1] + hit.normal[1] * standoff,
+    hit.pointMm[2] + hit.normal[2] * standoff,
+  ];
+  let snappedTrunk = null;
+  if (opts.snapToTrunk && !opts.pathwaySketch) {
+    const snap = snapToNearestTrunk(pointMm, snapTrunksExcluding(excludeHarness, excludeBundle), opts.snapThresholdMm ?? 8);
+    if (snap) {
+      pointMm = snap.pointMm;
+      snappedTrunk = snap.trunkId;
+    }
+  }
   return {
     surfaceMm: hit.pointMm,
-    pointMm: [
-      hit.pointMm[0] + hit.normal[0] * standoff,
-      hit.pointMm[1] + hit.normal[1] * standoff,
-      hit.pointMm[2] + hit.normal[2] * standoff,
-    ],
+    pointMm,
     normal: hit.normal,
     occurrence: hit.occurrence,
     standoffMm: standoff,
+    snappedTrunk,
   };
 }
 
@@ -2601,7 +2637,15 @@ function advanceHarnessPointer(event) {
   }
   const snapMm = drag.axis ? (event.shiftKey ? 0.1 : 0.5) : 0;
   const next = advanceHarnessDrag(drag, [event.clientX, event.clientY], 3, { surfacePointMm, snapMm });
-  if (next) system.harnessDrag = { ...next.drag, pointerId: drag.pointerId, capture: drag.capture };
+  if (next) {
+    let pt = next.drag.pointMm;
+    if (!drag.axis && system.routeOptions?.snapToTrunk && drag.harness !== "@pathways" && drag.harness !== "@airwires") {
+      const bId = drag.target.kind === "waypoint" ? String(drag.target.id).slice(0, String(drag.target.id).lastIndexOf(":")) : drag.target.id;
+      const snapped = snapToNearestTrunk(pt, snapTrunksExcluding(drag.harness, bId), system.routeOptions.snapThresholdMm ?? 8);
+      if (snapped) pt = snapped.pointMm;
+    }
+    system.harnessDrag = { ...next.drag, pointMm: pt, pointerId: drag.pointerId, capture: drag.capture };
+  }
   if (next && system.routeMode && system.move.allowed) {
     showHarnessPreview(system.harnessDrag);
     emitHarnessDrag(next.phase, system.harnessDrag);
@@ -2648,19 +2692,22 @@ function cancelHarnessDrag() {
   return true;
 }
 
-/** Route mode: `grab` over a tube, `crosshair` + live 3D surface reticle when routing onto a surface. */
+/** Route mode: `grab` over a tube, `crosshair` + live 3D surface reticle when routing onto a surface or sketching pathways. */
 function updateHarnessCursor(event) {
   if (!system?.routeMode || !canvas) return;
-  if (tubeAt(event)) {
+  if (!system.routeOptions?.pathwaySketch && tubeAt(event)) {
     system.surfaceHover = null;
     canvas.style.cursor = "grab";
     updateHarnessOverlay();
     return;
   }
   const active = system.move.allowed ? system.routeOptions?.activeBundle : null;
-  if (active) {
+  const sketching = Boolean(system.move.allowed && system.routeOptions?.pathwaySketch);
+  if (active || sketching) {
     const hit = pickSurfaceAt(event.clientX, event.clientY, { allBodies: true });
-    system.surfaceHover = hit ? offsetSurfacePoint(hit, active.radiusMm) : null;
+    system.surfaceHover = hit
+      ? offsetSurfacePoint(hit, sketching ? 0.8 : active.radiusMm, active?.harness ?? null, active?.bundle ?? null)
+      : null;
     canvas.style.cursor = system.surfaceHover ? "crosshair" : "";
     updateHarnessOverlay();
     return;
@@ -2827,12 +2874,14 @@ function updateHarnessOverlay() {
         const target = reticleGroup.querySelector(".reticle-target");
         target.setAttribute("cx", offPx[0].toFixed(1));
         target.setAttribute("cy", offPx[1].toFixed(1));
-        const label = `+${(system.routeOptions?.surfaceOffsetMm ?? 2.5).toFixed(1)}mm`;
-        const w = Math.max(46, label.length * 6.2 + 10);
+        const snapped = system.surfaceHover.snappedTrunk;
+        const label = snapped ? `Snap · ${snapped}` : `+${(system.routeOptions?.surfaceOffsetMm ?? 2.5).toFixed(1)}mm`;
+        const w = Math.max(46, label.length * 6.2 + 12);
         const pill = reticleGroup.querySelector(".reticle-pill");
         pill.setAttribute("x", (offPx[0] + 9).toFixed(1));
         pill.setAttribute("y", (offPx[1] - 8).toFixed(1));
         pill.setAttribute("width", w.toFixed(1));
+        pill.style.fill = snapped ? "rgb(6 95 70 / 0.92)" : "";
         const txt = reticleGroup.querySelector(".reticle-label");
         txt.setAttribute("x", (offPx[0] + 14).toFixed(1));
         txt.setAttribute("y", (offPx[1] + 3.5).toFixed(1));
@@ -5930,21 +5979,27 @@ function bindInteractions() {
       emitHarnessSelect({ harness: harnessHit.tube.harness, kind: "segment", id: harnessHit.tube.id, pointMm: harnessHit.pointMm }, event.shiftKey);
       return;
     }
-    // NX-style surface-offset click-to-route: clicking any 3D board or mechanical surface while a bundle
-    // is active in Route mode places a surface-offset waypoint directly on that bundle.
-    if (event.button === 0 && system?.routeMode && system.move.allowed && system.routeOptions?.activeBundle) {
+    // NX-style surface-offset click-to-route or 3D Pathway sketching.
+    const sketching = Boolean(system?.routeMode && system.move.allowed && system.routeOptions?.pathwaySketch);
+    const active = system?.routeMode && system.move.allowed ? system.routeOptions?.activeBundle : null;
+    if (event.button === 0 && (sketching || active)) {
       const hit = pickSurfaceAt(event.clientX, event.clientY, { allBodies: true });
       if (hit) {
-        const active = system.routeOptions.activeBundle;
-        const placed = offsetSurfacePoint(hit, active.radiusMm);
+        const placed = offsetSurfacePoint(
+          hit,
+          sketching ? 0.8 : active.radiusMm,
+          active?.harness ?? null,
+          active?.bundle ?? null,
+        );
         system.onHarness?.({
           type: "route-point",
-          harness: active.harness,
-          bundle: active.bundle,
+          harness: sketching ? "@pathways" : active.harness,
+          bundle: sketching ? "@sketch" : active.bundle,
           pointMm: placed.pointMm,
           surfaceMm: placed.surfaceMm,
           normal: placed.normal,
           occurrence: placed.occurrence,
+          ...(placed.snappedTrunk ? { snappedTrunk: placed.snappedTrunk } : {}),
         });
         return;
       }

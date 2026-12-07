@@ -5,7 +5,7 @@
  * is a model occurrence: the viewer loads each model key's GLB once and draws
  * all its bodies as instances of it, at `matrix × toBody`.
  */
-import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, SceneBody, SystemScene, SystemView, ViewFinding, ViewHarness } from "../api";
+import type { ConnectionEnd, DocumentHarness, HarnessCovering, DocumentPathway, Matrix4, Point3, SceneBody, SystemScene, SystemView, ViewConnection, ViewFinding, ViewHarness } from "../api";
 import { matrixToQuat, type QuatPose, relativeMatrix } from "./pose";
 import { endPins, offNet, sectionStrands, type DescriptorStrand } from "./strands";
 /** The viewer's colour for a bundle with no covering (harness-descriptor.js DEFAULT_HARNESS_COLOR). */
@@ -116,8 +116,10 @@ export interface SystemSceneDescriptor {
 /** A tube's drawn radius, mm: a display size, not a bundle OD. */
 export const TUBE_RADIUS_MM = 1.5;
 
-/** The descriptor id the pathways draw under; the view never edits or selects them. */
+/** The descriptor id the pathways draw under. */
 export const PATHWAYS = "@pathways";
+/** The descriptor id unrouted 3D logical airwires draw under. */
+export const AIRWIRES = "@airwires";
 
 /** A covered bundle draws thicker, in its covering's colour and pattern (the viewer shades the weave, wrap or ribs). */
 const COVERINGS: Record<HarnessCovering["kind"], { scale: number; color: [number, number, number, number] }> = {
@@ -139,15 +141,76 @@ export function coveringLook(covering: HarnessCovering | null | undefined, packe
     : { radiusMm };
 }
 
-/** The pathways (R4) as thin grey tubes through their points. */
-export function pathwayDescriptor(pathways: DocumentPathway[]): DescriptorHarness[] {
+/** The pathways (R4) as thin grey/indigo tubes through their points, with draggable handles in Pathway mode and live sketch preview. */
+export function pathwayDescriptor(
+  pathways: DocumentPathway[],
+  options: { selected?: string | null; editableHandles?: boolean; sketchPoints?: readonly Point3[] } = {},
+): DescriptorHarness[] {
   const segments: DescriptorHarness["segments"] = [];
+  const handles: DescriptorHarness["handles"] = [];
   for (const p of pathways) {
     if (p.points.length < 2) continue;
-    segments.push({ id: p.id, samplesMm: p.points.flatMap((q) => [q.x, q.y, q.z]), radiusMm: TUBE_RADIUS_MM / 2,
-      selected: false, color: [0.55, 0.6, 0.68, 1] });
+    const isSel = options.selected === `${PATHWAYS}/${p.id}`;
+    segments.push({
+      id: p.id,
+      samplesMm: p.points.flatMap((q) => [q.x, q.y, q.z]),
+      radiusMm: TUBE_RADIUS_MM / 2,
+      selected: isSel,
+      color: [0.46, 0.54, 0.72, 0.85],
+    });
+    if (options.editableHandles) {
+      p.points.forEach((q, idx) => {
+        const hid = waypointId(p.id, idx);
+        handles.push({
+          id: hid,
+          kind: "waypoint",
+          positionMm: [q.x, q.y, q.z],
+          selected: options.selected === `${PATHWAYS}/${hid}`,
+        });
+      });
+    }
   }
-  return segments.length ? [{ harness: PATHWAYS, segments, handles: [] }] : [];
+  const sketch = options.sketchPoints ?? [];
+  if (sketch.length >= 2) {
+    segments.push({
+      id: "@sketch",
+      samplesMm: sketch.flatMap((q) => [q.x, q.y, q.z]),
+      radiusMm: TUBE_RADIUS_MM * 0.55,
+      selected: false,
+      preview: true,
+      color: [0.38, 0.45, 0.96, 0.95],
+    });
+  }
+  if (options.editableHandles && sketch.length > 0) {
+    sketch.forEach((q, idx) => {
+      handles.push({
+        id: `@sketch:${idx}`,
+        kind: "waypoint",
+        positionMm: [q.x, q.y, q.z],
+        selected: idx === sketch.length - 1,
+      });
+    });
+  }
+  return segments.length || handles.length ? [{ harness: PATHWAYS, segments, handles }] : [];
+}
+
+/** Unrouted and partially routed logical connections as translucent 3D connector-to-connector airwires. */
+export function airwireDescriptors(connections: ViewConnection[], selected: string | null = null): DescriptorHarness[] {
+  const segments: DescriptorHarness["segments"] = [];
+  for (const c of connections) {
+    if (c.kind !== "logical") continue;
+    const alloc = c.allocation;
+    if (!alloc || alloc.status === "routed" || !alloc.pointAMm || !alloc.pointBMm) continue;
+    const color: Rgba = alloc.status === "partial" ? [0.95, 0.65, 0.12, 0.55] : [0.16, 0.72, 0.98, 0.52];
+    segments.push({
+      id: c.id,
+      samplesMm: [...alloc.pointAMm, ...alloc.pointBMm],
+      radiusMm: 0.55,
+      selected: selected === c.id,
+      color,
+    });
+  }
+  return segments.length ? [{ harness: AIRWIRES, segments, handles: [] }] : [];
 }
 
 /** A waypoint handle's id: its bundle and its index in the route. */

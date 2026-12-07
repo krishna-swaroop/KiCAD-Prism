@@ -293,7 +293,24 @@ fn pin_wired_in(
     })
 }
 
-fn compute_allocation(conn: &ConnectionOut, graphs: &mut [HarnessGraph<'_>]) -> LogicalAllocation {
+fn end_point_mm(
+    cx: &Context<'_>,
+    bodies: &super::route::Bodies,
+    occ: &str,
+    conn: &str,
+) -> Option<[f64; 3]> {
+    bodies
+        .connector_pose(cx, occ, conn)
+        .map(|p| p.t)
+        .or_else(|| bodies.occurrence_origin(occ))
+}
+
+fn compute_allocation(
+    cx: &Context<'_>,
+    bodies: &super::route::Bodies,
+    conn: &ConnectionOut,
+    graphs: &mut [HarnessGraph<'_>],
+) -> LogicalAllocation {
     let total_pins = conn.pins.len();
     let mut wired_pins = 0usize;
     let mut harness_ids: BTreeSet<String> = BTreeSet::new();
@@ -322,14 +339,21 @@ fn compute_allocation(conn: &ConnectionOut, graphs: &mut [HarnessGraph<'_>]) -> 
         total_pins,
         harness_ids: harness_ids.into_iter().collect(),
         estimated_od_mm,
+        point_a_mm: end_point_mm(cx, bodies, &conn.a.occ, &conn.a.conn),
+        point_b_mm: end_point_mm(cx, bodies, &conn.b.occ, &conn.b.conn),
     }
 }
 
-/// Populate `allocation` on every `logical` connection from the system's derived harnesses.
-pub(crate) fn annotate_allocations(connections: &mut [ConnectionOut], harnesses: &[HarnessOut]) {
+/// Populate `allocation` on every `logical` connection from the system's derived harnesses and placed 3D datums.
+pub(crate) fn annotate_allocations(
+    cx: &Context<'_>,
+    bodies: &super::route::Bodies,
+    connections: &mut [ConnectionOut],
+    harnesses: &[HarnessOut],
+) {
     let mut graphs: Vec<HarnessGraph<'_>> = harnesses.iter().map(build_harness_graph).collect();
     for conn in connections.iter_mut().filter(|c| c.kind == "logical") {
-        conn.allocation = Some(compute_allocation(conn, &mut graphs));
+        conn.allocation = Some(compute_allocation(cx, bodies, conn, &mut graphs));
     }
 }
 

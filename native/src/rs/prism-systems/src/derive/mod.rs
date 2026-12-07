@@ -8,6 +8,7 @@
 //! pins each exposes; and findings (§6), each with a stable key.
 
 mod clearance;
+mod corridors;
 pub(crate) mod erc;
 mod exports;
 mod findings;
@@ -137,7 +138,13 @@ pub fn derive(
     let placed = place::placement(&cx, &mut findings);
     let bodies = route::Bodies::from_poses(placed.as_ref().map(|(_, poses)| poses));
     let mut harnesses = harness::harnesses(&cx, &mut findings, &mut union, &bodies);
-    mates::annotate_allocations(&mut connections, &harnesses);
+    mates::annotate_allocations(&cx, &bodies, &mut connections, &harnesses);
+    let corridors = corridors::derive_corridors(
+        &cx.document.pathways,
+        &harnesses,
+        &connections,
+        &mut findings,
+    );
     let nets = nets::nets(&union, &mut connections, &mut harnesses);
     let mut exports = exports::exports(&cx, &mut findings);
     board_safety_findings(&cx, &mut findings);
@@ -161,6 +168,7 @@ pub fn derive(
         subport_suggestions,
         suggestions,
         harnesses,
+        corridors,
         placement,
         findings,
         counts,

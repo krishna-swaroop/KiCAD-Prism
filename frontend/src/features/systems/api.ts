@@ -148,6 +148,18 @@ export interface LogicalAllocation {
   totalPins: number;
   harnessIds: string[];
   estimatedOdMm: number | null;
+  pointAMm?: [number, number, number] | null;
+  pointBMm?: [number, number, number] | null;
+}
+
+/** Shared 3D pathway corridor with combined packed OD and EMC co-routing check. */
+export interface ViewCorridor {
+  pathwayId: string;
+  name: string;
+  bundleIds: string[];
+  combinedOdMm: number;
+  emcClasses: string[];
+  emcConflict?: string | null;
 }
 
 export interface SystemDocument {
@@ -267,6 +279,8 @@ export interface SystemView {
   counts: Record<string, number>;
   /** Present when the document has harnesses (phase 2). */
   harnesses?: ViewHarness[];
+  /** Shared 3D pathway corridors with combined packed OD and EMC checks. */
+  corridors?: ViewCorridor[];
   placement?: Placement | null;
   /** The system nets: board nets joined through mates and harness wires. */
   nets?: SystemNet[];
