@@ -473,6 +473,13 @@
                     },
                     "description": "Exports on changed or removed connectors, sorted."
                 },
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Harnesses ending on changed or removed connectors, sorted."
+                },
                 "delta": {
                     "$ref": "#/$defs/SystemDelta",
                     "description": "What accepting does to the view."
@@ -1084,6 +1091,10 @@
                         }
                     ],
                     "description": "Its acceptance; null when open."
+                },
+                "fingerprint": {
+                    "type": "string",
+                    "description": "SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change."
                 }
             },
             "required": [
@@ -1245,7 +1256,8 @@
             "enum": [
                 "ready",
                 "pending",
-                "failed"
+                "failed",
+                "restricted"
             ],
             "description": "How far a source could be read."
         },
@@ -3076,6 +3088,13 @@
                     },
                     "description": "Nets changed, sorted by pin."
                 },
+                "pinTypesChanged": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPinChange"
+                    },
+                    "description": "Electrical pin types changed, sorted by pin."
+                },
                 "mpnChanged": {
                     "anyOf": [
                         {
@@ -3086,6 +3105,17 @@
                         }
                     ],
                     "description": "The MPN change; null when it is the same."
+                },
+                "dnpChanged": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemBoolChange"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The DNP flag change; null when it is the same."
                 },
                 "datumMoved": {
                     "type": "boolean",
@@ -3951,6 +3981,27 @@
                 "not": {}
             },
             "description": "A connector's MPN changed."
+        },
+        "SystemBoolChange": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "boolean",
+                    "description": "Before."
+                },
+                "to": {
+                    "type": "boolean",
+                    "description": "After."
+                }
+            },
+            "required": [
+                "from",
+                "to"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A connector boolean attribute changed (such as DNP)."
         },
         "SystemAccessoryKind": {
             "type": "string",

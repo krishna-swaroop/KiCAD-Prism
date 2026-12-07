@@ -78,9 +78,7 @@ def of_release(conn: Any, system_id: str, number: int) -> icd.Icd:
                    date=row["released_at"].date().isoformat(), sources=row["resolved"] or [], view=row["view"] or {})
 
 
-def of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
-    from app.services.job_runtime import RetryableJobError
-
+def _read_revision_row(conn: Any, system_id: str, revision: int) -> dict[str, Any]:
     row = conn.execute("SELECT id, name, document, revision, updated_at FROM ws_systems WHERE id = %s",
                        (system_id,)).fetchone()
     if row is None:
@@ -88,6 +86,12 @@ def of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
     if int(row["revision"]) != revision:
         raise _permanent(f"the system is at revision {row['revision']}, not {revision}; ask for the ICD again",
                          "system_stale")
+    return dict(row)
+
+
+def _derive_revision(row: Mapping[str, Any], system_id: str, revision: int) -> icd.Icd:
+    from app.services.job_runtime import RetryableJobError
+
     system = {"id": system_id, "revision": revision, "document": row["document"],
               "etag": preconditions.etag(ETAG_KIND, system_id, revision)}
     view = default_engine().view(system)
@@ -97,6 +101,20 @@ def of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
     return icd.Icd(system_id=system_id, name=row["name"], edition=f"Revision {revision}",
                    date=row["updated_at"].date().isoformat(), sources=resolved(row["document"], full_commit),
                    view=view)
+
+
+def of_revision(conn: Any, system_id: str, revision: int) -> icd.Icd:
+    row = _read_revision_row(conn, system_id, revision)
+    return _derive_revision(row, system_id, revision)
+
+
+def load_document(system_id: str, release: int | None, revision: int, *, connect: Any = None) -> icd.Icd:
+    """Read the DB snapshot in a short connection, then derive the revision outside any DB tx."""
+    with (connect or _connect)() as conn:
+        if release is not None:
+            return of_release(conn, system_id, int(release))
+        row = _read_revision_row(conn, system_id, revision)
+    return _derive_revision(row, system_id, revision)
 
 
 def _permanent(message: str, code: str) -> Exception:
@@ -118,9 +136,7 @@ def run_job(context: Any) -> Any:
     payload = context.payload
     system_id, fmt = str(payload["system_id"]), str(payload["format"])
     release = payload.get("release")
-    with _connect() as conn:
-        document = (of_release(conn, system_id, int(release)) if release is not None
-                    else of_revision(conn, system_id, int(payload["revision"])))
+    document = load_document(system_id, int(release) if release is not None else None, int(payload["revision"]))
     context.check_cancelled()
     path = context.staging_dir / f"icd.{fmt}"
     path.write_bytes(icd.render(document, fmt))

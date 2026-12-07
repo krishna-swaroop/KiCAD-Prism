@@ -4,8 +4,8 @@
 use super::super::Context;
 use super::super::findings::Findings;
 use super::{leg, listed};
-use crate::harness::{Harness, HarnessEnd};
-use crate::out::{Action, OpAction, Severity, WireOut};
+use crate::harness::{Harness, HarnessEnd, SHIELD_CORE};
+use crate::out::{Action, BundleOut, CableOut, OpAction, Severity, WireOut};
 use crate::text::token;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -74,7 +74,7 @@ pub(super) fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<
         legs.entry((stem, x, y)).or_default()[side] = Some(w);
     }
     let hid = h.id.as_str();
-    for ((stem, _, _), pair) in legs {
+    for ((stem, x, y), pair) in legs {
         let [Some(p), Some(n)] = pair else {
             continue;
         };
@@ -85,7 +85,7 @@ pub(super) fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<
         let op = json!({ "op": "make-cable", "harness": hid, "wires": [p.id, n.id], "name": stem });
         findings.add_with(
             ("harness.pair-untwisted", Severity::Info),
-            &format!("{hid}/{}", token(&stem)),
+            &format!("{hid}/{}/{x}/{y}", token(&stem)),
             format!("{}: {stem} ({}, {}) is not twisted", h.name, p.id, n.id),
             [hid],
             Some(Action::Op(OpAction {
@@ -93,16 +93,6 @@ pub(super) fn untwisted(h: &Harness, wires: &[WireOut], findings: &mut Findings<
                 op,
             })),
         );
-    }
-}
-
-fn wire_cavity_at<'a>(w: &'a WireOut, end_id: &str) -> Option<&'a str> {
-    if w.a.end == end_id {
-        Some(&w.a.cavity)
-    } else if w.b.end == end_id {
-        Some(&w.b.cavity)
-    } else {
-        None
     }
 }
 
@@ -114,26 +104,30 @@ fn out_of_range_by_contact<'a>(
     let mut by_contact: std::collections::BTreeMap<&'a str, ((u32, u32), Vec<String>)> =
         std::collections::BTreeMap::new();
     for w in wires {
-        let Some(cavity) = wire_cavity_at(w, &end.id) else {
-            continue;
-        };
         let Some(awg) = w.awg else { continue };
-        let Some(contact) = end.contact_of(cavity).map(String::as_str) else {
-            continue;
-        };
-        let Some((thick, thin)) = cx
-            .catalog
-            .by_mpn(contact)
-            .and_then(|p| p.harness.as_ref()?.gauges())
-        else {
-            continue;
-        };
-        if !(thick..=thin).contains(&awg) {
-            by_contact
-                .entry(contact)
-                .or_insert_with(|| ((thick, thin), Vec::new()))
-                .1
-                .push(format!("{} {awg} AWG", w.id));
+        for side in [&w.a, &w.b] {
+            if side.end != end.id || side.termination.is_some() || side.cavity.is_empty() {
+                continue;
+            }
+            let Some(contact) = end.contact_of(&side.cavity).map(String::as_str) else {
+                continue;
+            };
+            let Some((thick, thin)) = cx
+                .catalog
+                .by_mpn(contact)
+                .and_then(|p| p.harness.as_ref()?.gauges())
+            else {
+                continue;
+            };
+            if !(thick..=thin).contains(&awg) {
+                let entry = by_contact
+                    .entry(contact)
+                    .or_insert_with(|| ((thick, thin), Vec::new()));
+                let label = format!("{} {awg} AWG", w.id);
+                if !entry.1.contains(&label) {
+                    entry.1.push(label);
+                }
+            }
         }
     }
     by_contact
@@ -154,14 +148,110 @@ pub(super) fn gauges(
             } else {
                 format!("{}/{}/{contact}", h.id, end.id)
             };
-            findings.add(
-                "harness.gauge-out-of-range",
-                Severity::Error,
+            findings.add_grouped(
+                ("harness.gauge-out-of-range", Severity::Error),
                 &subject,
                 format!(
                     "{}: {contact} takes {thick}–{thin} AWG: {}",
                     h.name,
                     listed(&outside)
+                ),
+                [h.id.as_str()],
+                &outside,
+            );
+        }
+    }
+}
+
+/// Check each covered bundle's packed OD against the covering part's min/max diameter.
+pub(super) fn coverings(
+    cx: &Context<'_>,
+    h: &Harness,
+    bundles: &[BundleOut],
+    findings: &mut Findings<'_>,
+) {
+    for bundle in bundles {
+        let (Some(covering), Some(section)) = (&bundle.covering, &bundle.section) else {
+            continue;
+        };
+        let Some(mpn) = covering.mpn.as_deref() else {
+            continue;
+        };
+        let Some(facts) = cx.catalog.by_mpn(mpn).and_then(|p| p.harness.as_ref()) else {
+            continue;
+        };
+        let od = section.packed_mm;
+        let subject = format!("{}/{}", h.id, bundle.id);
+        if let Some(max_mm) = facts.diameter_max_mm.filter(|v| v.is_finite() && *v > 0.0)
+            && od > max_mm
+        {
+            findings.add(
+                "harness.covering-fit",
+                Severity::Warning,
+                &subject,
+                format!(
+                    "{}: {} OD {od:.2} mm exceeds {mpn} max {max_mm:.2} mm",
+                    h.name, bundle.id
+                ),
+                [h.id.as_str()],
+            );
+            continue;
+        }
+        if let Some(min_mm) = facts.diameter_min_mm.filter(|v| v.is_finite() && *v > 0.0)
+            && od < min_mm
+        {
+            findings.add(
+                "harness.covering-fit",
+                Severity::Warning,
+                &subject,
+                format!(
+                    "{}: {} OD {od:.2} mm is under {mpn} min {min_mm:.2} mm",
+                    h.name, bundle.id
+                ),
+                [h.id.as_str()],
+            );
+        }
+    }
+}
+
+/// Validate cable parts against assigned core counts and shield requirements.
+pub(super) fn cable_parts(
+    cx: &Context<'_>,
+    h: &Harness,
+    cables: &[CableOut],
+    findings: &mut Findings<'_>,
+) {
+    for cable in cables {
+        let Some(mpn) = cable.mpn.as_deref() else {
+            continue;
+        };
+        let Some(facts) = cx.catalog.by_mpn(mpn).and_then(|p| p.harness.as_ref()) else {
+            continue;
+        };
+        let subject = format!("{}/{}", h.id, cable.id);
+        let conductors = cable.cores.iter().filter(|c| c.core != SHIELD_CORE).count();
+        if let Some(max_c) = facts.conductors
+            && conductors > max_c as usize
+        {
+            findings.add(
+                "harness.cable-conductors-exceeded",
+                Severity::Error,
+                &subject,
+                format!(
+                    "{}: {} uses {conductors} conductors but {mpn} only has {max_c}",
+                    h.name, cable.name
+                ),
+                [h.id.as_str()],
+            );
+        }
+        if cable.shield && facts.shielded == Some(false) {
+            findings.add(
+                "harness.cable-unshielded",
+                Severity::Error,
+                &subject,
+                format!(
+                    "{}: {} requires a shield but {mpn} is unshielded",
+                    h.name, cable.name
                 ),
                 [h.id.as_str()],
             );

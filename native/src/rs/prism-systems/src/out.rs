@@ -190,6 +190,9 @@ pub struct Finding {
     /// What resolves it, when Prism can do it for the user (D35).
     pub action: Option<Action>,
     pub accepted: Option<Acceptance>,
+    /// Canonical digest of the finding's failing payload so acceptances reopen if faults change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 /// What resolves a finding: a catalog import, or one op the client applies as it is.

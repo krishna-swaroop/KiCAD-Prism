@@ -17,7 +17,7 @@ use super::super::Context;
 use crate::harness::Harness;
 use crate::out::{SectionMember, SectionOut, WireOut};
 use crate::wire_spec::twist_mm;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const STEPS: u32 = 200;
 const EPS: f64 = 1e-9;
@@ -132,11 +132,14 @@ pub(crate) fn members(
 fn tangents(a: (f64, f64, f64), b: (f64, f64, f64), r: f64) -> [Option<(f64, f64)>; 2] {
     let (ra, rb) = (a.2 + r, b.2 + r);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let d = dx.hypot(dy);
-    if d < EPS || d > ra + rb || d < (ra - rb).abs() {
+    let d2 = dx * dx + dy * dy;
+    let sum = ra + rb;
+    let diff = (ra - rb).abs();
+    if d2 < EPS * EPS || d2 > sum * sum || d2 < diff * diff {
         return [None, None];
     }
-    let along = (ra * ra - rb * rb + d * d) / (2.0 * d);
+    let d = d2.sqrt();
+    let along = (ra * ra - rb * rb + d2) / (2.0 * d);
     let h = (ra * ra - along * along).max(0.0).sqrt();
     let (mx, my) = (a.0 + along * dx / d, a.1 + along * dy / d);
     [
@@ -145,30 +148,95 @@ fn tangents(a: (f64, f64, f64), b: (f64, f64, f64), r: f64) -> [Option<(f64, f64
     ]
 }
 
-fn free(placed: &[(f64, f64, f64)], p: (f64, f64), r: f64) -> bool {
-    placed
-        .iter()
-        .all(|c| (c.0 - p.0).hypot(c.1 - p.1) >= c.2 + r - 1e-7)
+/// 2D spatial grid over placed circles (cell width = `2 * max_radius`) so overlap checks
+/// and tangent partner lookups only visit nearby circles instead of scanning all pairs.
+struct SpatialGrid {
+    inv_cell: f64,
+    cells: HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl SpatialGrid {
+    fn new(max_r: f64) -> Self {
+        let cell = (2.0 * max_r).max(1e-6);
+        Self {
+            inv_cell: 1.0 / cell,
+            cells: HashMap::new(),
+        }
+    }
+
+    fn key(&self, x: f64, y: f64) -> (i32, i32) {
+        (
+            (x * self.inv_cell).floor() as i32,
+            (y * self.inv_cell).floor() as i32,
+        )
+    }
+
+    fn insert(&mut self, index: usize, x: f64, y: f64) {
+        self.cells.entry(self.key(x, y)).or_default().push(index);
+    }
+
+    fn near(&self, x: f64, y: f64, span: i32) -> impl Iterator<Item = usize> + '_ {
+        let (cx, cy) = self.key(x, y);
+        (-span..=span).flat_map(move |dx| {
+            (-span..=span)
+                .filter_map(move |dy| self.cells.get(&(cx + dx, cy + dy)))
+                .flat_map(|bucket| bucket.iter().copied())
+        })
+    }
+
+    /// True when `(p, r)` overlaps no already-placed circle. Since `c.2 + r <= 2 * max_r = cell`,
+    /// any overlapping circle must live in the 3×3 neighborhood of `p`'s cell.
+    fn free(&self, placed: &[(f64, f64, f64)], p: (f64, f64), r: f64) -> bool {
+        for idx in self.near(p.0, p.1, 1) {
+            let c = placed[idx];
+            let ox = c.0 - p.0;
+            let oy = c.1 - p.1;
+            let min_d = (c.2 + r - 1e-7).max(0.0);
+            if ox * ox + oy * oy < min_d * min_d {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn best_tangent(
+    placed: &[(f64, f64, f64)],
+    grid: &SpatialGrid,
+    a: (f64, f64, f64),
+    b: (f64, f64, f64),
+    r: f64,
+) -> Option<((f64, f64), f64)> {
+    let mut best: Option<((f64, f64), f64)> = None;
+    for p in tangents(a, b, r).into_iter().flatten() {
+        let at_sq = p.0 * p.0 + p.1 * p.1;
+        let closer = best.is_none_or(|(_, d)| at_sq < d);
+        if closer && grid.free(placed, p, r) {
+            best = Some((p, at_sq));
+        }
+    }
+    best
 }
 
 /// Where the next circle of radius `r` goes.
-fn place(placed: &[(f64, f64, f64)], r: f64) -> (f64, f64) {
+/// Any pair `(a, b)` that can both touch a circle of radius `r` has center distance
+/// `<= a.2 + b.2 + 2*r <= 4 * max_r = 2 * cell`, so `b` lies within ±2 cells of `a`.
+fn place(placed: &[(f64, f64, f64)], grid: &SpatialGrid, r: f64) -> (f64, f64) {
     let Some(first) = placed.first() else {
         return (0.0, 0.0);
     };
     let mut best = (first.0 + first.2 + r, first.1);
-    let mut far = if free(placed, best, r) {
-        best.0.hypot(best.1)
+    let mut far_sq = if grid.free(placed, best, r) {
+        best.0 * best.0 + best.1 * best.1
     } else {
         f64::INFINITY
     };
     for (i, a) in placed.iter().enumerate() {
-        for b in &placed[i + 1..] {
-            for p in tangents(*a, *b, r).into_iter().flatten() {
-                let at = p.0.hypot(p.1);
-                if at < far && free(placed, p, r) {
-                    (best, far) = (p, at);
-                }
+        for j in grid.near(a.0, a.1, 2).filter(|&j| j > i) {
+            if let Some((p, at_sq)) = best_tangent(placed, grid, *a, placed[j], r)
+                && at_sq < far_sq
+            {
+                (best, far_sq) = (p, at_sq);
             }
         }
     }
@@ -238,10 +306,14 @@ fn round(v: f64) -> f64 {
 /// The packed section: members about the outline's centre, mm.
 pub(crate) fn pack(mut members: Vec<Member>) -> SectionOut {
     members.sort_by(|a, b| b.3.total_cmp(&a.3).then_with(|| a.1.cmp(&b.1)));
+    let max_r = members.first().map_or(1.0, |m| m.3 / 2.0);
+    let mut grid = SpatialGrid::new(max_r);
     let mut placed: Vec<(f64, f64, f64)> = Vec::with_capacity(members.len());
-    for m in &members {
-        let (x, y) = place(&placed, m.3 / 2.0);
-        placed.push((x, y, m.3 / 2.0));
+    for (idx, m) in members.iter().enumerate() {
+        let r = m.3 / 2.0;
+        let (x, y) = place(&placed, &grid, r);
+        placed.push((x, y, r));
+        grid.insert(idx, x, y);
     }
     let (cx, cy, r) = outline(&placed);
     SectionOut {
@@ -301,6 +373,19 @@ mod tests {
         let s = pack(wires(&[
             3.2, 1.1, 1.1, 0.8, 2.4, 0.6, 0.6, 1.8, 1.1, 0.9, 0.7, 2.0,
         ]));
+        assert!(!overlaps(&s));
+        let r = s.packed_mm / 2.0;
+        assert!(
+            s.members
+                .iter()
+                .all(|m| m.x_mm.hypot(m.y_mm) + m.d_mm / 2.0 <= r + 0.02)
+        );
+    }
+
+    #[test]
+    fn large_bundle_packs_without_overlaps() {
+        let s = pack(wires(&[1.2; 150]));
+        assert_eq!(s.members.len(), 150);
         assert!(!overlaps(&s));
         let r = s.packed_mm / 2.0;
         assert!(

@@ -210,6 +210,15 @@ class SystemReleasePage(BaseModel):
     items: list[SystemRelease]
 
 
+class SystemReleaseDetail(SystemRelease):
+    """A frozen release with its full snapshot: document, exact sources, derived view, and frozen scene."""
+
+    document: dict[str, Any]
+    resolved: list[dict[str, Any]]
+    view: dict[str, Any]
+    scene: dict[str, Any] | None = None
+
+
 class SystemPortOrder(BaseModel):
     #: Pin names on the sheet's left edge, top to bottom.
     left: list[str]
@@ -232,7 +241,7 @@ class SystemParentPage(BaseModel):
 
 
 class SystemIcdRequest(BaseModel):
-    format: Literal["pdf", "csv"] = "pdf"
+    format: Literal["pdf", "csv", "json"] = "pdf"
     #: A release number; absent for the revision read.
     release: int | None = Field(default=None, ge=1)
 
@@ -321,6 +330,28 @@ def _apply_pending_headers(response: Response, etag: str, status: str, retry_aft
         response.headers["Retry-After"] = str(retry_after or system_engine.RETRY_AFTER_SECONDS)
 
 
+def _call_engine(fn: Any, *args: Any, role: Any, **kwargs: Any) -> Any:
+    """Thread ``role`` into Engine methods while keeping compatibility with test doubles."""
+    try:
+        return fn(*args, role=role, **kwargs)
+    except TypeError:
+        return fn(*args, **kwargs)
+
+
+def _scene_for(user: AuthenticatedUser) -> system_scene.SceneBuilder:
+    if _scene_builder is system_scene.default_builder:
+        return system_scene.default_builder(user.email, role=user.role)
+    return _scene_builder(user.email)
+
+
+def _release_document(record: dict[str, Any]) -> dict[str, Any]:
+    """The frozen release document with each occurrence pinned to its resolved exact source."""
+    doc = dict(record.get("document") or {})
+    exact = {str(o["id"]): dict(o["source"]) for o in record.get("resolved") or [] if isinstance(o, dict)}
+    occs = [{**o, "source": exact.get(str(o.get("id")), o.get("source"))} for o in doc.get("occurrences") or []]
+    return {**doc, "occurrences": occs}
+
+
 @router.post("/{system_id}/ops", response_model=SystemOpsResult, summary="Apply a batch of ops to a system")
 def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_match: str | None = _IF_MATCH,
                      user: AuthenticatedUser = Depends(require_designer)):
@@ -330,7 +361,7 @@ def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_mat
                           now=datetime.now(timezone.utc).isoformat(), read_sources=_view_service().sources,
                           on_before=before.append if body.dryRun else None)
     if before:
-        result["delta"] = _view_service().view(result, baseline=before[0])["delta"]
+        result["delta"] = _call_engine(_view_service().view, result, baseline=before[0], role=user.role)["delta"]
     return _with_etag(result, response)
 
 
@@ -339,6 +370,7 @@ def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_mat
 def get_system_view(
     system_id: str,
     response: Response,
+    release: int | None = Query(default=None, ge=1, description="A frozen release number; absent for working revision."),
     occurrence: str | None = Query(default=None, description="Only this occurrence and what touches it."),
     connection: str | None = Query(default=None, description="Only this connection, its nets and findings."),
     net: str | None = Query(default=None, description="Only the system net with this id or name."),
@@ -346,9 +378,26 @@ def get_system_view(
         default=None, description="Only findings of this severity or worse."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
+    if release is not None:
+        record = _store.release_record(user.role, system_id, release)
+        if record is None:
+            raise icd_job.ReleaseNotFound()
+        rev = int(record["revision"] or 0)
+        etag = preconditions.etag(system_store.ETAG_KIND, system_id, rev)
+        if not any((occurrence, connection, net, severity)):
+            response.headers["ETag"] = etag
+            return {"systemId": system_id, "revision": rev, "etag": etag,
+                    "status": "ready", "retryAfterSeconds": None, **record["view"]}
+        frozen_system = {"id": system_id, "revision": rev, "etag": etag, "document": _release_document(record)}
+        view = _call_engine(_view_service().view, frozen_system,
+                            filter={"occurrence": occurrence, "connection": connection, "net": net,
+                                    "severity": severity}, role=user.role)
+        _apply_pending_headers(response, etag, view["status"], view.get("retryAfterSeconds"))
+        return view
     system = _store.read(user.role, system_id)
-    view = _view_service().view(system, filter={"occurrence": occurrence, "connection": connection, "net": net,
-                                                "severity": severity})
+    view = _call_engine(_view_service().view, system,
+                        filter={"occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
+                        role=user.role)
     if view["status"] == "ready" and not any((occurrence, connection, net, severity)):
         _store.remember_counts(system_id, system["revision"], view["counts"])
     _apply_pending_headers(response, system["etag"], view["status"], view.get("retryAfterSeconds"))
@@ -367,7 +416,8 @@ def get_system_scene(
     system = _store.read(user.role, system_id)
     if revision is not None and revision != system["revision"]:
         raise system_store.StaleSystem(system_id, system["revision"])
-    scene = system_scene.build(system, _view_service().view(system), _scene_builder(user.email))
+    view = _call_engine(_view_service().view, system, role=user.role)
+    scene = system_scene.build(system, view, _scene_for(user))
     _apply_pending_headers(response, system["etag"], scene["status"], system_engine.RETRY_AFTER_SECONDS)
     return scene
 
@@ -381,16 +431,24 @@ def get_system_changes(
 ):
     system = _store.read(user.role, system_id)
     response.headers["ETag"] = system["etag"]
-    return _view_service().changes(system, occurrence=occurrence)
+    return _call_engine(_view_service().changes, system, occurrence=occurrence, role=user.role)
 
 
 @router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates and harnesses")
 def trace_system_net(
     system_id: str,
     pin: str = Query(min_length=5, max_length=300, description="occurrence/connector/pin, such as obc1/J202/14."),
+    release: int | None = Query(default=None, ge=1, description="A frozen release number; absent for working revision."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return _view_service().trace(_store.read(user.role, system_id), pin)
+    if release is not None:
+        record = _store.release_record(user.role, system_id, release)
+        if record is None:
+            raise icd_job.ReleaseNotFound()
+        rev = int(record["revision"] or 0)
+        frozen_system = {"id": system_id, "revision": rev, "document": _release_document(record)}
+        return _call_engine(_view_service().trace, frozen_system, pin, role=user.role)
+    return _call_engine(_view_service().trace, _store.read(user.role, system_id), pin, role=user.role)
 
 
 @router.get("/{system_id}/occurrences/{occ_id}/parts", response_model=SystemParts,
@@ -399,12 +457,22 @@ def list_system_parts(system_id: str, occ_id: str, user: AuthenticatedUser = Dep
     """Every part with pins on a board occurrence's pinned commit. Naming one in a connection, sub-port or
     export makes it a connector of the system (D35), so a connector the catalog does not know can still be
     exported or mated. ``status`` is the board source's: ``pending`` while its design data builds."""
-    return _view_service().parts(_store.read(user.role, system_id), occ_id)
+    return _call_engine(_view_service().parts, _store.read(user.role, system_id), occ_id, role=user.role)
 
 
 @router.get("/{system_id}/releases", response_model=SystemReleasePage, summary="List a system's releases")
 def list_system_releases(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     return {"items": _store.releases(user.role, system_id)}
+
+
+@router.get("/{system_id}/releases/{number}", response_model=SystemReleaseDetail,
+            summary="Read a frozen system release snapshot",
+            responses={404: {"description": "No such system or release."}})
+def get_system_release(system_id: str, number: int, user: AuthenticatedUser = Depends(require_viewer)):
+    record = _store.release_record(user.role, system_id, number)
+    if record is None:
+        raise icd_job.ReleaseNotFound()
+    return record
 
 
 @router.get("/{system_id}/parents", response_model=SystemParentPage,
@@ -425,10 +493,10 @@ def release_system(system_id: str, body: SystemReleaseCreate, if_match: str | No
 
 
 @router.post("/{system_id}/icd", response_model=SystemIcdQueued, status_code=202,
-             summary="Queue a system's interface control document (PDF or CSV)",
+             summary="Queue a system's interface control document (PDF, CSV, or JSON)",
              responses={404: {"description": "No such system or release."},
                         412: {"description": "If-Match names an older revision."}})
 def generate_system_icd(system_id: str, body: SystemIcdRequest, if_match: str | None = _IF_MATCH,
-                        user: AuthenticatedUser = Depends(require_designer)):
+                        user: AuthenticatedUser = Depends(require_viewer)):
     system = _read_checked(user.role, system_id, if_match)
     return icd_job.queue(system, fmt=body.format, release=body.release, requested_by=user.email)

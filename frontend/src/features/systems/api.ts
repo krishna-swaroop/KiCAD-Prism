@@ -218,6 +218,8 @@ export interface ViewFinding {
   message: string;
   items: string[];
   accepted: unknown;
+  /** Canonical digest of the finding's payload so acceptances reopen when faults change. */
+  fingerprint?: string | null;
   /** What resolves it: a catalog import, or one op to apply as it is. */
   action?: { kind: string; op?: Record<string, unknown> } | null;
 }
@@ -690,13 +692,15 @@ export function queueHarnessDrawing(id: string, harness: string, release: number
 }
 
 /** Where a harness's wire list or BOM downloads as CSV. */
-export function harnessCsvUrl(id: string, harness: string, kind: "wirelist" | "bom"): string {
-  return harnessUrl(id, harness, `/${kind}?format=csv`);
+export function harnessCsvUrl(id: string, harness: string, kind: "wirelist" | "bom", release?: number | null): string {
+  const qs = release != null ? `format=csv&release=${encodeURIComponent(String(release))}` : "format=csv";
+  return harnessUrl(id, harness, `/${kind}?${qs}`);
 }
 
 /** Where a harness's exchange package for NX downloads: a zip of JSON and CSV lists (D-H13). */
-export function harnessNxUrl(id: string, harness: string): string {
-  return harnessUrl(id, harness, "/nx?format=zip");
+export function harnessNxUrl(id: string, harness: string, release?: number | null): string {
+  const qs = release != null ? `format=zip&release=${encodeURIComponent(String(release))}` : "format=zip";
+  return harnessUrl(id, harness, `/nx?${qs}`);
 }
 
 export function jobArtifactUrl(jobId: string): string {

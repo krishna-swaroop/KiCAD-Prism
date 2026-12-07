@@ -78,6 +78,7 @@ register(
         ),
         input_schema=_object({
             "system_id": _SYSTEM_ID,
+            "release": {"type": "integer", "minimum": 1, "description": "A frozen release number; absent for working revision."},
             "occurrence": {"type": "string", "description": "Only this occurrence id and what touches it."},
             "connection": {"type": "string", "description": "Only this connection id, its nets and findings."},
             "net": {"type": "string", "description": "Only the system net with this id or name."},
@@ -86,7 +87,7 @@ register(
         }, ("system_id",)),
         route=("get", f"{_SYSTEM}/view"),
         args=lambda arguments: ({"system_id": arguments["system_id"]},
-                                {k: arguments[k] for k in ("occurrence", "connection", "net", "severity")
+                                {k: arguments[k] for k in ("release", "occurrence", "connection", "net", "severity")
                                  if arguments.get(k)}),
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
@@ -129,9 +130,11 @@ register(
             "system_id": _SYSTEM_ID,
             "pin": {"type": "string", "minLength": 5, "maxLength": 300,
                     "description": "occurrence/connector/pin, such as obc1/J202/14."},
+            "release": {"type": "integer", "minimum": 1, "description": "A frozen release number; absent for working revision."},
         }, ("system_id", "pin")),
         route=("get", f"{_SYSTEM}/trace"),
-        args=lambda arguments: ({"system_id": arguments["system_id"]}, {"pin": arguments["pin"]}),
+        args=lambda arguments: ({"system_id": arguments["system_id"]},
+                                {"pin": arguments["pin"], **({"release": arguments["release"]} if arguments.get("release") else {})}),
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
@@ -396,13 +399,13 @@ register(
         description=(
             "Queue a system's interface control document: a cover of its exact sources, one pin table per mate "
             "(A pin, net, type, B pin, net, type, mapped or unpaired), one per export, and the findings with "
-            "their acceptance notes. format pdf (default) or csv (the pin rows, for tools). Give release for a "
+            "their acceptance notes. format pdf (default), csv (the pin rows, for tools), or json. Give release for a "
             "release's ICD, or revision for the current one (refused if the system moved on). Returns job_id: "
             "poll get_job until it completes, then download GET /api/v1/jobs/{job_id}/artifact."
         ),
         input_schema=_object({
             "system_id": _SYSTEM_ID,
-            "format": {"type": "string", "enum": ["pdf", "csv"]},
+            "format": {"type": "string", "enum": ["pdf", "csv", "json"]},
             "release": {"type": "integer", "minimum": 1, "description": "A release number, from list_system_releases."},
             "revision": {"type": "integer", "minimum": 1,
                          "description": "The revision you read; the ICD is refused if the system has moved on."},
@@ -410,8 +413,25 @@ register(
         route=("post", f"{_SYSTEM}/icd"),
         args=lambda arguments: ({"system_id": arguments["system_id"]}, {}),
         execute=_generate_system_icd,
-        annotations=write_annotations(),
-        action="design",
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_system_release",
+        title="Read a frozen system release snapshot",
+        description=(
+            "Read a frozen numbered release of a system: its document, exact resolved sources, derived view, "
+            "contained systems, and frozen 3D scene."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "number": {"type": "integer", "minimum": 1, "description": "The release number, from list_system_releases."},
+        }, ("system_id", "number")),
+        route=("get", f"{_SYSTEM}/releases/{{number}}"),
+        args=lambda arguments: ({"system_id": arguments["system_id"], "number": arguments["number"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
 
@@ -525,7 +545,6 @@ register(
         route=("post", f"{_SYSTEM}/harnesses/{{harness_id}}/drawing"),
         args=lambda arguments: ({"system_id": arguments["system_id"], "harness_id": arguments["harness_id"]}, {}),
         execute=_generate_harness_drawing,
-        annotations=write_annotations(),
-        action="design",
+        annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )

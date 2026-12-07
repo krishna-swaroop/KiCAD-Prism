@@ -7290,6 +7290,23 @@ class SystemReleaseCreate(TypedDict, total=False):
     label: str
 
 
+class SystemReleaseDetail(TypedDict, total=False):
+    """A frozen release with its full snapshot: document, exact sources, derived view, and frozen scene."""
+    contains: list[str]
+    counts: dict[str, int]
+    document: dict[str, Any]
+    exports: list[str]
+    label: str
+    number: int
+    releasedAt: str
+    releasedBy: str
+    resolved: list[dict[str, Any]]
+    revision: int | None
+    scene: dict[str, Any] | None
+    systemId: str
+    view: dict[str, Any]
+
+
 class SystemReleasePage(TypedDict, total=True):
     items: list[SystemRelease]
 
@@ -9373,7 +9390,7 @@ class GeneratedClient:
         )
 
     def generate_system_icd(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemIcdQueued:
-        """Queue a system's interface control document (PDF or CSV)"""
+        """Queue a system's interface control document (PDF, CSV, or JSON)"""
         return self._request(
             "POST",
             "/api/v1/systems/{system_id}/icd",
@@ -10293,6 +10310,14 @@ class GeneratedClient:
             query={"occurrence": occurrence},
         )
 
+    def get_system_release(self, system_id: str, number: int) -> SystemReleaseDetail:
+        """Read a frozen system release snapshot"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/releases/{number}",
+            path_params={"system_id": system_id, "number": number},
+        )
+
     def get_system_scene(self, system_id: str, *, revision: int | None = None) -> SystemScene:
         """A system's 3D scene: models and body poses"""
         return self._request(
@@ -10302,13 +10327,13 @@ class GeneratedClient:
             query={"revision": revision},
         )
 
-    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
+    def get_system_view(self, system_id: str, *, release: int | None = None, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
         """Derive a system's view"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/view",
             path_params={"system_id": system_id},
-            query={"occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
+            query={"release": release, "occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
         )
 
     def get_validation_job(self, job_id: str) -> CatalogJob:
@@ -12386,13 +12411,13 @@ class GeneratedClient:
             path_params={"request_id": request_id},
         )
 
-    def trace_system_net(self, system_id: str, *, pin: str) -> SystemTrace:
+    def trace_system_net(self, system_id: str, *, pin: str, release: int | None = None) -> SystemTrace:
         """Trace a pin through a system's mates and harnesses"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/trace",
             path_params={"system_id": system_id},
-            query={"pin": pin},
+            query={"pin": pin, "release": release},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:

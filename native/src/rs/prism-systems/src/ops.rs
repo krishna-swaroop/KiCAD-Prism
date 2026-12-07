@@ -924,12 +924,25 @@ fn restore_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
 fn accept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
     let key = key(op)?;
     let note = text(op.get("note"), "note", MAX_NOTE)?; // D27: accepting needs a note
+    let explicit_fp = match op.get("fingerprint") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(text(Some(v), "fingerprint", 64)?),
+    };
+    let fingerprint = explicit_fp.or_else(|| {
+        let sources = b.sources?;
+        crate::view(&b.doc, sources)
+            .findings
+            .into_iter()
+            .find(|f| f.key == key)
+            .and_then(|f| f.fingerprint)
+    });
     b.doc.accepted_findings.retain(|f| f.key != key);
     b.doc.accepted_findings.push(AcceptedFinding {
         key,
         note,
         by: b.actor.to_owned(),
         at: b.now.to_owned(),
+        fingerprint,
     });
     Ok(())
 }

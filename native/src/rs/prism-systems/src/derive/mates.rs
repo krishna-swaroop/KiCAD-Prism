@@ -363,7 +363,14 @@ fn rows(
         match pin_findings(&cid, (a, pa), (b, pb), findings) {
             // A renamed pin someone accepted on its own leaves the grouped finding.
             Some(Grouped::Renamed)
-                if findings.is_accepted(&pin_renamed_key(&cid, &a.conn, &pa.number)) => {}
+                if findings.is_accepted_payload(
+                    &pin_renamed_key(&cid, &a.conn, &pa.number),
+                    &[format!(
+                        "{}:{}",
+                        pa.net.as_deref().unwrap_or(""),
+                        pb.net.as_deref().unwrap_or("")
+                    )],
+                ) => {}
             Some(Grouped::Renamed) => renamed.push((pa, pb)),
             Some(Grouped::OneSided) => one_sided.push((pa, pb)),
             None => {}
@@ -402,9 +409,8 @@ fn grouped_finding(
         return;
     };
     let net = |p: &Pin| p.net.clone().unwrap_or_else(|| "no net".to_owned());
-    let mut examples: Vec<String> = pins
+    let all_pairs: Vec<String> = pins
         .iter()
-        .take(EXAMPLES)
         .map(|(pa, pb)| {
             format!(
                 "{}-{} {} ↔ {}-{} {}",
@@ -417,6 +423,7 @@ fn grouped_finding(
             )
         })
         .collect();
+    let mut examples: Vec<String> = all_pairs.iter().take(EXAMPLES).cloned().collect();
     if count.get() > EXAMPLES {
         examples.push(format!("{} more", count.get() - EXAMPLES));
     }
@@ -441,12 +448,12 @@ fn grouped_finding(
             },
         ),
     };
-    findings.add(
-        code,
-        severity,
+    findings.add_grouped(
+        (code, severity),
         cid,
         format!("{cid}: {count} {what}: {}", examples.join("; ")),
         [cid],
+        &all_pairs,
     );
 }
 

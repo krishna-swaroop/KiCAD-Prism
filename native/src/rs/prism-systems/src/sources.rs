@@ -41,6 +41,7 @@ pub enum Status {
     Ready,
     Pending,
     Failed,
+    Restricted,
 }
 
 impl Status {
@@ -50,6 +51,7 @@ impl Status {
             Status::Ready => "ready",
             Status::Pending => "pending",
             Status::Failed => "failed",
+            Status::Restricted => "restricted",
         }
     }
 }
@@ -70,6 +72,8 @@ pub struct BoardSource {
 /// A system release as a nesting system reads it: its frozen exports (D31).
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Release {
+    #[serde(default)]
+    pub restricted: bool,
     #[serde(default)]
     pub exports: Vec<ReleaseExport>,
     /// Every system the release contains, at any depth (P1-07).
@@ -192,6 +196,18 @@ pub struct HarnessFacts {
     /// A wire's or cable's outer diameter, mm.
     #[serde(default)]
     pub od_mm: Option<f64>,
+    /// Whether a cable part is shielded.
+    #[serde(default)]
+    pub shielded: Option<bool>,
+    /// Minimum bundle/wire diameter a sleeve, conduit, or heat-shrink covers, mm.
+    #[serde(default)]
+    pub diameter_min_mm: Option<f64>,
+    /// Maximum bundle/wire diameter a sleeve, conduit, or heat-shrink covers, mm.
+    #[serde(default)]
+    pub diameter_max_mm: Option<f64>,
+    /// Heat-shrink recovery ratio (e.g. `2.0` for 2:1).
+    #[serde(default)]
+    pub shrink_ratio: Option<f64>,
 }
 
 impl HarnessFacts {
@@ -370,6 +386,8 @@ pub struct Interface {
     pub detail: Option<String>,
     pub connectors: Vec<Connector>,
     pub device_errors: Vec<DeviceError>,
+    /// Board-level extraction diagnostics from `system-interface.json`.
+    pub board_diagnostics: Vec<board::BoardDiagnostic>,
     /// A board's thickness, mm, for back-side connectors (phase 3).
     pub thickness_mm: Option<f64>,
     /// The occurrence's body as boxes in its body frame, mm: a board's outline from its bottom
@@ -385,6 +403,19 @@ impl Interface {
             detail: Some(detail.into()),
             connectors: Vec::new(),
             device_errors: Vec::new(),
+            board_diagnostics: Vec::new(),
+            thickness_mm: None,
+            body_boxes: Vec::new(),
+        }
+    }
+
+    fn restricted(detail: impl Into<String>) -> Self {
+        Self {
+            status: Status::Restricted,
+            detail: Some(detail.into()),
+            connectors: Vec::new(),
+            device_errors: Vec::new(),
+            board_diagnostics: Vec::new(),
             thickness_mm: None,
             body_boxes: Vec::new(),
         }
@@ -463,6 +494,14 @@ fn board_interface(
     let (Status::Ready, Some(si), Some(occurrences)) =
         (board.status, &board.system_interface, &board.occurrences)
     else {
+        if board.status == Status::Restricted {
+            return Interface::restricted(
+                board
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| "access to this board is restricted".to_owned()),
+            );
+        }
         let detail =
             (board.status != Status::Pending).then(|| board.detail.clone().unwrap_or_default());
         let mut interface = Interface::failed("");
@@ -479,6 +518,7 @@ fn board_interface(
         detail: None,
         connectors: board::connectors(si, occurrences, connector_mpns, named),
         device_errors: Vec::new(),
+        board_diagnostics: si.diagnostics.clone(),
         thickness_mm: si.board_thickness_mm,
         body_boxes: si
             .board_outline_mm
@@ -514,6 +554,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         detail: None,
         connectors: device.connectors.iter().map(device_connector).collect(),
         device_errors: device.errors,
+        board_diagnostics: Vec::new(),
         thickness_mm: None,
         // The library frame is Y down; the body frame turns it right-handed (Y negated).
         body_boxes: device
@@ -539,6 +580,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
         mount: None,
         datum: c.datum.clone(),
         detected: true,
+        dnp: false,
         mating: c.mating_parts.clone(),
         pins: c
             .pins
@@ -549,6 +591,9 @@ fn device_connector(c: &DeviceConnector) -> Connector {
                 kind: Some(p.kind.clone().unwrap_or_default()),
                 net: None,
                 device: true,
+                pcb_nets: None,
+                net_ambiguous: false,
+                power_net: false,
             })
             .collect(),
         pads: c
@@ -574,6 +619,9 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
             occ.source.release.unwrap_or(0)
         ));
     };
+    if release.restricted {
+        return Interface::restricted("access to this package release is restricted");
+    }
     let mut connectors = Vec::new();
     for export in &release.exports {
         let frozen = export.connector.clone();
@@ -585,6 +633,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
             mount: frozen.as_ref().and_then(|f| f.mount.clone()),
             datum: frozen.as_ref().and_then(|f| f.datum.clone()),
             detected: true,
+            dnp: false,
             mating: Vec::new(),
             pins: export
                 .pins
@@ -595,6 +644,9 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                     kind: p.kind.clone(),
                     net: p.net.clone(),
                     device: false,
+                    pcb_nets: None,
+                    net_ambiguous: false,
+                    power_net: false,
                 })
                 .collect(),
             body_datum: frozen.as_ref().and_then(|f| f.body_datum.clone()),
@@ -609,6 +661,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         detail: None,
         connectors,
         device_errors: Vec::new(),
+        board_diagnostics: Vec::new(),
         thickness_mm: None,
         body_boxes: release
             .body_boxes_mm

@@ -12,19 +12,24 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from dataclasses import dataclass
 from typing import Any, Iterator, Mapping, Sequence
 
-from app.release_studio.documents.layout import Table, fit_text, text_width
+from app.release_studio.documents.layout import Table, TitleBlockField, fit_text, text_width
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import continuation_sheet
 from app.systems import harness_docs
 
 #: Bumped when the layout or columns change, so a cached release ICD is redrawn.
-VERSION = 2
-FORMATS = ("pdf", "csv")
+VERSION = 3
+FORMATS = ("pdf", "csv", "json")
 TITLE = "INTERFACE CONTROL DOCUMENT"
-MEDIA_TYPES = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}
+MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "csv": "text/csv; charset=utf-8",
+    "json": "application/json; charset=utf-8",
+}
 CSV_COLUMNS = (
     "section", "table", "status",
     "a_occurrence", "a_connector", "a_pin", "a_name", "a_net", "a_type",
@@ -162,13 +167,17 @@ def tables(icd: Icd) -> list[Table]:
 def pdf(icd: Icd) -> bytes:
     """The ICD as one PDF of A3 sheets."""
 
+    is_draft = not icd.edition.startswith("Release ")
     context = {"document_name": f"{icd.name} ICD", "revision": icd.edition, "release_date": icd.date}
+    fields = [TitleBlockField("STATUS", "UNRELEASED DRAFT")] if is_draft else []
+    sheet_title = f"{TITLE} — UNRELEASED DRAFT" if is_draft else TITLE
     carried: list[Table] = tables(icd)
     sheets = []
     while carried:
         if len(sheets) >= _MAX_SHEETS:
             raise ValueError(f"the ICD needs more than {_MAX_SHEETS} sheets")
-        sheet, rest = continuation_sheet(context, carried, key=f"icd-{len(sheets) + 1}", title=TITLE, deal=False)
+        sheet, rest = continuation_sheet(context, carried, key=f"icd-{len(sheets) + 1}", title=sheet_title,
+                                         fields=fields, deal=False)
         if rest == carried:
             raise ValueError(f"the table {carried[0].title!r} does not fit on a sheet")
         sheets.append(sheet)
@@ -177,7 +186,7 @@ def pdf(icd: Icd) -> bytes:
 
 
 def csv_text(icd: Icd) -> str:
-    """The pin rows of every mate and export, one per line."""
+    """The pin rows of every mate, export, and harness wire, one per line."""
 
     names = _names(icd)
     out = io.StringIO()
@@ -198,12 +207,31 @@ def csv_text(icd: Icd) -> str:
             writer.writerow(("export", export["name"], "exported", names.get(end["occ"], end["occ"]), connector,
                              n[0], n[1], n[2], n[3], "", "", "", "", "", ""))
     for h in icd.view.get("harnesses") or []:
+        by_wire = {w["id"]: w for w in h.get("wires") or []}
         for row in harness_docs.wire_rows(h):
+            raw = by_wire.get(row["wire"]) or {}
+            pa, pb = _pin((raw.get("a") or {}).get("pin")), _pin((raw.get("b") or {}).get("pin"))
             writer.writerow(("harness", f"{h['id']}/{row['wire']}", row["signal"],
                              row["from_occurrence"], row["from_connector"], row["from_cavity"], row["from_pin_name"],
-                             "", "", row["to_occurrence"], row["to_connector"], row["to_cavity"], row["to_pin_name"],
-                             "", ""))
+                             pa[2], pa[3], row["to_occurrence"], row["to_connector"], row["to_cavity"],
+                             row["to_pin_name"], pb[2], pb[3]))
     return out.getvalue()
+
+
+def json_text(icd: Icd) -> str:
+    """Structured machine-readable ICD JSON."""
+
+    payload = {
+        "schema": "prism.system_icd.v1",
+        "version": VERSION,
+        "systemId": icd.system_id,
+        "name": icd.name,
+        "edition": icd.edition,
+        "date": icd.date,
+        "sources": list(icd.sources),
+        "view": dict(icd.view),
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
 def render(icd: Icd, fmt: str) -> bytes:
@@ -211,8 +239,10 @@ def render(icd: Icd, fmt: str) -> bytes:
         return pdf(icd)
     if fmt == "csv":
         return csv_text(icd).encode("utf-8")
+    if fmt == "json":
+        return json_text(icd).encode("utf-8")
     raise ValueError(f"unknown ICD format {fmt!r}")
 
 
-__all__ = ["CSV_COLUMNS", "FORMATS", "Icd", "MEDIA_TYPES", "VERSION", "csv_text", "mate_rows", "pdf", "render",
-           "tables"]
+__all__ = ["CSV_COLUMNS", "FORMATS", "Icd", "MEDIA_TYPES", "VERSION", "csv_text", "json_text", "mate_rows", "pdf",
+           "render", "tables"]

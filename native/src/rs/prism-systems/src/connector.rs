@@ -35,6 +35,12 @@ pub struct Pin {
     pub kind: Option<String>,
     pub net: Option<String>,
     pub device: bool,
+    /// Connected PCB pad nets when the board projection reported them.
+    pub pcb_nets: Option<Vec<String>>,
+    /// True when the board projection reported more than one schematic net on this pin.
+    pub net_ambiguous: bool,
+    /// True when the board projection marked this pin's net as driven by a power symbol.
+    pub power_net: bool,
 }
 
 /// A pad in the connector's footprint (library) frame, mm.
@@ -59,6 +65,8 @@ pub struct Connector {
     pub mount: Option<String>,
     pub datum: Option<Datum>,
     pub detected: bool,
+    /// True when a board component is marked Do-Not-Populate (`dnp: true`).
+    pub dnp: bool,
     /// MPNs this connector names as its mating parts (a device's `Prism.<conn>.MatingPart`).
     pub mating: Vec<String>,
     pub pins: Vec<Pin>,
@@ -121,6 +129,7 @@ mod tests {
             mount: None,
             datum: None,
             detected: true,
+            dnp: false,
             mating: Vec::new(),
             pins: pins
                 .iter()
@@ -130,6 +139,9 @@ mod tests {
                     kind: None,
                     net: None,
                     device: false,
+                    pcb_nets: None,
+                    net_ambiguous: false,
+                    power_net: false,
                 })
                 .collect(),
             pads: Vec::new(),

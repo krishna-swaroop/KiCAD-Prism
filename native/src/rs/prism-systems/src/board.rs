@@ -28,6 +28,22 @@ pub struct SystemInterface {
     /// The box round the board's `Edge.Cuts`, board frame (Y up), mm; null with no outline.
     #[serde(default, rename = "boardOutlineMm")]
     pub board_outline_mm: Option<Outline>,
+    /// Board extraction diagnostics (`pin_net_ambiguous`, `unannotated_connector`, …).
+    #[serde(default)]
+    pub diagnostics: Vec<BoardDiagnostic>,
+}
+
+/// One diagnostic from `prism.system_interface.v1`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardDiagnostic {
+    pub code: String,
+    #[serde(default)]
+    pub port_key: Option<String>,
+    #[serde(default)]
+    pub pad: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 /// A board outline's box in the board frame (Y up), mm.
@@ -52,6 +68,8 @@ pub struct Component {
     #[serde(default)]
     pub mpn: Option<String>,
     #[serde(default)]
+    pub dnp: bool,
+    #[serde(default)]
     pub pins: Vec<ComponentPin>,
     #[serde(default)]
     pub geometry: Option<Geometry>,
@@ -65,9 +83,13 @@ pub struct ComponentPin {
     #[serde(default)]
     pub nets: Option<Vec<String>>,
     #[serde(default)]
+    pub pcb_nets: Option<Vec<String>>,
+    #[serde(default)]
     pub pin_names: Option<Vec<String>>,
     #[serde(default)]
     pub pin_types: Option<Vec<String>>,
+    #[serde(default)]
+    pub power_net: bool,
 }
 
 /// A component's footprint placement, in the board frame with +y up.
@@ -226,12 +248,16 @@ fn fields_for(
 
 fn pin(pin: &ComponentPin) -> Pin {
     let first = |list: &Option<Vec<String>>| list.as_ref().and_then(|l| l.first().cloned());
+    let net_ambiguous = pin.nets.as_ref().is_some_and(|n| n.len() > 1);
     Pin {
         number: py_str(&pin.pad),
         name: Some(first(&pin.pin_names).unwrap_or_default()),
         kind: Some(first(&pin.pin_types).unwrap_or_default()),
         net: first(&pin.nets),
         device: false,
+        pcb_nets: pin.pcb_nets.clone(),
+        net_ambiguous,
+        power_net: pin.power_net,
     }
 }
 
@@ -282,6 +308,7 @@ pub fn connectors(
             mount: None,
             datum: None,
             detected: is_connector,
+            dnp: component.dnp,
             mating: Vec::new(),
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),

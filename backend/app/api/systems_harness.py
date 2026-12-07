@@ -12,9 +12,9 @@ from typing import Annotated, Any, Callable, Literal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
-from app.core.security import AuthenticatedUser, require_designer, require_viewer
+from app.core.security import AuthenticatedUser, require_viewer
 from app.systems import harness_docs, harness_job, harness_nx, icd_job
-from app.api.systems import _IF_MATCH, _apply_pending_headers, _read_checked, _store, _view_service
+from app.api.systems import _IF_MATCH, _apply_pending_headers, _call_engine, _read_checked, _store, _view_service
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _RELEASE = Query(default=None, ge=1, description="A release number; absent for the current revision.")
@@ -182,7 +182,7 @@ def _view(user: AuthenticatedUser, system_id: str, release: int | None, response
             raise icd_job.ReleaseNotFound()
         return view
     system = _store.read(user.role, system_id)
-    view = _view_service().view(system)
+    view = _call_engine(_view_service().view, system, role=user.role)
     _apply_pending_headers(response, system["etag"], view["status"], view.get("retryAfterSeconds"))
     return view
 
@@ -238,7 +238,7 @@ def get_harness_nx_export(system_id: str, harness_id: str, response: Response, r
              responses={**_NOT_FOUND, 412: {"description": "If-Match names an older revision."}})
 def generate_harness_drawing(system_id: str, harness_id: str, body: SystemDrawingRequest,
                              if_match: str | None = _IF_MATCH,
-                             user: AuthenticatedUser = Depends(require_designer)):
+                             user: AuthenticatedUser = Depends(require_viewer)):
     system = _read_checked(user.role, system_id, if_match)
     return harness_job.queue(system, harness_id=harness_id, release=body.release, requested_by=user.email,
                              options=body.options())

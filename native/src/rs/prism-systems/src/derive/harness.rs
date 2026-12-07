@@ -28,7 +28,7 @@ mod splices;
 mod terminations;
 
 use bom::bom;
-use checks::{gauges, overlaps, subport_pins, untwisted};
+use checks::{cable_parts, coverings, gauges, overlaps, subport_pins, untwisted};
 
 /// Examples a grouped finding names before counting the rest.
 const EXAMPLES: usize = 3;
@@ -249,7 +249,9 @@ fn segments(pass: &Pass<'_, '_, '_>, wire: &Wire, route: &[String]) -> Vec<Segme
         let bundles: Vec<String> = route[i..j].to_vec();
         let mut length = route::sum(lengths, &bundles);
         if let Some(l) = length.as_mut() {
-            *l += allowance * f64::from(u8::from(i == 0) + u8::from(j == points.len() - 1));
+            // Every physical wire segment terminates at both ends (outer connector,
+            // splice, or patch half), so both ends take the termination allowance.
+            *l += allowance * 2.0;
         }
         let assembly = bundles
             .first()
@@ -326,7 +328,8 @@ impl Pass<'_, '_, '_> {
         if !items.is_empty() {
             let message = format!("{}: {}", self.h.name, what(&listed(items)));
             let hid = self.h.id.clone();
-            self.add(code, severity, &hid, message);
+            self.findings
+                .add_grouped((code, severity), &hid, message, [hid.as_str()], items);
         }
     }
 
@@ -533,11 +536,12 @@ impl Pass<'_, '_, '_> {
         let hid = self.h.id.clone();
         for (end, cavities) in &tally.unknown {
             let message = format!("{}: {end} has no pin {}", self.h.name, listed(cavities));
-            self.add(
-                "harness.cavity-unknown",
-                Severity::Error,
+            self.findings.add_grouped(
+                ("harness.cavity-unknown", Severity::Error),
                 &format!("{hid}/{end}"),
                 message,
+                [hid.as_str()],
+                cavities,
             );
         }
         for (end, cavities) in &tally.outside {
@@ -546,11 +550,12 @@ impl Pass<'_, '_, '_> {
                 self.h.name,
                 listed(cavities)
             );
-            self.add(
-                "harness.cavity-outside-subport",
-                Severity::Error,
+            self.findings.add_grouped(
+                ("harness.cavity-outside-subport", Severity::Error),
                 &format!("{hid}/{end}"),
                 message,
+                [hid.as_str()],
+                cavities,
             );
         }
         for (end, cavities) in &tally.dnc {
@@ -559,11 +564,12 @@ impl Pass<'_, '_, '_> {
                 self.h.name,
                 listed(cavities)
             );
-            self.add(
-                "harness.dnc-wired",
-                Severity::Error,
+            self.findings.add_grouped(
+                ("harness.dnc-wired", Severity::Error),
                 &format!("{hid}/{end}"),
                 message,
+                [hid.as_str()],
+                cavities,
             );
         }
         let renamed = tally.renamed.len();
@@ -873,6 +879,7 @@ fn harness(
     gauges(cx, h, &wires, pass.findings);
     let nodes = pass.nodes();
     let bundles = pass.bundles(&wires);
+    coverings(cx, h, &bundles, pass.findings);
     route::checks(cx, bodies, h, &pass.routed, &bundles, pass.findings);
     let mut assemblies = std::mem::take(&mut pass.asm.list);
     for s in wires.iter().flat_map(|w| &w.segments) {
@@ -884,8 +891,9 @@ fn harness(
         }
     }
     let cables = cables::cables(h, &wires, pass.findings);
+    cable_parts(cx, h, &cables, pass.findings);
     parts::plugs(h, &ends, pass.findings);
-    let bom = bom(h, &ends, &nodes, &bundles, &wires);
+    let bom = bom(cx, h, &ends, &nodes, &bundles, &wires);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -946,6 +954,9 @@ mod tests {
             number: "1".to_owned(),
             kind: None,
             device: false,
+            pcb_nets: None,
+            net_ambiguous: false,
+            power_net: false,
         };
         assert_eq!(
             signal(Some(&pin(Some("/P/CAN_H"), "1")), Some(&pin(None, "CAN-H"))),

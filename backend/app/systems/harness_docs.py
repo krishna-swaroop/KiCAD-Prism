@@ -27,7 +27,7 @@ from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import blank_sheet, continuation_sheet
 
 #: Bumped when the drawing's layout or columns change, so a cached release drawing is redrawn.
-VERSION = 4
+VERSION = 5
 #: The drawing's pages, in the order they print.
 PAGES = ("formboard", "connectors", "wires", "bom")
 #: Sheet sizes a drawing may take (landscape).
@@ -42,12 +42,18 @@ WIRE_COLUMNS = (
 )
 BOM_COLUMNS = ("assembly", "kind", "mpn", "quantity", "unit", "awg", "colour", "refs", "unknown_length")
 
-_CONNECTOR = ("CAVITY", "SIGNAL", "WIRE", "COLOUR", "AWG")
-_CONNECTOR_WIDTHS = (16.0, 50.0, 16.0, 28.0, 12.0)
+_CONNECTOR = ("CAVITY", "SIGNAL", "WIRE", "COLOUR", "AWG", "CONTACT")
+_CONNECTOR_WIDTHS = (12.0, 38.0, 14.0, 22.0, 10.0, 26.0)
+_PATCH = ("CAVITY", "SIGNAL", "WIRE", "COLOUR", "AWG")
+_PATCH_WIDTHS = (16.0, 50.0, 16.0, 28.0, 12.0)
+_SPLICE = ("SPLICE", "MPN", "ASSEMBLY", "WIRES")
+_SPLICE_WIDTHS = (24.0, 32.0, 20.0, 64.0)
 _WIRES = ("WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOUR", "LENGTH")
 _WIRES_WIDTHS = (14.0, 40.0, 40.0, 40.0, 10.0, 24.0, 16.0)
-_DRAWN_WIRES = (*_WIRES, "SOURCE")
-_DRAWN_WIRES_WIDTHS = (14.0, 36.0, 36.0, 36.0, 10.0, 22.0, 16.0, 14.0)
+_DRAWN_WIRES = (*_WIRES, "TYPE / CABLE", "SOURCE")
+_DRAWN_WIRES_WIDTHS = (12.0, 32.0, 32.0, 30.0, 9.0, 20.0, 14.0, 23.0, 12.0)
+_SEGMENTS = ("SEGMENT", "ASSY", "FROM", "TO", "AWG", "COLOUR", "LENGTH")
+_SEGMENTS_WIDTHS = (16.0, 16.0, 38.0, 38.0, 10.0, 22.0, 18.0)
 _BOM = ("ASSY", "KIND", "MPN", "QTY", "UNIT", "AWG", "COLOUR", "REFS")
 _BOM_WIDTHS = (12.0, 22.0, 36.0, 14.0, 10.0, 10.0, 20.0, 60.0)
 _MAX_SHEETS = 200
@@ -77,11 +83,13 @@ class DrawingOptions:
                    drawing_revision=raw.get("drawingRevision") or None, author=raw.get("author") or None,
                    approver=raw.get("approver") or None, nets=tuple(nets) if nets is not None else None)
 
-    def fields(self) -> list[TitleBlockField]:
+    def fields(self, *, is_draft: bool = False) -> list[TitleBlockField]:
         # The formboard is a schematic layout of the bundle tree, never drawn to scale.
-        return [TitleBlockField(label, value) for label, value in
-                (("TITLE", self.title), ("DRAWING NO", self.drawing_number), ("DWG REV", self.drawing_revision),
-                 ("SCALE", "NTS"), ("DRAWN", self.author), ("APPROVED", self.approver)) if value]
+        base = [("TITLE", self.title), ("DRAWING NO", self.drawing_number), ("DWG REV", self.drawing_revision),
+                ("SCALE", "NTS"), ("DRAWN", self.author), ("APPROVED", self.approver)]
+        if is_draft:
+            base.append(("STATUS", "UNRELEASED DRAFT"))
+        return [TitleBlockField(label, value) for label, value in base if value]
 
     def only_nets(self, h: Mapping[str, Any]) -> Mapping[str, Any]:
         if self.nets is None:
@@ -231,13 +239,21 @@ def _wire_end(names: Mapping[str, str], end: Mapping[str, Any]) -> str:
     return f"{names.get(end['occ'], end['occ'])} {end['conn']}.{end['cavity']}"
 
 
+def _wire_type_or_cable(w: Mapping[str, Any]) -> str:
+    cable = (w.get("cable") or {}).get("label") or ""
+    wtype = w.get("type") or ""
+    if cable and wtype:
+        return f"{cable} ({wtype})"
+    return cable or wtype
+
+
 def _wire_table_rows(h: Mapping[str, Any], *, sourced: bool = False) -> tuple[tuple[str, ...], ...]:
     names = _occurrences(h)
     return tuple(
         (ref(h, w["id"]), _wire_end(names, w["a"]), _wire_end(names, w["b"]), w.get("signal") or "",
          _text(w.get("awg")), colour_name(w.get("colour")),
          _number(w.get("lengthMm")) + (" mm" if w.get("lengthMm") is not None else ""))
-        + ((length_source(w),) if sourced else ())
+        + ((_wire_type_or_cable(w), length_source(w)) if sourced else ())
         for w in h.get("wires") or []
     )
 
@@ -253,21 +269,73 @@ def icd_tables(view: Mapping[str, Any]) -> list[Table]:
     return out
 
 
+def _segment_cut_list(h: Mapping[str, Any]) -> Table | None:
+    """Per-segment cut list when any wire is split across patch connectors."""
+    wires = [w for w in h.get("wires") or [] if len(w.get("segments") or []) > 1]
+    if not wires:
+        return None
+    rows = []
+    for w in wires:
+        for seg in w.get("segments") or []:
+            frm, to = seg.get("from") or {}, seg.get("to") or {}
+            f_txt = f"{ref(h, frm.get('point', ''))}.{frm.get('cavity', '')}"
+            t_txt = f"{ref(h, to.get('point', ''))}.{to.get('cavity', '')}"
+            rows.append((
+                str(seg.get("id") or ""), _text(seg.get("assembly")), f_txt, t_txt,
+                _text(w.get("awg")), colour_name(w.get("colour")),
+                _number(seg.get("lengthMm")) + (" mm" if seg.get("lengthMm") is not None else ""),
+            ))
+    return Table(columns=_SEGMENTS, widths=_SEGMENTS_WIDTHS, title="SEGMENT CUT LIST", rows=tuple(rows))
+
+
+def _is_dnc_pin(cavity: Mapping[str, Any]) -> bool:
+    return cavity.get("type") == "no_connect" or str(cavity.get("name") or "").strip().upper() in {"DNC", "NC", "N/C"}
+
+
 def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
     wires = {w["id"]: w for w in h.get("wires") or []}
     out = []
     for end in h.get("ends") or []:
+        has_plug = any(a.get("kind") == "cavity-plug" for a in end.get("accessories") or [])
         rows = []
         for cavity in end.get("cavities") or []:
             wire = wires.get(cavity.get("wire") or "")
             if wire is None:
+                status = "DNC" if _is_dnc_pin(cavity) else ("PLUG" if has_plug else "OPEN")
+                rows.append((_text(cavity.get("number")), _text(cavity.get("name")) or status, status, "", "", ""))
                 continue
+            contact = cavity.get("contact") or end.get("contact") or ""
             rows.append((_text(cavity.get("number")), wire.get("signal") or "", ref(h, wire["id"]),
-                         colour_name(wire.get("colour")), _text(wire.get("awg"))))
-        parts = " · ".join(p for p in (end.get("housing"), end.get("contact")) if p)
+                         colour_name(wire.get("colour")), _text(wire.get("awg")), contact))
+        acc_text = ", ".join(f"{a['kind']}:{a['mpn']}×{a.get('qty', 1)}" for a in end.get("accessories") or [])
+        parts = " · ".join(p for p in (end.get("housing"), end.get("contact"), acc_text) if p)
         title = f"{ref(h, end['id'])} · {_end_label(h, end['id'])}" + (f" · {parts}" if parts else "")
         out.append(Table(columns=_CONNECTOR, widths=_CONNECTOR_WIDTHS, title=title,
-                         rows=tuple(rows) or (("—", "No wires", "", "", ""),)))
+                         rows=tuple(rows) or (("—", "No cavities", "", "", "", ""),)))
+    # Patch connector tables
+    for node in (n for n in h.get("nodes") or [] if n.get("kind") == "patch"):
+        patch_rows = []
+        for w in h.get("wires") or []:
+            for seg in w.get("segments") or []:
+                to_pt = seg.get("to") or {}
+                if to_pt.get("point") == node["id"]:
+                    patch_rows.append((_text(to_pt.get("cavity")), w.get("signal") or "", ref(h, w["id"]),
+                                       colour_name(w.get("colour")), _text(w.get("awg"))))
+        parts = " / ".join(p for p in (node.get("plug"), node.get("receptacle")) if p)
+        title = f"PATCH {node.get('name') or node['id']}" + (f" · {parts}" if parts else "")
+        out.append(Table(columns=_PATCH, widths=_PATCH_WIDTHS, title=title,
+                         rows=tuple(patch_rows) or (("—", "No wires", "", "", ""),)))
+    # Splice table
+    splices = [n for n in h.get("nodes") or [] if n.get("kind") == "splice"]
+    if splices:
+        s_rows = []
+        for sp in splices:
+            meeting = [f"{ref(h, w['id'])} ({w.get('signal') or '—'})"
+                       for w in h.get("wires") or []
+                       if (w.get("a") or {}).get("end") == sp["id"] or (w.get("b") or {}).get("end") == sp["id"]]
+            s_rows.append((sp.get("name") or sp["id"], _text(sp.get("mpn")) or "—",
+                           " ".join(sp.get("assemblies") or []), ", ".join(meeting) or "—"))
+        out.append(Table(columns=_SPLICE, widths=_SPLICE_WIDTHS, title="SPLICES", rows=tuple(s_rows)))
     return out
 
 
@@ -345,7 +413,10 @@ def formboard(context: Mapping[str, Any], h: Mapping[str, Any], *, key: str,
     """Sheet 1: the bundle tree laid out left to right, ends as labelled boxes, breakouts as dots,
     patches as boxes, every bundle with its id and length."""
 
-    builder, body = blank_sheet(context, key=key, title=TITLE, size=options.size, fields=options.fields())
+    is_draft = not str(context.get("revision") or "").startswith("Release ")
+    sheet_title = f"{TITLE} — UNRELEASED DRAFT" if is_draft else TITLE
+    builder, body = blank_sheet(context, key=key, title=sheet_title, size=options.size,
+                                fields=options.fields(is_draft=is_draft))
     placed, points = _tree(h)
     ends = {e["id"]: e for e in h.get("ends") or []}
     nodes = {n["id"]: n for n in h.get("nodes") or []}
@@ -385,6 +456,9 @@ def drawing(context: Mapping[str, Any], h: Mapping[str, Any], options: DrawingOp
     """The harness drawing as one PDF: the formboard, the connector tables, the wire list and the BOM, as
     far as *options* asks for them."""
 
+    is_draft = not str(context.get("revision") or "").startswith("Release ")
+    sheet_title = f"{TITLE} — UNRELEASED DRAFT" if is_draft else TITLE
+    fields = options.fields(is_draft=is_draft)
     sheets = [formboard(context, h, key="harness-1", options=options)] if "formboard" in options.pages else []
     listed = options.only_nets(h)
     carried: list[Table] = []
@@ -393,14 +467,17 @@ def drawing(context: Mapping[str, Any], h: Mapping[str, Any], options: DrawingOp
     if "wires" in options.pages:
         carried.append(Table(columns=_DRAWN_WIRES, widths=_DRAWN_WIRES_WIDTHS, title="WIRE LIST",
                              rows=_wire_table_rows(listed, sourced=True)
-                             or (("—", "", "", "No wires", "", "", "", ""),)))
+                             or (("—", "", "", "No wires", "", "", "", "", ""),)))
+        cut_list = _segment_cut_list(listed)
+        if cut_list is not None:
+            carried.append(cut_list)
     if "bom" in options.pages:
         carried.append(_bom_table(h))
     while carried:
         if len(sheets) >= _MAX_SHEETS:
             raise ValueError(f"the drawing needs more than {_MAX_SHEETS} sheets")
-        sheet, rest = continuation_sheet(context, carried, key=f"harness-{len(sheets) + 1}", title=TITLE,
-                                         size=options.size, fields=options.fields(), deal=False)
+        sheet, rest = continuation_sheet(context, carried, key=f"harness-{len(sheets) + 1}", title=sheet_title,
+                                         size=options.size, fields=fields, deal=False)
         if rest == carried:
             raise ValueError(f"the table {carried[0].title!r} does not fit on a sheet")
         sheets.append(sheet)

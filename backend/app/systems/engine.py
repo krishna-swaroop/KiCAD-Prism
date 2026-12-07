@@ -18,7 +18,8 @@ import threading
 from collections import OrderedDict
 from typing import Any, Callable, Iterable, Mapping
 
-from app.core import errors
+from app.core import errors, policy
+from app.core.roles import Role
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS, DesignDataFailed, DesignDataPending
 
 REQUEST_SCHEMA = "prism.system_engine.request.a0"
@@ -81,7 +82,10 @@ def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
 # ---------------------------------------------------------------- catalog facts in the engine's shape
 
 #: The harness facts the engine reads (PHASE2-DESIGN §5); the rest of the block stays in the catalog.
-HARNESS_FACTS = ("role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "conductors", "odMm")
+HARNESS_FACTS = (
+    "role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "conductors", "odMm",
+    "shielded", "diameterMinMm", "diameterMaxMm", "shrinkRatio",
+)
 
 
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
@@ -238,7 +242,7 @@ def mpns(system_interface: Mapping[str, Any]) -> list[str]:
 
 #: Boards read at a full commit id, newest last: a commit's projections never change, and a system view
 #: reads every board of the system each time. Bounded, so memory stays flat however many boards are viewed.
-BOARD_CACHE_SIZE = 24
+BOARD_CACHE_SIZE = 128
 _FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 _boards: OrderedDict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = OrderedDict()
 _boards_lock = threading.Lock()
@@ -267,23 +271,61 @@ def load_board(project_id: str, commit: str) -> tuple[dict[str, Any], dict[str, 
 # ---------------------------------------------------------------- the engine
 
 
+def _is_board_visible(role: Role, project_id: str) -> bool:
+    """True unless ``project_id`` exists in a folder hidden from ``role``."""
+    from app.services.workspace_connection import connect
+
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT (f.id IS NULL OR {policy.folder_visible_sql('f')}) AS allowed "
+            "FROM ws_projects p LEFT JOIN ws_folders f ON f.id = p.folder_id WHERE p.id = %(id)s",
+            {"id": project_id, **policy.folder_visibility_params(role)},
+        ).fetchone()
+    return True if row is None else bool(row["allowed"])
+
+
+def _is_system_visible(role: Role, system_id: str) -> bool:
+    """True unless ``system_id`` exists in a folder hidden from ``role``."""
+    from app.services.workspace_connection import connect
+
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT ({policy.folder_visible_sql('f')}) AS allowed "
+            "FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id WHERE s.id = %(id)s",
+            {"id": system_id, **policy.folder_visibility_params(role)},
+        ).fetchone()
+    return True if row is None else bool(row["allowed"])
+
+
 class Engine:
     """Gathers a system's sources and asks the engine; the readers are injected so tests feed sources directly."""
 
     def __init__(self, *, read_board: BoardReader, read_catalog: CatalogReader, read_release: ReleaseReader,
                  read_board_tip: TipReader = lambda project_id: None,
                  read_latest_release: LatestReleaseReader = lambda system_id: None,
+                 can_read_board: Callable[[Role, str], bool] | None = None,
+                 can_read_system: Callable[[Role, str], bool] | None = None,
                  run: Runner = run_cli) -> None:
         self._read_board = read_board
         self._read_catalog = read_catalog
         self._read_release = read_release
         self._read_board_tip = read_board_tip
         self._read_latest_release = read_latest_release
+        self._can_read_board = can_read_board
+        self._can_read_system = can_read_system
         self._run = run
 
     # -- sources
 
-    def _board(self, project_id: str, commit: str) -> dict[str, Any]:
+    def _board_allowed(self, role: Role | None, project_id: str) -> bool:
+        return role is None or self._can_read_board is None or self._can_read_board(role, project_id)
+
+    def _system_allowed(self, role: Role | None, system_id: str) -> bool:
+        return role is None or self._can_read_system is None or self._can_read_system(role, system_id)
+
+    def _board(self, project_id: str, commit: str, *, role: Role | None = None) -> dict[str, Any]:
+        if not self._board_allowed(role, project_id):
+            return {"status": "restricted", "detail": "access to this board is restricted"}
         try:
             si, occ = self._read_board(project_id, commit)
         except DesignDataPending:
@@ -294,7 +336,8 @@ class Engine:
             return {"status": "failed", "detail": str(failure)}
         return {"status": "ready", "systemInterface": si, "occurrences": occ}
 
-    def sources(self, document: Mapping[str, Any], *, candidates: bool = False) -> dict[str, Any]:
+    def sources(self, document: Mapping[str, Any], *, candidates: bool = False,
+                role: Role | None = None) -> dict[str, Any]:
         """Everything the engine reads for ``document``. With ``candidates``, also each newer source
         (a followed board's tip, a device's latest released revision, a package's latest release)."""
         occurrences = document.get("occurrences") or []
@@ -302,21 +345,25 @@ class Engine:
         tips: dict[str, str] = {}
         for occ in (o for o in occurrences if o["kind"] == "board"):
             source = occ["source"]
+            project_id = source["projectId"]
             commits = [source["commit"]]
-            if source.get("follow"):
-                tip = self._read_board_tip(source["projectId"])
+            if source.get("follow") and self._board_allowed(role, project_id):
+                tip = self._read_board_tip(project_id)
                 if tip:
-                    tips[source["projectId"]] = tip
+                    tips[project_id] = tip
                     if candidates:
                         commits.append(tip)
             for commit in commits:
-                key = f"{source['projectId']}@{commit}"
+                key = f"{project_id}@{commit}"
                 if key not in boards:
-                    boards[key] = self._board(source["projectId"], commit)
+                    boards[key] = self._board(project_id, commit, role=role)
         releases: dict[str, dict[str, Any]] = {}
         latest_releases: dict[str, int] = {}
         for occ in (o for o in occurrences if o["kind"] == "package"):
             system_id, pinned = occ["source"]["systemId"], int(occ["source"]["release"])
+            if not self._system_allowed(role, system_id):
+                releases[f"{system_id}@{pinned}"] = {"restricted": True, "exports": [], "contains": []}
+                continue
             numbers = [pinned]
             latest = self._read_latest_release(system_id)
             if latest is not None:
@@ -352,13 +399,13 @@ class Engine:
     # -- operations
 
     def view(self, system: Mapping[str, Any], *, filter: Mapping[str, Any] | None = None,
-             baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
+             baseline: Mapping[str, Any] | None = None, role: Role | None = None) -> dict[str, Any]:
         """The derived view of a stored system (``store`` shape), with its id, revision and status; with
         ``baseline``, also ``delta``, what changed from the baseline document (D25)."""
         both = [*(system["document"].get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
         harnesses = [*(system["document"].get("harnesses") or []), *((baseline or {}).get("harnesses") or [])]
         operation: dict[str, Any] = {"kind": "view", "document": _text(system["document"]),
-                                     "sources": self.sources({"occurrences": both, "harnesses": harnesses})}
+                                     "sources": self.sources({"occurrences": both, "harnesses": harnesses}, role=role)}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
         wanted = {k: v for k, v in (filter or {}).items() if v}
@@ -373,23 +420,26 @@ class Engine:
             answer["delta"] = result["delta"]
         return answer
 
-    def trace(self, system: Mapping[str, Any], pin: str) -> dict[str, Any]:
+    def trace(self, system: Mapping[str, Any], pin: str, *, role: Role | None = None) -> dict[str, Any]:
         """Every connector pin joined to ``pin`` (``occ/conn/number``) through local nets, mates and harness
         wires, and on inside each package through its release's stored view."""
         result = self._run({"schema": REQUEST_SCHEMA, "operation": {
-            "kind": "trace", "document": _text(system["document"]), "sources": self.sources(system["document"]),
-            "pin": pin, "frozen": self._frozen(system["document"].get("occurrences") or [])}})
+            "kind": "trace", "document": _text(system["document"]),
+            "sources": self.sources(system["document"], role=role),
+            "pin": pin, "frozen": self._frozen(system["document"].get("occurrences") or [], role=role)}})
         trace = result.get("trace")
         if trace is None:
             raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
         return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
 
-    def _frozen(self, occurrences: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _frozen(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role | None = None) -> dict[str, dict[str, Any]]:
         """The stored view of every release the packages pin, at any depth, as a trace reads it."""
         found: dict[str, dict[str, Any]] = {}
         queue = [o["source"] for o in occurrences if o.get("kind") == "package"]
         while queue:
             source = queue.pop()
+            if not self._system_allowed(role, source["systemId"]):
+                continue
             key = f"{source['systemId']}@{int(source['release'])}"
             if key in found:
                 continue
@@ -400,13 +450,13 @@ class Engine:
             queue.extend(o["source"] for o in found[key]["occurrences"] if o["kind"] == "package")
         return found
 
-    def parts(self, system: Mapping[str, Any], occ_id: str) -> dict[str, Any]:
+    def parts(self, system: Mapping[str, Any], occ_id: str, *, role: Role | None = None) -> dict[str, Any]:
         """Every component with pins on a board occurrence's pinned commit, in the board's order. Naming one
         in a connection, sub-port or export makes it a connector of the system (D35), whatever detection says."""
         occ = next((o for o in system["document"].get("occurrences") or [] if o["id"] == occ_id), None)
         if occ is None or occ["kind"] != "board":
             raise errors.NotFound(f"No board occurrence {occ_id} in this system", code="system_occurrence_not_found")
-        board = self._board(occ["source"]["projectId"], occ["source"]["commit"])
+        board = self._board(occ["source"]["projectId"], occ["source"]["commit"], role=role)
         items = []
         for component in (board.get("systemInterface") or {}).get("components") or []:
             reference, pins = component.get("reference"), component.get("pins") or []
@@ -418,19 +468,21 @@ class Engine:
         return {"systemId": system["id"], "revision": system["revision"], "occurrence": occ_id,
                 "status": board["status"], "items": items}
 
-    def release(self, system: Mapping[str, Any]) -> dict[str, Any]:
+    def release(self, system: Mapping[str, Any], *, role: Role | None = None) -> dict[str, Any]:
         """What a release of ``system`` would freeze now: the whole view, every system its packages contain
         at any depth, and the blockers (``pending``, ``errors``, ``cycle``); none means it can be made."""
         result = self._run({"schema": REQUEST_SCHEMA, "operation": {
-            "kind": "release", "document": _text(system["document"]), "sources": self.sources(system["document"]),
+            "kind": "release", "document": _text(system["document"]),
+            "sources": self.sources(system["document"], role=role),
             "systemId": system["id"]}})
         return {"view": result["view"], "contains": result["contains"], "scene": result.get("scene"),
                 "blockers": result["blockers"]}
 
-    def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None) -> dict[str, Any]:
+    def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None,
+                role: Role | None = None) -> dict[str, Any]:
         """Every available change of ``system``, or only ``occurrence``'s (design note §7, D19)."""
         operation: dict[str, Any] = {"kind": "changes", "document": _text(system["document"]),
-                                     "sources": self.sources(system["document"], candidates=True)}
+                                     "sources": self.sources(system["document"], candidates=True, role=role)}
         if occurrence:
             operation["occurrence"] = occurrence
         result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
@@ -462,6 +514,8 @@ def default_engine() -> Engine:
         read_release=read_release,
         read_board_tip=board_tip,
         read_latest_release=read_latest_release,
+        can_read_board=_is_board_visible,
+        can_read_system=_is_system_visible,
     )
 
 

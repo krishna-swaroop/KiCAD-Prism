@@ -1,13 +1,35 @@
-//! Collecting findings with stable keys (`code:subject`), so an acceptance survives recomputation.
+//! Collecting findings with stable keys (`code:subject`), so an acceptance survives recomputation
+//! while reopening automatically if the underlying failing set changes.
 
 use crate::document::AcceptedFinding;
 use crate::out::{Acceptance, Action, Counts, Finding, Severity};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Findings<'a> {
     items: Vec<Finding>,
     keys: HashSet<String>,
     accepted: HashMap<&'a str, &'a AcceptedFinding>,
+}
+
+/// Deterministic 16-hex-char SHA-256 digest of a finding's identity and failing payload.
+pub(crate) fn digest(key: &str, items: &[String], payload: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(key.as_bytes());
+    hasher.update(b"\0");
+    for item in items {
+        hasher.update(item.as_bytes());
+        hasher.update(b"\x1f");
+    }
+    hasher.update(b"\0");
+    let mut sorted = payload.to_vec();
+    sorted.sort();
+    for entry in sorted {
+        hasher.update(entry.as_bytes());
+        hasher.update(b"\x1f");
+    }
+    let bytes = hasher.finalize();
+    bytes[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl<'a> Findings<'a> {
@@ -19,9 +41,15 @@ impl<'a> Findings<'a> {
         }
     }
 
-    /// Whether someone accepted the finding with this key.
-    pub(crate) fn is_accepted(&self, key: &str) -> bool {
-        self.accepted.contains_key(key)
+    /// Whether someone accepted the finding with this key (and matching payload when fingerprinted).
+    pub(crate) fn is_accepted_payload(&self, key: &str, payload: &[String]) -> bool {
+        let Some(entry) = self.accepted.get(key) else {
+            return false;
+        };
+        entry
+            .fingerprint
+            .as_deref()
+            .is_none_or(|fp| fp == digest(key, &[], payload))
     }
 
     /// Add a finding unless one with the same key is already there.
@@ -39,6 +67,29 @@ impl<'a> Findings<'a> {
         self.add_with((code, severity), subject, message, items, None);
     }
 
+    /// Add a grouped finding whose fingerprint covers the complete failing payload (not just the
+    /// truncated `EXAMPLES` shown in `message`).
+    pub(crate) fn add_grouped<I, S>(
+        &mut self,
+        (code, severity): (&'static str, Severity),
+        subject: &str,
+        message: String,
+        items: I,
+        payload: &[String],
+    ) where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.push(
+            (code, severity),
+            subject,
+            message,
+            items,
+            None,
+            Some(payload),
+        );
+    }
+
     /// [`Self::add`], with the action that resolves the finding.
     pub(crate) fn add_with<I, S>(
         &mut self,
@@ -51,6 +102,21 @@ impl<'a> Findings<'a> {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        self.push((code, severity), subject, message, items, action, None);
+    }
+
+    fn push<I, S>(
+        &mut self,
+        (code, severity): (&'static str, Severity),
+        subject: &str,
+        message: String,
+        items: I,
+        action: Option<Action>,
+        payload: Option<&[String]>,
+    ) where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         let key = format!("{code}:{subject}");
         if !self.keys.insert(key.clone()) {
             return;
@@ -58,10 +124,20 @@ impl<'a> Findings<'a> {
         let mut items: Vec<String> = items.into_iter().map(Into::into).collect();
         items.sort();
         items.dedup();
-        let accepted = self.accepted.get(key.as_str()).map(|f| Acceptance {
-            note: f.note.clone(),
-            by: f.by.clone(),
-            at: f.at.clone(),
+        let fingerprint = match payload {
+            Some(entries) => digest(&key, &items, entries),
+            None => digest(&key, &items, std::slice::from_ref(&message)),
+        };
+        let accepted = self.accepted.get(key.as_str()).and_then(|f| {
+            let valid = f
+                .fingerprint
+                .as_deref()
+                .is_none_or(|stored| stored == fingerprint);
+            valid.then(|| Acceptance {
+                note: f.note.clone(),
+                by: f.by.clone(),
+                at: f.at.clone(),
+            })
         });
         self.items.push(Finding {
             key,
@@ -71,6 +147,7 @@ impl<'a> Findings<'a> {
             items,
             action,
             accepted,
+            fingerprint: Some(fingerprint),
         });
     }
 

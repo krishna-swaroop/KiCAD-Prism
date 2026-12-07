@@ -227,3 +227,39 @@ class Client(GeneratedClient):
                     f"job {job_id} did not finish within {timeout:g} seconds",
                 )
             time.sleep(max(float(poll), 0.01))
+
+    def wait_for_view(
+        self,
+        system_id: str,
+        *,
+        release: int | None = None,
+        occurrence: str | None = None,
+        connection: str | None = None,
+        net: str | None = None,
+        severity: str | None = None,
+        timeout: float = 120,
+        poll: float = 2,
+    ) -> dict[str, Any]:
+        """Poll ``get_system_view`` until ``status`` is no longer ``pending``."""
+
+        deadline = time.monotonic() + timeout
+        while True:
+            view = self.get_system_view(
+                system_id,
+                release=release,
+                occurrence=occurrence,
+                connection=connection,
+                net=net,
+                severity=severity,
+            )
+            if (view or {}).get("status") != "pending":
+                return view
+            if time.monotonic() >= deadline:
+                raise PrismError(
+                    0,
+                    "timeout",
+                    f"system {system_id} view stayed pending after {timeout:g} seconds",
+                )
+            retry_after = (view or {}).get("retryAfterSeconds")
+            delay = float(retry_after) if isinstance(retry_after, (int, float)) and retry_after > 0 else float(poll)
+            time.sleep(max(min(delay, float(poll)), 0.01))

@@ -273,6 +273,54 @@
       },
       "findings": [
         {
+          "key": "board.pcb-net-mismatch:payload/J1",
+          "code": "board.pcb-net-mismatch",
+          "severity": "error",
+          "message": "PAYLOAD J1: schematic and PCB nets disagree on pin A4 (Net-(J1-CC1) vs PCB VCC_USB_PD_IN)",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "78bcf27695c578f8"
+        },
+        {
+          "key": "board.pcb-net-mismatch:power/J1",
+          "code": "board.pcb-net-mismatch",
+          "severity": "error",
+          "message": "POWER J1: schematic and PCB nets disagree on pin A4 (Net-(J1-CC1) vs PCB VCC_USB_PD_IN)",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "5eab215104cdb78c"
+        },
+        {
+          "key": "board.pin-net-ambiguous:payload/J1",
+          "code": "board.pin-net-ambiguous",
+          "severity": "error",
+          "message": "PAYLOAD J1: ambiguous schematic nets on pin A4",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "df85cb39e7db9fc7"
+        },
+        {
+          "key": "board.pin-net-ambiguous:power/J1",
+          "code": "board.pin-net-ambiguous",
+          "severity": "error",
+          "message": "POWER J1: ambiguous schematic nets on pin A4",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "f44caa8da32256a9"
+        },
+        {
           "key": "change.available:payload:9a81e77",
           "code": "change.available",
           "severity": "info",
@@ -281,11 +329,12 @@
             "payload"
           ],
           "action": null,
-          "accepted": null
+          "accepted": null,
+          "fingerprint": "0c68745cda334628"
         }
       ],
       "counts": {
-        "error": 0,
+        "error": 4,
         "warning": 0,
         "info": 1,
         "accepted": 0

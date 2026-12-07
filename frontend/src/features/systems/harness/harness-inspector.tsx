@@ -246,6 +246,11 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           onCommit={(type) => apply({ op: "set-harness", defaults: { ...harness.defaults, type: type ?? undefined } })} />
         <LengthField label="End allowance (mm)" value={harness.defaults?.endAllowanceMm} disabled={!canEdit}
           onCommit={(mm) => apply({ op: "set-harness", defaults: { ...harness.defaults, endAllowanceMm: mm ?? undefined } })} />
+        <Field label="Bend ratio (×OD)" value={harness.defaults?.bendRatio} numeric disabled={!canEdit} placeholder="off"
+          onCommit={(ratio) => {
+            const parsed = ratio === null ? undefined : Number(ratio);
+            apply({ op: "set-harness", defaults: { ...harness.defaults, bendRatio: parsed !== undefined && parsed > 0 ? parsed : undefined } });
+          }} />
         <Heading>Wire construction</Heading>
         <WireSpecFields spec={harness.defaults?.spec} disabled={!canEdit}
           onChange={(spec) => apply({ op: "set-harness", defaults: { ...harness.defaults, spec: spec ?? undefined } })} />

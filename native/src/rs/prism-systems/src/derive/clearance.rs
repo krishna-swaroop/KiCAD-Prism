@@ -58,6 +58,20 @@ impl Aabb {
         }
     }
 
+    /// Shrink each axis by at most `d`, clamped to a quarter of its span so thin
+    /// bodies (e.g. `<= 1.0 mm` PCBs or flex circuits) never flatten or invert.
+    fn shrunk(&self, d: f64) -> Aabb {
+        let mut lo = [0.0; 3];
+        let mut hi = [0.0; 3];
+        for i in 0..3 {
+            let span = (self.hi[i] - self.lo[i]).max(0.0);
+            let inset = d.min(span * 0.25);
+            lo[i] = self.lo[i] + inset;
+            hi[i] = self.hi[i] - inset;
+        }
+        Aabb { lo, hi }
+    }
+
     fn contains(&self, p: Vec3) -> bool {
         (0..3).all(|i| p[i] > self.lo[i] && p[i] < self.hi[i])
     }
@@ -252,6 +266,35 @@ impl Lattice {
         })
     }
 
+    fn node_point(
+        &self,
+        c: [usize; 3],
+        start: [usize; 3],
+        goal: [usize; 3],
+        la: Vec3,
+        lb: Vec3,
+    ) -> Vec3 {
+        if c == start {
+            la
+        } else if c == goal {
+            lb
+        } else {
+            self.point(c)
+        }
+    }
+
+    fn step_blocked(
+        &self,
+        obstacles: &[Aabb],
+        from_pt: Vec3,
+        d: [usize; 3],
+        goal: [usize; 3],
+        to_pt: Vec3,
+    ) -> bool {
+        let cell_blocked = d != goal && obstacles.iter().any(|o| o.contains(self.point(d)));
+        cell_blocked || !clear(obstacles, from_pt, to_pt)
+    }
+
     /// A* from the point nearest `la` to the one nearest `lb`; the path with `la` and `lb` as
     /// its ends.
     fn search(
@@ -263,7 +306,6 @@ impl Lattice {
     ) -> Option<Vec<Vec3>> {
         let (start, goal) = (self.nearest(la), self.nearest(lb));
         let h = |c: [usize; 3]| (0..3).map(|i| c[i].abs_diff(goal[i])).sum::<usize>();
-        let free = |c: [usize; 3]| !obstacles.iter().any(|o| o.contains(self.point(c)));
         let mut came: HashMap<usize, usize> = HashMap::new();
         let mut cost: HashMap<usize, usize> = HashMap::from([(self.index(start), 0)]);
         let mut open = BinaryHeap::from([Reverse((h(start), 0usize, self.index(start)))]);
@@ -276,9 +318,14 @@ impl Lattice {
                 continue;
             }
             *budget = budget.checked_sub(1)?;
+            let from_pt = self.node_point(c, start, goal, la, lb);
             for d in self.neighbours(c) {
                 let (next, step) = (self.index(d), g + 1);
-                if (d != goal && !free(d)) || cost.get(&next).is_some_and(|&best| best <= step) {
+                if cost.get(&next).is_some_and(|&best| best <= step) {
+                    continue;
+                }
+                let to_pt = self.node_point(d, start, goal, la, lb);
+                if self.step_blocked(obstacles, from_pt, d, goal, to_pt) {
                     continue;
                 }
                 cost.insert(next, step);
@@ -318,7 +365,7 @@ pub(crate) fn collisions<'a>(
     let mut hit: Vec<&str> = bodies
         .iter()
         .filter(|body| {
-            let inner = body.aabb.grown(-TOUCH_MM);
+            let inner = body.aabb.shrunk(TOUCH_MM);
             points.windows(2).enumerate().any(|(i, w)| {
                 let inside = |occ: Option<&str>, at: Vec3| {
                     occ == Some(body.occ.as_str()) && inner.contains(at)
@@ -440,5 +487,65 @@ mod tests {
         {
             assert!((got - want).abs() < 1e-9, "{b:?}");
         }
+    }
+
+    #[test]
+    fn thin_and_flex_boards_detect_collisions_without_inversion() {
+        let flex = Body {
+            occ: "flex".into(),
+            aabb: Aabb {
+                lo: [-20.0, -20.0, -0.2],
+                hi: [20.0, 20.0, 0.0],
+            },
+        };
+        let thin = Body {
+            occ: "thin".into(),
+            aabb: Aabb {
+                lo: [-20.0, -20.0, -1.0],
+                hi: [20.0, 20.0, 0.0],
+            },
+        };
+        let through = [[0.0, 0.0, 5.0], [0.0, 0.0, -5.0]];
+        assert_eq!(
+            collisions(&through, std::slice::from_ref(&flex), None, None),
+            vec!["flex"]
+        );
+        assert_eq!(
+            collisions(&through, std::slice::from_ref(&thin), None, None),
+            vec!["thin"]
+        );
+        // A route passing cleanly above a flex PCB must never produce a false collision.
+        let above = [[0.0, 0.0, 0.5], [10.0, 0.0, 0.5]];
+        assert!(collisions(&above, &[flex, thin], None, None).is_empty());
+    }
+
+    #[test]
+    fn coarse_lattice_does_not_tunnel_through_thin_board() {
+        // Meter-scale assembly forces a coarse lattice pitch (> 12 mm > 1.6 mm + 2*5 mm).
+        let big = Body {
+            occ: "big".into(),
+            aabb: Aabb {
+                lo: [-500.0, -500.0, -1.6],
+                hi: [500.0, 500.0, 0.0],
+            },
+        };
+        let a = end([0.0, 0.0, 10.0], [0.0, 0.0, 1.0]);
+        let b = end([0.0, 0.0, -11.6], [0.0, 0.0, -1.0]);
+        let mut budget = EXPANSIONS;
+        let route = suggest(
+            &a,
+            &b,
+            std::slice::from_ref(&big),
+            &Network::default(),
+            &mut budget,
+        )
+        .expect("path around meter board");
+        let mut points = vec![a.at];
+        points.extend(&route);
+        points.push(b.at);
+        assert!(
+            collisions(&points, &[big], None, None).is_empty(),
+            "route must not tunnel through board: {points:?}"
+        );
     }
 }

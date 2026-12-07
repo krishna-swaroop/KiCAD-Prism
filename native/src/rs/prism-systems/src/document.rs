@@ -223,4 +223,8 @@ pub struct AcceptedFinding {
     pub note: String,
     pub by: String,
     pub at: String,
+    /// Canonical payload digest of the accepted finding; when present, acceptance only
+    /// applies while the newly derived finding has the same fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }

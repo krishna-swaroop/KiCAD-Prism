@@ -862,6 +862,7 @@ dependencies = [
  "miniz_oxide",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "unicode-casefold",
 ]
 

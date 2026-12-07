@@ -307,12 +307,15 @@ class SystemsEndToEndTests(unittest.TestCase):
         self.assertEqual(len(table), 240)
         self.assertTrue(icd.render(document, "pdf").startswith(b"%PDF"))
 
-        # A new commit on the followed top that only moves footprints: a change with nothing to review.
+        # A new commit on the followed top that moves J2 on the PCB: datumMoved flags the footprint shift on m2.
         tip = _commit(self.top_repo, FIXTURES / "mezz_top" / "F1", "top F1")
         (change,) = self.ready_view("changes")["changes"]
         self.assertEqual((change["occurrence"], change["status"], change["to"]["commit"]), ("top", "ready", tip))
-        self.assertEqual(change["interface"], {"connectorsAdded": [], "connectorsRemoved": [], "connectorsChanged": []})
-        self.assertEqual(change["connections"], [])
+        self.assertEqual(change["interface"]["connectorsAdded"], [])
+        self.assertEqual(change["interface"]["connectorsRemoved"], [])
+        self.assertEqual([(c["name"], c["datumMoved"]) for c in change["interface"]["connectorsChanged"]],
+                         [("J2", True)])
+        self.assertEqual(change["connections"], ["m2"])
         self.ops([change["accept"]])
         top = next(o for o in self.ready_view()["occurrences"] if o["id"] == "top")
         self.assertEqual(top["source"]["commit"], tip)

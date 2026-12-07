@@ -34,9 +34,10 @@ function acceptedNote(accepted: unknown): string {
   return typeof note === "string" ? note : "";
 }
 
-/** The ops that accept a finding with a note, or reopen it. */
-export function acceptFindingOps(key: string, note: string | null): Op[] {
-  return note === null ? [{ op: "unaccept-finding", key }] : [{ op: "accept-finding", key, note }];
+/** The ops that accept a finding with a note (and optional fingerprint), or reopen it. */
+export function acceptFindingOps(key: string, note: string | null, fingerprint?: string | null): Op[] {
+  if (note === null) return [{ op: "unaccept-finding", key }];
+  return [{ op: "accept-finding", key, note, ...(fingerprint ? { fingerprint } : {}) }];
 }
 
 export function NoteField({ onSubmit, onCancel }: { onSubmit: (note: string) => Promise<boolean>; onCancel: () => void }) {
@@ -104,7 +105,10 @@ export function FindingsList({ findings, canEdit = false, onSelect, onApply, ite
               ) : null}
               {editable && noting === finding.key ? (
                 <div className="mt-1 pl-4">
-                  <NoteField onSubmit={(note) => onApply(acceptFindingOps(finding.key, note))} onCancel={() => setNoting(null)} />
+                  <NoteField
+                    onSubmit={(note) => onApply(acceptFindingOps(finding.key, note, finding.fingerprint))}
+                    onCancel={() => setNoting(null)}
+                  />
                 </div>
               ) : null}
             </li>

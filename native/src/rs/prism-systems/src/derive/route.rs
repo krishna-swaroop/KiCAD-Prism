@@ -532,7 +532,7 @@ pub(crate) fn checks(
             let names: Vec<String> = r.collides.iter().map(|o| cx.name(o).to_owned()).collect();
             findings.add(
                 "harness.route-collides",
-                Severity::Info,
+                Severity::Warning,
                 &subject,
                 format!(
                     "{}: {} passes through {}",

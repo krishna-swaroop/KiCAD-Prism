@@ -264,10 +264,11 @@ fn a_patch_splits_wires_into_segments_in_two_assemblies() {
         w1["segments"][0]["to"],
         json!({ "point": "pc1", "cavity": "1" })
     );
-    assert_eq!(w1["segments"][0]["lengthMm"], 160.0);
+    // Every segment takes termination allowance at both ends (outer connector AND patch half).
+    assert_eq!(w1["segments"][0]["lengthMm"], 170.0);
     assert_eq!(w1["segments"][1]["assembly"], "h1.a2");
-    assert_eq!(w1["segments"][1]["lengthMm"], 160.0);
-    assert_eq!(w1["lengthMm"], 320.0);
+    assert_eq!(w1["segments"][1]["lengthMm"], 170.0);
+    assert_eq!(w1["lengthMm"], 340.0);
     assert_eq!(h["nodes"][1]["assemblies"], json!(["h1.a1", "h1.a2"]));
     assert!(finding(&v, "harness.patch-unset:h1").is_none());
     assert!(finding(&v, "harness.via-missing:h1").is_none());
@@ -286,8 +287,10 @@ fn the_bom_is_grouped_per_assembly() {
     assert_eq!(line("contact", "h1.a1")["quantity"], 2.0);
     assert_eq!(line("patch-plug", "h1.a1")["mpn"], "PLUG-2");
     assert_eq!(line("patch-receptacle", "h1.a2")["mpn"], "REC-2");
+    assert_eq!(line("patch-contact", "h1.a1")["quantity"], 2.0);
+    assert_eq!(line("patch-contact", "h1.a2")["quantity"], 2.0);
     let wire = line("wire", "h1.a2");
-    assert_eq!(wire["quantity"], 320.0);
+    assert_eq!(wire["quantity"], 340.0);
     assert_eq!(wire["refs"], json!(["w1.2", "w2.2"]));
     assert_eq!(wire["awg"], 26);
 }

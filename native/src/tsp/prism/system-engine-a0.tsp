@@ -47,6 +47,9 @@ enum SystemSourceStatus {
 
   /** The source cannot be read; `detail` says why. */
   failed,
+
+  /** The caller does not have permission to read this source. */
+  restricted,
 }
 
 /** Whether a view is complete. */
@@ -375,6 +378,9 @@ model SystemRelease {
 
   /** Each placed body's box in its root body frame, in the release scene's occurrence-id order; absent in releases made before they were frozen, or with no placed body. */
   bodyBoxesMm?: SystemModelBox[];
+
+  /** True when the caller is not authorized to read this release. */
+  restricted?: boolean;
 }
 
 /** A catalog part. */
@@ -445,6 +451,18 @@ model SystemPartHarness {
 
   /** A wire's or cable's outer diameter in mm, for the bend check (D56); absent when unset. */
   odMm?: float64;
+
+  /** Whether a cable has a shield; absent when unset. */
+  shielded?: boolean;
+
+  /** Minimum bundle diameter a covering fits, in mm; absent when unset. */
+  diameterMinMm?: float64;
+
+  /** Maximum bundle diameter a covering fits, in mm; absent when unset. */
+  diameterMaxMm?: float64;
+
+  /** Heat-shrink recovery ratio; absent when unset. */
+  shrinkRatio?: float64;
 }
 
 /** One device connector pin. */
@@ -1094,6 +1112,9 @@ model SystemFinding {
 
   /** Its acceptance; null when open. */
   accepted: SystemAcceptance | null;
+
+  /** SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change. */
+  fingerprint?: string;
 }
 
 /** Open findings per severity, and how many are accepted. */
@@ -1509,6 +1530,15 @@ model SystemMpnChange {
   to: string | null;
 }
 
+/** A connector boolean attribute changed (such as DNP). */
+model SystemBoolChange {
+  /** Before. */
+  from: boolean;
+
+  /** After. */
+  to: boolean;
+}
+
 /** What changed on a kept connector. */
 model SystemConnectorChange {
   /** The connector. */
@@ -1526,8 +1556,14 @@ model SystemConnectorChange {
   /** Nets changed, sorted by pin. */
   netsChanged: SystemPinChange[];
 
+  /** Electrical pin types changed, sorted by pin. */
+  pinTypesChanged?: SystemPinChange[];
+
   /** The MPN change; null when it is the same. */
   mpnChanged: SystemMpnChange | null;
+
+  /** The DNP flag change; null when it is the same. */
+  dnpChanged?: SystemBoolChange | null;
 
   /** Whether the datum or a pad moved. */
   datumMoved: boolean;
@@ -1588,6 +1624,9 @@ model SystemChange {
 
   /** Exports on changed or removed connectors, sorted. */
   exports: string[];
+
+  /** Harnesses ending on changed or removed connectors, sorted. */
+  harnesses?: string[];
 
   /** What accepting does to the view. */
   delta: SystemDelta;
