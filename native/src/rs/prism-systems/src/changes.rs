@@ -33,6 +33,13 @@ pub struct MpnChange {
     pub to: Option<String>,
 }
 
+/// A boolean connector attribute changed (e.g. DNP status).
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct BoolChange {
+    pub from: bool,
+    pub to: bool,
+}
+
 /// What changed on a kept connector.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +49,11 @@ pub struct ConnectorChange {
     pub pins_removed: Vec<String>,
     pub pins_renamed: Vec<PinChange>,
     pub nets_changed: Vec<PinChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pin_types_changed: Vec<PinChange>,
     pub mpn_changed: Option<MpnChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dnp_changed: Option<BoolChange>,
     pub datum_moved: bool,
 }
 
@@ -75,6 +86,8 @@ pub struct Change {
     pub detail: Option<String>,
     pub interface: InterfaceDiff,
     pub connections: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub harnesses: Vec<String>,
     pub exports: Vec<String>,
     pub delta: Delta,
     pub accept: Accept,
@@ -119,6 +132,20 @@ fn pads_moved(a: &Connector, b: &Connector) -> bool {
         .any(|(p, q)| (p.1 - q.1).hypot(p.2 - q.2) > MOVE_TOLERANCE_MM)
 }
 
+fn placement_moved(
+    a: Option<crate::connector::Placement>,
+    b: Option<crate::connector::Placement>,
+) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            (a.position[0] - b.position[0]).hypot(a.position[1] - b.position[1]) > MOVE_TOLERANCE_MM
+                || (a.rotation_deg - b.rotation_deg).abs() > 1e-4
+                || a.bottom != b.bottom
+        }
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
 fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
     let (pins_a, pins_b) = (pins(a), pins(b));
     let common: Vec<&str> = pins_a
@@ -152,19 +179,27 @@ fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
             .collect(),
         pins_renamed: changed(|p| &p.name),
         nets_changed: changed(|p| &p.net),
+        pin_types_changed: changed(|p| &p.kind),
         mpn_changed: (mpn(a) != mpn(b)).then(|| MpnChange {
             from: a.mpn.clone(),
             to: b.mpn.clone(),
         }),
+        dnp_changed: (a.dnp != b.dnp).then_some(BoolChange {
+            from: a.dnp,
+            to: b.dnp,
+        }),
         datum_moved: datum_moved(a.datum.as_ref(), b.datum.as_ref())
             || datum_moved(a.body_datum.as_ref(), b.body_datum.as_ref())
-            || pads_moved(a, b),
+            || pads_moved(a, b)
+            || placement_moved(a.placement, b.placement),
     };
     let any = !(entry.pins_added.is_empty()
         && entry.pins_removed.is_empty()
         && entry.pins_renamed.is_empty()
-        && entry.nets_changed.is_empty());
-    (any || entry.mpn_changed.is_some() || entry.datum_moved).then_some(entry)
+        && entry.nets_changed.is_empty()
+        && entry.pin_types_changed.is_empty());
+    (any || entry.mpn_changed.is_some() || entry.dnp_changed.is_some() || entry.datum_moved)
+        .then_some(entry)
 }
 
 /// The connector differences between two interfaces of one occurrence.
@@ -239,6 +274,17 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             .filter(|c| on(&c.a) || on(&c.b))
             .map(|c| c.id.clone())
             .collect();
+        let harnesses: BTreeSet<String> = document
+            .harnesses
+            .iter()
+            .filter(|h| {
+                h.ends.iter().any(|e| {
+                    e.bound()
+                        .is_some_and(|(o, c)| o == occ_id.as_str() && touched.contains(c))
+                })
+            })
+            .map(|h| h.id.clone())
+            .collect();
         let exports: BTreeSet<String> = document
             .exports
             .iter()
@@ -268,6 +314,7 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             detail: source.and_then(|s| s.detail.clone()),
             interface: diff,
             connections: connections.into_iter().collect(),
+            harnesses: harnesses.into_iter().collect(),
             exports: exports.into_iter().collect(),
             delta: delta(&before, &after, status.as_str()),
             accept: Accept {

@@ -61,8 +61,8 @@ def _show(client: Client, args: argparse.Namespace) -> int:
 def _view(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
-    view = client.get_system_view(args.system, occurrence=args.occurrence, connection=args.mate, net=args.net,
-                                  severity=args.findings) or {}
+    view = client.get_system_view(args.system, release=args.release, occurrence=args.occurrence, connection=args.mate,
+                                  net=args.net, severity=args.findings) or {}
     if args.json:
         _print_json(view)
         return 0
@@ -102,15 +102,34 @@ def _parts(client: Client, args: argparse.Namespace) -> int:
 def _trace(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
-    trace = client.trace_system_net(args.system, pin=args.pin) or {}
+    trace = client.trace_system_net(args.system, pin=args.pin, release=args.release) or {}
     if args.json:
         _print_json(trace)
         return 0
     net = trace.get("net") or {}
     print(net.get("label") or "not mated")
-    _table(["OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET"],
-           ([m["occurrence"], m["conn"], m["number"], m.get("name") or "", m.get("net") or ""]
-            for m in trace.get("members") or []))
+    hops = trace.get("hops") or []
+    if hops:
+        def occ_label(h: dict[str, Any]) -> str:
+            path = h.get("path") or []
+            base = h.get("occurrence") or h.get("occ") or ""
+            return " / ".join([*path, base]) if path else base
+
+        def via_label(h: dict[str, Any]) -> str:
+            via = h.get("via") or {}
+            kind = via.get("kind") or ""
+            label = via.get("label") or via.get("id") or ""
+            return f"{kind}: {label}" if label and label != kind else kind
+
+        _table(["#", "OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET", "VIA", "FROM"],
+               ([str(i), occ_label(h), h.get("conn") or "", h.get("number") or "",
+                 h.get("name") or "", h.get("net") or "", via_label(h),
+                 "" if h.get("from") is None else str(h["from"])]
+                for i, h in enumerate(hops)))
+    else:
+        _table(["OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET"],
+               ([m["occurrence"], m["conn"], m["number"], m.get("name") or "", m.get("net") or ""]
+                for m in trace.get("members") or []))
     return 0
 
 
@@ -206,6 +225,16 @@ def _delete(client: Client, args: argparse.Namespace) -> int:
 def _releases(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
+    if args.number is not None:
+        detail = client.get_system_release(args.system, args.number) or {}
+        if args.json:
+            _print_json(detail)
+            return 0
+        _table(["RELEASE", "LABEL", "REVISION", "EXPORTS", "CONTAINS", "BY", "AT"],
+               [[str(detail.get("number", "")), detail.get("label", ""), str(detail.get("revision") or ""),
+                 str(len(detail.get("exports") or [])), ", ".join(detail.get("contains") or []),
+                 detail.get("releasedBy", ""), detail.get("releasedAt", "")]])
+        return 0
     page = client.list_system_releases(args.system) or {}
     if args.json:
         _print_json(page)
@@ -472,6 +501,7 @@ def register(commands: Any) -> None:
 
     view = actions.add_parser("view", help="The derived view: mates, pin mapping, system nets, findings")
     view.add_argument("system", help="system id")
+    view.add_argument("--release", type=int, help="a frozen release number (default: working revision)")
     view.add_argument("--occurrence", help="only this occurrence")
     view.add_argument("--mate", help="only this connection, with its pin table")
     view.add_argument("--net", help="only this system net (id or name)")
@@ -514,6 +544,7 @@ def register(commands: Any) -> None:
     trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
     trace.add_argument("system", help="system id")
     trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")
+    trace.add_argument("--release", type=int, help="a frozen release number (default: working revision)")
     trace.add_argument("--json", action="store_true", help="print the raw JSON")
     trace.set_defaults(handler=_trace)
 
@@ -566,8 +597,9 @@ def register(commands: Any) -> None:
     delete.add_argument("--revision", type=int, help="the revision you read (default: the current one)")
     delete.set_defaults(handler=_delete)
 
-    releases = actions.add_parser("releases", help="A system's releases, newest first")
+    releases = actions.add_parser("releases", help="A system's releases, newest first (or one frozen release)")
     releases.add_argument("system", help="system id")
+    releases.add_argument("--number", type=int, help="read one frozen release snapshot")
     releases.add_argument("--json", action="store_true", help="print the raw JSON")
     releases.set_defaults(handler=_releases)
     parents = actions.add_parser("parents", help="The systems that place a system as a package")
@@ -589,10 +621,10 @@ def register(commands: Any) -> None:
     addables.add_argument("--json", action="store_true", help="print the raw JSON")
     addables.set_defaults(handler=_addables)
 
-    icd = actions.add_parser("icd", help="The interface control document: PDF, or CSV pin rows")
+    icd = actions.add_parser("icd", help="The interface control document: PDF, CSV, or JSON")
     icd.add_argument("system", help="system id")
     icd.add_argument("--release", type=int, help="a release number (default: the current revision)")
-    icd.add_argument("--format", choices=("pdf", "csv"), default="pdf")
+    icd.add_argument("--format", choices=("pdf", "csv", "json"), default="pdf")
     icd.add_argument("--revision", type=int, help="the revision you reviewed (default: the current one)")
     icd.add_argument("--wait", action="store_true", help="wait for the job and download the file")
     icd.add_argument("--out", help="where to write it (implies --wait; default: <system>-icd.<format>)")

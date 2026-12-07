@@ -1,6 +1,7 @@
 //! The harness BOM (D39): parts per assembly, wire by type, gauge and colour, and jacketed
 //! cables (F7) by length.
 
+use super::super::Context;
 use crate::harness::{Harness, HarnessEnd};
 use crate::out::{BomLine, BundleOut, HarnessEndOut, HarnessNodeOut, WireOut};
 use std::collections::BTreeMap;
@@ -72,6 +73,7 @@ fn tally(lines: &mut Vec<BomLine>, item: Item) {
 /// (its own part, else the end's), patch halves (the plug on the first side), wire by type,
 /// gauge and colour in millimetres, and coverings by bundle length.
 pub(super) fn bom(
+    cx: &Context<'_>,
     h: &Harness,
     ends: &[HarnessEndOut],
     nodes: &[HarnessNodeOut],
@@ -93,6 +95,20 @@ pub(super) fn bom(
     }
     for n in nodes.iter().filter(|n| n.kind == "patch") {
         let side = |i: usize| n.assemblies.get(i).cloned();
+        let contact_for = |housing: Option<&str>| -> Option<String> {
+            let family = cx
+                .catalog
+                .by_mpn(housing?)?
+                .harness
+                .as_ref()?
+                .contact_family
+                .as_deref()?;
+            cx.catalog
+                .contacts
+                .get(&family.trim().to_lowercase())
+                .and_then(|list| list.first())
+                .cloned()
+        };
         tally(
             &mut lines,
             Item::part(side(0), "patch-plug", n.plug.clone(), 1.0, &n.id),
@@ -107,6 +123,29 @@ pub(super) fn bom(
                 &n.id,
             ),
         );
+        if n.used > 0 {
+            let qty = n.used as f64;
+            tally(
+                &mut lines,
+                Item::part(
+                    side(0),
+                    "patch-contact",
+                    contact_for(n.plug.as_deref()),
+                    qty,
+                    &n.id,
+                ),
+            );
+            tally(
+                &mut lines,
+                Item::part(
+                    side(1),
+                    "patch-contact",
+                    contact_for(n.receptacle.as_deref()),
+                    qty,
+                    &n.id,
+                ),
+            );
+        }
     }
     let jacketed = |w: &WireOut| w.cable.as_ref().is_some_and(|c| c.jacket);
     for w in wires.iter().filter(|w| !jacketed(w)) {

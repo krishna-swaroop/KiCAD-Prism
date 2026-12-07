@@ -223,11 +223,15 @@ def _v1(url: str) -> str:
     return url.replace("/api/", "/api/v1/", 1) if url.startswith("/api/") and not url.startswith("/api/v1/") else url
 
 
-def read_board_model(project_id: str, commit: str, *, requested_by: str = "") -> dict[str, Any]:
+def read_board_model(project_id: str, commit: str, *, requested_by: str = "", role: Any = None) -> dict[str, Any]:
     """A board's parts GLB from its design bundle, as the board 3D tab reads it (queues the build if needed)."""
     import json
 
     from app.services import viewer_3d_bundle
+    from app.systems.engine import _is_board_visible
+
+    if role is not None and not _is_board_visible(role, project_id):
+        return {"status": "none"}
 
     status = viewer_3d_bundle.status(project_id, commit, requested_by=requested_by)
     if status["status"] == "building" or status.get("readiness", {}).get("stage") == "board-ready":
@@ -280,10 +284,13 @@ def read_device_model(component_id: str, revision_id: str, *, requested_by: str 
     return {"status": "none"}
 
 
-def read_release_scene(system_id: str, number: int) -> dict[str, Any] | None:
+def read_release_scene(system_id: str, number: int, *, role: Any = None) -> dict[str, Any] | None:
     """A release's frozen scene and its exact sources; None when there is no such release."""
     from app.services.workspace_connection import connect
+    from app.systems.engine import _is_system_visible
 
+    if role is not None and not _is_system_visible(role, system_id):
+        return None
     with connect() as conn:
         row = conn.execute("SELECT document, scene, resolved FROM ws_system_releases "
                            "WHERE system_id = %s AND number = %s", (system_id, number)).fetchone()
@@ -294,10 +301,10 @@ def read_release_scene(system_id: str, number: int) -> dict[str, Any] | None:
             "occurrences": [{**o, "name": names.get(str(o["id"])) or o["id"]} for o in row["resolved"] or []]}
 
 
-def default_builder(requested_by: str = "") -> SceneBuilder:
-    return SceneBuilder(read_board=lambda p, c: read_board_model(p, c, requested_by=requested_by),
+def default_builder(requested_by: str = "", *, role: Any = None) -> SceneBuilder:
+    return SceneBuilder(read_board=lambda p, c: read_board_model(p, c, requested_by=requested_by, role=role),
                         read_device=lambda c, r: read_device_model(c, r, requested_by=requested_by),
-                        read_release_scene=read_release_scene)
+                        read_release_scene=lambda s, n: read_release_scene(s, n, role=role))
 
 
 __all__ = ["SceneBuilder", "apply", "board_to_body", "board_top_plane_mm", "build", "default_builder",

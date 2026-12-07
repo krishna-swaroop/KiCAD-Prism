@@ -66,9 +66,10 @@ def run_job(context: Any) -> Any:
     payload = context.payload
     system_id, harness_id = str(payload["system_id"]), str(payload["harness_id"])
     release = payload.get("release")
-    with workspace_connection() as conn:
-        document = (icd_job.of_release(conn, system_id, int(release)) if release is not None
-                    else icd_job.of_revision(conn, system_id, int(payload["revision"])))
+    document = icd_job.load_document(
+        system_id, int(release) if release is not None else None, int(payload["revision"]),
+        connect=workspace_connection,
+    )
     try:
         h = harness_docs.harness(document.view, harness_id)
     except harness_docs.HarnessNotFound as missing:

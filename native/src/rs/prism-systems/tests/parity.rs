@@ -52,8 +52,24 @@ const REGROUPED: [&str; 3] = [
     "mate.one-side-unconnected",
 ];
 
+/// Findings introduced after the Python parity snapshot was frozen (e.g. board safety checks
+/// that flag synthetic test fixtures where schematic `nets` were edited without `pcbNets`).
+const POST_PARITY_FINDINGS: [&str; 3] = [
+    "board.pcb-net-mismatch",
+    "board.pin-net-ambiguous",
+    "conn.dnp-used",
+];
+
 fn is_regrouped(text: &str) -> bool {
     REGROUPED.iter().any(|code| text.starts_with(code))
+}
+
+fn is_post_parity_finding(value: &Value) -> bool {
+    value
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| value.as_str())
+        .is_some_and(|code| POST_PARITY_FINDINGS.iter().any(|p| code.starts_with(p)))
 }
 
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
@@ -61,14 +77,24 @@ fn is_regrouped(text: &str) -> bool {
 /// when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     let new_null = (["action", "mapping"].contains(&key) && value.is_null())
-        || ["unpaired", "subportSuggestions", "suggestions", "path"].contains(&key);
+        || [
+            "unpaired",
+            "subportSuggestions",
+            "suggestions",
+            "path",
+            "fingerprint",
+        ]
+        .contains(&key);
     let counts =
         key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
     !new_null && !(regrouped && counts)
 }
 
-/// Whether an item stays: when regrouped, not a regrouped finding or key.
+/// Whether an item stays: when regrouped, not a regrouped finding or key; never a post-parity finding.
 fn kept_item(value: &Value, regrouped: bool) -> bool {
+    if is_post_parity_finding(value) {
+        return false;
+    }
     let found = value
         .get("code")
         .and_then(Value::as_str)

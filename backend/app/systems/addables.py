@@ -40,17 +40,21 @@ def _projects(conn: Any, role: Role, query: str, limit: int) -> list[dict[str, A
 def _releases(conn: Any, role: Role, query: str, limit: int, system: Optional[str]) -> list[dict[str, Any]]:
     return conn.execute(
         f"""
-        SELECT DISTINCT ON (s.id) s.id, s.name, r.number, r.label
-        FROM ws_systems s
-        LEFT JOIN ws_system_releases r ON r.system_id = s.id
-        LEFT JOIN ws_folders f ON f.id = s.folder_id
-        WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
-          AND lower(s.name) LIKE %(q)s
-          AND (%(system)s::text IS NULL OR (s.id <> %(system)s AND NOT %(system)s = ANY(coalesce(r.contains, '{{}}'))))
-        ORDER BY s.id, r.number DESC NULLS LAST
+        SELECT id, name, number, label FROM (
+            SELECT DISTINCT ON (s.id) s.id, s.name, r.number, r.label
+            FROM ws_systems s
+            LEFT JOIN ws_system_releases r ON r.system_id = s.id
+            LEFT JOIN ws_folders f ON f.id = s.folder_id
+            WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql("f")}
+              AND lower(s.name) LIKE %(q)s
+              AND (%(system)s::text IS NULL OR (s.id <> %(system)s AND NOT %(system)s = ANY(coalesce(r.contains, '{{}}'))))
+            ORDER BY s.id, r.number DESC NULLS LAST
+        ) latest
+        ORDER BY lower(name), id
+        LIMIT %(limit)s
         """,
-        {"q": _like(query), "system": system, **policy.folder_visibility_params(role)},
-    ).fetchall()[:limit]
+        {"q": _like(query), "system": system, "limit": limit, **policy.folder_visibility_params(role)},
+    ).fetchall()
 
 
 def search(role: Role, query: str = "", *, system: Optional[str] = None, limit: int = 20, devices: bool = True,

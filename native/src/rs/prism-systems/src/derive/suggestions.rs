@@ -42,6 +42,12 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                 (c.b.occ.as_str(), c.b.conn.as_str()),
             ]
         })
+        .chain(
+            cx.document
+                .harnesses
+                .iter()
+                .flat_map(|h| h.ends.iter().filter_map(crate::harness::HarnessEnd::bound)),
+        )
         .collect();
     let free: Vec<Free<'_>> = cx
         .document

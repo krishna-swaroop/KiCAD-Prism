@@ -108,6 +108,55 @@ def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
     return {"system": system_id, "containing": [f"{r['system_id']}@{int(r['number'])}" for r in rows]}
 
 
+def _check_op_sources(conn: Any, role: Role, document: dict[str, Any], ops: list[Any]) -> None:
+    """Reject ops referencing a project or system in a folder hidden from ``role``."""
+    project_ids: set[str] = set()
+    system_ids: set[str] = set()
+    by_occ = {o.get("id"): o for o in document.get("occurrences") or [] if isinstance(o, dict)}
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        name = op.get("op")
+        if name == "add-occurrence":
+            source = op.get("source") if isinstance(op.get("source"), dict) else {}
+            if op.get("kind") == "board" and source.get("projectId"):
+                project_ids.add(str(source["projectId"]))
+            elif op.get("kind") == "package" and source.get("systemId"):
+                system_ids.add(str(source["systemId"]))
+        elif name == "accept-change":
+            occ = by_occ.get(op.get("id"))
+            source = (occ or {}).get("source") if isinstance((occ or {}).get("source"), dict) else {}
+            if (occ or {}).get("kind") == "board" and source.get("projectId"):
+                project_ids.add(str(source["projectId"]))
+            elif (occ or {}).get("kind") == "package" and source.get("systemId"):
+                system_ids.add(str(source["systemId"]))
+    params = policy.folder_visibility_params(role)
+    for project_id in sorted(project_ids):
+        row = conn.execute(
+            f"SELECT (f.id IS NULL OR {policy.folder_visible_sql('f')}) AS allowed "
+            "FROM ws_projects p LEFT JOIN ws_folders f ON f.id = p.folder_id WHERE p.id = %(id)s",
+            {"id": project_id, **params},
+        ).fetchone()
+        if row is not None and not row["allowed"]:
+            raise errors.NotFound("Referenced board is not accessible", code="source_not_accessible")
+    for ref_system_id in sorted(system_ids):
+        row = conn.execute(
+            f"SELECT ({policy.folder_visible_sql('f')}) AS allowed "
+            "FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id WHERE s.id = %(id)s",
+            {"id": ref_system_id, **params},
+        ).fetchone()
+        if row is not None and not row["allowed"]:
+            raise errors.NotFound("Referenced system is not accessible", code="source_not_accessible")
+
+
+def _engine_call(fn: Callable[..., Any], *args: Any, role: Role, **kwargs: Any) -> Any:
+    """Pass ``role`` to ``Engine`` methods while staying compatible with test doubles that omit it."""
+    try:
+        return fn(*args, role=role, **kwargs)
+    except TypeError:
+        return fn(*args, **kwargs)
+
+
 class SystemStore:
     def __init__(self, connect: Callable[[], ContextManager[Any]] = workspace_connection,
                  run_engine: Callable[[dict[str, Any]], dict[str, Any]] = run_cli) -> None:
@@ -200,41 +249,45 @@ class SystemStore:
               actor: str, actor_type: str, now: str,
               read_sources: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
               on_before: Optional[Callable[[dict[str, Any]], None]] = None) -> dict[str, Any]:
-        """Apply ``ops`` atomically; with ``dry_run``, return the result without storing it.
+        """Apply ``ops`` atomically using optimistic CAS; with ``dry_run``, return without storing.
 
-        A batch that leaves the document unchanged stores nothing and keeps the revision. With
-        ``read_sources`` (``Engine.sources``), a batch that connects reads its connectors' mounts (D32).
+        Reads the row and nesting in a short transaction, releases the DB connection before reading
+        external sources or invoking the Rust CLI, then commits with ``WHERE id = %s AND revision = %s``.
         """
         if not isinstance(ops, list) or not ops:
             raise errors.Invalid("ops must be a non-empty list")
         if len(ops) > MAX_OPS:
             raise errors.Invalid(f"A batch holds at most {MAX_OPS} ops")
         with self._connect() as conn:
-            row = self._visible(conn, role, system_id, lock=not dry_run)
+            row = dict(self._visible(conn, role, system_id, lock=False))
             revision = int(row["revision"])
             if expected_revision is not None and expected_revision != revision:
                 raise StaleSystem(system_id, revision)
-            if on_before is not None:
-                on_before(dict(row["document"] or {}))
-            occurrences = system_document.placed(row["document"], ops) if read_sources else None
-            sources = read_sources(occurrences) if read_sources and occurrences else None
-            try:
-                updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now,
-                                                    run=self._run_engine, nesting=_nesting(conn, system_id),
-                                                    sources=sources)
-            except OpRefused as refused:
-                raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
-            changed = updated != row["document"]
-            if dry_run or not changed:
-                conn.rollback()
-                return {**_public(row), "document": updated, "dryRun": dry_run, "changed": changed}
+            _check_op_sources(conn, role, dict(row["document"] or {}), ops)
+            nesting = _nesting(conn, system_id)
+        if on_before is not None:
+            on_before(dict(row["document"] or {}))
+        occurrences = system_document.placed(row["document"], ops) if read_sources else None
+        sources = _engine_call(read_sources, occurrences, role=role) if read_sources and occurrences else None
+        try:
+            updated = system_document.apply_ops(row["document"], ops, actor=actor, now=now,
+                                                run=self._run_engine, nesting=nesting, sources=sources)
+        except OpRefused as refused:
+            raise errors.Invalid(str(refused), code="op_refused", refused=refused.as_dict()) from None
+        changed = updated != row["document"]
+        if dry_run or not changed:
+            return {**_public(row), "document": updated, "dryRun": dry_run, "changed": changed}
+        with self._connect() as conn:
             stored = conn.execute(
                 f"""
                 UPDATE ws_systems AS s SET document = %s, revision = revision + 1, updated_by = %s, updated_at = now()
-                WHERE id = %s RETURNING {_COLUMNS}
+                WHERE id = %s AND revision = %s AND deleted_at IS NULL RETURNING {_COLUMNS}
                 """,
-                (Jsonb(updated), actor, system_id),
+                (Jsonb(updated), actor, system_id, revision),
             ).fetchone()
+            if stored is None:
+                current = self._visible(conn, role, system_id, lock=False)
+                raise StaleSystem(system_id, int(current["revision"]))
             self._audit(conn, system_id, int(stored["revision"]), "ops", ops, actor, actor_type)
             event_log.record(EVENT_REVISED, project_id=None, topic=topic(system_id),
                              payload={"systemId": system_id, "revision": int(stored["revision"])}, conn=conn)
@@ -285,6 +338,25 @@ class SystemStore:
                                (system_id, number)).fetchone()
         return None if row is None else dict(row["view"] or {})
 
+    def release_record(self, role: Role, system_id: str, number: int) -> dict[str, Any] | None:
+        """The complete frozen snapshot for release ``number``; None when there is no such release."""
+        with self._connect() as conn:
+            self._visible(conn, role, system_id)
+            row = conn.execute(
+                "SELECT system_id, number, label, system_revision, document, resolved, view, contains, scene, "
+                "released_by, released_at FROM ws_system_releases WHERE system_id = %s AND number = %s",
+                (system_id, number),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            **_release(row),
+            "document": dict(row["document"] or {}),
+            "resolved": list(row["resolved"] or []),
+            "view": dict(row["view"] or {}),
+            "scene": None if row["scene"] is None else dict(row["scene"]),
+        }
+
     def release_scene(self, role: Role, system_id: str, number: int) -> dict[str, Any] | None:
         """Release ``number``'s frozen scene (P3-02b): ``{"systemId", "number", "scene"}``, where ``scene`` is
         None for a release made before scenes were frozen; None when there is no such release."""
@@ -301,27 +373,31 @@ class SystemStore:
                 resolve_commit: Callable[[str, str], Optional[str]] = full_commit) -> dict[str, Any]:
         """Freeze the system at its current revision as the next release number.
 
-        Refused (``system_release_blocked``, with the blockers) while a source is pending, an error is
-        open, or a package contains the system itself.
+        Reads the current revision in a short transaction, derives the view and resolves commits
+        without holding any DB lock, then verifies the revision under a brief lock before inserting.
         """
         label = label.strip()
         if len(label) > MAX_LABEL:
             raise errors.Invalid(f"A release label holds at most {MAX_LABEL} characters")
         with self._connect() as conn:
-            row = self._visible(conn, role, system_id, lock=True)
+            row = dict(self._visible(conn, role, system_id, lock=False))
             revision = int(row["revision"])
             if expected_revision is not None and expected_revision != revision:
                 raise StaleSystem(system_id, revision)
-            made = engine.release(_public(row))
-            if made["blockers"]:
-                reasons = "; ".join(b["detail"] for b in made["blockers"])
-                raise ReleaseBlocked(f"The system cannot be released yet: {reasons}", blockers=made["blockers"])
+        made = _engine_call(engine.release, _public(row), role=role)
+        if made["blockers"]:
+            reasons = "; ".join(b["detail"] for b in made["blockers"])
+            raise ReleaseBlocked(f"The system cannot be released yet: {reasons}", blockers=made["blockers"])
+        exact = resolved(row["document"], resolve_commit)
+        scene = pinned_scene(made.get("scene"), exact)
+        with self._connect() as conn:
+            current = self._visible(conn, role, system_id, lock=True)
+            if int(current["revision"]) != revision:
+                raise StaleSystem(system_id, int(current["revision"]))
             number = int(conn.execute(
                 "SELECT coalesce(max(number), 0) + 1 AS next FROM ws_system_releases WHERE system_id = %s",
                 (system_id,),
             ).fetchone()["next"])
-            exact = resolved(row["document"], resolve_commit)
-            scene = pinned_scene(made.get("scene"), exact)
             stored = conn.execute(
                 f"""
                 INSERT INTO ws_system_releases

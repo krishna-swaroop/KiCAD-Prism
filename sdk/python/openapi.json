@@ -39732,7 +39732,8 @@
             "default": "pdf",
             "enum": [
               "pdf",
-              "csv"
+              "csv",
+              "json"
             ],
             "title": "Format",
             "type": "string"
@@ -40635,6 +40636,109 @@
           }
         },
         "title": "SystemReleaseCreate",
+        "type": "object"
+      },
+      "SystemReleaseDetail": {
+        "description": "A frozen release with its full snapshot: document, exact sources, derived view, and frozen scene.",
+        "properties": {
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contains",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "exports": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "releasedAt": {
+            "title": "Releasedat",
+            "type": "string"
+          },
+          "releasedBy": {
+            "title": "Releasedby",
+            "type": "string"
+          },
+          "resolved": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Resolved",
+            "type": "array"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          },
+          "view": {
+            "additionalProperties": true,
+            "title": "View",
+            "type": "object"
+          }
+        },
+        "required": [
+          "systemId",
+          "number",
+          "label",
+          "revision",
+          "contains",
+          "exports",
+          "counts",
+          "releasedBy",
+          "releasedAt",
+          "document",
+          "resolved",
+          "view"
+        ],
+        "title": "SystemReleaseDetail",
         "type": "object"
       },
       "SystemReleasePage": {
@@ -72239,7 +72343,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Queue a system's interface control document (PDF or CSV)",
+        "summary": "Queue a system's interface control document (PDF, CSV, or JSON)",
         "tags": [
           "systems"
         ]
@@ -72513,6 +72617,60 @@
         ]
       }
     },
+    "/api/v1/systems/{system_id}/releases/{number}": {
+      "get": {
+        "operationId": "get_system_release",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemReleaseDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system or release."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a frozen system release snapshot",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
     "/api/v1/systems/{system_id}/scene": {
       "get": {
         "operationId": "get_system_scene",
@@ -72605,6 +72763,25 @@
               "title": "Pin",
               "type": "string"
             }
+          },
+          {
+            "description": "A frozen release number; absent for working revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A frozen release number; absent for working revision.",
+              "title": "Release"
+            }
           }
         ],
         "responses": {
@@ -72646,6 +72823,25 @@
             "schema": {
               "title": "System Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A frozen release number; absent for working revision.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A frozen release number; absent for working revision.",
+              "title": "Release"
             }
           },
           {
