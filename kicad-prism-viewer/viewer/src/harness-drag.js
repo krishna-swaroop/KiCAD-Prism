@@ -146,6 +146,36 @@ function distanceToSegment(p, a, b) {
   return Math.hypot(ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]);
 }
 
+function closestOnSegment(p, a, b) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const len2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  const t = len2 > 1e-12 ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2)) : 0;
+  const pt = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+  return { pt, d: Math.hypot(p[0] - pt[0], p[1] - pt[1], p[2] - pt[2]) };
+}
+
+/**
+ * Magnetic snap-to-trunk (default 8 mm): projects `pointMm` onto the nearest point
+ * along any pathway or neighboring harness trunk polyline; returns `{pointMm, trunkId, distanceMm}`
+ * when within `thresholdMm`, else null.
+ */
+export function snapToNearestTrunk(pointMm, trunks, thresholdMm = 8) {
+  if (!Array.isArray(pointMm) || !Array.isArray(trunks) || !(thresholdMm > 0)) return null;
+  let best = null;
+  for (const trunk of trunks) {
+    const pts = trunk?.points;
+    if (!Array.isArray(pts) || pts.length < 2) continue;
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const { pt, d } = closestOnSegment(pointMm, pts[i], pts[i + 1]);
+      if (d <= thresholdMm && (!best || d < best.distanceMm)) {
+        best = { pointMm: pt, trunkId: String(trunk.id ?? ""), distanceMm: d };
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * The control path (`segment.pathMm`: anchors and waypoints) as the drop will store it,
  * or null when this drag leaves the segment alone or it has no path. A waypoint moves; a

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag } from "./harness-drag.js";
+import { advanceHarnessDrag, beginHarnessDrag, dragLiveMetrics, previewHarnesses, settleHarnessDrag, snapToNearestTrunk } from "./harness-drag.js";
 import { tubePathMetrics, tubeSamples } from "./tube-path.js";
 
 const basis = { right: [1, 0, 0], up: [0, 0, 1] };
@@ -118,4 +118,17 @@ test("tubePathMetrics and dragLiveMetrics detect tight MBR bend violations", () 
   const live = dragLiveMetrics(harnesses, { harness: "h1", target: { kind: "waypoint", id: "b1:0" }, fromMm: [10, 0, 0], pointMm: [10, 0, 0], moved: true });
   assert.equal(live.violations, 1);
   assert.ok(live.lengthMm > 15);
+});
+
+test("snapToNearestTrunk magnetically snaps points within 8mm onto the closest trunk segment", () => {
+  const trunks = [
+    { id: "p-spine", points: [[0, 20, 10], [100, 20, 10]] },
+    { id: "h2/b1", points: [[0, 60, 10], [100, 60, 10]] },
+  ];
+  const hit = snapToNearestTrunk([45, 25, 10], trunks, 8);
+  assert.ok(hit);
+  assert.equal(hit.trunkId, "p-spine");
+  assert.deepEqual(hit.pointMm, [45, 20, 10]);
+  assert.ok(Math.abs(hit.distanceMm - 5) < 1e-9);
+  assert.equal(snapToNearestTrunk([45, 35, 10], trunks, 8), null);
 });

@@ -7,18 +7,26 @@ import type {
   PrismSystemHarnessRoutePointDetail, PrismSystemHarnessSelectDetail, PrismSystemSceneMoveState,
 } from "@/types/prism-semantic-viewer";
 
-import type { SystemRecord, SystemScene, SystemView } from "../api";
+import type { Point3, SystemRecord, SystemScene, SystemView } from "../api";
 import { quatToFree } from "./pose";
-import { appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, moveWaypointOps, removeWaypointOps } from "./route-edit";
-import { parseWaypoint, PATHWAYS, sheetOccurrence, waypointId } from "./scene-descriptor";
+import {
+  appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, movePathwayVertexOps, moveWaypointOps,
+  removePathwayVertexOps, removeWaypointOps,
+} from "./route-edit";
+import { AIRWIRES, parseWaypoint, PATHWAYS, sheetOccurrence, waypointId } from "./scene-descriptor";
 
 type Op = Record<string, unknown>;
 type Vec = [number, number, number];
 
-/** The ops for a finished route drag; [] when it changes nothing. */
+/** The ops for a finished route or pathway drag; [] when it changes nothing. */
 function dragOps(record: SystemRecord, view: SystemView | undefined, detail: PrismSystemHarnessDragDetail): Op[] {
-  const harness = (record.document.harnesses ?? []).find((h) => h.id === detail.harness);
   const to = detail.pointMm as Vec;
+  if (detail.harness === PATHWAYS) {
+    if (detail.target.kind !== "waypoint" || detail.target.id.startsWith("@sketch")) return [];
+    const at = parseWaypoint(detail.target.id);
+    return at ? movePathwayVertexOps(record.document.pathways, at.bundle, at.index, to) : [];
+  }
+  const harness = (record.document.harnesses ?? []).find((h) => h.id === detail.harness);
   if (detail.target.kind === "waypoint") {
     const at = parseWaypoint(detail.target.id);
     return at ? moveWaypointOps(harness, detail.harness, at.bundle, at.index, to) : [];
@@ -34,15 +42,16 @@ function dragOps(record: SystemRecord, view: SystemView | undefined, detail: Pri
 
 /**
  * The 3D tab's edits (D59): a gizmo commit stores the body's free pose, a route
- * drag stores the route or the node's pose, a click on a tube or handle selects
- * it, and a shift-click on a waypoint removes it.
+ * or pathway drag stores waypoints/nodes, a click selects a tube/handle/airwire,
+ * and a shift-click on a waypoint removes it.
  */
-export function useSceneEdits({ element, record, view, scene, onApply, onSelect, onLiveMetrics }: {
+export function useSceneEdits({ element, record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint }: {
   element: PrismSemanticViewerElement | null; record: SystemRecord; view: SystemView | undefined;
   scene: SystemScene | undefined; onApply: (ops: Op[]) => Promise<boolean>; onSelect: (id: string | null) => void;
   onLiveMetrics?: (metrics: PrismSystemHarnessLiveMetrics | null) => void;
+  onPathwaySketchPoint?: (pt: Point3) => void;
 }) {
-  const latest = useCommittedRef({ record, view, scene, onApply, onSelect, onLiveMetrics });
+  const latest = useCommittedRef({ record, view, scene, onApply, onSelect, onLiveMetrics, onPathwaySketchPoint });
 
   useEffect(() => {
     if (!element) return undefined;
@@ -56,7 +65,7 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect,
         .then((saved) => { if (!saved) element.cancelMove(); });
     };
     const onDrag = (event: CustomEvent<PrismSystemHarnessDragDetail>) => {
-      if (event.detail.harness === PATHWAYS) return;
+      if (event.detail.harness === AIRWIRES) return;
       const now = latest.current;
       if (event.detail.phase === "start" || event.detail.phase === "move") {
         now.onLiveMetrics?.(event.detail.liveMetrics ?? null);
@@ -65,14 +74,18 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect,
       now.onLiveMetrics?.(null);
       if (event.detail.phase !== "end") return;
       const ops = dragOps(now.record, now.view, event.detail);
-      // The viewer shows the drag until the saved route arrives; a refused save puts the old route back.
       if (!ops.length) element.clearHarnessPreview();
       else void now.onApply(ops).then((saved) => { if (!saved) element.clearHarnessPreview(); });
     };
     const onRoutePoint = (event: CustomEvent<PrismSystemHarnessRoutePointDetail>) => {
       const { harness: harnessId, bundle: bundleId, pointMm } = event.detail;
-      if (harnessId === PATHWAYS) return;
       const now = latest.current;
+      if (harnessId === PATHWAYS && bundleId === "@sketch") {
+        const [x, y, z] = pointMm.map((v) => Math.round(v * 1000) / 1000);
+        now.onPathwaySketchPoint?.({ x, y, z });
+        return;
+      }
+      if (harnessId === PATHWAYS || harnessId === AIRWIRES) return;
       const docHarness = (now.record.document.harnesses ?? []).find((h) => h.id === harnessId);
       const viewBundle = now.view?.harnesses?.find((h) => h.id === harnessId)?.bundles.find((b) => b.id === bundleId);
       const placed = appendSurfaceWaypointOps(docHarness, harnessId, bundleId, viewBundle?.pointsMm ?? [], pointMm as Vec);
@@ -83,16 +96,27 @@ export function useSceneEdits({ element, record, view, scene, onApply, onSelect,
     };
     const onHarnessSelect = (event: CustomEvent<PrismSystemHarnessSelectDetail>) => {
       const { harness, id, kind, shiftKey } = event.detail;
-      if (harness === PATHWAYS) return;
       const now = latest.current;
+      if (harness === AIRWIRES) {
+        now.onSelect(id);
+        return;
+      }
       const waypoint = kind === "waypoint" ? parseWaypoint(id) : null;
+      if (harness === PATHWAYS) {
+        if (shiftKey && waypoint && !id.startsWith("@sketch")) {
+          const ops = removePathwayVertexOps(now.record.document.pathways, waypoint.bundle, waypoint.index);
+          if (ops.length) void now.onApply(ops);
+          return;
+        }
+        now.onSelect(`${PATHWAYS}/${id}`);
+        return;
+      }
       if (shiftKey && waypoint) {
         const doc = (now.record.document.harnesses ?? []).find((h) => h.id === harness);
         const ops = removeWaypointOps(doc, harness, waypoint.bundle, waypoint.index);
         if (ops.length) void now.onApply(ops).then((saved) => { if (saved) now.onSelect(`${harness}/${waypoint.bundle}`); });
         return;
       }
-      // Selecting a waypoint handle keeps its exact handle id so the 3D X/Y/Z axis gizmo focuses it.
       now.onSelect(`${harness}/${id}`);
     };
     element.addEventListener("prism-semantic-viewer:move", onMove as EventListener);

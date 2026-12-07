@@ -73,6 +73,11 @@ impl Bodies {
         Some(self.0.get(occ)?.then(&frame))
     }
 
+    /// A placed occurrence's body origin in root frame (mm), used as an airwire fallback when a connector has no datum.
+    pub(crate) fn occurrence_origin(&self, occ: &str) -> Option<Vec3> {
+        self.0.get(occ).map(|p| p.t)
+    }
+
     /// Where a board connector's pads land on its mating face, root frame, mm: `None` unless
     /// the occurrence is placed and the connector has a footprint and a datum. Each pad goes
     /// from the footprint (library frame, y down, as the datum) along the datum normal onto

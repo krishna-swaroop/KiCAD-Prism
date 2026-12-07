@@ -99,6 +99,25 @@ pub struct LogicalAllocation {
     pub harness_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_od_mm: Option<f64>,
+    /// Placed 3D anchor of endpoint A in root frame (mm), for unrouted 3D airwires.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_a_mm: Option<[f64; 3]>,
+    /// Placed 3D anchor of endpoint B in root frame (mm), for unrouted 3D airwires.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_b_mm: Option<[f64; 3]>,
+}
+
+/// Emergent shared 3D routing corridor summary along an authored pathway.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CorridorOut {
+    pub pathway_id: String,
+    pub name: String,
+    pub bundle_ids: Vec<String>,
+    pub combined_od_mm: f64,
+    pub emc_classes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emc_conflict: Option<String>,
 }
 
 /// A connection with its pin mapping.
@@ -273,6 +292,9 @@ pub struct View {
     /// Harnesses (phase 2); absent when the system has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub harnesses: Vec<HarnessOut>,
+    /// Shared 3D pathway corridors with combined packed OD and EMC checks; absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corridors: Vec<CorridorOut>,
     /// 3D placement (phase 3); absent when the system has no occurrences.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placement: Option<PlacementView>,
