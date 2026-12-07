@@ -208,6 +208,21 @@ pub struct HarnessFacts {
     /// Heat-shrink recovery ratio (e.g. `2.0` for 2:1).
     #[serde(default)]
     pub shrink_ratio: Option<f64>,
+    /// Rated continuous current per contact or conductor, A.
+    #[serde(default)]
+    pub current_rating_a: Option<f64>,
+    /// Rated working voltage, V.
+    #[serde(default)]
+    pub voltage_rating_v: Option<f64>,
+    /// Contact resistance per mated contact, mΩ.
+    #[serde(default)]
+    pub contact_resistance_mohm: Option<f64>,
+    /// Conductor DC resistance, Ω/m at 20 °C.
+    #[serde(default)]
+    pub dc_resistance_ohm_per_m: Option<f64>,
+    /// Maximum rated insulation/contact temperature, °C.
+    #[serde(default)]
+    pub temp_rating_c: Option<f64>,
 }
 
 impl HarnessFacts {

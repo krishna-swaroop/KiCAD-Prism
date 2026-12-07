@@ -463,6 +463,21 @@ model SystemPartHarness {
 
   /** Heat-shrink recovery ratio; absent when unset. */
   shrinkRatio?: float64;
+
+  /** Rated continuous current per contact or conductor, in amps; absent when unset. */
+  currentRatingA?: float64;
+
+  /** Rated working voltage, in volts; absent when unset. */
+  voltageRatingV?: float64;
+
+  /** Contact resistance per mated contact, in milliohms; absent when unset. */
+  contactResistanceMohm?: float64;
+
+  /** Conductor DC resistance, in ohms per metre at 20 °C; absent when unset. */
+  dcResistanceOhmPerM?: float64;
+
+  /** Maximum rated operating temperature, in °C; absent when unset. */
+  tempRatingC?: float64;
 }
 
 /** One device connector pin. */
@@ -2327,6 +2342,9 @@ model SystemHarnessWire {
 
   /** `typed` when every bundle on its route is typed, `routed` when any is routed, `suggested` when any follows a suggested route, else `none`. */
   lengthSource: SystemLengthSource;
+
+  /** Optional design load current carried by this wire, in amps. */
+  currentA?: float64;
 }
 
 /** Where a harness length comes from (D55). */

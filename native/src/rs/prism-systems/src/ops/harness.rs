@@ -873,6 +873,7 @@ fn add_wire(b: &mut Batch<'_>, op: &Op) -> Step {
         cable: None,
         twist: None,
         spec: None,
+        current_a: optional(op, "currentA", current_a)?.flatten(),
         via: optional(op, "via", |v| vias(harness, v))?
             .flatten()
             .unwrap_or_default(),
@@ -880,6 +881,13 @@ fn add_wire(b: &mut Batch<'_>, op: &Op) -> Step {
     free_cavities(harness, &wire)?;
     b.doc.harnesses[at].wires.push(wire);
     within_ways(&b.doc.harnesses[at])
+}
+
+fn current_a(value: &Value) -> Step<f64> {
+    let v = value
+        .as_f64()
+        .filter(|x| x.is_finite() && *x > 0.0 && *x <= 1000.0);
+    v.ok_or_else(|| reject("bad-value", "currentA must be a positive number <= 1000"))
 }
 
 fn wire_at(harness: &Harness, value: Option<&Value>) -> Step<usize> {
@@ -925,6 +933,9 @@ fn set_wire(b: &mut Batch<'_>, op: &Op) -> Step {
     }
     if let Some(v) = optional(op, "via", |v| vias(harness, v))? {
         wire.via = v.unwrap_or_default();
+    }
+    if let Some(v) = optional(op, "currentA", current_a)? {
+        wire.current_a = v;
     }
     free_cavities(harness, &wire)?;
     b.doc.harnesses[at].wires[index] = wire;

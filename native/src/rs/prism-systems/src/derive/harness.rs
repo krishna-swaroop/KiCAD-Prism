@@ -685,6 +685,7 @@ impl Pass<'_, '_, '_> {
             route: path,
             segments,
             length_mm,
+            current_a: wire.current_a,
         }
     }
 

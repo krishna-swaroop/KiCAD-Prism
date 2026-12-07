@@ -212,6 +212,55 @@ register(
 
 register(
     Tool(
+        name="get_system_eait_package",
+        title="Get a system's EAIT ring-out, isolation, power/ΔV, and safe-to-mate test package",
+        description=(
+            "Returns the shop-floor EAIT verification package for a system (working revision or frozen release): "
+            "continuity ring-out table with expected mΩ, Hi-Pot/Megger isolation matrix, harness power/ampacity/ΔV "
+            "budget, and per-connector safe-to-mate pre-flight checklist."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "release": {"type": "integer", "minimum": 1, "description": "Frozen release number; absent for working revision."},
+            "harness": {"type": "string", "description": "Optional harness id filter."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/eait"),
+        args=lambda arguments: (
+            {"system_id": arguments["system_id"]},
+            {
+                "format": "json",
+                **({"release": arguments["release"]} if arguments.get("release") else {}),
+                **({"harness": arguments["harness"]} if arguments.get("harness") else {}),
+            },
+        ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_system_firmware_manifest",
+        title="Get a system's typed firmware hardware manifest",
+        description=(
+            "Exports the typed firmware hardware manifest (prism.system.firmware_manifest.v1) combining typed bus "
+            "instances (SPI/I2C/UART/CAN/USB/Ethernet/SWD), silicon-to-silicon IC endpoints and test points, and the "
+            "directed power-tree rail DAG."
+        ),
+        input_schema=_object({
+            "system_id": _SYSTEM_ID,
+            "release": {"type": "integer", "minimum": 1, "description": "Frozen release number; absent for working revision."},
+        }, ("system_id",)),
+        route=("get", f"{_SYSTEM}/firmware-manifest"),
+        args=lambda arguments: (
+            {"system_id": arguments["system_id"]},
+            {"release": arguments["release"]} if arguments.get("release") else {},
+        ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="list_system_parts",
         title="List a board occurrence's parts",
         description=(

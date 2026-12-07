@@ -54,11 +54,12 @@ const REGROUPED: [&str; 3] = [
 
 /// Findings introduced after the Python parity snapshot was frozen (e.g. board safety checks
 /// that flag synthetic test fixtures where schematic `nets` were edited without `pcbNets`).
-const POST_PARITY_FINDINGS: [&str; 4] = [
+const POST_PARITY_FINDINGS: [&str; 5] = [
     "board.pcb-net-mismatch",
     "board.pin-net-ambiguous",
     "conn.dnp-used",
     "erc.",
+    "power.",
 ];
 
 fn is_regrouped(text: &str) -> bool {

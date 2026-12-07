@@ -7141,6 +7141,27 @@ class SystemDrawingRequest(TypedDict, total=False):
     title: str | None
 
 
+class SystemEaitPackage(TypedDict, total=True):
+    continuity: list[dict[str, Any]]
+    isolation: list[dict[str, Any]]
+    powerBudget: list[dict[str, Any]]
+    ref: str
+    safeToMate: list[dict[str, Any]]
+    schema: str
+    summary: dict[str, Any]
+    systemId: str
+    systemName: str
+
+
+class SystemFirmwareManifest(TypedDict, total=True):
+    buses: list[dict[str, Any]]
+    endpoints: list[dict[str, Any]]
+    powerTree: dict[str, Any]
+    schema: str
+    summary: dict[str, Any]
+    system: dict[str, Any]
+
+
 class SystemHarnessBom(TypedDict, total=True):
     harness: str
     items: list[SystemBomRow]
@@ -10351,6 +10372,24 @@ class GeneratedClient:
             "/api/v1/systems/{system_id}/changes",
             path_params={"system_id": system_id},
             query={"occurrence": occurrence},
+        )
+
+    def get_system_eait_package(self, system_id: str, *, format: str = 'json', release: int | None = None, harness: str | None = None) -> SystemEaitPackage:
+        """Build the EAIT ring-out, isolation, power/ΔV budget, and safe-to-mate test package"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/eait",
+            path_params={"system_id": system_id},
+            query={"format": format, "release": release, "harness": harness},
+        )
+
+    def get_system_firmware_manifest(self, system_id: str, *, release: int | None = None) -> SystemFirmwareManifest:
+        """Export the typed firmware hardware manifest (buses, silicon endpoints, and power-tree DAG)"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/firmware-manifest",
+            path_params={"system_id": system_id},
+            query={"release": release},
         )
 
     def get_system_release(self, system_id: str, number: int) -> SystemReleaseDetail:

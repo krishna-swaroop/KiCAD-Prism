@@ -17,8 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import addables as system_addables, diff as system_diff, engine as system_engine, icd_job, \
-    scene as system_scene, store as system_store
+from app.systems import addables as system_addables, diff as system_diff, eait as system_eait, \
+    engine as system_engine, firmware_manifest as system_fw, icd_job, scene as system_scene, \
+    store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -207,6 +208,27 @@ class SystemDiff(BaseModel):
     harnesses: dict[str, Any]
     nets: dict[str, Any]
     findings: dict[str, Any]
+
+
+class SystemEaitPackage(BaseModel):
+    schema_: str = Field(alias="schema")
+    systemId: str
+    systemName: str
+    ref: str
+    summary: dict[str, Any]
+    continuity: list[dict[str, Any]]
+    isolation: list[dict[str, Any]]
+    powerBudget: list[dict[str, Any]]
+    safeToMate: list[dict[str, Any]]
+
+
+class SystemFirmwareManifest(BaseModel):
+    schema_: str = Field(alias="schema")
+    system: dict[str, Any]
+    summary: dict[str, Any]
+    powerTree: dict[str, Any]
+    buses: list[dict[str, Any]]
+    endpoints: list[dict[str, Any]]
 
 
 class SystemReleaseCreate(BaseModel):
@@ -548,6 +570,68 @@ def diff_system_revisions(
     from_label, before = _snapshot_view(user.role, system_id, baseline)
     to_label, after = _snapshot_view(user.role, system_id, head)
     return system_diff.diff_views(system_id, from_label, before, to_label, after)
+
+
+def _view_and_doc_for(role: Any, system_id: str, release: int | None) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    system = _store.read(role, system_id)
+    name = str(system.get("name") or system_id)
+    if release is not None:
+        record = _store.release_record(role, system_id, release)
+        if record is None:
+            raise icd_job.ReleaseNotFound()
+        return name, f"Release {release}", _release_document(record), dict(record.get("view") or {})
+    view = _call_engine(_view_service().view, system, role=role)
+    return name, f"rev {system['revision']}", dict(system.get("document") or {}), view
+
+
+@router.get("/{system_id}/eait", response_model=SystemEaitPackage,
+            summary="Build the EAIT ring-out, isolation, power/ΔV budget, and safe-to-mate test package",
+            responses={404: {"description": "No such system, release, or harness."}})
+def get_system_eait_package(
+    system_id: str,
+    format: Literal["json", "csv", "pdf"] = Query(default="json", description="Output format: json, csv, or pdf."),
+    release: int | None = Query(default=None, ge=1, description="A frozen release number; absent for working revision."),
+    harness: str | None = Query(default=None, description="Restrict to one harness id."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    name, ref_label, _doc, view = _view_and_doc_for(user.role, system_id, release)
+    package = system_eait.build_eait_package(system_id, name, ref_label, view, harness_id=harness)
+    if format == "csv":
+        return Response(
+            content=system_eait.eait_csv(package),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{system_id}-eait.csv"'},
+        )
+    if format == "pdf":
+        context = {"project": name, "revision": ref_label, "date": datetime.now(timezone.utc).strftime("%Y-%m-%d")}
+        return Response(
+            content=system_eait.eait_pdf(context, package),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{system_id}-eait.pdf"'},
+        )
+    return package
+
+
+@router.get("/{system_id}/firmware-manifest", response_model=SystemFirmwareManifest,
+            summary="Export the typed firmware hardware manifest (buses, silicon endpoints, and power-tree DAG)",
+            responses={404: {"description": "No such system or release."}})
+def get_system_firmware_manifest(
+    system_id: str,
+    release: int | None = Query(default=None, ge=1, description="A frozen release number; absent for working revision."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    name, ref_label, doc, view = _view_and_doc_for(user.role, system_id, release)
+    src = _call_engine(_view_service().sources, doc, role=user.role)
+    boards = (src or {}).get("boards") or {}
+    board_ifaces: dict[str, dict[str, Any] | None] = {}
+    for occ in doc.get("occurrences") or []:
+        if occ.get("kind") != "board":
+            continue
+        source = occ.get("source") or {}
+        key = f"{source.get('projectId')}@{source.get('commit')}"
+        entry = boards.get(key) or {}
+        board_ifaces[str(occ["id"])] = entry.get("systemInterface")
+    return system_fw.build_firmware_manifest(system_id, name, ref_label, view, board_ifaces)
 
 
 @router.get("/{system_id}/occurrences/{occ_id}/parts", response_model=SystemParts,

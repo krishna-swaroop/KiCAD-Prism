@@ -187,6 +187,77 @@ def _diff(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _eait(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    if args.format in ("csv", "pdf"):
+        params = [f"format={args.format}"]
+        if args.release is not None:
+            params.append(f"release={args.release}")
+        if args.harness:
+            params.append(f"harness={args.harness}")
+        raw = client.download(f"/api/v1/systems/{args.system}/eait?{'&'.join(params)}")
+        if args.out:
+            Path(args.out).write_bytes(raw)
+            print(f"wrote {args.out}")
+        elif args.format == "csv":
+            sys.stdout.write(raw.decode("utf-8"))
+        else:
+            out_path = Path(f"{args.system}-eait.pdf")
+            out_path.write_bytes(raw)
+            print(f"wrote {out_path}")
+        return 0
+    pkg = client.get_system_eait_package(args.system, format="json", release=args.release, harness=args.harness) or {}
+    if args.json:
+        _print_json(pkg)
+        return 0
+    s = pkg.get("summary") or {}
+    print(f"{pkg.get('systemName', args.system)} ({pkg.get('ref', '')})  continuity={s.get('continuityChecks')}  "
+          f"isolation={s.get('isolationGroups')}  power={s.get('powerLines')}  readyForMate={s.get('readyForMate')}")
+    _table(
+        ["HARNESS", "WIRE", "FROM", "TO", "SIGNAL", "EXPECTED mΩ", "LIMIT mΩ"],
+        ([r.get("harnessName") or "", r.get("wire") or "", r.get("from") or "", r.get("to") or "",
+          r.get("signal") or "", "" if r.get("expectedResistanceMohm") is None else str(r["expectedResistanceMohm"]),
+          str(r.get("maxPassMohm") or "")] for r in pkg.get("continuity") or []),
+    )
+    return 0
+
+
+def _firmware_manifest(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    manifest = client.get_system_firmware_manifest(args.system, release=args.release) or {}
+    if args.out:
+        Path(args.out).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {args.out}")
+        return 0
+    if args.json:
+        _print_json(manifest)
+        return 0
+    s = manifest.get("summary") or {}
+    print(f"buses={s.get('buses')}  powerRails={s.get('powerRails')}  nets={s.get('nets')}  "
+          f"siliconEndpoints={s.get('siliconEndpoints')}  testPoints={s.get('testPoints')}")
+    _table(
+        ["BUS", "PROTOCOL", "SIGNALS"],
+        ([b.get("id") or "", b.get("protocol") or "", ", ".join(sig.get("role") or "" for sig in b.get("signals") or [])]
+         for b in manifest.get("buses") or []),
+    )
+    return 0
+
+
+def _codegen(client: Client, args: argparse.Namespace) -> int:
+    from . import codegen
+
+    manifest = client.get_system_firmware_manifest(args.system, release=args.release) or {}
+    rendered = codegen.generate(manifest, args.format)
+    if args.out:
+        Path(args.out).write_text(rendered, encoding="utf-8")
+        print(f"wrote {args.out}")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
 def _scene(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
@@ -620,6 +691,29 @@ def register(commands: Any) -> None:
     diff.add_argument("--head", "--to", dest="head", default="working", help="target release number or 'working'")
     diff.add_argument("--json", action="store_true", help="print the raw JSON")
     diff.set_defaults(handler=_diff)
+
+    eait = actions.add_parser("eait", help="EAIT ring-out, isolation, power/ΔV budget, and safe-to-mate package")
+    eait.add_argument("system", help="system id")
+    eait.add_argument("--release", type=int, help="frozen release number (default: working)")
+    eait.add_argument("--harness", help="restrict to one harness id")
+    eait.add_argument("--format", choices=("json", "csv", "pdf"), default="json")
+    eait.add_argument("--out", help="write output to this file")
+    eait.add_argument("--json", action="store_true", help="print the raw JSON")
+    eait.set_defaults(handler=_eait)
+
+    fw = actions.add_parser("firmware-manifest", help="Typed firmware manifest (buses, silicon endpoints, power tree)")
+    fw.add_argument("system", help="system id")
+    fw.add_argument("--release", type=int, help="frozen release number (default: working)")
+    fw.add_argument("--out", help="write JSON manifest to this file")
+    fw.add_argument("--json", action="store_true", help="print the raw JSON")
+    fw.set_defaults(handler=_firmware_manifest)
+
+    cg = actions.add_parser("codegen", help="Generate firmware/HIL artifacts (pinmux-h, zephyr-dts, hil-json)")
+    cg.add_argument("system", help="system id")
+    cg.add_argument("--format", choices=("pinmux-h", "zephyr-dts", "hil-json"), default="pinmux-h")
+    cg.add_argument("--release", type=int, help="frozen release number (default: working)")
+    cg.add_argument("--out", help="write generated output to this file")
+    cg.set_defaults(handler=_codegen)
 
     scene = actions.add_parser("scene", help="The 3D scene: each body's placement and model")
     scene.add_argument("system", help="system id")

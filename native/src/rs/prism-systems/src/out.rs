@@ -617,6 +617,9 @@ pub struct WireOut {
     /// follows a suggested route, `none`
     /// while unknown (D55).
     pub length_source: &'static str,
+    /// Optional design load current carried by this wire, A.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_a: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

@@ -85,6 +85,7 @@ def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
 HARNESS_FACTS = (
     "role", "cavities", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "conductors", "odMm",
     "shielded", "diameterMinMm", "diameterMaxMm", "shrinkRatio",
+    "currentRatingA", "voltageRatingV", "contactResistanceMohm", "dcResistanceOhmPerM", "tempRatingC",
 )
 
 
