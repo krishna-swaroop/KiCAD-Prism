@@ -231,6 +231,38 @@ fn validate_nodes(h: &Harness) -> Step {
     Ok(())
 }
 
+fn validate_bundle_geometry(bundle: &crate::harness::Bundle) -> Step {
+    if let Some(len) = bundle.length_mm
+        && !(len.is_finite() && (0.0..=MAX_LENGTH_MM).contains(&len))
+    {
+        return Err(reject(
+            "invalid",
+            format!("bundle {} lengthMm invalid", bundle.id),
+        ));
+    }
+    let Some(route) = &bundle.route else {
+        return Ok(());
+    };
+    if route.len() > MAX_WAYPOINTS {
+        return Err(reject(
+            "invalid",
+            format!("bundle {} exceeds {MAX_WAYPOINTS} waypoints", bundle.id),
+        ));
+    }
+    for pt in route {
+        if ![pt.x, pt.y, pt.z]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= MAX_OFFSET_MM)
+        {
+            return Err(reject(
+                "invalid",
+                format!("bundle {} waypoint invalid", bundle.id),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_bundles(h: &Harness) -> Step {
     let mut union = Union::default();
     for bundle in &h.bundles {
@@ -253,33 +285,7 @@ fn validate_bundles(h: &Harness) -> Step {
             ));
         }
         union.union(&bundle.a, &bundle.b);
-        if let Some(len) = bundle.length_mm
-            && !(len.is_finite() && (0.0..=MAX_LENGTH_MM).contains(&len))
-        {
-            return Err(reject(
-                "invalid",
-                format!("bundle {} lengthMm invalid", bundle.id),
-            ));
-        }
-        if let Some(route) = &bundle.route {
-            if route.len() > MAX_WAYPOINTS {
-                return Err(reject(
-                    "invalid",
-                    format!("bundle {} exceeds {MAX_WAYPOINTS} waypoints", bundle.id),
-                ));
-            }
-            for pt in route {
-                if ![pt.x, pt.y, pt.z]
-                    .iter()
-                    .all(|v| v.is_finite() && v.abs() <= MAX_OFFSET_MM)
-                {
-                    return Err(reject(
-                        "invalid",
-                        format!("bundle {} waypoint invalid", bundle.id),
-                    ));
-                }
-            }
-        }
+        validate_bundle_geometry(bundle)?;
     }
     Ok(())
 }
@@ -316,7 +322,7 @@ fn validate_wire_end(h: &Harness, end: &WireEnd, wire_id: &str) -> Step {
     Ok(())
 }
 
-fn validate_wires_and_cables(h: &Harness) -> Step {
+fn validate_cables(h: &Harness) -> Step {
     for cable in &h.cables {
         let name = cable.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME {
@@ -334,6 +340,77 @@ fn validate_wires_and_cables(h: &Harness) -> Step {
             ));
         }
     }
+    Ok(())
+}
+
+fn validate_wire_via<'a>(
+    h: &Harness,
+    wire: &'a crate::harness::Wire,
+    patch_cavities: &mut HashSet<(&'a str, &'a str)>,
+) -> Step {
+    let mut seen_nodes: HashSet<&str> = HashSet::new();
+    for via in &wire.via {
+        if h.node(&via.node).is_none_or(|n| n.kind != NodeKind::Patch) {
+            return Err(reject(
+                "not-a-patch",
+                format!("wire {} via {} is not a patch", wire.id, via.node),
+            ));
+        }
+        if via.cavity.trim().is_empty() || !seen_nodes.insert(via.node.as_str()) {
+            return Err(reject("invalid", format!("wire {} via invalid", wire.id)));
+        }
+        if !patch_cavities.insert((via.node.as_str(), via.cavity.as_str())) {
+            return Err(reject(
+                "cavity-taken",
+                format!("{} cavity {} is used twice", via.node, via.cavity),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_wire_cable<'a>(
+    h: &Harness,
+    wire: &'a crate::harness::Wire,
+    cable_cores: &mut HashSet<(&'a str, &'a str)>,
+) -> Step {
+    let Some(core) = &wire.cable else {
+        return Ok(());
+    };
+    if h.cable(&core.cable).is_none() || core.core.trim().is_empty() {
+        return Err(reject(
+            "invalid",
+            format!("wire {} names unknown cable or empty core", wire.id),
+        ));
+    }
+    if !cable_cores.insert((core.cable.as_str(), core.core.as_str())) {
+        return Err(reject(
+            "invalid",
+            format!("cable {} core {} is used twice", core.cable, core.core),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_wire_cavities<'a>(
+    wire: &'a crate::harness::Wire,
+    end_cavities: &mut HashSet<(&'a str, &'a str)>,
+) -> Step {
+    for side in [&wire.a, &wire.b] {
+        if !side.cavity.is_empty()
+            && !end_cavities.insert((side.end.as_str(), side.cavity.as_str()))
+        {
+            return Err(reject(
+                "cavity-taken",
+                format!("{} cavity {} is used twice", side.end, side.cavity),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_wires_and_cables(h: &Harness) -> Step {
+    validate_cables(h)?;
     let mut end_cavities: HashSet<(&str, &str)> = HashSet::new();
     let mut patch_cavities: HashSet<(&str, &str)> = HashSet::new();
     let mut cable_cores: HashSet<(&str, &str)> = HashSet::new();
@@ -354,48 +431,9 @@ fn validate_wires_and_cables(h: &Harness) -> Step {
                 format!("wire {} awg out of range", wire.id),
             ));
         }
-        for side in [&wire.a, &wire.b] {
-            if !side.cavity.is_empty()
-                && !end_cavities.insert((side.end.as_str(), side.cavity.as_str()))
-            {
-                return Err(reject(
-                    "cavity-taken",
-                    format!("{} cavity {} is used twice", side.end, side.cavity),
-                ));
-            }
-        }
-        let mut seen_nodes: HashSet<&str> = HashSet::new();
-        for via in &wire.via {
-            if h.node(&via.node).is_none_or(|n| n.kind != NodeKind::Patch) {
-                return Err(reject(
-                    "not-a-patch",
-                    format!("wire {} via {} is not a patch", wire.id, via.node),
-                ));
-            }
-            if via.cavity.trim().is_empty() || !seen_nodes.insert(via.node.as_str()) {
-                return Err(reject("invalid", format!("wire {} via invalid", wire.id)));
-            }
-            if !patch_cavities.insert((via.node.as_str(), via.cavity.as_str())) {
-                return Err(reject(
-                    "cavity-taken",
-                    format!("{} cavity {} is used twice", via.node, via.cavity),
-                ));
-            }
-        }
-        if let Some(core) = &wire.cable {
-            if h.cable(&core.cable).is_none() || core.core.trim().is_empty() {
-                return Err(reject(
-                    "invalid",
-                    format!("wire {} names unknown cable or empty core", wire.id),
-                ));
-            }
-            if !cable_cores.insert((core.cable.as_str(), core.core.as_str())) {
-                return Err(reject(
-                    "invalid",
-                    format!("cable {} core {} is used twice", core.cable, core.core),
-                ));
-            }
-        }
+        validate_wire_cavities(wire, &mut end_cavities)?;
+        validate_wire_via(h, wire, &mut patch_cavities)?;
+        validate_wire_cable(h, wire, &mut cable_cores)?;
     }
     Ok(())
 }

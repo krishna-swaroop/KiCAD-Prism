@@ -266,6 +266,35 @@ impl Lattice {
         })
     }
 
+    fn node_point(
+        &self,
+        c: [usize; 3],
+        start: [usize; 3],
+        goal: [usize; 3],
+        la: Vec3,
+        lb: Vec3,
+    ) -> Vec3 {
+        if c == start {
+            la
+        } else if c == goal {
+            lb
+        } else {
+            self.point(c)
+        }
+    }
+
+    fn step_blocked(
+        &self,
+        obstacles: &[Aabb],
+        from_pt: Vec3,
+        d: [usize; 3],
+        goal: [usize; 3],
+        to_pt: Vec3,
+    ) -> bool {
+        let cell_blocked = d != goal && obstacles.iter().any(|o| o.contains(self.point(d)));
+        cell_blocked || !clear(obstacles, from_pt, to_pt)
+    }
+
     /// A* from the point nearest `la` to the one nearest `lb`; the path with `la` and `lb` as
     /// its ends.
     fn search(
@@ -277,16 +306,6 @@ impl Lattice {
     ) -> Option<Vec<Vec3>> {
         let (start, goal) = (self.nearest(la), self.nearest(lb));
         let h = |c: [usize; 3]| (0..3).map(|i| c[i].abs_diff(goal[i])).sum::<usize>();
-        let free = |c: [usize; 3]| !obstacles.iter().any(|o| o.contains(self.point(c)));
-        let node_point = |c: [usize; 3]| {
-            if c == start {
-                la
-            } else if c == goal {
-                lb
-            } else {
-                self.point(c)
-            }
-        };
         let mut came: HashMap<usize, usize> = HashMap::new();
         let mut cost: HashMap<usize, usize> = HashMap::from([(self.index(start), 0)]);
         let mut open = BinaryHeap::from([Reverse((h(start), 0usize, self.index(start)))]);
@@ -299,13 +318,14 @@ impl Lattice {
                 continue;
             }
             *budget = budget.checked_sub(1)?;
-            let from_pt = node_point(c);
+            let from_pt = self.node_point(c, start, goal, la, lb);
             for d in self.neighbours(c) {
                 let (next, step) = (self.index(d), g + 1);
                 if cost.get(&next).is_some_and(|&best| best <= step) {
                     continue;
                 }
-                if (d != goal && !free(d)) || !clear(obstacles, from_pt, node_point(d)) {
+                let to_pt = self.node_point(d, start, goal, la, lb);
+                if self.step_blocked(obstacles, from_pt, d, goal, to_pt) {
                     continue;
                 }
                 cost.insert(next, step);

@@ -174,12 +174,8 @@ fn not_read() -> Interface {
     }
 }
 
-/// Emit safety errors for used board connectors that are DNP, have ambiguous schematic nets,
-/// or whose PCB pad net disagrees with their schematic net.
-fn board_safety_findings(cx: &Context<'_>, findings: &mut Findings<'_>) {
-    let used: std::collections::BTreeSet<(&str, &str)> = cx
-        .document
-        .connections
+fn used_connectors(doc: &Document) -> std::collections::BTreeSet<(&str, &str)> {
+    doc.connections
         .iter()
         .flat_map(|c| {
             [
@@ -188,88 +184,103 @@ fn board_safety_findings(cx: &Context<'_>, findings: &mut Findings<'_>) {
             ]
         })
         .chain(
-            cx.document
-                .harnesses
+            doc.harnesses
                 .iter()
                 .flat_map(|h| h.ends.iter().filter_map(crate::harness::HarnessEnd::bound)),
         )
         .chain(
-            cx.document
-                .exports
+            doc.exports
                 .iter()
                 .map(|e| (e.end.occ.as_str(), e.end.conn.as_str())),
         )
+        .collect()
+}
+
+fn pin_pcb_mismatch(p: &crate::connector::Pin) -> Option<String> {
+    let pcb_nets = p.pcb_nets.as_ref()?;
+    let sch = p.net.as_deref().filter(|n| connected(Some(n)));
+    let pcb: Vec<&str> = pcb_nets
+        .iter()
+        .map(String::as_str)
+        .filter(|n| connected(Some(n)))
         .collect();
-    for (occ, conn_name) in used {
-        let Some(conn) = cx.connector(occ, conn_name) else {
-            continue;
-        };
-        if conn.owner != Owner::Board {
-            continue;
-        }
-        let subject = format!("{occ}/{}", token(conn_name));
-        let label = format!("{} {conn_name}", cx.name(occ));
-        if conn.dnp {
-            findings.add(
-                "conn.dnp-used",
-                Severity::Error,
-                &subject,
-                format!("{label} is marked Do-Not-Populate (DNP) on the board"),
-                [occ],
-            );
-        }
-        let mut ambiguous = Vec::new();
-        let mut mismatched = Vec::new();
-        for p in &conn.pins {
-            if p.net_ambiguous {
-                ambiguous.push(p.number.clone());
-            }
-            if let Some(pcb_nets) = &p.pcb_nets {
-                let sch = p.net.as_deref().filter(|n| connected(Some(n)));
-                let pcb: Vec<&str> = pcb_nets
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|n| connected(Some(n)))
-                    .collect();
-                let agrees = match sch {
-                    Some(s) => !pcb.is_empty() && pcb.iter().all(|q| *q == s),
-                    None => pcb.is_empty(),
-                };
-                if !agrees {
-                    let sch_name = sch.unwrap_or("unconnected");
-                    let pcb_name = if pcb.is_empty() {
-                        "unconnected".to_owned()
-                    } else {
-                        pcb.join(",")
-                    };
-                    mismatched.push(format!("pin {} ({sch_name} vs PCB {pcb_name})", p.number));
-                }
-            }
-        }
-        if !ambiguous.is_empty() {
-            findings.add_grouped(
-                ("board.pin-net-ambiguous", Severity::Error),
-                &subject,
-                format!(
-                    "{label}: ambiguous schematic nets on pin {}",
-                    harness::listed(&ambiguous)
-                ),
-                [occ],
-                &ambiguous,
-            );
-        }
-        if !mismatched.is_empty() {
-            findings.add_grouped(
-                ("board.pcb-net-mismatch", Severity::Error),
-                &subject,
-                format!(
-                    "{label}: schematic and PCB nets disagree on {}",
-                    harness::listed(&mismatched)
-                ),
-                [occ],
-                &mismatched,
-            );
-        }
+    let agrees = match sch {
+        Some(s) => !pcb.is_empty() && pcb.iter().all(|q| *q == s),
+        None => pcb.is_empty(),
+    };
+    if agrees {
+        return None;
+    }
+    let sch_name = sch.unwrap_or("unconnected");
+    let pcb_name = if pcb.is_empty() {
+        "unconnected".to_owned()
+    } else {
+        pcb.join(",")
+    };
+    Some(format!("pin {} ({sch_name} vs PCB {pcb_name})", p.number))
+}
+
+fn check_board_connector(
+    cx: &Context<'_>,
+    occ: &str,
+    conn_name: &str,
+    findings: &mut Findings<'_>,
+) {
+    let Some(conn) = cx.connector(occ, conn_name) else {
+        return;
+    };
+    if conn.owner != Owner::Board {
+        return;
+    }
+    let subject = format!("{occ}/{}", token(conn_name));
+    let label = format!("{} {conn_name}", cx.name(occ));
+    if conn.dnp {
+        findings.add(
+            "conn.dnp-used",
+            Severity::Error,
+            &subject,
+            format!("{label} is marked Do-Not-Populate (DNP) on the board"),
+            [occ],
+        );
+    }
+    let ambiguous: Vec<String> = conn
+        .pins
+        .iter()
+        .filter(|p| p.net_ambiguous)
+        .map(|p| p.number.clone())
+        .collect();
+    if !ambiguous.is_empty() {
+        findings.add_grouped(
+            ("board.pin-net-ambiguous", Severity::Error),
+            &subject,
+            format!(
+                "{label}: ambiguous schematic nets on pin {}",
+                harness::listed(&ambiguous)
+            ),
+            [occ],
+            &ambiguous,
+        );
+    }
+    let mismatched: Vec<String> = conn.pins.iter().filter_map(pin_pcb_mismatch).collect();
+    if !mismatched.is_empty() {
+        findings.add_grouped(
+            ("board.pcb-net-mismatch", Severity::Error),
+            &subject,
+            format!(
+                "{label}: schematic and PCB nets disagree on {}",
+                harness::listed(&mismatched)
+            ),
+            [occ],
+            &mismatched,
+        );
+    }
+}
+
+/// Emit safety errors for used board connectors that are DNP, have ambiguous schematic nets,
+/// or whose PCB pad net disagrees with their schematic net.
+fn board_safety_findings(cx: &Context<'_>, findings: &mut Findings<'_>) {
+    for (occ, conn_name) in used_connectors(cx.document) {
+        check_board_connector(cx, occ, conn_name, findings);
     }
 }
 

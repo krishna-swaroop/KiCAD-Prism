@@ -146,6 +146,24 @@ fn placement_moved(
     }
 }
 
+fn connector_datum_moved(a: &Connector, b: &Connector) -> bool {
+    datum_moved(a.datum.as_ref(), b.datum.as_ref())
+        || datum_moved(a.body_datum.as_ref(), b.body_datum.as_ref())
+        || pads_moved(a, b)
+        || placement_moved(a.placement, b.placement)
+}
+
+fn has_connector_change(entry: &ConnectorChange) -> bool {
+    !(entry.pins_added.is_empty()
+        && entry.pins_removed.is_empty()
+        && entry.pins_renamed.is_empty()
+        && entry.nets_changed.is_empty()
+        && entry.pin_types_changed.is_empty())
+        || entry.mpn_changed.is_some()
+        || entry.dnp_changed.is_some()
+        || entry.datum_moved
+}
+
 fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
     let (pins_a, pins_b) = (pins(a), pins(b));
     let common: Vec<&str> = pins_a
@@ -188,18 +206,9 @@ fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
             from: a.dnp,
             to: b.dnp,
         }),
-        datum_moved: datum_moved(a.datum.as_ref(), b.datum.as_ref())
-            || datum_moved(a.body_datum.as_ref(), b.body_datum.as_ref())
-            || pads_moved(a, b)
-            || placement_moved(a.placement, b.placement),
+        datum_moved: connector_datum_moved(a, b),
     };
-    let any = !(entry.pins_added.is_empty()
-        && entry.pins_removed.is_empty()
-        && entry.pins_renamed.is_empty()
-        && entry.nets_changed.is_empty()
-        && entry.pin_types_changed.is_empty());
-    (any || entry.mpn_changed.is_some() || entry.dnp_changed.is_some() || entry.datum_moved)
-        .then_some(entry)
+    has_connector_change(&entry).then_some(entry)
 }
 
 /// The connector differences between two interfaces of one occurrence.

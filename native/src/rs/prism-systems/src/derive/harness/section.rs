@@ -175,28 +175,47 @@ impl SpatialGrid {
         self.cells.entry(self.key(x, y)).or_default().push(index);
     }
 
+    fn near(&self, x: f64, y: f64, span: i32) -> impl Iterator<Item = usize> + '_ {
+        let (cx, cy) = self.key(x, y);
+        (-span..=span).flat_map(move |dx| {
+            (-span..=span)
+                .filter_map(move |dy| self.cells.get(&(cx + dx, cy + dy)))
+                .flat_map(|bucket| bucket.iter().copied())
+        })
+    }
+
     /// True when `(p, r)` overlaps no already-placed circle. Since `c.2 + r <= 2 * max_r = cell`,
     /// any overlapping circle must live in the 3×3 neighborhood of `p`'s cell.
     fn free(&self, placed: &[(f64, f64, f64)], p: (f64, f64), r: f64) -> bool {
-        let (cx, cy) = self.key(p.0, p.1);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                let Some(bucket) = self.cells.get(&(cx + dx, cy + dy)) else {
-                    continue;
-                };
-                for &idx in bucket {
-                    let c = placed[idx];
-                    let ox = c.0 - p.0;
-                    let oy = c.1 - p.1;
-                    let min_d = (c.2 + r - 1e-7).max(0.0);
-                    if ox * ox + oy * oy < min_d * min_d {
-                        return false;
-                    }
-                }
+        for idx in self.near(p.0, p.1, 1) {
+            let c = placed[idx];
+            let ox = c.0 - p.0;
+            let oy = c.1 - p.1;
+            let min_d = (c.2 + r - 1e-7).max(0.0);
+            if ox * ox + oy * oy < min_d * min_d {
+                return false;
             }
         }
         true
     }
+}
+
+fn best_tangent(
+    placed: &[(f64, f64, f64)],
+    grid: &SpatialGrid,
+    a: (f64, f64, f64),
+    b: (f64, f64, f64),
+    r: f64,
+) -> Option<((f64, f64), f64)> {
+    let mut best: Option<((f64, f64), f64)> = None;
+    for p in tangents(a, b, r).into_iter().flatten() {
+        let at_sq = p.0 * p.0 + p.1 * p.1;
+        let closer = best.is_none_or(|(_, d)| at_sq < d);
+        if closer && grid.free(placed, p, r) {
+            best = Some((p, at_sq));
+        }
+    }
+    best
 }
 
 /// Where the next circle of radius `r` goes.
@@ -213,24 +232,11 @@ fn place(placed: &[(f64, f64, f64)], grid: &SpatialGrid, r: f64) -> (f64, f64) {
         f64::INFINITY
     };
     for (i, a) in placed.iter().enumerate() {
-        let (cx, cy) = grid.key(a.0, a.1);
-        for gx in -2..=2 {
-            for gy in -2..=2 {
-                let Some(bucket) = grid.cells.get(&(cx + gx, cy + gy)) else {
-                    continue;
-                };
-                for &j in bucket {
-                    if j <= i {
-                        continue;
-                    }
-                    let b = placed[j];
-                    for p in tangents(*a, b, r).into_iter().flatten() {
-                        let at_sq = p.0 * p.0 + p.1 * p.1;
-                        if at_sq < far_sq && grid.free(placed, p, r) {
-                            (best, far_sq) = (p, at_sq);
-                        }
-                    }
-                }
+        for j in grid.near(a.0, a.1, 2).filter(|&j| j > i) {
+            if let Some((p, at_sq)) = best_tangent(placed, grid, *a, placed[j], r)
+                && at_sq < far_sq
+            {
+                (best, far_sq) = (p, at_sq);
             }
         }
     }
