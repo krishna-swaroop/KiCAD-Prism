@@ -98,6 +98,12 @@ enum SystemMappingBasis {
 
   /** The mapping the system's author set (`set-mapping`, D35). */
   system,
+
+  /** Logical connection pins paired by matching net names. */
+  netMatch: "net-match",
+
+  /** Logical connection pins paired by pin order when net names do not match. */
+  byOrder: "by-order",
 }
 
 /** How an authored mapping joins pins (D35). */
@@ -1002,12 +1008,97 @@ model SystemUnpairedPin {
   pin: SystemPin;
 }
 
+/** Electrical and routing intent attached to a logical connection. */
+model SystemLogicalRequirements {
+  /** Signal class (e.g. Power, Digital, Analog, RF, Pyro). */
+  signalClass?: string;
+
+  /** Maximum expected current in amperes. */
+  maxCurrentA?: float64;
+
+  /** Maximum allowable voltage drop in millivolts. */
+  maxDropMv?: float64;
+
+  /** Whether the link requires shielding. */
+  shielded?: boolean;
+
+  /** Whether the link requires twisted-pair construction. */
+  twistedPair?: boolean;
+
+  /** EMC segregation class. */
+  emcClass?: string;
+
+  /** Freeform engineering notes. */
+  note?: string;
+}
+
+/** Physical harness realization status for a logical connection. */
+enum SystemLogicalAllocationStatus {
+  /** No harness wires realize this logical link yet. */
+  unallocated,
+
+  /** Some pins are wired in a harness, others remain unrouted. */
+  partial,
+
+  /** Every mapped pin pair is realized by harness wires. */
+  routed,
+}
+
+/** Physical harness allocation summary and 3D airwire anchors for a logical connection. */
+model SystemLogicalAllocation {
+  /** Realization status. */
+  status: SystemLogicalAllocationStatus;
+
+  /** Number of mapped pins realized in physical harness wires. */
+  wiredPins: Count;
+
+  /** Total number of pins on the logical link. */
+  totalPins: Count;
+
+  /** Harness ids carrying wires for this logical link, in document order. */
+  harnessIds: string[];
+
+  /** Estimated outer diameter in mm based on pin count and requirements. */
+  estimatedOdMm?: float64;
+
+  /** Placed 3D anchor of endpoint A in root frame (mm), ordered `[x, y, z]`, for 3D airwires. */
+  @minItems(3)
+  @maxItems(3)
+  pointAMm?: float64[];
+
+  /** Placed 3D anchor of endpoint B in root frame (mm), ordered `[x, y, z]`, for 3D airwires. */
+  @minItems(3)
+  @maxItems(3)
+  pointBMm?: float64[];
+}
+
+/** Emergent shared 3D routing corridor summary along an authored pathway. */
+model SystemCorridor {
+  /** Pathway id. */
+  pathwayId: string;
+
+  /** Pathway display name. */
+  name: string;
+
+  /** Co-routed `harness/bundle` ids snapped along this pathway, in document order. */
+  bundleIds: string[];
+
+  /** Combined packed outer diameter of all co-routed bundles in mm. */
+  combinedOdMm: float64;
+
+  /** Distinct EMC signal classes present in this corridor, sorted lexicographically. */
+  emcClasses: string[];
+
+  /** Human-readable EMC co-routing conflict description; absent when clean. */
+  emcConflict?: string;
+}
+
 /** A connection with its pin mapping. */
 model SystemViewConnection {
   /** Its id. */
   id: string;
 
-  /** `b2b`; a harness is a block whose ends bind connectors (D-H2). */
+  /** `b2b` direct mate, or `logical` decoupled electrical link. */
   kind: string;
 
   /** The A end. */
@@ -1033,6 +1124,12 @@ model SystemViewConnection {
 
   /** Pins without a partner when mapped or partial: A's, then B's, each in connector order. */
   unpaired: SystemUnpairedPin[];
+
+  /** Electrical and routing requirements on a logical connection. */
+  requirements?: SystemLogicalRequirements;
+
+  /** Physical harness realization status and 3D airwire anchors for a logical connection. */
+  allocation?: SystemLogicalAllocation;
 }
 
 /** One board net in a system net. */
@@ -1187,6 +1284,9 @@ model SystemView {
 
   /** Harnesses (phase 2), in document order; absent when the system has none. */
   harnesses?: SystemHarness[];
+
+  /** Emergent shared 3D pathway corridors with combined packed OD and EMC checks, in document order; absent when none. */
+  corridors?: SystemCorridor[];
 
   /** 3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences. */
   placement?: SystemPlacement;

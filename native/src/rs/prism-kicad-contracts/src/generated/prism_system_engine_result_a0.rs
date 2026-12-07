@@ -1160,6 +1160,82 @@ pub struct SystemConnectorChange {
     #[serde(rename = "datumMoved")]
     pub datum_moved: bool,
 }
+///Emergent shared 3D routing corridor summary along an authored pathway.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Emergent shared 3D routing corridor summary along an authored pathway.",
+///  "type": "object",
+///  "required": [
+///    "bundleIds",
+///    "combinedOdMm",
+///    "emcClasses",
+///    "name",
+///    "pathwayId"
+///  ],
+///  "properties": {
+///    "bundleIds": {
+///      "description": "Co-routed `harness/bundle` ids snapped along this pathway, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "combinedOdMm": {
+///      "description": "Combined packed outer diameter of all co-routed bundles in mm.",
+///      "type": "number"
+///    },
+///    "emcClasses": {
+///      "description": "Distinct EMC signal classes present in this corridor, sorted lexicographically.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "emcConflict": {
+///      "description": "Human-readable EMC co-routing conflict description; absent when clean.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "Pathway display name.",
+///      "type": "string"
+///    },
+///    "pathwayId": {
+///      "description": "Pathway id.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCorridor {
+    ///Pathway id.
+    #[serde(rename = "pathwayId")]
+    pub pathway_id: ::std::string::String,
+    ///Pathway display name.
+    pub name: ::std::string::String,
+    ///Co-routed `harness/bundle` ids snapped along this pathway, in document order.
+    #[serde(rename = "bundleIds")]
+    pub bundle_ids: ::std::vec::Vec<::std::string::String>,
+    ///Combined packed outer diameter of all co-routed bundles in mm.
+    #[serde(rename = "combinedOdMm")]
+    pub combined_od_mm: f64,
+    ///Distinct EMC signal classes present in this corridor, sorted lexicographically.
+    #[serde(rename = "emcClasses")]
+    pub emc_classes: ::std::vec::Vec<::std::string::String>,
+    ///Human-readable EMC co-routing conflict description; absent when clean.
+    #[serde(
+        rename = "emcConflict",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub emc_conflict: ::std::option::Option<::std::string::String>,
+}
 ///Open findings per severity, and how many are accepted.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4416,6 +4492,281 @@ pub struct SystemLocalNet {
     ///The board net.
     pub net: ::std::string::String,
 }
+///Physical harness allocation summary and 3D airwire anchors for a logical connection.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Physical harness allocation summary and 3D airwire anchors for a logical connection.",
+///  "type": "object",
+///  "required": [
+///    "harnessIds",
+///    "status",
+///    "totalPins",
+///    "wiredPins"
+///  ],
+///  "properties": {
+///    "estimatedOdMm": {
+///      "description": "Estimated outer diameter in mm based on pin count and requirements.",
+///      "type": "number"
+///    },
+///    "harnessIds": {
+///      "description": "Harness ids carrying wires for this logical link, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "pointAMm": {
+///      "description": "Placed 3D anchor of endpoint A in root frame (mm), ordered `[x, y, z]`, for 3D airwires.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "pointBMm": {
+///      "description": "Placed 3D anchor of endpoint B in root frame (mm), ordered `[x, y, z]`, for 3D airwires.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "status": {
+///      "description": "Realization status.",
+///      "$ref": "#/$defs/SystemLogicalAllocationStatus"
+///    },
+///    "totalPins": {
+///      "description": "Total number of pins on the logical link.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "wiredPins": {
+///      "description": "Number of mapped pins realized in physical harness wires.",
+///      "$ref": "#/$defs/Count"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemLogicalAllocation {
+    ///Realization status.
+    pub status: SystemLogicalAllocationStatus,
+    ///Number of mapped pins realized in physical harness wires.
+    #[serde(rename = "wiredPins")]
+    pub wired_pins: Count,
+    ///Total number of pins on the logical link.
+    #[serde(rename = "totalPins")]
+    pub total_pins: Count,
+    ///Harness ids carrying wires for this logical link, in document order.
+    #[serde(rename = "harnessIds")]
+    pub harness_ids: ::std::vec::Vec<::std::string::String>,
+    ///Estimated outer diameter in mm based on pin count and requirements.
+    #[serde(
+        rename = "estimatedOdMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub estimated_od_mm: ::std::option::Option<f64>,
+    ///Placed 3D anchor of endpoint A in root frame (mm), ordered `[x, y, z]`, for 3D airwires.
+    #[serde(
+        rename = "pointAMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub point_a_mm: ::std::option::Option<[f64; 3usize]>,
+    ///Placed 3D anchor of endpoint B in root frame (mm), ordered `[x, y, z]`, for 3D airwires.
+    #[serde(
+        rename = "pointBMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub point_b_mm: ::std::option::Option<[f64; 3usize]>,
+}
+///Physical harness realization status for a logical connection.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Physical harness realization status for a logical connection.",
+///  "type": "string",
+///  "enum": [
+///    "unallocated",
+///    "partial",
+///    "routed"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemLogicalAllocationStatus {
+    #[serde(rename = "unallocated")]
+    Unallocated,
+    #[serde(rename = "partial")]
+    Partial,
+    #[serde(rename = "routed")]
+    Routed,
+}
+impl ::std::fmt::Display for SystemLogicalAllocationStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Unallocated => f.write_str("unallocated"),
+            Self::Partial => f.write_str("partial"),
+            Self::Routed => f.write_str("routed"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemLogicalAllocationStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "unallocated" => Ok(Self::Unallocated),
+            "partial" => Ok(Self::Partial),
+            "routed" => Ok(Self::Routed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemLogicalAllocationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemLogicalAllocationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemLogicalAllocationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///Electrical and routing intent attached to a logical connection.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Electrical and routing intent attached to a logical connection.",
+///  "type": "object",
+///  "properties": {
+///    "emcClass": {
+///      "description": "EMC segregation class.",
+///      "type": "string"
+///    },
+///    "maxCurrentA": {
+///      "description": "Maximum expected current in amperes.",
+///      "type": "number"
+///    },
+///    "maxDropMv": {
+///      "description": "Maximum allowable voltage drop in millivolts.",
+///      "type": "number"
+///    },
+///    "note": {
+///      "description": "Freeform engineering notes.",
+///      "type": "string"
+///    },
+///    "shielded": {
+///      "description": "Whether the link requires shielding.",
+///      "type": "boolean"
+///    },
+///    "signalClass": {
+///      "description": "Signal class (e.g. Power, Digital, Analog, RF, Pyro).",
+///      "type": "string"
+///    },
+///    "twistedPair": {
+///      "description": "Whether the link requires twisted-pair construction.",
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemLogicalRequirements {
+    ///Signal class (e.g. Power, Digital, Analog, RF, Pyro).
+    #[serde(
+        rename = "signalClass",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub signal_class: ::std::option::Option<::std::string::String>,
+    ///Maximum expected current in amperes.
+    #[serde(
+        rename = "maxCurrentA",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_current_a: ::std::option::Option<f64>,
+    ///Maximum allowable voltage drop in millivolts.
+    #[serde(
+        rename = "maxDropMv",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_drop_mv: ::std::option::Option<f64>,
+    ///Whether the link requires shielding.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub shielded: ::std::option::Option<bool>,
+    ///Whether the link requires twisted-pair construction.
+    #[serde(
+        rename = "twistedPair",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub twisted_pair: ::std::option::Option<bool>,
+    ///EMC segregation class.
+    #[serde(
+        rename = "emcClass",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub emc_class: ::std::option::Option<::std::string::String>,
+    ///Freeform engineering notes.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub note: ::std::option::Option<::std::string::String>,
+}
+impl ::std::default::Default for SystemLogicalRequirements {
+    fn default() -> Self {
+        Self {
+            emc_class: Default::default(),
+            max_current_a: Default::default(),
+            max_drop_mv: Default::default(),
+            note: Default::default(),
+            shielded: Default::default(),
+            signal_class: Default::default(),
+            twisted_pair: Default::default(),
+        }
+    }
+}
 ///Twist a differential pair's two wires together as an unjacketed cable (F7).
 ///
 /// <details><summary>JSON schema</summary>
@@ -4514,7 +4865,9 @@ pub struct SystemMakeCableOp {
 ///  "enum": [
 ///    "geometry",
 ///    "pin-map",
-///    "system"
+///    "system",
+///    "net-match",
+///    "by-order"
 ///  ]
 ///}
 /// ```
@@ -4538,6 +4891,10 @@ pub enum SystemMappingBasis {
     PinMap,
     #[serde(rename = "system")]
     System,
+    #[serde(rename = "net-match")]
+    NetMatch,
+    #[serde(rename = "by-order")]
+    ByOrder,
 }
 impl ::std::fmt::Display for SystemMappingBasis {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -4545,6 +4902,8 @@ impl ::std::fmt::Display for SystemMappingBasis {
             Self::Geometry => f.write_str("geometry"),
             Self::PinMap => f.write_str("pin-map"),
             Self::System => f.write_str("system"),
+            Self::NetMatch => f.write_str("net-match"),
+            Self::ByOrder => f.write_str("by-order"),
         }
     }
 }
@@ -4555,6 +4914,8 @@ impl ::std::str::FromStr for SystemMappingBasis {
             "geometry" => Ok(Self::Geometry),
             "pin-map" => Ok(Self::PinMap),
             "system" => Ok(Self::System),
+            "net-match" => Ok(Self::NetMatch),
+            "by-order" => Ok(Self::ByOrder),
             _ => Err("invalid value".into()),
         }
     }
@@ -7442,6 +7803,13 @@ pub struct SystemUnpairedPin {
 ///        "$ref": "#/$defs/SystemViewConnection"
 ///      }
 ///    },
+///    "corridors": {
+///      "description": "Emergent shared 3D pathway corridors with combined packed OD and EMC checks, in document order; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemCorridor"
+///      }
+///    },
 ///    "counts": {
 ///      "description": "Finding counts.",
 ///      "$ref": "#/$defs/SystemCounts"
@@ -7529,6 +7897,9 @@ pub struct SystemView {
     ///Harnesses (phase 2), in document order; absent when the system has none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub harnesses: ::std::option::Option<::std::vec::Vec<SystemHarness>>,
+    ///Emergent shared 3D pathway corridors with combined packed OD and EMC checks, in document order; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub corridors: ::std::option::Option<::std::vec::Vec<SystemCorridor>>,
     ///3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub placement: ::std::option::Option<SystemPlacement>,
@@ -7562,6 +7933,10 @@ pub struct SystemView {
 ///      "description": "The A end.",
 ///      "$ref": "#/$defs/SystemEnd"
 ///    },
+///    "allocation": {
+///      "description": "Physical harness realization status and 3D airwire anchors for a logical connection.",
+///      "$ref": "#/$defs/SystemLogicalAllocation"
+///    },
 ///    "b": {
 ///      "description": "The B end.",
 ///      "$ref": "#/$defs/SystemEnd"
@@ -7582,7 +7957,7 @@ pub struct SystemView {
 ///      "type": "string"
 ///    },
 ///    "kind": {
-///      "description": "`b2b`; a harness is a block whose ends bind connectors (D-H2).",
+///      "description": "`b2b` direct mate, or `logical` decoupled electrical link.",
 ///      "type": "string"
 ///    },
 ///    "mapping": {
@@ -7614,6 +7989,10 @@ pub struct SystemView {
 ///        "$ref": "#/$defs/SystemPinRow"
 ///      }
 ///    },
+///    "requirements": {
+///      "description": "Electrical and routing requirements on a logical connection.",
+///      "$ref": "#/$defs/SystemLogicalRequirements"
+///    },
 ///    "status": {
 ///      "description": "Its mapping state.",
 ///      "$ref": "#/$defs/SystemConnectionStatus"
@@ -7635,7 +8014,7 @@ pub struct SystemView {
 pub struct SystemViewConnection {
     ///Its id.
     pub id: ::std::string::String,
-    ///`b2b`; a harness is a block whose ends bind connectors (D-H2).
+    ///`b2b` direct mate, or `logical` decoupled electrical link.
     pub kind: ::std::string::String,
     ///The A end.
     pub a: SystemEnd,
@@ -7653,6 +8032,12 @@ pub struct SystemViewConnection {
     pub pins: ::std::vec::Vec<SystemPinRow>,
     ///Pins without a partner when mapped or partial: A's, then B's, each in connector order.
     pub unpaired: ::std::vec::Vec<SystemUnpairedPin>,
+    ///Electrical and routing requirements on a logical connection.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub requirements: ::std::option::Option<SystemLogicalRequirements>,
+    ///Physical harness realization status and 3D airwire anchors for a logical connection.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub allocation: ::std::option::Option<SystemLogicalAllocation>,
 }
 ///An occurrence with its source status and connectors.
 ///

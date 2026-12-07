@@ -307,6 +307,13 @@
                     },
                     "description": "Harnesses (phase 2), in document order; absent when the system has none."
                 },
+                "corridors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCorridor"
+                    },
+                    "description": "Emergent shared 3D pathway corridors with combined packed OD and EMC checks, in document order; absent when none."
+                },
                 "placement": {
                     "$ref": "#/$defs/SystemPlacement",
                     "description": "3D placement (phase 3): every occurrence's pose in the root's body frame; absent when the system has no occurrences."
@@ -633,7 +640,7 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`b2b`; a harness is a block whose ends bind connectors (D-H2)."
+                    "description": "`b2b` direct mate, or `logical` decoupled electrical link."
                 },
                 "a": {
                     "$ref": "#/$defs/SystemEnd",
@@ -693,6 +700,14 @@
                         "$ref": "#/$defs/SystemUnpairedPin"
                     },
                     "description": "Pins without a partner when mapped or partial: A's, then B's, each in connector order."
+                },
+                "requirements": {
+                    "$ref": "#/$defs/SystemLogicalRequirements",
+                    "description": "Electrical and routing requirements on a logical connection."
+                },
+                "allocation": {
+                    "$ref": "#/$defs/SystemLogicalAllocation",
+                    "description": "Physical harness realization status and 3D airwire anchors for a logical connection."
                 }
             },
             "required": [
@@ -1011,6 +1026,52 @@
                 "not": {}
             },
             "description": "A harness as the view shows it (PHASE2-DESIGN §4)."
+        },
+        "SystemCorridor": {
+            "type": "object",
+            "properties": {
+                "pathwayId": {
+                    "type": "string",
+                    "description": "Pathway id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Pathway display name."
+                },
+                "bundleIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Co-routed `harness/bundle` ids snapped along this pathway, in document order."
+                },
+                "combinedOdMm": {
+                    "type": "number",
+                    "description": "Combined packed outer diameter of all co-routed bundles in mm."
+                },
+                "emcClasses": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Distinct EMC signal classes present in this corridor, sorted lexicographically."
+                },
+                "emcConflict": {
+                    "type": "string",
+                    "description": "Human-readable EMC co-routing conflict description; absent when clean."
+                }
+            },
+            "required": [
+                "pathwayId",
+                "name",
+                "bundleIds",
+                "combinedOdMm",
+                "emcClasses"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Emergent shared 3D routing corridor summary along an authored pathway."
         },
         "SystemPlacement": {
             "type": "object",
@@ -1786,7 +1847,9 @@
             "enum": [
                 "geometry",
                 "pin-map",
-                "system"
+                "system",
+                "net-match",
+                "by-order"
             ],
             "description": "Where a connection's mapping came from."
         },
@@ -1915,6 +1978,99 @@
                 "not": {}
             },
             "description": "A pin the mapping gives no partner."
+        },
+        "SystemLogicalRequirements": {
+            "type": "object",
+            "properties": {
+                "signalClass": {
+                    "type": "string",
+                    "description": "Signal class (e.g. Power, Digital, Analog, RF, Pyro)."
+                },
+                "maxCurrentA": {
+                    "type": "number",
+                    "description": "Maximum expected current in amperes."
+                },
+                "maxDropMv": {
+                    "type": "number",
+                    "description": "Maximum allowable voltage drop in millivolts."
+                },
+                "shielded": {
+                    "type": "boolean",
+                    "description": "Whether the link requires shielding."
+                },
+                "twistedPair": {
+                    "type": "boolean",
+                    "description": "Whether the link requires twisted-pair construction."
+                },
+                "emcClass": {
+                    "type": "string",
+                    "description": "EMC segregation class."
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Freeform engineering notes."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Electrical and routing intent attached to a logical connection."
+        },
+        "SystemLogicalAllocation": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "$ref": "#/$defs/SystemLogicalAllocationStatus",
+                    "description": "Realization status."
+                },
+                "wiredPins": {
+                    "$ref": "#/$defs/Count",
+                    "description": "Number of mapped pins realized in physical harness wires."
+                },
+                "totalPins": {
+                    "$ref": "#/$defs/Count",
+                    "description": "Total number of pins on the logical link."
+                },
+                "harnessIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Harness ids carrying wires for this logical link, in document order."
+                },
+                "estimatedOdMm": {
+                    "type": "number",
+                    "description": "Estimated outer diameter in mm based on pin count and requirements."
+                },
+                "pointAMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Placed 3D anchor of endpoint A in root frame (mm), ordered `[x, y, z]`, for 3D airwires."
+                },
+                "pointBMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Placed 3D anchor of endpoint B in root frame (mm), ordered `[x, y, z]`, for 3D airwires."
+                }
+            },
+            "required": [
+                "status",
+                "wiredPins",
+                "totalPins",
+                "harnessIds"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Physical harness allocation summary and 3D airwire anchors for a logical connection."
         },
         "SystemLocalNet": {
             "type": "object",
@@ -3298,6 +3454,15 @@
                 "b"
             ],
             "description": "Which end of a connection."
+        },
+        "SystemLogicalAllocationStatus": {
+            "type": "string",
+            "enum": [
+                "unallocated",
+                "partial",
+                "routed"
+            ],
+            "description": "Physical harness realization status for a logical connection."
         },
         "SystemDatum": {
             "type": "object",
