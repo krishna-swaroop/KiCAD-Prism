@@ -68,9 +68,17 @@ impl Bodies {
     }
 
     /// A connector's datum frame in the root frame, when its occurrence is placed.
+    /// Falls back to the PCB footprint frame `(x, y, side)` when no explicit catalog datum is authored,
+    /// so real KiCad board connectors anchor 3D harnesses and airwires out of the box.
     pub(crate) fn connector_pose(&self, cx: &Context<'_>, occ: &str, conn: &str) -> Option<Pose> {
-        let frame = super::place::connector_frame(cx, occ, conn)?;
-        Some(self.0.get(occ)?.then(&frame))
+        let body = self.0.get(occ)?;
+        if let Some(frame) = super::place::connector_frame(cx, occ, conn) {
+            return Some(body.then(&frame));
+        }
+        let c = cx.connector(occ, conn)?;
+        let thickness = cx.interface(occ).and_then(|i| i.thickness_mm);
+        let fp = crate::pose::footprint(c.placement.as_ref()?, thickness)?;
+        Some(body.then(&fp))
     }
 
     /// A placed occurrence's body origin in root frame (mm), used as an airwire fallback when a connector has no datum.
