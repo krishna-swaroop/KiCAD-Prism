@@ -51,7 +51,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
     },
   );
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
-  const { lit, track } = useNetTracking(element, view, scene.data);
+  const { lit, track } = useNetTracking(element, view, scene.data, selected);
   // A net picked in the search lights everywhere it runs, and the view frames it; Shift adds another net.
   const pickNet = (hit: DesignSearchHit, options?: { additive?: boolean }) => {
     const net = view?.nets?.find((n) => n.id === hit.id) ?? null;
@@ -103,10 +103,12 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   useEffect(() => {
     if (fromView.current !== undefined && fromView.current === selected) return;
     fromView.current = undefined;
-    // External selection change: clear tracked net emphasis so stale X-ray doesn't linger.
-    track(null);
-    whenReady(element, (viewer) => viewer.setSelection(body ? { occurrence: body } : null));
-  }, [element, body, selected, track]);
+    // External selection change: clear viewer net emphasis so stale X-ray doesn't linger.
+    whenReady(element, (viewer) => {
+      viewer.setNetEmphasis([]);
+      viewer.setSelection(body ? { occurrence: body } : null);
+    });
+  }, [element, body, selected]);
 
   useEffect(() => {
     if (!element) return undefined;

@@ -19,19 +19,19 @@ export interface LitNet { bundles: Map<string, Rgba>; wires: Map<string, Rgba> }
  * with its own palette colour (matching Board 3D multi-net highlighting).
  */
 export function useNetTracking(element: PrismSemanticViewerElement | null, view: SystemView | undefined,
-  scene: SystemScene | undefined): { lit: LitNet | null; track: (net: SystemNet | null, options?: { additive?: boolean }) => void } {
-  const [lit, setLit] = useState<LitNet | null>(null);
-  const trackedRef = useRef<SystemNet[]>([]);
-  const latest = useCommittedRef({ element, view, scene });
+  scene: SystemScene | undefined, selected: string | null): { lit: LitNet | null; track: (net: SystemNet | null, options?: { additive?: boolean }) => void } {
+  const [litState, setLitState] = useState<{ lit: LitNet; owner: string | null } | null>(null);
+  const trackedRef = useRef<{ nets: SystemNet[]; owner: string | null }>({ nets: [], owner: null });
+  const latest = useCommittedRef({ element, view, scene, selected });
 
-  const applySets = useCallback((nextNets: SystemNet[], clearBoardSelection: boolean) => {
+  const applySets = useCallback((nextNets: SystemNet[], clearBoardSelection: boolean, owner: string | null) => {
     const { element: viewer, view: now, scene: bodies } = latest.current;
-    trackedRef.current = nextNets;
+    trackedRef.current = { nets: nextNets, owner };
     if (!viewer) return;
     if (clearBoardSelection) viewer.setSelection(null);
     if (!nextNets.length) {
       viewer.setNetEmphasis([]);
-      setLit(null);
+      setLitState(null);
       return;
     }
     const bodyOf = (occ: string) => (bodies ? bodyForSelection(bodies, occ) : null);
@@ -43,20 +43,22 @@ export function useNetTracking(element: PrismSemanticViewerElement | null, view:
       for (const b of bundlesOn(now, n.id)) bundles.set(b, color);
       for (const w of wiresOn(now, n.id)) wires.set(w, color);
     });
-    setLit({ bundles, wires });
+    setLitState({ lit: { bundles, wires }, owner });
   }, [latest]);
 
   const track = useCallback((net: SystemNet | null, options?: { additive?: boolean }) => {
+    const owner = latest.current.selected;
     if (!net) {
-      applySets([], false);
+      applySets([], false, owner);
       return;
     }
+    const prior = trackedRef.current.owner === owner ? trackedRef.current.nets : [];
     const next = options?.additive
-      ? (trackedRef.current.some((n) => n.id === net.id) ? trackedRef.current : [...trackedRef.current, net])
+      ? (prior.some((n) => n.id === net.id) ? prior : [...prior, net])
       : [net];
     // Searching a net replaces any stale single-board clicked net.
-    applySets(next, !options?.additive);
-  }, [applySets]);
+    applySets(next, !options?.additive, owner);
+  }, [applySets, latest]);
 
   useEffect(() => {
     if (!element) return undefined;
@@ -66,12 +68,14 @@ export function useNetTracking(element: PrismSemanticViewerElement | null, view:
       const netName = selection && "netName" in selection ? selection.netName : undefined;
       const key = selection && "occurrence" in selection ? selection.occurrence : undefined;
       const hit = key ? bodies?.bodies.find((b) => b.id === key) : undefined;
-      const found = hit && netName ? systemNetOf(now, sheetOccurrence(hit), netName) : null;
-      applySets(found ? [found] : [], false);
+      const occurrence = hit ? sheetOccurrence(hit) : null;
+      const found = occurrence && netName ? systemNetOf(now, occurrence, netName) : null;
+      applySets(found ? [found] : [], false, occurrence);
     };
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
     return () => element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection as EventListener);
   }, [element, latest, applySets]);
 
+  const lit = litState && litState.owner === selected ? litState.lit : null;
   return { lit, track };
 }

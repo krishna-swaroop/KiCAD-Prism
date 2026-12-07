@@ -56,17 +56,6 @@ export function CommitInput({ value, onCommit, placeholder, ariaLabel, disabled,
   );
 }
 
-/** Bare net name after the last sheet/occurrence delimiter (`/` or `#`). */
-export function shortNet(net: string | null | undefined): string {
-  if (!net) return "";
-  return net.slice(Math.max(net.lastIndexOf("/"), net.lastIndexOf("#")) + 1);
-}
-
-/** Whether a pin is marked Do-Not-Connect (no_connect / DNC). */
-export function isDncPin(pin: { type?: string | null; name?: string | null }): boolean {
-  return pin.type === "no_connect" || /^(dnc|nc)$/i.test(pin.name?.trim() ?? "");
-}
-
 /** Backoff polling configuration shared by System ICD and Harness Drawing jobs. */
 export const JOB_POLL_OPTIONS = { intervalMs: 750, backoff: 1.5, maxIntervalMs: 4000 } as const;
 

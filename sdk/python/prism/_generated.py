@@ -7178,6 +7178,7 @@ class SystemNxConnector(TypedDict, total=True):
     housing: str | None
     occurrence: str | None
     pose: SystemNxPose | None
+    ref: str
     status: str
     subport: str | None
 

@@ -32,23 +32,24 @@ function shared(values: (string | null | undefined)[]): string | null {
 }
 
 /** Shared conductor fields for one or several selected wires (gauge, colour, stripe, type). */
-function ConductorFields({ harness, wires, canEdit, onApply }: {
-  harness: DocumentHarness; wires: DocumentHarnessWire[]; canEdit: boolean; onApply: (ops: Op[]) => Promise<boolean>;
+function ConductorFields({ harnessId, defaults, wires, canEdit, onApply }: {
+  harnessId: string; defaults: DocumentHarness["defaults"]; wires: DocumentHarnessWire[];
+  canEdit: boolean; onApply: (ops: Op[]) => Promise<boolean>;
 }) {
   const all = (fields: (w: DocumentHarnessWire) => Op) =>
-    void onApply(wires.map((w) => ({ harness: harness.id, op: "set-wire", id: w.id, ...fields(w) })));
+    void onApply(wires.map((w) => ({ harness: harnessId, op: "set-wire", id: w.id, ...fields(w) })));
   return (
     <>
       <Choice label="Gauge" value={shared(wires.map((w) => (w.awg ? String(w.awg) : null)))} options={GAUGES.map(String)}
         render={gaugeOption} disabled={!canEdit}
-        placeholder={harness.defaults?.awg ? String(harness.defaults.awg) : undefined}
+        placeholder={defaults?.awg ? String(defaults.awg) : undefined}
         onChange={(v) => all(() => ({ awg: v === null ? null : Number(v) }))} />
       <Choice label="Colour" value={shared(wires.map((w) => w.colour?.base))} options={WIRE_COLOURS} render={colourOption} disabled={!canEdit}
         onChange={(v) => all((w) => ({ colour: v ? { base: v, ...(w.colour?.stripe ? { stripe: w.colour.stripe } : {}) } : null }))} />
       <Choice label="Stripe" value={shared(wires.map((w) => w.colour?.stripe))} options={WIRE_COLOURS} render={colourOption}
         disabled={!canEdit || wires.some((w) => !w.colour)}
         onChange={(v) => all((w) => ({ colour: { base: w.colour!.base, ...(v ? { stripe: v } : {}) } }))} />
-      <Field label="Type" value={shared(wires.map((w) => w.type))} placeholder={harness.defaults?.type} disabled={!canEdit}
+      <Field label="Type" value={shared(wires.map((w) => w.type))} placeholder={defaults?.type} disabled={!canEdit}
         onCommit={(type) => all(() => ({ type }))} />
     </>
   );
@@ -97,7 +98,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
     const wanted = new Set(several);
     body = (
       <section className="space-y-2" aria-label="Selected wires">
-        <ConductorFields harness={harness} wires={harness.wires.filter((w) => wanted.has(w.id))} canEdit={canEdit} onApply={onApply} />
+        <ConductorFields harnessId={h} defaults={harness.defaults} wires={harness.wires.filter((w) => wanted.has(w.id))} canEdit={canEdit} onApply={onApply} />
       </section>
     );
   } else if (end) {
@@ -218,7 +219,7 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
         <Group title="Conductor">
           <Field label="Signal" value={wire.signal} placeholder={v && !v.signalTyped ? v.signal : undefined} disabled={!canEdit}
             onCommit={(signal) => apply({ op: "set-wire", id: wire.id, signal })} />
-          <ConductorFields harness={harness} wires={[wire]} canEdit={canEdit} onApply={onApply} />
+          <ConductorFields harnessId={h} defaults={harness.defaults} wires={[wire]} canEdit={canEdit} onApply={onApply} />
           <div className={ROW_CLASS}>
             <span className="text-muted-foreground">Length</span>
             <span className="font-mono">{length(v?.lengthMm)}</span>
