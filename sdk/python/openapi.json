@@ -39395,6 +39395,78 @@
         "title": "SystemAddablePage",
         "type": "object"
       },
+      "SystemBatchTrace": {
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "revision",
+          "items"
+        ],
+        "title": "SystemBatchTrace",
+        "type": "object"
+      },
+      "SystemBatchTraceRequest": {
+        "properties": {
+          "bridgePassives": {
+            "default": false,
+            "title": "Bridgepassives",
+            "type": "boolean"
+          },
+          "depth": {
+            "default": "connector",
+            "enum": [
+              "connector",
+              "silicon"
+            ],
+            "title": "Depth",
+            "type": "string"
+          },
+          "pins": {
+            "description": "Pin keys (occ/ref/pin) or net:<id> targets.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Pins",
+            "type": "array"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          }
+        },
+        "required": [
+          "pins"
+        ],
+        "title": "SystemBatchTraceRequest",
+        "type": "object"
+      },
       "SystemBomRow": {
         "properties": {
           "assembly": {
@@ -39537,6 +39609,65 @@
           "name"
         ],
         "title": "SystemCreate",
+        "type": "object"
+      },
+      "SystemDiff": {
+        "properties": {
+          "connections": {
+            "additionalProperties": true,
+            "title": "Connections",
+            "type": "object"
+          },
+          "findings": {
+            "additionalProperties": true,
+            "title": "Findings",
+            "type": "object"
+          },
+          "fromRef": {
+            "title": "Fromref",
+            "type": "string"
+          },
+          "harnesses": {
+            "additionalProperties": true,
+            "title": "Harnesses",
+            "type": "object"
+          },
+          "nets": {
+            "additionalProperties": true,
+            "title": "Nets",
+            "type": "object"
+          },
+          "occurrences": {
+            "additionalProperties": true,
+            "title": "Occurrences",
+            "type": "object"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          },
+          "toRef": {
+            "title": "Toref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "fromRef",
+          "toRef",
+          "summary",
+          "occurrences",
+          "connections",
+          "harnesses",
+          "nets",
+          "findings"
+        ],
+        "title": "SystemDiff",
         "type": "object"
       },
       "SystemDrawingQueued": {
@@ -71921,6 +72052,81 @@
         ]
       }
     },
+    "/api/v1/systems/{system_id}/diff": {
+      "get": {
+        "operationId": "diff_system_revisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Baseline release number (e.g. '1' or 'r1') or 'working'; defaults to latest release.",
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Baseline release number (e.g. '1' or 'r1') or 'working'; defaults to latest release.",
+              "title": "Base"
+            }
+          },
+          {
+            "description": "Target release number (e.g. '2') or 'working'.",
+            "in": "query",
+            "name": "head",
+            "required": false,
+            "schema": {
+              "default": "working",
+              "description": "Target release number (e.g. '2') or 'working'.",
+              "title": "Head",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemDiff"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such system or release."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Diff two snapshots (releases or working revision) of a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
     "/api/v1/systems/{system_id}/harnesses/{harness_id}/bom": {
       "get": {
         "operationId": "get_harness_bom",
@@ -72752,16 +72958,71 @@
             }
           },
           {
-            "description": "occurrence/connector/pin, such as obc1/J202/14.",
+            "description": "occurrence/connector/pin (e.g. obc1/J202/14) or net:<id>.",
             "in": "query",
             "name": "pin",
-            "required": true,
+            "required": false,
             "schema": {
-              "description": "occurrence/connector/pin, such as obc1/J202/14.",
-              "maxLength": 300,
-              "minLength": 5,
-              "title": "Pin",
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "occurrence/connector/pin (e.g. obc1/J202/14) or net:<id>.",
+              "title": "Pin"
+            }
+          },
+          {
+            "description": "System net id or name (alternative to `pin`).",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "System net id or name (alternative to `pin`).",
+              "title": "Net"
+            }
+          },
+          {
+            "description": "connector (default) or silicon (ICs & test points).",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": "connector",
+              "description": "connector (default) or silicon (ICs & test points).",
+              "enum": [
+                "connector",
+                "silicon"
+              ],
+              "title": "Depth",
               "type": "string"
+            }
+          },
+          {
+            "description": "At silicon depth, traverse non-DNP series passives (R/L/FB/F).",
+            "in": "query",
+            "name": "bridgePassives",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "At silicon depth, traverse non-DNP series passives (R/L/FB/F).",
+              "title": "Bridgepassives",
+              "type": "boolean"
             }
           },
           {
@@ -72806,7 +73067,57 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Trace a pin through a system's mates and harnesses",
+        "summary": "Trace a pin or net through a system's mates, harnesses, and (optionally) board silicon",
+        "tags": [
+          "systems"
+        ]
+      },
+      "post": {
+        "operationId": "batch_trace_system_nets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemBatchTraceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemBatchTrace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch-trace multiple pins or nets through a system",
         "tags": [
           "systems"
         ]

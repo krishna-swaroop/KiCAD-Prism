@@ -102,7 +102,14 @@ def _parts(client: Client, args: argparse.Namespace) -> int:
 def _trace(client: Client, args: argparse.Namespace) -> int:
     from .cli import _table
 
-    trace = client.trace_system_net(args.system, pin=args.pin, release=args.release) or {}
+    trace = client.trace_system_net(
+        args.system,
+        pin=args.pin,
+        net=args.net,
+        depth=args.depth,
+        bridgePassives=args.bridge_passives,
+        release=args.release,
+    ) or {}
     if args.json:
         _print_json(trace)
         return 0
@@ -119,17 +126,64 @@ def _trace(client: Client, args: argparse.Namespace) -> int:
             via = h.get("via") or {}
             kind = via.get("kind") or ""
             label = via.get("label") or via.get("id") or ""
-            return f"{kind}: {label}" if label and label != kind else kind
+            detail = via.get("detail") or ""
+            base = f"{kind}: {label}" if label and label != kind else kind
+            return f"{base} ({detail})" if detail else base
 
-        _table(["#", "OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET", "VIA", "FROM"],
+        _table(["#", "OCCURRENCE", "REF", "PIN", "ROLE", "NAME", "NET", "VIA", "FROM"],
                ([str(i), occ_label(h), h.get("conn") or "", h.get("number") or "",
-                 h.get("name") or "", h.get("net") or "", via_label(h),
+                 h.get("role") or "", h.get("name") or "", h.get("net") or "", via_label(h),
                  "" if h.get("from") is None else str(h["from"])]
                 for i, h in enumerate(hops)))
     else:
         _table(["OCCURRENCE", "CONNECTOR", "PIN", "NAME", "NET"],
                ([m["occurrence"], m["conn"], m["number"], m.get("name") or "", m.get("net") or ""]
                 for m in trace.get("members") or []))
+    return 0
+
+
+def _batch_trace(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    body: dict[str, Any] = {
+        "pins": args.pins,
+        "depth": args.depth,
+        "bridgePassives": bool(args.bridge_passives),
+    }
+    if args.release is not None:
+        body["release"] = args.release
+    res = client.batch_trace_system_nets(args.system, body=body) or {}
+    if args.json:
+        _print_json(res)
+        return 0
+    _table(
+        ["TARGET", "FOUND", "NET", "HOPS"],
+        ([
+            item.get("pin") or "",
+            "yes" if item.get("found") else "no",
+            ((item.get("trace") or {}).get("net") or {}).get("label") or "",
+            str(len((item.get("trace") or {}).get("hops") or [])),
+        ] for item in res.get("items") or []),
+    )
+    return 0
+
+
+def _diff(client: Client, args: argparse.Namespace) -> int:
+    from .cli import _table
+
+    res = client.diff_system_revisions(args.system, base=args.base, head=args.head) or {}
+    if args.json:
+        _print_json(res)
+        return 0
+    s = res.get("summary") or {}
+    print(f"{res.get('fromRef')} -> {res.get('toRef')}  firmwareImpact={s.get('firmwareImpact')}  "
+          f"reRingOut={s.get('reRingOutCount')}  findings=+{s.get('findingsOpened')}/-{s.get('findingsResolved')}")
+    rows = []
+    for section in ("occurrences", "connections", "harnesses", "nets"):
+        part = res.get(section) or {}
+        rows.append([section, str(len(part.get("added") or [])), str(len(part.get("changed") or [])),
+                     str(len(part.get("removed") or []))])
+    _table(["SECTION", "ADDED", "CHANGED", "REMOVED"], rows)
     return 0
 
 
@@ -541,12 +595,31 @@ def register(commands: Any) -> None:
     parts.add_argument("occurrence", help="board occurrence id")
     parts.add_argument("--json", action="store_true", help="print the raw JSON")
     parts.set_defaults(handler=_parts)
-    trace = actions.add_parser("trace", help="Every connector pin joined to one pin across mates")
+    trace = actions.add_parser("trace", help="Trace a pin or system net across mates, harnesses, and silicon")
     trace.add_argument("system", help="system id")
-    trace.add_argument("pin", help="occurrence/connector/pin, such as obc1/J202/14")
+    trace.add_argument("pin", nargs="?", help="occurrence/connector/pin (e.g. obc1/J202/14) or net:<id>")
+    trace.add_argument("--net", help="system net id or name (alternative to pin)")
+    trace.add_argument("--depth", choices=("connector", "silicon"), default="connector")
+    trace.add_argument("--bridge-passives", action="store_true", help="traverse non-DNP series passives at silicon depth")
     trace.add_argument("--release", type=int, help="a frozen release number (default: working revision)")
     trace.add_argument("--json", action="store_true", help="print the raw JSON")
     trace.set_defaults(handler=_trace)
+
+    btrace = actions.add_parser("batch-trace", help="Batch-trace multiple pins or nets through a system")
+    btrace.add_argument("system", help="system id")
+    btrace.add_argument("pins", nargs="+", help="pin keys (occ/ref/pin) or net:<id> targets")
+    btrace.add_argument("--depth", choices=("connector", "silicon"), default="connector")
+    btrace.add_argument("--bridge-passives", action="store_true")
+    btrace.add_argument("--release", type=int, help="a frozen release number (default: working revision)")
+    btrace.add_argument("--json", action="store_true", help="print the raw JSON")
+    btrace.set_defaults(handler=_batch_trace)
+
+    diff = actions.add_parser("diff", help="Diff two snapshots (releases or working) of a system")
+    diff.add_argument("system", help="system id")
+    diff.add_argument("--base", "--from", dest="base", help="baseline release number or 'working' (default: latest release)")
+    diff.add_argument("--head", "--to", dest="head", default="working", help="target release number or 'working'")
+    diff.add_argument("--json", action="store_true", help="print the raw JSON")
+    diff.set_defaults(handler=_diff)
 
     scene = actions.add_parser("scene", help="The 3D scene: each body's placement and model")
     scene.add_argument("system", help="system id")

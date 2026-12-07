@@ -1,9 +1,14 @@
+import { ExternalLink } from "lucide-react";
+
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { newBlockOps } from "./harness/ops";
-import { nextId, traceId, unfoldOps, usedIds, type SubportSuggestion, type SystemDocument, type ViewConnector } from "./api";
+import {
+  boardViewerUrl, nextId, traceId, unfoldOps, usedIds,
+  type SubportSuggestion, type SystemDocument, type ViewConnector,
+} from "./api";
 import { Heading, LinkList, PinTable, type Apply } from "./port-parts";
 
 interface ConnectorPropertiesProps {
@@ -39,6 +44,9 @@ export function ConnectorProperties(props: ConnectorPropertiesProps) {
     const id = nextId("sp", usedIds(document));
     if (await onApply([{ ...suggestion.accept, id }])) onSelect(id);
   };
+  const occRecord = (document.occurrences ?? []).find((o) => o.id === occ);
+  const schUrl = boardViewerUrl(occRecord, "sch", connector.name);
+  const pcbUrl = boardViewerUrl(occRecord, "pcb", connector.name);
   return (
     <div className="space-y-4">
       <DefinitionRows rows={[
@@ -54,6 +62,16 @@ export function ConnectorProperties(props: ConnectorPropertiesProps) {
         </Button>
         <Button variant="outline" size="xs" disabled={!canEdit} onClick={() => void exportIt()}>Export</Button>
         <Button variant="outline" size="xs" disabled={!canEdit} onClick={() => void harness()}>New harness</Button>
+        {schUrl ? (
+          <Button variant="outline" size="xs" className="gap-1" asChild>
+            <a href={schUrl} target="_blank" rel="noreferrer"><ExternalLink className="h-3 w-3" />Schematic</a>
+          </Button>
+        ) : null}
+        {pcbUrl ? (
+          <Button variant="outline" size="xs" className="gap-1" asChild>
+            <a href={pcbUrl} target="_blank" rel="noreferrer"><ExternalLink className="h-3 w-3" />PCB</a>
+          </Button>
+        ) : null}
       </div>
       {exports.length > 0 ? (
         <section className="space-y-1.5">

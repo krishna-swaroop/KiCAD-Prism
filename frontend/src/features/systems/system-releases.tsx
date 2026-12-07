@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Download, Eye, Loader2 } from "lucide-react";
+import { Download, Eye, GitCompareArrows, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import type { IcdFormat, SystemRelease } from "./api";
+import { SystemDiffDialog } from "./system-diff-dialog";
 import type { IcdPreview } from "./use-icd-download";
 
 function IcdButtons({ edition, busy, onDownload }: {
@@ -34,6 +35,7 @@ function IcdButtons({ edition, busy, onDownload }: {
 }
 
 interface SystemReleasesProps {
+  systemId?: string;
   revision: number;
   releases: SystemRelease[] | undefined;
   busy: ReadonlySet<string>;
@@ -62,10 +64,15 @@ function IcdPreviewDialog({ preview, onClose }: { preview: IcdPreview; onClose: 
 }
 
 /** The ICD of the shown revision, and every release (newest first) with its ICD. */
-export function SystemReleases({ revision, releases, busy, onDownload, preview, onClosePreview }: SystemReleasesProps) {
+export function SystemReleases({ systemId, revision, releases, busy, onDownload, preview, onClosePreview }: SystemReleasesProps) {
+  const [diffBase, setDiffBase] = useState<string | null>(null);
   return (
     <section className="space-y-1.5" aria-label="Releases">
       {preview ? <IcdPreviewDialog preview={preview} onClose={onClosePreview} /> : null}
+      {diffBase && systemId ? (
+        <SystemDiffDialog systemId={systemId} initialBase={diffBase} releases={releases ?? []}
+          onClose={() => setDiffBase(null)} />
+      ) : null}
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">ICD</h3>
       <div className="flex items-center justify-between gap-2 py-1 text-xs">
         <span>{`rev ${revision}`}</span>
@@ -84,7 +91,15 @@ export function SystemReleases({ revision, releases, busy, onDownload, preview, 
                 {`rev ${release.revision ?? "—"} · ${release.releasedAt.slice(0, 10)} · ${release.releasedBy}`}
               </span>
             </span>
-            <IcdButtons edition={release.number} busy={busy} onDownload={onDownload} />
+            <span className="flex shrink-0 items-center gap-1">
+              {systemId ? (
+                <Button variant="outline" size="xs" className="gap-1" title={`Diff r${release.number} vs working`}
+                  aria-label={`Diff r${release.number}`} onClick={() => setDiffBase(String(release.number))}>
+                  <GitCompareArrows className="h-3 w-3" />
+                </Button>
+              ) : null}
+              <IcdButtons edition={release.number} busy={busy} onDownload={onDownload} />
+            </span>
           </li>
         ))}
       </ul>

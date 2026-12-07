@@ -1345,6 +1345,18 @@
                         }
                     ],
                     "description": "The board net; null when it has none."
+                },
+                "role": {
+                    "type": "string",
+                    "description": "Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth."
+                },
+                "mpn": {
+                    "type": "string",
+                    "description": "Component MPN when available (silicon depth)."
+                },
+                "dnp": {
+                    "type": "boolean",
+                    "description": "True when the component is marked DNP (silicon depth)."
                 }
             },
             "required": [
@@ -1412,6 +1424,18 @@
                         }
                     ],
                     "description": "The board net; null when it has none."
+                },
+                "role": {
+                    "type": "string",
+                    "description": "Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth."
+                },
+                "mpn": {
+                    "type": "string",
+                    "description": "Component MPN when available (silicon depth)."
+                },
+                "dnp": {
+                    "type": "boolean",
+                    "description": "True when the component is marked DNP (silicon depth)."
                 },
                 "via": {
                     "$ref": "#/$defs/SystemTraceVia",
@@ -3029,7 +3053,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The mate's id, or `harness/wire`; null otherwise."
+                    "description": "The mate's id, `harness/wire`, or `occ/ref`; null otherwise."
                 },
                 "label": {
                     "anyOf": [
@@ -3040,7 +3064,11 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The net's name, the harness name and wire designator, or the port's name; null otherwise."
+                    "description": "The net's name, the harness name and wire designator, passive ref/value, or the port's name; null otherwise."
+                },
+                "detail": {
+                    "type": "string",
+                    "description": "Optional physical detail (AWG/colour/cable/length/patch vias on a wire, or MPN on a passive bridge)."
                 }
             },
             "required": [
@@ -3903,7 +3931,8 @@
                 "net",
                 "package",
                 "mate",
-                "wire"
+                "wire",
+                "passive_bridge"
             ],
             "description": "How a traced pin was reached."
         },

@@ -8,6 +8,7 @@
 //! pins each exposes; and findings (§6), each with a stable key.
 
 mod clearance;
+pub(crate) mod erc;
 mod exports;
 mod findings;
 pub mod geometry;
@@ -138,6 +139,7 @@ pub fn derive(
     let nets = nets::nets(&union, &mut connections, &mut harnesses);
     let mut exports = exports::exports(&cx, &mut findings);
     board_safety_findings(&cx, &mut findings);
+    erc::check(&cx, &nets, &connections, &harnesses, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);
@@ -167,6 +169,7 @@ fn not_read() -> Interface {
         status: Status::Failed,
         detail: Some("not read".to_owned()),
         connectors: Vec::new(),
+        parts: Vec::new(),
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         thickness_mm: None,

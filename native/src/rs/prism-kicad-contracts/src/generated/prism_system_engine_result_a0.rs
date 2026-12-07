@@ -6884,6 +6884,10 @@ pub struct SystemTrace {
 ///      "description": "The connector.",
 ///      "type": "string"
 ///    },
+///    "dnp": {
+///      "description": "True when the component is marked DNP (silicon depth).",
+///      "type": "boolean"
+///    },
 ///    "from": {
 ///      "description": "The index of the hop before it; null for the start.",
 ///      "oneOf": [
@@ -6896,6 +6900,10 @@ pub struct SystemTrace {
 ///          "type": "null"
 ///        }
 ///      ]
+///    },
+///    "mpn": {
+///      "description": "Component MPN when available (silicon depth).",
+///      "type": "string"
 ///    },
 ///    "name": {
 ///      "description": "The pin name; null when it has none.",
@@ -6937,6 +6945,10 @@ pub struct SystemTrace {
 ///      "items": {
 ///        "type": "string"
 ///      }
+///    },
+///    "role": {
+///      "description": "Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth.",
+///      "type": "string"
 ///    },
 ///    "type": {
 ///      "description": "The electrical type; null when it has none.",
@@ -6983,6 +6995,15 @@ pub struct SystemTraceHop {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null when it has none.
     pub net: ::std::option::Option<::std::string::String>,
+    ///Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub role: ::std::option::Option<::std::string::String>,
+    ///Component MPN when available (silicon depth).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///True when the component is marked DNP (silicon depth).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dnp: ::std::option::Option<bool>,
     ///How it was reached.
     pub via: SystemTraceVia,
     ///The index of the hop before it; null for the start.
@@ -7014,6 +7035,14 @@ pub struct SystemTraceHop {
 ///  "properties": {
 ///    "conn": {
 ///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "dnp": {
+///      "description": "True when the component is marked DNP (silicon depth).",
+///      "type": "boolean"
+///    },
+///    "mpn": {
+///      "description": "Component MPN when available (silicon depth).",
 ///      "type": "string"
 ///    },
 ///    "name": {
@@ -7050,6 +7079,10 @@ pub struct SystemTraceHop {
 ///      "description": "The occurrence name.",
 ///      "type": "string"
 ///    },
+///    "role": {
+///      "description": "Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth.",
+///      "type": "string"
+///    },
 ///    "type": {
 ///      "description": "The electrical type; null when it has none.",
 ///      "oneOf": [
@@ -7084,6 +7117,15 @@ pub struct SystemTraceMember {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null when it has none.
     pub net: ::std::option::Option<::std::string::String>,
+    ///Component role (`connector`, `ic`, `test_point`, `passive`, `component`); present in silicon depth.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub role: ::std::option::Option<::std::string::String>,
+    ///Component MPN when available (silicon depth).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///True when the component is marked DNP (silicon depth).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dnp: ::std::option::Option<bool>,
 }
 ///The system net a traced pin is on.
 ///
@@ -7182,8 +7224,12 @@ pub struct SystemTraceResult {
 ///    "label"
 ///  ],
 ///  "properties": {
+///    "detail": {
+///      "description": "Optional physical detail (AWG/colour/cable/length/patch vias on a wire, or MPN on a passive bridge).",
+///      "type": "string"
+///    },
 ///    "id": {
-///      "description": "The mate's id, or `harness/wire`; null otherwise.",
+///      "description": "The mate's id, `harness/wire`, or `occ/ref`; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -7198,7 +7244,7 @@ pub struct SystemTraceResult {
 ///      "$ref": "#/$defs/SystemTraceViaKind"
 ///    },
 ///    "label": {
-///      "description": "The net's name, the harness name and wire designator, or the port's name; null otherwise.",
+///      "description": "The net's name, the harness name and wire designator, passive ref/value, or the port's name; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -7218,10 +7264,13 @@ pub struct SystemTraceResult {
 pub struct SystemTraceVia {
     ///What joined it to the hop before.
     pub kind: SystemTraceViaKind,
-    ///The mate's id, or `harness/wire`; null otherwise.
+    ///The mate's id, `harness/wire`, or `occ/ref`; null otherwise.
     pub id: ::std::option::Option<::std::string::String>,
-    ///The net's name, the harness name and wire designator, or the port's name; null otherwise.
+    ///The net's name, the harness name and wire designator, passive ref/value, or the port's name; null otherwise.
     pub label: ::std::option::Option<::std::string::String>,
+    ///Optional physical detail (AWG/colour/cable/length/patch vias on a wire, or MPN on a passive bridge).
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub detail: ::std::option::Option<::std::string::String>,
 }
 ///How a traced pin was reached.
 ///
@@ -7237,7 +7286,8 @@ pub struct SystemTraceVia {
 ///    "net",
 ///    "package",
 ///    "mate",
-///    "wire"
+///    "wire",
+///    "passive_bridge"
 ///  ]
 ///}
 /// ```
@@ -7267,6 +7317,8 @@ pub enum SystemTraceViaKind {
     Mate,
     #[serde(rename = "wire")]
     Wire,
+    #[serde(rename = "passive_bridge")]
+    PassiveBridge,
 }
 impl ::std::fmt::Display for SystemTraceViaKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -7277,6 +7329,7 @@ impl ::std::fmt::Display for SystemTraceViaKind {
             Self::Package => f.write_str("package"),
             Self::Mate => f.write_str("mate"),
             Self::Wire => f.write_str("wire"),
+            Self::PassiveBridge => f.write_str("passive_bridge"),
         }
     }
 }
@@ -7290,6 +7343,7 @@ impl ::std::str::FromStr for SystemTraceViaKind {
             "package" => Ok(Self::Package),
             "mate" => Ok(Self::Mate),
             "wire" => Ok(Self::Wire),
+            "passive_bridge" => Ok(Self::PassiveBridge),
             _ => Err("invalid value".into()),
         }
     }

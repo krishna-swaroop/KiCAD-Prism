@@ -15,11 +15,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core import preconditions
+from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.core import policy
-from app.systems import addables as system_addables, engine as system_engine, icd_job, scene as system_scene, \
-    store as system_store
+from app.systems import addables as system_addables, diff as system_diff, engine as system_engine, icd_job, \
+    scene as system_scene, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -180,9 +179,34 @@ class SystemTrace(BaseModel):
     pin: str
     net: dict[str, Any] | None
     members: list[dict[str, Any]]
-    """Each pin once, nearest first: ``via`` says how it was reached (start, net, package, mate, wire) and
-    ``from`` is the index of the hop before it."""
+    """Each pin once, nearest first: ``via`` says how it was reached (start, net, package, mate, wire,
+    passive_bridge) and ``from`` is the index of the hop before it."""
     hops: list[dict[str, Any]] = []
+
+
+class SystemBatchTraceRequest(BaseModel):
+    pins: list[str] = Field(min_length=1, max_length=200, description="Pin keys (occ/ref/pin) or net:<id> targets.")
+    depth: Literal["connector", "silicon"] = "connector"
+    bridgePassives: bool = False
+    release: int | None = Field(default=None, ge=1)
+
+
+class SystemBatchTrace(BaseModel):
+    systemId: str
+    revision: int
+    items: list[dict[str, Any]]
+
+
+class SystemDiff(BaseModel):
+    systemId: str
+    fromRef: str
+    toRef: str
+    summary: dict[str, Any]
+    occurrences: dict[str, Any]
+    connections: dict[str, Any]
+    harnesses: dict[str, Any]
+    nets: dict[str, Any]
+    findings: dict[str, Any]
 
 
 class SystemReleaseCreate(BaseModel):
@@ -434,21 +458,96 @@ def get_system_changes(
     return _call_engine(_view_service().changes, system, occurrence=occurrence, role=user.role)
 
 
-@router.get("/{system_id}/trace", response_model=SystemTrace, summary="Trace a pin through a system's mates and harnesses")
+def _trace_target_system(role: Any, system_id: str, release: int | None) -> dict[str, Any]:
+    if release is not None:
+        record = _store.release_record(role, system_id, release)
+        if record is None:
+            raise icd_job.ReleaseNotFound()
+        return {"id": system_id, "revision": int(record["revision"] or 0), "document": _release_document(record)}
+    return _store.read(role, system_id)
+
+
+def _trace_one(system: dict[str, Any], target: str, *, depth: str, bridge_passives: bool, role: Any) -> dict[str, Any]:
+    if depth == "connector" and not bridge_passives:
+        return _call_engine(_view_service().trace, system, target, role=role)
+    return _call_engine(
+        _view_service().trace, system, target, depth=depth, bridge_passives=bridge_passives, role=role
+    )
+
+
+def _snapshot_view(role: Any, system_id: str, ref: str) -> tuple[str, dict[str, Any]]:
+    raw = ref.strip().lower()
+    if raw in ("working", "head", "current"):
+        system = _store.read(role, system_id)
+        return f"working@r{system['revision']}", _call_engine(_view_service().view, system, role=role)
+    num_text = raw[1:] if raw.startswith("r") else raw
+    if not num_text.isdigit() or int(num_text) < 1:
+        raise errors.BadRequest(f"Invalid revision reference {ref!r}; expected 'working' or a release number")
+    number = int(num_text)
+    record = _store.release_record(role, system_id, number)
+    if record is None:
+        raise icd_job.ReleaseNotFound()
+    return f"release/{number}", dict(record.get("view") or {})
+
+
+@router.get("/{system_id}/trace", response_model=SystemTrace,
+            summary="Trace a pin or net through a system's mates, harnesses, and (optionally) board silicon")
 def trace_system_net(
     system_id: str,
-    pin: str = Query(min_length=5, max_length=300, description="occurrence/connector/pin, such as obc1/J202/14."),
+    pin: str | None = Query(default=None, min_length=3, max_length=300,
+                            description="occurrence/connector/pin (e.g. obc1/J202/14) or net:<id>."),
+    net: str | None = Query(default=None, min_length=1, max_length=200,
+                            description="System net id or name (alternative to `pin`)."),
+    depth: Literal["connector", "silicon"] = Query(default="connector",
+                                                   description="connector (default) or silicon (ICs & test points)."),
+    bridgePassives: bool = Query(default=False,
+                                 description="At silicon depth, traverse non-DNP series passives (R/L/FB/F)."),
     release: int | None = Query(default=None, ge=1, description="A frozen release number; absent for working revision."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    if release is not None:
-        record = _store.release_record(user.role, system_id, release)
-        if record is None:
-            raise icd_job.ReleaseNotFound()
-        rev = int(record["revision"] or 0)
-        frozen_system = {"id": system_id, "revision": rev, "document": _release_document(record)}
-        return _call_engine(_view_service().trace, frozen_system, pin, role=user.role)
-    return _call_engine(_view_service().trace, _store.read(user.role, system_id), pin, role=user.role)
+    target = pin or (f"net:{net}" if net else None)
+    if not target:
+        raise errors.BadRequest("Provide either `pin` or `net` to trace")
+    system = _trace_target_system(user.role, system_id, release)
+    return _trace_one(system, target, depth=depth, bridge_passives=bridgePassives, role=user.role)
+
+
+@router.post("/{system_id}/trace", response_model=SystemBatchTrace,
+             summary="Batch-trace multiple pins or nets through a system")
+def batch_trace_system_nets(
+    system_id: str,
+    body: SystemBatchTraceRequest,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _trace_target_system(user.role, system_id, body.release)
+    items: list[dict[str, Any]] = []
+    for target in body.pins:
+        try:
+            traced = _trace_one(system, target, depth=body.depth, bridge_passives=body.bridgePassives, role=user.role)
+            items.append({"pin": target, "found": True, "trace": traced})
+        except errors.NotFound:
+            items.append({"pin": target, "found": False})
+    return {"systemId": system_id, "revision": system["revision"], "items": items}
+
+
+@router.get("/{system_id}/diff", response_model=SystemDiff,
+            summary="Diff two snapshots (releases or working revision) of a system",
+            responses={404: {"description": "No such system or release."}})
+def diff_system_revisions(
+    system_id: str,
+    base: str | None = Query(default=None,
+                             description="Baseline release number (e.g. '1' or 'r1') or 'working'; defaults to latest release."),
+    head: str = Query(default="working",
+                      description="Target release number (e.g. '2') or 'working'."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    baseline = base
+    if baseline is None:
+        releases = _store.releases(user.role, system_id)
+        baseline = str(releases[0]["number"]) if releases else "working"
+    from_label, before = _snapshot_view(user.role, system_id, baseline)
+    to_label, after = _snapshot_view(user.role, system_id, head)
+    return system_diff.diff_views(system_id, from_label, before, to_label, after)
 
 
 @router.get("/{system_id}/occurrences/{occ_id}/parts", response_model=SystemParts,

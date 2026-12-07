@@ -50,6 +50,10 @@ enum Operation {
         /// so the trace goes on inside them.
         #[serde(default)]
         frozen: std::collections::BTreeMap<String, crate::trace::FrozenView>,
+        #[serde(default)]
+        depth: crate::trace::TraceDepth,
+        #[serde(default, rename = "bridgePassives")]
+        bridge_passives: bool,
     },
     Changes {
         document: String,
@@ -141,9 +145,15 @@ pub fn run(request: Value) -> Result<Value, InputError> {
             sources,
             pin,
             frozen,
+            depth,
+            bridge_passives,
         } => {
-            match crate::trace::trace_within(&document(&doc, "document")?, &sources, &pin, &frozen)
-            {
+            let opts = crate::trace::TraceOptions {
+                depth,
+                bridge_passives,
+            };
+            let parsed = document(&doc, "document")?;
+            match crate::trace::trace_with_options(&parsed, &sources, &pin, &frozen, opts) {
                 Some(trace) => json!({ "kind": "trace", "trace": trace }),
                 None => json!({ "kind": "trace" }),
             }

@@ -420,16 +420,32 @@ class Engine:
             answer["delta"] = result["delta"]
         return answer
 
-    def trace(self, system: Mapping[str, Any], pin: str, *, role: Role | None = None) -> dict[str, Any]:
-        """Every connector pin joined to ``pin`` (``occ/conn/number``) through local nets, mates and harness
-        wires, and on inside each package through its release's stored view."""
-        result = self._run({"schema": REQUEST_SCHEMA, "operation": {
-            "kind": "trace", "document": _text(system["document"]),
+    def trace(
+        self,
+        system: Mapping[str, Any],
+        pin: str,
+        *,
+        depth: str = "connector",
+        bridge_passives: bool = False,
+        role: Role | None = None,
+    ) -> dict[str, Any]:
+        """Trace ``pin`` (``occ/ref/pin`` or ``net:<id>``) through local nets, mates, harness wires,
+        and nested packages, optionally expanding to silicon ICs, test points, and series passives."""
+        operation: dict[str, Any] = {
+            "kind": "trace",
+            "document": _text(system["document"]),
             "sources": self.sources(system["document"], role=role),
-            "pin": pin, "frozen": self._frozen(system["document"].get("occurrences") or [], role=role)}})
+            "pin": pin,
+            "frozen": self._frozen(system["document"].get("occurrences") or [], role=role),
+        }
+        if depth != "connector":
+            operation["depth"] = depth
+        if bridge_passives:
+            operation["bridgePassives"] = True
+        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
         trace = result.get("trace")
         if trace is None:
-            raise errors.NotFound(f"No pin {pin} in this system", code="system_pin_not_found")
+            raise errors.NotFound(f"No pin or net {pin} in this system", code="system_pin_not_found")
         return {"systemId": system["id"], "revision": system["revision"], "pin": pin, **trace}
 
     def _frozen(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role | None = None) -> dict[str, dict[str, Any]]:

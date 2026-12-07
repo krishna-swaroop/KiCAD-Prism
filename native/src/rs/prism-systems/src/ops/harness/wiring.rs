@@ -149,8 +149,26 @@ pub(super) fn autowire(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Free `(pin, key)` pins of two ends paired: same key first, in order; then, `by_number`,
-/// the pins left on both sides with the same pin number. Pairs come in `a`'s pin order.
+/// Swap UART/serial directional suffixes (`TX`↔`RX`, `TXD`↔`RXD`, `SOUT`↔`SIN`) so autowire
+/// crosses transmit to receive when no identical name matches.
+fn complementary_key(key: &str) -> Option<String> {
+    for (from, to) in [
+        ("TXD", "RXD"),
+        ("RXD", "TXD"),
+        ("SOUT", "SIN"),
+        ("SIN", "SOUT"),
+        ("TX", "RX"),
+        ("RX", "TX"),
+    ] {
+        if let Some(stem) = key.strip_suffix(from) {
+            return Some(format!("{stem}{to}"));
+        }
+    }
+    None
+}
+
+/// Free `(pin, key)` pins of two ends paired: same key first, then complementary TX↔RX keys,
+/// then (`by_number`) the pins left on both sides with the same pin number.
 fn pin_pairs(
     a: Vec<(String, String)>,
     b: Vec<(String, String)>,
@@ -170,6 +188,18 @@ fn pin_pairs(
             Some(number.to_owned())
         })
         .collect();
+    for (slot, (_, key)) in partner.iter_mut().zip(&a) {
+        if slot.is_some() {
+            continue;
+        }
+        if let Some(comp) = complementary_key(key)
+            && let Some(left) = pool.get_mut(comp.as_str()).filter(|v| !v.is_empty())
+        {
+            let number = left.remove(0);
+            taken.push(number);
+            *slot = Some(number.to_owned());
+        }
+    }
     if by_number {
         let left: Vec<&str> = b
             .iter()
