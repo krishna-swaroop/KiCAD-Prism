@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { ApiHttpError } from "@/lib/api";
 
-import { makeRelease, type ReleaseBlocker, type SystemRecord, type SystemRelease, type SystemView } from "./api";
+import { makeRelease, type ReleaseBlocker, type SystemRecord, type SystemRelease, type SystemView, type ViewFinding } from "./api";
 
 interface ReleaseDialogProps {
   open: boolean;
@@ -14,10 +14,11 @@ interface ReleaseDialogProps {
   system: SystemRecord;
   view: SystemView | undefined;
   onReleased: (release: SystemRelease) => void;
+  onSelectFinding?: (finding: ViewFinding) => void;
 }
 
 /** Release (design note §8): a label, and the unaccepted errors that block it. */
-export function ReleaseDialog({ open, onOpenChange, system, view, onReleased }: ReleaseDialogProps) {
+export function ReleaseDialog({ open, onOpenChange, system, view, onReleased, onSelectFinding }: ReleaseDialogProps) {
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ blockers: ReleaseBlocker[]; message: string } | null>(null);
@@ -66,7 +67,16 @@ export function ReleaseDialog({ open, onOpenChange, system, view, onReleased }: 
               <AlertTitle className="mb-1 text-xs font-semibold">{`${errors.length} unaccepted error${errors.length === 1 ? "" : "s"}`}</AlertTitle>
               <AlertDescription>
                 <ul className="max-h-48 space-y-0.5 overflow-y-auto text-xs">
-                  {errors.map((f) => <li key={f.key}>{f.message}</li>)}
+                  {errors.map((f) => (
+                    <li key={f.key}>
+                      {onSelectFinding && f.items[0] ? (
+                        <button type="button" className="text-left underline-offset-2 hover:underline"
+                          onClick={() => { onSelectFinding(f); onOpenChange(false); }}>
+                          {f.message}
+                        </button>
+                      ) : f.message}
+                    </li>
+                  ))}
                 </ul>
               </AlertDescription>
             </Alert>

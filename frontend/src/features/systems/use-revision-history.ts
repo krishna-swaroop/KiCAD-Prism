@@ -57,12 +57,15 @@ export function useRevisionHistory<TSnapshot>({
   const run = async (ops: Op[], push: (s: Stacks<TSnapshot>) => Stacks<TSnapshot>): Promise<boolean> => {
     if (busy.current || !ops.length) return false;
     busy.current = true;
-    mine.current.add(revision + 1);
+    const expectedRevision = revision + 1;
+    mine.current.add(expectedRevision);
+    let done = false;
     try {
-      const done = await onApply(ops);
+      done = await onApply(ops);
       if (done) setStacks((s) => push(s.scope === scope ? s : { scope, undo: [], redo: [] }));
       return done;
     } finally {
+      if (!done) mine.current.delete(expectedRevision);
       busy.current = false;
     }
   };

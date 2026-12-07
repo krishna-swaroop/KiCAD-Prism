@@ -1,22 +1,52 @@
-import type { ReactNode } from "react";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
+
+const RAIL_COLLAPSED_KEY = "prism.systems.railCollapsed";
+
+function readRailCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(RAIL_COLLAPSED_KEY) === "1";
+}
 
 /** Shared right-hand inspector rail shell across SystemProperties, TracePanel, and HarnessInspector. */
 export function SystemRail({ title, headerExtra, ariaLabel, bodyClassName = "min-h-0 flex-1 space-y-4 overflow-y-auto p-3", children }: {
   title: ReactNode; headerExtra?: ReactNode; ariaLabel?: string; bodyClassName?: string; children: ReactNode;
 }) {
+  const [collapsed, setCollapsed] = useState(readRailCollapsed);
+  const toggle = () => {
+    const next = !collapsed;
+    if (typeof window !== "undefined") window.localStorage.setItem(RAIL_COLLAPSED_KEY, next ? "1" : "0");
+    setCollapsed(next);
+  };
+  if (collapsed) {
+    return (
+      <div className="flex h-full shrink-0 flex-col items-center border-l bg-card py-2">
+        <Button variant="ghost" size="icon-sm" title={`Show ${ariaLabel ?? "inspector"}`}
+          aria-label={`Show ${ariaLabel ?? "inspector"}`} onClick={toggle}>
+          <PanelRightOpen className="h-4 w-4" />
+        </Button>
+      </div>
+    );
+  }
   return (
-    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={280} maxWidth={640} className="bg-card">
-      <aside className="flex min-h-0 flex-1 flex-col" aria-label={ariaLabel}>
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 text-sm font-semibold">
+    <ResizablePanel side="right" storageKey="prism.systems.railWidth" defaultWidth={320} minWidth={260} maxWidth={640}
+      aria-label={ariaLabel} className="bg-card">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b px-3 text-sm font-semibold">
           <div className="flex min-w-0 flex-1 items-center gap-2 truncate">{title}</div>
           {headerExtra}
+          <Button variant="ghost" size="icon-sm" className="shrink-0" title={`Collapse ${ariaLabel ?? "inspector"}`}
+            aria-label={`Collapse ${ariaLabel ?? "inspector"}`} onClick={toggle}>
+            <PanelRightClose className="h-4 w-4" />
+          </Button>
         </div>
         <div className={bodyClassName}>{children}</div>
-      </aside>
+      </div>
     </ResizablePanel>
   );
 }

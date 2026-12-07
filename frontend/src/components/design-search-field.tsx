@@ -235,7 +235,7 @@ export function DesignSearchField({
                     className={cn(
                         "h-8 w-full min-w-0 rounded-md border border-input bg-muted/40 py-1.5 pl-9 text-sm outline-none placeholder:text-muted-foreground",
                         "focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50",
-                        showShortcuts ? "pr-32" : "pr-3",
+                        showShortcuts ? "pr-3 lg:pr-32" : "pr-3",
                     )}
                     onChange={(event) => {
                         setQuery(event.target.value);
@@ -250,7 +250,7 @@ export function DesignSearchField({
                     onKeyDown={onInputKeyDown}
                 />
                 {showShortcuts ? (
-                    <span className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-1 sm:flex">
+                    <span className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-1 lg:flex">
                         <ShortcutCaps combo="/" />
                         <ShortcutCaps combo="mod+f" />
                     </span>

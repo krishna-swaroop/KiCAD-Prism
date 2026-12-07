@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, ListOrdered } from "lucide-react";
 
 import { DefinitionRows } from "@/components/workspace/library-component-chrome";
 import { Badge } from "@/components/ui/badge";
@@ -76,13 +76,17 @@ interface InspectorProps {
   pathwayId?: string;
   /** What a port can bind to, by label (U-2). */
   targets?: ReturnType<typeof bindTargets>;
+  /** Select a harness item (`harness/item`) from a finding row. */
+  onSelect?: (id: string) => void;
+  /** Open this harness in the Harness Designer tab (shown when inspecting from Sheet/3D). */
+  onOpenDesigner?: () => void;
 }
 
 /** One decimal place, as the length field shows it. */
 const mm1 = (value: number) => String(Math.round(value * 10) / 10);
 
 /** The harness designer's rail: the selected end, node, bundle or wire, else the harness. */
-export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId, targets }: InspectorProps) {
+export function HarnessInspector({ harness, shown, item, findings, canEdit, names, onApply, pathwayId, targets, onSelect, onOpenDesigner }: InspectorProps) {
   const h = harness.id;
   const apply = (op: Op) => void onApply([{ harness: h, ...op }]);
   const end = harness.ends.find((e) => e.id === item);
@@ -282,10 +286,22 @@ export function HarnessInspector({ harness, shown, item, findings, canEdit, name
           <span className="min-w-0 flex-1 truncate">{title}</span>
         </>
       )}
-      headerExtra={node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
+      headerExtra={(
+        <div className="flex shrink-0 items-center gap-1">
+          {node ? <Badge variant="outline">{NODE_KIND[node.kind] ?? "Breakout"}</Badge> : null}
+          {onOpenDesigner ? (
+            <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={onOpenDesigner}>
+              Designer
+              <ExternalLink className="h-3 w-3" />
+            </Button>
+          ) : null}
+        </div>
+      )}
     >
       {body}
-      <FindingsList findings={mine} canEdit={canEdit} onApply={onApply} />
+      <FindingsList findings={mine} canEdit={canEdit} onApply={onApply}
+        itemOf={onSelect ? (f) => findingItem(f, h) : undefined}
+        onSelect={onSelect ? (inner) => onSelect(`${h}/${inner}`) : undefined} />
     </SystemRail>
   );
 }

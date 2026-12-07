@@ -73,8 +73,9 @@ export interface SchWire {
   a: string;
   b: string;
   points: Point[];
-  /** Insulation and stripe, as CSS colours; `black` draws as a grey outline round a black core. */
+  /** Insulation and stripe, as CSS colours; `colourName` is the raw IEC name for contrast checks. */
   colour: string;
+  colourName: string | null;
   stripe: string | null;
   black: boolean;
   /** The unjacketed cable it is twisted in. */
@@ -271,7 +272,7 @@ export function schematic(document: SystemDocument, harness: DocumentHarness, sh
     return {
       id: wire.id, a: wire.a.end, b: wire.b.end,
       points: path.points, merge: merge && path.points.length === 3 ? merge : undefined, waypoints, waypointAt: path.at,
-      colour: insulation(base), stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
+      colour: insulation(base), colourName: base, stripe: wire.colour?.stripe ? insulation(wire.colour.stripe) : null,
       black: base?.toLowerCase() === "black", twist: wire.cable && !wire.cable.jacket ? wire.cable.id : null, cable: wire.cable?.id ?? null, routed: wire.route !== null && wire.route.length > 0,
     };
   });

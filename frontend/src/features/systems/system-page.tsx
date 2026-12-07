@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRightFromLine, Cable, CheckCheck, GitPullRequestArrow, MousePointer2, Network, Plus, Tag,
@@ -7,6 +7,8 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { VISUALIZER_DESIGN_SEARCH_SLOT_ID } from "@/lib/design-search";
 import { canManageProjects, canWriteCatalog } from "@/lib/roles";
@@ -18,7 +20,7 @@ import { AddPalette } from "./add-palette";
 import { ChangeReview } from "./change-review";
 import {
   applyOps, connectorKey, listReleases, moveOps, reshapeOps, newConnectionId, newOccurrenceId, nextId, placeOps, readChanges, readSystem, readView,
-  resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemView,
+  resizeOps, TRACE_PREFIX, unfoldOps, usedIds, type ConnectionEnd, type SystemAddable, type SystemRecord, type SystemView,
 } from "./api";
 import { HarnessDesigner } from "./harness/harness-designer";
 import { HarnessInspector } from "./harness/harness-inspector";
@@ -30,6 +32,7 @@ import { ReleaseDialog } from "./release-dialog";
 import { System3d } from "./scene/system-3d";
 import { arrangeSystem } from "./sheet/arrange";
 import type { SheetPin } from "./sheet/geometry";
+import { useSheetHistory } from "./sheet/sheet-history";
 import { SystemProperties } from "./system-properties";
 import { SystemReleases } from "./system-releases";
 import { SystemSheet, type SheetTool } from "./system-sheet";
@@ -98,10 +101,12 @@ function HeaderStatus({ view, unambiguous, changeCount, canEdit, canRelease, onF
 }) {
   const counts = view?.counts;
   return (
-    <>
-        <div className="flex items-center gap-4">
-          <Count label="occurrences" value={view?.occurrences.length} />
-          <Count label="connections" value={view?.connections.length} />
+    <div className="flex shrink-0 items-center gap-3">
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-3 xl:flex">
+            <Count label="occurrences" value={view?.occurrences.length} />
+            <Count label="connections" value={view?.connections.length} />
+          </div>
           <Count label="errors" value={counts?.error} tone="text-destructive" onClick={onFindings} />
           <Count label="warnings" value={counts?.warning} tone="text-warning" onClick={onFindings} />
         </div>
@@ -124,12 +129,217 @@ function HeaderStatus({ view, unambiguous, changeCount, canEdit, canRelease, onF
             Release
           </Button>
         </div>
+    </div>
+  );
+}
+
+interface ConfirmDeleteState {
+  kind: "harness" | "occurrence";
+  id: string;
+  label: string;
+  detail: string;
+  op: Record<string, unknown>;
+}
+
+function deleteTargetOf(record: SystemRecord, targetId: string): ConfirmDeleteState | { op: Record<string, unknown> } | null {
+  const doc = record.document;
+  const targetHarness = (doc.harnesses ?? []).find((h) => h.id === targetId);
+  if (targetHarness) {
+    const wireCount = targetHarness.wires.length;
+    return {
+      kind: "harness",
+      id: targetId,
+      label: targetHarness.name,
+      detail: wireCount ? `This removes the harness and its ${wireCount} wire${wireCount === 1 ? "" : "s"}.` : "This removes the harness block.",
+      op: { op: "remove-harness", harness: targetId },
+    };
+  }
+  const targetOcc = (doc.occurrences ?? []).find((o) => o.id === targetId);
+  if (targetOcc) {
+    const mates = (doc.connections ?? []).filter((c) => c.a.occ === targetId || c.b.occ === targetId).length;
+    return {
+      kind: "occurrence",
+      id: targetId,
+      label: targetOcc.name,
+      detail: mates ? `This removes ${targetOcc.name} and disconnects ${mates} mate${mates === 1 ? "" : "s"}.` : `This removes ${targetOcc.name} from the system.`,
+      op: { op: "remove-occurrence", id: targetId },
+    };
+  }
+  const op = (doc.connections ?? []).some((c) => c.id === targetId) ? { op: "disconnect", id: targetId }
+    : (doc.subports ?? []).some((sp) => sp.id === targetId) ? { op: "delete-subport", id: targetId }
+      : (doc.exports ?? []).some((x) => x.id === targetId) ? { op: "unexport", id: targetId }
+        : null;
+  return op ? { op } : null;
+}
+
+function SystemRightRail({ systemId, record, view, selected, traced, harnessTabs, activeTab, canEdit, canPair, drawn, releases, icd, historyApply, onApply, onSelect, onOpenHarness, onCloseTrace, onPairOffered }: {
+  systemId: string;
+  record: SystemRecord;
+  view: SystemView | undefined;
+  selected: string | null;
+  traced: string | null;
+  harnessTabs: ReturnType<typeof useHarnessTabs>;
+  activeTab: string | null;
+  canEdit: boolean;
+  canPair: boolean;
+  drawn: string | null;
+  releases: ReturnType<typeof useServerState<Awaited<ReturnType<typeof listReleases>>>>;
+  icd: ReturnType<typeof useIcdDownload>;
+  historyApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  onApply: (ops: Record<string, unknown>[]) => Promise<boolean>;
+  onSelect: (id: string | null) => void;
+  onOpenHarness: (id: string) => void;
+  onCloseTrace: () => void;
+  onPairOffered: () => void;
+}) {
+  if (traced) {
+    return (
+      <TracePanel systemId={record.id} revision={record.revision} pin={traced} onSelect={onSelect}
+        onOpenHarness={onOpenHarness} onClose={onCloseTrace} />
+    );
+  }
+  if (harnessTabs.harness) {
+    const hid = harnessTabs.harness.id;
+    return (
+      <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
+        findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record.document))}
+        targets={bindTargets(view?.occurrences ?? [], record.document)}
+        onSelect={onSelect}
+        onOpenDesigner={activeTab !== hid ? () => onOpenHarness(hid) : undefined}
+        onApply={activeTab === hid ? historyApply : onApply} />
+    );
+  }
+  return (
+    <SystemProperties system={record} view={view} selected={selected} onSelect={onSelect}
+      onOpenHarness={onOpenHarness}
+      canEdit={canEdit} onApply={onApply} canPair={canPair} offerPair={drawn}
+      onPairOffered={onPairOffered}
+      onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
+      <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
+        onDownload={(format, release, show) => void icd.download(format, release, show)}
+        preview={icd.preview} onClosePreview={icd.closePreview} />
+    </SystemProperties>
+  );
+}
+
+function DeleteConfirmDialog({ pending, onCancel, onConfirm }: {
+  pending: ConfirmDeleteState | null;
+  onCancel: () => void;
+  onConfirm: (item: ConfirmDeleteState) => void;
+}) {
+  return (
+    <Dialog open={Boolean(pending)} onOpenChange={(open) => { if (!open) onCancel(); }}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{`Delete ${pending?.kind ?? "item"} ${pending?.label ?? ""}?`}</DialogTitle>
+          <DialogDescription>{pending?.detail}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button variant="destructive" onClick={() => { if (pending) onConfirm(pending); }}>Delete</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SystemDialogs({ systemId, record, view, changes, canEdit, reviewOpen, releaseOpen, paletteOpen, confirmDelete, onReviewOpenChange, onReleaseOpenChange, onPaletteOpenChange, onAcceptChange, onSelect, onPickAddable, onCancelDelete, onConfirmDelete }: {
+  systemId: string;
+  record: SystemRecord;
+  view: SystemView | undefined;
+  changes: { changes: Parameters<typeof ChangeReview>[0]["changes"] } | undefined;
+  canEdit: boolean;
+  reviewOpen: boolean;
+  releaseOpen: boolean;
+  paletteOpen: boolean;
+  confirmDelete: ConfirmDeleteState | null;
+  onReviewOpenChange: (open: boolean) => void;
+  onReleaseOpenChange: (open: boolean) => void;
+  onPaletteOpenChange: (open: boolean) => void;
+  onAcceptChange: (change: { accept: Record<string, unknown> }) => Promise<void>;
+  onSelect: (id: string | null) => void;
+  onPickAddable: (item: SystemAddable) => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: (pending: ConfirmDeleteState) => void;
+}) {
+  return (
+    <>
+      <ChangeReview
+        open={reviewOpen}
+        onOpenChange={onReviewOpenChange}
+        changes={changes?.changes ?? []}
+        canEdit={canEdit}
+        onAccept={onAcceptChange}
+        onSelect={(id) => onSelect(id)}
+      />
+      <ReleaseDialog
+        open={releaseOpen}
+        onOpenChange={onReleaseOpenChange}
+        system={record}
+        view={view}
+        onSelectFinding={(finding) => {
+          if (finding.items[0]) onSelect(finding.items[0]);
+        }}
+        onReleased={(release) => {
+          toast.success(`Released r${release.number}`);
+          void Promise.all([
+            invalidateServerState(["systems", "releases", systemId]),
+            invalidateServerState(["systems", "one", systemId]),
+            invalidateServerState(SYSTEMS_KEY),
+          ]);
+        }}
+      />
+      <DeleteConfirmDialog pending={confirmDelete} onCancel={onCancelDelete} onConfirm={onConfirmDelete} />
+      <AddPalette
+        open={paletteOpen}
+        onOpenChange={onPaletteOpenChange}
+        systemId={record.id}
+        onPick={onPickAddable}
+      />
     </>
+  );
+}
+
+function SystemHeader({ record, view, sceneActive, unambiguous, changeCount, canEdit, onBack, onFindings, onAcceptAll, onChanges, onRelease }: {
+  record: SystemRecord | undefined;
+  view: SystemView | undefined;
+  sceneActive: boolean;
+  unambiguous: number;
+  changeCount: number;
+  canEdit: boolean;
+  onBack: () => void;
+  onFindings: () => void;
+  onAcceptAll: () => void;
+  onChanges: () => void;
+  onRelease: () => void;
+}) {
+  return (
+    <header className="flex min-h-12 items-center gap-3 border-b px-3 py-1.5 md:px-4">
+      <Button variant="ghost" size="icon-sm" title="Back" aria-label="Back" onClick={onBack}>
+        <ArrowLeft className="h-4 w-4" />
+      </Button>
+      <h1 className={`min-w-0 truncate text-base font-semibold tracking-tight ${sceneActive ? "max-w-[32%] shrink" : "flex-1"}`}>
+        {record?.name ?? ""}
+        {record ? <span className="ml-2 text-xs font-normal text-muted-foreground">rev {record.revision}</span> : null}
+      </h1>
+      {sceneActive ? (
+        // The 3D tab's net search portals here, as the Visualiser's design search does.
+        <div id={VISUALIZER_DESIGN_SEARCH_SLOT_ID}
+          className="mx-auto flex w-full min-w-0 max-w-sm flex-1 justify-center px-2 transition-[max-width] duration-150 focus-within:max-w-lg" />
+      ) : null}
+      <HeaderStatus view={view} unambiguous={unambiguous} changeCount={changeCount} canEdit={canEdit} canRelease={Boolean(record)}
+        onFindings={onFindings} onAcceptAll={onAcceptAll} onChanges={onChanges} onRelease={onRelease} />
+    </header>
   );
 }
 
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
+  // Keying the inner page by systemId resets all transient UI state cleanly on route navigation.
+  return <SystemPageInner key={systemId} systemId={systemId} user={user} />;
+}
+
+function SystemPageInner({ systemId, user }: { systemId: string; user: User | null }) {
   const navigate = useNavigate();
   const canEdit = canManageProjects(user?.role);
   const canPair = canWriteCatalog(user?.role);
@@ -165,10 +375,16 @@ export function SystemPage({ user }: { user: User | null }) {
   const [findOpen, setFindOpen] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
   const [drawn, setDrawn] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ConfirmDeleteState | null>(null);
   const clearDrawn = useCallback(() => setDrawn(null), []);
   const harnessTabs = useHarnessTabs(record, view.data, selected, setSelected);
   const activeTab = harnessTabs.active;
   const openHarness = harnessTabs.openHarness;
+
+  // Serialize op batches and carry the latest ETag forward so rapid edits don't collide with 412.
+  const recordEtagRef = useCommittedRef(record?.etag ?? "");
+  const optimisticEtag = useRef<{ revision: number; etag: string } | null>(null);
+  const writeQueue = useRef<Promise<unknown> | null>(null);
 
   const pick = (next: SheetTool) => {
     if (next !== "select" && !canEdit) return;
@@ -177,50 +393,62 @@ export function SystemPage({ user }: { user: User | null }) {
     if (next === "add") setPaletteOpen(true);
   };
 
-  /** Apply ops at the shown revision; true when they were stored. */
-  const apply = async (ops: Record<string, unknown>[]): Promise<boolean> => {
-    if (!record) return false;
-    try {
-      await applyOps(record.id, record.etag, ops);
-      await Promise.all([invalidateServerState(["systems", "one", systemId]), invalidateServerState(SYSTEMS_KEY)]);
-      return true;
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : String(caught));
-      await invalidateServerState(["systems", "one", systemId]);
-      return false;
-    }
-  };
-  const arrange = async () => {
-    const ops = record ? await arrangeSystem(systemId, record.document, view.data) : [];
-    if (ops.length > 0 && (await apply(ops))) setFitRequest((n) => n + 1);
+  /** Apply ops serially at the latest known revision; true when they were stored. */
+  const apply = (ops: Record<string, unknown>[]): Promise<boolean> => {
+    if (!record) return Promise.resolve(false);
+    const run = async (): Promise<boolean> => {
+      const opt = optimisticEtag.current;
+      const etag = opt && opt.revision >= record.revision ? opt.etag : recordEtagRef.current || record.etag;
+      try {
+        const updated = await applyOps(record.id, etag, ops);
+        if (updated?.etag) optimisticEtag.current = { revision: updated.revision, etag: updated.etag };
+        await Promise.all([invalidateServerState(["systems", "one", systemId]), invalidateServerState(SYSTEMS_KEY)]);
+        return true;
+      } catch (caught) {
+        optimisticEtag.current = null;
+        toast.error(caught instanceof Error ? caught.message : String(caught));
+        await invalidateServerState(["systems", "one", systemId]);
+        return false;
+      }
+    };
+    const next = (writeQueue.current ?? Promise.resolve()).then(run, run);
+    writeQueue.current = next;
+    return next;
   };
 
-  // Edits inside an open harness go through its undo history (F23).
+  // Edits inside an open harness go through its undo history (F23); Sheet edits go through Sheet history.
   const history = useHarnessHistory(record, activeTab, apply);
+  const sheetHistory = useSheetHistory(record, apply);
+
+  const arrange = async () => {
+    const ops = record ? await arrangeSystem(systemId, record.document, view.data) : [];
+    if (ops.length > 0 && (await sheetHistory.apply(ops))) setFitRequest((n) => n + 1);
+  };
 
   const harnessOf = (id: string) => (record?.document.harnesses ?? []).find((h) => h.id === id);
 
-  const remove = () => {
-    if (!record || !selected || !canEdit) return;
-    const [hid, end] = selected.split("/");
+  const removeById = (targetId: string | null) => {
+    if (!record || !targetId || !canEdit) return;
+    const [hid, end] = targetId.split("/");
     const port = end ? harnessOf(hid)?.ends.find((e) => e.id === end) : undefined;
     if (port) {
       const op = port.occ ? "unbind-harness-end" : "remove-harness-end";
-      void apply([{ op, harness: hid, end }]).then((done) => done && setSelected(op === "unbind-harness-end" ? selected : hid));
+      void sheetHistory.apply([{ op, harness: hid, end }]).then((done) => done && setSelected(op === "unbind-harness-end" ? targetId : hid));
       return;
     }
-    const doc = record.document;
-    const op = (doc.harnesses ?? []).some((h) => h.id === selected) ? { op: "remove-harness", harness: selected }
-      : (doc.connections ?? []).some((c) => c.id === selected) ? { op: "disconnect", id: selected }
-      : (doc.occurrences ?? []).some((o) => o.id === selected) ? { op: "remove-occurrence", id: selected }
-      : (doc.subports ?? []).some((sp) => sp.id === selected) ? { op: "delete-subport", id: selected }
-      : (doc.exports ?? []).some((x) => x.id === selected) ? { op: "unexport", id: selected }
-      : null;
-    if (op) void apply([op]).then((done) => done && setSelected(null));
+    const target = deleteTargetOf(record, targetId);
+    if (!target) return;
+    if ("kind" in target) setConfirmDelete(target);
+    else void sheetHistory.apply([target.op]).then((done) => done && setSelected(null));
   };
+
+  const remove = () => removeById(selected);
 
   useHotkeys([
     { combo: "escape", handler: () => (tool === "select" ? setSelected(escapeFrom(record?.document.subports, selected)) : pick("select")) },
+    { combo: "mod+z", handler: sheetHistory.undo },
+    { combo: "mod+shift+z", handler: sheetHistory.redo },
+    { combo: "mod+y", handler: sheetHistory.redo },
     { combo: "m", handler: () => pick("mate") },
     { combo: "w", handler: () => pick("harness") },
     { combo: "a", handler: () => pick("add") },
@@ -228,6 +456,7 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "h", handler: () => pick("export") },
     { combo: "delete", handler: remove },
     { combo: "backspace", handler: remove },
+    { combo: "f", handler: () => setFitRequest((n) => n + 1) },
     { combo: "home", handler: () => setFitRequest((n) => n + 1) },
     { combo: "mod+f", handler: () => setFindOpen(true) },
   ], { enabled: Boolean(record) && activeTab === null && !harnessTabs.scene });
@@ -245,7 +474,7 @@ export function SystemPage({ user }: { user: User | null }) {
     if (!record) return;
     const id = newConnectionId(usedIds(record.document));
     const op = { op: "connect", id, kind: "b2b", a: { occ: a.occ, conn: a.conn }, b: { occ: b.occ, conn: b.conn } };
-    if (await apply([op])) {
+    if (await sheetHistory.apply([op])) {
       setSelected(id);
       setDrawn(id);
     }
@@ -260,7 +489,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const group = async (occ: string, conn: string, pins: string[], name: string) => {
     if (!record) return false;
     const id = nextId("sp", usedIds(record.document));
-    const done = await apply([{ op: "add-subport", id, occ, conn, name, pins }]);
+    const done = await sheetHistory.apply([{ op: "add-subport", id, occ, conn, name, pins }]);
     if (done) setSelected(id);
     return done;
   };
@@ -268,7 +497,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const exportEnd = async (end: ConnectionEnd, name: string) => {
     if (!record) return false;
     const id = nextId("x", usedIds(record.document));
-    const done = await apply([{ op: "export", id, name, end: end.subport ? end : { occ: end.occ, conn: end.conn } }]);
+    const done = await sheetHistory.apply([{ op: "export", id, name, end: end.subport ? end : { occ: end.occ, conn: end.conn } }]);
     if (done) setSelected(id);
     return done;
   };
@@ -285,24 +514,19 @@ export function SystemPage({ user }: { user: User | null }) {
   const changeCount = changes.data?.changes.length ?? 0;
   return (
     <div className="h-app-viewport flex flex-col bg-background">
-      <header className="flex min-h-12 items-center gap-3 border-b px-3 py-1.5 md:px-4">
-        <Button variant="ghost" size="icon-sm" title="Back" aria-label="Back"
-          onClick={() => navigate("/?section=systems")}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <h1 className={`min-w-0 truncate text-base font-semibold tracking-tight ${harnessTabs.scene ? "max-w-[40%] shrink-0" : "flex-1"}`}>
-          {record?.name ?? ""}
-          {record ? <span className="ml-2 text-xs font-normal text-muted-foreground">rev {record.revision}</span> : null}
-        </h1>
-        {harnessTabs.scene ? (
-          // The 3D tab's net search portals here, as the Visualiser's design search does.
-          <div id={VISUALIZER_DESIGN_SEARCH_SLOT_ID}
-            className="mx-auto flex w-full min-w-0 max-w-sm flex-1 justify-center px-2 transition-[max-width] duration-150 focus-within:max-w-lg" />
-        ) : null}
-        <HeaderStatus view={view.data} unambiguous={unambiguous} changeCount={changeCount} canEdit={canEdit} canRelease={Boolean(record)}
-          onFindings={() => setSelected(null)} onAcceptAll={() => void acceptAll()} onChanges={() => setReviewOpen(true)}
-          onRelease={() => setReleaseOpen(true)} />
-      </header>
+      <SystemHeader
+        record={record}
+        view={view.data}
+        sceneActive={harnessTabs.scene}
+        unambiguous={unambiguous}
+        changeCount={changeCount}
+        canEdit={canEdit}
+        onBack={() => navigate("/?section=systems")}
+        onFindings={() => setSelected(null)}
+        onAcceptAll={() => void acceptAll()}
+        onChanges={() => setReviewOpen(true)}
+        onRelease={() => setReleaseOpen(true)}
+      />
       {system.error && !record ? (
         <p className="p-6 text-sm text-destructive">{system.error.message}</p>
       ) : record ? (
@@ -326,83 +550,87 @@ export function SystemPage({ user }: { user: User | null }) {
                   tool={tool}
                   canEdit={canEdit}
                   onPlace={placing ? (at) => void place(at) : null}
-                  onMove={(id, at) => void apply(moveOps(record.document, { [id]: at }))}
-                  onResize={(id, size) => void apply(resizeOps(record.document, id, size))}
-                  onReshape={(id, shape) => void apply(reshapeOps(record.document, id, shape))}
+                  placingName={placing?.name ?? null}
+                  onMove={(id, at) => void sheetHistory.apply(moveOps(record.document, { [id]: at }))}
+                  onResize={(id, size) => void sheetHistory.apply(resizeOps(record.document, id, size))}
+                  onReshape={(id, shape) => void sheetHistory.apply(reshapeOps(record.document, id, shape))}
                   onMate={(a, b) => void mate(a, b)}
                   onAddHarness={(at) => void addHarness(at)}
                   onAddPort={(id, side) => {
                     const h = harnessOf(id);
-                    if (h) void apply(addPortOps(h, side));
+                    if (h) void sheetHistory.apply(addPortOps(h, side));
                   }}
                   onBind={(id, end, source) => {
                     const h = harnessOf(id);
-                    if (h) void apply(bindOps(h, end, source)).then((done) => done && setSelected(`${id}/${end}`));
+                    if (h) void sheetHistory.apply(bindOps(h, end, source)).then((done) => done && setSelected(`${id}/${end}`));
                   }}
                   onOpenHarness={openHarness}
-                  onUnfold={(occ, conn) => void apply(unfoldOps(record.document, occ, conn))}
+                  onUnfold={(occ, conn) => void sheetHistory.apply(unfoldOps(record.document, occ, conn))}
                   onGroup={group}
-                  onSetSubportPins={(id, pins) => void apply([{ op: "set-subport-pins", id, pins }])}
+                  onSetSubportPins={(id, pins) => void sheetHistory.apply([{ op: "set-subport-pins", id, pins }])}
                   onExport={exportEnd}
                   findOpen={findOpen}
                   onFindOpenChange={setFindOpen}
                   fitRequest={fitRequest}
+                  canUndo={sheetHistory.canUndo}
+                  canRedo={sheetHistory.canRedo}
+                  onUndo={sheetHistory.undo}
+                  onRedo={sheetHistory.redo}
+                  onRequestFit={() => setFitRequest((n) => n + 1)}
+                  onOpenAdd={() => pick("add")}
+                  onDeleteItem={removeById}
+                  onCancelTool={() => pick("select")}
                 />
                 <SheetTools tool={tool} canEdit={canEdit} onPick={pick} onArrange={arrange} />
               </div>
             )}
           </div>
-          {traced ? (
-            <TracePanel systemId={record.id} revision={record.revision} pin={traced} onSelect={setSelected}
-              onOpenHarness={openHarness} onClose={() => setTraced(null)} />
-          ) : harnessTabs.harness ? (
-            <HarnessInspector harness={harnessTabs.harness} shown={harnessTabs.shown} item={harnessTabs.item}
-              findings={harnessTabs.findings} canEdit={canEdit} names={harnessTabs.names} pathwayId={nextId("path", usedIds(record.document))}
-              targets={bindTargets(view.data?.occurrences ?? [], record.document)}
-              onApply={activeTab === harnessTabs.harness.id ? history.apply : apply} />
-          ) : (
-          <SystemProperties system={record} view={view.data} selected={selected} onSelect={select}
-            onOpenHarness={openHarness}
-            canEdit={canEdit} onApply={apply} canPair={canPair} offerPair={drawn}
-            onPairOffered={clearDrawn}
-            onCatalogChanged={() => void invalidateServerState(["systems", "view", systemId])}>
-            <SystemReleases revision={record.revision} releases={releases.data?.items} busy={icd.busy}
-              onDownload={(format, release, show) => void icd.download(format, release, show)}
-              preview={icd.preview} onClosePreview={icd.closePreview} />
-          </SystemProperties>
-          )}
-          <ChangeReview
-            open={reviewOpen}
-            onOpenChange={setReviewOpen}
-            changes={changes.data?.changes ?? []}
-            canEdit={canEdit}
-            onAccept={accept}
-            onSelect={(id) => setSelected(id)}
-          />
-          <ReleaseDialog
-            open={releaseOpen}
-            onOpenChange={setReleaseOpen}
-            system={record}
+          <SystemRightRail
+            systemId={systemId}
+            record={record}
             view={view.data}
-            onReleased={(release) => {
-              toast.success(`Released r${release.number}`);
-              void Promise.all([
-                invalidateServerState(["systems", "releases", systemId]),
-                invalidateServerState(["systems", "one", systemId]),
-                invalidateServerState(SYSTEMS_KEY),
-              ]);
-            }}
+            selected={selected}
+            traced={traced}
+            harnessTabs={harnessTabs}
+            activeTab={activeTab}
+            canEdit={canEdit}
+            canPair={canPair}
+            drawn={drawn}
+            releases={releases}
+            icd={icd}
+            historyApply={history.apply}
+            onApply={apply}
+            onSelect={select}
+            onOpenHarness={openHarness}
+            onCloseTrace={() => setTraced(null)}
+            onPairOffered={clearDrawn}
           />
-          <AddPalette
-            open={paletteOpen}
-            onOpenChange={(open) => {
+          <SystemDialogs
+            systemId={systemId}
+            record={record}
+            view={view.data}
+            changes={changes.data}
+            canEdit={canEdit}
+            reviewOpen={reviewOpen}
+            releaseOpen={releaseOpen}
+            paletteOpen={paletteOpen}
+            confirmDelete={confirmDelete}
+            onReviewOpenChange={setReviewOpen}
+            onReleaseOpenChange={setReleaseOpen}
+            onPaletteOpenChange={(open) => {
               setPaletteOpen(open);
               if (!open && !placing) setTool("select");
             }}
-            systemId={record.id}
-            onPick={(item) => {
+            onAcceptChange={accept}
+            onSelect={select}
+            onPickAddable={(item) => {
               setPlacing(item);
               setTool("add");
+            }}
+            onCancelDelete={() => setConfirmDelete(null)}
+            onConfirmDelete={(pending) => {
+              setConfirmDelete(null);
+              void apply([pending.op]).then((done) => done && setSelected(null));
             }}
           />
         </div>

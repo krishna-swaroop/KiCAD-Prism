@@ -1,4 +1,5 @@
 /** Autowire two ports: the wires it would add, each marked by name or by pin number, added on Apply. */
+import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -42,25 +43,33 @@ export function AutowireDialog({ record, harness, shown, pair, onApply, onClose 
       <DialogContent className="max-w-lg">
         <DialogHeader><DialogTitle>{`Autowire ${from} ↔ ${to}`}</DialogTitle></DialogHeader>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {!wires && !error ? (
+          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Computing matching wires…
+          </div>
+        ) : null}
         {wires ? (
-          <table className="w-full text-xs" aria-label="Proposed wires">
-            <thead className="text-left text-muted-foreground">
-              <tr><th className="font-medium">{from}</th><th className="font-medium">{to}</th><th className="w-20 font-medium" /></tr>
-            </thead>
-            <tbody className="divide-y">
-              {wires.map((w) => (
-                <tr key={w.id}>
-                  <td className="py-1 font-mono">{w.a}<span className="ml-1.5 text-muted-foreground">{w.aLabel}</span></td>
-                  <td className="py-1 font-mono">{w.b}<span className="ml-1.5 text-muted-foreground">{w.bLabel}</span></td>
-                  <td className="py-1 text-right">
-                    <Badge variant={w.by === "number" ? "outline" : "secondary"} className={w.by === "number" ? "text-warning" : undefined}>
-                      {w.by === "number" ? "by number" : "by name"}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="max-h-72 overflow-y-auto">
+            <table className="w-full text-xs" aria-label="Proposed wires">
+              <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                <tr><th className="font-medium">{from}</th><th className="font-medium">{to}</th><th className="w-20 font-medium" /></tr>
+              </thead>
+              <tbody className="divide-y">
+                {wires.map((w) => (
+                  <tr key={w.id}>
+                    <td className="py-1 font-mono">{w.a}<span className="ml-1.5 text-muted-foreground">{w.aLabel}</span></td>
+                    <td className="py-1 font-mono">{w.b}<span className="ml-1.5 text-muted-foreground">{w.bLabel}</span></td>
+                    <td className="py-1 text-right">
+                      <Badge variant={w.by === "number" ? "outline" : "secondary"} className={w.by === "number" ? "text-warning" : undefined}>
+                        {w.by === "number" ? "by number" : "by name"}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : null}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

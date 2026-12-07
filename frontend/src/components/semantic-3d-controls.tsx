@@ -189,6 +189,7 @@ export function Semantic3dControls({
                     {(!isSystem || activeBoard) && (
                         <div className="border-b p-3">
                             <Select
+                                value=""
                                 onValueChange={(value) => viewer?.applyLayerPreset?.(value as PrismSemanticLayerPreset, activePlacement)}
                             >
                                 <SelectTrigger className="w-full">

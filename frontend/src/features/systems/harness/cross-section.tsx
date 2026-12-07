@@ -1,6 +1,6 @@
 /** A bundle's cross section (F12), to scale: each wire in its insulation colour, each cable a jacket with its cores. */
 import type { HarnessSection, ViewHarnessWire } from "../api";
-import { insulation } from "./geometry";
+import { insulation, needsOutline } from "./geometry";
 
 const SIZE = 160;
 
@@ -10,8 +10,8 @@ function Core({ wire, x, y, r, toScale }: { wire: ViewHarnessWire | undefined; x
   const copper = toScale && wire?.conductorMm ? Math.min(wire.conductorMm / 2, r * 0.95) : 0;
   return (
     <>
-      <circle cx={x} cy={y} r={r} fill={insulation(base)} strokeWidth={0.04 * r}
-        className={base?.toLowerCase() === "black" ? "stroke-muted-foreground" : "stroke-background"} />
+      <circle cx={x} cy={y} r={r} fill={insulation(base)} strokeWidth={0.05 * r}
+        className={needsOutline(base) ? "stroke-muted-foreground" : "stroke-background"} />
       {copper ? <circle cx={x} cy={y} r={copper} fill="#c8803a" /> : null}
     </>
   );

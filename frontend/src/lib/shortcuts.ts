@@ -93,6 +93,12 @@ export function shortcutKeys(combo: string): string[] {
     .map((part) => SYMBOLS[part] ?? (part.length === 1 ? part.toUpperCase() : part));
 }
 
+/** Render "mod+shift+z" as a readable tooltip hint ("⌘⇧Z" on Apple, "Ctrl+⇧+Z" elsewhere). */
+export function shortcutLabel(combo: string): string {
+  const keys = shortcutKeys(combo);
+  return IS_APPLE_PLATFORM ? keys.join("") : keys.join("+");
+}
+
 export interface ShortcutDoc {
   combo?: string;
   keys?: string[];
@@ -174,6 +180,21 @@ export const SHORTCUT_REFERENCE: ShortcutGroupDoc[] = [
       { combo: "mod+shift+m", description: "Measure mode: click two points" },
       { keys: ["Hold", ...shortcutKeys("shift")], description: "Place a free point instead of snapping" },
       { combo: "escape", description: "Clear the points, then leave measure mode" },
+    ],
+  },
+  {
+    title: "System Builder",
+    hint: "Sheet, 3D, and Harness Designer tabs",
+    shortcuts: [
+      { combo: "mod+f", description: "Find an occurrence, connector, pin, harness, or net" },
+      { combo: "mod+z", description: "Undo the last sheet, 3D, or harness edit" },
+      { combo: "mod+shift+z", description: "Redo" },
+      { keys: ["F", "/", "Home"], description: "Fit the sheet or harness schematic to view" },
+      { combo: "a", description: "Add board, device, or package (Sheet)" },
+      { combo: "m", description: "Toggle Mate mode (Sheet) or Move mode (3D)" },
+      { combo: "h", description: "Toggle Harness mode (Sheet)" },
+      { combo: "delete", description: "Delete the selected item" },
+      { combo: "escape", description: "Exit the active tool or clear selection" },
     ],
   },
   {
