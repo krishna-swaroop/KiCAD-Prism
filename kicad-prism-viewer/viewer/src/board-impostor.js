@@ -58,11 +58,29 @@ export function impostorOrthoMatrix(bounds, side) {
   return mat4Multiply(proj, view);
 }
 
+const WORLD_LIGHT = [0.35, -0.5, 0.8];
+
+/** Model-frame light direction matching `Renderer.writeGlobals` for a board occurrence. */
+export function boardLightDirection(renderer) {
+  const model = renderer?.occurrenceMatrices?.length === 1 ? renderer.occurrenceMatrices[0] : null;
+  if (!model) return [...WORLD_LIGHT, 0];
+  const [lx, ly, lz] = WORLD_LIGHT;
+  const local = [0, 1, 2].map((a) => model[a * 4] * lx + model[a * 4 + 1] * ly + model[a * 4 + 2] * lz);
+  const len = Math.hypot(...local) || 1;
+  return [local[0] / len, local[1] / len, local[2] / len, 0];
+}
+
+/** Quantized light key so rotating a board in 3D triggers a fresh impostor bake. */
+export function boardLightKey(renderer) {
+  const [x, y, z] = boardLightDirection(renderer);
+  return `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+}
+
 /** Cache key capturing every visual setting that changes the baked faces. */
-export function impostorBakeKey({ copperRealism, visibleLayers, hiddenBoardLayers, showPaste = true, version = 0 }) {
+export function impostorBakeKey({ copperRealism, visibleLayers, hiddenBoardLayers, showPaste = true, lightKey = "", sliceCount = 0 }) {
   const layers = visibleLayers ? [...visibleLayers].sort((a, b) => a - b).join(",") : "*";
   const hidden = hiddenBoardLayers?.size ? [...hiddenBoardLayers].sort().join(",") : "";
-  return `${Number(Boolean(copperRealism))}|${Number(Boolean(showPaste))}|${layers}|${hidden}|${version}`;
+  return `${Number(Boolean(copperRealism))}|${Number(Boolean(showPaste))}|${layers}|${hidden}|${lightKey}|${sliceCount}`;
 }
 
 /** Pack 12 vertices (2 quads: top CCW from +Z, bottom CCW from -Z) as (x, y, z, u, v, face). */
@@ -288,14 +306,7 @@ export class BoardImpostor {
     const globalData = new ArrayBuffer(112);
     const globalF32 = new Float32Array(globalData);
     // Match the board's scene-frame light direction so baked shading matches settled frames.
-    const model = renderer.occurrenceMatrices?.length === 1 ? renderer.occurrenceMatrices[0] : null;
-    let light = [0.35, -0.5, 0.8, 0];
-    if (model) {
-      const [lx, ly, lz] = light;
-      const local = [0, 1, 2].map((a) => model[a * 4] * lx + model[a * 4 + 1] * ly + model[a * 4 + 2] * lz);
-      const len = Math.hypot(...local) || 1;
-      light = [local[0] / len, local[1] / len, local[2] / len, 0];
-    }
+    const light = boardLightDirection(renderer);
     try {
       const bakeFace = (side, texture) => {
         const matrix = impostorOrthoMatrix(bounds, side);

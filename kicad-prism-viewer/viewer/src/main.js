@@ -58,7 +58,7 @@ import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPac
 import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
 import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
-import { impostorBakeKey } from "./board-impostor.js";
+import { boardLightKey, impostorBakeKey } from "./board-impostor.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
@@ -1521,16 +1521,18 @@ function frameSystem(now, token) {
     drawGizmo();
     updateSystemLabels();
   } else if (!lastSystemRender.interactive && !state.dragging && !emphasis && state.showBoard) {
-    // Lazily bake at most one board's mipmapped top/bottom texture impostor per idle frame.
+    // Lazily bake at most one single-occurrence board's mipmapped top/bottom texture impostor per idle frame.
     for (const b of systemBoards()) {
       const opt = inputs.get(b.renderer);
-      if (!b.renderer?.analytic || !opt || opt.xray || b.renderer.analytic.separated) continue;
+      const single = b.renderer && (b.renderer.identityOnly || b.renderer.occurrenceMatrices.length === 1);
+      if (!single || !b.renderer.analytic || !opt || opt.xray || b.renderer.analytic.separated) continue;
       const key = impostorBakeKey({
         copperRealism: b.scene.copperRealism,
         visibleLayers: opt.visibleLayers,
         hiddenBoardLayers: b.renderer.hiddenBoardLayers,
         showPaste: opt.showPaste,
-        version: b.renderer.analytic.version || 0,
+        lightKey: boardLightKey(b.renderer),
+        sliceCount: b.renderer.analytic.slices?.length || 0,
       });
       if (b.renderer.ensureBoardImpostor(opt, key)) break;
     }
@@ -2837,6 +2839,8 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       renderer.occurrenceCount,
       renderer.selectedOccurrence,
       renderer.dimCopper,
+      renderer._cpuLod ?? -1,
+      renderer.impostor?.ready ? 1 : 0,
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { componentDraws } from "./component-models.js";
 import {
   dominantMaterialColor,
   extractComponentBoxes,
@@ -72,4 +73,39 @@ test("packProxyBoxes orders passive boxes before hero boxes for single-draw slic
   assert.equal(packed.passiveIndexCount, 72);
   assert.equal(packed.totalIndexCount, 108);
   assert.equal(packed.indexFormat, "uint16");
+});
+
+test("multi-material repeated hero part keeps all sub-meshes hero in both componentDraws and extractComponentBoxes", () => {
+  const mkPrimitive = (bounds, color) => ({
+    position: new Float32Array([bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5], bounds[0], bounds[4], bounds[5]]),
+    normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    netId: new Uint32Array([0, 0, 0]),
+    objectFeatureId: new Uint32Array([0, 0, 0]),
+    indices: new Uint16Array([0, 1, 2]),
+    material: { baseColor: color, metallic: 0 },
+    bounds,
+  });
+  const placements = [0, 1, 2, 3].map((i) => ({
+    node: i,
+    designator: `J${i + 1}`,
+    featureId: 10 + i,
+    rows: [1, 0, 0, i * 0.02, 0, 1, 0, 0, 0, 0, 1, 0],
+    bounds: [i * 0.02, 0, 0, i * 0.02 + 0.01, 0.01, 0.008],
+  }));
+  const smallPinPlacements = placements.map((p) => ({
+    ...p,
+    bounds: [p.bounds[0], 0, 0, p.bounds[0] + 0.0005, 0.0005, 0.001],
+  }));
+  const models = [
+    // Large plastic connector housing (tall hero)
+    { primitive: mkPrimitive([0, 0, 0, 0.01, 0.01, 0.008], [0.1, 0.1, 0.1, 1]), placements },
+    // Small metal latch/pin on the exact same component instance (small sub-mesh)
+    { primitive: mkPrimitive([0, 0, 0, 0.0005, 0.0005, 0.001], [0.85, 0.85, 0.85, 1]), placements: smallPinPlacements },
+  ];
+  const draws = componentDraws(models, 4);
+  assert.equal(draws.instanced.length, 2);
+  assert.ok(draws.instanced.every((d) => d.tier === "hero"), "small sub-mesh of hero part stays hero");
+  const boxes = extractComponentBoxes(models, 4);
+  assert.equal(boxes.length, 4);
+  assert.ok(boxes.every((b) => b.hero === true));
 });

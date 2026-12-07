@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { viewEye } from "./analytic-renderer.js";
-import { buildImpostorQuadVertices, impostorBakeKey, impostorDimensions, impostorOrthoMatrix } from "./board-impostor.js";
+import { boardLightKey, buildImpostorQuadVertices, impostorBakeKey, impostorDimensions, impostorOrthoMatrix } from "./board-impostor.js";
 
 function project(matrix, [x, y, z]) {
   const cx = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
@@ -65,10 +65,13 @@ test("impostor quad vertices match top and bottom ortho UV mapping", () => {
   }
 });
 
-test("impostorBakeKey changes when visibility, realism, or paste changes", () => {
-  const a = impostorBakeKey({ copperRealism: true, visibleLayers: new Set([1, 2]), hiddenBoardLayers: new Set(), showPaste: true, version: 1 });
-  const b = impostorBakeKey({ copperRealism: true, visibleLayers: new Set([2, 1]), hiddenBoardLayers: new Set(), showPaste: true, version: 1 });
-  const c = impostorBakeKey({ copperRealism: false, visibleLayers: new Set([1, 2]), hiddenBoardLayers: new Set(), showPaste: true, version: 1 });
+test("impostorBakeKey changes when visibility, realism, paste, or board rotation changes", () => {
+  const a = impostorBakeKey({ copperRealism: true, visibleLayers: new Set([1, 2]), hiddenBoardLayers: new Set(), showPaste: true, lightKey: "0.350,-0.500,0.800", sliceCount: 4 });
+  const b = impostorBakeKey({ copperRealism: true, visibleLayers: new Set([2, 1]), hiddenBoardLayers: new Set(), showPaste: true, lightKey: "0.350,-0.500,0.800", sliceCount: 4 });
+  const c = impostorBakeKey({ copperRealism: false, visibleLayers: new Set([1, 2]), hiddenBoardLayers: new Set(), showPaste: true, lightKey: "0.350,-0.500,0.800", sliceCount: 4 });
   assert.equal(a, b);
   assert.notEqual(a, c);
+  const kId = boardLightKey({ occurrenceMatrices: [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]] });
+  const kRot90 = boardLightKey({ occurrenceMatrices: [[0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]] });
+  assert.notEqual(kId, kRot90);
 });

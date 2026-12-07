@@ -44,30 +44,34 @@ export function dominantMaterialColor(samples) {
   return best || [...FALLBACK_COLOR];
 }
 
+/** Canonical identity for a component instance across all of its material primitives. */
+export function placementInstanceKey(placement) {
+  if (placement.node != null) return `n:${placement.node}`;
+  if (placement.designator) return `d:${placement.designator}`;
+  return `f:${placement.featureId || 0}:${(placement.bounds || []).join(",")}`;
+}
+
 /**
- * Extract one merged coloured 3D box per component instance from `parseGltfModelsBytes`
- * models, tagging `hero` to match `componentDraws` so no part is ever doubled or
- * dropped when switching between full, hero+passive-proxy, and all-proxy modes.
+ * Group all decoded model primitives by component instance, merge each
+ * instance's full 3D AABB across all of its materials, and classify hero vs
+ * passive once from the merged bounds so `componentDraws` and
+ * `extractComponentBoxes` always agree on every sub-mesh.
  */
-export function extractComponentBoxes(models, minInstances = 4) {
+export function classifyComponentInstances(models, minInstances = 4) {
   const byInstance = new Map();
   for (const model of models || []) {
     const triWeight = Math.max(1, (model.primitive?.indices?.length || 3) / 3);
     const isBaked = (model.placements?.length || 0) < minInstances;
-    const modelIsHero = isBaked || isHeroBounds(model.primitive?.bounds);
     for (const placement of model.placements || []) {
       if (!placement.bounds) continue;
-      const key = placement.node != null
-        ? `n:${placement.node}`
-        : placement.designator
-          ? `d:${placement.designator}`
-          : `f:${placement.featureId || 0}:${placement.bounds.join(",")}`;
+      const key = placementInstanceKey(placement);
       let record = byInstance.get(key);
       if (!record) {
         record = {
           bounds: [...placement.bounds],
           featureId: placement.featureId || 0,
-          hero: modelIsHero,
+          baked: isBaked,
+          hero: isBaked,
           samples: [],
         };
         byInstance.set(key, record);
@@ -76,12 +80,25 @@ export function extractComponentBoxes(models, minInstances = 4) {
           record.bounds[axis] = Math.min(record.bounds[axis], placement.bounds[axis]);
           record.bounds[axis + 3] = Math.max(record.bounds[axis + 3], placement.bounds[axis + 3]);
         }
-        if (modelIsHero) record.hero = true;
+        if (isBaked) record.baked = true;
         if (!record.featureId && placement.featureId) record.featureId = placement.featureId;
       }
       record.samples.push({ material: model.primitive?.material, weight: triWeight });
     }
   }
+  for (const record of byInstance.values()) {
+    record.hero = record.baked || isHeroBounds(record.bounds);
+  }
+  return byInstance;
+}
+
+/**
+ * Extract one merged coloured 3D box per component instance from `parseGltfModelsBytes`
+ * models, tagging `hero` to match `componentDraws` so no part is ever doubled or
+ * dropped when switching between full, hero+passive-proxy, and all-proxy modes.
+ */
+export function extractComponentBoxes(models, minInstances = 4) {
+  const byInstance = classifyComponentInstances(models, minInstances);
   const boxes = [];
   for (const record of byInstance.values()) {
     const [x0, y0, z0, x1, y1, z1] = record.bounds;

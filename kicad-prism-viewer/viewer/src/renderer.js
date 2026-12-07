@@ -23,15 +23,19 @@ import {
   IDENTITY,
   OCCURRENCE_STRIDE,
   OCCURRENCE_WGSL,
+  LOD_BOARD,
+  LOD_BODY,
   LOD_CULLED,
   LOD_FULL,
   LOD_THRESHOLDS,
+  chooseLod,
   decodePick,
   frustumPlanes,
   isIdentity,
   normalizeLodThresholds,
   normalizeOccurrences,
   packOccurrences,
+  transformBounds,
 } from "./occurrences.js";
 import {
   BARREL_INPUT_WGSL,
@@ -969,6 +973,7 @@ export class Renderer {
     // SB2-85: "all" inner copper, only the "lit" nets', or "none" (an opaque board with nothing lit).
     this.innerCopperMode = "all";
     this.cullCounts = { full: 0, board: 0, body: 0, box: 0, culled: 0 };
+    this._cpuLod = LOD_CULLED;
     this.frameStats = { triangles: 0, draws: 0 };
     this.impostor = null;
     this.componentProxy = null;
@@ -2117,6 +2122,25 @@ export class Renderer {
     else setTimeout(warm, 16);
   }
 
+  /** Synchronous CPU mirror of `CULL_SHADER` for single-occurrence boards so proxies never lag by 1 frame. */
+  singleOccurrenceLod(panel) {
+    if (this.lodOverride != null) return (this._cpuLod = this.lodOverride);
+    if (!panel?.lod || !this.boardBounds) return (this._cpuLod = LOD_FULL);
+    if (this.selectedOccurrence === 0) return (this._cpuLod = LOD_FULL);
+    const model = this.occurrenceMatrices[0];
+    const box = model ? transformBounds(model, this.boardBounds) : this.boardBounds;
+    if (!box) return (this._cpuLod = LOD_FULL);
+    const cx = (box[0] + box[3]) * 0.5;
+    const cy = (box[1] + box[4]) * 0.5;
+    const cz = (box[2] + box[5]) * 0.5;
+    const radius = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * 0.5;
+    const { eye, orthographic, pixelScale } = panel.lod;
+    const distance = orthographic ? 1 : Math.max(Math.hypot(cx - eye[0], cy - eye[1], cz - eye[2]), 1e-6);
+    const pixels = radius * (pixelScale || 0) / distance;
+    this._cpuLod = chooseLod(this._cpuLod, pixels, this.lodThresholds);
+    return this._cpuLod;
+  }
+
   /** Upload coloured 3D proxy boxes (passive-first, hero-second) for LOD/motion fallback. */
   setComponentProxies(boxes) {
     if (!boxes?.length) {
@@ -2561,18 +2585,18 @@ export class Renderer {
     // Proxy LODs for single-occurrence / one-board assets:
     // - Far zoom (LOD_BOARD / LOD_BODY): all components draw as 1-draw coloured 3D boxes instead of vanishing.
     // - Heavy interactive motion: hero parts keep full meshes while small passives draw as coloured 3D boxes.
-    const singleMatrix = this.identityOnly || this.occurrenceMatrices.length === 1;
+    const singleOccurrence = !this.identityOnly && this.occurrenceMatrices.length === 1;
+    const singleMatrix = this.identityOnly || singleOccurrence;
+    const activeLod = singleOccurrence ? this.singleOccurrenceLod(panel) : null;
     const farProxyAll = Boolean(
-      !this.identityOnly
-      && singleMatrix
+      singleOccurrence
       && showComponents
       && componentOpacity > 0.001
       && !xray
       && !compareMode
       && panel.layerId === 0
       && this.componentProxy?.totalIndexCount
-      && this.cullCounts.full === 0
-      && (this.cullCounts.board > 0 || this.cullCounts.body > 0),
+      && (activeLod === LOD_BOARD || activeLod === LOD_BODY),
     );
     const simplifyPassives = Boolean(
       interactive
@@ -2591,13 +2615,16 @@ export class Renderer {
       && singleMatrix
       && !compareMode
       && !xray
+      && !activeNetId
+      && !this.netHighlightActive
+      && !isolateNet
       && !this.analytic.separated
       && showBoard
       && boardOpacity >= 0.999
       && panel.layerId === 0
       && !this.analytic.arrows
       && !this.meshOverlay?.shown
-      && (bodyOnly || (interactive && !this.identityOnly) || (!this.identityOnly && this.cullCounts.body > 0 && this.cullCounts.full === 0 && this.cullCounts.board === 0)),
+      && (bodyOnly || (interactive && !this.identityOnly) || activeLod === LOD_BODY),
     );
     const canReuseDrawState = !dynamicPerFrame
       && cache !== null
