@@ -15,12 +15,15 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections import OrderedDict
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from app.core import errors, policy
 from app.core.roles import Role
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS, DesignDataFailed, DesignDataPending
+from app.systems.worker import SystemWorker, default_worker
 
 REQUEST_SCHEMA = "prism.system_engine.request.a0"
 RESULT_SCHEMA = "prism.system_engine.result.a0"
@@ -31,6 +34,7 @@ OCCURRENCES = "projections/occurrences.json"
 CONSUMER = "SYSTEMS"
 
 BoardReader = Callable[[str, str], tuple[dict[str, Any], dict[str, Any]]]
+BoardPathReader = Callable[[str, str], tuple[Path, Path]]
 CatalogReader = Callable[[list[str], list[tuple[str, str]]], dict[str, Any]]
 ReleaseReader = Callable[[str, int], dict[str, Any] | None]
 TipReader = Callable[[str], str | None]
@@ -50,7 +54,9 @@ class OpRefused(ValueError):
 
 
 def run_cli(request: dict[str, Any]) -> dict[str, Any]:
-    """One ``prism-kicad system --request`` call; the result's ``result`` member."""
+    """One ``prism-kicad system`` call; uses the persistent ``--serve`` worker by default."""
+    if os.environ.get("PRISM_SYSTEMS_DISABLE_SERVE") != "1":
+        return default_worker().run(request)
     from app.services.design_bundle import cli as bundle_cli
 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix="prism-system-",
@@ -244,9 +250,33 @@ def mpns(system_interface: Mapping[str, Any]) -> list[str]:
 #: Boards read at a full commit id, newest last: a commit's projections never change, and a system view
 #: reads every board of the system each time. Bounded, so memory stays flat however many boards are viewed.
 BOARD_CACHE_SIZE = 128
+VIEW_CACHE_SIZE = 64
+VIEW_CACHE_TTL_SECONDS = 3.0
 _FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 _boards: OrderedDict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = OrderedDict()
+_board_paths: OrderedDict[tuple[str, str], tuple[Path, Path]] = OrderedDict()
 _boards_lock = threading.Lock()
+
+
+def load_board_paths(project_id: str, commit: str) -> tuple[Path, Path]:
+    """Verified on-disk paths of a board's two projections at ``commit`` so the Rust worker reads them directly."""
+    from app.services.design_bundle import consumer
+
+    key = (project_id, commit)
+    with _boards_lock:
+        cached = _board_paths.get(key)
+        if cached is not None and cached[0].is_file() and cached[1].is_file():
+            _board_paths.move_to_end(key)
+            return cached
+    answer = consumer.bundle_read(CONSUMER, project_id, commit, (SYSTEM_INTERFACE, OCCURRENCES))
+    root = answer.extract((SYSTEM_INTERFACE, OCCURRENCES))
+    paths = (root / SYSTEM_INTERFACE, root / OCCURRENCES)
+    if _FULL_COMMIT.fullmatch(commit):
+        with _boards_lock:
+            _board_paths[key] = paths
+            while len(_board_paths) > BOARD_CACHE_SIZE:
+                _board_paths.popitem(last=False)
+    return paths
 
 
 def load_board(project_id: str, commit: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -306,8 +336,12 @@ class Engine:
                  read_latest_release: LatestReleaseReader = lambda system_id: None,
                  can_read_board: Callable[[Role, str], bool] | None = None,
                  can_read_system: Callable[[Role, str], bool] | None = None,
-                 run: Runner = run_cli) -> None:
+                 run: Runner = run_cli,
+                 read_board_paths: BoardPathReader | None = None,
+                 serve_worker: SystemWorker | None = None,
+                 cache_views: bool = False) -> None:
         self._read_board = read_board
+        self._read_board_paths = read_board_paths
         self._read_catalog = read_catalog
         self._read_release = read_release
         self._read_board_tip = read_board_tip
@@ -315,6 +349,35 @@ class Engine:
         self._can_read_board = can_read_board
         self._can_read_system = can_read_system
         self._run = run
+        self._serve_worker = serve_worker
+        self._cache_views = cache_views
+        self._view_lock = threading.Lock()
+        self._view_cache: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
+        self._inflight: dict[tuple[Any, ...], threading.Event] = {}
+        self._inflight_results: dict[tuple[Any, ...], tuple[dict[str, Any] | None, BaseException | None]] = {}
+
+    def clear_view_cache(self) -> None:
+        with self._view_lock:
+            self._view_cache.clear()
+
+    def _use_cached_boards(self) -> bool:
+        return (
+            self._serve_worker is not None
+            and self._read_board_paths is not None
+            and os.environ.get("PRISM_SYSTEMS_DISABLE_SERVE") != "1"
+        )
+
+    def _execute(self, request: dict[str, Any], board_paths: Mapping[str, tuple[Path, Path]] | None = None) -> dict[str, Any]:
+        if self._use_cached_boards():
+            assert self._serve_worker is not None
+            def reload_missing(missing: list[str]) -> None:
+                assert self._serve_worker is not None
+                for key in missing:
+                    paths = (board_paths or {}).get(key)
+                    if paths is not None:
+                        self._serve_worker.ensure_board_paths(key, paths[0], paths[1])
+            return self._serve_worker.run(request, reload_missing=reload_missing if board_paths else None)
+        return self._run(request)
 
     # -- sources
 
@@ -337,13 +400,31 @@ class Engine:
             return {"status": "failed", "detail": str(failure)}
         return {"status": "ready", "systemInterface": si, "occurrences": occ}
 
-    def sources(self, document: Mapping[str, Any], *, candidates: bool = False,
-                role: Role | None = None) -> dict[str, Any]:
-        """Everything the engine reads for ``document``. With ``candidates``, also each newer source
-        (a followed board's tip, a device's latest released revision, a package's latest release)."""
+    def _board_cached(self, project_id: str, commit: str, *, role: Role | None = None) -> tuple[dict[str, Any], list[str], tuple[Path, Path] | None]:
+        if not self._board_allowed(role, project_id):
+            return {"status": "restricted", "detail": "access to this board is restricted"}, [], None
+        assert self._read_board_paths is not None and self._serve_worker is not None
+        try:
+            si_path, occ_path = self._read_board_paths(project_id, commit)
+        except DesignDataPending:
+            return {"status": "pending"}, [], None
+        except DesignDataFailed as failure:
+            return {"status": "failed", "detail": str(failure.detail)}, [], None
+        except errors.DomainError as failure:
+            return {"status": "failed", "detail": str(failure)}, [], None
+        key = f"{project_id}@{commit}"
+        board_mpns = self._serve_worker.ensure_board_paths(key, si_path, occ_path)
+        return {"status": "ready", "cached": True}, board_mpns, (si_path, occ_path)
+
+    def _sources_with_paths(self, document: Mapping[str, Any], *, candidates: bool = False,
+                            role: Role | None = None) -> tuple[dict[str, Any], dict[str, tuple[Path, Path]]]:
+        """Everything the engine reads for ``document``, plus on-disk paths for worker cache-miss recovery."""
         occurrences = document.get("occurrences") or []
         boards: dict[str, dict[str, Any]] = {}
+        board_mpns: dict[str, list[str]] = {}
+        board_paths: dict[str, tuple[Path, Path]] = {}
         tips: dict[str, str] = {}
+        cached_mode = self._use_cached_boards()
         for occ in (o for o in occurrences if o["kind"] == "board"):
             source = occ["source"]
             project_id = source["projectId"]
@@ -357,7 +438,15 @@ class Engine:
             for commit in commits:
                 key = f"{project_id}@{commit}"
                 if key not in boards:
-                    boards[key] = self._board(project_id, commit, role=role)
+                    if cached_mode:
+                        entry, found_mpns, paths = self._board_cached(project_id, commit, role=role)
+                        boards[key] = entry
+                        if found_mpns:
+                            board_mpns[key] = found_mpns
+                        if paths is not None:
+                            board_paths[key] = paths
+                    else:
+                        boards[key] = self._board(project_id, commit, role=role)
         releases: dict[str, dict[str, Any]] = {}
         latest_releases: dict[str, int] = {}
         for occ in (o for o in occurrences if o["kind"] == "package"):
@@ -380,13 +469,28 @@ class Engine:
                     releases[key] = release_exports(release["view"], release.get("contains") or (),
                                                     release.get("scene"))
         return {"boards": boards, "releases": releases,
-                "catalog": catalog_facts(self._catalog(occurrences, boards, candidates, harness_mpns(document))),
-                "tips": tips, "latestReleases": latest_releases}
+                "catalog": catalog_facts(self._catalog(occurrences, boards, candidates, harness_mpns(document), board_mpns)),
+                "tips": tips, "latestReleases": latest_releases}, board_paths
+
+    def sources(self, document: Mapping[str, Any], *, candidates: bool = False,
+                role: Role | None = None) -> dict[str, Any]:
+        """Everything the engine reads for ``document``. With ``candidates``, also each newer source
+        (a followed board's tip, a device's latest released revision, a package's latest release)."""
+        gathered, _ = self._sources_with_paths(document, candidates=candidates, role=role)
+        return gathered
 
     def _catalog(self, occurrences: list[dict[str, Any]], boards: Mapping[str, Mapping[str, Any]],
-                 candidates: bool, extra_mpns: Iterable[str] = ()) -> dict[str, Any]:
-        wanted_mpns = sorted({*(m for b in boards.values() if b["status"] == "ready"
-                                for m in mpns(b["systemInterface"])), *extra_mpns})
+                 candidates: bool, extra_mpns: Iterable[str] = (),
+                 cached_board_mpns: Mapping[str, list[str]] | None = None) -> dict[str, Any]:
+        board_side_mpns: set[str] = set()
+        for key, b in boards.items():
+            if b["status"] != "ready":
+                continue
+            if cached_board_mpns is not None and key in cached_board_mpns:
+                board_side_mpns.update(cached_board_mpns[key])
+            elif "systemInterface" in b:
+                board_side_mpns.update(mpns(b["systemInterface"]))
+        wanted_mpns = sorted({*board_side_mpns, *extra_mpns})
         devices = sorted({(o["source"]["componentId"], o["source"]["revisionId"])
                           for o in occurrences if o["kind"] == "device"})
         facts = self._read_catalog(wanted_mpns, devices)
@@ -399,26 +503,72 @@ class Engine:
 
     # -- operations
 
-    def view(self, system: Mapping[str, Any], *, filter: Mapping[str, Any] | None = None,
-             baseline: Mapping[str, Any] | None = None, role: Role | None = None) -> dict[str, Any]:
-        """The derived view of a stored system (``store`` shape), with its id, revision and status; with
-        ``baseline``, also ``delta``, what changed from the baseline document (D25)."""
+    def _compute_view(self, system: Mapping[str, Any], *, wanted: Mapping[str, Any],
+                      baseline: Mapping[str, Any] | None, role: Role | None) -> dict[str, Any]:
         both = [*(system["document"].get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
         harnesses = [*(system["document"].get("harnesses") or []), *((baseline or {}).get("harnesses") or [])]
+        gathered, board_paths = self._sources_with_paths({"occurrences": both, "harnesses": harnesses}, role=role)
         operation: dict[str, Any] = {"kind": "view", "document": _text(system["document"]),
-                                     "sources": self.sources({"occurrences": both, "harnesses": harnesses}, role=role)}
+                                     "sources": gathered}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
-        wanted = {k: v for k, v in (filter or {}).items() if v}
         if wanted:
-            operation["filter"] = wanted
-        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
+            operation["filter"] = dict(wanted)
+        result = self._execute({"schema": REQUEST_SCHEMA, "operation": operation}, board_paths=board_paths)
         view = result["view"]
         pending = view["status"] == "pending"
         answer = {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
                   "retryAfterSeconds": RETRY_AFTER_SECONDS if pending else None, **view}
         if "delta" in result:
             answer["delta"] = result["delta"]
+        return answer
+
+    def view(self, system: Mapping[str, Any], *, filter: Mapping[str, Any] | None = None,
+             baseline: Mapping[str, Any] | None = None, role: Role | None = None) -> dict[str, Any]:
+        """The derived view of a stored system (``store`` shape), with its id, revision and status; with
+        ``baseline``, also ``delta``, what changed from the baseline document (D25)."""
+        wanted = {k: v for k, v in (filter or {}).items() if v}
+        if not self._cache_views or baseline is not None:
+            return self._compute_view(system, wanted=wanted, baseline=baseline, role=role)
+        cache_key = (system["id"], system["revision"], tuple(sorted(wanted.items())), str(role))
+        now = time.monotonic()
+        leader = False
+        event: threading.Event | None = None
+        with self._view_lock:
+            cached = self._view_cache.get(cache_key)
+            if cached is not None and (now - cached[0]) <= VIEW_CACHE_TTL_SECONDS:
+                self._view_cache.move_to_end(cache_key)
+                return cached[1]
+            event = self._inflight.get(cache_key)
+            if event is None:
+                event = threading.Event()
+                self._inflight[cache_key] = event
+                leader = True
+        if not leader:
+            event.wait(timeout=TIMEOUT_SECONDS)
+            with self._view_lock:
+                res, exc = self._inflight_results.get(cache_key, (None, None))
+            if exc is not None:
+                raise exc
+            if res is not None:
+                return res
+            return self._compute_view(system, wanted=wanted, baseline=None, role=role)
+        try:
+            answer = self._compute_view(system, wanted=wanted, baseline=None, role=role)
+        except BaseException as exc:
+            with self._view_lock:
+                self._inflight_results[cache_key] = (None, exc)
+                self._inflight.pop(cache_key, None)
+            event.set()
+            raise
+        with self._view_lock:
+            if answer["status"] == "ready":
+                self._view_cache[cache_key] = (time.monotonic(), answer)
+                while len(self._view_cache) > VIEW_CACHE_SIZE:
+                    self._view_cache.popitem(last=False)
+            self._inflight_results[cache_key] = (answer, None)
+            self._inflight.pop(cache_key, None)
+        event.set()
         return answer
 
     def trace(
@@ -432,10 +582,11 @@ class Engine:
     ) -> dict[str, Any]:
         """Trace ``pin`` (``occ/ref/pin`` or ``net:<id>``) through local nets, mates, harness wires,
         and nested packages, optionally expanding to silicon ICs, test points, and series passives."""
+        gathered, board_paths = self._sources_with_paths(system["document"], role=role)
         operation: dict[str, Any] = {
             "kind": "trace",
             "document": _text(system["document"]),
-            "sources": self.sources(system["document"], role=role),
+            "sources": gathered,
             "pin": pin,
             "frozen": self._frozen(system["document"].get("occurrences") or [], role=role),
         }
@@ -443,7 +594,7 @@ class Engine:
             operation["depth"] = depth
         if bridge_passives:
             operation["bridgePassives"] = True
-        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
+        result = self._execute({"schema": REQUEST_SCHEMA, "operation": operation}, board_paths=board_paths)
         trace = result.get("trace")
         if trace is None:
             raise errors.NotFound(f"No pin or net {pin} in this system", code="system_pin_not_found")
@@ -488,21 +639,34 @@ class Engine:
     def release(self, system: Mapping[str, Any], *, role: Role | None = None) -> dict[str, Any]:
         """What a release of ``system`` would freeze now: the whole view, every system its packages contain
         at any depth, and the blockers (``pending``, ``errors``, ``cycle``); none means it can be made."""
-        result = self._run({"schema": REQUEST_SCHEMA, "operation": {
+        gathered, board_paths = self._sources_with_paths(system["document"], role=role)
+        result = self._execute({"schema": REQUEST_SCHEMA, "operation": {
             "kind": "release", "document": _text(system["document"]),
-            "sources": self.sources(system["document"], role=role),
-            "systemId": system["id"]}})
+            "sources": gathered,
+            "systemId": system["id"]}}, board_paths=board_paths)
         return {"view": result["view"], "contains": result["contains"], "scene": result.get("scene"),
                 "blockers": result["blockers"]}
 
     def changes(self, system: Mapping[str, Any], *, occurrence: str | None = None,
                 role: Role | None = None) -> dict[str, Any]:
         """Every available change of ``system``, or only ``occurrence``'s (design note §7, D19)."""
+        occs = system["document"].get("occurrences") or []
+        scoped = [o for o in occs if occurrence is None or o.get("id") == occurrence]
+        # Only followed boards, devices, and packages can ever report an available change (sources.rs:candidates).
+        has_updatable = any(
+            o.get("kind") in ("device", "package")
+            or (o.get("kind") == "board" and bool((o.get("source") or {}).get("follow")))
+            for o in scoped
+        )
+        if not has_updatable:
+            return {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
+                    "changes": []}
+        gathered, board_paths = self._sources_with_paths(system["document"], candidates=True, role=role)
         operation: dict[str, Any] = {"kind": "changes", "document": _text(system["document"]),
-                                     "sources": self.sources(system["document"], candidates=True, role=role)}
+                                     "sources": gathered}
         if occurrence:
             operation["occurrence"] = occurrence
-        result = self._run({"schema": REQUEST_SCHEMA, "operation": operation})
+        result = self._execute({"schema": REQUEST_SCHEMA, "operation": operation}, board_paths=board_paths)
         return {"systemId": system["id"], "revision": system["revision"], "etag": system["etag"],
                 "changes": result["changes"]}
 
@@ -527,12 +691,15 @@ def default_engine() -> Engine:
 
     return Engine(
         read_board=load_board,
+        read_board_paths=load_board_paths,
         read_catalog=lambda wanted, devices: catalog_service.part_relations.system_parts(wanted, devices),
         read_release=read_release,
         read_board_tip=board_tip,
         read_latest_release=read_latest_release,
         can_read_board=_is_board_visible,
         can_read_system=_is_system_visible,
+        serve_worker=default_worker(),
+        cache_views=True,
     )
 
 

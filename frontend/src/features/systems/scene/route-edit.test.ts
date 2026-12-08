@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { DocumentHarness } from "../api";
 import {
-  appendSurfaceWaypointOps, insertWaypointOps, moveNodeOps, moveWaypointOps, nearestSegment, removeWaypointOps,
-  splitBundle3dOp,
+  appendSurfaceWaypointOps, applyOptimisticRoutes, extractBundleRouteOp, insertWaypointOps, moveNodeOps, moveWaypointOps,
+  nearestSegment, removeWaypointOps, splitBundle3dOp,
 } from "./route-edit";
 
 const harness = {
@@ -87,5 +87,46 @@ describe("route edits", () => {
       routes: [[{ x: 0, y: 10, z: 0 }], [{ x: 10, y: 10, z: 0 }]],
       splitFraction: 0.5,
     });
+  });
+
+  it("applies optimistic bundle routes immediately and drops them once the server revision advances", () => {
+    const ops = moveWaypointOps(harness, "h1", "b1", 0, [2, 12, 4]);
+    const extracted = extractBundleRouteOp(ops);
+    expect(extracted).toEqual({
+      harness: "h1",
+      bundle: "b1",
+      route: [{ x: 2, y: 12, z: 4 }, { x: 10, y: 10, z: 0 }],
+    });
+    const viewHarness = {
+      id: "h1",
+      name: "H1",
+      ends: [],
+      nodes: [],
+      wires: [],
+      assemblies: [],
+      cables: [],
+      bom: [],
+      bundles: [{
+        id: "b1",
+        a: "e1",
+        b: "e2",
+        lengthMm: null,
+        assembly: null,
+        wires: [],
+        pointsMm: polyline,
+        suggestedMm: [[5, 5, 5] as [number, number, number]],
+      }],
+    };
+    const patched = applyOptimisticRoutes([viewHarness], [harness], 10, {
+      "h1/b1": { revision: 10, route: extracted!.route },
+    });
+    expect(patched.viewHarnesses[0].bundles[0].pointsMm).toEqual([[0, 0, 0], [2, 12, 4], [10, 10, 0], [10, 0, 0]]);
+    expect(patched.viewHarnesses[0].bundles[0].suggestedMm).toBeNull();
+    expect(patched.docHarnesses[0].bundles[0].route).toEqual(extracted!.route);
+
+    const settled = applyOptimisticRoutes([viewHarness], [harness], 11, {
+      "h1/b1": { revision: 10, route: extracted!.route },
+    });
+    expect(settled.viewHarnesses[0].bundles[0].pointsMm).toEqual(polyline);
   });
 });

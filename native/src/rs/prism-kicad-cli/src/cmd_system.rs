@@ -1,16 +1,23 @@
-//! `system` (cli-spec.md §5.11): one System Builder engine call.
+//! `system` (cli-spec.md §5.11): System Builder engine calls.
 //!
-//! The request file validates against `prism.system_engine.request.a0`
-//! before any work (exit 3, `input-invalid`); `prism-systems` answers it with
-//! one `prism.system_engine.result.a0` document. A refused op batch is a
-//! result, not a failure: exit 0.
+//! - `--request <file>`: one call; validates against `prism.system_engine.request.a0`
+//!   before any work (exit 3, `input-invalid`) and prints one
+//!   `prism.system_engine.result.a0` document.
+//! - `--serve`: persistent JSON-lines worker over stdin/stdout with an in-memory
+//!   LRU board cache so callers never re-serialize multi-megabyte board JSON per call.
 
 use crate::args::Args;
 use crate::inputs;
 use prism_bundle::{Failure, LimitName, Outcome, schema};
-use prism_systems::request::{REQUEST_SCHEMA, run as engine};
-use serde_json::Value;
+use prism_systems::board::{Occurrences, SystemInterface};
+use prism_systems::request::{BoardCache, REQUEST_SCHEMA, RunError, run as engine, run_with_cache};
+use prism_systems::sources::CachedBoard;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
+
+const BOARD_CACHE_CAPACITY: usize = 64;
 
 /// `system --request`.
 pub fn run(args: &Args) -> Outcome<(Value, u8)> {
@@ -42,4 +49,137 @@ pub fn run(args: &Args) -> Outcome<(Value, u8)> {
         .argument("request")
     })?;
     Ok((result, 0))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum ServeCommand {
+    #[serde(rename_all = "camelCase")]
+    PutBoard {
+        key: String,
+        #[serde(default)]
+        system_interface_path: Option<String>,
+        #[serde(default)]
+        occurrences_path: Option<String>,
+        #[serde(default)]
+        system_interface: Option<SystemInterface>,
+        #[serde(default)]
+        occurrences: Option<Occurrences>,
+    },
+    Run {
+        request: Value,
+    },
+}
+
+fn read_json_file<T: serde::de::DeserializeOwned>(path: &str, label: &str) -> Result<T, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("could not read {label} at {path}: {e}"))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {label} at {path}: {e}"))
+}
+
+fn handle_put_board(
+    cache: &mut BoardCache,
+    key: String,
+    si_path: Option<String>,
+    occ_path: Option<String>,
+    si_inline: Option<SystemInterface>,
+    occ_inline: Option<Occurrences>,
+) -> Value {
+    let si = match (si_inline, si_path) {
+        (Some(v), _) => Ok(v),
+        (None, Some(path)) => read_json_file(&path, "systemInterface"),
+        (None, None) => Err("put-board requires systemInterfacePath or systemInterface".to_owned()),
+    };
+    let occ = match (occ_inline, occ_path) {
+        (Some(v), _) => Ok(v),
+        (None, Some(path)) => read_json_file(&path, "occurrences"),
+        (None, None) => Err("put-board requires occurrencesPath or occurrences".to_owned()),
+    };
+    match (si, occ) {
+        (Ok(system_interface), Ok(occurrences)) => {
+            let mpns = cache.put(
+                key.clone(),
+                CachedBoard {
+                    system_interface,
+                    occurrences,
+                },
+            );
+            json!({ "ok": true, "key": key, "mpns": mpns })
+        }
+        (Err(message), _) | (_, Err(message)) => {
+            json!({ "ok": false, "code": "board-load-failed", "message": message })
+        }
+    }
+}
+
+fn handle_line(line: &str, cache: &mut BoardCache) -> Value {
+    let command: ServeCommand = match serde_json::from_str(line) {
+        Ok(cmd) => cmd,
+        Err(error) => {
+            return json!({
+                "ok": false,
+                "code": "input-invalid",
+                "message": format!("serve command is not valid JSON: {error}")
+            });
+        }
+    };
+    match command {
+        ServeCommand::PutBoard {
+            key,
+            system_interface_path,
+            occurrences_path,
+            system_interface,
+            occurrences,
+        } => handle_put_board(
+            cache,
+            key,
+            system_interface_path,
+            occurrences_path,
+            system_interface,
+            occurrences,
+        ),
+        ServeCommand::Run { request } => match run_with_cache(request, cache) {
+            Ok(document) => json!({ "ok": true, "document": document }),
+            Err(RunError::CacheMiss(missing)) => {
+                json!({ "ok": false, "code": "cache-miss", "missing": missing })
+            }
+            Err(RunError::Input(error)) => {
+                json!({
+                    "ok": false,
+                    "code": "input-invalid",
+                    "field": error.field,
+                    "message": error.message
+                })
+            }
+        },
+    }
+}
+
+/// `system --serve`: read newline-delimited commands from stdin and emit one JSON line per reply.
+pub fn serve() -> u8 {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = io::BufReader::new(stdin.lock());
+    let mut out = io::BufWriter::new(stdout.lock());
+    let mut cache = BoardCache::new(BOARD_CACHE_CAPACITY);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return 0,
+            Ok(_) => {}
+            Err(_) => return 6,
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let reply = handle_line(trimmed, &mut cache);
+        if serde_json::to_writer(&mut out, &reply).is_err()
+            || out.write_all(b"\n").is_err()
+            || out.flush().is_err()
+        {
+            return 6;
+        }
+    }
 }
