@@ -90,7 +90,7 @@ export function InjectPopover({
   return (
     <aside
       aria-label="Insert inline connector or breakout"
-      className="absolute right-3 top-14 z-30 w-80 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-md"
+      className="absolute bottom-3 right-3 z-30 w-80 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-md"
     >
       <div className="flex items-start justify-between gap-2 border-b pb-2">
         <div className="min-w-0">

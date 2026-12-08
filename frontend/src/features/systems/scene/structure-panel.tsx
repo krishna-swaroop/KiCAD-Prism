@@ -39,7 +39,7 @@ export function StructurePanel({
   return (
     <aside
       aria-label="Reference mechanical structure"
-      className="absolute right-3 top-14 z-30 w-80 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-md"
+      className="absolute bottom-3 right-3 z-30 w-80 rounded-lg border bg-card/95 p-3 shadow-lg backdrop-blur-md"
     >
       <div className="flex items-center justify-between gap-2 border-b pb-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">

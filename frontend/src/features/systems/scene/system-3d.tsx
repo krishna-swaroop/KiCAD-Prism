@@ -33,16 +33,6 @@ const PENDING_RETRY_MS = 3000;
 
 const noApply = async () => false;
 
-function modeBannerText(mode: Mode3d, activeBundle: ReturnType<typeof resolveActiveBundle>, surfaceOffsetMm: number, snapToTrunk: boolean): string {
-  if (mode === "move") return "Move mode — drag gizmo handles to position boards · M or Esc to exit";
-  if (mode === "pathway") return "Pathway mode — click board/wall surfaces to sketch a shared corridor · Enter to save · drag vertices · Esc";
-  if (mode === "inject") return "Inject mode — hover any harness trunk and click to insert a mated Patch Connector, Breakout, or Splice · Esc";
-  if (activeBundle) {
-    return `Route (${activeBundle.harness.name}/${activeBundle.bundleId}) — click surfaces (+${surfaceOffsetMm}mm${snapToTrunk ? ", snap 8mm" : ""}) · drag X/Y/Z arrows · Alt-slide`;
-  }
-  return "Route mode — pick a link from the Routing Queue or click a bundle to route · Esc";
-}
-
 /**
  * The system page's 3D tab (D58): the scene's bodies on the board 3D tab's
  * WebGPU viewer, sharing its display controls rail, X-ray net tracking, and
@@ -82,6 +72,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const [injectTarget, setInjectTarget] = useState<PrismSystemHarnessInjectPointDetail | null>(null);
   const [liveMetrics, setLiveMetrics] = useState<PrismSystemHarnessLiveMetrics | null>(null);
   const [meshClashes, setMeshClashes] = useState<PrismSystemHarnessClash[]>([]);
+  const [queueOpen, setQueueOpen] = useState(false);
   const refStruct = useReferenceStructures();
   // Only pass harness/pathway-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
@@ -153,6 +144,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       toast.success(`Created ${realized.harnessId} — click surfaces to route in 3D`);
     }
     setMode("route");
+    setQueueOpen(false);
     onSelect(realized.bundleId ? `${realized.harnessId}/${realized.bundleId}` : realized.harnessId);
   }, [canEdit, onApply, record.document, history, onSelect]);
 
@@ -210,105 +202,127 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
 
   if (scene.error && !scene.data) return <p className="p-6 text-sm text-destructive">{scene.error.message}</p>;
   const emptyScene = Boolean(scene.data && !pending && scene.data.bodies.length === 0 && harnesses.length === 0);
+  const connections = view?.connections ?? [];
+  const corridors = view?.corridors ?? [];
+  const unroutedCount = connections.filter((c) => c.kind === "logical" && c.allocation?.status !== "routed").length;
+  const emcAlertCount = corridors.filter((c) => Boolean(c.emcConflict)).length;
+  const hasQueueContent = unroutedCount > 0 || corridors.length > 0;
+  const activeLabel = activeBundle ? `${activeBundle.harness.name} / ${activeBundle.bundleId}` : null;
+  const canEditScene = Boolean(canEdit && onApply);
+  const showToolbar = canEditScene || hasQueueContent || Boolean(view?.harnesses?.length);
+  const openPanel = refStruct.open ? "structure" : queueOpen && hasQueueContent ? "queue" : null;
   return (
     <div
-      className={hidden ? "hidden" : "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/20"}
+      className={hidden ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20"}
       style={prismViewerThemeStyle(leftInset)}
     >
-      <prism-semantic-viewer
-        ref={setElement}
-        mode="system"
-        hide-panel="true"
-        active={!hidden ? "true" : undefined}
-        move-allowed={canEdit && onApply ? "true" : "false"}
-        className="block h-full min-h-0 w-full"
-      />
-      <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setLeftInset} />
       {/* Portals into the page header's search slot while this tab shows. */}
       <DesignSearchField semanticIndex={null} active={!hidden} onPick={pickNet} search={(query) => searchSystemNets(view, query)} />
-      {canEdit && onApply ? (
+      {showToolbar ? (
         <Scene3dToolbar
-          leftInset={leftInset}
+          canEdit={canEditScene}
           mode={mode}
-          canUndo={history.canUndo}
-          canRedo={history.canRedo}
+          activeLabel={activeLabel}
+          history={history}
           surfaceOffsetMm={surfaceOffsetMm}
           exitMm={exitMm}
           snapToTrunk={snapToTrunk}
           sketchCount={pathwaySketch.length}
-          structureOpen={refStruct.open}
+          openPanel={openPanel}
+          queue={{ count: unroutedCount, emcAlerts: emcAlertCount, visible: hasQueueContent }}
           meshClashCount={meshClashes.length}
           canExportNx={Boolean(view?.harnesses?.length)}
           onModeChange={(next) => { setMode(next); if (next !== "pathway") setPathwaySketch([]); if (next !== "inject") setInjectTarget(null); }}
-          onUndo={history.undo}
-          onRedo={history.redo}
           onOffsetChange={setSurfaceOffsetMm}
           onExitChange={setExitMm}
           onSnapToggle={() => setSnapToTrunk((v) => !v)}
           onFinishPathway={() => void finishPathway()}
           onCancelPathway={() => setPathwaySketch([])}
-          onToggleStructure={() => refStruct.setOpen((v) => !v)}
+          onTogglePanel={(panel) => {
+            if (panel === "queue") {
+              const next = !queueOpen;
+              setQueueOpen(next);
+              if (next) {
+                refStruct.setOpen(false);
+                setInjectTarget(null);
+              }
+            } else {
+              const next = !refStruct.open;
+              refStruct.setOpen(next);
+              if (next) {
+                setQueueOpen(false);
+                setInjectTarget(null);
+              }
+            }
+          }}
           onExportNx={exportNx3d}
         />
       ) : null}
-      {refStruct.open ? (
-        <StructurePanel
-          structures={refStruct.structures}
-          mechanicalOpacity={refStruct.mechanicalOpacity}
-          hasMechanicalBodies={hasMechanicalBodies}
-          clashes={meshClashes}
-          onAttachFile={refStruct.attachFile}
-          onUpdateStructure={refStruct.updateStructure}
-          onRemoveStructure={refStruct.removeStructure}
-          onMechanicalOpacityChange={refStruct.setMechanicalOpacity}
-          onSelectClash={(hId, bId) => { setMode("route"); onSelect(`${hId}/${bId}`); }}
-          onClose={() => refStruct.setOpen(false)}
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        <prism-semantic-viewer
+          ref={setElement}
+          mode="system"
+          hide-panel="true"
+          active={!hidden ? "true" : undefined}
+          move-allowed={canEditScene ? "true" : "false"}
+          className="block h-full min-h-0 w-full"
         />
-      ) : null}
-      {mode ? (
-        <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur-sm">
-          {modeBannerText(mode, activeBundle, surfaceOffsetMm, snapToTrunk)}
-        </div>
-      ) : null}
-      {injectTarget ? (
-        <InjectPopover
-          target={injectTarget}
-          wireCount={
-            view?.harnesses?.find((h) => h.id === injectTarget.harness)?.bundles
-              .find((b) => b.id === injectTarget.bundle)?.wires.length
-            ?? (record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.wires.length
-            ?? 0
-          }
-          defaultIndex={((record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.nodes.length ?? 0) + 1}
-          onCommit={(payload) => void commitInject(payload)}
-          onClose={() => setInjectTarget(null)}
+        <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setLeftInset} />
+        {injectTarget ? (
+          <InjectPopover
+            target={injectTarget}
+            wireCount={
+              view?.harnesses?.find((h) => h.id === injectTarget.harness)?.bundles
+                .find((b) => b.id === injectTarget.bundle)?.wires.length
+              ?? (record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.wires.length
+              ?? 0
+            }
+            defaultIndex={((record.document.harnesses ?? []).find((h) => h.id === injectTarget.harness)?.nodes.length ?? 0) + 1}
+            onCommit={(payload) => void commitInject(payload)}
+            onClose={() => setInjectTarget(null)}
+          />
+        ) : refStruct.open ? (
+          <StructurePanel
+            structures={refStruct.structures}
+            mechanicalOpacity={refStruct.mechanicalOpacity}
+            hasMechanicalBodies={hasMechanicalBodies}
+            clashes={meshClashes}
+            onAttachFile={refStruct.attachFile}
+            onUpdateStructure={refStruct.updateStructure}
+            onRemoveStructure={refStruct.removeStructure}
+            onMechanicalOpacityChange={refStruct.setMechanicalOpacity}
+            onSelectClash={(hId, bId) => { setMode("route"); onSelect(`${hId}/${bId}`); }}
+            onClose={() => refStruct.setOpen(false)}
+          />
+        ) : queueOpen && hasQueueContent ? (
+          <RoutingQueue
+            connections={connections}
+            corridors={corridors}
+            occurrences={view?.occurrences ?? []}
+            selected={selected}
+            canEdit={canEditScene}
+            onSelect={onSelect}
+            onRouteLink={(c) => void routeFromQueue(c)}
+            onClose={() => setQueueOpen(false)}
+          />
+        ) : null}
+        <Scene3dStatusOverlays
+          leftInset={leftInset}
+          loading={Boolean(scene.loading && !scene.data)}
+          pending={pending}
+          emptyScene={emptyScene}
+          trackedNets={trackedNets}
+          onRemoveNet={remove}
+          onClearNets={clear}
         />
-      ) : null}
-      <RoutingQueue
-        connections={view?.connections ?? []}
-        corridors={view?.corridors ?? []}
-        occurrences={view?.occurrences ?? []}
-        selected={selected}
-        canEdit={Boolean(canEdit && onApply)}
-        onSelect={onSelect}
-        onRouteLink={(c) => void routeFromQueue(c)}
-      />
-      <Scene3dStatusOverlays
-        leftInset={leftInset}
-        loading={Boolean(scene.loading && !scene.data)}
-        pending={pending}
-        emptyScene={emptyScene}
-        trackedNets={trackedNets}
-        onRemoveNet={remove}
-        onClearNets={clear}
-      />
+      </div>
       {activeBundle ? (
         <RouteHud
           harness={activeBundle.harness}
           docHarness={(record.document.harnesses ?? []).find((h) => h.id === activeBundle.harness.id)}
           bundleId={activeBundle.bundleId}
           findings={view?.findings ?? []}
-          connections={view?.connections ?? []}
+          connections={connections}
           liveMetrics={liveMetrics}
           meshClashes={meshClashes}
         />

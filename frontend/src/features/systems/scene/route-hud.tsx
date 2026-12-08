@@ -89,27 +89,36 @@ export function RouteHud({ harness, docHarness, bundleId, findings, connections,
 
   return (
     <div
-      className="pointer-events-auto absolute bottom-3 right-3 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card/95 px-3 py-1.5 text-[11px] shadow-md backdrop-blur-sm"
+      className="flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t bg-card px-3 py-1 text-[11px]"
       role="status"
       aria-label="Route manufacturability HUD"
     >
-      <span className="font-semibold text-foreground">{`${harness.name} / ${bundle.id}`}</span>
-      <span className="h-3 w-px bg-border" />
-      <Metric label="Len" value={lengthMm != null ? `${lengthMm.toFixed(1)} mm` : "—"} />
-      <Metric label="OD" value={odMm != null ? `${odMm.toFixed(1)} mm` : "—"} />
-      <Metric
-        label="Bend R"
-        value={minBendMm != null ? `${minBendMm.toFixed(1)} / ${reqBendMm.toFixed(0)} mm` : `— / ${reqBendMm.toFixed(0)} mm`}
-        tone={bendFail ? "error" : minBendMm != null ? "ok" : undefined}
-      />
-      {dropMv != null ? <Metric label="Est. ΔV" value={`${dropMv.toFixed(1)} mV`} /> : null}
-      <Metric
-        label="Clash"
-        value={String(collisions)}
-        tone={collisions > 0 ? "error" : "ok"}
-        icon={collisions > 0 ? "warn" : "ok"}
-      />
-      {massG != null ? <Metric label="Mass" value={`${massG.toFixed(1)} g`} /> : null}
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            "h-2 w-2 shrink-0 rounded-full",
+            bendFail || collisions > 0 ? "bg-destructive" : "bg-emerald-500",
+          )}
+        />
+        <span className="truncate font-semibold text-foreground">{`${harness.name} / ${bundle.id}`}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Metric label="Len" value={lengthMm != null ? `${lengthMm.toFixed(1)} mm` : "—"} />
+        <Metric label="OD" value={odMm != null ? `${odMm.toFixed(1)} mm` : "—"} />
+        <Metric
+          label="Bend R"
+          value={minBendMm != null ? `${minBendMm.toFixed(1)} / ${reqBendMm.toFixed(0)} mm` : `— / ${reqBendMm.toFixed(0)} mm`}
+          tone={bendFail ? "error" : minBendMm != null ? "ok" : undefined}
+        />
+        {dropMv != null ? <Metric label="Est. ΔV" value={`${dropMv.toFixed(1)} mV`} /> : null}
+        <Metric
+          label="Clash"
+          value={String(collisions)}
+          tone={collisions > 0 ? "error" : "ok"}
+          icon={collisions > 0 ? "warn" : "ok"}
+        />
+        {massG != null ? <Metric label="Mass" value={`${massG.toFixed(1)} g`} /> : null}
+      </div>
     </div>
   );
 }
