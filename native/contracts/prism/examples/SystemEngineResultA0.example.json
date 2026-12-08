@@ -42,6 +42,22 @@
                   "net": null
                 }
               ]
+            },
+            {
+              "name": "J?",
+              "mpn": null,
+              "part": null,
+              "mount": null,
+              "hasDatum": false,
+              "pinCount": 1,
+              "pins": [
+                {
+                  "number": "1",
+                  "name": "1",
+                  "type": "passive",
+                  "net": "VCC_USB_PD_OUT"
+                }
+              ]
             }
           ]
         },
@@ -83,6 +99,22 @@
                   "name": "SBU2",
                   "type": "passive",
                   "net": null
+                }
+              ]
+            },
+            {
+              "name": "J?",
+              "mpn": null,
+              "part": null,
+              "mount": null,
+              "hasDatum": false,
+              "pinCount": 1,
+              "pins": [
+                {
+                  "number": "1",
+                  "name": "1",
+                  "type": "passive",
+                  "net": "VCC_USB_PD_OUT"
                 }
               ]
             }
@@ -331,12 +363,36 @@
           "action": null,
           "accepted": null,
           "fingerprint": "0c68745cda334628"
+        },
+        {
+          "key": "conn.part-unresolved:payload/J?",
+          "code": "conn.part-unresolved",
+          "severity": "info",
+          "message": "PAYLOAD J? has no MPN",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "694fa2290adb970b"
+        },
+        {
+          "key": "conn.part-unresolved:power/J?",
+          "code": "conn.part-unresolved",
+          "severity": "info",
+          "message": "POWER J? has no MPN",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "15fcde9c6fd74a04"
         }
       ],
       "counts": {
         "error": 4,
         "warning": 0,
-        "info": 1,
+        "info": 3,
         "accepted": 0
       }
     }

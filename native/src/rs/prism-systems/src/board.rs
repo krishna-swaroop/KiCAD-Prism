@@ -156,6 +156,31 @@ fn library(identifier: &str) -> &str {
         .map_or("", |(library, _)| library)
 }
 
+/// Whether a KiCad library name designates connectors (e.g. `Connector_Generic`,
+/// `Pixxel_Connectors`, `Acme-Connector`, `PixxelConnectors`).
+fn is_connector_library(lib: &str) -> bool {
+    let mut prev_lower = false;
+    let mut start = 0;
+    for (i, ch) in lib.char_indices() {
+        if !ch.is_ascii_alphanumeric() {
+            if casefold(&lib[start..i]).starts_with("connector") {
+                return true;
+            }
+            start = i + ch.len_utf8();
+            prev_lower = false;
+        } else if prev_lower && ch.is_ascii_uppercase() {
+            if casefold(&lib[start..i]).starts_with("connector") {
+                return true;
+            }
+            start = i;
+            prev_lower = false;
+        } else {
+            prev_lower = ch.is_ascii_lowercase();
+        }
+    }
+    casefold(&lib[start..]).starts_with("connector")
+}
+
 /// The raw `Prism.Connector` value, or None when the symbol has no such field.
 pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
     fields
@@ -167,7 +192,8 @@ pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
 /// Whether a component is a system connector, and why (D6, D18).
 ///
 /// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
-/// footprint library named `Connector…`; an MPN the catalog files as a connector
+/// footprint library with a `Connector…` token (e.g. `Connector_Generic`,
+/// `Pixxel_Connectors`); an MPN the catalog files as a connector
 /// (`connector_mpns`, casefolded). The reference designator plays no part.
 pub fn classify(
     lib_id: &str,
@@ -188,7 +214,7 @@ pub fn classify(
     }
     if [lib_id, footprint]
         .iter()
-        .any(|id| casefold(library(id)).starts_with("connector"))
+        .any(|id| is_connector_library(library(id)))
     {
         return (true, Reason::Library);
     }
@@ -501,6 +527,59 @@ mod tests {
         assert_eq!(
             classify("Connector:X", "", &fields, None, &[]),
             (false, Reason::Field)
+        );
+    }
+
+    #[test]
+    fn company_prefixed_connector_libraries_classify_without_false_positives() {
+        let fields = Map::new();
+        assert_eq!(
+            classify(
+                "Pixxel_Connectors:ADM6-30-X-X-4-0-A-X",
+                "",
+                &fields,
+                None,
+                &[]
+            ),
+            (true, Reason::Library)
+        );
+        assert_eq!(
+            classify(
+                "Pixxel_JTYU_SOMs:JTYU_OBC_SOM_J15",
+                "Pixxel_Connectors:ADF6-30-03.5-L-4-0-A-TR",
+                &fields,
+                None,
+                &[]
+            ),
+            (true, Reason::Library)
+        );
+        assert_eq!(
+            classify("Acme-Connector-2mm:HDR", "", &fields, None, &[]),
+            (true, Reason::Library)
+        );
+        assert_eq!(
+            classify("PixxelConnectors:J15", "", &fields, None, &[]),
+            (true, Reason::Library)
+        );
+        assert_eq!(
+            classify(
+                "TestPoint:TestPoint",
+                "Pixxel_Connectors:TP1",
+                &fields,
+                None,
+                &[]
+            ),
+            (false, Reason::None)
+        );
+        assert_eq!(
+            classify(
+                "Disconnector:SW1",
+                "Jumper:SolderJumper_2_Open",
+                &fields,
+                None,
+                &[]
+            ),
+            (false, Reason::None)
         );
     }
 }
