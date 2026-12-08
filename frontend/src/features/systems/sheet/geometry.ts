@@ -303,7 +303,7 @@ export interface WireLayout {
 /** The drag handle of a mate under `at`: its mark, else the run where it turns across. */
 export function wireHandleAt(geometry: SheetGeometry, at: Point): { id: string; part: "mark" | "turn" } | null {
   for (const wire of geometry.wires) {
-    if (Math.hypot(wire.mark.x - at.x, wire.mark.y - at.y) <= 2) return { id: wire.id, part: "mark" };
+    if (wire.kind !== "logical" && Math.hypot(wire.mark.x - at.x, wire.mark.y - at.y) <= 2) return { id: wire.id, part: "mark" };
   }
   for (const wire of [...geometry.wires, ...geometry.links]) {
     const turn = wire.points.findIndex((p, i) => i > 0 && p.x === wire.turnX && wire.points[i - 1].x === wire.turnX);
@@ -530,13 +530,14 @@ export function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetP
   return best;
 }
 
-/** Whether `at` is within 0.8 mm of an orthogonal polyline. */
+/** Whether `at` is within 1.1 mm of an orthogonal polyline (less than half a lane pitch). */
 function onPolyline(points: Point[], at: Point): boolean {
+  const tol = 1.1;
   for (let i = 1; i < points.length; i += 1) {
     const [p, q] = [points[i - 1], points[i]];
     const near = p.y === q.y
-      ? Math.abs(at.y - p.y) <= 0.8 && at.x >= Math.min(p.x, q.x) - 0.8 && at.x <= Math.max(p.x, q.x) + 0.8
-      : Math.abs(at.x - p.x) <= 0.8 && at.y >= Math.min(p.y, q.y) - 0.8 && at.y <= Math.max(p.y, q.y) + 0.8;
+      ? Math.abs(at.y - p.y) <= tol && at.x >= Math.min(p.x, q.x) - tol && at.x <= Math.max(p.x, q.x) + tol
+      : Math.abs(at.x - p.x) <= tol && at.y >= Math.min(p.y, q.y) - tol && at.y <= Math.max(p.y, q.y) + tol;
     if (near) return true;
   }
   return false;

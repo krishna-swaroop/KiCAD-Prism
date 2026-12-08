@@ -347,6 +347,9 @@ describe("logical connections", () => {
     };
     const g = sheetGeometry({ layout: { ...layout, link1: { turnX: 63.5 } } }, view(boards, [conn]));
     expect(g.wires[0].turnX).toBe(63.5);
+    expect(wireHandleAt(g, g.wires[0].mark)).toBeNull();
+    const [p, q] = g.wires[0].points.filter((pt) => pt.x === 63.5);
+    expect(wireHandleAt(g, { x: 63.5, y: (p.y + q.y) / 2 })).toEqual({ id: "link1", part: "turn" });
   });
 });
 
