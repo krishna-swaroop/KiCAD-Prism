@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, ChevronUp, Route, Spline } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Route, Spline, X } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,41 +15,51 @@ export interface RoutingQueueProps {
   canEdit: boolean;
   onSelect: (id: string) => void;
   onRouteLink: (connection: ViewConnection) => void;
+  onClose?: () => void;
 }
 
 /**
- * Collapsible 3D Routing Queue & Shared Corridors drawer inside the 3D tab.
- * Lets EAIT engineers turn unrouted logical connections (3D airwires) into routed harnesses in 1 click
- * and inspect combined packed OD + EMC co-routing warnings across shared pathway corridors.
+ * 3D Routing Queue & Shared Corridors panel inside the 3D tab.
+ * Anchored in the bottom-right corner clear of the top-right XYZ orientation gizmo.
  */
-export function RoutingQueue({ connections, corridors, occurrences, selected, canEdit, onSelect, onRouteLink }: RoutingQueueProps) {
+export function RoutingQueue({ connections, corridors, occurrences, selected, canEdit, onSelect, onRouteLink, onClose }: RoutingQueueProps) {
   const unrouted = connections.filter((c) => c.kind === "logical" && c.allocation?.status !== "routed");
-  const [open, setOpen] = useState(unrouted.length > 0);
+  const [open, setOpen] = useState(true);
   if (unrouted.length === 0 && corridors.length === 0) return null;
 
   const names = new Map(occurrences.map((o) => [o.id, o.name]));
   const emcAlerts = corridors.filter((c) => Boolean(c.emcConflict)).length;
+  const expanded = onClose ? true : open;
 
   return (
-    <div
-      className="pointer-events-auto absolute right-3 top-12 z-20 w-72 overflow-hidden rounded-lg border bg-card/95 text-xs shadow-md backdrop-blur-sm"
+    <aside
+      className="pointer-events-auto absolute bottom-3 right-3 z-30 w-80 overflow-hidden rounded-lg border bg-card/95 text-xs shadow-lg backdrop-blur-md"
       aria-label="3D Routing Queue"
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-medium hover:bg-accent/50"
-      >
+      <div className="flex items-center justify-between gap-2 px-3 py-2 font-medium">
         <span className="flex items-center gap-1.5">
           <Route className="h-3.5 w-3.5 text-sky-500" />
           <span>Routing Queue</span>
           {unrouted.length > 0 ? <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">{unrouted.length}</Badge> : null}
           {emcAlerts > 0 ? <Badge variant="warning" className="h-4 px-1.5 text-[10px]">{`${emcAlerts} EMC`}</Badge> : null}
         </span>
-        {open ? <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}
-      </button>
+        {onClose ? (
+          <Button variant="ghost" size="icon-xs" aria-label="Close routing queue" onClick={onClose}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={expanded ? "Collapse routing queue" : "Expand routing queue"}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
 
-      {open ? (
+      {expanded ? (
         <div className="max-h-72 divide-y overflow-y-auto border-t">
           {unrouted.length > 0 ? (
             <ul className="divide-y" aria-label="Unrouted logical links">
@@ -107,6 +117,6 @@ export function RoutingQueue({ connections, corridors, occurrences, selected, ca
           ) : null}
         </div>
       ) : null}
-    </div>
+    </aside>
   );
 }
