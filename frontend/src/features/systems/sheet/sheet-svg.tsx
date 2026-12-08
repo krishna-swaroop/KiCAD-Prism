@@ -188,63 +188,29 @@ function Item({ item, selected, hotPin, selectedPin }: {
 
 /** A wire with no path round the bodies (S3): drawn on its lane, dashed. */
 const BLOCKED_DASH = "1.6 0.8";
-const LOGICAL_UNALLOCATED_DASH = "1.2 0.7";
-const LOGICAL_PARTIAL_DASH = "2.0 0.6 0.5 0.6";
-const ALLOC_DOT: Record<"unallocated" | "partial" | "routed", string> = {
-  unallocated: "#d97706",
-  partial: "#2563eb",
-  routed: "#16a34a",
-};
 
 type RenderWire = Pick<SheetWire, "points" | "mark" | "blocked"> & {
   id?: string;
   kind?: string;
-  pinCount?: number;
-  allocationStatus?: "unallocated" | "partial" | "routed";
-  signalClass?: string | null;
 };
 
 function Wire({ wire, selected, ghost = false }: { wire: RenderWire; selected: boolean; ghost?: boolean }) {
   const isLogical = wire.kind === "logical";
   const colour = ghost ? SCH.hidden : isLogical ? SCH.bus : SCH.wire;
-  const strokeWidth = isLogical && !ghost ? WIRE * 1.45 : WIRE;
-  const dash = ghost
-    ? "0.8 0.5"
-    : wire.blocked
-      ? BLOCKED_DASH
-      : isLogical
-        ? (wire.allocationStatus === "routed"
-          ? undefined
-          : wire.allocationStatus === "partial"
-            ? LOGICAL_PARTIAL_DASH
-            : LOGICAL_UNALLOCATED_DASH)
-        : undefined;
+  const strokeWidth = isLogical && !ghost ? BUS : WIRE;
+  const dash = ghost ? "0.8 0.5" : wire.blocked ? BLOCKED_DASH : undefined;
   const points = wire.points.map((p) => `${p.x},${p.y}`).join(" ");
   const { x, y } = wire.mark;
   const b = 0.9;
-  const badgeLabel = isLogical && wire.id
-    ? `${wire.signalClass ? wire.signalClass : wire.id}${wire.pinCount ? ` · ${wire.pinCount}p` : ""}`
-    : null;
-  const pillW = badgeLabel ? Math.max(5.5, badgeLabel.length * 0.68 + 2.6) : 0;
-  const pillH = 2.0;
-  const dotColour = ALLOC_DOT[wire.allocationStatus ?? "unallocated"];
   return (
     <g data-wire={wire.id} data-wire-kind={wire.kind}>
       {selected ? (
-        <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" />
+        <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={isLogical ? 1.6 : 1.4}
+          strokeLinejoin="round" strokeLinecap="round" />
       ) : null}
       <polyline points={points} fill="none" stroke={colour} strokeWidth={strokeWidth} strokeLinejoin="round"
         strokeDasharray={dash} />
-      {wire.id !== undefined && isLogical && badgeLabel ? (
-        <g data-logical-badge={wire.id}>
-          <rect x={x - pillW / 2} y={y - pillH / 2} width={pillW} height={pillH} rx={pillH / 2}
-            fill={SCH.sheetBackground} stroke={selected ? SELECT : SCH.bus} strokeWidth={selected ? 0.24 : STROKE * 1.2} />
-          <circle cx={x - pillW / 2 + 1.05} cy={y} r={0.42} fill={dotColour} />
-          <Text at={{ x: x + 0.45, y: y + TEXT * 0.28 }} fill={SCH.bus} size={TEXT * 0.78} weight={500} anchor="middle">
-            {badgeLabel}
-          </Text>
-        </g>
-      ) : wire.id !== undefined ? (
+      {wire.id !== undefined && !isLogical ? (
         <>
           <rect x={x - b - 0.4} y={y - b} width={2 * b + 0.8} height={2 * b} fill={SCH.sheetBackground} />
           <path d={`M${x - 0.9} ${y - b} h0.6 v${2 * b} h-0.6 M${x + 0.9} ${y - b} h-0.6 v${2 * b} h0.6`}
