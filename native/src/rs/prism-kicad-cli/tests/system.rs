@@ -94,3 +94,85 @@ fn a_release_is_a_result() {
     assert_eq!(refused.code, 0, "{:?}", refused.diagnostics);
     assert_eq!(refused.document["result"]["refusal"]["reason"], "cycle");
 }
+
+#[test]
+fn serve_caches_boards_by_path_and_matches_example_result() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let mut req = example("SystemEngineRequestA0.example.json");
+    let expected = example("SystemEngineResultA0.example.json");
+    let dir = scratch("system-serve-boards");
+    let boards = req["operation"]["sources"]["boards"]
+        .as_object_mut()
+        .unwrap();
+    let (board_key, board_val) = boards.iter().next().unwrap();
+    let board_key = board_key.clone();
+    let si_path = dir.join("system-interface.json");
+    let occ_path = dir.join("occurrences.json");
+    std::fs::write(
+        &si_path,
+        serde_json::to_vec(&board_val["systemInterface"]).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &occ_path,
+        serde_json::to_vec(&board_val["occurrences"]).unwrap(),
+    )
+    .unwrap();
+    boards.insert(
+        board_key.clone(),
+        json!({ "status": "ready", "cached": true }),
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_prism-kicad"))
+        .args(["system", "--serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut send = |msg: Value| -> Value {
+        writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    // 1. Before caching, run reports cache-miss with the missing board key.
+    let miss = send(json!({ "kind": "run", "request": req }));
+    assert_eq!(miss["ok"], false);
+    assert_eq!(miss["code"], "cache-miss");
+    assert_eq!(miss["missing"], json!([board_key]));
+
+    // 2. put-board loads from disk, caches it, and returns extracted MPNs.
+    let put = send(json!({
+        "kind": "put-board",
+        "key": board_key,
+        "systemInterfacePath": s(&si_path),
+        "occurrencesPath": s(&occ_path),
+    }));
+    assert_eq!(put["ok"], true);
+    assert!(
+        put["mpns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m == "USB4056-03-A")
+    );
+
+    // 3. Subsequent runs reuse the cached board and match --request byte-for-byte.
+    let hit1 = send(json!({ "kind": "run", "request": req }));
+    assert_eq!(hit1["ok"], true);
+    assert_eq!(hit1["document"], expected);
+
+    let hit2 = send(json!({ "kind": "run", "request": req }));
+    assert_eq!(hit2["ok"], true);
+    assert_eq!(hit2["document"], expected);
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

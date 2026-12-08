@@ -3,7 +3,7 @@
  * dragged (a new waypoint where it was pressed), a waypoint removed, a breakout
  * moved. Routes are waypoints only; the anchors at both ends come from the engine.
  */
-import type { DocumentHarness, DocumentPathway, Point3 } from "../api";
+import type { DocumentHarness, DocumentPathway, Point3, ViewHarness } from "../api";
 
 type Vec = [number, number, number];
 type Op = Record<string, unknown>;
@@ -39,6 +39,73 @@ function routeOf(harness: DocumentHarness | undefined, bundle: string): Point3[]
 
 function setRoute(harness: string, bundle: string, route: Point3[]): Op[] {
   return [{ op: "set-bundle-route", harness, bundle, route }];
+}
+
+export interface OptimisticRouteEntry {
+  revision: number;
+  route: Point3[];
+}
+
+/** Extract `(harness, bundle, route)` from a single `set-bundle-route` op batch, if present. */
+export function extractBundleRouteOp(ops: readonly Op[]): { harness: string; bundle: string; route: Point3[] } | null {
+  if (ops.length !== 1) return null;
+  const op = ops[0];
+  if (op?.op !== "set-bundle-route" || typeof op.harness !== "string" || typeof op.bundle !== "string" || !Array.isArray(op.route)) {
+    return null;
+  }
+  return { harness: op.harness, bundle: op.bundle, route: op.route as Point3[] };
+}
+
+/**
+ * Overlay pending local bundle-route edits onto the server's view & document harnesses so 3D tubes,
+ * waypoint handles, and rapid click-to-route gestures update on the very next frame (<16 ms) while
+ * `POST /ops` persists in the background. Entries whose server view revision has already advanced
+ * past `entry.revision` are automatically ignored.
+ */
+export function applyOptimisticRoutes(
+  viewHarnesses: ViewHarness[],
+  docHarnesses: DocumentHarness[],
+  viewRevision: number | undefined,
+  optimistic: Readonly<Record<string, OptimisticRouteEntry>>,
+): { viewHarnesses: ViewHarness[]; docHarnesses: DocumentHarness[] } {
+  const active = new Map<string, Point3[]>();
+  for (const [key, entry] of Object.entries(optimistic)) {
+    if (viewRevision == null || viewRevision <= entry.revision) active.set(key, entry.route);
+  }
+  if (active.size === 0) return { viewHarnesses, docHarnesses };
+
+  const nextView = viewHarnesses.map((h) => {
+    let changed = false;
+    const bundles = h.bundles.map((b) => {
+      const route = active.get(`${h.id}/${b.id}`);
+      if (!route || !b.pointsMm || b.pointsMm.length < 2) return b;
+      changed = true;
+      const start = b.pointsMm[0];
+      const end = b.pointsMm[b.pointsMm.length - 1];
+      const pointsMm: Vec[] = [start, ...route.map((p): Vec => [p.x, p.y, p.z]), end];
+      let routedMm = 0;
+      for (let i = 1; i < pointsMm.length; i += 1) {
+        const [ax, ay, az] = pointsMm[i - 1];
+        const [bx, by, bz] = pointsMm[i];
+        routedMm += Math.hypot(bx - ax, by - ay, bz - az);
+      }
+      return { ...b, pointsMm, suggestedMm: null, routedMm: Math.round(routedMm * 10) / 10, usedMm: Math.round(routedMm * 10) / 10 };
+    });
+    return changed ? { ...h, bundles } : h;
+  });
+
+  const nextDoc = docHarnesses.map((h) => {
+    let changed = false;
+    const bundles = h.bundles.map((b) => {
+      const route = active.get(`${h.id}/${b.id}`);
+      if (!route) return b;
+      changed = true;
+      return { ...b, route };
+    });
+    return changed ? { ...h, bundles } : h;
+  });
+
+  return { viewHarnesses: nextView, docHarnesses: nextDoc };
 }
 
 /** Waypoint `index` moved to `to`. */

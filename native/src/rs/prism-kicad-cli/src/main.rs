@@ -216,6 +216,9 @@ fn run(argv: &[String], started: Instant) -> u8 {
     let stderr = Stderr::new(args.quiet, args.limits.get(LimitName::MaxDiagnosticLines));
     let stage = stage_of(&args);
     stderr.set_stage(stage);
+    if args.command == Command::System && args.serve {
+        return cmd_system::serve();
+    }
     arm_guards(&args, started);
     match args.command {
         Command::Help => {

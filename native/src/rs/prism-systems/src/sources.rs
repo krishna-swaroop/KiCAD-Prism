@@ -13,6 +13,7 @@ use crate::text::py_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Every source the request's documents pin or are offered.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -56,6 +57,14 @@ impl Status {
     }
 }
 
+/// Parsed board projections held in a persistent worker's memory so repeated
+/// engine calls reuse them without re-reading or cloning multi-megabyte JSON.
+#[derive(Clone, Debug)]
+pub struct CachedBoard {
+    pub system_interface: SystemInterface,
+    pub occurrences: Occurrences,
+}
+
 /// A board at one commit: its two projections when ready.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +76,22 @@ pub struct BoardSource {
     pub system_interface: Option<SystemInterface>,
     #[serde(default)]
     pub occurrences: Option<Occurrences>,
+    /// True when the board's projections live in the persistent worker's cache.
+    #[serde(default)]
+    pub cached: bool,
+    /// Arc-backed projections hydrated by `prism-kicad system --serve`.
+    #[serde(skip)]
+    pub cached_data: Option<Arc<CachedBoard>>,
+}
+
+impl BoardSource {
+    /// Ready projections, preferring the worker's zero-clone cached board.
+    pub fn projections(&self) -> Option<(&SystemInterface, &Occurrences)> {
+        if let Some(cached) = self.cached_data.as_deref() {
+            return Some((&cached.system_interface, &cached.occurrences));
+        }
+        Some((self.system_interface.as_ref()?, self.occurrences.as_ref()?))
+    }
 }
 
 /// A system release as a nesting system reads it: its frozen exports (D31).
@@ -510,9 +535,7 @@ fn board_interface(
     let Some(board) = sources.boards.get(&board_key(&occ.source)) else {
         return Interface::failed("not read");
     };
-    let (Status::Ready, Some(si), Some(occurrences)) =
-        (board.status, &board.system_interface, &board.occurrences)
-    else {
+    let (Status::Ready, Some((si, occurrences))) = (board.status, board.projections()) else {
         if board.status == Status::Restricted {
             return Interface::restricted(
                 board

@@ -1,11 +1,13 @@
 //! `prism.system_engine.request.a0` in, `prism.system_engine.result.a0` out (cli-spec.md §5.11).
 
 use crate::document::Document;
-use crate::sources::Sources;
+use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
 use crate::{changes, ops, release};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 
 /// The request's schema id.
 pub const REQUEST_SCHEMA: &str = "prism.system_engine.request.a0";
@@ -19,6 +21,102 @@ pub struct InputError {
     pub field: &'static str,
     /// What is wrong.
     pub message: String,
+}
+
+/// Error from running a request against a persistent [`BoardCache`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunError {
+    Input(InputError),
+    /// One or more `cached: true` board keys are absent from the worker cache.
+    CacheMiss(Vec<String>),
+}
+
+impl From<InputError> for RunError {
+    fn from(error: InputError) -> Self {
+        Self::Input(error)
+    }
+}
+
+/// Bounded LRU cache of parsed board projections for `prism-kicad system --serve`.
+#[derive(Debug)]
+pub struct BoardCache {
+    capacity: usize,
+    entries: HashMap<String, Arc<CachedBoard>>,
+    order: VecDeque<String>,
+}
+
+impl BoardCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    /// Store a parsed board under `key` and return its sorted unique non-empty MPNs.
+    pub fn put(&mut self, key: String, board: CachedBoard) -> Vec<String> {
+        let mut mpns: BTreeSet<String> = BTreeSet::new();
+        for component in &board.system_interface.components {
+            if let Some(mpn) = component.mpn.as_deref().filter(|m| !m.is_empty()) {
+                mpns.insert(mpn.to_owned());
+            }
+        }
+        self.touch(&key);
+        self.entries.insert(key, Arc::new(board));
+        while self.entries.len() > self.capacity {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        mpns.into_iter().collect()
+    }
+
+    /// Look up a cached board, promoting it to most-recently-used.
+    pub fn get(&mut self, key: &str) -> Option<Arc<CachedBoard>> {
+        let board = self.entries.get(key).cloned()?;
+        self.touch(key);
+        Some(board)
+    }
+
+    fn touch(&mut self, key: &str) {
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key.to_owned());
+    }
+}
+
+fn hydrate_sources(sources: &mut Sources, cache: &mut BoardCache) -> Result<(), Vec<String>> {
+    let mut missing = Vec::new();
+    for (key, board) in &mut sources.boards {
+        if !board.cached || board.cached_data.is_some() {
+            continue;
+        }
+        match cache.get(key) {
+            Some(data) => board.cached_data = Some(data),
+            None => missing.push(key.clone()),
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
+}
+
+fn hydrate_operation(operation: &mut Operation, cache: &mut BoardCache) -> Result<(), Vec<String>> {
+    match operation {
+        Operation::Apply {
+            sources: Some(sources),
+            ..
+        }
+        | Operation::View { sources, .. }
+        | Operation::Trace { sources, .. }
+        | Operation::Changes { sources, .. }
+        | Operation::Release { sources, .. } => hydrate_sources(sources, cache),
+        Operation::Apply { sources: None, .. } => Ok(()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -91,7 +189,21 @@ pub fn run(request: Value) -> Result<Value, InputError> {
         field: "operation",
         message: e.to_string(),
     })?;
-    let result = match request.operation {
+    execute(request.operation)
+}
+
+/// Run one request against a persistent [`BoardCache`], hydrating any `cached: true` boards.
+pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, RunError> {
+    let mut request: Request = serde_json::from_value(request).map_err(|e| InputError {
+        field: "operation",
+        message: e.to_string(),
+    })?;
+    hydrate_operation(&mut request.operation, cache).map_err(RunError::CacheMiss)?;
+    Ok(execute(request.operation)?)
+}
+
+fn execute(operation: Operation) -> Result<Value, InputError> {
+    let result = match operation {
         Operation::Apply {
             document: doc,
             ops: batch,

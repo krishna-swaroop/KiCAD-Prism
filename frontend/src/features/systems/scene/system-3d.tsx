@@ -26,7 +26,7 @@ import { useSceneHistory } from "./scene-history";
 import { StructurePanel } from "./structure-panel";
 import { useNetTracking } from "./use-net-tracking";
 import { useReferenceStructures } from "./use-reference-structures";
-import { useSceneEdits } from "./use-scene-edits";
+import { useOptimisticRoutes, useSceneEdits } from "./use-scene-edits";
 import { useSystemViewerSync } from "./use-viewer-sync";
 
 const PENDING_RETRY_MS = 3000;
@@ -74,21 +74,22 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   const [meshClashes, setMeshClashes] = useState<PrismSystemHarnessClash[]>([]);
   const [queueOpen, setQueueOpen] = useState(false);
   const refStruct = useReferenceStructures();
+  const effective = useOptimisticRoutes(view?.harnesses, record.document.harnesses, view?.revision, record.revision);
   // Only pass harness/pathway-scoped selections into harnessDescriptors so clicking a board does not rebuild the 3D scene.
   const harnessSelected = useMemo(() => {
     if (!selected) return null;
     if (selected.startsWith(`${PATHWAYS}/`)) return selected;
-    const isHarness = (record.document.harnesses ?? []).some((h) => selected === h.id || selected.startsWith(`${h.id}/`));
+    const isHarness = effective.docHarnesses.some((h) => selected === h.id || selected.startsWith(`${h.id}/`));
     const isLogical = (view?.connections ?? []).some((c) => c.kind === "logical" && c.id === selected);
     return isHarness || isLogical ? selected : null;
-  }, [record.document.harnesses, view?.connections, selected]);
+  }, [effective.docHarnesses, view?.connections, selected]);
   const activeBundle = useMemo(
-    () => resolveActiveBundle(harnessSelected, view?.harnesses ?? [], mode === "route"),
-    [harnessSelected, view?.harnesses, mode],
+    () => resolveActiveBundle(harnessSelected, effective.viewHarnesses, mode === "route"),
+    [harnessSelected, effective.viewHarnesses, mode],
   );
   const harnesses = useMemo(
     () => [
-      ...harnessDescriptors(view?.harnesses ?? [], record.document.harnesses ?? [], harnessSelected,
+      ...harnessDescriptors(effective.viewHarnesses, effective.docHarnesses, harnessSelected,
         (occurrence) => (scene.data ? bodyForSelection(scene.data, occurrence) : null), lit,
         { exitMm, findings: view?.findings, meshClashes }),
       ...pathwayDescriptor(record.document.pathways ?? [], {
@@ -98,7 +99,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       }),
       ...airwireDescriptors(view?.connections ?? [], harnessSelected),
     ],
-    [view?.harnesses, view?.findings, view?.connections, record.document.harnesses, record.document.pathways, harnessSelected, scene.data, lit, exitMm, mode, pathwaySketch, meshClashes],
+    [effective.viewHarnesses, effective.docHarnesses, view?.findings, view?.connections, record.document.pathways, harnessSelected, scene.data, lit, exitMm, mode, pathwaySketch, meshClashes],
   );
   const anchors = useMemo(() => mateAnchors(view, record.document.connections), [view, record.document.connections]);
   const descriptor = useMemo(
@@ -172,9 +173,10 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
   }, [injectTarget, record.document.harnesses, view?.harnesses, history, onSelect]);
 
   useSceneEdits({
-    element, record, view, scene: scene.data, onApply: history.apply, onSelect,
+    element, record, view, docHarnesses: effective.docHarnesses, viewHarnesses: effective.viewHarnesses,
+    scene: scene.data, onApply: history.apply, onSelect,
     onLiveMetrics: setLiveMetrics, onPathwaySketchPoint: addSketchPoint, onInjectPoint: setInjectTarget,
-    onMeshClashes: setMeshClashes,
+    onMeshClashes: setMeshClashes, onOptimisticRoute: effective.setRoute, onRollbackRoute: effective.rollbackRoute,
   });
   const editing = canEdit && Boolean(onApply) && !hidden;
   useHotkeys([
@@ -319,7 +321,7 @@ export function System3d({ record, view, selected, onSelect, canEdit = false, on
       {activeBundle ? (
         <RouteHud
           harness={activeBundle.harness}
-          docHarness={(record.document.harnesses ?? []).find((h) => h.id === activeBundle.harness.id)}
+          docHarness={effective.docHarnesses.find((h) => h.id === activeBundle.harness.id)}
           bundleId={activeBundle.bundleId}
           findings={view?.findings ?? []}
           connections={connections}

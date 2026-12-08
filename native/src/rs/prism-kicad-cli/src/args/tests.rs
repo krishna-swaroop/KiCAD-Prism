@@ -108,6 +108,10 @@ fn parses_the_system_command() {
     assert_eq!(code("system engine.json"), "usage");
     assert_eq!(code("system --request a.json --metrics"), "usage");
     assert_eq!(code("system --request a.json -o out"), "usage");
+    let served = args("system --serve").unwrap();
+    assert_eq!(served.command, Command::System);
+    assert!(served.serve);
+    assert_eq!(code("system --request a.json --serve"), "option-conflict");
 }
 
 #[test]
