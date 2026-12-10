@@ -545,6 +545,20 @@ class ProjectBundleAssetTests(BundleFixture):
         footprint = self.payload(self.by_type(assets, "footprint"))
         self.assertIn('(footprint "Controller_QFN"', footprint)
 
+    def test_a_cached_symbol_from_a_kicad_10_schematic_gets_a_library_version(self) -> None:
+        # #1344: KiCad 10.0 refuses a .kicad_sym at the schematic's 20260306.
+        self.sources["demo.kicad_sch"] = SCHEMATIC.replace(
+            f"(kicad_sch (version {LIBRARY_VERSION})", "(kicad_sch (version 20260306)", 1
+        )
+        self.project = project_doc(
+            symbol_target={"kind": "kicad-library", "variable": "KICAD10_SYMBOL_DIR",
+                           "library": "symbol", "relativePath": "Acme.kicad_sym"},
+        )
+        assets, findings, _resolved = self.extract()
+        self.assertIn("symbol_library_not_in_repository", {finding["code"] for finding in findings})
+        symbol = self.payload(self.by_type(assets, "symbol"))
+        self.assertTrue(symbol.startswith("(kicad_symbol_lib (version 20251024)"), symbol[:60])
+
     def test_models_resolve_from_repository_embedded_and_missing(self) -> None:
         assets, findings, _resolved = self.extract()
         models = {asset["filename"]: asset for asset in assets if asset["asset_type"] == "3dmodel"}
