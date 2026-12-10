@@ -161,10 +161,11 @@ export const SHORTCUT_REFERENCE: ShortcutGroupDoc[] = [
       { keys: ["R", "⇧R"], description: "Rotate the inset under the pointer +15° / −15°" },
       { combo: "m", description: "Mirror the inset under the pointer" },
       { combo: "l", description: "Lens shape" },
-      { keys: ["Home"], description: "Refit the inset" },
+      { combo: "t", description: "Toggle 3D view on a PCB inset" },
+      { keys: ["Home"], description: "Refit the inset (⇧Home resets rotation & mirror)" },
       { combo: "p", description: "Pin the inset under the pointer" },
       { combo: "x", description: "Close the inset under the pointer" },
-      { combo: "escape", description: "Close the preview, then all insets" },
+      { combo: "escape", description: "Close the preview, then all insets, then leave inset mode" },
     ],
   },
   {

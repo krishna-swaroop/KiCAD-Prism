@@ -2,12 +2,12 @@
   "schema": "prism.ecad_viewer_build_a0",
   "version": "prism-native-document-diff-v1",
   "upstreamCommit": "c3537042ff7156ce077d204df00a9d4add0e29b1",
-  "adapterCommit": "b514d2a48a8f3aba7168527ec0ad07b7a0f5907e",
+  "adapterCommit": "d99f29af40850aaa82aea9761e78f2c6784fe484",
   "dirty": false,
   "worktreePatchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "sourceTreeSha256": "39ab41a9e40cebcc022c2e862b855141cfd6e7eb0f2386d7bcc85b246939a7a7",
+  "sourceTreeSha256": "cb851abe0ab8b2dee1e2739fce8fb49897467511bc791958f6375f6b633981ce",
   "artifacts": {
-    "ecad-viewer.js": "sha256:0a8408b8a5d75111679bdee3c1e2b1a07148183ea852898987448958c53fc6c2",
+    "ecad-viewer.js": "sha256:94ab18cf5811750d10a8b5b87ff05fb98e83f4d4703640afa4f4d34dce68bc01",
     "parser.worker.js": "sha256:5ffd409d2165cac07f88f43af79a02c6a17c676993d7f8b3f6fe2a0f42bf0b47",
     "ecad-renderer.js": "sha256:0a943ec2859445850aa234d9e5b648ae31cec5146fcc51bdf5ff5dbb309b9549"
   }
