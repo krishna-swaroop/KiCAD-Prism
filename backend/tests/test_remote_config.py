@@ -6,6 +6,7 @@ from app.services.catalog.remote_config import (
     validate_layout,
     validate_layout_doc,
     validate_profile,
+    visible_layout_doc,
 )
 
 
@@ -75,6 +76,41 @@ class RemoteConfigTests(unittest.TestCase):
 
     def test_an_unknown_active_preset_is_rejected(self):
         doc = {"active": "Missing", "presets": [{"name": "Default", "layout": DEFAULT_LAYOUT}]}
+        with self.assertRaises(ValueError):
+            validate_layout_doc(doc)
+
+    def test_presets_are_visible_by_role(self):
+        doc = {
+            "version": 3,
+            "active": "Default",
+            "presets": [
+                {"name": "Default", "layout": DEFAULT_LAYOUT, "roles": []},
+                {
+                    "name": "Designers",
+                    "layout": DEFAULT_LAYOUT,
+                    "roles": ["designer"],
+                },
+            ],
+        }
+        viewer = visible_layout_doc(doc, "viewer")
+        self.assertEqual([preset["name"] for preset in viewer["presets"]], ["Default"])
+        designer = visible_layout_doc(doc, "designer")
+        self.assertEqual(
+            [preset["name"] for preset in designer["presets"]],
+            ["Default", "Designers"],
+        )
+        self.assertEqual(
+            [preset["name"] for preset in visible_layout_doc(doc, "admin")["presets"]],
+            ["Default", "Designers"],
+        )
+
+    def test_an_unknown_preset_role_is_rejected(self):
+        doc = {
+            "active": "Default",
+            "presets": [
+                {"name": "Default", "layout": DEFAULT_LAYOUT, "roles": ["unknown"]}
+            ],
+        }
         with self.assertRaises(ValueError):
             validate_layout_doc(doc)
 

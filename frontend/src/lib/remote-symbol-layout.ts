@@ -35,6 +35,8 @@ export interface PanelLayout {
 export interface PanelPreset {
   name: string;
   layout: PanelLayout;
+  /** Empty or omitted means every role sees the preset. */
+  roles?: string[];
 }
 
 export interface PanelLayoutDocument {

@@ -39,6 +39,7 @@ LEVEL_DISPLAYS: dict[str, frozenset[str]] = {
 FILTER_DISPLAYS = frozenset({"buttons", "dropdown"})
 FILTER_KEY = re.compile(r"^[a-z][a-z0-9_]{1,24}$")
 SOURCE_FIELDS = frozenset({"category", "package_name"})
+ROLES = frozenset({"admin", "designer", "viewer", "qa"})
 
 DEFAULT_LEVELS: dict[str, dict[str, Any]] = {
     "family": {"mode": "browse", "label": "Category", "display": "list"},
@@ -65,8 +66,19 @@ DEFAULT_LAYOUT: dict[str, Any] = {
 DEFAULT_DOC: dict[str, Any] = {
     "version": 3,
     "active": "Default",
-    "presets": [{"name": "Default", "layout": DEFAULT_LAYOUT}],
+    "presets": [{"name": "Default", "layout": DEFAULT_LAYOUT, "roles": []}],
 }
+
+
+def _normalize_roles(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    result: list[str] = []
+    for role in raw:
+        value = str(role).strip().lower()
+        if value in ROLES and value not in result:
+            result.append(value)
+    return result
 
 
 def _read(conn: Any, key: str) -> dict[str, Any] | None:
@@ -160,7 +172,13 @@ def normalize_layout_doc(raw: Any) -> dict[str, Any]:
         return {
             "version": 3,
             "active": "Default",
-            "presets": [{"name": "Default", "layout": normalize_layout(data)}],
+            "presets": [
+                {
+                    "name": "Default",
+                    "layout": normalize_layout(data),
+                    "roles": [],
+                }
+            ],
         }
     normalized: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -171,13 +189,48 @@ def normalize_layout_doc(raw: Any) -> dict[str, Any]:
         if not name or name in seen:
             continue
         seen.add(name)
-        normalized.append({"name": name, "layout": normalize_layout(item.get("layout"))})
+        normalized.append(
+            {
+                "name": name,
+                "layout": normalize_layout(item.get("layout")),
+                "roles": _normalize_roles(item.get("roles")),
+            }
+        )
     if not normalized:
-        normalized = [{"name": "Default", "layout": normalize_layout(DEFAULT_LAYOUT)}]
+        normalized = [
+            {
+                "name": "Default",
+                "layout": normalize_layout(DEFAULT_LAYOUT),
+                "roles": [],
+            }
+        ]
     active = str(data.get("active") or "").strip()
     if active not in seen:
         active = normalized[0]["name"]
     return {"version": 3, "active": active, "presets": normalized}
+
+
+def visible_layout_doc(doc: dict[str, Any], role: str | None) -> dict[str, Any]:
+    """The presets one panel user may choose. Admins see the whole document."""
+    if role == "admin":
+        return doc
+    presets = [
+        preset
+        for preset in doc.get("presets") or []
+        if not preset.get("roles") or role in preset.get("roles", [])
+    ]
+    if not presets:
+        presets = [
+            {
+                "name": "Default",
+                "layout": normalize_layout(DEFAULT_LAYOUT),
+                "roles": [],
+            }
+        ]
+    active = str(doc.get("active") or "")
+    if not any(preset.get("name") == active for preset in presets):
+        active = str(presets[0].get("name") or "Default")
+    return {**doc, "active": active, "presets": presets}
 
 
 def active_layout(doc: dict[str, Any]) -> dict[str, Any]:
@@ -249,6 +302,13 @@ def validate_layout_doc(raw: dict[str, Any]) -> dict[str, Any]:
         if name in names:
             raise ValueError(f"Duplicate preset name: {name}.")
         names.add(name)
+        roles = item.get("roles")
+        if roles is not None:
+            if not isinstance(roles, list):
+                raise ValueError(f"Preset roles must be a list: {name}.")
+            for role in roles:
+                if str(role).strip().lower() not in ROLES:
+                    raise ValueError(f"Unknown role for preset {name}: {role!r}.")
         validate_layout(item.get("layout"))
     active = str(raw.get("active") or "").strip()
     if active not in names:
@@ -283,6 +343,7 @@ __all__ = [
     "LEVEL_DISPLAYS",
     "LEVEL_MODES",
     "PROFILE_KEY",
+    "ROLES",
     "active_layout",
     "load_layout",
     "load_profile",
@@ -292,4 +353,5 @@ __all__ = [
     "validate_layout",
     "validate_layout_doc",
     "validate_profile",
+    "visible_layout_doc",
 ]

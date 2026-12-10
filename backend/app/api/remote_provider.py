@@ -507,7 +507,9 @@ async def get_panel_layout(
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     _ = user
-    layout = await asyncio.to_thread(catalog_service.list_remote_panel_layout)
+    layout = await asyncio.to_thread(
+        catalog_service.remote_panel_layout_for, user.role
+    )
     return JSONResponse(layout, headers={"Cache-Control": "private, no-cache"})
 
 
@@ -525,6 +527,18 @@ async def put_panel_layout(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.get(
+    "/api/remote-provider/taxonomy-fields",
+    summary="Existing fields a custom panel filter may use",
+)
+async def get_taxonomy_fields(
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    fields = await asyncio.to_thread(catalog_service.list_remote_taxonomy_fields)
+    return JSONResponse({"fields": fields}, headers={"Cache-Control": "no-store"})
 
 
 @router.get(

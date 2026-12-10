@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchApi, readApiError } from "@/lib/api";
+import { ROLE_LABELS, ROLE_OPTIONS } from "@/lib/roles";
+import type { UserRole } from "@/types/auth";
 import {
   DEFAULT_PANEL_LAYOUT,
   DEFAULT_PANEL_LAYOUT_DOC,
@@ -54,6 +56,7 @@ export function RemoteSymbolSettings() {
   const [savedProfile, setSavedProfile] = useState("");
   const [newPresetName, setNewPresetName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [sources, setSources] = useState<{ source: string; label: string }[]>([]);
   const [selectedLevel, setSelectedLevel] =
     useState<(typeof LAYOUT_LEVEL_KEYS)[number]>("kind");
   const [draggedFilter, setDraggedFilter] = useState<string | null>(null);
@@ -63,8 +66,18 @@ export function RemoteSymbolSettings() {
     Promise.all([
       fetchApi("/api/remote-provider/panel-layout", { signal: controller.signal }),
       fetchApi("/api/remote-provider/taxonomy-profile", { signal: controller.signal }),
+      fetchApi("/api/remote-provider/taxonomy-fields", { signal: controller.signal })
+        .then((response) =>
+          response.ok ? response.json() : { fields: [] },
+        )
+        .catch(() => ({ fields: [] })),
     ])
-      .then(async ([layoutResponse, profileResponse]) => {
+      .then(async ([layoutResponse, profileResponse, fieldsResponse]) => {
+        setSources(
+          Array.isArray((fieldsResponse as { fields?: unknown }).fields)
+            ? ((fieldsResponse as { fields: { source: string; label: string }[] }).fields)
+            : [],
+        );
         if (!layoutResponse.ok) {
           throw new Error(await readApiError(layoutResponse, "Failed to load the panel layout."));
         }
@@ -245,6 +258,23 @@ export function RemoteSymbolSettings() {
     setPresetDraft(presets[0].name);
   };
 
+  const toggleRole = (role: UserRole) => {
+    const current = activePreset?.roles ?? [];
+    const roles = current.includes(role)
+      ? current.filter((item) => item !== role)
+      : [...current, role];
+    setDoc((previous) =>
+      previous
+        ? {
+            ...previous,
+            presets: previous.presets.map((preset) =>
+              preset.name === activeName ? { ...preset, roles } : preset,
+            ),
+          }
+        : previous,
+    );
+  };
+
   const discard = () => {
     if (!savedDoc) return;
     setDoc(savedDoc);
@@ -419,6 +449,26 @@ export function RemoteSymbolSettings() {
         </span>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+        <span className="text-muted-foreground">Visible to</span>
+        {ROLE_OPTIONS.map((role) => {
+          const roles = activePreset?.roles ?? [];
+          return (
+            <label key={role} className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={roles.includes(role)}
+                onChange={() => toggleRole(role)}
+              />
+              {ROLE_LABELS[role]}
+            </label>
+          );
+        })}
+        {(activePreset?.roles ?? []).length === 0 ? (
+          <span className="text-muted-foreground">Everyone</span>
+        ) : null}
+      </div>
+
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
         <div className="space-y-4">
           <section>
@@ -541,6 +591,13 @@ export function RemoteSymbolSettings() {
                 <Plus className="mr-1 h-3.5 w-3.5" /> Add filter
               </Button>
             </div>
+            <datalist id="taxonomy-sources">
+              {sources.map((source) => (
+                <option key={source.source} value={source.source}>
+                  {source.label}
+                </option>
+              ))}
+            </datalist>
             {layout.filters.length === 0 ? (
               <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
                 No extra filters. Add one to expose any existing field.
@@ -565,6 +622,7 @@ export function RemoteSymbolSettings() {
                       onChange={(event) =>
                         updateFilter(filter.key, { source: event.target.value })
                       }
+                      list="taxonomy-sources"
                       className="h-8 w-56 font-mono text-xs"
                       placeholder="extra_fields.voltage"
                       aria-label="Filter source field"

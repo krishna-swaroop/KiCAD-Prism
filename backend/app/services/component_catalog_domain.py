@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from app.services.catalog import remote_config
+from app.services.catalog import remote_config, remote_fields
 from app.services.catalog.collaborators import build_catalog_collaborators
 from app.services.catalog.component_history import CatalogComponentHistoryReads
 from app.services.catalog.component_read_models import CatalogComponentReadModels
@@ -571,6 +571,18 @@ class ComponentCatalogDomainService:
         self.initialize()
         with self._connect() as conn:
             return remote_config.load_layout(conn)
+
+    def remote_panel_layout_for(self, role: str | None) -> dict[str, Any]:
+        self.initialize()
+        with self._connect() as conn:
+            return remote_config.visible_layout_doc(
+                remote_config.load_layout(conn), role
+            )
+
+    def list_remote_taxonomy_fields(self) -> list[dict[str, str]]:
+        self.initialize()
+        with self._connect() as conn:
+            return remote_fields.list_sources(conn)
 
     def save_remote_panel_layout(self, layout: dict[str, Any]) -> dict[str, Any]:
         self.initialize()
