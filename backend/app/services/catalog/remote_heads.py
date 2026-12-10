@@ -24,7 +24,7 @@ from app.services.catalog.component_read_models import (
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import json_loads
 from app.services.catalog.preview_renderer import PREVIEW_STATUS_READY
-from app.services.catalog.remote_config import load_profile
+from app.services.catalog.remote_config import active_layout, load_layout, load_profile
 from app.services.catalog.remote_taxonomy import classify_component
 
 
@@ -42,8 +42,30 @@ def _taxonomy(raw: Any, profile: dict[str, Any] | None = None) -> Any:
     )
 
 
+def _filter_value(raw: Any, source: str) -> str:
+    if source == "category":
+        return str(raw.get("category") or "").strip()
+    if source == "package_name":
+        return str(raw.get("package_name") or "").strip()
+    if source.startswith("extra_fields."):
+        key = source.split(".", 1)[1]
+        fields = json_loads(raw.get("extra_fields"), {})
+        value = fields.get(key) if isinstance(fields, dict) else None
+        return "" if value is None else str(value).strip()
+    return ""
+
+
+def _custom_values(raw: Any, filters: list[dict[str, Any]]) -> dict[str, str]:
+    return {
+        str(item.get("key")): _filter_value(raw, str(item.get("source") or ""))
+        for item in filters
+    }
+
+
 def remote_head_payload(
-    raw: Any, profile: dict[str, Any] | None = None
+    raw: Any,
+    profile: dict[str, Any] | None = None,
+    filter_values: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Shape one projection row as a released, remote-visible component."""
     row = dict(raw)
@@ -90,6 +112,7 @@ def remote_head_payload(
         "kind": taxonomy.kind,
         "mounting": taxonomy.mounting,
         "size": taxonomy.size,
+        "filter_values": filter_values or {},
         "package_name": str(row["package_name"]),
         "category": str(row["category"]),
         "datasheet_url": str(row["datasheet_url"]),
@@ -148,6 +171,7 @@ class CatalogRemoteHeads:
         kind: str | None = None,
         mounting: str | None = None,
         size: str | None = None,
+        filters: dict[str, str] | None = None,
         page: int = 1,
         page_size: int = 50,
         include_total: bool = True,
@@ -185,7 +209,11 @@ class CatalogRemoteHeads:
             tuple(params + order_params),
         ).fetchall()
         profile = load_profile(conn)
+        layout = active_layout(load_layout(conn))
+        custom_filters = layout.get("filters") or []
+        requested_filters = filters or {}
         matched: list[Any] = []
+        matched_values: dict[str, dict[str, str]] = {}
         for raw in rows:
             taxonomy = _taxonomy(raw, profile)
             if category is not None and taxonomy.family != category:
@@ -196,14 +224,28 @@ class CatalogRemoteHeads:
                 continue
             if size and taxonomy.size != size:
                 continue
+            custom = _custom_values(raw, custom_filters)
+            if any(
+                value and custom.get(key, "") != value
+                for key, value in requested_filters.items()
+            ):
+                continue
             matched.append(raw)
+            matched_values[str(raw.get("component_id"))] = custom
 
         total: int | None = len(matched) if include_total else None
         page_rows = matched[offset : offset + normalized_size]
         projection_version = cls.projection_version(conn)
         has_more = offset + len(page_rows) < len(matched)
         return {
-            "items": [remote_head_payload(raw, profile) for raw in page_rows],
+            "items": [
+                remote_head_payload(
+                    raw,
+                    profile,
+                    matched_values.get(str(raw.get("component_id"))),
+                )
+                for raw in page_rows
+            ],
             "total": total,
             "has_more": has_more,
             "page": normalized_page,
@@ -249,6 +291,11 @@ class CatalogRemoteHeads:
             "SELECT category, package_name, extra_fields FROM remote_component_heads"
         ).fetchall()
         profile = load_profile(conn)
+        layout = active_layout(load_layout(conn))
+        custom_filters = layout.get("filters") or []
+        custom_counts: dict[str, Counter[str]] = {
+            str(item.get("key")): Counter() for item in custom_filters
+        }
         mountings: Counter[str] = Counter()
         sizes: Counter[str] = Counter()
         for raw in rows:
@@ -259,9 +306,20 @@ class CatalogRemoteHeads:
                 continue
             mountings[taxonomy.mounting] += 1
             sizes[taxonomy.size] += 1
+            for key, value in _custom_values(raw, custom_filters).items():
+                if value:
+                    custom_counts[key][value] += 1
         return {
             "mountings": _counts(mountings),
             "sizes": _counts(sizes),
+            "filters": [
+                {
+                    "key": str(item.get("key")),
+                    "label": str(item.get("label")),
+                    "values": _counts(custom_counts[str(item.get("key"))]),
+                }
+                for item in custom_filters
+            ],
             "projection_version": cls.projection_version(conn),
         }
 

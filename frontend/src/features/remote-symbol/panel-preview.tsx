@@ -26,7 +26,7 @@ function PreviewFilter({
   values: { name: string; count: number }[];
   display: PanelLevelDisplay;
 }) {
-  if (display === "select") {
+  if (display === "dropdown") {
     return (
       <div className="flex items-center gap-2">
         <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -77,7 +77,7 @@ export function PanelPreview({ layout }: { layout: PanelLayout }) {
         key,
         label: layout.levels.kind.label,
         values: KINDS,
-        display: "chips",
+        display: "buttons",
       });
     } else if (key === "mounting" && layout.levels.mounting.mode === "filter") {
       filters.push({
@@ -93,6 +93,19 @@ export function PanelPreview({ layout }: { layout: PanelLayout }) {
         values: SIZES,
         display: layout.levels.size.display,
       });
+    } else {
+      const definition = layout.filters.find((filter) => filter.key === key);
+      if (definition) {
+        filters.push({
+          key,
+          label: definition.label,
+          values: [
+            { name: "25V", count: 40 },
+            { name: "50V", count: 30 },
+          ],
+          display: definition.display,
+        });
+      }
     }
   }
 

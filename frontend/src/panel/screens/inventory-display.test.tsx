@@ -14,7 +14,7 @@ vi.mock("@/panel/lib/panel-api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/panel/lib/panel-api")>(),
   getComponent: vi.fn(),
   getComponentsByCategory: vi.fn(),
-  getFacets: vi.fn().mockResolvedValue({ mountings: [], sizes: [] }),
+  getFacets: vi.fn().mockResolvedValue({ mountings: [], sizes: [], filters: [] }),
 }));
 vi.mock("@/components/workspace/library-preview-inspector", () => ({
   LibraryPreviewPair: () => null,

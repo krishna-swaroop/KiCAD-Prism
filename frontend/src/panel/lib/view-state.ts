@@ -17,6 +17,7 @@ export type CategoryFilters = {
   kind: string;
   mounting: string;
   size: string;
+  filters: Record<string, string>;
 };
 
 export type CategoryBrowseState = {
@@ -42,6 +43,7 @@ export function emptyCategoryBrowse(
     kind: filters.kind ?? "",
     mounting: filters.mounting ?? "",
     size: filters.size ?? "",
+    filters: filters.filters ?? {},
     ...emptyPagedList(total),
   };
 }

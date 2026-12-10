@@ -2,7 +2,8 @@
 
 Two small documents live in ``catalog_meta``:
 
-- ``remote_panel_layout`` — presets, level modes, labels, displays and order.
+- ``remote_panel_layout`` — presets, level modes, labels, displays, custom
+  filters and their order.
 - ``remote_taxonomy_profile`` — the field mapping used by ``remote_taxonomy``.
 
 Both are edited from Settings → Workspace → Remote Symbol. A missing or invalid
@@ -13,6 +14,7 @@ working.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.services.catalog.remote_taxonomy import load_profile as load_file_profile
@@ -30,9 +32,13 @@ LEVEL_MODES: dict[str, frozenset[str]] = {
 LEVEL_DISPLAYS: dict[str, frozenset[str]] = {
     "family": frozenset({"list"}),
     "kind": frozenset({"list"}),
-    "mounting": frozenset({"chips", "select"}),
-    "size": frozenset({"chips", "select"}),
+    "mounting": frozenset({"buttons", "dropdown"}),
+    "size": frozenset({"buttons", "dropdown"}),
 }
+
+FILTER_DISPLAYS = frozenset({"buttons", "dropdown"})
+FILTER_KEY = re.compile(r"^[a-z][a-z0-9_]{1,24}$")
+SOURCE_FIELDS = frozenset({"category", "package_name"})
 
 DEFAULT_LEVELS: dict[str, dict[str, Any]] = {
     "family": {"mode": "browse", "label": "Category", "display": "list"},
@@ -43,20 +49,21 @@ DEFAULT_LEVELS: dict[str, dict[str, Any]] = {
         "show_counts": True,
         "sort": "count",
     },
-    "mounting": {"mode": "filter", "label": "Mounting", "display": "chips"},
-    "size": {"mode": "filter", "label": "Size", "display": "chips"},
+    "mounting": {"mode": "filter", "label": "Mounting", "display": "buttons"},
+    "size": {"mode": "filter", "label": "Size", "display": "buttons"},
 }
 
 FILTER_ORDER = ["kind", "mounting", "size"]
 
 DEFAULT_LAYOUT: dict[str, Any] = {
-    "version": 2,
+    "version": 3,
     "levels": DEFAULT_LEVELS,
+    "filters": [],
     "order": FILTER_ORDER,
 }
 
 DEFAULT_DOC: dict[str, Any] = {
-    "version": 2,
+    "version": 3,
     "active": "Default",
     "presets": [{"name": "Default", "layout": DEFAULT_LAYOUT}],
 }
@@ -73,15 +80,26 @@ def _read(conn: Any, key: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _display(key: str, value: Any, default: str) -> str:
+    if key in LEVEL_DISPLAYS:
+        allowed = LEVEL_DISPLAYS[key]
+    else:
+        allowed = FILTER_DISPLAYS
+    if value == "chips":
+        value = "buttons"
+    elif value == "select":
+        value = "dropdown"
+    return value if value in allowed else default
+
+
 def _normalize_level(key: str, raw: Any) -> dict[str, Any]:
     default = DEFAULT_LEVELS[key]
     item = raw if isinstance(raw, dict) else {}
     mode = item.get("mode")
-    display = item.get("display")
     result: dict[str, Any] = {
         "mode": mode if mode in LEVEL_MODES[key] else default["mode"],
         "label": str(item.get("label") or default["label"]).strip()[:40] or default["label"],
-        "display": display if display in LEVEL_DISPLAYS[key] else default["display"],
+        "display": _display(key, item.get("display"), default["display"]),
     }
     if key == "kind":
         result["show_counts"] = bool(item.get("show_counts", default["show_counts"]))
@@ -90,10 +108,27 @@ def _normalize_level(key: str, raw: Any) -> dict[str, Any]:
     return result
 
 
-def _normalize_order(raw: Any) -> list[str]:
+def _normalize_filter(raw: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    key = str(raw.get("key") or f"extra_{index + 1}").strip()
+    if not FILTER_KEY.match(key):
+        key = f"extra_{index + 1}"
+    source = str(raw.get("source") or "").strip()
+    if not source:
+        return None
+    return {
+        "key": key,
+        "label": str(raw.get("label") or key).strip()[:40] or key,
+        "source": source,
+        "display": _display("custom", raw.get("display"), "buttons"),
+    }
+
+
+def _normalize_order(raw: Any, filter_keys: list[str]) -> list[str]:
     values = raw if isinstance(raw, list) else []
-    order = [value for value in values if value in FILTER_ORDER]
-    for value in FILTER_ORDER:
+    order = [value for value in values if value in filter_keys]
+    for value in filter_keys:
         if value not in order:
             order.append(value)
     return order
@@ -102,10 +137,19 @@ def _normalize_order(raw: Any) -> list[str]:
 def normalize_layout(raw: Any) -> dict[str, Any]:
     data = raw if isinstance(raw, dict) else {}
     levels = data.get("levels") if isinstance(data.get("levels"), dict) else {}
+    filters: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(data.get("filters") or []):
+        normalized = _normalize_filter(item, index)
+        if normalized and normalized["key"] not in seen:
+            seen.add(normalized["key"])
+            filters.append(normalized)
+    filter_keys = FILTER_ORDER + [item["key"] for item in filters]
     return {
-        "version": 2,
+        "version": 3,
         "levels": {key: _normalize_level(key, levels.get(key)) for key in DEFAULT_LEVELS},
-        "order": _normalize_order(data.get("order")),
+        "filters": filters,
+        "order": _normalize_order(data.get("order"), filter_keys),
     }
 
 
@@ -114,7 +158,7 @@ def normalize_layout_doc(raw: Any) -> dict[str, Any]:
     presets = data.get("presets")
     if not isinstance(presets, list):
         return {
-            "version": 2,
+            "version": 3,
             "active": "Default",
             "presets": [{"name": "Default", "layout": normalize_layout(data)}],
         }
@@ -133,7 +177,16 @@ def normalize_layout_doc(raw: Any) -> dict[str, Any]:
     active = str(data.get("active") or "").strip()
     if active not in seen:
         active = normalized[0]["name"]
-    return {"version": 2, "active": active, "presets": normalized}
+    return {"version": 3, "active": active, "presets": normalized}
+
+
+def active_layout(doc: dict[str, Any]) -> dict[str, Any]:
+    presets = doc.get("presets") or []
+    active = doc.get("active")
+    for preset in presets:
+        if preset.get("name") == active:
+            return preset.get("layout") or normalize_layout(DEFAULT_LAYOUT)
+    return presets[0].get("layout") if presets else normalize_layout(DEFAULT_LAYOUT)
 
 
 def load_layout(conn: Any) -> dict[str, Any]:
@@ -150,8 +203,31 @@ def validate_layout(raw: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"Missing layout level: {key}.")
         if item.get("mode") not in allowed:
             raise ValueError(f"Unsupported mode for {key}: {item.get('mode')!r}.")
-        if key in {"mounting", "size"} and item.get("display") not in LEVEL_DISPLAYS[key]:
-            raise ValueError(f"Unsupported display for {key}: {item.get('display')!r}.")
+    filters = raw.get("filters")
+    if filters is not None and not isinstance(filters, list):
+        raise ValueError("The filters must be a list.")
+    keys: set[str] = set(FILTER_ORDER)
+    for index, item in enumerate(filters or []):
+        if not isinstance(item, dict):
+            raise ValueError("Every custom filter must be an object.")
+        key = str(item.get("key") or "").strip()
+        if not FILTER_KEY.match(key):
+            raise ValueError(f"Invalid filter key: {key!r}.")
+        if key in keys:
+            raise ValueError(f"Duplicate filter key: {key}.")
+        source = str(item.get("source") or "").strip()
+        if not (source in SOURCE_FIELDS or source.startswith("extra_fields.")):
+            raise ValueError(f"Unsupported filter source: {source!r}.")
+        if _display("custom", item.get("display"), "buttons") not in FILTER_DISPLAYS:
+            raise ValueError(f"Unsupported display for filter {key}.")
+        keys.add(key)
+    order = raw.get("order")
+    if order is not None:
+        if not isinstance(order, list):
+            raise ValueError("The order must be a list.")
+        for key in order:
+            if key not in keys:
+                raise ValueError(f"Unknown filter in the order: {key!r}.")
     return normalize_layout(raw)
 
 
@@ -207,6 +283,7 @@ __all__ = [
     "LEVEL_DISPLAYS",
     "LEVEL_MODES",
     "PROFILE_KEY",
+    "active_layout",
     "load_layout",
     "load_profile",
     "normalize_layout",

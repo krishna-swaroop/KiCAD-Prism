@@ -29,6 +29,33 @@ class RemoteConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_layout({"levels": {"kind": {"mode": "browse"}}})
 
+    def test_a_custom_filter_is_part_of_the_order(self):
+        layout = {
+            "levels": DEFAULT_LAYOUT["levels"],
+            "filters": [
+                {
+                    "key": "voltage",
+                    "label": "Voltage",
+                    "source": "extra_fields.voltage",
+                    "display": "buttons",
+                }
+            ],
+            "order": ["voltage", "kind", "mounting", "size"],
+        }
+        result = validate_layout(layout)
+        self.assertEqual(result["filters"][0]["key"], "voltage")
+        self.assertEqual(result["order"][0], "voltage")
+
+    def test_a_custom_filter_needs_a_known_source(self):
+        layout = {
+            "levels": DEFAULT_LAYOUT["levels"],
+            "filters": [
+                {"key": "bad", "label": "Bad", "source": "unknown", "display": "buttons"}
+            ],
+        }
+        with self.assertRaises(ValueError):
+            validate_layout(layout)
+
     def test_the_default_document_has_one_active_preset(self):
         result = validate_layout_doc(DEFAULT_DOC)
         self.assertEqual(result["active"], "Default")

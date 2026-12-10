@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Loader2, Plus, Trash2 } from "lucide-react";
+import { Copy, GripVertical, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import {
   LAYOUT_DISPLAYS,
   LAYOUT_LEVEL_KEYS,
   LAYOUT_MODES,
-  type PanelFilterKey,
+  type PanelFilterDefinition,
   type PanelLayout,
   type PanelLayoutDocument,
   type PanelLevel,
@@ -24,7 +24,7 @@ import { PanelPreview } from "@/features/remote-symbol/panel-preview";
 
 const LEVEL_LABELS: Record<(typeof LAYOUT_LEVEL_KEYS)[number], string> = {
   family: "Category",
-  kind: "Kind",
+  kind: "Kind / technology",
   mounting: "Mounting",
   size: "Size",
 };
@@ -37,15 +37,8 @@ const MODE_LABELS: Record<PanelLevelMode, string> = {
 
 const DISPLAY_LABELS: Record<PanelLevelDisplay, string> = {
   list: "List",
-  chips: "Chips",
-  select: "Select",
-};
-
-const LEVEL_HELP: Record<(typeof LAYOUT_LEVEL_KEYS)[number], string> = {
-  family: "Always the first screen.",
-  kind: "A screen, a filter on the part list, or hidden.",
-  mounting: "A filter on the part list, or hidden.",
-  size: "A filter on the part list, or hidden.",
+  buttons: "Buttons",
+  dropdown: "Dropdown",
 };
 
 function cloneLayout(layout: PanelLayout): PanelLayout {
@@ -54,11 +47,16 @@ function cloneLayout(layout: PanelLayout): PanelLayout {
 
 export function RemoteSymbolSettings() {
   const [doc, setDoc] = useState<PanelLayoutDocument | null>(null);
+  const [savedDoc, setSavedDoc] = useState<PanelLayoutDocument | null>(null);
   const [activeName, setActiveName] = useState("");
   const [presetDraft, setPresetDraft] = useState("");
   const [profile, setProfile] = useState("");
+  const [savedProfile, setSavedProfile] = useState("");
   const [newPresetName, setNewPresetName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [selectedLevel, setSelectedLevel] =
+    useState<(typeof LAYOUT_LEVEL_KEYS)[number]>("kind");
+  const [draggedFilter, setDraggedFilter] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,15 +72,19 @@ export function RemoteSymbolSettings() {
           throw new Error(await readApiError(profileResponse, "Failed to load the field mapping."));
         }
         const loaded = (await layoutResponse.json()) as PanelLayoutDocument;
+        const loadedProfile = JSON.stringify(await profileResponse.json(), null, 2);
         setDoc(loaded);
+        setSavedDoc(loaded);
         setActiveName(loaded.active);
         setPresetDraft(loaded.active);
-        setProfile(JSON.stringify(await profileResponse.json(), null, 2));
+        setProfile(loadedProfile);
+        setSavedProfile(loadedProfile);
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
         toast.error((error as Error).message);
         setDoc(DEFAULT_PANEL_LAYOUT_DOC);
+        setSavedDoc(DEFAULT_PANEL_LAYOUT_DOC);
         setActiveName(DEFAULT_PANEL_LAYOUT_DOC.active);
         setPresetDraft(DEFAULT_PANEL_LAYOUT_DOC.active);
       });
@@ -118,13 +120,56 @@ export function RemoteSymbolSettings() {
     });
   };
 
-  const moveFilter = (key: PanelFilterKey, direction: -1 | 1) => {
+  const reorderFilters = (from: string, to: string) => {
+    if (from === to) return;
     const order = [...layout.order];
-    const index = order.indexOf(key);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= order.length) return;
-    [order[index], order[target]] = [order[target], order[index]];
+    const source = order.indexOf(from);
+    const target = order.indexOf(to);
+    if (source < 0 || target < 0) return;
+    order.splice(source, 1);
+    order.splice(target, 0, from);
     updateLayout({ order });
+  };
+
+  const filterLabel = (key: string) => {
+    if (key === "kind" || key === "mounting" || key === "size") {
+      return layout.levels[key].label;
+    }
+    return layout.filters.find((filter) => filter.key === key)?.label ?? key;
+  };
+
+  const updateFilter = (key: string, patch: Partial<PanelFilterDefinition>) => {
+    updateLayout({
+      filters: layout.filters.map((filter) =>
+        filter.key === key ? { ...filter, ...patch } : filter,
+      ),
+    });
+  };
+
+  const addFilter = () => {
+    let index = layout.filters.length + 1;
+    let key = `extra_${index}`;
+    while (layout.filters.some((filter) => filter.key === key)) {
+      index += 1;
+      key = `extra_${index}`;
+    }
+    const filter: PanelFilterDefinition = {
+      key,
+      label: "New filter",
+      source: "extra_fields.",
+      display: "buttons",
+    };
+    updateLayout({
+      filters: [...layout.filters, filter],
+      order: [...layout.order, key],
+    });
+  };
+
+  const removeFilter = (key: string) => {
+    updateLayout({
+      filters: layout.filters.filter((filter) => filter.key !== key),
+      order: layout.order.filter((entry) => entry !== key),
+    });
   };
 
   const renamePreset = (name: string) => {
@@ -200,6 +245,14 @@ export function RemoteSymbolSettings() {
     setPresetDraft(presets[0].name);
   };
 
+  const discard = () => {
+    if (!savedDoc) return;
+    setDoc(savedDoc);
+    setActiveName(savedDoc.active);
+    setPresetDraft(savedDoc.active);
+    setProfile(savedProfile);
+  };
+
   const save = async () => {
     if (!doc) return;
     let parsedProfile: unknown;
@@ -220,18 +273,19 @@ export function RemoteSymbolSettings() {
     }
     setSaving(true);
     try {
+      const payload = {
+        ...doc,
+        active: doc.presets.some((preset) => preset.name === doc.active)
+          ? doc.active
+          : doc.presets[0].name,
+        presets: doc.presets.map((preset) => ({
+          ...preset,
+          name: preset.name.trim(),
+        })),
+      };
       const layoutResponse = await fetchApi("/api/remote-provider/panel-layout", {
         method: "PUT",
-        body: JSON.stringify({
-          ...doc,
-          active: doc.presets.some((preset) => preset.name === doc.active)
-            ? doc.active
-            : doc.presets[0].name,
-          presets: doc.presets.map((preset) => ({
-            ...preset,
-            name: preset.name.trim(),
-          })),
-        }),
+        body: JSON.stringify(payload),
       });
       if (!layoutResponse.ok) {
         throw new Error(await readApiError(layoutResponse, "Failed to save the panel layout."));
@@ -248,8 +302,10 @@ export function RemoteSymbolSettings() {
         ? activeName
         : saved.active;
       setDoc(saved);
+      setSavedDoc(saved);
       setActiveName(nextActive);
       setPresetDraft(nextActive);
+      setSavedProfile(profile);
       toast.success("Remote Symbol settings saved.");
     } catch (error) {
       toast.error((error as Error).message);
@@ -269,189 +325,305 @@ export function RemoteSymbolSettings() {
     );
   }
 
+  const selected = layout.levels[selectedLevel];
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-semibold">Remote Symbol panel</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          The KiCad panel only renders this workspace layout. The field mapping points at
-          fields the catalog already has, so another library can be moved here without
-          adding columns.
-        </p>
+    <div className="space-y-5">
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="text-xl font-semibold">Remote Symbol panel</h3>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+            Design how the KiCad panel browses the catalog. The panel only renders this
+            layout. Only workspace admins can edit it; users choose a preset in KiCad.
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Button variant="outline" onClick={discard} disabled={saving}>
+            Discard
+          </Button>
+          <Button onClick={() => void save()} disabled={saving}>
+            {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+            Save changes
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+        <span>Preset</span>
+        <select
+          value={activeName}
+          onChange={(event) => {
+            setActiveName(event.target.value);
+            setPresetDraft(event.target.value);
+          }}
+          aria-label="Preset"
+          className="h-7 rounded border border-border bg-background px-2 text-xs text-foreground"
+        >
+          {doc.presets.map((preset) => (
+            <option key={preset.name} value={preset.name}>
+              {preset.name}
+            </option>
+          ))}
+        </select>
+        <Input
+          value={presetDraft}
+          onChange={(event) => setPresetDraft(event.target.value)}
+          onBlur={commitPresetName}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commitPresetName();
+          }}
+          className="h-7 w-36 text-xs"
+          aria-label="Preset name"
+        />
+        <Button
+          size="sm"
+          variant={doc.active === activeName ? "secondary" : "outline"}
+          onClick={() => setDoc({ ...doc, active: activeName })}
+          disabled={doc.active === activeName}
+        >
+          {doc.active === activeName ? "Workspace default" : "Set as default"}
+        </Button>
+        <Button size="icon-xs" variant="ghost" onClick={addPreset} aria-label="Add preset">
+          <Plus className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          onClick={duplicatePreset}
+          aria-label="Duplicate preset"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          onClick={deletePreset}
+          disabled={doc.presets.length <= 1}
+          aria-label="Delete preset"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+        <Input
+          value={newPresetName}
+          onChange={(event) => setNewPresetName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") addPreset();
+          }}
+          placeholder="New preset"
+          className="h-7 w-32 text-xs"
+          aria-label="New preset name"
+        />
+        <span className="ml-auto">
+          Applies to <strong>everyone</strong> · Only <strong>workspace admins</strong>{" "}
+          can edit · Version {doc.version}
+        </span>
       </div>
 
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Preset</span>
-          <select
-            value={activeName}
-            onChange={(event) => {
-              setActiveName(event.target.value);
-              setPresetDraft(event.target.value);
-            }}
-            aria-label="Preset"
-            className="h-8 rounded border border-border bg-background px-2 text-sm"
-          >
-            {doc.presets.map((preset) => (
-              <option key={preset.name} value={preset.name}>
-                {preset.name}
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            variant={doc.active === activeName ? "secondary" : "outline"}
-            onClick={() => setDoc({ ...doc, active: activeName })}
-            disabled={doc.active === activeName}
-          >
-            {doc.active === activeName ? "Workspace default" : "Set as default"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={addPreset} aria-label="Add preset">
-            <Plus className="mr-1 h-4 w-4" /> Add
-          </Button>
-          <Button size="sm" variant="outline" onClick={duplicatePreset}>
-            <Copy className="mr-1 h-4 w-4" /> Duplicate
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={deletePreset}
-            disabled={doc.presets.length <= 1}
-          >
-            <Trash2 className="mr-1 h-4 w-4" /> Delete
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Name</span>
-          <Input
-            value={presetDraft}
-            onChange={(event) => setPresetDraft(event.target.value)}
-            onBlur={commitPresetName}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commitPresetName();
-            }}
-            className="h-8 w-56"
-            aria-label="Preset name"
-          />
-          <Input
-            value={newPresetName}
-            onChange={(event) => setNewPresetName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") addPreset();
-            }}
-            placeholder="New preset name"
-            className="h-8 w-48"
-            aria-label="New preset name"
-          />
-        </div>
-      </section>
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <div className="space-y-5">
-          <section className="overflow-hidden rounded-lg border">
-            {LAYOUT_LEVEL_KEYS.map((key) => {
-              const level = layout.levels[key];
-              return (
-                <div
-                  key={key}
-                  className="flex flex-wrap items-center gap-3 border-b px-4 py-3 last:border-b-0"
-                >
-                  <div className="w-20 text-sm font-medium">{LEVEL_LABELS[key]}</div>
-                  <Input
-                    value={level.label}
-                    aria-label={`${LEVEL_LABELS[key]} label`}
-                    disabled={key === "family"}
-                    onChange={(event) => updateLevel(key, { label: event.target.value })}
-                    className="h-8 w-36"
-                  />
-                  <div className="flex gap-1">
-                    {LAYOUT_MODES[key].map((mode) => (
-                      <Button
-                        key={mode}
-                        size="sm"
-                        variant={level.mode === mode ? "secondary" : "ghost"}
-                        disabled={key === "family"}
-                        onClick={() => updateLevel(key, { mode })}
-                      >
-                        {MODE_LABELS[mode]}
-                      </Button>
-                    ))}
+      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="space-y-4">
+          <section>
+            <div className="flex items-center justify-between pb-2">
+              <h4 className="text-sm font-semibold">Catalog levels</h4>
+            </div>
+            <div className="overflow-hidden rounded-lg border">
+              {LAYOUT_LEVEL_KEYS.map((key) => {
+                const level = layout.levels[key];
+                const isSelected = selectedLevel === key;
+                return (
+                  <div
+                    key={key}
+                    onClick={() => setSelectedLevel(key)}
+                    className={`flex cursor-pointer flex-wrap items-center gap-2 border-b px-3 py-2.5 text-sm last:border-b-0 ${
+                      isSelected ? "bg-secondary/40" : ""
+                    }`}
+                  >
+                    <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="w-36 font-medium">{LEVEL_LABELS[key]}</span>
+                    {key === "family" ? (
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        Always first
+                      </span>
+                    ) : (
+                      <div className="ml-auto flex gap-1">
+                        {LAYOUT_MODES[key].map((mode) => (
+                          <Button
+                            key={mode}
+                            size="sm"
+                            variant={level.mode === mode ? "secondary" : "ghost"}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              updateLevel(key, { mode });
+                            }}
+                          >
+                            {MODE_LABELS[mode]}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  {key === "mounting" || key === "size" ? (
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="rounded-lg border bg-muted/10 p-4">
+            <h4 className="text-sm font-semibold">
+              “{LEVEL_LABELS[selectedLevel]}” settings
+            </h4>
+            <div className="mt-3 space-y-3 text-xs">
+              <label className="flex items-center gap-3">
+                <span className="w-16 text-muted-foreground">Label</span>
+                <Input
+                  value={selected.label}
+                  disabled={selectedLevel === "family"}
+                  onChange={(event) =>
+                    updateLevel(selectedLevel, { label: event.target.value })
+                  }
+                  className="h-8 flex-1"
+                />
+              </label>
+              {selectedLevel !== "family" ? (
+                <label className="flex items-center gap-3">
+                  <span className="w-16 text-muted-foreground">Display</span>
+                  <select
+                    value={selected.display}
+                    onChange={(event) =>
+                      updateLevel(selectedLevel, {
+                        display: event.target.value as PanelLevelDisplay,
+                      })
+                    }
+                    className="h-8 rounded border border-border bg-background px-2 text-xs"
+                  >
+                    {LAYOUT_DISPLAYS[selectedLevel].map((display) => (
+                      <option key={display} value={display}>
+                        {DISPLAY_LABELS[display]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {selectedLevel === "kind" ? (
+                <>
+                  <label className="flex items-center gap-3">
+                    <span className="w-16 text-muted-foreground">Sort</span>
                     <select
-                      value={level.display}
+                      value={selected.sort ?? "count"}
                       onChange={(event) =>
-                        updateLevel(key, {
+                        updateLevel("kind", {
+                          sort: event.target.value as "name" | "count",
+                        })
+                      }
+                      className="h-8 rounded border border-border bg-background px-2 text-xs"
+                    >
+                      <option value="count">Count</option>
+                      <option value="name">Name</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-3">
+                    <span className="w-16 text-muted-foreground">Show counts</span>
+                    <input
+                      type="checkbox"
+                      checked={selected.show_counts !== false}
+                      onChange={(event) =>
+                        updateLevel("kind", { show_counts: event.target.checked })
+                      }
+                    />
+                  </label>
+                </>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold">Extra filters</h4>
+              <Button size="sm" variant="ghost" onClick={addFilter}>
+                <Plus className="mr-1 h-3.5 w-3.5" /> Add filter
+              </Button>
+            </div>
+            {layout.filters.length === 0 ? (
+              <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                No extra filters. Add one to expose any existing field.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {layout.filters.map((filter) => (
+                  <div
+                    key={filter.key}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2"
+                  >
+                    <Input
+                      value={filter.label}
+                      onChange={(event) =>
+                        updateFilter(filter.key, { label: event.target.value })
+                      }
+                      className="h-8 w-32 text-xs"
+                      aria-label="Filter label"
+                    />
+                    <Input
+                      value={filter.source}
+                      onChange={(event) =>
+                        updateFilter(filter.key, { source: event.target.value })
+                      }
+                      className="h-8 w-56 font-mono text-xs"
+                      placeholder="extra_fields.voltage"
+                      aria-label="Filter source field"
+                    />
+                    <select
+                      value={filter.display}
+                      onChange={(event) =>
+                        updateFilter(filter.key, {
                           display: event.target.value as PanelLevelDisplay,
                         })
                       }
-                      aria-label={`${LEVEL_LABELS[key]} display`}
-                      className="h-7 rounded border border-border bg-background px-1.5 text-xs"
+                      aria-label="Filter display"
+                      className="h-8 rounded border border-border bg-background px-1.5 text-xs"
                     >
-                      {LAYOUT_DISPLAYS[key].map((display) => (
+                      {(["buttons", "dropdown"] as PanelLevelDisplay[]).map((display) => (
                         <option key={display} value={display}>
                           {DISPLAY_LABELS[display]}
                         </option>
                       ))}
                     </select>
-                  ) : null}
-                  {key === "kind" ? (
-                    <>
-                      <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <input
-                          type="checkbox"
-                          checked={level.show_counts !== false}
-                          onChange={(event) =>
-                            updateLevel(key, { show_counts: event.target.checked })
-                          }
-                        />
-                        Counts
-                      </label>
-                      <select
-                        value={level.sort ?? "count"}
-                        onChange={(event) =>
-                          updateLevel(key, { sort: event.target.value as "name" | "count" })
-                        }
-                        aria-label="Kind sort"
-                        className="h-7 rounded border border-border bg-background px-1.5 text-xs"
-                      >
-                        <option value="count">By count</option>
-                        <option value="name">By name</option>
-                      </select>
-                    </>
-                  ) : null}
-                  <p className="ml-auto max-w-[14rem] text-right text-xs text-muted-foreground">
-                    {LEVEL_HELP[key]}
-                  </p>
-                </div>
-              );
-            })}
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      onClick={() => removeFilter(filter.key)}
+                      aria-label={`Remove ${filter.label}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Source is an existing field: <code>category</code>,{" "}
+              <code>package_name</code> or <code>extra_fields.&lt;key&gt;</code>.
+            </p>
           </section>
 
           <section className="rounded-lg border px-4 py-3">
             <h4 className="text-sm font-semibold">Filter order</h4>
+            <p className="text-xs text-muted-foreground">Drag a filter to move it.</p>
             <div className="mt-2 space-y-1">
-              {layout.order.map((key, index) => (
-                <div key={key} className="flex items-center gap-2 text-sm">
-                  <span className="w-20 text-muted-foreground">{LEVEL_LABELS[key]}</span>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={`Move ${LEVEL_LABELS[key]} up`}
-                    disabled={index === 0}
-                    onClick={() => moveFilter(key, -1)}
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={`Move ${LEVEL_LABELS[key]} down`}
-                    disabled={index === layout.order.length - 1}
-                    onClick={() => moveFilter(key, 1)}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </Button>
+              {layout.order.map((key) => (
+                <div
+                  key={key}
+                  draggable
+                  onDragStart={() => setDraggedFilter(key)}
+                  onDragEnd={() => setDraggedFilter(null)}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={() => {
+                    if (draggedFilter) reorderFilters(draggedFilter, key);
+                    setDraggedFilter(null);
+                  }}
+                  className={`flex cursor-grab items-center gap-2 rounded px-1 py-1 text-sm ${
+                    draggedFilter === key ? "bg-muted" : ""
+                  }`}
+                >
+                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>{filterLabel(key)}</span>
                 </div>
               ))}
             </div>
@@ -459,7 +631,12 @@ export function RemoteSymbolSettings() {
         </div>
 
         <aside className="space-y-2">
-          <h4 className="text-sm font-semibold">Preview</h4>
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold">Preview</h4>
+            <span className="rounded border px-2 py-0.5 text-xs text-muted-foreground">
+              Capacitors
+            </span>
+          </div>
           <PanelPreview layout={layout} />
           <p className="text-xs text-muted-foreground">
             Sample data. The panel uses the saved layout after the next sign-in.
@@ -467,24 +644,24 @@ export function RemoteSymbolSettings() {
         </aside>
       </div>
 
-      <section className="space-y-2">
-        <div>
-          <h4 className="text-sm font-semibold">Field mapping</h4>
-          <p className="text-xs text-muted-foreground">
-            A profile over existing fields. <code>field</code> reads{" "}
-            <code>category</code>, <code>package_name</code> or{" "}
-            <code>extra_fields.&lt;key&gt;</code>; <code>package_rules</code> match the
-            package.
-          </p>
-        </div>
+      <details className="rounded-lg border px-4 py-3">
+        <summary className="cursor-pointer text-sm font-semibold">
+          Advanced: field mapping
+        </summary>
+        <p className="mt-2 text-xs text-muted-foreground">
+          A profile over existing fields. <code>field</code> reads{" "}
+          <code>category</code>, <code>package_name</code> or{" "}
+          <code>extra_fields.&lt;key&gt;</code>; <code>package_rules</code> match the
+          package.
+        </p>
         <Textarea
           value={profile}
           onChange={(event) => setProfile(event.target.value)}
           spellCheck={false}
-          className="min-h-[18rem] font-mono text-xs"
+          className="mt-2 min-h-[18rem] font-mono text-xs"
           aria-label="Taxonomy field mapping"
         />
-      </section>
+      </details>
 
       <div className="flex items-center gap-2">
         <Button onClick={() => void save()} disabled={saving}>

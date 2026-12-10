@@ -409,12 +409,22 @@ async def components_by_category(
     kind: str = Query(default=""),
     mounting: str = Query(default=""),
     size: str = Query(default=""),
+    filters: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     include_total: bool = Query(default=False),
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     _ = user
+    try:
+        parsed_filters = json.loads(filters) if filters else {}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="filters must be a JSON object") from exc
+    if not isinstance(parsed_filters, dict):
+        raise HTTPException(status_code=422, detail="filters must be a JSON object")
+    parsed_filters = {
+        str(key): str(value) for key, value in parsed_filters.items() if value
+    }
     version = await asyncio.to_thread(catalog_service.remote_projection_version)
     supply_version = await asyncio.to_thread(_supply_version, user)
     etag = _projection_etag(
@@ -425,6 +435,7 @@ async def components_by_category(
         kind=kind,
         mounting=mounting,
         size=size,
+        filters=filters,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -437,6 +448,7 @@ async def components_by_category(
         kind=kind or None,
         mounting=mounting or None,
         size=size or None,
+        filters=parsed_filters or None,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -478,7 +490,11 @@ async def list_facets(
         kind=kind or None,
     )
     return JSONResponse(
-        {"mountings": result["mountings"], "sizes": result["sizes"]},
+        {
+            "mountings": result["mountings"],
+            "sizes": result["sizes"],
+            "filters": result.get("filters", []),
+        },
         headers={"ETag": etag, "Cache-Control": "private, no-cache"},
     )
 

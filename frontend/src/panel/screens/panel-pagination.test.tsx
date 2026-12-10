@@ -116,7 +116,7 @@ beforeEach(() => {
   vi.mocked(getCategories).mockReset();
   vi.mocked(getComponentsByCategory).mockReset();
   vi.mocked(getFacets).mockReset();
-  vi.mocked(getFacets).mockResolvedValue({ mountings: [], sizes: [] });
+  vi.mocked(getFacets).mockResolvedValue({ mountings: [], sizes: [], filters: [] });
   vi.mocked(searchComponents).mockReset();
 });
 
@@ -164,6 +164,7 @@ describe("category pagination", () => {
           kind: "",
           mounting: "",
           size: "",
+          filters: {},
           items: [component({ id: "kept", name: "Kept part" })],
           page: 3,
           hasMore: true,
@@ -184,6 +185,7 @@ describe("category pagination", () => {
         { name: "THT", count: 1 },
       ],
       sizes: [],
+      filters: [],
     });
     vi.mocked(getComponentsByCategory).mockResolvedValue(
       pageOf([component({ id: "smd", name: "SMD part" })]),

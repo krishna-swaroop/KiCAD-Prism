@@ -22,6 +22,8 @@ export interface PanelComponent {
   kind?: string;
   mounting?: string;
   size?: string;
+  /** Values of the workspace's custom filters. */
+  filter_values?: Record<string, string>;
   package_name: string;
   category: string;
   datasheet_url: string;
@@ -170,12 +172,20 @@ export interface PanelCategory {
   kinds?: PanelCategoryKind[];
 }
 
+export interface PanelFilterGroup {
+  key: string;
+  label: string;
+  values: PanelCategoryKind[];
+}
+
 export interface PanelFacets {
   mountings: PanelCategoryKind[];
   sizes: PanelCategoryKind[];
+  filters: PanelFilterGroup[];
 }
 
 export type {
+  PanelFilterDefinition,
   PanelFilterKey,
   PanelLayout,
   PanelLayoutDocument,
@@ -285,7 +295,9 @@ export interface PanelPageQuery {
   signal?: AbortSignal;
 }
 
-export interface PanelCategoryQuery extends PanelPageQuery, PanelFacetQuery {}
+export interface PanelCategoryQuery extends PanelPageQuery, PanelFacetQuery {
+  filters?: Record<string, string>;
+}
 
 function asPageResult(data: Partial<PanelPageResult>, fallbackPage: number, fallbackSize: number): PanelPageResult {
   return {
@@ -341,6 +353,9 @@ export async function getComponentsByCategory(
   if (pageQuery.kind) params.set("kind", pageQuery.kind);
   if (pageQuery.mounting) params.set("mounting", pageQuery.mounting);
   if (pageQuery.size) params.set("size", pageQuery.size);
+  if (pageQuery.filters && Object.keys(pageQuery.filters).length > 0) {
+    params.set("filters", JSON.stringify(pageQuery.filters));
+  }
   return fetchComponentPage("/api/remote-provider/components-by-category", params, pageQuery);
 }
 

@@ -11,7 +11,6 @@ import type {
   PanelCategoryKind,
   PanelComponent,
   PanelFacets,
-  PanelFilterKey,
   PanelLayout,
   PanelLevelDisplay,
 } from "@/panel/lib/panel-api";
@@ -84,6 +83,7 @@ export function CategoryListScreen({
       kind: viewState.kind,
       mounting: viewState.mounting,
       size: viewState.size,
+      filters: viewState.filters,
       page: 1,
       signal: controller.signal,
     })
@@ -117,6 +117,7 @@ export function CategoryListScreen({
     viewState.kind,
     viewState.mounting,
     viewState.size,
+    viewState.filters,
     appendLog,
     onAuthRequired,
     onViewStateChange,
@@ -124,15 +125,30 @@ export function CategoryListScreen({
 
   useEffect(() => () => loadMoreAbortRef.current?.abort(), []);
 
-  const setFilter = (key: "kind" | "mounting" | "size", value: string) => {
-    onViewStateChange((prev) => ({
-      ...prev,
-      [key]: value,
-      page: 0,
-      items: [],
-      hasMore: false,
-      total: null,
-    }));
+  const setFilter = (key: string, value: string) => {
+    onViewStateChange((prev) => {
+      if (key === "kind" || key === "mounting" || key === "size") {
+        return {
+          ...prev,
+          [key]: value,
+          page: 0,
+          items: [],
+          hasMore: false,
+          total: null,
+        };
+      }
+      const filters = { ...prev.filters };
+      if (value) filters[key] = value;
+      else delete filters[key];
+      return {
+        ...prev,
+        filters,
+        page: 0,
+        items: [],
+        hasMore: false,
+        total: null,
+      };
+    });
   };
 
   const loadMore = () => {
@@ -145,6 +161,7 @@ export function CategoryListScreen({
       kind: viewState.kind,
       mounting: viewState.mounting,
       size: viewState.size,
+      filters: viewState.filters,
       page: viewState.page + 1,
       signal: controller.signal,
     })
@@ -175,7 +192,7 @@ export function CategoryListScreen({
   const components = viewState.name === category ? viewState.items : [];
 
   const filterEntries: {
-    key: PanelFilterKey;
+    key: string;
     label: string;
     values: PanelCategoryKind[];
     selected: string;
@@ -191,7 +208,7 @@ export function CategoryListScreen({
             label: layout.levels.kind.label,
             values: kinds,
             selected: viewState.kind,
-            display: "chips",
+            display: "buttons",
             onSelect: (value) => setFilter("kind", value),
           });
         }
@@ -206,15 +223,30 @@ export function CategoryListScreen({
             onSelect: (value) => setFilter("mounting", value),
           });
         }
-      } else if (layout.levels.size.mode === "filter" && facets.sizes.length > 1) {
-        filterEntries.push({
-          key,
-          label: layout.levels.size.label,
-          values: facets.sizes,
-          selected: viewState.size,
-          display: layout.levels.size.display,
-          onSelect: (value) => setFilter("size", value),
-        });
+      } else if (key === "size") {
+        if (layout.levels.size.mode === "filter" && facets.sizes.length > 1) {
+          filterEntries.push({
+            key,
+            label: layout.levels.size.label,
+            values: facets.sizes,
+            selected: viewState.size,
+            display: layout.levels.size.display,
+            onSelect: (value) => setFilter("size", value),
+          });
+        }
+      } else {
+        const definition = layout.filters.find((filter) => filter.key === key);
+        const group = facets.filters.find((filter) => filter.key === key);
+        if (definition && group && group.values.length > 1) {
+          filterEntries.push({
+            key,
+            label: definition.label,
+            values: group.values,
+            selected: viewState.filters[key] ?? "",
+            display: definition.display,
+            onSelect: (value) => setFilter(key, value),
+          });
+        }
       }
     }
   }
@@ -342,7 +374,7 @@ function FacetFilter({
   display: PanelLevelDisplay;
   onSelect: (value: string) => void;
 }) {
-  if (display === "select") {
+  if (display === "dropdown") {
     return (
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">

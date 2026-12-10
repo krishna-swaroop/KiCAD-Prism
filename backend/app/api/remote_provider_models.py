@@ -92,9 +92,16 @@ class CategoryList(WireModel):
     categories: list[CategoryCount]
 
 
+class FacetGroup(WireModel):
+    key: str
+    label: str
+    values: list[CategoryKind]
+
+
 class FacetList(WireModel):
     mountings: list[CategoryKind]
     sizes: list[CategoryKind]
+    filters: list[FacetGroup] = Field(default_factory=list)
 
 
 class ManifestAsset(WireModel):

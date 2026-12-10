@@ -1,7 +1,7 @@
 /** The Remote Symbol panel layout shared by the KiCad panel and Settings. */
 
 export type PanelLevelMode = "browse" | "filter" | "off";
-export type PanelLevelDisplay = "list" | "chips" | "select";
+export type PanelLevelDisplay = "list" | "buttons" | "dropdown";
 export type PanelFilterKey = "kind" | "mounting" | "size";
 
 export interface PanelLevel {
@@ -12,6 +12,14 @@ export interface PanelLevel {
   sort?: "name" | "count";
 }
 
+export interface PanelFilterDefinition {
+  key: string;
+  label: string;
+  /** An existing field: ``category``, ``package_name`` or ``extra_fields.<key>``. */
+  source: string;
+  display: PanelLevelDisplay;
+}
+
 export interface PanelLayout {
   version: number;
   levels: {
@@ -20,7 +28,8 @@ export interface PanelLayout {
     mounting: PanelLevel;
     size: PanelLevel;
   };
-  order: PanelFilterKey[];
+  filters: PanelFilterDefinition[];
+  order: string[];
 }
 
 export interface PanelPreset {
@@ -49,12 +58,12 @@ export const LAYOUT_DISPLAYS: Record<
 > = {
   family: ["list"],
   kind: ["list"],
-  mounting: ["chips", "select"],
-  size: ["chips", "select"],
+  mounting: ["buttons", "dropdown"],
+  size: ["buttons", "dropdown"],
 };
 
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
-  version: 2,
+  version: 3,
   levels: {
     family: { mode: "browse", label: "Category", display: "list" },
     kind: {
@@ -64,14 +73,15 @@ export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
       show_counts: true,
       sort: "count",
     },
-    mounting: { mode: "filter", label: "Mounting", display: "chips" },
-    size: { mode: "filter", label: "Size", display: "chips" },
+    mounting: { mode: "filter", label: "Mounting", display: "buttons" },
+    size: { mode: "filter", label: "Size", display: "buttons" },
   },
+  filters: [],
   order: ["kind", "mounting", "size"],
 };
 
 export const DEFAULT_PANEL_LAYOUT_DOC: PanelLayoutDocument = {
-  version: 2,
+  version: 3,
   active: "Default",
   presets: [{ name: "Default", layout: DEFAULT_PANEL_LAYOUT }],
 };
