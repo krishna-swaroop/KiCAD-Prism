@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
+import { partKeyValues } from "@/panel/lib/part-key-values";
 import type { PanelCategory, PanelComponent } from "@/panel/lib/panel-api";
 import {
   getCategories,
@@ -285,7 +286,8 @@ export function SymbolFinderScreen({
               </p>
               {search.items.map((comp) => {
                 const local = primaryLocalSource(comp);
-                const detail = (comp.description || comp.summary || "").trim();
+                const detail =
+                  partKeyValues(comp) || (comp.description || comp.summary || "").trim();
                 return (
                 <button
                   key={comp.id}

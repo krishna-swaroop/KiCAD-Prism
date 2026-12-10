@@ -515,5 +515,28 @@ describe("part description", () => {
 
     expect(await screen.findByText("10K, 50V, 1%, 100mW")).toBeInTheDocument();
   });
+
+  it("prefers key values from custom fields over the description", async () => {
+    vi.mocked(getCategories).mockResolvedValue([]);
+    vi.mocked(searchComponents).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor 0603",
+          description: "A general purpose resistor",
+          extra_fields: {
+            tolerance: "±1%",
+            power_dissipation_w: "0.1",
+            temp_max_c: "155",
+          },
+        }),
+      ]),
+    );
+
+    render(<FinderHarness initial={{ ...emptyFinderView(), query: "10K" }} />);
+
+    expect(await screen.findByText("±1% · 0.1W · 155°C")).toBeInTheDocument();
+    expect(screen.queryByText("A general purpose resistor")).not.toBeInTheDocument();
+  });
 });
 

@@ -85,6 +85,7 @@ def _component_payload(component: dict, origin: str, representation_id: str = ""
         "manufacturer": component["manufacturer"],
         "mpn": component["mpn"],
         "description": component["description"],
+        "extra_fields": component.get("extra_fields") or {},
         "package_name": component["package_name"],
         "category": component["category"],
         "datasheet_url": component["datasheet_url"],

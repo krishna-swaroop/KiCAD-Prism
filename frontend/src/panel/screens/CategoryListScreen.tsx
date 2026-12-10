@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
+import { partKeyValues } from "@/panel/lib/part-key-values";
 import type { PanelComponent } from "@/panel/lib/panel-api";
 import { getComponentsByCategory, isAuthError, primaryLocalSource } from "@/panel/lib/panel-api";
 import { SupplyDot } from "@/panel/screens/SupplyAvailability";
@@ -141,7 +142,8 @@ export function CategoryListScreen({
         <div className="flex flex-col gap-0.5">
           {components.map((comp) => {
             const local = primaryLocalSource(comp);
-            const detail = (comp.description || comp.summary || "").trim();
+            const detail =
+              partKeyValues(comp) || (comp.description || comp.summary || "").trim();
             return (
             <button
               key={comp.id}

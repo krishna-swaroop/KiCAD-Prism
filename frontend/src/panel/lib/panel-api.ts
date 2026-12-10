@@ -14,6 +14,8 @@ export interface PanelComponent {
   manufacturer: string;
   mpn: string;
   description: string;
+  /** Custom metadata fields. List rows pick a few for their key-value line. */
+  extra_fields?: Record<string, unknown>;
   package_name: string;
   category: string;
   datasheet_url: string;
