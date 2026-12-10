@@ -215,3 +215,31 @@ class BalancedSExpressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SymbolLibraryVersionTests(unittest.TestCase):
+    """A schematic's format version is not a library one (#1344)."""
+
+    def test_a_schematic_version_maps_to_the_library_version_of_the_same_kicad(self) -> None:
+        # KiCad 10.0 writes schematics at 20260306 and reads libraries up to 20251024.
+        self.assertEqual(kicad_library_reader.symbol_library_version("20260306"), "20251024")
+        # KiCad 9.0: schematics 20250114, libraries 20241209.
+        self.assertEqual(kicad_library_reader.symbol_library_version("20250114"), "20241209")
+
+    def test_library_future_and_unreadable_versions_pass_through(self) -> None:
+        for version in ("20251024", "20231120", "29991231", "", "abc"):
+            with self.subTest(version=version):
+                self.assertEqual(kicad_library_reader.symbol_library_version(version), version)
+
+    def test_a_stored_library_header_is_rewritten_and_nothing_else(self) -> None:
+        body = b' (generator "eeschema")\n  (symbol "R" (property "Value" "(version 20260306)"))\n)\n'
+        payload = b"(kicad_symbol_lib (version 20260306)" + body
+        self.assertEqual(
+            kicad_library_reader.with_symbol_library_version(payload),
+            b"(kicad_symbol_lib (version 20251024)" + body,
+        )
+        current = b"(kicad_symbol_lib (version 20251024)" + body
+        self.assertIs(kicad_library_reader.with_symbol_library_version(current), current)
+        footprint = b'(footprint "R" (version 20260206))\n'
+        self.assertIs(kicad_library_reader.with_symbol_library_version(footprint), footprint)
+
