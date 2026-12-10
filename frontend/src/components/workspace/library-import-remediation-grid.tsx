@@ -166,6 +166,11 @@ export function groupKeyFor(proposal: ProjectComponentImportProposal, edits: Row
 }
 
 export interface ProposalGroup {
+  /**
+   * The row's identity: its first member's proposal id. It never holds the
+   * grouping values, so typing a manufacturer or MPN does not remount the row
+   * and take focus away from the cell (#1343).
+   */
   key: string;
   /** Values are read from this member; edits are written to every member. */
   representative: ProjectComponentImportProposal;
@@ -186,7 +191,7 @@ export function groupProposals(
     else groups.set(key, [proposal]);
   }
 
-  return [...groups.entries()].map(([key, members]) => {
+  return [...groups.values()].map((members) => {
     const references = new Set<string>();
     for (const member of members) {
       const declared = (member.metadata as { references?: unknown }).references;
@@ -200,7 +205,7 @@ export function groupProposals(
       }
     }
     return {
-      key,
+      key: `id:${members[0].id}`,
       representative: members[0],
       members,
       references: [...references].sort((a, b) =>
