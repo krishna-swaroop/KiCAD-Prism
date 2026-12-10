@@ -1,8 +1,6 @@
 //! Consolidated wasm-bindgen integration tests for `prism-kicad-wasm`.
 
-use prism_kicad_wasm::{
-    edit_symbol_library_boolean, plot_footprint_ir, read_symbol_library,
-};
+use prism_kicad_wasm::{edit_symbol_library_boolean, plot_footprint_ir, read_symbol_library};
 use serde_json::Value;
 use wasm_bindgen_test::wasm_bindgen_test;
 

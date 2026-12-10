@@ -129,11 +129,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--files-from", help="read newline-separated changed paths from a file ('-' for stdin)")
     parser.add_argument("--all", action="store_true", help="every job (pushes, schedules, manual runs)")
     args = parser.parse_args(argv)
-    if args.all or not args.base:
+    if args.all or (not args.base and not args.files_from):
         result = dict.fromkeys(JOBS, True)
         files: list[str] = []
+    elif args.files_from:
+        raw = sys.stdin.read() if args.files_from == "-" else Path(args.files_from).read_text(encoding="utf-8")
+        files = [line.strip() for line in raw.splitlines() if line.strip()]
+        result = needed(files)
     else:
         files = changed_files(args.base, args.head)
         result = needed(files)

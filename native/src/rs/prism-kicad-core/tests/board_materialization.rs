@@ -1,0 +1,11 @@
+mod board_materialization_barcodes;
+mod board_materialization_design_facts;
+mod board_materialization_pack;
+mod board_materialization_pad_offset;
+mod board_materialization_prepared;
+mod board_materialization_requests;
+mod board_materialization_slice;
+mod board_materialization_slice4;
+mod board_materialization_sources;
+mod board_materialization_technical;
+mod board_materialization_text;

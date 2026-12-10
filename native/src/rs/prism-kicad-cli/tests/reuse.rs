@@ -2,7 +2,7 @@
 //! a repository with two projects: a bundle of one commit serves a later
 //! commit exactly when nothing it read, probed or listed changed.
 
-mod support;
+use crate::support;
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

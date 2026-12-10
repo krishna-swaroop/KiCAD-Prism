@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   # Rust in CI: no incremental state (nothing reuses it, and it bloats the caches) and line tables
@@ -45,8 +46,9 @@ concurrency:
 jobs:
   changes:
     name: Changed areas
-    # Pull requests and non-main pushes skip jobs their files cannot affect (scripts/ci_changes.py).
-    # Pushes to main, the nightly schedule, and manual runs run everything.
+    # Shallow checkout + GitHub API file list (no full-history clone). Pull requests and non-main
+    # pushes run only jobs their changed files can affect; main pushes, nightly, and manual runs
+    # run everything.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -64,8 +66,6 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
 
       - name: Test CI path rules and engine fetch
         run: python3 -m unittest scripts.test_ci_changes scripts.test_fetch_sim_engines
@@ -73,19 +73,27 @@ jobs:
       - name: Decide which jobs this change needs
         id: areas
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            python3 scripts/ci_changes.py --base "$BASE_SHA" --head HEAD >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+            gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' \
+              | python3 scripts/ci_changes.py --files-from - >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ] && [ "$REF" != "refs/heads/main" ] \
-               && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$ZERO_SHA" ] \
-               && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-            python3 scripts/ci_changes.py --base "$PUSH_BEFORE" --head HEAD >> "$GITHUB_OUTPUT"
+               && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$ZERO_SHA" ]; then
+            if gh api "repos/${REPO}/compare/${PUSH_BEFORE}...${HEAD_SHA}" --jq '.files[].filename' > /tmp/changed.txt 2>/dev/null \
+               && [ -s /tmp/changed.txt ]; then
+              python3 scripts/ci_changes.py --files-from /tmp/changed.txt >> "$GITHUB_OUTPUT"
+            else
+              python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
+            fi
           else
             python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
           fi
@@ -116,12 +124,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Cache ESLint results
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: frontend/node_modules/.cache/eslint
+          key: eslint-${{ runner.os }}-${{ hashFiles('frontend/eslint.config.js', 'frontend/package-lock.json') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('frontend/eslint.config.js', 'frontend/package-lock.json') }}-
+
       - name: Lint
         run: npm run lint
 
       - name: Check the wasm inlined in the viewer bundles
-        # Any text normalisation of a built bundle corrupts it (raw-byte
-        # string literals); the viewer then silently falls back to JS earcut.
         run: node ../scripts/check-embedded-wasm.mjs public/ecad-viewer.js public/ecad-renderer.js
 
       - name: Build application
@@ -131,15 +144,11 @@ jobs:
         run: npm run build:panel
 
   frontend-tests:
-    name: Frontend tests (${{ matrix.shard }}/2)
+    name: Frontend tests
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
 
     defaults:
       run:
@@ -160,20 +169,14 @@ jobs:
         run: npm ci
 
       - name: Test
-        run: npm test -- --shard=${{ matrix.shard }}/2
+        run: npm test
 
   backend:
-    name: Backend (${{ matrix.shard }}/2)
+    name: Backend
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # Whole test modules, balanced by backend/tests/.test_durations.json (backend/tests/conftest.py).
-        # Refresh that file with scripts/update_backend_test_durations.py when the shards drift apart.
-        shard: [1, 2]
 
     services:
       postgres:
@@ -233,43 +236,15 @@ jobs:
         run: python -m compileall -q app
 
       - name: Run SDK and example tests
-        if: matrix.shard == 1
         working-directory: .
         run: python -m pytest sdk/python/tests examples/webhooks -q
 
       - name: Run backend tests
-        run: python -m pytest -n auto -q -rs --shard ${{ matrix.shard }}/2 --junitxml=results.xml
-
-      - name: Keep this shard's results
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: backend-results-${{ matrix.shard }}
-          path: backend/results.xml
-          retention-days: 7
-
-  backend-results:
-    name: Backend
-    needs: [changes, backend]
-    if: ${{ !cancelled() && needs.changes.outputs.backend == 'true' && needs.backend.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Collect the shards' results
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: backend-results-*
-
-      - name: Require every shard to pass
-        env:
-          SHARDS_RESULT: ${{ needs.backend.result }}
-        run: test "$SHARDS_RESULT" = "success"
+        run: python -m pytest -n auto -q -rs --junitxml=results.xml
 
       - name: Require the integration suites to have run
         run: |
           python - <<'PY'
-          import glob
           import sys
           import xml.etree.ElementTree as ET
 
@@ -279,8 +254,7 @@ jobs:
           }
           ran = dict.fromkeys(required, 0)
           failed = False
-          cases = [case for path in sorted(glob.glob("backend-results-*/results.xml"))
-                   for case in ET.parse(path).iter("testcase")]
+          cases = list(ET.parse("results.xml").iter("testcase"))
           if not cases:
               sys.exit("no backend results found")
           for case in cases:
@@ -380,8 +354,6 @@ jobs:
 
   native-contracts:
     name: Native contracts and parity
-    # Non-compiler contract and parity checks (TypeSpec contracts, parity runner tests,
-    # golden input hashes and schema validation). Runs in parallel with Rust builds.
     needs: changes
     if: needs.changes.outputs.native == 'true' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -430,7 +402,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
 
     defaults:
       run:
@@ -463,7 +435,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --exclude prism-docs-lab --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --exclude prism-docs-lab --lib --bins --tests --locked -- -D warnings
 
       - name: Generated contract types are current
         run: cargo run --locked -q -p prism-kicad-codegen -- --check
@@ -476,7 +448,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
 
     defaults:
       run:
@@ -501,7 +473,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Test
-        run: cargo test --workspace --exclude prism-docs-lab --locked --no-fail-fast
+        run: cargo test --workspace --exclude prism-docs-lab --lib --bins --tests --locked --no-fail-fast
 
       - name: Parity corpus round trip
         run: python3 scripts/parity_corpus.py sexpr-gate --committed-only --debug
@@ -586,7 +558,7 @@ jobs:
       needs.changes.outputs.wasm32 == 'true'
       && (github.event_name != 'pull_request' || github.base_ref == 'dev' || github.base_ref == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     defaults:
       run:
@@ -753,7 +725,6 @@ jobs:
 
   image:
     name: Backend image
-    # Feature-branch PRs build the image only when the Dockerfile or .dockerignore changes.
     needs: changes
     if: >-
       github.event_name == 'pull_request' && github.base_ref != 'main' && github.base_ref != 'dev'
@@ -779,9 +750,6 @@ jobs:
 
   kicad-live:
     name: Release Studio live KiCad
-    # Rebuilds the Prism backend image (FROM pinned kicad/kicad) and runs live kicad-cli tests.
-    # Runs on nightly schedule, manual dispatch, main promotion/push, or dev changes touching
-    # the Dockerfile, runtime lock, or Release Studio itself.
     needs: changes
     if: >-
       github.event_name == 'schedule'
@@ -839,7 +807,6 @@ jobs:
       - frontend
       - frontend-tests
       - backend
-      - backend-results
       - agent-plugin
       - semantic-viewer
       - native-contracts

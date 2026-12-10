@@ -2,7 +2,7 @@
 //! The support module checks every stdout document and stderr line against
 //! its JSON Schema (§11 item 1).
 
-mod support;
+use crate::support;
 
 use prism_bundle::zip::ZipWriter;
 use prism_bundle::{BundleReader, Limits, Work};

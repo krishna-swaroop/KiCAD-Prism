@@ -23,31 +23,36 @@ from app.services.workspace_migrations.m008_release_studio import migrate as _re
 from app.services.schema_ledger import Step  # noqa: E402
 from app.services.workspace_schema_migrations import MIGRATIONS, WORKSPACE_LEDGER  # noqa: E402
 from support.postgres import (  # noqa: E402
-    requires_scratch_postgres, scratch_schema, seed_job, seed_project, seed_repository,
+    open_scratch_schema, requires_scratch_postgres, seed_job, seed_project, seed_repository,
 )
-
-
-
-
-
-
-
-
 
 
 @requires_scratch_postgres("Release Studio PostgreSQL schema tests")
 class ReleaseStudioPostgresSchemaTests(unittest.TestCase):
     """Run Release Studio Migrations 8 through 9 against isolated PostgreSQL."""
 
-    def setUp(self) -> None:
-        self.scratch = scratch_schema(self, "release_r3", ledgers=(WORKSPACE_LEDGER,))
-        self.schema, self.conn = self.scratch.name, self.scratch.conn
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._schema_cm = open_scratch_schema("release_r3", ledgers=(WORKSPACE_LEDGER,))
+        cls._shared_scratch = cls._schema_cm.__enter__()
+        rows = cls._shared_scratch.conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = %s AND tablename NOT LIKE '%%schema_migrations%%'",
+            (cls._shared_scratch.name,),
+        ).fetchall()
+        cls._tables = [str(r["tablename"]) for r in rows]
 
-        # The ledger makes the normal second application a no-op.  Calling the
-        # hardening migration itself is covered separately to prove its DDL is
-        # also replaceable when a deployment resumes after a partial attempt.
-        WORKSPACE_LEDGER.apply(self.conn)
-        self.conn.commit()
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._schema_cm.__exit__(None, None, None)
+
+    def setUp(self) -> None:
+        self.scratch = self._shared_scratch
+        self.scratch.reset_path()
+        self.schema, self.conn = self.scratch.name, self.scratch.conn
+        if self._tables:
+            quoted = ", ".join(f'"{self.schema}"."{t}"' for t in self._tables)
+            self.conn.execute(f"TRUNCATE {quoted} RESTART IDENTITY CASCADE")
+            self.conn.commit()
 
     def _assert_rejected(self, sql: str, params: tuple = ()) -> None:
         savepoint = f"release_probe_{uuid.uuid4().hex}"
