@@ -6,12 +6,10 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.core.config import settings
 from app.core.session import (
     OIDC_TRANSACTION_COOKIE_NAME,
     clear_oidc_transaction_cookie,
     create_session_token,
-    set_oidc_transaction_cookie,
     set_session_cookie,
 )
 from app.services import rate_limit_service, session_store_service

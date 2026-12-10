@@ -835,7 +835,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         return {"id": folder_id, "name": name, "parent_id": parent_id, "visibility_mode": visibility_mode,
                 "allowed_roles": allowed_roles or [], "created_at": now, "updated_at": now}
 
@@ -886,7 +886,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         folder["name"] = target_name
         folder["parent_id"] = target_parent
         folder["updated_at"] = now

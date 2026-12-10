@@ -15,7 +15,6 @@ from typing import Any, Mapping, Optional
 from app.services.comment_permissions import (
     ActorIdentity,
     CommentAction,
-    CommentPermissionError,
     authorize,
 )
 from app.services.trackers.errors import PROVIDER_ERROR_CLASSES

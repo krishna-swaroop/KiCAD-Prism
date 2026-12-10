@@ -269,8 +269,8 @@ def _normalize_bounds(bounds: Optional[List[float]]) -> Optional[List[float]]:
         raise HTTPException(status_code=400, detail="location.bounds must be [x, y, w, h]")
     try:
         x, y, w, h = (float(bounds[0]), float(bounds[1]), float(bounds[2]), float(bounds[3]))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="location.bounds must be numeric")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="location.bounds must be numeric") from exc
     if w <= 0 or h <= 0:
         raise HTTPException(status_code=400, detail="location.bounds width/height must be > 0")
     return [x, y, w, h]

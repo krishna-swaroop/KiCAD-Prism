@@ -264,8 +264,8 @@ async def provider_static_asset(asset_name: str, request: Request):
     asset_path = (STATIC_DIR / asset_name).resolve()
     try:
         asset_path.relative_to(STATIC_DIR.resolve())
-    except ValueError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Forbidden") from exc
     if not asset_path.is_file():
         raise HTTPException(status_code=404, detail="Asset not found")
     mime_map = {

@@ -235,6 +235,10 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q app
 
+      - name: Lint Python sources
+        working-directory: .
+        run: ruff check backend/app scripts sdk/python/prism
+
       - name: Run SDK and example tests
         working-directory: .
         run: python -m pytest sdk/python/tests examples/webhooks -q
@@ -301,10 +305,12 @@ jobs:
           version="$(sed -n 's/^ARG UV_VERSION=//p' backend/Dockerfile | head -n 1)"
           test -n "$version"
           python -m pip install --disable-pip-version-check "uv==${version}"
-          uv pip install --system pytest pytest-xdist -r tools/prism_agent/requirements.txt
+          uv pip install --system pytest==9.1.1 pytest-xdist==3.8.0 ruff==0.17.6 -r tools/prism_agent/requirements.txt
 
-      - name: Compile agent and plugin sources
-        run: python -m compileall -q tools/prism_agent tools/kicad_plugin
+      - name: Compile and lint agent and plugin sources
+        run: |
+          python -m compileall -q tools/prism_agent tools/kicad_plugin
+          ruff check tools/kicad_plugin tools/prism_agent
 
       - name: Run agent and plugin tests
         run: python -m pytest tools/tests -n auto -q

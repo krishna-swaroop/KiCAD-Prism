@@ -6,7 +6,7 @@ import asyncio
 from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app.core import errors
 from app.core.security import AuthenticatedUser, require_admin

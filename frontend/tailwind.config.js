@@ -2,6 +2,7 @@
 module.exports = {
     content: [
         "./index.html",
+        "./panel.html",
         "./src/**/*.{js,ts,jsx,tsx}",
     ],
     theme: {

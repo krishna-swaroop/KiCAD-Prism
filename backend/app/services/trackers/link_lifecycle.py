@@ -12,7 +12,6 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from app.core.roles import Role
 from app.services.trackers.contracts import Moved, RemoteIssue
 from app.services.trackers.op_store import LIVE_STATES, OpStore, StaleFence
 from app.services.trackers.promotion import (

@@ -359,7 +359,6 @@ def run_design_compare_job_v3(context: JobContext) -> JobResult:
 
     payload = context.payload
     project_id = str(payload["project_id"])
-    artifact_key = str(payload["artifact_key"])
     if (_project_anchor(project_id) or "") != str(payload.get("project_file_rel") or ""):
         raise RuntimeError(
             "Project anchor changed after the comparison was queued; retry the comparison"

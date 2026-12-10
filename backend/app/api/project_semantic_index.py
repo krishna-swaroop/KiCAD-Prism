@@ -4,7 +4,6 @@ import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api._helpers import (
