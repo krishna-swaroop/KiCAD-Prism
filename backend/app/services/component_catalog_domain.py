@@ -530,6 +530,9 @@ class ComponentCatalogDomainService:
         *,
         query: str = "",
         category: str | None = None,
+        kind: str | None = None,
+        mounting: str | None = None,
+        size: str | None = None,
         page: int = 1,
         page_size: int = 50,
         include_total: bool = True,
@@ -541,6 +544,9 @@ class ComponentCatalogDomainService:
                 conn,
                 query=query,
                 category=category,
+                kind=kind,
+                mounting=mounting,
+                size=size,
                 page=page,
                 page_size=page_size,
                 include_total=include_total,
@@ -550,6 +556,13 @@ class ComponentCatalogDomainService:
         self.initialize()
         with self._connect() as conn:
             return self._remote_heads.list_categories(conn)
+
+    def list_remote_facets(
+        self, *, category: str | None = None, kind: str | None = None
+    ) -> dict[str, Any]:
+        self.initialize()
+        with self._connect() as conn:
+            return self._remote_heads.list_facets(conn, category=category, kind=kind)
 
     def remote_projection_version(self) -> str:
         self.initialize()

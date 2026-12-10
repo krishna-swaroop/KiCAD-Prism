@@ -4,10 +4,16 @@ The projection is maintained by PostgreSQL triggers (see
 ``postgres_projections.py``); these reads never hydrate revisions. Payload shape
 mirrors the full component payload closely enough for the remote provider and
 must stay stable for installed KiCad clients.
+
+The panel's taxonomy (family, kind, mounting, size) is derived from the
+existing category, custom fields and package name by ``remote_taxonomy``. The
+reads filter and group on that derivation, so the panel can offer one key
+without a catalog data migration.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from app.services.catalog.component_read_models import (
@@ -18,11 +24,20 @@ from app.services.catalog.component_read_models import (
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import json_loads
 from app.services.catalog.preview_renderer import PREVIEW_STATUS_READY
+from app.services.catalog.remote_taxonomy import classify_component
 
 
 REMOTE_HEADS_MAX_PAGE_SIZE = 200
 REMOTE_HEAD_TIEBREAKER = "component_id"
 _PROJECTION_VERSION_SQL = "SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'"
+
+
+def _taxonomy(raw: Any) -> Any:
+    return classify_component(
+        str(raw.get("category") or ""),
+        json_loads(raw.get("extra_fields"), {}),
+        str(raw.get("package_name") or ""),
+    )
 
 
 def remote_head_payload(raw: Any) -> dict[str, Any]:
@@ -32,6 +47,8 @@ def remote_head_payload(raw: Any) -> dict[str, Any]:
     has_footprint = bool(row.get("has_footprint"))
     identity_kind = str(row.get("identity_kind") or IDENTITY_KIND_MPN)
     availability_state, missing_assets = cad_availability(has_symbol, has_footprint)
+    extra_fields = json_loads(row.get("extra_fields"), {})
+    taxonomy = _taxonomy(row)
     assets: list[dict[str, Any]] = []
     if has_symbol:
         assets.append(
@@ -64,6 +81,11 @@ def remote_head_payload(raw: Any) -> dict[str, Any]:
         "manufacturer": str(row["manufacturer"]),
         "mpn": str(row["mpn"]),
         "description": str(row["description"]),
+        "extra_fields": extra_fields,
+        "family": taxonomy.family,
+        "kind": taxonomy.kind,
+        "mounting": taxonomy.mounting,
+        "size": taxonomy.size,
         "package_name": str(row["package_name"]),
         "category": str(row["category"]),
         "datasheet_url": str(row["datasheet_url"]),
@@ -93,8 +115,15 @@ def remote_head_payload(raw: Any) -> dict[str, Any]:
         "symbol_variant_count": int(row.get("symbol_variant_count") or 0),
         "footprint_variant_count": int(row.get("footprint_variant_count") or 0),
         "representations": [],
-        "extra_fields": json_loads(row.get("extra_fields"), {}),
     }
+
+
+def _counts(counter: Counter[str]) -> list[dict[str, Any]]:
+    return [
+        {"name": name, "count": count}
+        for name, count in sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+        if name
+    ]
 
 
 class CatalogRemoteHeads:
@@ -112,6 +141,9 @@ class CatalogRemoteHeads:
         *,
         query: str = "",
         category: str | None = None,
+        kind: str | None = None,
+        mounting: str | None = None,
+        size: str | None = None,
         page: int = 1,
         page_size: int = 50,
         include_total: bool = True,
@@ -119,12 +151,9 @@ class CatalogRemoteHeads:
         normalized_page = max(1, int(page))
         normalized_size = max(1, min(REMOTE_HEADS_MAX_PAGE_SIZE, int(page_size)))
         offset = (normalized_page - 1) * normalized_size
+        query_text = query.strip()
         filters: list[str] = []
         params: list[Any] = []
-        query_text = query.strip()
-        if category is not None:
-            filters.append("category = %s")
-            params.append(category)
         if query_text:
             filters.append(
                 "(LOWER(search_document) LIKE LOWER(%s) "
@@ -147,54 +176,85 @@ class CatalogRemoteHeads:
             order_sql = f"ORDER BY updated_at DESC, {REMOTE_HEAD_TIEBREAKER}"
             order_params = []
 
-        total: int | None = None
-        if include_total:
-            total = int(
-                conn.execute(
-                    f"SELECT COUNT(1) AS total FROM remote_component_heads {where_sql}",
-                    tuple(params),
-                ).fetchone()["total"]
-            )
-        # Fetch one extra row so has_more is known without a count query.
         rows = conn.execute(
-            f"""
-            SELECT *
-            FROM remote_component_heads
-            {where_sql}
-            {order_sql}
-            LIMIT %s OFFSET %s
-            """,
-            tuple(params + order_params + [normalized_size + 1, offset]),
+            f"SELECT * FROM remote_component_heads {where_sql} {order_sql}",
+            tuple(params + order_params),
         ).fetchall()
-        projection_version = cls.projection_version(conn)
+        matched: list[Any] = []
+        for raw in rows:
+            taxonomy = _taxonomy(raw)
+            if category is not None and taxonomy.family != category:
+                continue
+            if kind and taxonomy.kind != kind:
+                continue
+            if mounting and taxonomy.mounting != mounting:
+                continue
+            if size and taxonomy.size != size:
+                continue
+            matched.append(raw)
 
-        has_more = len(rows) > normalized_size
-        if has_more:
-            rows = rows[:normalized_size]
-        if total is not None:
-            has_more = offset + len(rows) < total
+        total: int | None = len(matched) if include_total else None
+        page_rows = matched[offset : offset + normalized_size]
+        projection_version = cls.projection_version(conn)
+        has_more = offset + len(page_rows) < len(matched)
         return {
-            "items": [remote_head_payload(raw) for raw in rows],
+            "items": [remote_head_payload(raw) for raw in page_rows],
             "total": total,
             "has_more": has_more,
             "page": normalized_page,
             "page_size": normalized_size,
-            "pages": (max(1, (total + normalized_size - 1) // normalized_size) if total is not None else None),
+            "pages": (max(1, (len(matched) + normalized_size - 1) // normalized_size) if total is not None else None),
             "projection_version": projection_version,
         }
 
     @classmethod
     def list_categories(cls, conn: Any) -> dict[str, Any]:
         rows = conn.execute(
-            """
-            SELECT category AS name, COUNT(1) AS count
-            FROM remote_component_heads
-            GROUP BY category
-            ORDER BY category
-            """
+            "SELECT category, package_name, extra_fields FROM remote_component_heads"
         ).fetchall()
+        groups: dict[str, Counter[str]] = {}
+        for raw in rows:
+            taxonomy = _taxonomy(raw)
+            groups.setdefault(taxonomy.family, Counter())[taxonomy.kind] += 1
+        categories = []
+        for family in sorted(groups):
+            counts = groups[family]
+            categories.append(
+                {
+                    "name": family,
+                    "count": sum(counts.values()),
+                    "kinds": _counts(counts),
+                }
+            )
         return {
-            "categories": [{"name": str(row["name"] or ""), "count": int(row["count"])} for row in rows],
+            "categories": categories,
+            "projection_version": cls.projection_version(conn),
+        }
+
+    @classmethod
+    def list_facets(
+        cls,
+        conn: Any,
+        *,
+        category: str | None = None,
+        kind: str | None = None,
+    ) -> dict[str, Any]:
+        rows = conn.execute(
+            "SELECT category, package_name, extra_fields FROM remote_component_heads"
+        ).fetchall()
+        mountings: Counter[str] = Counter()
+        sizes: Counter[str] = Counter()
+        for raw in rows:
+            taxonomy = _taxonomy(raw)
+            if category is not None and taxonomy.family != category:
+                continue
+            if kind and taxonomy.kind != kind:
+                continue
+            mountings[taxonomy.mounting] += 1
+            sizes[taxonomy.size] += 1
+        return {
+            "mountings": _counts(mountings),
+            "sizes": _counts(sizes),
             "projection_version": cls.projection_version(conn),
         }
 

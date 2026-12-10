@@ -16,6 +16,11 @@ export interface PanelComponent {
   description: string;
   /** Custom metadata fields. List rows pick a few for their key-value line. */
   extra_fields?: Record<string, unknown>;
+  /** The derived taxonomy levels the panel browses. */
+  family?: string;
+  kind?: string;
+  mounting?: string;
+  size?: string;
   package_name: string;
   category: string;
   datasheet_url: string;
@@ -153,9 +158,26 @@ export interface PanelAsset {
   required: boolean;
 }
 
+export interface PanelCategoryKind {
+  name: string;
+  count: number;
+}
+
 export interface PanelCategory {
   name: string;
   count: number;
+  kinds?: PanelCategoryKind[];
+}
+
+export interface PanelFacets {
+  mountings: PanelCategoryKind[];
+  sizes: PanelCategoryKind[];
+}
+
+export interface PanelFacetQuery {
+  kind?: string;
+  mounting?: string;
+  size?: string;
 }
 
 /** The panel's transport error: the shared `ApiHttpError` (status 0 = network failure). */
@@ -248,6 +270,8 @@ export interface PanelPageQuery {
   signal?: AbortSignal;
 }
 
+export interface PanelCategoryQuery extends PanelPageQuery, PanelFacetQuery {}
+
 function asPageResult(data: Partial<PanelPageResult>, fallbackPage: number, fallbackSize: number): PanelPageResult {
   return {
     items: data.items ?? [],
@@ -296,10 +320,23 @@ export async function getCategories(
 
 export async function getComponentsByCategory(
   category: string,
-  pageQuery: PanelPageQuery = {},
+  pageQuery: PanelCategoryQuery = {},
 ): Promise<PanelPageResult> {
   const params = new URLSearchParams({ category });
+  if (pageQuery.kind) params.set("kind", pageQuery.kind);
+  if (pageQuery.mounting) params.set("mounting", pageQuery.mounting);
+  if (pageQuery.size) params.set("size", pageQuery.size);
   return fetchComponentPage("/api/remote-provider/components-by-category", params, pageQuery);
+}
+
+export async function getFacets(
+  category: string,
+  kind = "",
+  signal?: AbortSignal,
+): Promise<PanelFacets> {
+  const params = new URLSearchParams({ category });
+  if (kind) params.set("kind", kind);
+  return panelFetch<PanelFacets>(`/api/remote-provider/facets?${params.toString()}`, signal);
 }
 
 export async function getComponent(

@@ -6,6 +6,7 @@ import type { PanelComponent, PanelPageResult } from "@/panel/lib/panel-api";
 import {
   getCategories,
   getComponentsByCategory,
+  getFacets,
   searchComponents,
 } from "@/panel/lib/panel-api";
 import { emptyCategoryBrowse, emptyFinderView, type FinderViewState } from "@/panel/lib/view-state";
@@ -17,6 +18,7 @@ vi.mock("@/panel/lib/panel-api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/panel/lib/panel-api")>(),
   getCategories: vi.fn(),
   getComponentsByCategory: vi.fn(),
+  getFacets: vi.fn(),
   searchComponents: vi.fn(),
 }));
 
@@ -107,6 +109,8 @@ function FinderHarness({ initial = emptyFinderView() }: { initial?: FinderViewSt
 beforeEach(() => {
   vi.mocked(getCategories).mockReset();
   vi.mocked(getComponentsByCategory).mockReset();
+  vi.mocked(getFacets).mockReset();
+  vi.mocked(getFacets).mockResolvedValue({ mountings: [], sizes: [] });
   vi.mocked(searchComponents).mockReset();
 });
 
@@ -151,6 +155,9 @@ describe("category pagination", () => {
       <CategoryHarness
         initial={{
           name: "Parts",
+          kind: "",
+          mounting: "",
+          size: "",
           items: [component({ id: "kept", name: "Kept part" })],
           page: 3,
           hasMore: true,
@@ -162,6 +169,31 @@ describe("category pagination", () => {
     expect(await screen.findByText("Kept part")).toBeInTheDocument();
     expect(screen.getByText("1 of 501 parts")).toBeInTheDocument();
     expect(getComponentsByCategory).not.toHaveBeenCalled();
+  });
+
+  it("narrows a category with a facet and re-requests the first page", async () => {
+    vi.mocked(getFacets).mockResolvedValue({
+      mountings: [
+        { name: "SMD", count: 2 },
+        { name: "THT", count: 1 },
+      ],
+      sizes: [],
+    });
+    vi.mocked(getComponentsByCategory).mockResolvedValue(
+      pageOf([component({ id: "smd", name: "SMD part" })]),
+    );
+
+    render(<CategoryHarness />);
+
+    expect(await screen.findByText("SMD part")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "SMD 2" }));
+
+    await waitFor(() =>
+      expect(getComponentsByCategory).toHaveBeenLastCalledWith(
+        "Parts",
+        expect.objectContaining({ mounting: "SMD", page: 1 }),
+      ),
+    );
   });
 
   it("ignores a cancelled first page", async () => {

@@ -7,8 +7,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
 import { partKeyValues } from "@/panel/lib/part-key-values";
-import type { PanelComponent } from "@/panel/lib/panel-api";
-import { getComponentsByCategory, isAuthError, primaryLocalSource } from "@/panel/lib/panel-api";
+import type { PanelCategoryKind, PanelComponent, PanelFacets } from "@/panel/lib/panel-api";
+import {
+  getComponentsByCategory,
+  getFacets,
+  isAuthError,
+  primaryLocalSource,
+} from "@/panel/lib/panel-api";
 import { SupplyDot } from "@/panel/screens/SupplyAvailability";
 import { appendUniquePageItems, formatPanelLoadedCount } from "@/panel/lib/panel-page";
 import type { CategoryBrowseState } from "@/panel/lib/view-state";
@@ -35,7 +40,26 @@ export function CategoryListScreen({
   const restored = viewState.name === category && viewState.page > 0;
   const [loading, setLoading] = useState(!restored);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [facets, setFacets] = useState<PanelFacets | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setFacets(null);
+    getFacets(category, viewState.kind, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setFacets(result);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        if (isAuthError(err)) {
+          onAuthRequired();
+          return;
+        }
+        appendLog(`Failed to load filters: ${(err as Error).message}`);
+      });
+    return () => controller.abort();
+  }, [category, viewState.kind, appendLog, onAuthRequired]);
 
   useEffect(() => {
     if (viewState.name === category && viewState.page > 0) {
@@ -45,10 +69,17 @@ export function CategoryListScreen({
 
     const controller = new AbortController();
     setLoading(true);
-    getComponentsByCategory(category, { page: 1, signal: controller.signal })
+    getComponentsByCategory(category, {
+      kind: viewState.kind,
+      mounting: viewState.mounting,
+      size: viewState.size,
+      page: 1,
+      signal: controller.signal,
+    })
       .then((page) => {
         if (controller.signal.aborted) return;
         onViewStateChange((prev) => ({
+          ...prev,
           name: category,
           items: page.items,
           page: page.page,
@@ -68,9 +99,30 @@ export function CategoryListScreen({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [category, viewState.name, viewState.page, appendLog, onAuthRequired, onViewStateChange]);
+  }, [
+    category,
+    viewState.name,
+    viewState.page,
+    viewState.kind,
+    viewState.mounting,
+    viewState.size,
+    appendLog,
+    onAuthRequired,
+    onViewStateChange,
+  ]);
 
   useEffect(() => () => loadMoreAbortRef.current?.abort(), []);
+
+  const setFilter = (key: "mounting" | "size", value: string) => {
+    onViewStateChange((prev) => ({
+      ...prev,
+      [key]: value,
+      page: 0,
+      items: [],
+      hasMore: false,
+      total: null,
+    }));
+  };
 
   const loadMore = () => {
     if (!viewState.hasMore || loadingMore) return;
@@ -78,10 +130,17 @@ export function CategoryListScreen({
     const controller = new AbortController();
     loadMoreAbortRef.current = controller;
     setLoadingMore(true);
-    getComponentsByCategory(category, { page: viewState.page + 1, signal: controller.signal })
+    getComponentsByCategory(category, {
+      kind: viewState.kind,
+      mounting: viewState.mounting,
+      size: viewState.size,
+      page: viewState.page + 1,
+      signal: controller.signal,
+    })
       .then((page) => {
         if (controller.signal.aborted) return;
         onViewStateChange((prev) => ({
+          ...prev,
           name: category,
           items: appendUniquePageItems(prev.name === category ? prev.items : [], page.items),
           page: page.page,
@@ -118,7 +177,9 @@ export function CategoryListScreen({
           <ArrowLeft className="h-3.5 w-3.5" />
         </Button>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold">{category || "Uncategorized"}</h2>
+          <h2 className="truncate text-sm font-semibold">
+            {viewState.kind || category || "Uncategorized"}
+          </h2>
           {!loading && (
             <p className="text-[10px] text-muted-foreground">
               {formatPanelLoadedCount(components.length, viewState.total, viewState.hasMore)}
@@ -126,6 +187,28 @@ export function CategoryListScreen({
           )}
         </div>
       </div>
+
+      {/* Filters */}
+      {facets && (facets.mountings.length > 1 || facets.sizes.length > 1) ? (
+        <div className="flex flex-col gap-1.5 pb-1">
+          {facets.mountings.length > 1 ? (
+            <FilterRow
+              label="Mounting"
+              values={facets.mountings}
+              selected={viewState.mounting}
+              onSelect={(value) => setFilter("mounting", value)}
+            />
+          ) : null}
+          {facets.sizes.length > 1 ? (
+            <FilterRow
+              label="Size"
+              values={facets.sizes}
+              selected={viewState.size}
+              onSelect={(value) => setFilter("size", value)}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Part List */}
       {loading ? (
@@ -136,7 +219,9 @@ export function CategoryListScreen({
         </div>
       ) : components.length === 0 ? (
         <div className="rounded border border-dashed border-border/50 px-3 py-8 text-center text-xs text-muted-foreground">
-          No parts found in this category.
+          {viewState.mounting || viewState.size
+            ? "No parts match these filters."
+            : "No parts found in this category."}
         </div>
       ) : (
         <div className="flex flex-col gap-0.5">
@@ -191,6 +276,58 @@ export function CategoryListScreen({
         </div>
       )}
     </div>
+  );
+}
+
+function FilterRow({
+  label,
+  values,
+  selected,
+  onSelect,
+}: {
+  label: string;
+  values: PanelCategoryKind[];
+  selected: string;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <FilterChip label="All" active={!selected} onClick={() => onSelect("")} />
+      {values.map((value) => (
+        <FilterChip
+          key={value.name}
+          label={`${value.name} ${value.count}`}
+          active={selected === value.name}
+          onClick={() => onSelect(value.name)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function FilterChip({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] transition-colors ${
+        active
+          ? "border-border bg-secondary text-foreground"
+          : "border-border/60 text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 

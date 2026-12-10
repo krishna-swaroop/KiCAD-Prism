@@ -17,6 +17,7 @@ from app.api._helpers import preview_file_response
 from app.core.errors import value_errors_as
 from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
 from app.services import provider_auth_service, provider_revisions
+from app.services.catalog.remote_taxonomy import classify_component
 from app.services.component_catalog_service import catalog_service
 from app.services.public_url_service import resolve_public_base_url
 
@@ -42,6 +43,12 @@ def _placement_query(representation_id: str, revision_id: str) -> str:
 
 
 def _component_payload(component: dict, origin: str, representation_id: str = "", revision_id: str = "") -> dict:
+    extra_fields = component.get("extra_fields") or {}
+    taxonomy = classify_component(
+        str(component.get("category") or ""),
+        extra_fields,
+        str(component.get("package_name") or ""),
+    )
     preview_map = {
         preview["kind"]: f"{origin}/api/remote-provider/previews/{preview['id']}"
         for preview in component["previews"]
@@ -85,7 +92,11 @@ def _component_payload(component: dict, origin: str, representation_id: str = ""
         "manufacturer": component["manufacturer"],
         "mpn": component["mpn"],
         "description": component["description"],
-        "extra_fields": component.get("extra_fields") or {},
+        "extra_fields": extra_fields,
+        "family": component.get("family") or taxonomy.family,
+        "kind": component.get("kind") or taxonomy.kind,
+        "mounting": component.get("mounting") or taxonomy.mounting,
+        "size": component.get("size") or taxonomy.size,
         "package_name": component["package_name"],
         "category": component["category"],
         "datasheet_url": component["datasheet_url"],
@@ -382,6 +393,9 @@ async def list_categories(
 async def components_by_category(
     request: Request,
     category: str = Query(...),
+    kind: str = Query(default=""),
+    mounting: str = Query(default=""),
+    size: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     include_total: bool = Query(default=False),
@@ -395,6 +409,9 @@ async def components_by_category(
         supply=supply_version,
         endpoint="category",
         category=category,
+        kind=kind,
+        mounting=mounting,
+        size=size,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -404,6 +421,9 @@ async def components_by_category(
     result = await asyncio.to_thread(
         catalog_service.list_remote_component_heads,
         category=category,
+        kind=kind or None,
+        mounting=mounting or None,
+        size=size or None,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -419,6 +439,36 @@ async def components_by_category(
         "pages": result["pages"],
         "page_size": result["page_size"],
     }, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+
+
+@router.get(
+    "/api/remote-provider/facets",
+    response_model=models.FacetList,
+    summary="List the mounting and size values inside a category and kind",
+)
+async def list_facets(
+    request: Request,
+    category: str = Query(default=""),
+    kind: str = Query(default=""),
+    user: AuthenticatedUser = Depends(require_remote_symbol_reader),
+):
+    _ = user
+    version = await asyncio.to_thread(catalog_service.remote_projection_version)
+    etag = _projection_etag(
+        version, endpoint="facets", category=category, kind=kind
+    )
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    result = await asyncio.to_thread(
+        catalog_service.list_remote_facets,
+        category=category or None,
+        kind=kind or None,
+    )
+    return JSONResponse(
+        {"mountings": result["mountings"], "sizes": result["sizes"]},
+        headers={"ETag": etag, "Cache-Control": "private, no-cache"},
+    )
+
 
 @router.get(
     "/api/remote-provider/components/{component_id}",

@@ -13,9 +13,16 @@ export type FinderViewState = {
   search: PagedComponentList;
 };
 
+export type CategoryFilters = {
+  kind: string;
+  mounting: string;
+  size: string;
+};
+
 export type CategoryBrowseState = {
   name: string;
-} & PagedComponentList;
+} & CategoryFilters &
+  PagedComponentList;
 
 export function emptyPagedList(total: number | null = null): PagedComponentList {
   return { items: [], page: 0, hasMore: false, total };
@@ -28,6 +35,13 @@ export function emptyFinderView(): FinderViewState {
 export function emptyCategoryBrowse(
   name: string,
   total: number | null = null,
+  filters: Partial<CategoryFilters> = {},
 ): CategoryBrowseState {
-  return { name, ...emptyPagedList(total) };
+  return {
+    name,
+    kind: filters.kind ?? "",
+    mounting: filters.mounting ?? "",
+    size: filters.size ?? "",
+    ...emptyPagedList(total),
+  };
 }

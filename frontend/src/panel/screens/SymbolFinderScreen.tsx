@@ -23,7 +23,7 @@ import { SupplyDot } from "@/panel/screens/SupplyAvailability";
 interface SymbolFinderScreenProps {
   viewState: FinderViewState;
   onViewStateChange: React.Dispatch<React.SetStateAction<FinderViewState>>;
-  onSelectCategory: (category: string, total?: number | null) => void;
+  onSelectCategory: (category: PanelCategory) => void;
   onSelectComponent: (component: PanelComponent) => void;
   onAuthRequired: () => void;
   appendLog: (msg: string) => void;
@@ -241,7 +241,7 @@ export function SymbolFinderScreen({
             categories.map((cat) => (
               <button
                 key={cat.name}
-                onClick={() => onSelectCategory(cat.name, cat.count)}
+                onClick={() => onSelectCategory(cat)}
                 className="group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-secondary/60"
               >
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-secondary text-xs font-bold text-muted-foreground">

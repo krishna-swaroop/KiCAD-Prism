@@ -6,6 +6,7 @@ import {
   classifyPanelLoadFailure,
   getComponent,
   getComponentsByCategory,
+  getFacets,
   getInlineBundle,
   getPartManifest,
   loadPanelAssetText,
@@ -172,6 +173,39 @@ describe("panel page fetches", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
       "/api/remote-provider/components-by-category?category=Resistors&page=2&page_size=200",
+    );
+  });
+
+  it("passes the panel's kind and facet filters to the category request", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({
+        items: [],
+        total: 0,
+        has_more: false,
+        page: 1,
+        pages: 1,
+        page_size: 50,
+      }),
+    );
+
+    await getComponentsByCategory("Capacitors", {
+      kind: "Ceramic",
+      mounting: "SMD",
+      size: "0603",
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "/api/remote-provider/components-by-category?category=Capacitors&kind=Ceramic&mounting=SMD&size=0603&page=1&page_size=50",
+    );
+  });
+
+  it("asks for the facet counts of one category and kind", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ mountings: [], sizes: [] }),
+    );
+
+    await getFacets("Capacitors", "Ceramic");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "/api/remote-provider/facets?category=Capacitors&kind=Ceramic",
     );
   });
 
