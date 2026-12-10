@@ -97,14 +97,14 @@ def _http_error(exc: Exception) -> errors.DomainError:
 
 
 @router.get("/identities")
-async def list_identities(user: AuthenticatedUser = Depends(get_current_user)) -> list[dict[str, Any]]:
+def list_identities(user: AuthenticatedUser = Depends(get_current_user)) -> list[dict[str, Any]]:
     if user.auth_type != "session":
         raise HTTPException(status_code=403, detail="Session required to list linked accounts")
     return service.list_identities(_actor(user))
 
 
 @router.get("/linkable-connectors")
-async def list_linkable_connectors(user: AuthenticatedUser = Depends(get_current_user)) -> list[dict[str, Any]]:
+def list_linkable_connectors(user: AuthenticatedUser = Depends(get_current_user)) -> list[dict[str, Any]]:
     """Code hosts shown under Settings → Connected accounts."""
     if user.auth_type == "kicad_provider":
         raise HTTPException(status_code=403, detail="Remote-symbol tokens cannot list code hosts")
@@ -112,7 +112,7 @@ async def list_linkable_connectors(user: AuthenticatedUser = Depends(get_current
 
 
 @router.post("/connectors/{connector_id}/oauth/begin")
-async def begin_oauth(
+def begin_oauth(
     connector_id: str,
     request: Request,
     returnTo: str = Query(default="/"),
@@ -140,7 +140,7 @@ async def begin_oauth(
     summary="Complete account linking and return the browser to the app",
     responses={302: {"description": "Redirect back to the app with the link result."}},
 )
-async def oauth_callback(
+def oauth_callback(
     request: Request,
     code: str = Query(default=""),
     state: str = Query(default=""),
@@ -171,7 +171,7 @@ async def oauth_callback(
 
 
 @router.delete("/identities/{connector_id}", status_code=204)
-async def unlink_identity(
+def unlink_identity(
     connector_id: str,
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> None:
@@ -188,13 +188,13 @@ def oauth_callback_url(request: Request) -> str:
 
 
 @admin_router.get("/oauth-callback-url")
-async def get_oauth_callback_url(request: Request) -> dict[str, str]:
+def get_oauth_callback_url(request: Request) -> dict[str, str]:
     """The redirect URI an admin registers on each code host's OAuth application."""
     return {"callbackUrl": oauth_callback_url(request)}
 
 
 @admin_router.post("/connectors/{connector_id}/identities/{user_id}/revoke")
-async def admin_revoke_identity(
+def admin_revoke_identity(
     connector_id: str,
     user_id: str,
     admin: AuthenticatedUser = Depends(require_admin),

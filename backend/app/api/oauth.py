@@ -22,7 +22,7 @@ class ServiceToken(BaseModel):
 
 
 @router.post("/token", response_model=ServiceToken, summary="Exchange client credentials for a service token")
-async def token(
+def token(
     request: Request,
     grant_type: str = Form(...),
     client_id: str = Form(...),

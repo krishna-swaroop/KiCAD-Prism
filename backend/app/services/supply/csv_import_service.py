@@ -79,6 +79,7 @@ def refresh_catalogues(conn, now: datetime, *, fetch_for=_fetcher) -> int:
     A failure is recorded on the connector and leaves its offers as they were. Returns how many were imported."""
 
     done = 0
+    wanted: set[str] | None = None
     for row in conn.execute(
         "SELECT c.id, c.provider, i.imported_at, c.catalogue_failed_at AS failed_at "
         "FROM supply_connectors c LEFT JOIN supply_csv_imports i ON i.connector_id = c.id "
@@ -91,7 +92,11 @@ def refresh_catalogues(conn, now: datetime, *, fetch_for=_fetcher) -> int:
         if not base or not jlc_catalogue.due(row["imported_at"], now, failed_at=row["failed_at"]):
             continue
         try:
-            wanted = {r["match_key"] for r in conn.execute("SELECT DISTINCT match_key FROM supply_parts WHERE match_key <> ''").fetchall()}
+            if wanted is None:
+                wanted = {
+                    r["match_key"]
+                    for r in conn.execute("SELECT DISTINCT match_key FROM supply_parts WHERE match_key <> ''").fetchall()
+                }
             conn.commit()  # no transaction stays open across the download
             created, rows = jlc_catalogue.read(fetch_for(base), wanted)
         except Exception as exc:  # the card shows it; the old offers stand

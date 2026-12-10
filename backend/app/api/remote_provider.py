@@ -252,7 +252,7 @@ def _panel_html(html_path: Path) -> HTMLResponse:
 
 
 @router.get("/remote-provider/panel", response_class=HTMLResponse, include_in_schema=False)
-async def provider_panel():
+def provider_panel():
     html_path = STATIC_DIR / "panel.html"
     if not html_path.is_file():
         html_path = STATIC_DIR / "index.html"
@@ -260,7 +260,7 @@ async def provider_panel():
 
 
 @router.get("/remote-provider/assets/{asset_name:path}", include_in_schema=False)
-async def provider_static_asset(asset_name: str, request: Request):
+def provider_static_asset(asset_name: str, request: Request):
     asset_path = (STATIC_DIR / asset_name).resolve()
     try:
         asset_path.relative_to(STATIC_DIR.resolve())

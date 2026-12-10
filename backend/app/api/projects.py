@@ -213,22 +213,23 @@ async def list_monorepos(user: AuthenticatedUser = Depends(require_viewer)):
     List all monorepos with their metadata.
     Uses workspace DB — no subprocess calls.
     """
-    repos = await asyncio.to_thread(workspace.get_repositories, "multi")
+    repos, counts = await asyncio.to_thread(
+        lambda: (workspace.get_repositories("multi"), workspace.get_project_counts_by_repo())
+    )
     result = []
     for repo in repos:
-        projects = await asyncio.to_thread(workspace.get_projects_by_repo, repo["id"])
         abs_path = workspace._abs_clone_path(repo["clone_path"])
         result.append(Monorepo(
             name=repo["name"],
             path=abs_path,
-            project_count=len(projects),
+            project_count=counts.get(repo["id"], 0),
             last_synced=repo.get("last_synced_at"),
             repo_url=repo.get("url"),
         ))
     return result
 
 @router.get("/monorepos/{repo_name}/structure", response_model=MonorepoStructure, summary="Folders and projects under one monorepo path")
-async def get_monorepo_structure(
+def get_monorepo_structure(
     repo_name: str,
     subpath: str = "",
     user: AuthenticatedUser = Depends(require_viewer),
@@ -511,7 +512,7 @@ def _resolve_thumbnail_file(project, row: Optional[dict]) -> Optional[Path]:
     responses={200: {"description": "The project's thumbnail image.", "content": {"image/*": {}}}},
     summary="The project's thumbnail image",
 )
-async def get_project_thumbnail(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_thumbnail(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     # Use cached thumbnail path from DB, fallback to filesystem detection
     row = authorized_project(user, project_id)
     project = _row_to_project(row)
@@ -733,7 +734,7 @@ async def clear_project_thumbnail(
     }
 
 @router.get("/{project_id}", response_model=project_service.Project)
-async def get_project_detail(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_detail(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """Get detailed project information."""
     return get_project_for_role_or_404(project_id, user.role)
 
@@ -744,7 +745,7 @@ async def get_project_detail(project_id: str, user: AuthenticatedUser = Depends(
     response_model_exclude_unset=True,
     summary="List comment source URLs for a KiCad comments source",
 )
-async def get_project_comments_source_urls(
+def get_project_comments_source_urls(
     request: Request,
     project_id: str,
     base_url: Optional[str] = Query(
@@ -1262,7 +1263,7 @@ def _ibom_response(project: project_service.Project, commit: Optional[str], requ
 # Path Configuration Endpoints
 
 @router.get("/{project_id}/config", response_model=ProjectPathConfig, summary="The project's path configuration and resolved paths")
-async def get_project_config(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_config(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """
     Get path configuration for a project.
     Returns the current path configuration (from .prism.json or auto-detected).
@@ -1294,7 +1295,7 @@ async def get_project_config(project_id: str, user: AuthenticatedUser = Depends(
     response_model=DetectedPaths,
     summary="Auto-detect a project's paths without saving them",
 )
-async def detect_project_paths(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def detect_project_paths(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """
     Run auto-detection on project paths.
     Returns detected paths without saving them.
@@ -1317,7 +1318,7 @@ async def detect_project_paths(project_id: str, user: AuthenticatedUser = Depend
     response_model=ProjectConfigSaved,
     summary="Save a project's path configuration",
 )
-async def update_project_config(
+def update_project_config(
     project_id: str,
     config: PathConfig,
     user: AuthenticatedUser = Depends(require_viewer),
@@ -1365,7 +1366,7 @@ class ProjectDescriptionRequest(BaseModel):
 
 
 @router.get("/{project_id}/name", response_model=ProjectName, summary="The project's display name and fallback name")
-async def get_project_name(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_name(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """
     Get the display name for a project.
     Returns custom name from .prism.json or fallback name.
@@ -1415,7 +1416,7 @@ async def update_project_name(
 
 
 @router.get("/{project_id}/description", response_model=ProjectDescription, summary="The project description")
-async def get_project_description(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_description(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """
     Get project description from project registry.
     """

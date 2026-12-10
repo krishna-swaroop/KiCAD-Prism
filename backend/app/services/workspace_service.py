@@ -405,6 +405,13 @@ class WorkspaceService:
             ).fetchone()
         return self._project_row_to_dict(row) if row else None
 
+    def get_project_counts_by_repo(self) -> Dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT repo_id, COUNT(*) AS project_count FROM ws_projects GROUP BY repo_id"
+            ).fetchall()
+        return {str(r["repo_id"]): int(r["project_count"]) for r in rows}
+
     def get_projects_by_repo(self, repo_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
