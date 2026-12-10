@@ -17,9 +17,56 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app.services.supply.providers import arrow, avnet, digikey, farnell, mouser, registry, template, tme  # noqa: E402
 from app.services.supply.providers.base import CAPABILITIES, CAP_OFFERS, CAP_SEARCH, ProviderConfig  # noqa: E402
 from supply_provider_kit import ContractChecks, load_recording  # noqa: E402
-from test_supply_arrow import answer as arrow_answer, item as arrow_item, source as arrow_source, source_part  # noqa: E402
-from test_supply_avnet import PRICE_PATH, line as avnet_line  # noqa: E402
 from test_supply_digikey_farnell import dk_details, dk_product, variation  # noqa: E402
+
+PRICE_PATH = "/external/getPriceAndQuantity/"
+
+
+def source_part(identifier="V72:1", **over):
+    part = {
+        "packSize": 3000, "minimumOrderQuantity": 3000, "sourcePartId": identifier,
+        "Prices": {"resaleList": [
+            {"displayPrice": "$0.0990", "price": 0.099, "minQty": 3000, "maxQty": 5999},
+            {"displayPrice": "$0.0800", "price": 0.08, "minQty": 6000, "maxQty": 9999999, "vipPrice": 0.05},
+        ]},
+        "Availability": [{"fohQty": 12000, "availabilityCd": "INSTK", "availabilityMessage": "In Stock", "pipeline": []}],
+        "inStock": True, "mfrLeadTime": 12, "arrowLeadTime": 8, "isNcnr": False, "isNpi": False, "isASA": False,
+        "eccnCode": "EAR99", "htsCode": "8541100080", "containerType": "Reel", "resources": [{"type": "detail", "uri": "https://arrow.example/line"}],
+    }
+    return part | over
+
+
+def arrow_source(code="ACNA", currency="USD", parts=None):
+    return {"currency": currency, "sourceCd": code, "displayName": code.title(), "sourceParts": parts if parts is not None else [source_part()]}
+
+
+def arrow_item(number="BAV99", sources=None, **over):
+    row = {
+        "itemId": 1, "partNum": number, "manufacturer": {"mfrCd": "NXP", "mfrName": "Nexperia"}, "desc": "DIODE ARRAY", "packageType": "SOT-23",
+        "resources": [{"type": "part_detail", "uri": "https://www.arrow.com/en/products/bav99/nexperia"}, {"type": "api_part_detail", "uri": "http://api/x"}],
+        "EnvData": {"compliance": [{"displayLabel": "eurohs", "displayValue": "Compliant"}, {"displayLabel": "cnrohs", "displayValue": "Unknown"}]},
+        "InvOrg": {"webSites": [{"code": "arrow.com", "name": "Arrow", "sources": sources if sources is not None else [arrow_source()]}]},
+        "hasDatasheet": True, "categoryName": "Diodes", "status": "Active",
+    }
+    return row | over
+
+
+def arrow_answer(*items, success=True, message="", code=0):
+    return {"itemserviceresult": {
+        "serviceMetaData": [{"version": "4.0.0"}],
+        "transactionArea": [{"response": {"returnCode": code, "returnMsg": message, "success": success}, "responseSequence": {"totalItems": len(items)}}],
+        "data": [{"resources": [], "PartList": list(items)}],
+    }}
+
+
+def avnet_line(asked="CR0402-FX-1003GLF", **over):
+    row = {
+        "ORIGINAL_LINE": 1, "PART_NUMBER": asked, "DEMAND_QTY": 1, "PART_NUMBER_OUT": asked, "MANUFACTURER_NAME_OUT": "BOURNS",
+        "DEMAND_QTY_OUT": 1, "FREE_STOCK": 25000, "MIN_ORDER_QTY": 100, "PACKAGE_TYPE": "Tape & Reel", "PACK_SIZE": 10000,
+        "MATERIAL_STATUS": "Active", "ROHSL": "RoHS Compliant", "MARKET_PRICE": 0.0123, "CURRENCY_OUT": "EUR", "LEAD_TIME": 70,
+        "ECCN_NUMBER": "EAR99", "EOL_PCN": "", "PART_NUMBER_DESC": "RES 100K 1% 0402", "ERROR": "",
+    }
+    return row | over
 
 
 SECRET = "s3cr3t-value-0123456789"

@@ -20,8 +20,24 @@ from fastapi.responses import JSONResponse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.api import comments as comments_api  # noqa: E402
+from app.core.errors import DomainError, error_response  # noqa: E402
+from app.core.security import AuthenticatedUser  # noqa: E402
 from tests.test_tracker_tr_01 import if_match  # noqa: E402
-from tests.test_tracker_tr_03 import body, run, session  # noqa: E402
+
+
+def session(role="viewer", *, user_id="u_1", name="Priya"):
+    return AuthenticatedUser(email=f"{user_id}@example.com", name=name, role=role, session_id="sid", user_id=user_id)
+
+
+def run(coro):
+    try:
+        return asyncio.run(coro)
+    except DomainError as exc:
+        return error_response(exc)
+
+
+def body(response: JSONResponse) -> dict:
+    return json.loads(response.body)
 from support.postgres import (  # noqa: E402
     requires_scratch_postgres,
     scratch_schema,

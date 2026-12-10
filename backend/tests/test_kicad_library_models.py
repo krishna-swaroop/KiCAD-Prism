@@ -116,9 +116,18 @@ class ReferencedTests(ModelsCase):
 
 class CacheKeyTests(unittest.TestCase):
     def key(self, libraries=None) -> str:
-        from test_design_bundle_stage_models import GENERATOR as generator, _record
+        from types import SimpleNamespace
 
-        return stage_models.cache_key(_record(), generator, "10.0.7", libraries)
+        generator = SimpleNamespace(kicad_version="10.0.6", models_procedure="kicad-cli-glb-a0")
+        record = {
+            "config": {"board": "board/demo.kicad_pcb"},
+            "entries": [
+                {"path": "board/demo.kicad_pcb", "kind": "blob", "object_id": "b" * 40, "category": "board"},
+                {"path": "lib/models/part.step", "kind": "blob", "object_id": "c" * 40, "category": "model-3d"},
+                {"path": "kicad-libraries", "kind": "gitlink", "object_id": "d" * 40, "category": "gitlink"},
+            ],
+        }
+        return stage_models.cache_key(record, generator, "10.0.7", libraries)
 
     def test_a_key_without_libraries_is_what_it_was(self) -> None:
         self.assertEqual(self.key(), self.key({}))

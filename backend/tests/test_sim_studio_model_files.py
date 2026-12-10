@@ -90,15 +90,30 @@ class ModelFilesTest(unittest.TestCase):
                 runs_module._stage(run({"main:C1": spice_part("gone.cir", "3" * 64)}), self.tmp / "gone", [])
 
     def test_preflight_refuses_a_model_file_without_a_pin(self) -> None:
-        from test_sim_studio_pi import facts, setup
+        import json
+        from app.sim_studio.board_facts import from_semantic_index
 
-        document = setup()
+        pads = (
+            ("U5", "1", "+12V"), ("U5", "2", "+3V3"), ("U5", "3", "GND"),
+            ("U1", "12", "+3V3"), ("U1", "30", "+3V3"), ("U1", "13", "GND"),
+            ("C4", "1", "+3V3"), ("C4", "2", "GND"), ("C5", "1", "GND"), ("C5", "2", "+3V3"),
+            ("C6", "1", "+3V3"), ("C6", "2", "GND"), ("C9", "1", "+12V"), ("C9", "2", "GND"),
+            ("R1", "1", "+3V3"), ("R1", "2", "SDA"), ("TP3", "1", "+3V3"),
+        )
+        refs = sorted({ref for ref, _, _ in pads})
+        board_facts = from_semantic_index({
+            "components": [{"reference": ref, "pcbRefs": [{}]} for ref in refs],
+            "nets": [{"name": name} for name in ("+3V3", "+12V", "GND", "SDA")],
+            "terminals": [{"reference": r, "pin": p, "netName": n, "pcbPadUuid": f"{r}-{p}"} for r, p, n in pads],
+        })
+        document = json.loads((Path(__file__).parent / "fixtures" / "sim_studio_contract" / "SimSetup.valid.pi-ac.json").read_text(encoding="utf-8"))
+        document["materials"] = {"slices": {}}
         document["components"]["main:C6"] = {"source": "override", "model": {
             "kind": "capacitor", "ac": {"kind": "spice", "file": "GRM033.cir"}}}
-        items = validation.preflight(SimSetup.model_validate(document), facts())
+        items = validation.preflight(SimSetup.model_validate(document), board_facts)
         self.assertIn("model-file-unpinned", {i.code for i in items if i.severity == "error"})
         document["components"]["main:C6"] = spice_part("GRM033.cir", "1" * 64)
-        items = validation.preflight(SimSetup.model_validate(document), facts())
+        items = validation.preflight(SimSetup.model_validate(document), board_facts)
         self.assertNotIn("model-file-unpinned", {i.code for i in items})
 
     def test_the_upload_route_stores_and_serves_the_file(self) -> None:

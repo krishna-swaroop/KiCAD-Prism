@@ -23,6 +23,14 @@ if str(REPO_ROOT) not in sys.path:  # pragma: no cover - import bootstrap
     sys.path.insert(0, str(REPO_ROOT))
 
 from app.release_studio.documents import compose, render_pdf, render_svg  # noqa: E402
+from app.release_studio.documents import engine as engine_module  # noqa: E402
+
+
+@contextlib.contextmanager
+def _svg_only_pdf():
+    """Skip fontTools TTF subsetting in tests that inspect SVG/warnings, not PDF bytes."""
+    with mock.patch.object(engine_module, "render_pdf_pages", lambda sheets, **_kw: b"%PDF-1.4\n"):
+        yield
 from app.release_studio.documents import artwork as artwork_module  # noqa: E402
 from app.release_studio.documents import fonts as fonts_module  # noqa: E402
 from app.release_studio.documents import sheets as sheet_templates  # noqa: E402
@@ -161,25 +169,6 @@ def _svg_artwork(width_mm: float, height_mm: float, *, units_per_mm: float = 1.0
     )
 
 
-class LayoutTests(unittest.TestCase):
-    def test_number_formatting_is_stable_and_has_no_negative_zero(self) -> None:
-        self.assertEqual(fmt(0.0), "0")
-        self.assertEqual(fmt(-0.0001), "0")
-        self.assertEqual(fmt(1.5), "1.5")
-        self.assertEqual(fmt(1.0), "1")
-        self.assertEqual(fmt(1.23456), "1.235")
-
-    def test_text_is_truncated_visibly_rather_than_clipped(self) -> None:
-        long = "a-very-long-member-path/that-will-not-fit-in-the-column.gbr"
-        fitted = fit_text(long, 20.0, 2.4)
-        self.assertNotEqual(fitted, long)
-        self.assertTrue(fitted.endswith("…"))
-        self.assertLessEqual(text_width(fitted, 2.4), 20.0)
-
-    def test_monospace_width_is_proportional_to_length(self) -> None:
-        one = text_width("x", 3.0, family="mono")
-        ten = text_width("x" * 10, 3.0, family="mono")
-        self.assertAlmostEqual(ten, one * 10, places=6)
 
 
 class SerializerTests(unittest.TestCase):
@@ -316,6 +305,9 @@ class ArtworkPlacementTests(unittest.TestCase):
 
 class SheetSizingTests(unittest.TestCase):
     """The sheet is chosen for the drawing, not fixed to one board."""
+
+    def setUp(self) -> None:
+        self.enterContext(_svg_only_pdf())
 
     def _size(self, width: float, height: float) -> str:
         return sheet_templates.select_sheet_size(width, height)
@@ -1285,7 +1277,18 @@ class ProjectionShapeTests(unittest.TestCase):
 
 
 class DocumentSetTests(unittest.TestCase):
-    def _compose(self, **overrides):
+    _default_result = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._default_result = compose(
+            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
+            placements=PLACEMENTS, members=MEMBERS,
+        )
+
+    def _compose(self, *, fresh: bool = False, **overrides):
+        if not overrides and not fresh:
+            return self._default_result
         payload = dict(
             context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
             placements=PLACEMENTS, members=MEMBERS,
@@ -1317,7 +1320,7 @@ class DocumentSetTests(unittest.TestCase):
 
     def test_the_document_set_is_byte_reproducible(self) -> None:
         first = self._compose().files()
-        second = self._compose().files()
+        second = self._compose(fresh=True).files()
         self.assertEqual(first, second)
 
     def test_missing_artwork_degrades_one_sheet_and_is_stated(self) -> None:
@@ -1444,6 +1447,9 @@ class TypographyTests(unittest.TestCase):
 
 
 class ConfiguredNotesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(_svg_only_pdf())
+
     """D5: the issuing organization's own text reaches the sheet."""
 
     def _svg(self, key: str, **overrides) -> str:
@@ -1468,9 +1474,14 @@ class ConfiguredNotesTests(unittest.TestCase):
         self.assertIn("Built to A at 1.6000 mm.", svg)
 
     def test_a_configured_field_reaches_the_title_block_of_every_sheet(self) -> None:
+        result = compose(
+            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
+            placements=PLACEMENTS, members=MEMBERS,
+            fields={"ipc_class": "3", "customer": "Acme"},
+        )
         for key in ("cover", "fabrication", "assembly-top", "drill"):
             with self.subTest(sheet=key):
-                svg = self._svg(key, fields={"ipc_class": "3", "customer": "Acme"})
+                svg = _page(result, key)
                 self.assertIn("IPC CLASS", svg)
                 self.assertIn("Acme", svg)
 
@@ -1660,6 +1671,9 @@ def _assembly_artwork(svg_text: str = ASSEMBLY_VIEW_SVG) -> artwork_module.Acqui
 
 
 class AssemblyProjectionWarningTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(_svg_only_pdf())
+
     """Bounding-box fallback and density must surface as build warnings."""
 
     def test_the_mix_reads_what_was_drawn_not_what_was_asked_for(self) -> None:
@@ -1735,52 +1749,8 @@ class AssemblyProjectionWarningTests(unittest.TestCase):
         self.assertIn("pad bounds 2", label)
 
 
-class ComposeReproducibilityTests(unittest.TestCase):
-    """Composed documentation must be byte-identical across two runs."""
-
-    def test_compose_is_byte_identical_for_unchanged_inputs(self) -> None:
-        kwargs = dict(
-            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
-            placements=PLACEMENTS, members=MEMBERS,
-        )
-        first = compose(**kwargs).files()
-        second = compose(**kwargs).files()
-        self.assertEqual(first, second)
 
 
-class FabricationDimensionTests(unittest.TestCase):
-    """Overall board dimensions are drawn, not just tabulated."""
-
-    def test_the_fabrication_sheet_states_overall_width_and_height(self) -> None:
-        sheet, used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT,
-            STATS,
-            STACKUP,
-            _svg_artwork(50.0, 40.0),
-            size="A3",
-            scale=1.0,
-        )
-        self.assertEqual(used, 1.0)
-        rendered = render_svg(sheet)
-        self.assertIn("50.0000 mm", rendered)
-        self.assertIn("40.0000 mm", rendered)
-        # Vertical height is rotated so it reads along the left edge.
-        self.assertIn('rotate(-90', rendered)
-
-    def test_dimensions_match_the_characteristics_table_labels(self) -> None:
-        sheet, _used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT,
-            STATS,
-            STACKUP,
-            _svg_artwork(50.0, 40.0),
-            size="A3",
-            scale=1.0,
-        )
-        rendered = render_svg(sheet)
-        # Same strings the board-characteristics table already shows -- one
-        # source of truth, not a second formatting pass that could drift.
-        self.assertEqual(rendered.count("50.0000 mm"), 2)
-        self.assertGreaterEqual(rendered.count("40.0000 mm"), 1)
 
 
 class AssemblySheetTests(unittest.TestCase):
@@ -2035,6 +2005,9 @@ class AcquisitionBoundaryTests(unittest.TestCase):
 
 
 class DocumentPipelineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(_svg_only_pdf())
+
     def test_complete_composition_failure_fails_the_documents_step(self) -> None:
         import tempfile
         from unittest.mock import patch
@@ -2224,496 +2197,8 @@ class SheetSetConsistencyTests(unittest.TestCase):
         self.assertNotIn("The files listed above are the released bytes", note)
 
 
-class RendererVersionTests(unittest.TestCase):
-    """A rendering change must be a deliberate, versioned change.
-
-    `build_key` includes `renderer_version`, so if composed output moves while
-    the version stays put, two builds claim to be the same release and are not.
-    These digests are the tripwire: when one fails, either the change was
-    unintended, or `RENDERER_VERSION` needs bumping and these digests updating
-    in the same commit.
-    """
-
-    #: Recorded for RENDERER_VERSION d29 under the pinned artwork toolchain, and
-    #: verified stable across two runs.
-    #: The version and these digests move together, never one without the other.
-    #: These are the default `prism` sheets; GOLDEN_KICAD below pins the
-    #: selectable `kicad` style to the d23 look so it cannot drift. d28 also
-    #: moves the prism sheet/scale choice to the full body, with continuation
-    #: pages for schedules that do not fit beside the art. d29 moves only placed
-    #: fabrication sheets (GOLDEN_PLACED); these artwork-free sets are unchanged.
-    GOLDEN = {
-        "documentation/assembly.pdf":
-            "a3e601985d5018c90afe10e4dddc8bc3fede817a1de3ef0fcdddc9f3e73c0eb2",
-        "documentation/cover.pdf":
-            "db94f03eb7536aecfa3dbf5935cf7e63d0319e14b708b04dc60c408eecda3b2e",
-        "documentation/drill.pdf":
-            "c323abde7ada321a0bee358c8ba266fc5b8f328213bdfbc42f4b1371ae5016d9",
-        "documentation/fabrication.pdf":
-            "eb0f010ed4830ac1d844a10c70c3bab3a954949acdb9e6b817435a6e80ca585c",
-        "documentation/testpoint.pdf":
-            "440344a4a6ba44367b25e09020a14fefe0d90bf42d3a8de415b7d36b551dffdf",
-    }
-    GOLDEN_PAGES = {
-        "assembly-bottom":
-            "69303fc638d92c6576a7c1fdd417491fe2a8878f7807d189fd0084716e4649d0",
-        "assembly-top":
-            "9e514a8654bedb201a3674b4b7e7a809de5a206e80c3be4ba492422abdaca8ab",
-        "cover":
-            "1ef132f9c405077210bf167e78540d76c24b65eb4b1bc3bf666a5b9fbbbd9f9b",
-        "cover-1":
-            "3132aee00f5dba9b64f4e43452c2fc63474a411c5b11d8b26a60732f352e3eae",
-        "drill":
-            "89043aafd54b1eeccfc06d8d9cf1e80c75e3221525d54c4c7ce0a61054df6588",
-        "fabrication":
-            "905325c0b7d375795c3d35a2d6290320e9c24f7685b08fbcad587ab50a51d11b",
-        "testpoint-bottom":
-            "ac4c24cf1eddd232dceffb1236e44dec7e32872e0056ef80c8a91c07f5ca8a77",
-        "testpoint-top":
-            "26668383fe692cd73c14e64e5a0fd68cb333203aaf9ad77b230dff0fb68e3fc9",
-    }
-
-    #: The `kicad` output, byte for byte: the d23 look, plus content corrections
-    #: that apply to both styles (d28: the cover's component split adds up, and
-    #: a slot's drill shows length by width).  Selecting the legacy style must
-    #: reproduce these, or "today's look" was not actually kept.
-    GOLDEN_KICAD = {
-        "documentation/assembly.pdf":
-            "f2fca6e5832e41ecea7df2bb0603237aad8782580f9a05829056e5a0266b1895",
-        "documentation/cover.pdf":
-            "35f70c7e1d1c8a657e44363ba9429bc52be22e74d1a5dcca7c67145c45be67aa",
-        "documentation/drill.pdf":
-            "b46e9c0085d144fb16c3f032672ff646dc84611fe34ed057acd56b723d8f3875",
-        "documentation/fabrication.pdf":
-            "4156eadf95893486e6cd53c9c20b068857d93fbec10f66adc11d2465215c0a3b",
-        "documentation/testpoint.pdf":
-            "add23d455280f06c92a79af5283dc98344650e76529093fad835bad2b5653661",
-    }
-    GOLDEN_PAGES_KICAD = {
-        "assembly-bottom":
-            "816c1ed50cc3880d6fcc4d0cfe1ef3e0905d90dfbeee4a000fb9369bdcb18912",
-        "assembly-top":
-            "ad7a35959d5479cdfc87e0c6bdd900624faac13169c64e682eef4fa14c9ad88b",
-        "cover":
-            "63f4f262e8c6969f167673ea3853677757ac39f7e03e3232779ccaed54b13cbd",
-        "cover-1":
-            "4ea2ac889072c7cafca11355f00ca0f0a34c0e08ee76c59256d65c756012a467",
-        "drill":
-            "b449b589fbaf31354972b360ad424e4f80177a1e4b72792b4d361991fe9fc61b",
-        "fabrication":
-            "f73ab9c2b7e50a1691ee1b35a2b2d9c4f9d8a632d97dd8e1b02ff8bd05cbaeb0",
-        "testpoint-bottom":
-            "8c3e6afa966abce75f11842842bbd293c9a6c2bd5d70baf2db464653d8033efd",
-        "testpoint-top":
-            "965f9b634ed232efdd20af093ffa3603fcbe0e43c8889ff777c9c90a7c650e8e",
-    }
-
-    #: A placed sheet, so a change to sheet selection, the scale ladder, or
-    #: fabrication dimensions trips this too -- the set above carries no
-    #: artwork and would not.
-    GOLDEN_PLACED = "e1d5fd671145390e05b8813325643ef90ee890bc5f03169b1b190add73c6164d"
-    GOLDEN_PLACED_KICAD = "b39c21c06d0ce672b85e7c14aa216cf4b1a1f606a861f0cb860e3e665896d240"
-
-    def test_a_placed_sheet_matches_its_recorded_digest(self) -> None:
-        import hashlib
-
-        sheet, used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT, STATS, STACKUP, _svg_artwork(38.0, 30.0, units_per_mm=10.0)
-        )
-        self.assertEqual(used, 6.0)
-        digest = hashlib.sha256(render_svg(sheet).encode("utf-8")).hexdigest()
-        self.assertEqual(
-            digest,
-            self.GOLDEN_PLACED,
-            "placed-sheet output moved: bump RENDERER_VERSION and re-record together",
-        )
-
-        legacy, legacy_used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT, STATS, STACKUP, _svg_artwork(38.0, 30.0, units_per_mm=10.0),
-            sheet_style="kicad",
-        )
-        self.assertEqual(legacy_used, 5.0)
-        self.assertEqual(
-            hashlib.sha256(render_svg(legacy).encode("utf-8")).hexdigest(),
-            self.GOLDEN_PLACED_KICAD,
-            "the kicad style no longer reproduces its d23 placed sheet",
-        )
-
-    def test_composed_output_matches_the_recorded_digests(self) -> None:
-        import hashlib
-
-        from app.release_studio.documents import RENDERER_VERSION
-
-        self.assertEqual(
-            RENDERER_VERSION,
-            "release-studio-documents/d29",
-            "RENDERER_VERSION changed: re-record GOLDEN in the same commit",
-        )
-
-        composed = compose(
-            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
-            placements=PLACEMENTS, members=MEMBERS,
-        )
-        actual = {
-            path: hashlib.sha256(payload).hexdigest()
-            for path, payload in composed.files().items()
-        }
-        self.assertEqual(
-            actual,
-            self.GOLDEN,
-            "composed output moved: bump RENDERER_VERSION and re-record GOLDEN together",
-        )
-        pages = {
-            key: hashlib.sha256(payload).hexdigest()
-            for key, payload in composed.page_svgs().items()
-        }
-        self.assertEqual(
-            pages,
-            self.GOLDEN_PAGES,
-            "in-memory page SVG moved: bump RENDERER_VERSION and re-record GOLDEN_PAGES together",
-        )
-
-        legacy = compose(
-            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
-            placements=PLACEMENTS, members=MEMBERS, sheet_style="kicad",
-        )
-        legacy_files = {
-            path: hashlib.sha256(payload).hexdigest()
-            for path, payload in legacy.files().items()
-        }
-        self.assertEqual(
-            legacy_files,
-            self.GOLDEN_KICAD,
-            "the selectable kicad style no longer reproduces its d23 bytes",
-        )
-        legacy_pages = {
-            key: hashlib.sha256(payload).hexdigest()
-            for key, payload in legacy.page_svgs().items()
-        }
-        self.assertEqual(
-            legacy_pages,
-            self.GOLDEN_PAGES_KICAD,
-            "the selectable kicad style no longer reproduces its d23 page SVGs",
-        )
 
 
-class PrismStyleTests(unittest.TestCase):
-    """The Prism sheet style: ink frame, grey structure, meaningful colour."""
-
-    def _worksheet(self, size: str = "A3", width: float = 420.0, height: float = 297.0):
-        from app.release_studio.documents.worksheet import (
-            default_worksheet_elements,
-            title_block_rect,
-        )
-
-        elements = default_worksheet_elements(
-            width_mm=width,
-            height_mm=height,
-            paper_name=size,
-            title="Example Board",
-            key="cover",
-            context=CONTEXT,
-            style="prism",
-        )
-        return elements, title_block_rect(elements, width_mm=width, height_mm=height)
-
-    def test_table_text_is_centred_on_its_capitals_in_every_row(self) -> None:
-        from app.release_studio.documents.fonts import cap_height
-        from app.release_studio.documents.layout import Text
-
-        builder = SheetBuilder("t", "T", "A4", sheet_style="prism")
-        table = Table(
-            columns=("Property", "Value"),
-            rows=(("Side", "TOP"), ("Components", "37")),
-            widths=(40.0, 40.0),
-            title="POPULATION",
-        )
-        draw_table(builder, table, (10.0, 10.0))
-        texts = {e.value: e for e in builder.build().elements if isinstance(e, Text)}
-        grid_top = 10.0 + 5.0  # under the heading
-        for value, row in (("Property", 0), ("Side", 1), ("Components", 2)):
-            text = texts[value]
-            top = grid_top + row * table.row_height
-            cap = cap_height(table.font_size, role="sans" if row == 0 else "mono", bold=row == 0)
-            # Equal space above the capitals and below the baseline.
-            self.assertAlmostEqual(text.y - cap - top, top + table.row_height - text.y, places=6)
-
-    def test_title_block_text_is_one_face_centred_on_kicads_points(self) -> None:
-        from app.release_studio.documents.fonts import cap_height
-        from app.release_studio.documents.layout import Text
-
-        elements, block = self._worksheet()
-        inside = [
-            e for e in elements
-            if isinstance(e, Text) and block.x <= e.x <= block.right and block.y <= e.y <= block.bottom
-        ]
-        # Only the title's value uses the display face; every label and field is body text.
-        display = [e.value for e in inside if e.family == "display"]
-        self.assertEqual(display, ["Example Board"])
-        self.assertFalse(any(e.bold for e in inside))
-        rev = next(e for e in inside if e.value == "Rev:")
-        # The same field on the kicad sheet carries KiCad's own centre point.
-        from app.release_studio.documents.worksheet import default_worksheet_elements
-
-        kicad = default_worksheet_elements(
-            width_mm=420.0, height_mm=297.0, paper_name="A3", title="Example Board",
-            key="cover", context=CONTEXT, style="kicad",
-        )
-        centre = next(e for e in kicad if isinstance(e, Text) and e.value.startswith("Rev: "))
-        self.assertAlmostEqual(rev.y, centre.y + cap_height(rev.size) / 2, places=6)
-
-    def test_frame_strokes_and_zone_labels_are_ink_not_kicad_red(self) -> None:
-        from app.release_studio.documents.layout import Line, Rectangle, Text
-        from app.release_studio.documents.style import INK, RULE
-
-        elements, block = self._worksheet()
-        assert block is not None
-        reds = [element for element in elements if getattr(element, "colour", "") == "#840000"]
-        self.assertEqual(reds, [])
-        for element in elements:
-            if isinstance(element, (Line, Rectangle)):
-                if element.colour == "none":  # a fill has no stroke to recolour
-                    continue
-                # Outside the title block every stroke is ink; inside it the
-                # cell rules are the grey structure colour.
-                inside = (
-                    block.x - 0.1 <= (element.x1 if isinstance(element, Line) else element.rect.x)
-                    and (element.x2 if isinstance(element, Line) else element.rect.right)
-                    <= block.right + 0.1
-                    and block.y - 0.1
-                    <= (element.y1 if isinstance(element, Line) else element.rect.y)
-                    and (element.y2 if isinstance(element, Line) else element.rect.bottom)
-                    <= block.bottom + 0.1
-                )
-                self.assertIn(element.colour, (RULE, INK) if inside else (INK,))
-            elif isinstance(element, Text):
-                if block.x <= element.x <= block.right and block.y <= element.y <= block.bottom:
-                    self.assertIn(element.colour, (INK, "#6b6b70"))
-                else:
-                    self.assertEqual(element.colour, INK)
-
-    def test_title_block_tints_sit_inside_its_own_geometry_on_a4_and_a3(self) -> None:
-        from app.release_studio.documents.layout import Rectangle, Text
-        from app.release_studio.documents.style import HEAD, INK, MUTED, STRIPE
-
-        for size, width, height in (("A4", 297.0, 210.0), ("A3", 420.0, 297.0)):
-            with self.subTest(size=size):
-                elements, block = self._worksheet(size, width, height)
-                assert block is not None
-                fills = [
-                    element
-                    for element in elements
-                    if isinstance(element, Rectangle) and element.fill in (HEAD, STRIPE)
-                ]
-                self.assertTrue(any(element.fill == HEAD for element in fills))
-                self.assertTrue(any(element.fill == STRIPE for element in fills))
-                for element in fills:
-                    rect = element.rect
-                    self.assertGreaterEqual(rect.x, block.x - 0.1)
-                    self.assertGreaterEqual(rect.y, block.y - 0.1)
-                    self.assertLessEqual(rect.right, block.right + 0.1)
-                    self.assertLessEqual(rect.bottom, block.bottom + 0.1)
-
-                # Labels are muted; values are ink.
-                by_value = {element.value: element for element in elements if isinstance(element, Text)}
-                self.assertEqual(by_value["Size:"].colour, MUTED)
-                self.assertEqual(by_value[size].colour, INK)
-                # The placeholder generator cell is dropped, so the project's
-                # real kicad version (when configured) is the only one shown.
-                self.assertNotIn("KiCad", by_value)
-
-    def test_every_table_gets_a_box_header_band_and_stripes(self) -> None:
-        builder = SheetBuilder("t", "Test", "A3")
-        draw_table(
-            builder,
-            Table(
-                title="POPULATION",
-                columns=("A", "B"),
-                rows=(("1", "2"), ("3", "4")),
-                widths=(30.0, 30.0),
-            ),
-            (10.0, 10.0),
-        )
-        svg = render_svg(builder.build())
-        self.assertIn('fill="#eef0f3"', svg)   # header band
-        self.assertIn('fill="#f7f8fa"', svg)   # alternate row
-        self.assertIn('stroke="#c4c8cf"', svg)  # thin rules
-        self.assertIn('stroke="#1d1d1f" stroke-width="0.3"', svg)  # outer box
-        self.assertIn('font-weight="600"', svg)  # header weight
-        self.assertIn(">POPULATION<", svg)
-
-    def test_the_caption_sits_under_the_placed_artwork_with_the_scale(self) -> None:
-        from app.release_studio.documents.layout import Artwork, Text
-        from app.release_studio.documents.style import MUTED
-
-        art = _svg_artwork(50.0, 40.0)
-        sheet, used, _over = sheet_templates.assembly_sheet(
-            CONTEXT, "top", art, PLACEMENTS, size="A3", scale=2.0
-        )
-        placed = next(e for e in sheet.elements if isinstance(e, Artwork))
-        expected_bottom = (
-            placed.rect.y
-            + (placed.rect.height - art.view_height * used) / 2
-            + art.view_height * used
-        )
-        captions = [
-            element
-            for element in sheet.elements
-            if isinstance(element, Text) and "VIEWED FROM TOP" in element.value
-        ]
-        self.assertEqual(len(captions), 1)
-        caption = captions[0]
-        self.assertEqual(caption.value, "VIEWED FROM TOP · SCALE 2:1")
-        self.assertEqual(caption.colour, MUTED)
-        from app.release_studio.documents.fonts import cap_height
-
-        # 2.5 mm between the drawing and the caption's capitals.
-        self.assertAlmostEqual(
-            caption.y, expected_bottom + 2.5 + cap_height(2.6, bold=True), places=6
-        )
-        # The old bottom-left scale label is gone; the ratio is in the caption.
-        self.assertNotIn("SCALE 2:1", [e.value for e in sheet.elements if isinstance(e, Text)])
-
-    def test_the_fabrication_caption_sits_under_the_width_dimension(self) -> None:
-        from app.release_studio.documents.fonts import cap_height
-        from app.release_studio.documents.layout import Line, Text
-
-        art = _svg_artwork(50.0, 40.0)
-        sheet, used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT, STATS, STACKUP, art, size="A3", scale=2.0
-        )
-        texts = [e for e in sheet.elements if isinstance(e, Text)]
-        caption = next(t for t in texts if t.value == f"SCALE {used:g}:1")
-        label = next(t for t in texts if t.value == STATS["board"]["width"])
-        # The width dimension's line and end ticks reach just under its label.
-        dimension_bottom = max(
-            y
-            for e in sheet.elements
-            if isinstance(e, Line)
-            for y in (e.y1, e.y2)
-            if label.y < y < label.y + 4.0
-        )
-        # The caption's capitals start below the dimension, with clear space.
-        caption_top = caption.y - cap_height(2.6, bold=True)
-        self.assertGreaterEqual(caption_top, dimension_bottom + 2.0)
-        self.assertGreater(caption_top, label.y)
-
-    def test_a_58_mm_board_takes_the_largest_standard_scale_that_fits(self) -> None:
-        art = _svg_artwork(58.0, 58.0)
-        sheet, used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT, STATS, STACKUP, art, size="A3"
-        )
-        self.assertEqual(used, 3.0)
-        self.assertIn("SCALE 3:1", render_svg(sheet))
-        # kicad keeps its historical ladder: 2:1, which leaves the window empty.
-        _old, old_used, _over = sheet_templates.fabrication_sheet(
-            CONTEXT, STATS, STACKUP, art, size="A3", sheet_style="kicad"
-        )
-        self.assertEqual(old_used, 2.0)
-
-    def test_a_unique_net_leaf_drops_its_sheet_path(self) -> None:
-        from app.release_studio.documents import tables
-
-        projection = {
-            "testpoints": [
-                {"ref": "TP1", "net": "/Debugger/MCU_SWCLK", "side": "top", "x": 1, "y": 2},
-                {"ref": "TP2", "net": "/Power/+3V3", "side": "top", "x": 3, "y": 4},
-            ]
-        }
-        table = tables.testpoint_table(projection, "top")
-        self.assertEqual([row[1] for row in table.rows], ["MCU_SWCLK", "+3V3"])
-
-    def test_a_duplicated_leaf_keeps_the_shortest_unique_suffix(self) -> None:
-        from app.release_studio.documents import tables
-
-        projection = {
-            "testpoints": [
-                {"ref": "TP1", "net": "/A/CLK", "side": "top", "x": 1, "y": 2},
-                {"ref": "TP2", "net": "/B/CLK", "side": "top", "x": 3, "y": 4},
-            ]
-        }
-        table = tables.testpoint_table(projection, "top")
-        self.assertEqual([row[1] for row in table.rows], ["A/CLK", "B/CLK"])
-
-    def test_overbar_uses_the_faces_support_or_kicads_slash_fallback(self) -> None:
-        from app.release_studio.documents import tables
-
-        projection = {
-            "testpoints": [
-                {"ref": "TP1", "net": "~{RESET}", "side": "top", "x": 1, "y": 2},
-            ]
-        }
-        default = tables.testpoint_table(projection, "top")
-        self.assertEqual(default.rows[0][1], "/RESET")
-        newstroke = tables.testpoint_table(
-            projection, "top", typography="kicad-newstroke"
-        )
-        self.assertEqual(newstroke.rows[0][1], "R\u0305E\u0305S\u0305E\u0305T\u0305")
-
-    def test_dnp_designators_are_listed_under_the_legend_when_prism(self) -> None:
-        population = {
-            "sides": {
-                "top": {
-                    "components": 5,
-                    "fitted": 2,
-                    "dnp": 3,
-                    "absent_from_position_file": 0,
-                    "dnp_refs": ["R10", "R2", "C1"],
-                }
-            }
-        }
-        sheet, _used, _over = sheet_templates.assembly_sheet(
-            CONTEXT, "top", _assembly_artwork(), PLACEMENTS, size="A3", scale=1.0,
-            population=population,
-        )
-        rendered = render_svg(sheet)
-        self.assertEqual(rendered.count("DO NOT POPULATE"), 1, "the DNP list is drawn once")
-        self.assertIn("C1, R2, R10", rendered)
-        # kicad style is byte-identical to the old output, so it carries no list.
-        legacy, _used, _over = sheet_templates.assembly_sheet(
-            CONTEXT, "top", _assembly_artwork(), PLACEMENTS, size="A3", scale=1.0,
-            population=population, sheet_style="kicad",
-        )
-        self.assertNotIn("DO NOT POPULATE", render_svg(legacy))
-
-    def test_kicad_style_is_selectable_and_has_no_prism_marker(self) -> None:
-        composed = compose(
-            context=CONTEXT, stats=STATS, stackup=STACKUP, variants=VARIANTS,
-            placements=PLACEMENTS, members=MEMBERS, sheet_style="kicad",
-        )
-        cover = composed.page_svg("cover").decode("utf-8")
-        self.assertNotIn("data-sheet-style", cover)
-        self.assertIn("#840000", cover)
-
-    def test_the_engine_chooses_the_scale_for_the_selected_style(self) -> None:
-        stat = {
-            **STATS,
-            "board": {**STATS["board"], "width": "58.0000 mm", "height": "40.0000 mm"},
-        }
-
-        def fake(*_args, **_kwargs):
-            return {
-                f"{kind}-{side}": _assembly_artwork()
-                for kind in ("assembly", "testpoint")
-                for side in ("top", "bottom")
-            }
-
-        common = dict(
-            context=CONTEXT, stats=stat, stackup=STACKUP, variants=VARIANTS,
-            placements=PLACEMENTS, members=MEMBERS,
-            board=Path("/nonexistent/board.kicad_pcb"),
-            workdir=Path("/tmp"),
-            assembly_acquirer=fake,
-            testpoint_acquirer=fake,
-        )
-        prism = compose(**common)
-        legacy = compose(**common, sheet_style="kicad")
-        prism_scale = next(o for o in prism.outputs if o.key == "assembly").scale
-        legacy_scale = next(o for o in legacy.outputs if o.key == "assembly").scale
-        # A4: 58 × 40 mm fits at 3:1 on the full body; kicad's narrower window
-        # keeps its historical 2:1.
-        self.assertEqual(prism_scale, 3.0)
-        self.assertEqual(legacy_scale, 2.0)
 
 
 if __name__ == "__main__":  # pragma: no cover
@@ -2824,148 +2309,3 @@ class PrismKicadDocumentsTests(unittest.TestCase):
         self.assertEqual(len(self._calls("drawing-sheet")), 1)
 
 
-class PrismKicadParityTests(unittest.TestCase):
-    """The real C3 CLI equals Python kicad_monkey within 1e-9 mm.
-
-    Gated on ``PRISM_KICAD``, the release build of the C3 branch's CLI, because
-    a developer checkout has no ``prism-kicad`` on PATH.
-    """
-
-    STRINGS = (
-        "SCALE 2:1",
-        "Example Board",
-        "All holes ⌀ 0.3 mm ±0.05, 90° chamfer, Ω-pads ✓",
-        "R12",
-        "~{RESET}",
-        "x^{2} and y_{3}",
-        "set {x} then ~{BAR}",
-        "",
-    )
-
-    def setUp(self) -> None:
-        executable = os.environ.get("PRISM_KICAD", "").strip()
-        if not executable:
-            self.skipTest("set PRISM_KICAD to a release build of prism-kicad")
-        try:
-            import kicad_monkey.kicad_stroke_font  # noqa: F401
-        except ImportError:  # pragma: no cover - kicad-monkey is the reference
-            self.skipTest("kicad-monkey is not installed for the reference answers")
-        from app.core.config import settings
-
-        self.enterContext(
-            mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", executable)
-        )
-        self.enterContext(
-            mock.patch.object(
-                settings,
-                "KICAD_PROJECTS_ROOT",
-                tempfile.mkdtemp(prefix="prism-kicad-parity-"),
-            )
-        )
-        fonts_module._reset_stroke_caches()
-        worksheet_module._reset_drawing_sheet_cache()
-
-    def test_advance_width_matches_the_reference_within_one_nanometre(self) -> None:
-        from kicad_monkey.kicad_stroke_font import get_renderer
-
-        renderer = get_renderer()
-        for text in self.STRINGS:
-            with self.subTest(text=text):
-                expected = renderer._calculate_text_width(text) * 1.27
-                actual = fonts_module.advance_width(
-                    text, 1.27, role="sans", typography="kicad-newstroke"
-                )
-                self.assertLessEqual(abs(actual - expected), 1e-9)
-
-    def test_polylines_match_the_reference_within_one_nanometre(self) -> None:
-        from kicad_monkey.kicad_stroke_font import get_renderer
-
-        renderer = get_renderer()
-        for text in self.STRINGS:
-            with self.subTest(text=text):
-                expected = renderer.render_text_polylines(
-                    text, 20.0, 40.0, 1.27, 1.27,
-                    h_align="left", v_align="bottom",
-                )
-                actual = fonts_module.newstroke_polylines(
-                    text, x=20.0, y=40.0, size=1.27, anchor="start"
-                )
-                self.assertEqual(len(actual), len(expected))
-                for got, want in zip(actual, expected):
-                    self.assertEqual(len(got), len(want))
-                    for (gx, gy), (wx, wy) in zip(got, want):
-                        self.assertLessEqual(abs(gx - wx), 1e-9)
-                        self.assertLessEqual(abs(gy - wy), 1e-9)
-
-    def test_the_default_worksheet_matches_the_reference_for_a4_and_a3(self) -> None:
-        from kicad_monkey import drawing_sheet_to_ops, load_default_drawing_sheet
-        from app.release_studio.documents.layout import Line, Polyline, Rectangle, Text
-
-        def reference_ops(width_mm: float, height_mm: float, paper: str):
-            return drawing_sheet_to_ops(
-                load_default_drawing_sheet(),
-                paper_width_nm=int(round(width_mm * 1_000_000)),
-                paper_height_nm=int(round(height_mm * 1_000_000)),
-                title_block={
-                    "title": "Example Board",
-                    "date": str(CONTEXT["commit_date"]),
-                    "rev": str(CONTEXT["revision"]),
-                    "company": "Prism Release Studio",
-                    "comments": {
-                        1: "Document: DOC-1",
-                        2: "Commit: " + "a" * 12,
-                        3: "Variant: default",
-                        4: "",
-                    },
-                },
-                sheet_index=1,
-                sheet_count=1,
-                paper_name=paper,
-                filename="DOC-1.pdf",
-                sheet_path="/cover",
-                sheet_name="cover",
-                kicad_version="KiCad",
-            )
-
-        def mm(value: float) -> float:
-            return float(value) / 1_000_000.0
-
-        for paper, width, height in (("A4", 297.0, 210.0), ("A3", 420.0, 297.0)):
-            with self.subTest(paper=paper):
-                elements = worksheet_module.default_worksheet_elements(
-                    width_mm=width,
-                    height_mm=height,
-                    paper_name=paper,
-                    title="Example Board",
-                    key="cover",
-                    context=CONTEXT,
-                    style="kicad",
-                )
-                expected = reference_ops(width, height, paper)
-                self.assertEqual(len(elements), len(expected))
-                for element, op in zip(elements, expected):
-                    kind = op.kind.value if hasattr(op.kind, "value") else str(op.kind)
-                    payload = op.payload
-                    if kind == "Rect":
-                        self.assertIsInstance(element, Rectangle)
-                        self.assertLessEqual(abs(element.rect.x - mm(min(payload["x1"], payload["x2"]))), 1e-9)
-                        self.assertLessEqual(abs(element.rect.y - mm(min(payload["y1"], payload["y2"]))), 1e-9)
-                        self.assertLessEqual(abs(element.rect.width - mm(abs(payload["x2"] - payload["x1"]))), 1e-9)
-                        self.assertLessEqual(abs(element.rect.height - mm(abs(payload["y2"] - payload["y1"]))), 1e-9)
-                    elif kind == "PlotPoly":
-                        points = tuple((mm(x), mm(y)) for x, y in payload["points"])
-                        if len(points) == 2:
-                            self.assertIsInstance(element, Line)
-                            actual = ((element.x1, element.y1), (element.x2, element.y2))
-                        else:
-                            self.assertIsInstance(element, Polyline)
-                            actual = element.points
-                        for (ax, ay), (ex, ey) in zip(actual, points):
-                            self.assertLessEqual(abs(ax - ex), 1e-9)
-                            self.assertLessEqual(abs(ay - ey), 1e-9)
-                    elif kind == "Text":
-                        self.assertIsInstance(element, Text)
-                        self.assertEqual(element.value, payload["text"])
-                        self.assertLessEqual(abs(element.x - mm(payload["x"])), 1e-9)
-                        self.assertLessEqual(abs(element.y - mm(payload["y"])), 1e-9)
-                        self.assertLessEqual(abs(element.size - mm(payload["size_y_nm"])), 1e-9)

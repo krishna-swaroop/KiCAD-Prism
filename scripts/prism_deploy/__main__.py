@@ -237,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=REPOSITORY_ROOT, help="repository root")
     parser.add_argument("--fresh", action="store_true", help="ignore any existing generated/ configuration")
     parser.add_argument("--skip-preflight", action="store_true", help="skip environment checks")
+    parser.add_argument("--skip-image-build", action="store_true", help="skip building custom local Docker images (e.g. caddy-dns)")
     parser.add_argument("--skip-network-checks", action="store_true", help="skip egress and DNS probes")
     parser.add_argument("--start", action="store_true", help="build and start the stack when checks pass")
     parser.add_argument("--promote", action="store_true",
@@ -309,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     if overridden:
         tui.info(f"Kept your values over the capacity preset: {', '.join(overridden)}")
 
-    if answers["scheme"] == DNS_01 and not build_caddy_image(answers, root):
+    if answers["scheme"] == DNS_01 and not args.skip_image_build and not build_caddy_image(answers, root):
         return 1
 
     compose = render.compose_command(answers)

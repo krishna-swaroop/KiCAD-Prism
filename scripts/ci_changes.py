@@ -31,7 +31,7 @@ EVERYTHING = (".github/*", ".python-version", ".node-version", "scripts/ci_chang
 
 OWN: dict[str, tuple[str, ...]] = {
     "backend": ("backend/*", "requirements/*", "requirements.txt", "fixtures/*",
-                "scripts/*", "assets/*", "deploy/release/*", "sdk/*", "examples/*"),
+                "deploy/release/*", "sdk/*", "examples/*"),
     "frontend": ("frontend/*", "backend/tests/fixtures/*", "scripts/check-embedded-wasm.mjs",
                  "scripts/build-ecad-viewer.sh"),
     "viewer": ("kicad-prism-viewer/*", "frontend/public/prism-semantic-viewer.js", "frontend/index.html",
@@ -39,13 +39,29 @@ OWN: dict[str, tuple[str, ...]] = {
     "agent": ("tools/*",),
     # Prism's KiCad parser and design-bundle workspace (native/): fmt, clippy, tests, codegen, licences.
     "native": ("native/*",),
+    # wasm32 builds & tests only when wasm crate or its direct Rust workspace dependencies change.
+    "wasm32": (
+        "native/src/rs/prism-kicad-wasm/*",
+        "native/src/rs/prism-kicad-core/*",
+        "native/src/rs/prism-kicad-contracts/*",
+        "native/src/rs/prism-kicad-materialization-pack/*",
+        "native/Cargo.toml",
+        "native/Cargo.lock",
+        "native/rust-toolchain.toml",
+    ),
     "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example", "loadtest/*"),
     "deps": ("*package.json", "*package-lock.json", "requirements/*", "backend/Dockerfile",
              "scripts/verify_dependency_identity.py"),
-    # A docker build of the backend image (PRs into feature branches); see ``image_live`` for dev/main.
-    "image": ("backend/Dockerfile", ".dockerignore", "native/*", "requirements/*"),
-    # The live KiCad job on PRs into dev/main: the image plus what its tests exercise.
-    "image_live": ("backend/*", ".dockerignore", "requirements/*", "fixtures/release-studio/*"),
+    # A docker build of the backend image only when its build definition changes.
+    "image": ("backend/Dockerfile", ".dockerignore"),
+    # The live KiCad job on PRs into dev/main: Dockerfile, runtime lock, or Release Studio code/fixtures.
+    "image_live": (
+        "backend/Dockerfile",
+        ".dockerignore",
+        "requirements/runtime.lock",
+        "fixtures/release-studio/*",
+        "backend/app/release_studio/*",
+    ),
 }
 
 # The test sources whose by-name reads count for a job (see the module docstring).
