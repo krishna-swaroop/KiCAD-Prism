@@ -56,6 +56,35 @@ class RemoteTaxonomyTests(unittest.TestCase):
         self.assertEqual(result.mounting, "SMD")
         self.assertEqual(result.size, "0805")
 
+    def test_a_library_can_supply_its_own_profile_without_code_changes(self):
+        profile = {
+            "version": 1,
+            "family": [{"field": "category"}],
+            "kind": {"default": [{"field": "extra_fields.dielectric"}]},
+            "mounting": {
+                "default": [
+                    {"field": "extra_fields.mounting"},
+                    {"package_rules": [{"pattern": "^C", "value": "SMD"}]},
+                ]
+            },
+            "size": {
+                "default": [
+                    {"field": "extra_fields.size"},
+                    {"package_rules": [{"pattern": "(\\d{4})", "value": "$1"}]},
+                ]
+            },
+        }
+        result = classify_component(
+            "Capacitors",
+            {"dielectric": "X7R", "mounting": "SMD"},
+            "C0603",
+            profile=profile,
+        )
+        self.assertEqual(
+            (result.family, result.kind, result.mounting, result.size),
+            ("Capacitors", "X7R", "SMD", "0603"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

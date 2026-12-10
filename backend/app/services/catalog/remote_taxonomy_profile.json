@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "family": [
+    {
+      "field": "category",
+      "map": {
+        "Термисторы": "Резисторы",
+        "Варисторы": "Резисторы",
+        "Подстроечные резисторы": "Резисторы",
+        "Резистивные сборки": "Резисторы"
+      }
+    }
+  ],
+  "kind": {
+    "by_family": {
+      "Конденсаторы": [
+        { "field": "extra_fields.capacitor_subcategory" }
+      ],
+      "Резисторы": [
+        {
+          "field": "category",
+          "map": {
+            "Резисторы": "General purpose",
+            "Термисторы": "Термисторы",
+            "Варисторы": "Варисторы",
+            "Подстроечные резисторы": "Подстроечные резисторы",
+            "Резистивные сборки": "Резистивные сборки"
+          }
+        }
+      ]
+    }
+  },
+  "mounting": {
+    "by_family": {
+      "Конденсаторы": [
+        { "field": "extra_fields.smd_package", "non_empty": "SMD" },
+        {
+          "package_rules": [
+            { "pattern": "^(C\\d{4}|CTE-)", "value": "SMD" },
+            { "pattern": "^(CAP|FILM|CBB|K15|K73|JFW|IONNISTR|KNP)", "value": "THT" }
+          ]
+        }
+      ],
+      "Резисторы": [
+        { "field": "extra_fields.resistor_subcategory" },
+        {
+          "package_rules": [
+            { "pattern": "^(R\\d{4}|[A-Z]\\d{4})", "value": "SMD" },
+            { "pattern": "^(AXIAL|KNP|THT)", "value": "THT" }
+          ]
+        }
+      ]
+    },
+    "default": [
+      { "field": "extra_fields.mounting" },
+      {
+        "package_rules": [
+          { "pattern": "^(C\\d{4}|R\\d{4}|[A-Z]\\d{4}|CTE-)", "value": "SMD" },
+          { "pattern": "^(CAP|FILM|CBB|K15|K73|JFW|IONNISTR|KNP|AXIAL|THT)", "value": "THT" }
+        ]
+      }
+    ]
+  },
+  "size": {
+    "default": [
+      { "field": "extra_fields.smd_package" },
+      { "field": "extra_fields.size" },
+      {
+        "package_rules": [
+          { "pattern": "(0402|0603|0805|1206|1210|1812|2220)", "value": "$1" },
+          { "pattern": "^CTE-([A-E])", "value": "Case $1" },
+          { "pattern": "^CAP[_ :]+(.+)", "value": "$1" },
+          { "pattern": "P(\\d+(?:\\.\\d+)?)", "value": "P$1" }
+        ]
+      },
+      { "field": "package_name", "max_length": 16 }
+    ]
+  }
+}
