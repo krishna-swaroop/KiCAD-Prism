@@ -78,11 +78,17 @@ export function useResizableWidth({
     const [viewportMax, setViewportMax] = useState(() => viewportCap(minWidth));
     const [dragging, setDragging] = useState(false);
     const panelRef: MutableRefObject<HTMLElement | null> = useRef(null);
+    const preferredWidthRef = useRef(preferredWidth);
+    preferredWidthRef.current = preferredWidth;
     const width = Math.round(Math.min(preferredWidth, viewportMax));
 
-    useEffect(() => {
-        window.localStorage.setItem(storageKey, String(preferredWidth));
-    }, [storageKey, preferredWidth]);
+    const persistWidth = useCallback((nextWidth: number) => {
+        try {
+            window.localStorage.setItem(storageKey, String(nextWidth));
+        } catch {
+            // Private/restricted storage must not break panel resizing.
+        }
+    }, [storageKey]);
 
     /**
      * On a viewport too narrow to hold the panel and still show the design, the
@@ -122,6 +128,7 @@ export function useResizableWidth({
         if (!dragging) return;
         event.currentTarget.releasePointerCapture(event.pointerId);
         setDragging(false);
+        persistWidth(preferredWidthRef.current);
     };
 
     // Keyboard resizing: a pointer-only affordance is unusable for anyone who
@@ -132,13 +139,23 @@ export function useResizableWidth({
         const shrink = side === "left" ? "ArrowLeft" : "ArrowRight";
         if (event.key === grow) {
             event.preventDefault();
-            setPreferredWidth((current) => clamp(current + step));
+            setPreferredWidth((current) => {
+                const next = clamp(current + step);
+                persistWidth(next);
+                return next;
+            });
         } else if (event.key === shrink) {
             event.preventDefault();
-            setPreferredWidth((current) => clamp(current - step));
+            setPreferredWidth((current) => {
+                const next = clamp(current - step);
+                persistWidth(next);
+                return next;
+            });
         } else if (event.key === "Home") {
             event.preventDefault();
-            setPreferredWidth(clamp(defaultWidth));
+            const next = clamp(defaultWidth);
+            setPreferredWidth(next);
+            persistWidth(next);
         }
     };
 
@@ -160,7 +177,11 @@ export function useResizableWidth({
             onPointerUp: endDrag,
             onPointerCancel: endDrag,
             onKeyDown,
-            onDoubleClick: () => setPreferredWidth(clamp(defaultWidth)),
+            onDoubleClick: () => {
+                const next = clamp(defaultWidth);
+                setPreferredWidth(next);
+                persistWidth(next);
+            },
         },
     };
 }

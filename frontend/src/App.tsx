@@ -11,7 +11,6 @@ import { insideKiCad } from '@/lib/kicad-host';
 import { roleLabel, setSupplyEnabled } from '@/lib/roles';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { useSignedInUser } from '@/hooks/use-signed-in-user';
-import { CommandPalette } from '@/components/command-palette';
 import { TopSearch } from '@/components/top-search';
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog';
 import { RoleAuthorityPopover } from '@/components/role-authority-popover';
@@ -34,6 +33,9 @@ const KiCadPartPage = lazy(() =>
 );
 const ProjectDetailPage = lazy(() =>
     import('./pages/ProjectDetailPage').then((module) => ({ default: module.ProjectDetailPage }))
+);
+const CommandPalette = lazy(() =>
+    import('@/components/command-palette').then((module) => ({ default: module.CommandPalette }))
 );
 
 function RouteFallback() {
@@ -313,13 +315,17 @@ function App() {
             ) : null}
             <Toaster richColors position="top-right" />
             <HelpDialogHost authConfig={authConfig} />
-            <CommandPalette
-                open={paletteOpen}
-                onOpenChange={setPaletteOpen}
-                user={user}
-                onShowShortcuts={() => setShortcutsOpen(true)}
-                onLogout={handleLogout}
-            />
+            {paletteOpen ? (
+                <Suspense fallback={null}>
+                    <CommandPalette
+                        open={paletteOpen}
+                        onOpenChange={setPaletteOpen}
+                        user={user}
+                        onShowShortcuts={() => setShortcutsOpen(true)}
+                        onLogout={handleLogout}
+                    />
+                </Suspense>
+            ) : null}
             <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
             <Routes>
                 <Route path="/" element={

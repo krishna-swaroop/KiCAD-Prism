@@ -18,6 +18,7 @@ import {
     CardTitle,
 } from "@/components/ui/card";
 import { fetchApi, fetchJson, readApiError } from "@/lib/api";
+import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { isAbortError, watchPrismJob, type PrismJobStatus } from "@/lib/jobs";
 import { canManageProjects } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -389,11 +390,17 @@ export function WebGpu3dTab({
     // component visibility. Ambiguous pairs are never in this list (VAR-18
     // keeps them visible), so no DNP state is guessed.
     useEffect(() => {
+        void ensureSemanticViewerLoaded();
+    }, []);
+
+    useEffect(() => {
         if (isStackup) return;
         const node = viewerElement;
         if (!node) return;
         let cancelled = false;
-        void customElements.whenDefined("prism-semantic-viewer").then(() => {
+        void ensureSemanticViewerLoaded()
+            .then(() => customElements.whenDefined("prism-semantic-viewer"))
+            .then(() => {
             if (cancelled) return;
             // "Show only" hides every other reference; alternate-footprint parts
             // stay visible, as they do for DNP and Hide.

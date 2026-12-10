@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { worldToViewportScreen, type ActiveSchematicPage } from "@/lib/comment-overlays";
 import { syncViewerVariant, type ViewerVariantSync } from "@/lib/ecad-viewer-variant";
 import { viewerRetries } from "@/lib/viewer-retry";
+import { ensureEcadViewerLoaded } from "@/lib/viewer-scripts";
 import type {
     CrossProbeRequest,
     ECadViewerElement,
@@ -434,7 +435,10 @@ export class EcadViewer {
     }
 
     #defined(): Promise<unknown> {
-        return this.options.whenDefined?.() ?? customElements.whenDefined("ecad-viewer");
+        if (this.options.whenDefined) {
+            return this.options.whenDefined();
+        }
+        return ensureEcadViewerLoaded().then(() => customElements.whenDefined("ecad-viewer"));
     }
 
     #append(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {

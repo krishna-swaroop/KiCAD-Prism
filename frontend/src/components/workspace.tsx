@@ -19,7 +19,6 @@ import { WorkspaceSectionHeading } from "./workspace/workspace-section-heading";
 import { WorkspaceBreadcrumbs } from "./workspace/workspace-breadcrumbs";
 import { WorkspaceGalleryView } from "./workspace/workspace-gallery-view";
 import { WorkspaceListView } from "./workspace/workspace-list-view";
-import { LibraryManagerWorkspace } from "./workspace/library-manager-workspace";
 import { WorkspaceAppsPlaceholder } from "./workspace/workspace-apps-placeholder";
 import { WorkspaceLoadingState } from "./workspace/workspace-loading-state";
 import { WorkspaceRefreshNotice } from "./workspace/workspace-refresh-notice";
@@ -32,6 +31,11 @@ const WORKSPACE_PAGE_SIZE = 25;
 
 const ImportDialog = lazy(() =>
   import("./import-dialog").then((module) => ({ default: module.ImportDialog }))
+);
+const LibraryManagerWorkspace = lazy(() =>
+  import("./workspace/library-manager-workspace").then((module) => ({
+    default: module.LibraryManagerWorkspace,
+  }))
 );
 const SettingsDialog = lazy(() =>
   import("./settings-dialog").then((module) => ({ default: module.SettingsDialog }))
@@ -684,7 +688,9 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                 </Suspense>
               ) : section === "library-manager" ? (
                 canOpenLibrary ? (
-                  <LibraryManagerWorkspace user={user} projects={projects} />
+                  <Suspense fallback={<WorkspaceLoadingState />}>
+                    <LibraryManagerWorkspace user={user} projects={projects} />
+                  </Suspense>
                 ) : (
                   <WorkspaceAppsPlaceholder
                     canOpenLibraryManager={canOpenLibrary}

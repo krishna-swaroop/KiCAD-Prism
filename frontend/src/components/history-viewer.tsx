@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
     GitCommit,
@@ -29,7 +29,11 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { DesignComparisonWorkspace } from "./design-comparison/design-comparison-workspace";
+const DesignComparisonWorkspace = lazy(() =>
+    import("./design-comparison/design-comparison-workspace").then((module) => ({
+        default: module.DesignComparisonWorkspace,
+    }))
+);
 import {
     applyOpenComparisonParams,
     clearComparisonParams,
@@ -798,14 +802,16 @@ export function HistoryViewer({
                     label="the design comparison"
                     resetKeys={[projectId, baseRevision.sha, compareRevision.sha]}
                 >
-                    <DesignComparisonWorkspace
-                        projectId={projectId}
-                        base={baseRevision.sha}
-                        head={compareRevision.sha}
-                        branchTipSha={branchTipSha}
-                        canComment={canComment}
-                        onClose={closeComparison}
-                    />
+                    <Suspense fallback={<Skeleton className="h-full w-full" />}>
+                        <DesignComparisonWorkspace
+                            projectId={projectId}
+                            base={baseRevision.sha}
+                            head={compareRevision.sha}
+                            branchTipSha={branchTipSha}
+                            canComment={canComment}
+                            onClose={closeComparison}
+                        />
+                    </Suspense>
                 </ErrorBoundary>
             )}
 

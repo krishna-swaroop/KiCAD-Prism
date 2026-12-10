@@ -173,16 +173,13 @@ export function EngineeringBomTable({
     const [assemblyFilter, setAssemblyFilter] =
         useState<BomAssemblyFilter>("all");
     const allComponents = components ?? semanticIndex?.components ?? EMPTY_COMPONENTS;
-    const assemblyCount = useMemo(
-        () => allComponents.filter(isAssembled).length,
-        [allComponents],
-    );
+    // Supply figures are for what is fitted, whichever rows the assembly filter shows.
+    const fitted = useMemo(() => allComponents.filter(isAssembled), [allComponents]);
+    const assemblyCount = fitted.length;
     const filteredComponents = useMemo(
         () => filterComponentsForAssembly(allComponents, assemblyFilter),
         [allComponents, assemblyFilter],
     );
-    // Supply figures are for what is fitted, whichever rows the assembly filter shows.
-    const fitted = useMemo(() => allComponents.filter(isAssembled), [allComponents]);
     // Nothing is looked up for a checked-out commit: the BOM is plain there.
     const supplyUser = atHead ? (user ?? null) : null;
     const supply = useBomSupply(fitted, supplyUser, projectId);
@@ -196,9 +193,13 @@ export function EngineeringBomTable({
         }
     });
 
-    useEffect(() => {
-        window.localStorage.setItem(BOM_COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths));
-    }, [columnWidths]);
+    const columnWidthsRef = useRef(columnWidths);
+    columnWidthsRef.current = columnWidths;
+    const dragCleanupRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => () => {
+        dragCleanupRef.current?.();
+    }, []);
 
     // The supply set is a reader's own view of the table, remembered per browser.
     const [supplyColumns, setSupplyColumns] = useState<boolean>(() => {
@@ -229,16 +230,31 @@ export function EngineeringBomTable({
             : defaultColumnWidth(column);
 
     const resizeColumn = useCallback((column: string, startX: number, startWidth: number) => {
+        dragCleanupRef.current?.();
         const handleMove = (event: PointerEvent) => {
-            setColumnWidths((current) => ({
-                ...current,
-                [column]: Math.max(64, Math.min(640, startWidth + event.clientX - startX)),
-            }));
+            setColumnWidths((current) => {
+                const next = {
+                    ...current,
+                    [column]: Math.max(64, Math.min(640, startWidth + event.clientX - startX)),
+                };
+                columnWidthsRef.current = next;
+                return next;
+            });
         };
-        const handleUp = () => {
+        const cleanup = () => {
             window.removeEventListener("pointermove", handleMove);
             window.removeEventListener("pointerup", handleUp);
+            if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
         };
+        const handleUp = () => {
+            cleanup();
+            try {
+                window.localStorage.setItem(BOM_COLUMN_WIDTHS_KEY, JSON.stringify(columnWidthsRef.current));
+            } catch {
+                // Restricted storage costs only remembered column widths.
+            }
+        };
+        dragCleanupRef.current = cleanup;
         window.addEventListener("pointermove", handleMove);
         window.addEventListener("pointerup", handleUp);
     }, []);
