@@ -24,6 +24,7 @@ from app.services.catalog.component_read_models import (
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import json_loads
 from app.services.catalog.preview_renderer import PREVIEW_STATUS_READY
+from app.services.catalog.remote_config import load_profile
 from app.services.catalog.remote_taxonomy import classify_component
 
 
@@ -32,15 +33,18 @@ REMOTE_HEAD_TIEBREAKER = "component_id"
 _PROJECTION_VERSION_SQL = "SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'"
 
 
-def _taxonomy(raw: Any) -> Any:
+def _taxonomy(raw: Any, profile: dict[str, Any] | None = None) -> Any:
     return classify_component(
         str(raw.get("category") or ""),
         json_loads(raw.get("extra_fields"), {}),
         str(raw.get("package_name") or ""),
+        profile=profile,
     )
 
 
-def remote_head_payload(raw: Any) -> dict[str, Any]:
+def remote_head_payload(
+    raw: Any, profile: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Shape one projection row as a released, remote-visible component."""
     row = dict(raw)
     has_symbol = bool(row.get("has_symbol"))
@@ -48,7 +52,7 @@ def remote_head_payload(raw: Any) -> dict[str, Any]:
     identity_kind = str(row.get("identity_kind") or IDENTITY_KIND_MPN)
     availability_state, missing_assets = cad_availability(has_symbol, has_footprint)
     extra_fields = json_loads(row.get("extra_fields"), {})
-    taxonomy = _taxonomy(row)
+    taxonomy = _taxonomy(row, profile)
     assets: list[dict[str, Any]] = []
     if has_symbol:
         assets.append(
@@ -180,9 +184,10 @@ class CatalogRemoteHeads:
             f"SELECT * FROM remote_component_heads {where_sql} {order_sql}",
             tuple(params + order_params),
         ).fetchall()
+        profile = load_profile(conn)
         matched: list[Any] = []
         for raw in rows:
-            taxonomy = _taxonomy(raw)
+            taxonomy = _taxonomy(raw, profile)
             if category is not None and taxonomy.family != category:
                 continue
             if kind and taxonomy.kind != kind:
@@ -198,7 +203,7 @@ class CatalogRemoteHeads:
         projection_version = cls.projection_version(conn)
         has_more = offset + len(page_rows) < len(matched)
         return {
-            "items": [remote_head_payload(raw) for raw in page_rows],
+            "items": [remote_head_payload(raw, profile) for raw in page_rows],
             "total": total,
             "has_more": has_more,
             "page": normalized_page,
@@ -212,9 +217,10 @@ class CatalogRemoteHeads:
         rows = conn.execute(
             "SELECT category, package_name, extra_fields FROM remote_component_heads"
         ).fetchall()
+        profile = load_profile(conn)
         groups: dict[str, Counter[str]] = {}
         for raw in rows:
-            taxonomy = _taxonomy(raw)
+            taxonomy = _taxonomy(raw, profile)
             groups.setdefault(taxonomy.family, Counter())[taxonomy.kind] += 1
         categories = []
         for family in sorted(groups):
@@ -242,10 +248,11 @@ class CatalogRemoteHeads:
         rows = conn.execute(
             "SELECT category, package_name, extra_fields FROM remote_component_heads"
         ).fetchall()
+        profile = load_profile(conn)
         mountings: Counter[str] = Counter()
         sizes: Counter[str] = Counter()
         for raw in rows:
-            taxonomy = _taxonomy(raw)
+            taxonomy = _taxonomy(raw, profile)
             if category is not None and taxonomy.family != category:
                 continue
             if kind and taxonomy.kind != kind:

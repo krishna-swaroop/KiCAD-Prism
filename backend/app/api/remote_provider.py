@@ -7,7 +7,7 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from app.core.policy import supply_enabled
@@ -15,7 +15,12 @@ from app.core.roles import SUPPLY_READ_ROLES
 from app.api import remote_provider_models as models
 from app.api._helpers import preview_file_response
 from app.core.errors import value_errors_as
-from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
+from app.core.security import (
+    AuthenticatedUser,
+    require_admin,
+    require_remote_symbol_reader,
+    require_supply_tracker,
+)
 from app.services import provider_auth_service, provider_revisions
 from app.services.catalog.remote_taxonomy import classify_component
 from app.services.component_catalog_service import catalog_service
@@ -42,12 +47,20 @@ def _placement_query(representation_id: str, revision_id: str) -> str:
     return f"?{'&'.join(parameters)}" if parameters else ""
 
 
-def _component_payload(component: dict, origin: str, representation_id: str = "", revision_id: str = "") -> dict:
+def _component_payload(
+    component: dict,
+    origin: str,
+    representation_id: str = "",
+    revision_id: str = "",
+    *,
+    profile: dict | None = None,
+) -> dict:
     extra_fields = component.get("extra_fields") or {}
     taxonomy = classify_component(
         str(component.get("category") or ""),
         extra_fields,
         str(component.get("package_name") or ""),
+        profile=profile,
     )
     preview_map = {
         preview["kind"]: f"{origin}/api/remote-provider/previews/{preview['id']}"
@@ -471,6 +484,62 @@ async def list_facets(
 
 
 @router.get(
+    "/api/remote-provider/panel-layout",
+    summary="The workspace layout the Remote Symbol panel renders",
+)
+async def get_panel_layout(
+    user: AuthenticatedUser = Depends(require_remote_symbol_reader),
+):
+    _ = user
+    layout = await asyncio.to_thread(catalog_service.list_remote_panel_layout)
+    return JSONResponse(layout, headers={"Cache-Control": "private, no-cache"})
+
+
+@router.put(
+    "/api/remote-provider/panel-layout",
+    summary="Replace the Remote Symbol panel layout",
+)
+async def put_panel_layout(
+    layout: dict = Body(...),
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    try:
+        saved = await asyncio.to_thread(catalog_service.save_remote_panel_layout, layout)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.get(
+    "/api/remote-provider/taxonomy-profile",
+    summary="The field profile behind the panel's taxonomy",
+)
+async def get_taxonomy_profile(
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    profile = await asyncio.to_thread(catalog_service.remote_taxonomy_profile)
+    return JSONResponse(profile, headers={"Cache-Control": "no-store"})
+
+
+@router.put(
+    "/api/remote-provider/taxonomy-profile",
+    summary="Replace the field profile behind the panel's taxonomy",
+)
+async def put_taxonomy_profile(
+    profile: dict = Body(...),
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    try:
+        saved = await asyncio.to_thread(catalog_service.save_remote_taxonomy_profile, profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.get(
     "/api/remote-provider/components/{component_id}",
     response_model=models.ComponentDetail,
     summary="The released component, with the revisions placement may serve",
@@ -489,8 +558,11 @@ async def get_component(
         raise HTTPException(status_code=404, detail="Component not found")
     released = await asyncio.to_thread(provider_revisions.released_revisions, component_id)
     origin = _provider_origin(request)
+    profile = await asyncio.to_thread(catalog_service.remote_taxonomy_profile)
     with value_errors_as(400):
-        payload = _component_payload(component, origin, representation, revision)
+        payload = _component_payload(
+            component, origin, representation, revision, profile=profile
+        )
     await asyncio.to_thread(_attach_supply, [payload], user, origin, full=True)
     return {**payload, "released_revisions": released}
 

@@ -4,6 +4,7 @@
 
 import { ApiHttpError, apiErrorFrom } from "@/lib/api";
 import { loadAssetText, type AssetTextRequest } from "@/lib/ecad-renderer";
+import type { PanelLayout } from "@/lib/remote-symbol-layout";
 import { normalizePanelPageSize, PANEL_PAGE_SIZE } from "@/panel/lib/panel-page";
 
 export interface PanelComponent {
@@ -174,6 +175,9 @@ export interface PanelFacets {
   sizes: PanelCategoryKind[];
 }
 
+export type { PanelLayout, PanelLevel, PanelLevelMode } from "@/lib/remote-symbol-layout";
+export { DEFAULT_PANEL_LAYOUT } from "@/lib/remote-symbol-layout";
+
 export interface PanelFacetQuery {
   kind?: string;
   mounting?: string;
@@ -337,6 +341,10 @@ export async function getFacets(
   const params = new URLSearchParams({ category });
   if (kind) params.set("kind", kind);
   return panelFetch<PanelFacets>(`/api/remote-provider/facets?${params.toString()}`, signal);
+}
+
+export async function getPanelLayout(signal?: AbortSignal): Promise<PanelLayout> {
+  return panelFetch<PanelLayout>("/api/remote-provider/panel-layout", signal);
 }
 
 export async function getComponent(

@@ -10,6 +10,7 @@ import {
   searchComponents,
 } from "@/panel/lib/panel-api";
 import { emptyCategoryBrowse, emptyFinderView, type FinderViewState } from "@/panel/lib/view-state";
+import { DEFAULT_PANEL_LAYOUT } from "@/lib/remote-symbol-layout";
 
 import { CategoryListScreen } from "./CategoryListScreen";
 import { SymbolFinderScreen } from "./SymbolFinderScreen";
@@ -82,6 +83,8 @@ function CategoryHarness({
   return (
     <CategoryListScreen
       category="Parts"
+      kinds={[]}
+      layout={DEFAULT_PANEL_LAYOUT}
       viewState={view}
       onViewStateChange={setView}
       onBack={noop}

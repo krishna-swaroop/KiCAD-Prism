@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from app.services.catalog import remote_config
 from app.services.catalog.collaborators import build_catalog_collaborators
 from app.services.catalog.component_history import CatalogComponentHistoryReads
 from app.services.catalog.component_read_models import CatalogComponentReadModels
@@ -563,6 +564,30 @@ class ComponentCatalogDomainService:
         self.initialize()
         with self._connect() as conn:
             return self._remote_heads.list_facets(conn, category=category, kind=kind)
+
+    def list_remote_panel_layout(self) -> dict[str, Any]:
+        self.initialize()
+        with self._connect() as conn:
+            return remote_config.load_layout(conn)
+
+    def save_remote_panel_layout(self, layout: dict[str, Any]) -> dict[str, Any]:
+        self.initialize()
+        normalized = remote_config.validate_layout(layout)
+        with self._connect() as conn:
+            remote_config.save(conn, remote_config.LAYOUT_KEY, normalized)
+        return normalized
+
+    def remote_taxonomy_profile(self) -> dict[str, Any]:
+        self.initialize()
+        with self._connect() as conn:
+            return remote_config.load_profile(conn)
+
+    def save_remote_taxonomy_profile(self, profile: dict[str, Any]) -> dict[str, Any]:
+        self.initialize()
+        normalized = remote_config.validate_profile(profile)
+        with self._connect() as conn:
+            remote_config.save(conn, remote_config.PROFILE_KEY, normalized)
+        return normalized
 
     def remote_projection_version(self) -> str:
         self.initialize()

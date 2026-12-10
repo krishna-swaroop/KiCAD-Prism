@@ -7,7 +7,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
 import { partKeyValues } from "@/panel/lib/part-key-values";
-import type { PanelCategoryKind, PanelComponent, PanelFacets } from "@/panel/lib/panel-api";
+import type {
+  PanelCategoryKind,
+  PanelComponent,
+  PanelFacets,
+  PanelLayout,
+} from "@/panel/lib/panel-api";
 import {
   getComponentsByCategory,
   getFacets,
@@ -20,6 +25,8 @@ import type { CategoryBrowseState } from "@/panel/lib/view-state";
 
 interface CategoryListScreenProps {
   category: string;
+  kinds: PanelCategoryKind[];
+  layout: PanelLayout;
   viewState: CategoryBrowseState;
   onViewStateChange: React.Dispatch<React.SetStateAction<CategoryBrowseState>>;
   onBack: () => void;
@@ -30,6 +37,8 @@ interface CategoryListScreenProps {
 
 export function CategoryListScreen({
   category,
+  kinds,
+  layout,
   viewState,
   onViewStateChange,
   onBack,
@@ -113,7 +122,7 @@ export function CategoryListScreen({
 
   useEffect(() => () => loadMoreAbortRef.current?.abort(), []);
 
-  const setFilter = (key: "mounting" | "size", value: string) => {
+  const setFilter = (key: "kind" | "mounting" | "size", value: string) => {
     onViewStateChange((prev) => ({
       ...prev,
       [key]: value,
@@ -189,19 +198,30 @@ export function CategoryListScreen({
       </div>
 
       {/* Filters */}
-      {facets && (facets.mountings.length > 1 || facets.sizes.length > 1) ? (
+      {facets &&
+      ((layout.levels.kind.mode === "filter" && kinds.length > 1) ||
+        (layout.levels.mounting.mode === "filter" && facets.mountings.length > 1) ||
+        (layout.levels.size.mode === "filter" && facets.sizes.length > 1)) ? (
         <div className="flex flex-col gap-1.5 pb-1">
-          {facets.mountings.length > 1 ? (
+          {layout.levels.kind.mode === "filter" && kinds.length > 1 ? (
             <FilterRow
-              label="Mounting"
+              label={layout.levels.kind.label}
+              values={kinds}
+              selected={viewState.kind}
+              onSelect={(value) => setFilter("kind", value)}
+            />
+          ) : null}
+          {layout.levels.mounting.mode === "filter" && facets.mountings.length > 1 ? (
+            <FilterRow
+              label={layout.levels.mounting.label}
               values={facets.mountings}
               selected={viewState.mounting}
               onSelect={(value) => setFilter("mounting", value)}
             />
           ) : null}
-          {facets.sizes.length > 1 ? (
+          {layout.levels.size.mode === "filter" && facets.sizes.length > 1 ? (
             <FilterRow
-              label="Size"
+              label={layout.levels.size.label}
               values={facets.sizes}
               selected={viewState.size}
               onSelect={(value) => setFilter("size", value)}
