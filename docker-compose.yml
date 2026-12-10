@@ -1,3 +1,19 @@
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
+  args:
+    # Both must be passed together. Passing only the platform lets the
+    # Dockerfile's AMD64-only default digest be forced to another platform,
+    # which builds a mixed-architecture image that fails in confusing ways.
+    KICAD_BASE_IMAGE: ${KICAD_BASE_IMAGE:-kicad/kicad:10.0.4@sha256:ee71e88396f8563168eb1ef282cda9ff2670fe86a677c63dd78b35e3d464454c}
+    KICAD_BASE_PLATFORM: ${KICAD_BASE_PLATFORM:-linux/amd64}
+    PRISM_RELEASE: ${PRISM_RELEASE:-development}
+    PRISM_REVISION: ${PRISM_REVISION:-unknown}
+    PRISM_BUILD_DATE: ${PRISM_BUILD_DATE:-unknown}
+  # The pinned Simulation Studio engines are a private release (backend/Dockerfile).
+  secrets:
+    - prism_sim_release_token
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -20,21 +36,8 @@ services:
       retries: 20
 
   backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-      args:
-        # Both must be passed together. Passing only the platform lets the
-        # Dockerfile's AMD64-only default digest be forced to another platform,
-        # which builds a mixed-architecture image that fails in confusing ways.
-        KICAD_BASE_IMAGE: ${KICAD_BASE_IMAGE:-kicad/kicad:10.0.4@sha256:ee71e88396f8563168eb1ef282cda9ff2670fe86a677c63dd78b35e3d464454c}
-        KICAD_BASE_PLATFORM: ${KICAD_BASE_PLATFORM:-linux/amd64}
-        PRISM_RELEASE: ${PRISM_RELEASE:-development}
-        PRISM_REVISION: ${PRISM_REVISION:-unknown}
-        PRISM_BUILD_DATE: ${PRISM_BUILD_DATE:-unknown}
-      # The pinned Simulation Studio engines are a private release (backend/Dockerfile).
-      secrets:
-        - prism_sim_release_token
+    image: kicad-prism-backend:local
+    build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-backend
     # CPU/memory ceilings protect interactive API capacity from unbounded worker
@@ -168,18 +171,8 @@ services:
       --proxy-headers --forwarded-allow-ips="*"'
 
   catalog-worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-      args:
-        KICAD_BASE_IMAGE: ${KICAD_BASE_IMAGE:-kicad/kicad:10.0.4@sha256:ee71e88396f8563168eb1ef282cda9ff2670fe86a677c63dd78b35e3d464454c}
-        KICAD_BASE_PLATFORM: ${KICAD_BASE_PLATFORM:-linux/amd64}
-        PRISM_RELEASE: ${PRISM_RELEASE:-development}
-        PRISM_REVISION: ${PRISM_REVISION:-unknown}
-        PRISM_BUILD_DATE: ${PRISM_BUILD_DATE:-unknown}
-      # The pinned Simulation Studio engines are a private release (backend/Dockerfile).
-      secrets:
-        - prism_sim_release_token
+    image: kicad-prism-backend:local
+    build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-catalog-worker
     restart: unless-stopped
@@ -245,18 +238,8 @@ services:
       - catalog
 
   prism-worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-      args:
-        KICAD_BASE_IMAGE: ${KICAD_BASE_IMAGE:-kicad/kicad:10.0.4@sha256:ee71e88396f8563168eb1ef282cda9ff2670fe86a677c63dd78b35e3d464454c}
-        KICAD_BASE_PLATFORM: ${KICAD_BASE_PLATFORM:-linux/amd64}
-        PRISM_RELEASE: ${PRISM_RELEASE:-development}
-        PRISM_REVISION: ${PRISM_REVISION:-unknown}
-        PRISM_BUILD_DATE: ${PRISM_BUILD_DATE:-unknown}
-      # The pinned Simulation Studio engines are a private release (backend/Dockerfile).
-      secrets:
-        - prism_sim_release_token
+    image: kicad-prism-backend:local
+    build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-worker
     # Worker ceilings; pair with PRISM_*_CONCURRENCY slot caps in PostgreSQL.

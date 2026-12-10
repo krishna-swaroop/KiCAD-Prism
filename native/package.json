@@ -6,10 +6,6 @@
   "packageManager": "npm@11.6.2",
   "scripts": {
     "generate:contracts": "tsp compile src/tsp/kicad_monkey/main.tsp --config tspconfig.yaml",
-    "generate:python": "node scripts/generate-contract-bindings.mjs --python",
-    "generate:typescript": "node scripts/generate-contract-bindings.mjs --typescript",
-    "check:python-generation": "node scripts/generate-contract-bindings.mjs --python --check",
-    "check:typescript-generation": "node scripts/generate-contract-bindings.mjs --typescript --check && tsc --noEmit -p tsconfig.contracts.json",
     "check:typespec": "tsp compile src/tsp/kicad_monkey/main.tsp --config tspconfig.yaml --no-emit",
     "check:prism-contracts": "node scripts/contracts/build.mjs --check",
     "build:prism-contracts": "node scripts/contracts/build.mjs"
