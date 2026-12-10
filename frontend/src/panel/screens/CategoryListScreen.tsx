@@ -11,7 +11,9 @@ import type {
   PanelCategoryKind,
   PanelComponent,
   PanelFacets,
+  PanelFilterKey,
   PanelLayout,
+  PanelLevelDisplay,
 } from "@/panel/lib/panel-api";
 import {
   getComponentsByCategory,
@@ -172,6 +174,51 @@ export function CategoryListScreen({
 
   const components = viewState.name === category ? viewState.items : [];
 
+  const filterEntries: {
+    key: PanelFilterKey;
+    label: string;
+    values: PanelCategoryKind[];
+    selected: string;
+    display: PanelLevelDisplay;
+    onSelect: (value: string) => void;
+  }[] = [];
+  if (facets) {
+    for (const key of layout.order) {
+      if (key === "kind") {
+        if (layout.levels.kind.mode === "filter" && kinds.length > 1) {
+          filterEntries.push({
+            key,
+            label: layout.levels.kind.label,
+            values: kinds,
+            selected: viewState.kind,
+            display: "chips",
+            onSelect: (value) => setFilter("kind", value),
+          });
+        }
+      } else if (key === "mounting") {
+        if (layout.levels.mounting.mode === "filter" && facets.mountings.length > 1) {
+          filterEntries.push({
+            key,
+            label: layout.levels.mounting.label,
+            values: facets.mountings,
+            selected: viewState.mounting,
+            display: layout.levels.mounting.display,
+            onSelect: (value) => setFilter("mounting", value),
+          });
+        }
+      } else if (layout.levels.size.mode === "filter" && facets.sizes.length > 1) {
+        filterEntries.push({
+          key,
+          label: layout.levels.size.label,
+          values: facets.sizes,
+          selected: viewState.size,
+          display: layout.levels.size.display,
+          onSelect: (value) => setFilter("size", value),
+        });
+      }
+    }
+  }
+
   return (
     <div className="flex flex-col gap-2">
       {/* Header */}
@@ -198,35 +245,18 @@ export function CategoryListScreen({
       </div>
 
       {/* Filters */}
-      {facets &&
-      ((layout.levels.kind.mode === "filter" && kinds.length > 1) ||
-        (layout.levels.mounting.mode === "filter" && facets.mountings.length > 1) ||
-        (layout.levels.size.mode === "filter" && facets.sizes.length > 1)) ? (
+      {filterEntries.length > 0 ? (
         <div className="flex flex-col gap-1.5 pb-1">
-          {layout.levels.kind.mode === "filter" && kinds.length > 1 ? (
-            <FilterRow
-              label={layout.levels.kind.label}
-              values={kinds}
-              selected={viewState.kind}
-              onSelect={(value) => setFilter("kind", value)}
+          {filterEntries.map((entry) => (
+            <FacetFilter
+              key={entry.key}
+              label={entry.label}
+              values={entry.values}
+              selected={entry.selected}
+              display={entry.display}
+              onSelect={entry.onSelect}
             />
-          ) : null}
-          {layout.levels.mounting.mode === "filter" && facets.mountings.length > 1 ? (
-            <FilterRow
-              label={layout.levels.mounting.label}
-              values={facets.mountings}
-              selected={viewState.mounting}
-              onSelect={(value) => setFilter("mounting", value)}
-            />
-          ) : null}
-          {layout.levels.size.mode === "filter" && facets.sizes.length > 1 ? (
-            <FilterRow
-              label={layout.levels.size.label}
-              values={facets.sizes}
-              selected={viewState.size}
-              onSelect={(value) => setFilter("size", value)}
-            />
-          ) : null}
+          ))}
         </div>
       ) : null}
 
@@ -296,6 +326,46 @@ export function CategoryListScreen({
         </div>
       )}
     </div>
+  );
+}
+
+function FacetFilter({
+  label,
+  values,
+  selected,
+  display,
+  onSelect,
+}: {
+  label: string;
+  values: PanelCategoryKind[];
+  selected: string;
+  display: PanelLevelDisplay;
+  onSelect: (value: string) => void;
+}) {
+  if (display === "select") {
+    return (
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+          {label}
+        </span>
+        <select
+          value={selected}
+          onChange={(event) => onSelect(event.target.value)}
+          aria-label={label}
+          className="min-w-0 flex-1 rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[10px] text-foreground"
+        >
+          <option value="">All</option>
+          {values.map((value) => (
+            <option key={value.name} value={value.name}>
+              {value.name} ({value.count})
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+  return (
+    <FilterRow label={label} values={values} selected={selected} onSelect={onSelect} />
   );
 }
 

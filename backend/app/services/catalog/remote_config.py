@@ -2,7 +2,7 @@
 
 Two small documents live in ``catalog_meta``:
 
-- ``remote_panel_layout`` — which levels are browse screens, filters or hidden.
+- ``remote_panel_layout`` — presets, level modes, labels, displays and order.
 - ``remote_taxonomy_profile`` — the field mapping used by ``remote_taxonomy``.
 
 Both are edited from Settings → Workspace → Remote Symbol. A missing or invalid
@@ -27,14 +27,38 @@ LEVEL_MODES: dict[str, frozenset[str]] = {
     "size": frozenset({"filter", "off"}),
 }
 
-DEFAULT_LAYOUT: dict[str, Any] = {
-    "version": 1,
-    "levels": {
-        "family": {"mode": "browse", "label": "Category"},
-        "kind": {"mode": "browse", "label": "Kind"},
-        "mounting": {"mode": "filter", "label": "Mounting"},
-        "size": {"mode": "filter", "label": "Size"},
+LEVEL_DISPLAYS: dict[str, frozenset[str]] = {
+    "family": frozenset({"list"}),
+    "kind": frozenset({"list"}),
+    "mounting": frozenset({"chips", "select"}),
+    "size": frozenset({"chips", "select"}),
+}
+
+DEFAULT_LEVELS: dict[str, dict[str, Any]] = {
+    "family": {"mode": "browse", "label": "Category", "display": "list"},
+    "kind": {
+        "mode": "browse",
+        "label": "Kind",
+        "display": "list",
+        "show_counts": True,
+        "sort": "count",
     },
+    "mounting": {"mode": "filter", "label": "Mounting", "display": "chips"},
+    "size": {"mode": "filter", "label": "Size", "display": "chips"},
+}
+
+FILTER_ORDER = ["kind", "mounting", "size"]
+
+DEFAULT_LAYOUT: dict[str, Any] = {
+    "version": 2,
+    "levels": DEFAULT_LEVELS,
+    "order": FILTER_ORDER,
+}
+
+DEFAULT_DOC: dict[str, Any] = {
+    "version": 2,
+    "active": "Default",
+    "presets": [{"name": "Default", "layout": DEFAULT_LAYOUT}],
 }
 
 
@@ -49,25 +73,75 @@ def _read(conn: Any, key: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _normalize_layout(raw: dict[str, Any] | None) -> dict[str, Any]:
-    levels = raw.get("levels") if isinstance(raw, dict) else None
-    result: dict[str, Any] = {"version": 1, "levels": {}}
-    for key, default in DEFAULT_LAYOUT["levels"].items():
-        item = levels.get(key) if isinstance(levels, dict) else None
-        mode = item.get("mode") if isinstance(item, dict) else None
-        label = item.get("label") if isinstance(item, dict) else None
-        result["levels"][key] = {
-            "mode": mode if mode in LEVEL_MODES[key] else default["mode"],
-            "label": str(label or default["label"]).strip()[:40] or default["label"],
-        }
+def _normalize_level(key: str, raw: Any) -> dict[str, Any]:
+    default = DEFAULT_LEVELS[key]
+    item = raw if isinstance(raw, dict) else {}
+    mode = item.get("mode")
+    display = item.get("display")
+    result: dict[str, Any] = {
+        "mode": mode if mode in LEVEL_MODES[key] else default["mode"],
+        "label": str(item.get("label") or default["label"]).strip()[:40] or default["label"],
+        "display": display if display in LEVEL_DISPLAYS[key] else default["display"],
+    }
+    if key == "kind":
+        result["show_counts"] = bool(item.get("show_counts", default["show_counts"]))
+        sort = item.get("sort")
+        result["sort"] = sort if sort in {"name", "count"} else default["sort"]
     return result
 
 
+def _normalize_order(raw: Any) -> list[str]:
+    values = raw if isinstance(raw, list) else []
+    order = [value for value in values if value in FILTER_ORDER]
+    for value in FILTER_ORDER:
+        if value not in order:
+            order.append(value)
+    return order
+
+
+def normalize_layout(raw: Any) -> dict[str, Any]:
+    data = raw if isinstance(raw, dict) else {}
+    levels = data.get("levels") if isinstance(data.get("levels"), dict) else {}
+    return {
+        "version": 2,
+        "levels": {key: _normalize_level(key, levels.get(key)) for key in DEFAULT_LEVELS},
+        "order": _normalize_order(data.get("order")),
+    }
+
+
+def normalize_layout_doc(raw: Any) -> dict[str, Any]:
+    data = raw if isinstance(raw, dict) else {}
+    presets = data.get("presets")
+    if not isinstance(presets, list):
+        return {
+            "version": 2,
+            "active": "Default",
+            "presets": [{"name": "Default", "layout": normalize_layout(data)}],
+        }
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in presets:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()[:40]
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        normalized.append({"name": name, "layout": normalize_layout(item.get("layout"))})
+    if not normalized:
+        normalized = [{"name": "Default", "layout": normalize_layout(DEFAULT_LAYOUT)}]
+    active = str(data.get("active") or "").strip()
+    if active not in seen:
+        active = normalized[0]["name"]
+    return {"version": 2, "active": active, "presets": normalized}
+
+
 def load_layout(conn: Any) -> dict[str, Any]:
-    return _normalize_layout(_read(conn, LAYOUT_KEY))
+    return normalize_layout_doc(_read(conn, LAYOUT_KEY))
 
 
 def validate_layout(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate one layout (not the preset document)."""
     if not isinstance(raw, dict) or not isinstance(raw.get("levels"), dict):
         raise ValueError("The layout must have a levels object.")
     for key, allowed in LEVEL_MODES.items():
@@ -75,10 +149,35 @@ def validate_layout(raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item, dict):
             raise ValueError(f"Missing layout level: {key}.")
         if item.get("mode") not in allowed:
-            raise ValueError(
-                f"Unsupported mode for {key}: {item.get('mode')!r}."
-            )
-    return _normalize_layout(raw)
+            raise ValueError(f"Unsupported mode for {key}: {item.get('mode')!r}.")
+        if key in {"mounting", "size"} and item.get("display") not in LEVEL_DISPLAYS[key]:
+            raise ValueError(f"Unsupported display for {key}: {item.get('display')!r}.")
+    return normalize_layout(raw)
+
+
+def validate_layout_doc(raw: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(raw, dict) and "presets" not in raw and "levels" in raw:
+        return normalize_layout_doc(raw)
+    if not isinstance(raw, dict) or not isinstance(raw.get("presets"), list):
+        raise ValueError("The layout document must have a presets list.")
+    presets = raw["presets"]
+    if not presets:
+        raise ValueError("At least one preset is required.")
+    names: set[str] = set()
+    for item in presets:
+        if not isinstance(item, dict):
+            raise ValueError("Every preset must be an object.")
+        name = str(item.get("name") or "").strip()
+        if not name:
+            raise ValueError("Every preset needs a name.")
+        if name in names:
+            raise ValueError(f"Duplicate preset name: {name}.")
+        names.add(name)
+        validate_layout(item.get("layout"))
+    active = str(raw.get("active") or "").strip()
+    if active not in names:
+        raise ValueError("The active preset must be one of the presets.")
+    return normalize_layout_doc(raw)
 
 
 def load_profile(conn: Any) -> dict[str, Any]:
@@ -102,13 +201,18 @@ def save(conn: Any, key: str, value: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "DEFAULT_DOC",
     "DEFAULT_LAYOUT",
     "LAYOUT_KEY",
+    "LEVEL_DISPLAYS",
     "LEVEL_MODES",
     "PROFILE_KEY",
     "load_layout",
     "load_profile",
+    "normalize_layout",
+    "normalize_layout_doc",
     "save",
     "validate_layout",
+    "validate_layout_doc",
     "validate_profile",
 ]

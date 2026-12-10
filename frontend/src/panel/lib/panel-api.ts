@@ -4,7 +4,7 @@
 
 import { ApiHttpError, apiErrorFrom } from "@/lib/api";
 import { loadAssetText, type AssetTextRequest } from "@/lib/ecad-renderer";
-import type { PanelLayout } from "@/lib/remote-symbol-layout";
+import type { PanelLayoutDocument } from "@/lib/remote-symbol-layout";
 import { normalizePanelPageSize, PANEL_PAGE_SIZE } from "@/panel/lib/panel-page";
 
 export interface PanelComponent {
@@ -175,8 +175,19 @@ export interface PanelFacets {
   sizes: PanelCategoryKind[];
 }
 
-export type { PanelLayout, PanelLevel, PanelLevelMode } from "@/lib/remote-symbol-layout";
-export { DEFAULT_PANEL_LAYOUT } from "@/lib/remote-symbol-layout";
+export type {
+  PanelFilterKey,
+  PanelLayout,
+  PanelLayoutDocument,
+  PanelLevel,
+  PanelLevelDisplay,
+  PanelLevelMode,
+  PanelPreset,
+} from "@/lib/remote-symbol-layout";
+export {
+  DEFAULT_PANEL_LAYOUT,
+  DEFAULT_PANEL_LAYOUT_DOC,
+} from "@/lib/remote-symbol-layout";
 
 export interface PanelFacetQuery {
   kind?: string;
@@ -343,8 +354,8 @@ export async function getFacets(
   return panelFetch<PanelFacets>(`/api/remote-provider/facets?${params.toString()}`, signal);
 }
 
-export async function getPanelLayout(signal?: AbortSignal): Promise<PanelLayout> {
-  return panelFetch<PanelLayout>("/api/remote-provider/panel-layout", signal);
+export async function getPanelLayout(signal?: AbortSignal): Promise<PanelLayoutDocument> {
+  return panelFetch<PanelLayoutDocument>("/api/remote-provider/panel-layout", signal);
 }
 
 export async function getComponent(

@@ -13,6 +13,7 @@ import {
 } from "@/panel/lib/kicad-bridge";
 import {
   DEFAULT_PANEL_LAYOUT,
+  DEFAULT_PANEL_LAYOUT_DOC,
   getCategories,
   getPanelLayout,
   isAuthError,
@@ -23,6 +24,8 @@ import type {
   PanelCategoryKind,
   PanelComponent,
   PanelLayout,
+  PanelLayoutDocument,
+  PanelPreset,
 } from "@/panel/lib/panel-api";
 import { appendPanelLog, emptyPanelLog } from "@/panel/lib/panel-log";
 import {
@@ -95,7 +98,21 @@ export function PanelApp() {
   const [categoryView, setCategoryView] = useState<CategoryBrowseState>(
     () => emptyCategoryBrowse(""),
   );
-  const [layout, setLayout] = useState<PanelLayout>(DEFAULT_PANEL_LAYOUT);
+  const [layoutDoc, setLayoutDoc] = useState<PanelLayoutDocument>(
+    DEFAULT_PANEL_LAYOUT_DOC,
+  );
+  const [presetName, setPresetName] = useState<string>(() => {
+    try {
+      return localStorage.getItem("prism.remoteSymbol.preset") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const activePreset: PanelPreset | undefined =
+    layoutDoc.presets.find((preset) => preset.name === presetName) ??
+    layoutDoc.presets.find((preset) => preset.name === layoutDoc.active) ??
+    layoutDoc.presets[0];
+  const layout: PanelLayout = activePreset?.layout ?? DEFAULT_PANEL_LAYOUT;
   const [log, setLog] = useState(emptyPanelLog);
   const [sessionReady, setSessionReady] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
@@ -115,7 +132,9 @@ export function PanelApp() {
       if (signal?.aborted) return;
       getPanelLayout(signal)
         .then((next) => {
-          if (!signal?.aborted) setLayout(next);
+          if (signal?.aborted) return;
+          setLayoutDoc(next);
+          setPresetName((current) => current || next.active);
         })
         .catch(() => undefined);
       appendLog("Session authenticated — entering finder.");
@@ -231,6 +250,14 @@ export function PanelApp() {
 
   const goToFinder = useCallback(() => setScreen({ kind: "finder" }), []);
   const goToLogin = useCallback(() => setScreen({ kind: "login" }), []);
+  const selectPreset = useCallback((name: string) => {
+    setPresetName(name);
+    try {
+      localStorage.setItem("prism.remoteSymbol.preset", name);
+    } catch {
+      // A webview may refuse storage; the in-memory choice still applies.
+    }
+  }, []);
 
   const goToCategory = useCallback(
     (cat: PanelCategory) => {
@@ -373,14 +400,20 @@ export function PanelApp() {
             onSelectComponent={goToDetailFromFinder}
             onAuthRequired={goToLogin}
             appendLog={appendLog}
+            presets={layoutDoc.presets}
+            presetName={activePreset?.name ?? ""}
+            onSelectPreset={selectPreset}
           />
         )}
 
         {screen.kind === "kinds" && (
           <KindListScreen
             category={screen.category}
+            label={layout.levels.kind.label}
             kinds={screen.kinds}
             total={screen.total}
+            showCounts={layout.levels.kind.show_counts !== false}
+            sort={layout.levels.kind.sort ?? "count"}
             onBack={goToFinder}
             onSelectKind={goToKind}
           />

@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
 import { partKeyValues } from "@/panel/lib/part-key-values";
-import type { PanelCategory, PanelComponent } from "@/panel/lib/panel-api";
+import type { PanelCategory, PanelComponent, PanelPreset } from "@/panel/lib/panel-api";
 import {
   getCategories,
   searchComponents,
@@ -27,6 +27,9 @@ interface SymbolFinderScreenProps {
   onSelectComponent: (component: PanelComponent) => void;
   onAuthRequired: () => void;
   appendLog: (msg: string) => void;
+  presets: PanelPreset[];
+  presetName: string;
+  onSelectPreset: (name: string) => void;
 }
 
 const CATEGORY_ICONS: Record<string, string> = {
@@ -52,6 +55,9 @@ export function SymbolFinderScreen({
   onSelectComponent,
   onAuthRequired,
   appendLog,
+  presets,
+  presetName,
+  onSelectPreset,
 }: SymbolFinderScreenProps) {
   const { query, fetchedQuery, search } = viewState;
   const setQuery = useCallback(
@@ -224,6 +230,25 @@ export function SymbolFinderScreen({
       {/* Category Grid (shown when not searching) */}
       {!isSearching && (
         <div className="flex flex-col gap-0.5">
+          {presets.length > 1 ? (
+            <div className="flex items-center gap-2 px-1 pb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Preset
+              </span>
+              <select
+                value={presetName}
+                onChange={(event) => onSelectPreset(event.target.value)}
+                aria-label="Panel preset"
+                className="min-w-0 flex-1 rounded border border-border bg-secondary/50 px-1.5 py-0.5 text-[10px] text-foreground"
+              >
+                {presets.map((preset) => (
+                  <option key={preset.name} value={preset.name}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
             Categories
           </p>

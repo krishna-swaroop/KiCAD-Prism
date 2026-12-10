@@ -6,8 +6,11 @@ import type { PanelCategoryKind } from "@/panel/lib/panel-api";
 
 interface KindListScreenProps {
   category: string;
+  label: string;
   kinds: PanelCategoryKind[];
   total: number;
+  showCounts: boolean;
+  sort: "name" | "count";
   onBack: () => void;
   onSelectKind: (kind: string) => void;
 }
@@ -15,11 +18,19 @@ interface KindListScreenProps {
 /** The second level of the panel's key: a family opens its kinds. */
 export function KindListScreen({
   category,
+  label,
   kinds,
   total,
+  showCounts,
+  sort,
   onBack,
   onSelectKind,
 }: KindListScreenProps) {
+  const ordered = [...kinds].sort((left, right) =>
+    sort === "name"
+      ? left.name.localeCompare(right.name)
+      : right.count - left.count || left.name.localeCompare(right.name),
+  );
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 pb-1">
@@ -34,12 +45,14 @@ export function KindListScreen({
         </Button>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{category}</h2>
-          <p className="text-[10px] text-muted-foreground">{total} parts · choose a kind</p>
+          <p className="text-[10px] text-muted-foreground">
+            {total} parts · choose a {label.toLowerCase()}
+          </p>
         </div>
       </div>
 
       <div className="flex flex-col gap-0.5">
-        {kinds.map((kind) => (
+        {ordered.map((kind) => (
           <button
             key={kind.name}
             onClick={() => onSelectKind(kind.name)}
@@ -48,9 +61,11 @@ export function KindListScreen({
             <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
               {kind.name}
             </span>
-            <Badge variant="secondary" className="text-[10px]">
-              {kind.count}
-            </Badge>
+            {showCounts ? (
+              <Badge variant="secondary" className="text-[10px]">
+                {kind.count}
+              </Badge>
+            ) : null}
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5" />
           </button>
         ))}
@@ -62,9 +77,11 @@ export function KindListScreen({
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
             All {category.toLowerCase()}
           </span>
-          <Badge variant="secondary" className="text-[10px]">
-            {total}
-          </Badge>
+          {showCounts ? (
+            <Badge variant="secondary" className="text-[10px]">
+              {total}
+            </Badge>
+          ) : null}
           <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
         </button>
       </div>

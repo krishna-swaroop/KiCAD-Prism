@@ -572,7 +572,7 @@ class ComponentCatalogDomainService:
 
     def save_remote_panel_layout(self, layout: dict[str, Any]) -> dict[str, Any]:
         self.initialize()
-        normalized = remote_config.validate_layout(layout)
+        normalized = remote_config.validate_layout_doc(layout)
         with self._connect() as conn:
             remote_config.save(conn, remote_config.LAYOUT_KEY, normalized)
         return normalized

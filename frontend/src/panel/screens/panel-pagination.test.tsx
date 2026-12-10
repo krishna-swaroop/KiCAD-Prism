@@ -105,6 +105,9 @@ function FinderHarness({ initial = emptyFinderView() }: { initial?: FinderViewSt
       onSelectComponent={noop}
       onAuthRequired={noop}
       appendLog={noop}
+      presets={[]}
+      presetName=""
+      onSelectPreset={noop}
     />
   );
 }
@@ -378,6 +381,9 @@ describe("search cancellation", () => {
         onSelectComponent={noop}
         onAuthRequired={noop}
         appendLog={noop}
+        presets={[]}
+        presetName=""
+        onSelectPreset={noop}
       />,
     );
     await waitFor(() => expect(searchComponents).toHaveBeenCalledTimes(1));
@@ -479,6 +485,9 @@ describe("search cancellation", () => {
         onSelectComponent={noop}
         onAuthRequired={noop}
         appendLog={noop}
+        presets={[]}
+        presetName=""
+        onSelectPreset={noop}
       />,
     );
 
