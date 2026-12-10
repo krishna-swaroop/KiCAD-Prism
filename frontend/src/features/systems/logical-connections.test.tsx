@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { realizeLogicalOps, type SystemDocument, type SystemRecord, type SystemView, type ViewConnection } from "./api";
+import { sheetGeometry } from "./sheet/geometry";
 import { SystemProperties } from "./system-properties";
+import { SystemSheet } from "./system-sheet";
 
 function logicalConnection(overrides: Partial<ViewConnection> = {}): ViewConnection {
   return {
@@ -118,5 +120,125 @@ describe("SystemProperties logical connection", () => {
         requirements: expect.objectContaining({ signalClass: "SpaceWire", shielded: true, twistedPair: true }),
       }),
     ]);
+  });
+});
+
+describe("SystemSheet logical wire selection", () => {
+  const OriginalResizeObserver = globalThis.ResizeObserver;
+
+  afterEach(() => {
+    globalThis.ResizeObserver = OriginalResizeObserver;
+  });
+
+  it("keeps a logical connection selected after pointerUp and deselects on empty background click", () => {
+    let resizeCb: ResizeObserverCallback | null = null;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const conn = logicalConnection({ a: { occ: "obc", conn: "J1" }, b: { occ: "eps", conn: "J2" } });
+    const record: SystemRecord = {
+      id: "sys1",
+      name: "Flight",
+      folderId: null,
+      revision: 3,
+      etag: "e3",
+      document: {
+        layout: { obc: { x: 25.4, y: 50.8 }, eps: { x: 152.4, y: 76.2 } },
+        connections: [{ id: "link1", kind: "logical", a: conn.a, b: conn.b }],
+      },
+    };
+    const view: SystemView = {
+      systemId: "sys1",
+      revision: 3,
+      status: "ready",
+      retryAfterSeconds: null,
+      occurrences: [
+        {
+          id: "obc", name: "OBC", kind: "board", status: "ready", source: { projectId: "obc", commit: "abcdef0" },
+          connectors: [{ name: "J1", mpn: null, mount: "board", pinCount: 2, part: null, pins: [] }],
+        },
+        {
+          id: "eps", name: "EPS", kind: "board", status: "ready", source: { projectId: "eps", commit: "1234567" },
+          connectors: [{ name: "J2", mpn: null, mount: "board", pinCount: 2, part: null, pins: [] }],
+        },
+      ],
+      connections: [conn],
+      findings: [],
+      counts: {},
+    };
+
+    const g = sheetGeometry(record.document, view);
+    const wire = g.wires[0];
+    expect(wire.id).toBe("link1");
+    // Pick a point on a horizontal run of the logical wire (away from the vertical turn handle).
+    const horizIdx = wire.points.findIndex((p, i) => i > 0 && p.y === wire.points[i - 1].y && Math.abs(p.x - wire.points[i - 1].x) > 4);
+    expect(horizIdx).toBeGreaterThan(0);
+    const wirePt = {
+      x: (wire.points[horizIdx - 1].x + wire.points[horizIdx].x) / 2,
+      y: wire.points[horizIdx].y,
+    };
+
+    const onSelect = vi.fn();
+    render(
+      <SystemSheet
+        record={record}
+        view={view}
+        selected={null}
+        onSelect={onSelect}
+        tool="select"
+        canEdit
+        onPlace={null}
+        onMove={vi.fn()}
+        onResize={vi.fn()}
+        onReshape={vi.fn()}
+        onMate={vi.fn()}
+        onLink={vi.fn()}
+        onUnfold={vi.fn()}
+        onGroup={vi.fn(async () => true)}
+        onSetSubportPins={vi.fn()}
+        onExport={vi.fn(async () => true)}
+        findOpen={false}
+        onFindOpenChange={vi.fn()}
+        fitRequest={0}
+      />,
+    );
+
+    const host = screen.getByTestId("system-sheet");
+    const width = 840;
+    const height = 594;
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, right: width, bottom: height, width, height, x: 0, y: 0, toJSON: () => ({}) });
+    host.setPointerCapture = vi.fn();
+    act(() => {
+      resizeCb?.([{ contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver);
+    });
+
+    const zoom = Math.min(width / g.page.w, height / g.page.h) * 0.95;
+    const cx = g.page.w / 2;
+    const cy = g.page.h / 2;
+    const toClient = (pt: { x: number; y: number }) => ({
+      clientX: (pt.x - cx) * zoom + width / 2,
+      clientY: (pt.y - cy) * zoom + height / 2,
+    });
+
+    const dispatchPointer = (type: "pointerdown" | "pointerup", pt: { clientX: number; clientY: number }) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...pt });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      fireEvent(host, event);
+    };
+
+    const wireClient = toClient(wirePt);
+    dispatchPointer("pointerdown", wireClient);
+    dispatchPointer("pointerup", wireClient);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenLastCalledWith("link1");
+
+    const emptyClient = toClient({ x: g.page.w - 20, y: g.page.h - 20 });
+    dispatchPointer("pointerdown", emptyClient);
+    dispatchPointer("pointerup", emptyClient);
+    expect(onSelect).toHaveBeenLastCalledWith(null);
   });
 });

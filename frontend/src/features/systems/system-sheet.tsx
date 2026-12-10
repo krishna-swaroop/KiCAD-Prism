@@ -36,7 +36,7 @@ const MAX_ZOOM = 80;
 const CLICK_SLOP = 4;
 
 type Gesture =
-  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean }
+  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean; clearOnClick: boolean }
   | ItemGesture
   | WireGesture;
 
@@ -371,7 +371,7 @@ export function SystemSheet(props: SystemSheetProps) {
     event.currentTarget.setPointerCapture(event.pointerId);
     const screen = { x: event.clientX, y: event.clientY };
     if (event.button !== 0) {
-      gesture.current = { kind: "pan", from: screen, camera, moved: true };
+      gesture.current = { kind: "pan", from: screen, camera, moved: true, clearOnClick: false };
       return;
     }
     if (tool === "add" && onPlace) {
@@ -433,7 +433,7 @@ export function SystemSheet(props: SystemSheetProps) {
       const pin = annotation ? null : pinAt(geometry, at);
       if (annotation || pin) {
         onSelect(annotation ?? connectorKey(pin!.occ, pin!.conn));
-        gesture.current = { kind: "pan", from: screen, camera, moved: true };
+        gesture.current = { kind: "pan", from: screen, camera, moved: false, clearOnClick: false };
         return;
       }
     }
@@ -454,7 +454,7 @@ export function SystemSheet(props: SystemSheetProps) {
     if (hit) onSelect(hit);
     gesture.current = item && canEdit
       ? { kind: "move", id: item.id, from: at, origin: { x: item.x, y: item.y }, moved: false }
-      : { kind: "pan", from: screen, camera, moved: false };
+      : { kind: "pan", from: screen, camera, moved: false, clearOnClick: hit === null };
   };
 
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -496,7 +496,7 @@ export function SystemSheet(props: SystemSheetProps) {
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
-    if (g.kind === "pan" && !g.moved && tool === "select") {
+    if (g.kind === "pan" && g.clearOnClick && !g.moved && tool === "select") {
       onSelect(null);
       grouping.clear();
     }
