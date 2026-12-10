@@ -482,3 +482,38 @@ describe("search cancellation", () => {
   });
 });
 
+describe("part description", () => {
+  it("shows a part's description under its identity in search results", async () => {
+    vi.mocked(getCategories).mockResolvedValue([]);
+    vi.mocked(searchComponents).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor",
+          description: "10K, 50V, 1%, 100mW",
+        }),
+      ]),
+    );
+
+    render(<FinderHarness initial={{ ...emptyFinderView(), query: "10K" }} />);
+
+    expect(await screen.findByText("10K, 50V, 1%, 100mW")).toBeInTheDocument();
+  });
+
+  it("shows a part's description in a category list", async () => {
+    vi.mocked(getComponentsByCategory).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor",
+          description: "10K, 50V, 1%, 100mW",
+        }),
+      ]),
+    );
+
+    render(<CategoryHarness />);
+
+    expect(await screen.findByText("10K, 50V, 1%, 100mW")).toBeInTheDocument();
+  });
+});
+

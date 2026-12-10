@@ -141,6 +141,7 @@ export function CategoryListScreen({
         <div className="flex flex-col gap-0.5">
           {components.map((comp) => {
             const local = primaryLocalSource(comp);
+            const detail = (comp.description || comp.summary || "").trim();
             return (
             <button
               key={comp.id}
@@ -154,6 +155,14 @@ export function CategoryListScreen({
                 <span className="block truncate text-[10px] text-muted-foreground">
                   {comp.manufacturer || "Unknown"} · {comp.package_name || "—"}
                 </span>
+                {detail && detail !== comp.name ? (
+                  <span
+                    className="block truncate text-[10px] text-muted-foreground/80"
+                    title={detail}
+                  >
+                    {detail}
+                  </span>
+                ) : null}
               </span>
               {comp.supply?.summary ? <SupplyDot summary={comp.supply.summary} /> : null}
               <StockBadge

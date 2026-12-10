@@ -285,6 +285,7 @@ export function SymbolFinderScreen({
               </p>
               {search.items.map((comp) => {
                 const local = primaryLocalSource(comp);
+                const detail = (comp.description || comp.summary || "").trim();
                 return (
                 <button
                   key={comp.id}
@@ -298,6 +299,14 @@ export function SymbolFinderScreen({
                     <span className="block truncate text-[10px] text-muted-foreground">
                       {comp.manufacturer || "Unknown"} · {comp.mpn || "—"} · {comp.package_name || "—"}
                     </span>
+                    {detail && detail !== comp.name ? (
+                      <span
+                        className="block truncate text-[10px] text-muted-foreground/80"
+                        title={detail}
+                      >
+                        {detail}
+                      </span>
+                    ) : null}
                   </span>
                   {comp.supply?.summary ? <SupplyDot summary={comp.supply.summary} /> : null}
                   <StockDot
