@@ -7,7 +7,7 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from app.core.policy import supply_enabled
@@ -15,8 +15,14 @@ from app.core.roles import SUPPLY_READ_ROLES
 from app.api import remote_provider_models as models
 from app.api._helpers import preview_file_response
 from app.core.errors import value_errors_as
-from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
+from app.core.security import (
+    AuthenticatedUser,
+    require_admin,
+    require_remote_symbol_reader,
+    require_supply_tracker,
+)
 from app.services import provider_auth_service, provider_revisions
+from app.services.catalog.remote_taxonomy import classify_component
 from app.services.component_catalog_service import catalog_service
 from app.services.public_url_service import resolve_public_base_url
 
@@ -41,7 +47,21 @@ def _placement_query(representation_id: str, revision_id: str) -> str:
     return f"?{'&'.join(parameters)}" if parameters else ""
 
 
-def _component_payload(component: dict, origin: str, representation_id: str = "", revision_id: str = "") -> dict:
+def _component_payload(
+    component: dict,
+    origin: str,
+    representation_id: str = "",
+    revision_id: str = "",
+    *,
+    profile: dict | None = None,
+) -> dict:
+    extra_fields = component.get("extra_fields") or {}
+    taxonomy = classify_component(
+        str(component.get("category") or ""),
+        extra_fields,
+        str(component.get("package_name") or ""),
+        profile=profile,
+    )
     preview_map = {
         preview["kind"]: f"{origin}/api/remote-provider/previews/{preview['id']}"
         for preview in component["previews"]
@@ -85,6 +105,11 @@ def _component_payload(component: dict, origin: str, representation_id: str = ""
         "manufacturer": component["manufacturer"],
         "mpn": component["mpn"],
         "description": component["description"],
+        "extra_fields": extra_fields,
+        "family": component.get("family") or taxonomy.family,
+        "kind": component.get("kind") or taxonomy.kind,
+        "mounting": component.get("mounting") or taxonomy.mounting,
+        "size": component.get("size") or taxonomy.size,
         "package_name": component["package_name"],
         "category": component["category"],
         "datasheet_url": component["datasheet_url"],
@@ -381,12 +406,25 @@ async def list_categories(
 async def components_by_category(
     request: Request,
     category: str = Query(...),
+    kind: str = Query(default=""),
+    mounting: str = Query(default=""),
+    size: str = Query(default=""),
+    filters: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     include_total: bool = Query(default=False),
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     _ = user
+    try:
+        parsed_filters = json.loads(filters) if filters else {}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="filters must be a JSON object") from exc
+    if not isinstance(parsed_filters, dict):
+        raise HTTPException(status_code=422, detail="filters must be a JSON object")
+    parsed_filters = {
+        str(key): str(value) for key, value in parsed_filters.items() if value
+    }
     version = await asyncio.to_thread(catalog_service.remote_projection_version)
     supply_version = await asyncio.to_thread(_supply_version, user)
     etag = _projection_etag(
@@ -394,6 +432,10 @@ async def components_by_category(
         supply=supply_version,
         endpoint="category",
         category=category,
+        kind=kind,
+        mounting=mounting,
+        size=size,
+        filters=filters,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -403,6 +445,10 @@ async def components_by_category(
     result = await asyncio.to_thread(
         catalog_service.list_remote_component_heads,
         category=category,
+        kind=kind or None,
+        mounting=mounting or None,
+        size=size or None,
+        filters=parsed_filters or None,
         page=page,
         page_size=page_size,
         include_total=include_total,
@@ -418,6 +464,110 @@ async def components_by_category(
         "pages": result["pages"],
         "page_size": result["page_size"],
     }, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+
+
+@router.get(
+    "/api/remote-provider/facets",
+    response_model=models.FacetList,
+    summary="List the mounting and size values inside a category and kind",
+)
+async def list_facets(
+    request: Request,
+    category: str = Query(default=""),
+    kind: str = Query(default=""),
+    user: AuthenticatedUser = Depends(require_remote_symbol_reader),
+):
+    _ = user
+    version = await asyncio.to_thread(catalog_service.remote_projection_version)
+    etag = _projection_etag(
+        version, endpoint="facets", category=category, kind=kind
+    )
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    result = await asyncio.to_thread(
+        catalog_service.list_remote_facets,
+        category=category or None,
+        kind=kind or None,
+    )
+    return JSONResponse(
+        {
+            "mountings": result["mountings"],
+            "sizes": result["sizes"],
+            "filters": result.get("filters", []),
+        },
+        headers={"ETag": etag, "Cache-Control": "private, no-cache"},
+    )
+
+
+@router.get(
+    "/api/remote-provider/panel-layout",
+    summary="The workspace layout the Remote Symbol panel renders",
+)
+async def get_panel_layout(
+    user: AuthenticatedUser = Depends(require_remote_symbol_reader),
+):
+    _ = user
+    layout = await asyncio.to_thread(
+        catalog_service.remote_panel_layout_for, user.role
+    )
+    return JSONResponse(layout, headers={"Cache-Control": "private, no-cache"})
+
+
+@router.put(
+    "/api/remote-provider/panel-layout",
+    summary="Replace the Remote Symbol panel layout",
+)
+async def put_panel_layout(
+    layout: dict = Body(...),
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    try:
+        saved = await asyncio.to_thread(catalog_service.save_remote_panel_layout, layout)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
+
+@router.get(
+    "/api/remote-provider/taxonomy-fields",
+    summary="Existing fields a custom panel filter may use",
+)
+async def get_taxonomy_fields(
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    fields = await asyncio.to_thread(catalog_service.list_remote_taxonomy_fields)
+    return JSONResponse({"fields": fields}, headers={"Cache-Control": "no-store"})
+
+
+@router.get(
+    "/api/remote-provider/taxonomy-profile",
+    summary="The field profile behind the panel's taxonomy",
+)
+async def get_taxonomy_profile(
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    profile = await asyncio.to_thread(catalog_service.remote_taxonomy_profile)
+    return JSONResponse(profile, headers={"Cache-Control": "no-store"})
+
+
+@router.put(
+    "/api/remote-provider/taxonomy-profile",
+    summary="Replace the field profile behind the panel's taxonomy",
+)
+async def put_taxonomy_profile(
+    profile: dict = Body(...),
+    user: AuthenticatedUser = Depends(require_admin),
+):
+    _ = user
+    try:
+        saved = await asyncio.to_thread(catalog_service.save_remote_taxonomy_profile, profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+
 
 @router.get(
     "/api/remote-provider/components/{component_id}",
@@ -438,8 +588,11 @@ async def get_component(
         raise HTTPException(status_code=404, detail="Component not found")
     released = await asyncio.to_thread(provider_revisions.released_revisions, component_id)
     origin = _provider_origin(request)
+    profile = await asyncio.to_thread(catalog_service.remote_taxonomy_profile)
     with value_errors_as(400):
-        payload = _component_payload(component, origin, representation, revision)
+        payload = _component_payload(
+            component, origin, representation, revision, profile=profile
+        )
     await asyncio.to_thread(_attach_supply, [payload], user, origin, full=True)
     return {**payload, "released_revisions": released}
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class WireModel(BaseModel):
@@ -34,6 +34,11 @@ class ComponentPayload(WireModel):
     manufacturer: str
     mpn: str
     description: str
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+    family: str = ""
+    kind: str = ""
+    mounting: str = ""
+    size: str = ""
     package_name: str
     category: str
     datasheet_url: str
@@ -72,13 +77,31 @@ class ComponentPage(WireModel):
     page_size: int
 
 
-class CategoryCount(WireModel):
+class CategoryKind(WireModel):
     name: str
     count: int
 
 
+class CategoryCount(WireModel):
+    name: str
+    count: int
+    kinds: list[CategoryKind] = Field(default_factory=list)
+
+
 class CategoryList(WireModel):
     categories: list[CategoryCount]
+
+
+class FacetGroup(WireModel):
+    key: str
+    label: str
+    values: list[CategoryKind]
+
+
+class FacetList(WireModel):
+    mountings: list[CategoryKind]
+    sizes: list[CategoryKind]
+    filters: list[FacetGroup] = Field(default_factory=list)
 
 
 class ManifestAsset(WireModel):

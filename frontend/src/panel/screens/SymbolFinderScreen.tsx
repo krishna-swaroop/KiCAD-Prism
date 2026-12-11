@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 
-import type { PanelCategory, PanelComponent } from "@/panel/lib/panel-api";
+import { partKeyValues } from "@/panel/lib/part-key-values";
+import type { PanelCategory, PanelComponent, PanelPreset } from "@/panel/lib/panel-api";
 import {
   getCategories,
   searchComponents,
@@ -22,10 +23,13 @@ import { SupplyDot } from "@/panel/screens/SupplyAvailability";
 interface SymbolFinderScreenProps {
   viewState: FinderViewState;
   onViewStateChange: React.Dispatch<React.SetStateAction<FinderViewState>>;
-  onSelectCategory: (category: string, total?: number | null) => void;
+  onSelectCategory: (category: PanelCategory) => void;
   onSelectComponent: (component: PanelComponent) => void;
   onAuthRequired: () => void;
   appendLog: (msg: string) => void;
+  presets: PanelPreset[];
+  presetName: string;
+  onSelectPreset: (name: string) => void;
 }
 
 const CATEGORY_ICONS: Record<string, string> = {
@@ -51,6 +55,9 @@ export function SymbolFinderScreen({
   onSelectComponent,
   onAuthRequired,
   appendLog,
+  presets,
+  presetName,
+  onSelectPreset,
 }: SymbolFinderScreenProps) {
   const { query, fetchedQuery, search } = viewState;
   const setQuery = useCallback(
@@ -223,6 +230,25 @@ export function SymbolFinderScreen({
       {/* Category Grid (shown when not searching) */}
       {!isSearching && (
         <div className="flex flex-col gap-0.5">
+          {presets.length > 1 ? (
+            <div className="flex items-center gap-2 px-1 pb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Preset
+              </span>
+              <select
+                value={presetName}
+                onChange={(event) => onSelectPreset(event.target.value)}
+                aria-label="Panel preset"
+                className="min-w-0 flex-1 rounded border border-border bg-secondary/50 px-1.5 py-0.5 text-[10px] text-foreground"
+              >
+                {presets.map((preset) => (
+                  <option key={preset.name} value={preset.name}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
             Categories
           </p>
@@ -240,7 +266,7 @@ export function SymbolFinderScreen({
             categories.map((cat) => (
               <button
                 key={cat.name}
-                onClick={() => onSelectCategory(cat.name, cat.count)}
+                onClick={() => onSelectCategory(cat)}
                 className="group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-secondary/60"
               >
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-secondary text-xs font-bold text-muted-foreground">
@@ -285,6 +311,8 @@ export function SymbolFinderScreen({
               </p>
               {search.items.map((comp) => {
                 const local = primaryLocalSource(comp);
+                const detail =
+                  partKeyValues(comp) || (comp.description || comp.summary || "").trim();
                 return (
                 <button
                   key={comp.id}
@@ -298,6 +326,14 @@ export function SymbolFinderScreen({
                     <span className="block truncate text-[10px] text-muted-foreground">
                       {comp.manufacturer || "Unknown"} · {comp.mpn || "—"} · {comp.package_name || "—"}
                     </span>
+                    {detail && detail !== comp.name ? (
+                      <span
+                        className="block truncate text-[10px] text-muted-foreground/80"
+                        title={detail}
+                      >
+                        {detail}
+                      </span>
+                    ) : null}
                   </span>
                   {comp.supply?.summary ? <SupplyDot summary={comp.supply.summary} /> : null}
                   <StockDot

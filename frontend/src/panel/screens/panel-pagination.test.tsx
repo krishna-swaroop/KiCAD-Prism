@@ -6,9 +6,11 @@ import type { PanelComponent, PanelPageResult } from "@/panel/lib/panel-api";
 import {
   getCategories,
   getComponentsByCategory,
+  getFacets,
   searchComponents,
 } from "@/panel/lib/panel-api";
 import { emptyCategoryBrowse, emptyFinderView, type FinderViewState } from "@/panel/lib/view-state";
+import { DEFAULT_PANEL_LAYOUT } from "@/lib/remote-symbol-layout";
 
 import { CategoryListScreen } from "./CategoryListScreen";
 import { SymbolFinderScreen } from "./SymbolFinderScreen";
@@ -17,6 +19,7 @@ vi.mock("@/panel/lib/panel-api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/panel/lib/panel-api")>(),
   getCategories: vi.fn(),
   getComponentsByCategory: vi.fn(),
+  getFacets: vi.fn(),
   searchComponents: vi.fn(),
 }));
 
@@ -80,6 +83,8 @@ function CategoryHarness({
   return (
     <CategoryListScreen
       category="Parts"
+      kinds={[]}
+      layout={DEFAULT_PANEL_LAYOUT}
       viewState={view}
       onViewStateChange={setView}
       onBack={noop}
@@ -100,6 +105,9 @@ function FinderHarness({ initial = emptyFinderView() }: { initial?: FinderViewSt
       onSelectComponent={noop}
       onAuthRequired={noop}
       appendLog={noop}
+      presets={[]}
+      presetName=""
+      onSelectPreset={noop}
     />
   );
 }
@@ -107,6 +115,8 @@ function FinderHarness({ initial = emptyFinderView() }: { initial?: FinderViewSt
 beforeEach(() => {
   vi.mocked(getCategories).mockReset();
   vi.mocked(getComponentsByCategory).mockReset();
+  vi.mocked(getFacets).mockReset();
+  vi.mocked(getFacets).mockResolvedValue({ mountings: [], sizes: [], filters: [] });
   vi.mocked(searchComponents).mockReset();
 });
 
@@ -151,6 +161,10 @@ describe("category pagination", () => {
       <CategoryHarness
         initial={{
           name: "Parts",
+          kind: "",
+          mounting: "",
+          size: "",
+          filters: {},
           items: [component({ id: "kept", name: "Kept part" })],
           page: 3,
           hasMore: true,
@@ -162,6 +176,32 @@ describe("category pagination", () => {
     expect(await screen.findByText("Kept part")).toBeInTheDocument();
     expect(screen.getByText("1 of 501 parts")).toBeInTheDocument();
     expect(getComponentsByCategory).not.toHaveBeenCalled();
+  });
+
+  it("narrows a category with a facet and re-requests the first page", async () => {
+    vi.mocked(getFacets).mockResolvedValue({
+      mountings: [
+        { name: "SMD", count: 2 },
+        { name: "THT", count: 1 },
+      ],
+      sizes: [],
+      filters: [],
+    });
+    vi.mocked(getComponentsByCategory).mockResolvedValue(
+      pageOf([component({ id: "smd", name: "SMD part" })]),
+    );
+
+    render(<CategoryHarness />);
+
+    expect(await screen.findByText("SMD part")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "SMD 2" }));
+
+    await waitFor(() =>
+      expect(getComponentsByCategory).toHaveBeenLastCalledWith(
+        "Parts",
+        expect.objectContaining({ mounting: "SMD", page: 1 }),
+      ),
+    );
   });
 
   it("ignores a cancelled first page", async () => {
@@ -343,6 +383,9 @@ describe("search cancellation", () => {
         onSelectComponent={noop}
         onAuthRequired={noop}
         appendLog={noop}
+        presets={[]}
+        presetName=""
+        onSelectPreset={noop}
       />,
     );
     await waitFor(() => expect(searchComponents).toHaveBeenCalledTimes(1));
@@ -444,6 +487,9 @@ describe("search cancellation", () => {
         onSelectComponent={noop}
         onAuthRequired={noop}
         appendLog={noop}
+        presets={[]}
+        presetName=""
+        onSelectPreset={noop}
       />,
     );
 
@@ -479,6 +525,64 @@ describe("search cancellation", () => {
     expect(await screen.findByText("Kept match")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /load more/i })).toBeInTheDocument();
     expect(searchComponents).not.toHaveBeenCalled();
+  });
+});
+
+describe("part description", () => {
+  it("shows a part's description under its identity in search results", async () => {
+    vi.mocked(getCategories).mockResolvedValue([]);
+    vi.mocked(searchComponents).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor",
+          description: "10K, 50V, 1%, 100mW",
+        }),
+      ]),
+    );
+
+    render(<FinderHarness initial={{ ...emptyFinderView(), query: "10K" }} />);
+
+    expect(await screen.findByText("10K, 50V, 1%, 100mW")).toBeInTheDocument();
+  });
+
+  it("shows a part's description in a category list", async () => {
+    vi.mocked(getComponentsByCategory).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor",
+          description: "10K, 50V, 1%, 100mW",
+        }),
+      ]),
+    );
+
+    render(<CategoryHarness />);
+
+    expect(await screen.findByText("10K, 50V, 1%, 100mW")).toBeInTheDocument();
+  });
+
+  it("prefers key values from custom fields over the description", async () => {
+    vi.mocked(getCategories).mockResolvedValue([]);
+    vi.mocked(searchComponents).mockResolvedValue(
+      pageOf([
+        component({
+          id: "resistor",
+          name: "10K resistor 0603",
+          description: "A general purpose resistor",
+          extra_fields: {
+            tolerance: "±1%",
+            power_dissipation_w: "0.1",
+            temp_max_c: "155",
+          },
+        }),
+      ]),
+    );
+
+    render(<FinderHarness initial={{ ...emptyFinderView(), query: "10K" }} />);
+
+    expect(await screen.findByText("±1% · 0.1W · 155°C")).toBeInTheDocument();
+    expect(screen.queryByText("A general purpose resistor")).not.toBeInTheDocument();
   });
 });
 

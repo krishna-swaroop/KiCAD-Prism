@@ -8,11 +8,13 @@ import { PartDetailScreen } from "./PartDetailScreen";
 import { inventoryWarnings } from "@/lib/inventory-presentation";
 import { getComponent, getComponentsByCategory, type PanelComponent, type PanelPageResult, type PanelSupplySource } from "@/panel/lib/panel-api";
 import { emptyCategoryBrowse } from "@/panel/lib/view-state";
+import { DEFAULT_PANEL_LAYOUT } from "@/lib/remote-symbol-layout";
 
 vi.mock("@/panel/lib/panel-api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/panel/lib/panel-api")>(),
   getComponent: vi.fn(),
   getComponentsByCategory: vi.fn(),
+  getFacets: vi.fn().mockResolvedValue({ mountings: [], sizes: [], filters: [] }),
 }));
 vi.mock("@/components/workspace/library-preview-inspector", () => ({
   LibraryPreviewPair: () => null,
@@ -48,6 +50,8 @@ function CategoryHarness() {
   return (
     <CategoryListScreen
       category="Parts"
+      kinds={[]}
+      layout={DEFAULT_PANEL_LAYOUT}
       viewState={view}
       onViewStateChange={setView}
       onBack={noop}

@@ -4,6 +4,7 @@
 
 import { ApiHttpError, apiErrorFrom } from "@/lib/api";
 import { loadAssetText, type AssetTextRequest } from "@/lib/ecad-renderer";
+import type { PanelLayoutDocument } from "@/lib/remote-symbol-layout";
 import { normalizePanelPageSize, PANEL_PAGE_SIZE } from "@/panel/lib/panel-page";
 
 export interface PanelComponent {
@@ -14,6 +15,15 @@ export interface PanelComponent {
   manufacturer: string;
   mpn: string;
   description: string;
+  /** Custom metadata fields. List rows pick a few for their key-value line. */
+  extra_fields?: Record<string, unknown>;
+  /** The derived taxonomy levels the panel browses. */
+  family?: string;
+  kind?: string;
+  mounting?: string;
+  size?: string;
+  /** Values of the workspace's custom filters. */
+  filter_values?: Record<string, string>;
   package_name: string;
   category: string;
   datasheet_url: string;
@@ -151,9 +161,48 @@ export interface PanelAsset {
   required: boolean;
 }
 
+export interface PanelCategoryKind {
+  name: string;
+  count: number;
+}
+
 export interface PanelCategory {
   name: string;
   count: number;
+  kinds?: PanelCategoryKind[];
+}
+
+export interface PanelFilterGroup {
+  key: string;
+  label: string;
+  values: PanelCategoryKind[];
+}
+
+export interface PanelFacets {
+  mountings: PanelCategoryKind[];
+  sizes: PanelCategoryKind[];
+  filters: PanelFilterGroup[];
+}
+
+export type {
+  PanelFilterDefinition,
+  PanelFilterKey,
+  PanelLayout,
+  PanelLayoutDocument,
+  PanelLevel,
+  PanelLevelDisplay,
+  PanelLevelMode,
+  PanelPreset,
+} from "@/lib/remote-symbol-layout";
+export {
+  DEFAULT_PANEL_LAYOUT,
+  DEFAULT_PANEL_LAYOUT_DOC,
+} from "@/lib/remote-symbol-layout";
+
+export interface PanelFacetQuery {
+  kind?: string;
+  mounting?: string;
+  size?: string;
 }
 
 /** The panel's transport error: the shared `ApiHttpError` (status 0 = network failure). */
@@ -246,6 +295,10 @@ export interface PanelPageQuery {
   signal?: AbortSignal;
 }
 
+export interface PanelCategoryQuery extends PanelPageQuery, PanelFacetQuery {
+  filters?: Record<string, string>;
+}
+
 function asPageResult(data: Partial<PanelPageResult>, fallbackPage: number, fallbackSize: number): PanelPageResult {
   return {
     items: data.items ?? [],
@@ -294,10 +347,30 @@ export async function getCategories(
 
 export async function getComponentsByCategory(
   category: string,
-  pageQuery: PanelPageQuery = {},
+  pageQuery: PanelCategoryQuery = {},
 ): Promise<PanelPageResult> {
   const params = new URLSearchParams({ category });
+  if (pageQuery.kind) params.set("kind", pageQuery.kind);
+  if (pageQuery.mounting) params.set("mounting", pageQuery.mounting);
+  if (pageQuery.size) params.set("size", pageQuery.size);
+  if (pageQuery.filters && Object.keys(pageQuery.filters).length > 0) {
+    params.set("filters", JSON.stringify(pageQuery.filters));
+  }
   return fetchComponentPage("/api/remote-provider/components-by-category", params, pageQuery);
+}
+
+export async function getFacets(
+  category: string,
+  kind = "",
+  signal?: AbortSignal,
+): Promise<PanelFacets> {
+  const params = new URLSearchParams({ category });
+  if (kind) params.set("kind", kind);
+  return panelFetch<PanelFacets>(`/api/remote-provider/facets?${params.toString()}`, signal);
+}
+
+export async function getPanelLayout(signal?: AbortSignal): Promise<PanelLayoutDocument> {
+  return panelFetch<PanelLayoutDocument>("/api/remote-provider/panel-layout", signal);
 }
 
 export async function getComponent(

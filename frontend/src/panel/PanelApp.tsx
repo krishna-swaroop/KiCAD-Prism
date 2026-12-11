@@ -11,8 +11,22 @@ import {
   setLogCallback,
   hasSession,
 } from "@/panel/lib/kicad-bridge";
-import { getCategories, isAuthError, setApiToken } from "@/panel/lib/panel-api";
-import type { PanelComponent } from "@/panel/lib/panel-api";
+import {
+  DEFAULT_PANEL_LAYOUT,
+  DEFAULT_PANEL_LAYOUT_DOC,
+  getCategories,
+  getPanelLayout,
+  isAuthError,
+  setApiToken,
+} from "@/panel/lib/panel-api";
+import type {
+  PanelCategory,
+  PanelCategoryKind,
+  PanelComponent,
+  PanelLayout,
+  PanelLayoutDocument,
+  PanelPreset,
+} from "@/panel/lib/panel-api";
 import { appendPanelLog, emptyPanelLog } from "@/panel/lib/panel-log";
 import {
   emptyCategoryBrowse,
@@ -22,18 +36,39 @@ import {
 
 import { PanelLoginScreen } from "@/panel/screens/PanelLoginScreen";
 import { SymbolFinderScreen } from "@/panel/screens/SymbolFinderScreen";
+import { KindListScreen } from "@/panel/screens/KindListScreen";
 import { CategoryListScreen } from "@/panel/screens/CategoryListScreen";
 import { PartDetailScreen } from "@/panel/screens/PartDetailScreen";
 
 type DetailReturnTarget =
   | { kind: "finder" }
-  | { kind: "category"; name: string };
+  | {
+      kind: "category";
+      name: string;
+      filterKind: string;
+      kinds: PanelCategoryKind[];
+      total: number;
+    };
+
+type CategoryScreen = {
+  kind: "category";
+  name: string;
+  filterKind: string;
+  kinds: PanelCategoryKind[];
+  total: number;
+};
 
 type Screen =
   | { kind: "checking" }
   | { kind: "login" }
   | { kind: "finder" }
-  | { kind: "category"; name: string }
+  | {
+      kind: "kinds";
+      category: string;
+      kinds: PanelCategoryKind[];
+      total: number;
+    }
+  | CategoryScreen
   | {
       kind: "detail";
       componentId: string;
@@ -63,6 +98,21 @@ export function PanelApp() {
   const [categoryView, setCategoryView] = useState<CategoryBrowseState>(
     () => emptyCategoryBrowse(""),
   );
+  const [layoutDoc, setLayoutDoc] = useState<PanelLayoutDocument>(
+    DEFAULT_PANEL_LAYOUT_DOC,
+  );
+  const [presetName, setPresetName] = useState<string>(() => {
+    try {
+      return localStorage.getItem("prism.remoteSymbol.preset") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const activePreset: PanelPreset | undefined =
+    layoutDoc.presets.find((preset) => preset.name === presetName) ??
+    layoutDoc.presets.find((preset) => preset.name === layoutDoc.active) ??
+    layoutDoc.presets[0];
+  const layout: PanelLayout = activePreset?.layout ?? DEFAULT_PANEL_LAYOUT;
   const [log, setLog] = useState(emptyPanelLog);
   const [sessionReady, setSessionReady] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
@@ -80,6 +130,13 @@ export function PanelApp() {
       // This succeeds if we have a valid cookie session or valid token.
       await getCategories(signal);
       if (signal?.aborted) return;
+      getPanelLayout(signal)
+        .then((next) => {
+          if (signal?.aborted) return;
+          setLayoutDoc(next);
+          setPresetName((current) => current || next.active);
+        })
+        .catch(() => undefined);
       appendLog("Session authenticated — entering finder.");
       const opened = componentOpened.current ? null : componentToOpen;
       componentOpened.current = true;
@@ -193,13 +250,77 @@ export function PanelApp() {
 
   const goToFinder = useCallback(() => setScreen({ kind: "finder" }), []);
   const goToLogin = useCallback(() => setScreen({ kind: "login" }), []);
-
-  const goToCategory = useCallback((name: string, total?: number | null) => {
-    setCategoryView((prev) =>
-      prev.name === name ? prev : emptyCategoryBrowse(name, total ?? null),
-    );
-    setScreen({ kind: "category", name });
+  const selectPreset = useCallback((name: string) => {
+    setPresetName(name);
+    try {
+      localStorage.setItem("prism.remoteSymbol.preset", name);
+    } catch {
+      // A webview may refuse storage; the in-memory choice still applies.
+    }
   }, []);
+
+  const goToCategory = useCallback(
+    (cat: PanelCategory) => {
+      const kinds = cat.kinds ?? [];
+      if (layout.levels.kind.mode === "browse" && kinds.length > 0) {
+        setScreen({
+          kind: "kinds",
+          category: cat.name,
+          kinds,
+          total: cat.count,
+        });
+        return;
+      }
+      setCategoryView((prev) =>
+        prev.name === cat.name && !prev.kind ? prev : emptyCategoryBrowse(cat.name, cat.count),
+      );
+      setScreen({
+        kind: "category",
+        name: cat.name,
+        filterKind: "",
+        kinds,
+        total: cat.count,
+      });
+    },
+    [layout.levels.kind.mode],
+  );
+
+  const goToKind = useCallback(
+    (kind: string) => {
+      if (screen.kind !== "kinds") return;
+      const total = kind
+        ? screen.kinds.find((item) => item.name === kind)?.count ?? screen.total
+        : screen.total;
+      setCategoryView(emptyCategoryBrowse(screen.category, total, { kind }));
+      setScreen({
+        kind: "category",
+        name: screen.category,
+        filterKind: kind,
+        kinds: screen.kinds,
+        total: screen.total,
+      });
+    },
+    [screen],
+  );
+
+  const goBackFromCategory = useCallback(() => {
+    setScreen((current) => {
+      if (current.kind !== "category") return current;
+      if (
+        layout.levels.kind.mode === "browse" &&
+        current.filterKind &&
+        current.kinds.length > 0
+      ) {
+        return {
+          kind: "kinds",
+          category: current.name,
+          kinds: current.kinds,
+          total: current.total,
+        };
+      }
+      return { kind: "finder" };
+    });
+  }, [layout.levels.kind.mode]);
 
   const goToDetailFromFinder = useCallback((comp: PanelComponent) => {
     setScreen({
@@ -217,7 +338,13 @@ export function PanelApp() {
         kind: "detail",
         componentId: comp.id,
         prefetched: comp,
-        returnTo: { kind: "category", name: screen.name },
+        returnTo: {
+          kind: "category",
+          name: screen.name,
+          filterKind: screen.filterKind,
+          kinds: screen.kinds,
+          total: screen.total,
+        },
       });
     },
     [screen]
@@ -228,7 +355,13 @@ export function PanelApp() {
       if (current.kind !== "detail") return current;
       const { returnTo } = current;
       if (returnTo.kind === "category") {
-        return { kind: "category", name: returnTo.name };
+        return {
+          kind: "category",
+          name: returnTo.name,
+          filterKind: returnTo.filterKind,
+          kinds: returnTo.kinds,
+          total: returnTo.total,
+        };
       }
       return { kind: "finder" };
     });
@@ -267,15 +400,33 @@ export function PanelApp() {
             onSelectComponent={goToDetailFromFinder}
             onAuthRequired={goToLogin}
             appendLog={appendLog}
+            presets={layoutDoc.presets}
+            presetName={activePreset?.name ?? ""}
+            onSelectPreset={selectPreset}
+          />
+        )}
+
+        {screen.kind === "kinds" && (
+          <KindListScreen
+            category={screen.category}
+            label={layout.levels.kind.label}
+            kinds={screen.kinds}
+            total={screen.total}
+            showCounts={layout.levels.kind.show_counts !== false}
+            sort={layout.levels.kind.sort ?? "count"}
+            onBack={goToFinder}
+            onSelectKind={goToKind}
           />
         )}
 
         {screen.kind === "category" && (
           <CategoryListScreen
             category={screen.name}
+            kinds={screen.kinds}
+            layout={layout}
             viewState={categoryView}
             onViewStateChange={setCategoryView}
-            onBack={goToFinder}
+            onBack={goBackFromCategory}
             onSelectComponent={goToDetailFromCategory}
             onAuthRequired={goToLogin}
             appendLog={appendLog}
