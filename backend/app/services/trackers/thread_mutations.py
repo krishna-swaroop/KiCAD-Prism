@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from app.services.comments_revisions import Editor, edit_root
+from app.services.comments_revisions import edit_root
 from app.services.trackers import attachment_links
 from app.services.trackers.drafts import (
     CONTEXT_BLOCK_END,

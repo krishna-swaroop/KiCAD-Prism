@@ -1207,8 +1207,8 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         const byId = Object.fromEntries(resolutions.map((resolution) => [resolution.id, resolution]));
         setCommentMarkerResolutions(byId);
         focusPendingComment(byId, activeTab, activeSchematicPage);
-    }, [activeTab, activeSchematicPage, comments, pcb.generation, pcb.element,
-        sch.generation, sch.element, focusPendingComment, viewers]);
+    }, [activeTab, activeSchematicPage, comments, pcb.defined, pcb.generation, pcb.element,
+        sch.defined, sch.generation, sch.element, focusPendingComment, viewers]);
 
     // Apply the modes to each element: comment mode only on its own tab, and
     // the board stops measuring while comment mode is on.

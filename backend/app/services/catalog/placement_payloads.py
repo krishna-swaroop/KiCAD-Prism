@@ -35,6 +35,7 @@ from app.services.catalog.metadata_descriptors import (
 )
 from app.services.catalog.metadata_normalization import PLACEMENT_STAMP_FIELDS, is_reserved_stamp_key
 from app.services.catalog.normalization import sanitize_name, sha256_bytes
+from app.services.kicad_library_reader import with_symbol_library_version
 
 
 _TOP_LEVEL_PROPERTY_RE = re.compile(r'^([ \t]+)\(property "([^"]+)" ')
@@ -494,7 +495,7 @@ def materialize_asset(
             footprint_ref = (
                 f"{remote_library_nickname(str(footprint_asset['target_library']))}:{footprint_asset['target_name']}"
             )
-        payload = rewrite_symbol_payload(payload, footprint_ref, component, stamp=stamp)
+        payload = rewrite_symbol_payload(with_symbol_library_version(payload), footprint_ref, component, stamp=stamp)
     elif asset["asset_type"] == "footprint":
         models = [candidate for candidate in assets_for_revision if candidate["asset_type"] == "3dmodel"]
         if embed_models:

@@ -35,6 +35,7 @@ from app.services.catalog.kicad_embedded_files import (
 from app.services.kicad_library_reader import (
     iter_forms,
     library_header,
+    symbol_library_version,
     top_level_symbol_blocks,
 )
 from app.services.project_component_asset_extractor import (
@@ -364,7 +365,9 @@ class ProjectBundleAssetIndex:
             return None
         cached_lib_id, definition = found
         version, generator = library_header(text)
-        name, payload = _symbol_library_payload(cached_lib_id, definition, version=version, generator=generator)
+        name, payload = _symbol_library_payload(
+            cached_lib_id, definition, version=symbol_library_version(version), generator=generator
+        )
         findings.append(
             {
                 "code": "symbol_library_not_in_repository",

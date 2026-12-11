@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { PrismInsetScene3D } from "./inset-scene-3d";
 import type { PrismInsetView, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";

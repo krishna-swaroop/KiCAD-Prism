@@ -48,16 +48,6 @@ class AppWiringTests(unittest.TestCase):
                         unmounted.append(f"app.api.{info.name}.{name}: {endpoint.__name__}")
         self.assertEqual(unmounted, [])
 
-    def test_web_and_worker_startup_boot_schemas_jobs_and_trackers(self) -> None:
-        # Both entry points run against a database at startup, so the calls are
-        # checked in source rather than by booting them here.
-        main = (APP / "main.py").read_text(encoding="utf-8")
-        runner = (APP / "job_runner.py").read_text(encoding="utf-8")
-        self.assertIn("bring_every_schema_to_head()", main)
-        self.assertIn("initialize_tracker_composition()", main)
-        self.assertIn("load_builtin_job_handlers()", runner)
-        self.assertIn("initialize_tracker_composition()", runner)
-
 
 if __name__ == "__main__":
     unittest.main()

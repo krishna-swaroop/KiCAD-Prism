@@ -515,7 +515,6 @@ def render_next_steps(answers: dict) -> str:
     """Everything the installer deliberately does not do, with values filled in."""
     scheme = answers["scheme"]
     hostname = answers["hostname"]
-    started = " ".join(compose_command(answers, "up", "-d", "--wait"))
 
     lines = [
         f"# Next steps for {hostname}",
@@ -553,7 +552,7 @@ def render_next_steps(answers: dict) -> str:
             lines += [
                 "### Authentication is disabled",
                 "",
-                f"Every request is served as an unauthenticated guest with the",
+                "Every request is served as an unauthenticated guest with the",
                 f"`{answers.get('guest_role', 'viewer')}` role. Anyone who can reach",
                 f"`{answers['public_base_url']}` has that access, with no login and no",
                 "audit trail. Keep this instance off shared networks.",

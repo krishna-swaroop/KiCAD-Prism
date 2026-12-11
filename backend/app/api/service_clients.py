@@ -35,7 +35,7 @@ class SetServiceClientEnabledRequest(BaseModel):
     response_model=models.ServiceClientList,
     summary="List the machine clients that may call the API",
 )
-async def list_service_clients(user: AuthenticatedUser = Depends(require_admin)):
+def list_service_clients(user: AuthenticatedUser = Depends(require_admin)):
     _ = user
     return {"items": service_client_service.list_service_clients()}
 
@@ -45,7 +45,7 @@ async def list_service_clients(user: AuthenticatedUser = Depends(require_admin))
     response_model=models.ServiceClientWithSecret,
     summary="Create a machine client and show its secret once",
 )
-async def create_service_client(
+def create_service_client(
     payload: CreateServiceClientRequest,
     user: AuthenticatedUser = Depends(require_admin),
 ):
@@ -62,7 +62,7 @@ async def create_service_client(
     response_model=models.ServiceClientWithSecret,
     summary="Replace a machine client's secret and show the new one once",
 )
-async def rotate_service_client_secret(client_id: str, user: AuthenticatedUser = Depends(require_admin)):
+def rotate_service_client_secret(client_id: str, user: AuthenticatedUser = Depends(require_admin)):
     _ = user
     return service_client_service.rotate_service_client_secret(client_id)
 
@@ -72,7 +72,7 @@ async def rotate_service_client_secret(client_id: str, user: AuthenticatedUser =
     response_model=models.ServiceClientOut,
     summary="Enable or disable a machine client",
 )
-async def set_service_client_enabled(
+def set_service_client_enabled(
     client_id: str,
     payload: SetServiceClientEnabledRequest,
     user: AuthenticatedUser = Depends(require_admin),
@@ -86,7 +86,7 @@ async def set_service_client_enabled(
     response_model=models.ServiceClientDeleted,
     summary="Delete a machine client",
 )
-async def delete_service_client(client_id: str, user: AuthenticatedUser = Depends(require_admin)):
+def delete_service_client(client_id: str, user: AuthenticatedUser = Depends(require_admin)):
     _ = user
     if not service_client_service.delete_service_client(client_id):
         raise HTTPException(status_code=404, detail="Service client not found")

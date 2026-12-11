@@ -13,17 +13,15 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from app.core.config import settings
 from app.services import comment_write
 from app.services.trackers.contracts import Destination, RemoteComment
 from app.services.trackers.drafts import escape_generated_text, guard_generated_text_no_email
 from app.services.trackers import attachment_links
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.executor_support import (
-    NON_CONSUMING_ERROR_CLASSES,
     apply_provider_error,
     policy_check_for_ctx as _policy_check,
 )
@@ -31,15 +29,13 @@ from app.services.trackers.github_recovery import (
     RecoveryKind,
     next_quarantine_at,
     recover_add_comment,
-    recovery_since,
 )
 from app.services.trackers.markers import build_marker
 from app.services.trackers.op_store import EXECUTE_DISPATCH, RECOVERY_DISPATCH, OpStore
-from app.services.trackers.promotion import DispatchPause, PublicationDenied, evaluate_dispatch
 from app.services.trackers.provenance import body_hash, stored_hash_matches
 from app.services.trackers.connector_runtime import connector_runtime
 from app.services.trackers.providers import comment_web_url
-from app.services.trackers.reply_mutations import REPLY_OPS, decode_reply_target
+from app.services.trackers.reply_mutations import decode_reply_target
 from app.services.trackers.store import TrackerStore, issue_number_for_api
 
 logger = logging.getLogger(__name__)
@@ -87,7 +83,6 @@ def execute_reply_claimed_op(claimed: Mapping[str, Any]) -> str | None:
     with connector_runtime().connection() as conn:
         ops = OpStore(conn)
         op_id = str(claimed["id"])
-        fence = int(claimed["fence"])
         fresh = ops.get(op_id)
         if str(fresh.get("state") or "") == "confirmed":
             conn.commit()
@@ -102,8 +97,6 @@ def execute_reply_claimed_op(claimed: Mapping[str, Any]) -> str | None:
 
 def recover_reply_op(conn: Any, op: Mapping[str, Any]) -> None:
     ops = OpStore(conn)
-    op_id = str(op["id"])
-    fence = int(op["fence"])
     if str(op.get("state") or "") == "confirmed":
         return
     kind = str(op.get("op") or "")

@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeEcadViewer } from "@/test/fake-ecad-viewer";
-import type { EcadInsetScene3D, EcadPcbViewState } from "@/types/ecad-viewer";
+import type { ECadViewerElement, EcadInsetScene3D, EcadPcbViewState } from "@/types/ecad-viewer";
 
 import { EcadViewer, EcadViewerPair } from "./ecad-viewer";
 
@@ -272,5 +273,39 @@ describe("EcadViewerPair linking", () => {
         off();
         sch.setInsetMode!(false);
         expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    it("guards pre-upgrade calls and replays buffered state once defined", async () => {
+        let resolveDefined!: () => void;
+        const whenDefined = () => new Promise<void>((resolve) => { resolveDefined = resolve; });
+        const viewer = track(new EcadViewer("pcb", { whenDefined }));
+
+        // Simulate an un-upgraded custom element before /ecad-viewer.js loads.
+        const raw = document.createElement("div") as unknown as ECadViewerElement;
+        viewer.attach(raw);
+        expect(viewer.getSnapshot().defined).toBe(false);
+
+        expect(() => viewer.setCommentOverlays({ context: "PCB", comments: [] })).not.toThrow();
+        expect(() => viewer.clearCommentOverlays("PCB")).not.toThrow();
+        viewer.setHighlightedNets([{ name: "GND" }]);
+        viewer.setCommentMode(true);
+
+        // Element upgrades and gains its API methods.
+        const setHighlightedNets = vi.fn();
+        const setCommentMode = vi.fn();
+        const setCommentOverlays = vi.fn(() => []);
+        Object.assign(raw, {
+            setHighlightedNets,
+            setCommentMode,
+            setCommentOverlays,
+            clearCommentOverlays: vi.fn(),
+        });
+        resolveDefined();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(viewer.getSnapshot().defined).toBe(true);
+        expect(setHighlightedNets).toHaveBeenCalledWith([{ name: "GND" }]);
+        expect(setCommentMode).toHaveBeenCalledWith(true);
     });
 });

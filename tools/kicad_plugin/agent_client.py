@@ -107,12 +107,12 @@ def _endpoint():
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
         raise AgentUnavailable(
             "The Prism agent isn't running.\n\n"
             "Start it from the system tray, or run:\n"
             "    python -m prism_agent"
-        )
+        ) from exc
     if "port" not in data or "token" not in data:
         raise AgentUnavailable("The agent's endpoint file is malformed.")
     return data

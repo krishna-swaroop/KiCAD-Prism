@@ -3,7 +3,7 @@
 //! new archive when a build is killed, and the two recorded usb-pd GLB
 //! exports canonicalize to the same bytes.
 
-mod support;
+use crate::support;
 
 use std::path::PathBuf;
 use std::time::Duration;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
 import threading
@@ -36,6 +37,7 @@ INSTALLATION_TOKEN_B = "installation-token-fixture-b-not-a-credential"
 USER_TOKEN = "user-oauth-token-fixture"
 
 
+@functools.lru_cache(maxsize=1)
 def _rsa_pem() -> tuple[str, object]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = key.private_bytes(

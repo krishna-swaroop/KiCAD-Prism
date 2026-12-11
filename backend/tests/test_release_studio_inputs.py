@@ -468,7 +468,7 @@ class ReleaseStudioInputApiTests(unittest.TestCase):
                 return_value=type("Forge", (), {"to_dict": lambda self: {"kind": "github", "name": "GitHub", "host": "github.com", "owner_repo": "org/repo", "token_configured": True, "token_hint": ""}})(),
             ),
         ):
-            payload = asyncio.run(self.api.get_source("proj", commit_sha="a" * 40, user=self.user))
+            payload = self.api.get_source("proj", commit_sha="a" * 40, user=self.user)
         self.assertEqual(payload["source"]["board"], "board.kicad_pcb")
         self.assertTrue(any(item["value"] == "other" for item in payload["ipc"]["manufacturing"]))
 
@@ -509,7 +509,7 @@ class ReleaseStudioInputApiTests(unittest.TestCase):
                 return_value=type("Forge", (), {"to_dict": lambda self: {"kind": "github", "name": "GitHub", "host": "github.com", "owner_repo": "org/repo", "token_configured": True, "token_hint": ""}})(),
             ),
         ):
-            payload = asyncio.run(self.api.get_source("proj", commit_sha="a" * 40, user=self.user))
+            payload = self.api.get_source("proj", commit_sha="a" * 40, user=self.user)
         self.assertEqual(payload["source"]["board"], "b.kicad_pcb")
         self.assertEqual(payload["source"]["variant"], "assembly")
         self.assertEqual(payload["source"]["default_bom_preset"], "Grouped By Value")
@@ -536,7 +536,7 @@ class ReleaseStudioInputApiTests(unittest.TestCase):
             patch.object(self.api, "get_project_for_role_or_404"),
             patch.object(self.api.store, "save_source_defaults", return_value=saved) as persist,
         ):
-            payload = asyncio.run(self.api.save_source_defaults("proj", request, user=self.user))
+            payload = self.api.save_source_defaults("proj", request, user=self.user)
         persist.assert_called_once()
         self.assertEqual(persist.call_args.args[0], "proj")
         self.assertEqual(payload["defaults"]["board"], "b.kicad_pcb")
@@ -626,14 +626,12 @@ class ReleaseStudioInputApiTests(unittest.TestCase):
         import asyncio
 
         with patch.object(self.api, "get_project_for_role_or_404"):
-            response = asyncio.run(self.api.impedance_template("proj", user=self.user))
+            response = self.api.impedance_template("proj", user=self.user)
         self.assertEqual(response.media_type, "text/csv")
         self.assertIn(b"Target Z", response.body)
 
     def test_source_rejects_short_commit(self) -> None:
-        import asyncio
-
         with patch.object(self.api, "authorized_project", return_value={}):
             with self.assertRaises(HTTPException) as caught:
-                asyncio.run(self.api.get_source("proj", commit_sha="abc", user=self.user))
+                self.api.get_source("proj", commit_sha="abc", user=self.user)
         self.assertEqual(caught.exception.status_code, 400)

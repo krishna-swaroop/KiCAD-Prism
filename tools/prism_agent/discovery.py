@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 from . import loopback
+from .profiles import resolve as _resolve_profile
 
 APP_NAME = "kicad-prism"
 ENDPOINT_FILE = "agent.json"
@@ -39,7 +40,6 @@ ENDPOINT_FILE = "agent.json"
 # and config suffixes; select one with --profile or PRISM_PROFILE. The suffix is
 # what keeps the config dirs apart (release is unsuffixed, preserving the
 # historical path so an existing install keeps its settings).
-from .profiles import resolve as _resolve_profile
 
 # The active profile's name, resolved once at import (env/detection are stable
 # for the process). Kept as a module constant for callers that logged or keyed

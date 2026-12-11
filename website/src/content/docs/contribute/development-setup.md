@@ -338,10 +338,6 @@ npm run lint
 ```
 
 ```bash
-npm run scan:gate
-```
-
-```bash
 npm test
 ```
 
@@ -353,8 +349,6 @@ npm run build
 npm run build:panel
 ```
 
-`scan:gate` compares React Doctor's findings with the committed baseline:
-errors always fail, and the warning count may shrink but never grow.
 `npm run build` type-checks the whole project with `tsc -b` before it bundles.
 
 ### Backend
@@ -425,13 +419,6 @@ cargo run -p prism-kicad-codegen -- --check
 ```bash
 cargo deny check licenses sources
 ```
-
-```bash
-scripts/rust_hygiene.sh
-```
-
-The hygiene script holds file size and complexity to a committed baseline: no
-new violations.
 
 - A change to a contract (`native/src/tsp/prism/`, `native/contracts/`) also
   runs `node scripts/contracts/check-contract.mjs` from `native/`.

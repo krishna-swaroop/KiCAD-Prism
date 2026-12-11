@@ -4,7 +4,7 @@
 //! a clean tree has the key of HEAD, and CRLF checkouts, modes, links,
 //! untracked, ignored and deleted files follow git.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

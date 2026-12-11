@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use prism_kicad_contracts::generated::board_plot_document::BoardPlotDocumentA0;
 use prism_kicad_contracts::validate_board_plot_document;
 

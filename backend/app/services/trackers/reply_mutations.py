@@ -11,7 +11,6 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from app.core.roles import Role, normalize_role, role_meets_minimum
 from app.services.trackers.op_store import LIVE_STATES, OpStore
 from app.services.trackers.promotion import (
     DispatchPause,

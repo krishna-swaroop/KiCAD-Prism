@@ -163,6 +163,16 @@ describe("groupProposals", () => {
     expect(merged[0].references).toEqual(["C149", "C150"]);
   });
 
+  it("keeps a row's key while its MPN is typed, so the cell keeps focus (#1343)", () => {
+    const rows = [
+      proposal({ id: "p1", reference: "C149", metadata: { ...proposal().metadata, manufacturer_part_number: "" } }),
+    ];
+    const keys = ["", "C", "CG", "CGA"].map(
+      (mpn) => groupProposals(rows, { p1: { metadata: { manufacturer_part_number: mpn } } }, true)[0].key
+    );
+    expect(new Set(keys)).toEqual(new Set(["id:p1"]));
+  });
+
   it("keeps rows apart when the MPN matches but the manufacturer does not", () => {
     const rows = [
       capacitor("p1", "C149", "SHARED-MPN"),

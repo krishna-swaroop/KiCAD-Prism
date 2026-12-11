@@ -387,8 +387,8 @@ def _bind_source(volume: dict, target: str, root: Path) -> str:
         source = resolved_root / source
     try:
         relative = source.resolve().relative_to(resolved_root)
-    except ValueError:
-        raise BackupError(f"{target} is mounted from {source}, outside {root}; refusing to archive it.")
+    except ValueError as exc:
+        raise BackupError(f"{target} is mounted from {source}, outside {root}; refusing to archive it.") from exc
     if relative == Path("."):
         raise BackupError(f"{target} is mounted from the deployment directory itself; refusing to archive it.")
     return relative.as_posix()
@@ -875,7 +875,7 @@ def archive_checksum_problems(manifest: dict, archive: Path) -> tuple[list[tuple
             if stream is None:
                 continue
             digest = hashlib.sha256()
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            for chunk in iter(lambda s=stream: s.read(1024 * 1024), b""):
                 digest.update(chunk)
             actual[member.name] = digest.hexdigest()
             sizes[member.name] = member.size
@@ -1104,7 +1104,7 @@ def restore(args: argparse.Namespace) -> int:
             tui.info("The database holds the archive's content. Replaced so far:")
             for relative in swapped:
                 tui.ok(relative)
-            for destination, unpacked, relative in incoming:
+            for _destination, unpacked, relative in incoming:
                 if relative not in swapped:
                     tui.warn(f"{relative} not replaced; the archive's copy is at {unpacked}")
             tui.info("Move each remaining .incoming directory over its destination,")

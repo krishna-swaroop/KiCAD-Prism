@@ -1,7 +1,6 @@
 //! Library graphics KiCad leaves out of a plot (private items) or selects (body style).
 
-#[path = "support/schematic_plot_vectors.rs"]
-mod schematic_plot_vectors;
+use crate::schematic_plot_vectors;
 
 use prism_kicad_core::{
     PlotterTextCacheLimits, PlotterTextCacheResources, SchematicPlotContractLimits,

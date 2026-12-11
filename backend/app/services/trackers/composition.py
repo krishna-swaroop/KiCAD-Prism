@@ -23,7 +23,7 @@ from app.services.trackers.github_recovery import (
     recovery_since,
 )
 from app.services.trackers.inbound import apply_destination_hints
-from app.services.trackers.op_store import EXECUTE_DISPATCH, OpStore
+from app.services.trackers.op_store import EXECUTE_DISPATCH
 from app.services.trackers.poller import poll_destination_updates
 from app.services.trackers.connector_runtime import (
     ConnectorRuntime,
@@ -218,7 +218,7 @@ class TrackerRuntime:
         bundle = self.connectors.bundle_for_connector(conn, connector_id)
         if bundle is None or not ctx.container_path:
             return JobResult(message="Provider unavailable; sweep skipped", details={"skipped": "provider-unavailable"})
-        dest = bundle.destination(ctx)
+        bundle.destination(ctx)
         outcome = sweep_destination_links(
             conn,
             connector_id=connector_id,

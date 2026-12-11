@@ -1,5 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import {
+    Area,
+    AreaChart,
+    CartesianGrid,
+    Legend,
+    Line,
+    LineChart,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+} from "recharts";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +24,6 @@ import { packItems, packOf, packValues } from "../../quantity-pack";
 import type { SimRun } from "../../types";
 
 import type { ProfilePoint } from "./board-pane";
-import { EChart, baseOption, type ChartTheme } from "./echart";
 import { formatChange } from "./format";
 import { fieldArtifact, gridFor, histogram, profile } from "./grids";
 import { amps, density, percent, volts, watts, type LoadRow, type ResultsModel } from "./results-model";
@@ -273,24 +285,24 @@ const UNITS: Record<string, { scale: number; unit: string; name: string }> = {
     power_density_w_per_m3: { scale: 1e-9, unit: "W/mm³", name: "Power density" },
 };
 
+const CHART_TOOLTIP_STYLE = {
+    backgroundColor: "hsl(var(--card))",
+    border: "1px solid hsl(var(--border))",
+    borderRadius: "6px",
+    color: "hsl(var(--foreground))",
+    fontSize: "12px",
+};
+
 function ProfileTab({ projectId, run, result, net, quantity, points }: {
     projectId: string; run: SimRun; result: RunResult; net: string | null; quantity: string; points: [ProfilePoint, ProfilePoint] | null;
 }) {
     const grid = useGrid(projectId, run, result, quantity, net);
     const unit = UNITS[quantity] ?? { scale: 1, unit: "", name: quantity };
     const line = useMemo(() => (grid && points ? profile(grid.grid, points[0].sliceKey, points[0].mm, points[1].mm) : null), [grid, points]);
-    const option = useCallback((theme: ChartTheme) => ({
-        ...baseOption(theme),
-        grid: { left: 64, right: 24, top: 16, bottom: 36 },
-        xAxis: { ...(baseOption(theme).xAxis as object), type: "value", name: "mm along the line", nameLocation: "middle", nameGap: 24, max: line?.length },
-        yAxis: { ...(baseOption(theme).yAxis as object), type: "value", name: unit.unit, scale: true },
-        tooltip: { ...(baseOption(theme).tooltip as object), trigger: "axis", valueFormatter: (v: number) => `${+Number(v).toPrecision(5)} ${unit.unit}` },
-        series: [{
-            type: "line", showSymbol: false, connectNulls: false, lineStyle: { width: 2, color: theme.series[0] },
-            areaStyle: { color: theme.series[0], opacity: 0.08 },
-            data: (line?.points ?? []).map(([x, v]) => [x, Number.isFinite(v) ? v * unit.scale : null]),
-        }],
-    }), [line, unit.scale, unit.unit]);
+    const chartData = useMemo(
+        () => (line?.points ?? []).map(([x, v]) => ({ x, value: Number.isFinite(v) ? v * unit.scale : null })),
+        [line, unit.scale],
+    );
     if (!points) return <p className="p-4 text-sm text-muted-foreground">No profile line</p>;
     if (!grid) return <Loader2 className="m-4 size-4 animate-spin text-muted-foreground" />;
     const values = (line?.points ?? []).flatMap(([, v]) => (Number.isFinite(v) ? [v] : []));
@@ -305,7 +317,41 @@ function ProfileTab({ projectId, run, result, net, quantity, points }: {
                 {" "}Gaps are where the line leaves the copper.
                 {points[1].sliceKey && points[1].sliceKey !== line?.slice && <> The end was clicked on {layer(points[1].sliceKey)}; the line is read on {layer(line?.slice)}.</>}
             </p>
-            <div className="min-h-0 flex-1"><EChart option={option} /></div>
+            <div className="min-h-0 flex-1">
+                <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData} margin={{ top: 16, right: 24, bottom: 24, left: 16 }}>
+                        <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                        <XAxis
+                            dataKey="x"
+                            type="number"
+                            domain={[0, line?.length ?? "auto"]}
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            label={{ value: "mm along the line", position: "insideBottom", offset: -12, fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                        />
+                        <YAxis
+                            domain={["auto", "auto"]}
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            label={{ value: unit.unit, angle: -90, position: "insideLeft", fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                        />
+                        <Tooltip
+                            contentStyle={CHART_TOOLTIP_STYLE}
+                            formatter={(v) => [typeof v === "number" ? `${+v.toPrecision(5)} ${unit.unit}` : "", unit.name]}
+                            labelFormatter={(x) => `${Number(x).toFixed(2)} mm`}
+                        />
+                        <Area
+                            type="monotone"
+                            dataKey="value"
+                            stroke="hsl(var(--kind-board))"
+                            strokeWidth={2}
+                            fill="hsl(var(--kind-board))"
+                            fillOpacity={0.08}
+                            dot={false}
+                            connectNulls={false}
+                            isAnimationActive={false}
+                        />
+                    </AreaChart>
+                </ResponsiveContainer>
+            </div>
         </div>
     );
 }
@@ -313,39 +359,79 @@ function ProfileTab({ projectId, run, result, net, quantity, points }: {
 function DistributionTab({ projectId, run, result, net }: { projectId: string; run: SimRun; result: RunResult; net: string | null }) {
     const grid = useGrid(projectId, run, result, "current_density_a_per_m2", net);
     const data = useMemo(() => (grid ? histogram(grid.grid, 48, 1e-6) : null), [grid]);
-    const option = useCallback((theme: ChartTheme) => {
-        if (!data) return {};
-        // Copper area at or above each density: how much copper exceeds a limit.
-        const above: [number, number][] = [];
+    const chartData = useMemo(() => {
+        if (!data) return [];
+        const above: { density: number; area: number }[] = [];
         let running = data.total;
         data.area.forEach((area, index) => {
-            if (running > 0) above.push([+data.edges[index].toPrecision(4), running]);
+            if (running > 0) above.push({ density: +data.edges[index].toPrecision(4), area: running });
             running -= area;
         });
-        const smallest = Math.min(...above.map((point) => point[1]));
-        const mark = (value: number, label: string) => ({ xAxis: value, label: { formatter: label, color: theme.muted, fontSize: 10 } });
-        return {
-            ...baseOption(theme),
-            grid: { left: 64, right: 32, top: 24, bottom: 36 },
-            xAxis: { ...(baseOption(theme).xAxis as object), type: "value", name: "current density, A/mm²", nameLocation: "middle", nameGap: 24, max: data.max },
-            yAxis: { ...(baseOption(theme).yAxis as object), type: "log", name: "copper above, mm²", min: Math.max(smallest / 2, 1e-6) },
-            tooltip: { ...(baseOption(theme).tooltip as object), trigger: "axis",
-                formatter: (params: { value: [number, number] }[]) => `≥ ${params[0].value[0]} A/mm²<br/><b>${+params[0].value[1].toPrecision(3)} mm²</b> of copper` },
-            series: [{
-                type: "line", step: "end", showSymbol: false, data: above,
-                lineStyle: { width: 2, color: theme.series[0] }, areaStyle: { color: theme.series[0], opacity: 0.1 },
-                markLine: { silent: true, symbol: "none", lineStyle: { color: theme.muted, type: "dashed" },
-                    data: [mark(data.p95, `95 % · ${+data.p95.toPrecision(3)}`), mark(data.p99, `99 % · ${+data.p99.toPrecision(3)}`)] },
-            }],
-        };
+        return above;
     }, [data]);
     if (!grid || !data) return <Loader2 className="m-4 size-4 animate-spin text-muted-foreground" />;
+    const smallest = Math.min(...chartData.map((point) => point.area));
+    const yMin = Math.max(smallest / 2, 1e-6);
     return (
         <div className="flex h-full min-h-[220px] flex-col">
             <p className="px-3 pt-2 text-xs text-muted-foreground">
                 Copper area of {net ?? "the solved nets"} at or above each current density, all layers: {data.total.toFixed(1)} mm² in all, peak {data.max.toPrecision(3)} A/mm².
             </p>
-            <div className="min-h-0 flex-1"><EChart option={option} /></div>
+            <div className="min-h-0 flex-1">
+                <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData} margin={{ top: 24, right: 32, bottom: 24, left: 16 }}>
+                        <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                        <XAxis
+                            dataKey="density"
+                            type="number"
+                            domain={[0, data.max]}
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            label={{ value: "current density, A/mm²", position: "insideBottom", offset: -12, fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                        />
+                        <YAxis
+                            scale="log"
+                            domain={[yMin, "auto"]}
+                            allowDataOverflow
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            label={{ value: "copper above, mm²", angle: -90, position: "insideLeft", fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                        />
+                        <Tooltip
+                            content={({ active, payload }) => {
+                                const row = payload?.[0]?.payload as { density: number; area: number } | undefined;
+                                if (!active || !row) return null;
+                                return (
+                                    <div style={CHART_TOOLTIP_STYLE} className="px-2.5 py-1.5">
+                                        <div>≥ {row.density} A/mm²</div>
+                                        <div><b>{+row.area.toPrecision(3)} mm²</b> of copper</div>
+                                    </div>
+                                );
+                            }}
+                        />
+                        <ReferenceLine
+                            x={data.p95}
+                            stroke="hsl(var(--muted-foreground))"
+                            strokeDasharray="4 4"
+                            label={{ value: `95 % · ${+data.p95.toPrecision(3)}`, fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopRight" }}
+                        />
+                        <ReferenceLine
+                            x={data.p99}
+                            stroke="hsl(var(--muted-foreground))"
+                            strokeDasharray="4 4"
+                            label={{ value: `99 % · ${+data.p99.toPrecision(3)}`, fill: "hsl(var(--muted-foreground))", fontSize: 10, position: "insideTopLeft" }}
+                        />
+                        <Area
+                            type="stepAfter"
+                            dataKey="area"
+                            stroke="hsl(var(--kind-board))"
+                            strokeWidth={2}
+                            fill="hsl(var(--kind-board))"
+                            fillOpacity={0.1}
+                            dot={false}
+                            isAnimationActive={false}
+                        />
+                    </AreaChart>
+                </ResponsiveContainer>
+            </div>
         </div>
     );
 }
@@ -359,25 +445,14 @@ const STOP_REASONS: Record<string, string> = {
 
 function ConvergenceTab({ realization }: { realization?: RunRealization }) {
     const adaptive = realization?.mesh?.adaptive;
-    const option = useCallback((theme: ChartTheme) => {
-        const passes = adaptive?.passes ?? [];
-        return {
-            ...baseOption(theme),
-            grid: { left: 64, right: 72, top: 28, bottom: 36 },
-            legend: { top: 0, right: 0, textStyle: { color: theme.muted, fontSize: 11 }, itemWidth: 10, itemHeight: 10 },
-            tooltip: { ...(baseOption(theme).tooltip as object), trigger: "axis" },
-            xAxis: { ...(baseOption(theme).xAxis as object), type: "category", name: "pass", nameLocation: "middle", nameGap: 24, data: passes.map((_, index) => index + 1) },
-            yAxis: [
-                { ...(baseOption(theme).yAxis as object), type: "log", name: "error estimate", axisLabel: { color: theme.muted, fontSize: 11, formatter: (v: number) => `${+(v * 100).toPrecision(2)}%` } },
-                { ...(baseOption(theme).yAxis as object), type: "value", name: "unknowns", splitLine: { show: false },
-                    axisLabel: { color: theme.muted, fontSize: 11, formatter: (v: number) => `${Math.round(v / 1000)}k` } },
-            ],
-            series: [
-                { name: "Error estimate (worst net)", type: "line", showSymbol: false, data: passes.map((pass) => pass.relative_estimate), lineStyle: { width: 2, color: theme.series[0] }, itemStyle: { color: theme.series[0] } },
-                { name: "Unknowns", type: "line", yAxisIndex: 1, showSymbol: false, data: passes.map((pass) => pass.unknowns), lineStyle: { width: 1.5, type: "dashed", color: theme.series[1] }, itemStyle: { color: theme.series[1] } },
-            ],
-        };
-    }, [adaptive]);
+    const chartData = useMemo(
+        () => (adaptive?.passes ?? []).map((pass, index) => ({
+            pass: index + 1,
+            relative_estimate: pass.relative_estimate > 0 ? pass.relative_estimate : null,
+            unknowns: pass.unknowns,
+        })),
+        [adaptive],
+    );
     if (!adaptive) {
         return <p className="p-4 text-sm text-muted-foreground">One uniform mesh{realization?.mesh ? ` of ${realization.mesh.unknowns.toLocaleString()} unknowns` : ""}; turn on adaptive refinement to see convergence.</p>;
     }
@@ -388,7 +463,54 @@ function ConvergenceTab({ realization }: { realization?: RunRealization }) {
                 {adaptive.passes.length} passes, {STOP_REASONS[adaptive.stop] ?? adaptive.stop}; final estimate {percent(last?.relative_estimate, 2)} at {last?.unknowns.toLocaleString()} unknowns.
                 The estimate tracks the error, it does not bound it.
             </p>
-            <div className="min-h-0 flex-1"><EChart option={option} /></div>
+            <div className="min-h-0 flex-1">
+                <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chartData} margin={{ top: 20, right: 24, bottom: 24, left: 16 }}>
+                        <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                        <XAxis
+                            dataKey="pass"
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            label={{ value: "pass", position: "insideBottom", offset: -12, fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                        />
+                        <YAxis
+                            yAxisId="err"
+                            scale="log"
+                            domain={["auto", "auto"]}
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            tickFormatter={(v: number) => `${+(v * 100).toPrecision(2)}%`}
+                        />
+                        <YAxis
+                            yAxisId="unk"
+                            orientation="right"
+                            tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                            tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
+                        />
+                        <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                        <Legend wrapperStyle={{ fontSize: "11px" }} />
+                        <Line
+                            yAxisId="err"
+                            type="monotone"
+                            dataKey="relative_estimate"
+                            name="Error estimate (worst net)"
+                            stroke="hsl(var(--kind-board))"
+                            strokeWidth={2}
+                            dot={false}
+                            isAnimationActive={false}
+                        />
+                        <Line
+                            yAxisId="unk"
+                            type="monotone"
+                            dataKey="unknowns"
+                            name="Unknowns"
+                            stroke="hsl(var(--kind-subsystem))"
+                            strokeWidth={1.5}
+                            strokeDasharray="4 4"
+                            dot={false}
+                            isAnimationActive={false}
+                        />
+                    </LineChart>
+                </ResponsiveContainer>
+            </div>
         </div>
     );
 }

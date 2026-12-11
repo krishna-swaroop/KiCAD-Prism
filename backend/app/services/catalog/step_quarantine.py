@@ -374,8 +374,11 @@ class StepQuarantine:
         try:
             destination.relative_to(runtime.store_root)
             source.resolve().relative_to(quarantine_root(runtime).resolve())
-        except ValueError:
-            raise CatalogConflict("The quarantine entry points outside the catalog store", code="quarantine_conflict")
+        except ValueError as exc:
+            raise CatalogConflict(
+                "The quarantine entry points outside the catalog store",
+                code="quarantine_conflict",
+            ) from exc
         if destination.is_file() and sha256_file(destination) == str(entry["sha256"]):
             outcome = "already_present"
         elif destination.exists() or destination.is_symlink():

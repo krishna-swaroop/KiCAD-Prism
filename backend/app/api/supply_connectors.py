@@ -131,7 +131,7 @@ def register_validation_redaction(app: FastAPI) -> None:
 
 
 @router.get("/providers", response_model=Items[SupplyProvider])
-async def list_providers(_user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
+def list_providers(_user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
     include_dev = bool(settings.SUPPLY_ENABLE_SIMULATED_PROVIDER)
     return {"items": [_provider_dto(spec) for spec in registry.list_specs(include_dev=include_dev)]}
 
@@ -232,7 +232,7 @@ def _rejection(exc: CsvRejected) -> BadRequest:
     response_class=Response,
     responses={200: {"description": "The CSV template for an offers upload.", "content": {"text/csv": {}}}},
 )
-async def csv_template(_user: AuthenticatedUser = Depends(require_supply_reader)) -> Response:
+def csv_template(_user: AuthenticatedUser = Depends(require_supply_reader)) -> Response:
     return Response(
         TEMPLATE,
         media_type="text/csv",

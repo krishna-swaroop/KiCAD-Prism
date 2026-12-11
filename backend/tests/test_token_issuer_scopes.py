@@ -48,8 +48,8 @@ class AgentTokenTests(unittest.TestCase):
             current = {"user_id": "u1", "email": "d@example.com", "name": "D", "picture": ""}
         with patch.object(agent_auth_service, "validate_agent_token", return_value=payload), patch.object(
             agent_auth_service, "touch_agent_token"
-        ), patch.object(access_service, "get_user_by_email", return_value=current), patch.object(
-            access_service, "resolve_user_role", return_value=role
+        ), patch.object(
+            access_service, "get_user_and_role_by_email", return_value=(current, role)
         ), patch.object(mcp_auth_service, "validate_access_token", side_effect=_reject), patch.object(
             provider_auth_service, "validate_access_token", side_effect=_reject
         ), patch.object(service_client_service, "validate_service_access_token", side_effect=_reject):
@@ -192,9 +192,7 @@ class ProviderTokenTests(unittest.TestCase):
         ), patch.object(
             service_client_service, "validate_service_access_token", side_effect=_reject
         ), patch.object(
-            access_service, "get_user_by_email", return_value=current
-        ), patch.object(
-            access_service, "resolve_user_role", return_value=role
+            access_service, "get_user_and_role_by_email", return_value=(current, role)
         ):
             return security._resolve_bearer_user("v1.provider.token")
 
