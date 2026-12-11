@@ -46,10 +46,25 @@ fn keys(document: &MaterializationDocumentA1) -> Result<Keys<'_>, PackError> {
 /// Preamble and JSON header (without operations, binding, or chunks),
 /// padded to 8.
 fn encode_preamble_and_header(document: &MaterializationDocumentA1) -> Result<Vec<u8>, PackError> {
-    let mut header = document.clone();
-    header.operations.clear();
-    header.binding.clear();
-    header.chunks.clear();
+    let header = MaterializationDocumentA1 {
+        binding: Vec::new(),
+        chunks: Vec::new(),
+        components: document.components.clone(),
+        coordinate_system: document.coordinate_system.clone(),
+        design_facts: document.design_facts.clone(),
+        diagnostics: document.diagnostics.clone(),
+        diff_pairs: document.diff_pairs.clone(),
+        net_classes: document.net_classes.clone(),
+        nets: document.nets.clone(),
+        operations: Vec::new(),
+        producer: document.producer.clone(),
+        schema: document.schema.clone(),
+        scope: document.scope.clone(),
+        source: document.source.clone(),
+        stack: document.stack.clone(),
+        type_: document.type_.clone(),
+        version: document.version.clone(),
+    };
     let json = serde_json::to_vec(&header).map_err(PackError::Header)?;
     let length = u32::try_from(json.len()).map_err(|_| PackError::HeaderTooLarge(json.len()))?;
     let mut bytes = Vec::with_capacity(aligned(PREAMBLE_BYTES + json.len()));

@@ -148,8 +148,8 @@ fn project_board_items(view: &PcbView<'_>, state: &mut State) -> Result<(), Proj
             &via.net,
         );
     }
-    for zone in view.decoded_zones() {
-        let zone = zone.as_ref().map_err(|error| board_error(error.clone()))?;
+    for zone in view.zone_identities() {
+        let zone = zone.map_err(board_error)?;
         record_board_item(
             state,
             "zoneUuids",

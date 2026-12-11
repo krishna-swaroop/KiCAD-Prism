@@ -22,7 +22,7 @@ impl ParseRun<'_> {
             };
             if let Ok(ProjectionResult::Encoded {
                 schema: declared,
-                bytes,
+                content,
                 warnings,
             }) = result
             {
@@ -34,7 +34,7 @@ impl ParseRun<'_> {
                         "the {path} producer wrote another schema"
                     )));
                 }
-                self.add_bytes(path, schema, bytes)?;
+                self.add_content(path, schema, content)?;
                 continue;
             }
             let (declared, document, warnings) = match result {

@@ -119,6 +119,24 @@ pub fn parse(text: &str) -> Vec<Node<'_>> {
 /// Parse `text` into its top-level forms, adding `base` to every list's byte
 /// offset: a fragment of a larger document then keeps the offsets it has there.
 fn parse_at(text: &str, base: usize) -> Vec<Node<'_>> {
+    parse_at_filtered(text, base, false)
+}
+
+/// Parse one board top-level item at `base`, skipping generated sub-forms
+/// (`filled_polygon`, `render_cache`) that neither `board_objects` nor
+/// `contentDigest` inspect.
+#[must_use]
+pub fn parse_board_item(text: &str, base: usize) -> Option<Node<'_>> {
+    parse_at_filtered(text, base, true).into_iter().next()
+}
+
+/// Parse one top-level range `start..end` of `text` without skipping children.
+#[must_use]
+pub fn parse_range(text: &str, start: usize, end: usize) -> Option<Node<'_>> {
+    parse_at(&text[start..end], start).into_iter().next()
+}
+
+fn parse_at_filtered(text: &str, base: usize, skip_generated: bool) -> Vec<Node<'_>> {
     let bytes = text.as_bytes();
     let mut roots: Vec<Node> = Vec::with_capacity(4);
     let mut stack: Vec<(usize, Vec<Node>)> = Vec::with_capacity(16);
@@ -126,6 +144,16 @@ fn parse_at(text: &str, base: usize) -> Vec<Node<'_>> {
     while index < bytes.len() {
         match bytes[index] {
             b'(' => {
+                if skip_generated
+                    && !stack.is_empty()
+                    && matches!(
+                        head_at(text, index, bytes.len()),
+                        Some("filled_polygon" | "render_cache")
+                    )
+                {
+                    index = form_end(text, index);
+                    continue;
+                }
                 stack.push((index + base, Vec::with_capacity(4)));
                 index += 1;
             }
@@ -177,6 +205,7 @@ fn push<'a>(roots: &mut Vec<Node<'a>>, stack: &mut [(usize, Vec<Node<'a>>)], nod
 ///
 /// Leaves of the top-level form (its head, `(version …)`'s atoms) are skipped:
 /// every caller reads child lists by head, and the digest walk ignores leaves.
+#[cfg(test)]
 pub fn items(text: &str) -> impl Iterator<Item = Node<'_>> {
     child_ranges(text)
         .filter_map(|(start, end)| parse_at(&text[start..end], start).into_iter().next())
@@ -185,11 +214,21 @@ pub fn items(text: &str) -> impl Iterator<Item = Node<'_>> {
 /// The direct child lists of `text`'s single top-level form whose head is
 /// `head`. Only those children are built, so reading a board's `(net …)` table
 /// costs one byte scan, not a parse of the document.
+#[cfg(test)]
 #[must_use]
 pub fn children_with_head<'a>(text: &'a str, head: &str) -> Vec<Node<'a>> {
     child_ranges(text)
         .filter(|(start, end)| head_at(text, *start, *end) == Some(head))
         .flat_map(|(start, end)| parse_at(&text[start..end], start))
+        .collect()
+}
+
+/// The byte span and head of every direct child list of `text`'s single
+/// top-level form, collected in one byte scan.
+#[must_use]
+pub fn board_child_spans(text: &str) -> Vec<(usize, usize, Option<&str>)> {
+    child_ranges(text)
+        .map(|(start, end)| (start, end, head_at(text, start, end)))
         .collect()
 }
 

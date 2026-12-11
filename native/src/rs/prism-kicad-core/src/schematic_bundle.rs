@@ -159,17 +159,22 @@ impl SchematicBundleIndex {
         profile: bool,
     ) -> Result<(Self, SchematicBundleIndexBuildProfile), SourceBundleError> {
         let definitions_started = profile.then(std::time::Instant::now);
-        let mut definitions = Vec::new();
-        let mut definition_by_path = HashMap::new();
         let root_path = bundle.root_schematic_path();
-        let root = parse_schematic_definition(bundle.root_schematic(), limits)?;
-        definition_by_path.insert(root.source_path.clone(), 0);
-        definitions.push(root);
+        let mut ordered_sources = Vec::with_capacity(bundle.sources().len());
+        ordered_sources.push(bundle.root_schematic());
         for source in bundle.sources() {
-            if source.kind() != SourceKind::Schematic || source.path() == root_path {
-                continue;
+            if source.kind() == SourceKind::Schematic && source.path() != root_path {
+                ordered_sources.push(source);
             }
-            let definition = parse_schematic_definition(source, limits)?;
+        }
+        let parsed =
+            crate::board_materialization::parallel::map_in_order(&ordered_sources, 4, |source| {
+                parse_schematic_definition(source, limits)
+            });
+        let mut definitions = Vec::with_capacity(parsed.len());
+        let mut definition_by_path = HashMap::with_capacity(parsed.len());
+        for definition in parsed {
+            let definition = definition?;
             definition_by_path.insert(definition.source_path.clone(), definitions.len());
             definitions.push(definition);
         }

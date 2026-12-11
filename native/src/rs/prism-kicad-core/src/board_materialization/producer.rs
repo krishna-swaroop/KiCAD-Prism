@@ -35,8 +35,8 @@ use crate::pcb::{
 };
 use crate::sexpr::Sexp;
 use prism_kicad_contracts::generated::materialization_document::{
-    BoardSide, Component, DesignFacts, DiffPair, MaterialProduct, Net, NetClass, NmBounds,
-    PlanarRegion2d, Stack,
+    BoardSide, Component, DesignFacts, DiffPair, MaterialOperation, MaterialProduct, Net, NetClass,
+    NmBounds, PlanarRegion2d, Stack, SurfaceOperation,
 };
 
 /// Everything emitted from one board before chunking.
@@ -60,11 +60,13 @@ fn selection() -> PcbSelection {
         PcbFamily::Layers,
         PcbFamily::Setup,
         PcbFamily::Nets,
+        PcbFamily::Properties,
         PcbFamily::Footprints,
         PcbFamily::FootprintProperties,
         PcbFamily::FootprintGraphics,
         PcbFamily::Graphics,
         PcbFamily::FootprintTexts,
+        PcbFamily::FootprintTextBoxes,
         PcbFamily::Pads,
         PcbFamily::Segments,
         PcbFamily::Arcs,
@@ -72,6 +74,8 @@ fn selection() -> PcbSelection {
         PcbFamily::Zones,
         PcbFamily::Profile,
         PcbFamily::Barcodes,
+        PcbFamily::Tables,
+        PcbFamily::Dimensions,
     ]
     .into_iter()
     .fold(PcbSelection::none(), PcbSelection::with)
@@ -277,6 +281,51 @@ pub(crate) fn emit_board(
         rules: rules.unwrap_or_default(),
     };
     emit_view(source, project, &view, products, operation_cap)
+}
+
+/// Emit only the copper zone-fill operations of `source`, skipping pads,
+/// footprints, routing, flash resolution, text plotting, and chunking.
+pub(crate) fn emit_copper_zone_fills(
+    source: &str,
+    operation_cap: Option<usize>,
+) -> Result<Vec<SurfaceOperation>, MaterializationError> {
+    let selection = PcbSelection::none()
+        .with(PcbFamily::Layers)
+        .with(PcbFamily::Nets)
+        .with(PcbFamily::Zones);
+    let view =
+        PcbView::parse_selected(source, Default::default(), selection).map_err(parse_error)?;
+    let copper = CopperStack::from_layers(&collect(view.layers())?);
+    if copper.names.is_empty() {
+        return Err(error("no_copper_layers", "board declares no copper layers"));
+    }
+    let zones: Vec<&PcbZone> = view
+        .decoded_zones()
+        .iter()
+        .filter_map(|zone| zone.as_ref().ok())
+        .filter(|zone| zone.layers.iter().any(|layer| layer.ends_with(".Cu")))
+        .collect();
+    let ids = ZoneIds::new(zones.iter().copied());
+    let version = view.metadata().map_or(0, |metadata| metadata.version);
+    let mut emitter = Emitter {
+        cap: operation_cap,
+        product: Some(MaterialProduct::Copper),
+        ..Emitter::default()
+    };
+    zone_fills(&zones, &ids, &copper, version, &mut emitter);
+    if emitter.overflowed {
+        return Err(super::too_many_operations(
+            operation_cap.unwrap_or(usize::MAX),
+        ));
+    }
+    Ok(emitter
+        .operations
+        .into_iter()
+        .filter_map(|operation| match operation {
+            MaterialOperation::SurfaceOperation(surface) => Some(surface),
+            MaterialOperation::HoleOperation(_) => None,
+        })
+        .collect())
 }
 
 /// What the project file contributes.
