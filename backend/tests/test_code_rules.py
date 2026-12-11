@@ -1,13 +1,15 @@
-"""Security invariants checked statically over backend/app.
+"""Repository security and boundary rules enforced by fast static checks.
 
-Each test enforces one security boundary. Where the tree already breaks a rule,
-the known sites are listed exactly: fixing one means deleting it from the list,
-and a new site fails.
+Each test is one invariant. Where the tree still has legacy sites, they are
+listed explicitly: fixing one removes it from the list, and any new site fails.
 """
 
 from __future__ import annotations
 
 import ast
+import io
+import re
+import tokenize
 import unittest
 from pathlib import Path
 
@@ -25,6 +27,28 @@ def _rel(path: Path) -> str:
 
 def _tree(path: Path) -> ast.AST:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _code_without_comments(path: Path) -> str:
+    """The source with comments and docstring-like strings dropped."""
+    out: list[str] = []
+    tokens = tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline)
+    for tok in tokens:
+        if tok.type in (tokenize.COMMENT, tokenize.STRING):
+            continue
+        out.append(tok.string)
+    return " ".join(out)
+
+
+def _imports(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
 
 
 class ErrorResponseRules(unittest.TestCase):
@@ -91,6 +115,44 @@ class AccessControlRules(unittest.TestCase):
                     if isinstance(node, ast.Constant) and isinstance(node.value, str)
                     and "accept-new" in node.value and id(node) not in docstrings
                 ])
+
+
+class BoundaryRules(unittest.TestCase):
+    def test_supply_reaches_the_network_only_through_its_http_client(self) -> None:
+        network = {"requests", "httpx", "urllib3", "urllib.request", "aiohttp"}
+        allowed = {"backend/app/services/supply/http_client.py"}
+        for path in _py(APP / "services" / "supply"):
+            if _rel(path) in allowed:
+                continue
+            with self.subTest(path=_rel(path)):
+                hits = {name for name in _imports(_tree(path)) if name.split(".")[0] in network or name in network}
+                self.assertEqual(hits, set())
+
+    def test_catalog_never_imports_supply(self) -> None:
+        for path in _py(APP / "services" / "catalog"):
+            with self.subTest(path=_rel(path)):
+                self.assertFalse(
+                    [name for name in _imports(_tree(path)) if name.startswith("app.services.supply")]
+                )
+
+    def test_kicad_cli_is_located_only_by_kicad_tools(self) -> None:
+        allowed = {
+            "backend/app/services/kicad_tools.py",
+            "backend/app/core/config.py",
+            "backend/app/api/health.py",
+        }
+        pattern = re.compile(r"which\s*\(\s*['\"]kicad-cli|KICAD_CLI_PATH")
+        found = {_rel(p) for p in _py(APP) if pattern.search(p.read_text(encoding="utf-8"))}
+        self.assertLessEqual(found, allowed)
+
+    def test_only_known_modules_write_the_process_environment(self) -> None:
+        allowed = {"backend/app/release_studio/documents/artwork.py"}
+        # Tokens come back space-separated, so `os . environ [ k ] = v`.
+        pattern = re.compile(
+            r"os\s*\.\s*environ\s*\[[^\]]*\]\s*=(?!\s*=)|os\s*\.\s*environ\s*\.\s*(update|setdefault)\s*\(|os\s*\.\s*putenv\s*\("
+        )
+        found = {_rel(p) for p in _py(APP) if pattern.search(_code_without_comments(p))}
+        self.assertLessEqual(found, allowed)
 
 
 if __name__ == "__main__":

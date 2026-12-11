@@ -27,6 +27,9 @@ class CiChangesTest(unittest.TestCase):
 
     def test_a_release_studio_or_dockerfile_change_triggers_live_image(self) -> None:
         self.assertIn("image_live", jobs("backend/app/release_studio/dossier.py"))
+        self.assertIn("image_live", jobs("backend/tests/release_studio_live_runner.py"))
+        self.assertIn("image_live", jobs("backend/sim-engines.lock.json"))
+        self.assertIn("image", jobs("backend/sim-engines.lock.json"))
         self.assertEqual(jobs("backend/Dockerfile"), {"backend", "deps", "image", "image_live"})
 
     def test_files_read_by_name_from_another_area_run_that_area_too(self) -> None:

@@ -1,8 +1,9 @@
-"""Which Quality gate jobs a pull request needs, from the files it changes.
+"""Which Quality gate jobs a change needs, from the files it touches.
 
 ``.github/workflows/dev-quality-gate.yml`` runs this in its ``changes`` job and skips the jobs a change
-cannot affect. Pushes, the nightly schedule and manual runs always run everything, so a rule that
-is too narrow costs one late failure on the target branch, never a missed one.
+cannot affect on pull requests and pushes to ``dev`` (falling back to ``--all`` if the GitHub Compare
+API hits its 300-file cap). Pushes to ``main``, the nightly schedule, and manual runs always run every
+job, so a rule that is too narrow is caught on promotion to ``main`` or nightly.
 
 A job runs when a changed file:
 - is in one of its own areas (``OWN``), or
@@ -52,15 +53,18 @@ OWN: dict[str, tuple[str, ...]] = {
     "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example", "loadtest/*"),
     "deps": ("*package.json", "*package-lock.json", "requirements/*", "backend/Dockerfile",
              "scripts/verify_dependency_identity.py"),
-    # A docker build of the backend image only when its build definition changes.
-    "image": ("backend/Dockerfile", ".dockerignore"),
-    # The live KiCad job on PRs into dev/main: Dockerfile, runtime lock, or Release Studio code/fixtures.
+    # A docker build of the backend image only when its build definition or sim-engines lock changes.
+    "image": ("backend/Dockerfile", ".dockerignore", "backend/sim-engines.lock.json"),
+    # The live KiCad job on PRs into dev/main: Dockerfile, runtime/sim locks, Release Studio code/fixtures, or its live tests.
     "image_live": (
         "backend/Dockerfile",
         ".dockerignore",
         "requirements/runtime.lock",
+        "backend/sim-engines.lock.json",
         "fixtures/release-studio/*",
         "backend/app/release_studio/*",
+        "backend/tests/release_studio_live_runner.py",
+        "backend/tests/test_release_studio_live_ci.py",
     ),
 }
 

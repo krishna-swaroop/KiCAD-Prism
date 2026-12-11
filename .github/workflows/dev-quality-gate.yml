@@ -88,8 +88,11 @@ jobs:
               | python3 scripts/ci_changes.py --files-from - >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ] && [ "$REF" != "refs/heads/main" ] \
                && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$ZERO_SHA" ]; then
+            # GitHub's Compare API caps .files at 300 entries; fall back to --all
+            # on large merges so jobs sorted past entry 300 are never skipped.
             if gh api "repos/${REPO}/compare/${PUSH_BEFORE}...${HEAD_SHA}" --jq '.files[].filename' > /tmp/changed.txt 2>/dev/null \
-               && [ -s /tmp/changed.txt ]; then
+               && [ -s /tmp/changed.txt ] \
+               && [ "$(wc -l < /tmp/changed.txt)" -lt 300 ]; then
               python3 scripts/ci_changes.py --files-from /tmp/changed.txt >> "$GITHUB_OUTPUT"
             else
               python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
@@ -441,7 +444,14 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --exclude prism-docs-lab --lib --bins --tests --locked -- -D warnings
+        env:
+          FULL_WORKSPACE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FULL_WORKSPACE" = "true" ]; then
+            cargo clippy --workspace --all-targets --locked -- -D warnings
+          else
+            cargo clippy --workspace --exclude prism-docs-lab --lib --bins --tests --locked -- -D warnings
+          fi
 
       - name: Generated contract types are current
         run: cargo run --locked -q -p prism-kicad-codegen -- --check
@@ -479,7 +489,14 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Test
-        run: cargo test --workspace --exclude prism-docs-lab --lib --bins --tests --locked --no-fail-fast
+        env:
+          FULL_WORKSPACE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FULL_WORKSPACE" = "true" ]; then
+            cargo test --workspace --locked --no-fail-fast
+          else
+            cargo test --workspace --exclude prism-docs-lab --lib --bins --tests --locked --no-fail-fast
+          fi
 
       - name: Parity corpus round trip
         run: python3 scripts/parity_corpus.py sexpr-gate --committed-only --debug
@@ -645,8 +662,14 @@ jobs:
         run: python3 -m unittest test_prism_deploy test_prism_backup
 
       - name: Validate generated Compose configuration for every scheme
+        env:
+          BUILD_CADDY_IMAGE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
+          DEPLOY_IMAGE_FLAG="--skip-image-build"
+          if [ "$BUILD_CADDY_IMAGE" = "true" ]; then
+            DEPLOY_IMAGE_FLAG=""
+          fi
           for scheme in tailscale tailscale-host dns-01 http-01 internal-ca external-proxy plain-http; do
             python3 - "$scheme" > /tmp/answers.json <<'PY'
           import json, sys
@@ -676,7 +699,7 @@ jobs:
           print(json.dumps(answers))
           PY
             mkdir -p deploy/certs && touch deploy/certs/prism.crt deploy/certs/prism.key
-            python3 -m scripts.prism_deploy --answers /tmp/answers.json --skip-preflight --skip-image-build
+            python3 -m scripts.prism_deploy --answers /tmp/answers.json --skip-preflight ${DEPLOY_IMAGE_FLAG}
             eval "$(python3 -c "
           import json, sys
           sys.path.insert(0, 'scripts')
