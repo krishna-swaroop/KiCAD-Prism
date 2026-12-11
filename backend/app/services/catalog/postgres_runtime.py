@@ -54,7 +54,9 @@ class CatalogPostgresConnection:
         self._connection = connection
 
     def execute(self, sql: str, params: Any = None) -> Any:
-        return self._connection.execute(sql, params, prepare=False)
+        if params is None and ";" in sql.strip().rstrip(";"):
+            return self._connection.execute(sql, params, prepare=False)
+        return self._connection.execute(sql, params)
 
     def executescript(self, script: str) -> None:
         # Psycopg accepts parameter-free multi-statement DDL through the simple

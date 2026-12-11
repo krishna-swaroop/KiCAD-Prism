@@ -11,7 +11,6 @@ import { insideKiCad } from '@/lib/kicad-host';
 import { roleLabel, setSupplyEnabled } from '@/lib/roles';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { useSignedInUser } from '@/hooks/use-signed-in-user';
-import { CommandPalette } from '@/components/command-palette';
 import { TopSearch } from '@/components/top-search';
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog';
 import { RoleAuthorityPopover } from '@/components/role-authority-popover';
@@ -34,6 +33,9 @@ const KiCadPartPage = lazy(() =>
 );
 const ProjectDetailPage = lazy(() =>
     import('./pages/ProjectDetailPage').then((module) => ({ default: module.ProjectDetailPage }))
+);
+const CommandPalette = lazy(() =>
+    import('@/components/command-palette').then((module) => ({ default: module.CommandPalette }))
 );
 
 function RouteFallback() {
@@ -103,6 +105,11 @@ function App() {
     const deferredWorkspaceSearchQuery = useDeferredValue(workspaceSearchQuery);
     const isAuthCallbackRoute = typeof window !== "undefined" && isAuthCallbackPath();
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const [paletteMounted, setPaletteMounted] = useState(false);
+    const openPalette = useCallback((next: boolean) => {
+        if (next) setPaletteMounted(true);
+        setPaletteOpen(next);
+    }, []);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     // Set when a data endpoint 401s mid-session. The app stays mounted so the
     // user keeps their context; the banner routes them through sign-in.
@@ -122,7 +129,7 @@ function App() {
     }, []);
 
     useHotkeys([
-        { combo: 'mod+k', handler: () => setPaletteOpen(true), allowInInputs: true },
+        { combo: 'mod+k', handler: () => openPalette(true), allowInInputs: true },
         { combo: 'shift+/', handler: () => setShortcutsOpen(true) },
         { combo: '/', handler: focusSearchField },
     ]);
@@ -313,13 +320,17 @@ function App() {
             ) : null}
             <Toaster richColors position="top-right" />
             <HelpDialogHost authConfig={authConfig} />
-            <CommandPalette
-                open={paletteOpen}
-                onOpenChange={setPaletteOpen}
-                user={user}
-                onShowShortcuts={() => setShortcutsOpen(true)}
-                onLogout={handleLogout}
-            />
+            {paletteMounted ? (
+                <Suspense fallback={null}>
+                    <CommandPalette
+                        open={paletteOpen}
+                        onOpenChange={openPalette}
+                        user={user}
+                        onShowShortcuts={() => setShortcutsOpen(true)}
+                        onLogout={handleLogout}
+                    />
+                </Suspense>
+            ) : null}
             <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
             <Routes>
                 <Route path="/" element={
@@ -339,7 +350,7 @@ function App() {
                                     <Button
                                         variant="outline"
                                         size="sm"
-                                        onClick={() => setPaletteOpen(true)}
+                                        onClick={() => openPalette(true)}
                                         aria-label="Open command palette"
                                         className="hidden gap-1.5 text-muted-foreground lg:inline-flex"
                                     >

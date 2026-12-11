@@ -101,7 +101,7 @@ class ReviewDecisionRequest(BaseModel):
     response_model=models.VendorProfileList,
     summary="List the vendor pack profiles Release Studio offers",
 )
-async def list_vendor_profiles(
+def list_vendor_profiles(
     project_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
     get_project_for_role_or_404(project_id, user.role)
@@ -115,7 +115,7 @@ async def list_vendor_profiles(
     response_model=models.SourceResponse,
     summary="Discover KiCad sources, variants and BOM presets at a commit",
 )
-async def get_source(
+def get_source(
     project_id: str,
     commit_sha: str = Query(..., min_length=40, max_length=40),
     user: AuthenticatedUser = Depends(require_viewer),
@@ -162,7 +162,7 @@ async def get_source(
     response_model=models.SourceDefaultsResponse,
     summary="Remember the Source picks for the next release",
 )
-async def save_source_defaults(
+def save_source_defaults(
     project_id: str,
     request: SourceDefaultsRequest,
     user: AuthenticatedUser = Depends(require_designer),
@@ -198,7 +198,7 @@ async def check_release_tag(
     summary="Download the controlled-impedance template",
     responses={200: {"content": {"text/csv": {}}, "description": "The template CSV."}},
 )
-async def impedance_template(
+def impedance_template(
     project_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -222,7 +222,7 @@ async def impedance_template(
     response_model=models.CandidateList,
     summary="List release candidates with their build attempts",
 )
-async def list_candidates(
+def list_candidates(
     project_id: str,
     config_key: str | None = Query(None),
     user: AuthenticatedUser = Depends(require_viewer),
@@ -292,7 +292,7 @@ def _create_candidate(
     response_model=models.CandidateWithBuilds,
     summary="Read one release candidate with its build attempts",
 )
-async def get_candidate(
+def get_candidate(
     project_id: str, candidate_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
     get_project_for_role_or_404(project_id, user.role)
@@ -339,7 +339,7 @@ def _remember_source_defaults(project_id: str, **fields: str) -> None:
     summary="Download a build's dossier archive",
     responses={200: {"content": {"application/gzip": {}}, "description": "The dossier tarball."}},
 )
-async def download_dossier(
+def download_dossier(
     project_id: str, build_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
     get_project_for_role_or_404(project_id, user.role)
@@ -358,7 +358,7 @@ async def download_dossier(
     summary="Download one vendor pack for a build",
     responses={200: {"content": {"application/zip": {}}, "description": "The vendor pack zip."}},
 )
-async def download_build_vendor_pack(
+def download_build_vendor_pack(
     project_id: str,
     build_id: str,
     vendor_id: str,
@@ -379,7 +379,7 @@ async def download_build_vendor_pack(
     response_model=models.DocumentSheetList,
     summary="List the composed documentation sheets of a build",
 )
-async def list_document_sheets(
+def list_document_sheets(
     project_id: str,
     build_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
@@ -500,7 +500,7 @@ async def download_member(
     response_model=models.BuildLogs,
     summary="Which steps have a log, how long each took, and how it ended",
 )
-async def list_build_logs(
+def list_build_logs(
     project_id: str, build_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
     """Which steps have a log, how long each took, and how it ended."""
@@ -515,7 +515,7 @@ async def list_build_logs(
     summary="Serve one build step's full log",
     responses={200: {"content": {"text/plain": {}}, "description": "The step's full log."}},
 )
-async def download_build_log(
+def download_build_log(
     project_id: str,
     build_id: str,
     step_id: str,
@@ -538,7 +538,7 @@ async def download_build_log(
     summary="Download a build's captured evidence archive",
     responses={200: {"content": {"application/gzip": {}}, "description": "The evidence tarball."}},
 )
-async def download_build_evidence(
+def download_build_evidence(
     project_id: str, build_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
     get_project_for_role_or_404(project_id, user.role)

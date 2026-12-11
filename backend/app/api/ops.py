@@ -29,7 +29,7 @@ class OpsStatus(BaseModel):
 
 
 @router.get("/status", response_model=OpsStatus, summary="Whether ops diagnostics are on, and for whom")
-async def ops_status(user: AuthenticatedUser = Depends(require_ops_reader)) -> OpsStatus:
+def ops_status(user: AuthenticatedUser = Depends(require_ops_reader)) -> OpsStatus:
     held = policy.effective_scopes(user.scopes)
     return OpsStatus(
         enabled=True,

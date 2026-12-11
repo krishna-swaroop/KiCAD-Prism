@@ -6,8 +6,10 @@
 
 # Runtime data and generated local state
 data/
-# Installer output and its backups hold live secrets (.env); operator Caddy
-# sites; backup archives and their staging directories.
+# Never send local credentials or installer backups into the Docker build daemon.
+.env
+.env.*
+!.env.example
 generated/
 generated.bak.*/
 sites/
@@ -17,6 +19,32 @@ prism-backup-*
 **/.DS_Store
 **/__pycache__/
 **/*.pyc
+
+# Non-containerized repo trees (~200 MB of docs, media, fixtures, tests, and tools)
+.claude/
+.agents/
+.github/
+assets/
+docs/
+examples/
+fixtures/
+kicad-prism-viewer/
+sdk/
+tools/
+website/
+backend/tests/
+frontend/src/**/*.test.*
+scripts/test_*.py
+scripts/prism_deploy/
+scripts/ci_changes.py
+scripts/update_backend_test_durations.py
+native/docs/
+native/parity/
+native/scripts/
+native/src/ts/
+native/src/tsp/
+native/tests/
+native/tools/
 
 # Python local environments and caches
 backend/.venv/

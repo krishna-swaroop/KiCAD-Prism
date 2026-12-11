@@ -10,14 +10,13 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, Mapping, Sequence
 
 from app.services.trackers.contracts import IssueContextBlock, IssueDraft
 from app.services.trackers.deep_links import build_prism_deep_link
 from app.services.trackers.markers import MARKER_PREFIX, build_marker
 from app.services.trackers.mentions import (
     Mention,
-    MentionAssignmentResult,
     format_mention_token,
     parse_mention_tokens,
     resolve_mention_assignments,
@@ -199,10 +198,8 @@ def render_context_block_lines(
         lines.append(f"Refdes: {escape_generated_text(element_ref)}")
 
     element_type = str(comment.get("elementType") or "").strip().lower()
-    element_value = element_ref
     if element_type == "net" and element_ref:
         lines.append(f"Net: {escape_generated_text(element_ref)}")
-        element_value = ""
     elif element_type == "net":
         net_name = str(comment.get("elementId") or "").split(":", 1)[-1].strip()
         if net_name:

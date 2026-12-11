@@ -2,7 +2,6 @@ import { useParams, useNavigate, useSearchParams, useLocation } from "react-rout
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ReleaseStudioPanel } from "@/components/release-studio/ReleaseStudioPanel";
 import { useSimStudioAvailable } from "@/components/sim-studio/use-sim-studio-available";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ArrowLeft, RefreshCw } from "lucide-react";
@@ -38,6 +37,11 @@ import { WorkflowsPanel } from "./project-detail/workflows-panel";
 
 const AssetsPortal = lazy(() =>
     import("@/components/assets-portal").then((module) => ({ default: module.AssetsPortal }))
+);
+const ReleaseStudioPanel = lazy(() =>
+    import("@/components/release-studio/ReleaseStudioPanel").then((module) => ({
+        default: module.ReleaseStudioPanel,
+    }))
 );
 // Experimental, and its charts are heavy: loaded when the section first opens.
 const SimStudioPanel = lazy(() =>
@@ -643,11 +647,13 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                             fill
                         >
                             <ErrorBoundary label="the release studio panel" resetKeys={[projectId]}>
-                                <ReleaseStudioPanel
-                                    projectId={projectId!}
-                                    canMutate={canMutateProject}
-                                    userRole={user?.role}
-                                />
+                                <Suspense fallback={<Skeleton className="h-full w-full" />}>
+                                    <ReleaseStudioPanel
+                                        projectId={projectId!}
+                                        canMutate={canMutateProject}
+                                        userRole={user?.role}
+                                    />
+                                </Suspense>
                             </ErrorBoundary>
                         </ProjectSectionPanel>
                     )}

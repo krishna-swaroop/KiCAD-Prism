@@ -20,7 +20,6 @@ from app.services.trackers.promotion import (
     _lock_comment,
     _new_op_id,
     evaluate_dispatch,
-    load_policy_row,
 )
 from app.services.trackers.publication_policy import DispatchPause, PublicationDenied
 from app.services.trackers.provenance import resolve_editor

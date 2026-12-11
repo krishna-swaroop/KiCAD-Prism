@@ -103,8 +103,10 @@ pub struct GeometerSession {
 impl GeometerSession {
     /// Start `executable` and check that it is `expected` release.
     pub fn connect(executable: &Path, expected: &str) -> Result<Self, GeometerError> {
-        let runtime =
-            Runtime::new().map_err(|error| GeometerError::Unavailable(error.to_string()))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| GeometerError::Unavailable(error.to_string()))?;
         let client = runtime
             .block_on(GeometerClient::spawn(
                 executable,

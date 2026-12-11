@@ -405,6 +405,13 @@ class WorkspaceService:
             ).fetchone()
         return self._project_row_to_dict(row) if row else None
 
+    def get_project_counts_by_repo(self) -> Dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT repo_id, COUNT(*) AS project_count FROM ws_projects GROUP BY repo_id"
+            ).fetchall()
+        return {str(r["repo_id"]): int(r["project_count"]) for r in rows}
+
     def get_projects_by_repo(self, repo_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -835,7 +842,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         return {"id": folder_id, "name": name, "parent_id": parent_id, "visibility_mode": visibility_mode,
                 "allowed_roles": allowed_roles or [], "created_at": now, "updated_at": now}
 
@@ -886,7 +893,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         folder["name"] = target_name
         folder["parent_id"] = target_parent
         folder["updated_at"] = now

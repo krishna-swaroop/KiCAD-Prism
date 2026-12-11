@@ -80,8 +80,10 @@ def session(role: str, *, user_id: str = "u_1", session_id: str = "sid_1") -> Au
 ROUTE_ERRORS = (HTTPException, DomainError)
 
 
-def run(coro):
-    return asyncio.run(coro)
+def run(value):
+    import inspect
+
+    return asyncio.run(value) if inspect.iscoroutine(value) else value
 
 
 class _FakeAdapter(GitHubIdentityAdapter):

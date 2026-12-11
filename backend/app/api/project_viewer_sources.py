@@ -1,6 +1,5 @@
 """Viewer source routes of /api/projects (split out of projects.py by WP-S1)."""
 
-import asyncio
 from pathlib import Path
 from typing import Optional
 

@@ -20,8 +20,8 @@ export default defineConfig([
     rules: {
       ...(reactHooks.configs.recommended?.rules ?? {}),
       ...(reactRefresh.configs.vite?.rules ?? {}),
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
       'react-refresh/only-export-components': 'off',
       // Server state goes through src/lib/server-state.ts (decision D21).
       'no-restricted-imports': ['error', { patterns: [{ group: ['@tanstack/*'], message: 'Use src/lib/server-state.ts (D21).' }] }],

@@ -270,7 +270,7 @@ def get_project_thumbnail_path(project_id: str) -> Optional[str]:
     print(f"[DEBUG] Resolved thumbnail_dir: {thumbnail_path}")
     
     if not thumbnail_path or not os.path.exists(thumbnail_path):
-        print(f"[DEBUG] Thumbnail path does not exist or is None")
+        print("[DEBUG] Thumbnail path does not exist or is None")
         return None
     
     # If thumbnail path points to a specific file, return it directly
@@ -286,7 +286,7 @@ def get_project_thumbnail_path(project_id: str) -> Optional[str]:
                 print(f"[DEBUG] Returning file from directory: {result}")
                 return result
     
-    print(f"[DEBUG] No valid thumbnail found")
+    print("[DEBUG] No valid thumbnail found")
     return None
 
 def find_schematic_file(project_path: str, anchor: Optional[str] = None) -> Optional[str]:

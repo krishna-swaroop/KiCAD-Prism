@@ -108,7 +108,7 @@ def _inputs(conn) -> dict[str, Any]:
     picked = {(row["part_id"], row["connector_id"]) for row in conn.execute("SELECT part_id, connector_id FROM supply_packaging_picks").fetchall()}
     searched = {(row["part_id"], row["connector_id"]) for row in conn.execute("SELECT part_id, connector_id FROM supply_discovery_runs").fetchall()}
     carried: dict[str, list[int]] = defaultdict(list)
-    for (part_id, connector_id), count in listed.items():
+    for (_part_id, connector_id), count in listed.items():
         carried[connector_id].append(count)
     return {
         "tiers": tiers, "restrictions": restrictions, "listed": listed, "picked": picked, "searched": searched,
@@ -188,7 +188,7 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
             counts[state] += 1
 
         # Room that has freed goes to the oldest waiting pair that fits.
-        for key, row in sorted(((k, r) for k, r in mine.items() if r["state"] == WAITING), key=lambda item: (item[1]["since"], item[0])):
+        for key, _row in sorted(((k, r) for k, r in mine.items() if r["state"] == WAITING), key=lambda item: (item[1]["since"], item[0])):
             if budget.total([used + desired[key]]) <= account.capacity:
                 conn.execute("UPDATE supply_admissions SET state = 'admitted', since = %s WHERE part_id = %s AND connector_id = %s", (now, *key))
                 used += desired[key]

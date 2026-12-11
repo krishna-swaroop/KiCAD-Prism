@@ -22,52 +22,79 @@ function scrollParent(node: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+function computeRange(top: number, height: number, count: number, per: number): { start: number; end: number } {
+  const start = Math.max(0, Math.floor(top / per) - OVERSCAN);
+  const end = Math.min(count, Math.ceil((top + Math.max(height, per)) / per) + OVERSCAN);
+  return { start, end };
+}
+
 /**
  * Which of `count` table rows are near the visible part of the table's scrolling container, so a long table renders only
- * those and a spacer for the rest. `table` is the table element; rows carry `data-row` so their heights are measured, and
- * a spacer of the average measured height stands in for each row not rendered. Under `WINDOW_FROM` rows every row is
- * rendered.
+ * those and a spacer for the rest. `table` is the table element; rows carry `data-row` so their heights are measured on
+ * layout changes, and a spacer of the average measured height stands in for each row not rendered. Under `WINDOW_FROM`
+ * rows every row is rendered.
  */
 export function useWindowedRows(count: number, table: RefObject<HTMLElement | null>): RowWindow {
   const windowed = count >= WINDOW_FROM;
   const rowPx = useRef(FALLBACK_ROW_PX);
-  const [view, setView] = useState({ top: 0, height: 0 });
+  const containerRef = useRef<HTMLElement | null>(null);
+  const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: Math.min(count, OVERSCAN * 2) });
 
-  const measure = useCallback(() => {
-    const element = table.current;
-    const container = scrollParent(element);
-    if (!element || !container) return;
+  const sampleRowHeight = useCallback((element: HTMLElement) => {
     const rows = element.querySelectorAll<HTMLElement>("[data-row]");
-    if (rows.length > 0) {
-      let total = 0;
-      rows.forEach((row) => { total += row.getBoundingClientRect().height; });
-      if (total > 0) rowPx.current = total / rows.length;
+    if (rows.length === 0) return;
+    const sampleCount = Math.min(rows.length, 16);
+    let total = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      total += rows[i].getBoundingClientRect().height;
     }
-    // Where the visible part of the container falls, measured from the top of the table.
+    if (total > 0) rowPx.current = total / sampleCount;
+  }, []);
+
+  const updateRange = useCallback((resampleRows: boolean) => {
+    const element = table.current;
+    if (!element) return;
+    const container = containerRef.current ?? scrollParent(element);
+    if (!container) return;
+    containerRef.current = container;
+    if (resampleRows) sampleRowHeight(element);
     const top = container.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    setView((current) => (current.top === top && current.height === container.clientHeight ? current : { top, height: container.clientHeight }));
-  }, [table]);
+    const next = computeRange(top, container.clientHeight, count, rowPx.current);
+    setRange((current) => (current.start === next.start && current.end === next.end ? current : next));
+  }, [count, sampleRowHeight, table]);
 
   useLayoutEffect(() => {
-    if (windowed) measure();
-  }, [windowed, count, measure]);
+    if (windowed) updateRange(true);
+  }, [windowed, count, updateRange]);
 
   useEffect(() => {
     if (!windowed) return undefined;
     const container = scrollParent(table.current);
+    containerRef.current = container;
     if (!container) return undefined;
-    container.addEventListener("scroll", measure, { passive: true });
-    const resized = new ResizeObserver(measure);
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updateRange(false);
+      });
+    };
+    const onResize = () => updateRange(true);
+    container.addEventListener("scroll", onScroll, { passive: true });
+    const resized = new ResizeObserver(onResize);
     resized.observe(container);
     return () => {
-      container.removeEventListener("scroll", measure);
+      if (frame) cancelAnimationFrame(frame);
+      container.removeEventListener("scroll", onScroll);
       resized.disconnect();
+      containerRef.current = null;
     };
-  }, [windowed, table, measure]);
+  }, [windowed, table, updateRange]);
 
   if (!windowed) return { start: 0, end: count, before: 0, after: 0 };
   const per = rowPx.current;
-  const start = Math.max(0, Math.floor(view.top / per) - OVERSCAN);
-  const end = Math.min(count, Math.ceil((view.top + Math.max(view.height, per)) / per) + OVERSCAN);
+  const start = Math.min(range.start, count);
+  const end = Math.min(range.end, count);
   return { start, end, before: start * per, after: (count - end) * per };
 }

@@ -20,12 +20,15 @@ from app.services import derived_assets, event_log, git_remote_access, project_r
 from app.services.design_bundle import jobs as design_bundle_jobs, repo_hydration
 from app.services.checkout_line_endings import GITPYTHON_CLONE_KWARGS
 from app.services.git_failures import GitAccessError, as_access_error
-from app.services.git_remote_url import ParsedRemote, RemoteUrlPolicy, parse_remote_url
+from app.services.git_remote_url import (
+    ParsedRemote,
+    RemoteUrlPolicy,  # noqa: F401 — re-exported for tests/callers
+    parse_remote_url,
+)
 from app.services.job_runtime import JobContext, JobResult, PermanentJobError, RetryableJobError
 from app.services.job_kinds import JobKind, JobSubject, repository_lock, subject_lock
 from app.services.kicad_tools import kicad_cli, project_state_kept
 from app.services.project_import_followups import (
-    retry_import_follow_ups,
     schedule_import_follow_ups,
 )
 from app.services.project_import_plan import (

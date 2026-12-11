@@ -275,11 +275,11 @@ export function ImportDialog({
       // Start polling analysis job
       void pollAnalysisJob(job_id, target);
 
-    } catch (error: any) {
+    } catch (error) {
       setState({
         step: "complete",
         success: false,
-        message: error.message || "Failed to start analysis",
+        message: error instanceof Error && error.message ? error.message : "Failed to start analysis",
       });
     }
   };
@@ -385,11 +385,11 @@ export function ImportDialog({
 
       // Start polling
       void pollJobStatus(job_id, url);
-    } catch (error: any) {
+    } catch (error) {
       setState({
         step: "complete",
         success: false,
-        message: error.message || "Failed to start import",
+        message: error instanceof Error && error.message ? error.message : "Failed to start import",
       });
     }
   };
