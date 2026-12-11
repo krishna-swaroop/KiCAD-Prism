@@ -84,12 +84,26 @@ zstd = "0.13.3"
 wasm-bindgen = "0.2.126"
 wasm-bindgen-test = "0.3.76"
 
+[profile.dev]
+# Line tables keep full file:line panic backtraces while slashing debug-build disk,
+# link time, and peak linker RSS across the workspace.
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 # Optimize third-party dependencies in dev/test builds (cached across CI runs) so debug-mode
-# tests, sexpr-gate, and parity bundle builds run much faster without slowing down workspace rebuilds.
+# tests, sexpr-gate, and parity bundle builds run much faster without generating unused DWARF
+# debug info for dependency internals.
 opt-level = 2
+debug = 0
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.fast-release]
+# Near-release runtime speed for local corpus/parity runs and agentic iteration at a
+# fraction of `--release` compile time and peak rustc RSS (no LTO, parallel codegen).
+inherits = "release"
+lto = false
+codegen-units = 16

@@ -2,6 +2,10 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Fast, change-scoped lint and tests (ideal inner loop for humans and coding agents)
+check-changed *ARGS:
+    python3 scripts/check_changed.py {{ARGS}}
+
 # Fast static checks across Python, TypeScript, and Rust
 lint:
     ruff check
@@ -34,6 +38,14 @@ test-tools *ARGS:
 # Run Rust workspace tests (excluding prototype lab)
 test-native *ARGS:
     cd native && cargo test --workspace --exclude prism-docs-lab --lib --bins --tests --locked {{ARGS}}
+
+# Fast optimized native CLI build for local corpus/parity iteration (no LTO, parallel codegen)
+build-native-fast:
+    cd native && cargo build --profile fast-release -p prism-kicad-cli --locked
+
+# Reclaim stale Rust incremental cache (can grow to multiple GB across branches)
+clean-native-incremental:
+    rm -rf native/target/debug/incremental && du -sh native/target 2>/dev/null || true
 
 # Rebuild analytic WASM and sync into frontend/public/
 build-wasm:
