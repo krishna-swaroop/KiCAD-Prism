@@ -305,11 +305,25 @@ export function WebGpu3dTab({
         viewerRef.current?.setSelection(selectionForRenderer(selection));
     }, [selection, viewerReady]);
 
+    const [viewerDefined, setViewerDefined] = useState(
+        () => typeof customElements !== "undefined" && Boolean(customElements.get("prism-semantic-viewer")),
+    );
+
+    useEffect(() => {
+        let cancelled = false;
+        void ensureSemanticViewerLoaded()
+            .then(() => customElements.whenDefined("prism-semantic-viewer"))
+            .then(() => {
+                if (!cancelled) setViewerDefined(true);
+            });
+        return () => { cancelled = true; };
+    }, []);
+
     // The element replays the last set on its next controller, so applying
-    // before ready or across a reload is safe.
+    // once upgraded or across a reload is safe.
     useEffect(() => {
         viewerRef.current?.setHighlightedNets?.(highlightsForRenderer(highlightedNets));
-    }, [highlightedNets, viewerElement]);
+    }, [highlightedNets, viewerDefined, viewerElement, viewerReady]);
 
     useEffect(() => {
         if (!active || !viewerReady) return;
@@ -390,27 +404,16 @@ export function WebGpu3dTab({
     // component visibility. Ambiguous pairs are never in this list (VAR-18
     // keeps them visible), so no DNP state is guessed.
     useEffect(() => {
-        void ensureSemanticViewerLoaded();
-    }, []);
-
-    useEffect(() => {
-        if (isStackup) return;
+        if (isStackup || !viewerDefined) return;
         const node = viewerElement;
         if (!node) return;
-        let cancelled = false;
-        void ensureSemanticViewerLoaded()
-            .then(() => customElements.whenDefined("prism-semantic-viewer"))
-            .then(() => {
-            if (cancelled) return;
-            // "Show only" hides every other reference; alternate-footprint parts
-            // stay visible, as they do for DNP and Hide.
-            const hidden = isolated
-                ? (node.getComponentReferences?.() ?? []).filter((reference) => reference !== isolated)
-                : [...hiddenComponents, ...userHidden];
-            node.setHiddenComponents([...new Set(hidden)]);
-        });
-        return () => { cancelled = true; };
-    }, [hiddenComponents, isStackup, isolated, userHidden, viewerElement, viewerReady]);
+        // "Show only" hides every other reference; alternate-footprint parts
+        // stay visible, as they do for DNP and Hide.
+        const hidden = isolated
+            ? (node.getComponentReferences?.() ?? []).filter((reference) => reference !== isolated)
+            : [...hiddenComponents, ...userHidden];
+        node.setHiddenComponents([...new Set(hidden)]);
+    }, [hiddenComponents, isStackup, isolated, userHidden, viewerDefined, viewerElement, viewerReady]);
 
     const ambiguityNotice = dnpVisibilityNotice({
         hidden: [],

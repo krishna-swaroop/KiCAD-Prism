@@ -41,8 +41,10 @@ class _User:
     role: str = "designer"
 
 
-def _run(coro):
-    return asyncio.run(coro)
+def _run(value):
+    import inspect
+
+    return asyncio.run(value) if inspect.iscoroutine(value) else value
 
 
 class ReleaseStudioRequestAndCoverageTests(unittest.TestCase):

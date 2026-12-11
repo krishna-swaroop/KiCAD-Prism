@@ -43,23 +43,17 @@ try {
     `--remap-path-prefix=${join(homedir(), ".rustup")}=/rustup`,
   ].join(" ");
   run("cargo", [
-    "build", "--locked", "--profile", "wasm-release",
+    "build", "--locked", "--release",
     "-p", "prism-kicad-wasm",
     "--target", "wasm32-unknown-unknown",
     "--no-default-features", "--features", FEATURES.join(","),
     "--target-dir", target,
   ], { cwd: native, env: { ...process.env, RUSTFLAGS: remap } });
-  const wasm = join(target, "wasm32-unknown-unknown/wasm-release/prism_kicad_wasm.wasm");
+  const wasm = join(target, "wasm32-unknown-unknown/release/prism_kicad_wasm.wasm");
   run("wasm-bindgen", [wasm, "--target", "web", "--out-dir", target, "--out-name", NAME, "--no-typescript"]);
-  const outWasm = join(target, `${NAME}_bg.wasm`);
-  try {
-    run("wasm-opt", ["-Oz", "--strip-debug", "--strip-producers", "-o", outWasm, outWasm]);
-  } catch {
-    // wasm-opt is optional; wasm-release profile still applies opt-level=z + fat LTO + abort.
-  }
   mkdirSync(vendor, { recursive: true });
   copyFileSync(join(target, `${NAME}.js`), join(vendor, `${NAME}.js`));
-  copyFileSync(outWasm, join(vendor, `${NAME}_bg.wasm`));
+  copyFileSync(join(target, `${NAME}_bg.wasm`), join(vendor, `${NAME}_bg.wasm`));
 } finally {
   rmSync(target, { recursive: true, force: true });
 }
@@ -71,7 +65,7 @@ const provenance = {
   source: { repository: "this repository", crate: "prism-kicad-wasm", native_src_rs_tree: tree, license: "MIT" },
   build: {
     target: "wasm32-unknown-unknown",
-    profile: "wasm-release",
+    profile: "release",
     features: FEATURES,
     wasm_bindgen: bindgen,
     rustc,

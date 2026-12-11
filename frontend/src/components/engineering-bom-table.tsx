@@ -197,6 +197,14 @@ export function EngineeringBomTable({
     columnWidthsRef.current = columnWidths;
     const dragCleanupRef = useRef<(() => void) | null>(null);
 
+    const persistColumnWidths = useCallback((next: Record<string, number>) => {
+        try {
+            window.localStorage.setItem(BOM_COLUMN_WIDTHS_KEY, JSON.stringify(next));
+        } catch {
+            // Restricted storage costs only remembered column widths.
+        }
+    }, []);
+
     useEffect(() => () => {
         dragCleanupRef.current?.();
     }, []);
@@ -248,16 +256,12 @@ export function EngineeringBomTable({
         };
         const handleUp = () => {
             cleanup();
-            try {
-                window.localStorage.setItem(BOM_COLUMN_WIDTHS_KEY, JSON.stringify(columnWidthsRef.current));
-            } catch {
-                // Restricted storage costs only remembered column widths.
-            }
+            persistColumnWidths(columnWidthsRef.current);
         };
         dragCleanupRef.current = cleanup;
         window.addEventListener("pointermove", handleMove);
         window.addEventListener("pointerup", handleUp);
-    }, []);
+    }, [persistColumnWidths]);
 
     const bom = useMemo(
         () => buildBom(allComponents, assemblyFilter),
@@ -381,7 +385,11 @@ export function EngineeringBomTable({
                         variant="ghost"
                         size="sm"
                         className="h-7 px-2"
-                        onClick={() => setColumnWidths({})}
+                        onClick={() => {
+                            columnWidthsRef.current = {};
+                            setColumnWidths({});
+                            persistColumnWidths({});
+                        }}
                     >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Reset columns
@@ -425,10 +433,15 @@ export function EngineeringBomTable({
                                             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                                             event.preventDefault();
                                             const delta = event.key === "ArrowLeft" ? -16 : 16;
-                                            setColumnWidths((current) => ({
-                                                ...current,
-                                                [column]: Math.max(64, Math.min(640, (current[column] || columnDefaultWidth(column)) + delta)),
-                                            }));
+                                            setColumnWidths((current) => {
+                                                const next = {
+                                                    ...current,
+                                                    [column]: Math.max(64, Math.min(640, (current[column] || columnDefaultWidth(column)) + delta)),
+                                                };
+                                                columnWidthsRef.current = next;
+                                                persistColumnWidths(next);
+                                                return next;
+                                            });
                                         }}
                                     />
                                 </th>

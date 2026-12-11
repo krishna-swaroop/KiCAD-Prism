@@ -90,10 +90,11 @@ class PostgresDatabase:
                     min_size=settings.PRISM_DATABASE_POOL_MIN_SIZE,
                     max_size=settings.PRISM_DATABASE_POOL_MAX_SIZE,
                     kwargs=connection_kwargs(dsn),
-                    # TCP keepalives (connection_kwargs) + max_idle/max_lifetime
-                    # drop stale middlebox connections without paying a synchronous
-                    # SELECT 1 round trip on every single pool checkout.
-                    max_idle=300,
+                    # Verify a connection is still alive before handing it to a
+                    # caller. This costs a round trip per checkout and buys the
+                    # pool the ability to replace a connection that was dropped
+                    # while idle, instead of failing the request that draws it.
+                    check=ConnectionPool.check_connection,
                     max_lifetime=settings.PRISM_DATABASE_POOL_MAX_LIFETIME_SECONDS,
                     open=False,
                     name="kicad-prism-state",

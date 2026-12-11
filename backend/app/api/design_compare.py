@@ -15,7 +15,6 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api._helpers import get_project_for_role_or_404
-from app.core.config import settings
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import design_compare_service
@@ -119,10 +118,13 @@ def append_design_compare_debug_log(
     request: DesignCompareDebugEvent,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """Append one bounded JSONL transition event to the local temp log (DEV_MODE only)."""
+    """Append one bounded JSONL transition event to the local temp log.
 
-    if not settings.DEV_MODE:
-        raise HTTPException(status_code=404, detail="Debug log is disabled")
+    This endpoint intentionally stores only the structured client payload and
+    rotates a single temporary file. It exists to diagnose the combinatorial
+    comparison-view transition paths without requiring users to transcribe the
+    browser console.
+    """
 
     get_project_for_role_or_404(project_id, user.role)
     record = {
@@ -149,7 +151,7 @@ def append_design_compare_debug_log(
             handle.write(encoded)
             handle.write("\n")
 
-    return {"status": "logged", "path": _DEBUG_LOG_PATH.name}
+    return {"status": "logged", "path": str(_DEBUG_LOG_PATH)}
 
 
 @router.post(

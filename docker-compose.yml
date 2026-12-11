@@ -36,7 +36,7 @@ services:
       retries: 20
 
   backend:
-    image: kicad-prism-backend:local
+    image: ${COMPOSE_PROJECT_NAME:-kicad-prism}-backend:local
     build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-backend
@@ -171,7 +171,7 @@ services:
       --proxy-headers --forwarded-allow-ips="*"'
 
   catalog-worker:
-    image: kicad-prism-backend:local
+    image: ${COMPOSE_PROJECT_NAME:-kicad-prism}-backend:local
     build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-catalog-worker
@@ -238,7 +238,7 @@ services:
       - catalog
 
   prism-worker:
-    image: kicad-prism-backend:local
+    image: ${COMPOSE_PROJECT_NAME:-kicad-prism}-backend:local
     build: *backend-build
     platform: ${DOCKER_PLATFORM:-linux/amd64}
     container_name: kicad-prism-worker

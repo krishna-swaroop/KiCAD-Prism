@@ -74,6 +74,8 @@ export interface EcadViewerState {
     schematicPages: EcadSchematicPageState[];
     /** Schematic only. */
     activePage: ActiveSchematicPage | null;
+    /** True once the `<ecad-viewer>` custom element has upgraded. */
+    defined: boolean;
 }
 
 /** Element events, decoded. `ready` is the adapter's own: a load finished. */
@@ -123,6 +125,7 @@ const EMPTY_STATE: EcadViewerState = {
     pcbViewState: null,
     schematicPages: [],
     activePage: null,
+    defined: false,
 };
 
 function samePage(a: ActiveSchematicPage | null, b: ActiveSchematicPage | null) {
@@ -174,6 +177,13 @@ export class EcadViewer {
     #loaded: { revisionKey: string; sources: readonly EcadSource[] } | null = null;
     #op: Promise<void> = Promise.resolve();
     #pendingAppends = 0;
+    #pendingCommentMode: boolean | null = null;
+    #pendingInsetMode: boolean | null = null;
+    #pendingMeasureMode: boolean | null = null;
+    #pendingMeasureUnits: EcadMeasureUnits | null = null;
+    #pendingHighlightedNets: readonly EcadNetRef[] | null = null;
+    #pendingSchematicHighlightedNets: readonly SchematicNetMembers[] | null = null;
+    #pendingSchematicNetClasses: readonly SchematicNetclassMembers[] | null = null;
 
     constructor(
         readonly view: EcadView,
@@ -223,6 +233,7 @@ export class EcadViewer {
             ...EMPTY_STATE,
             generation: this.#state.generation,
             element,
+            defined: Boolean(element && typeof element.setCommentOverlays === "function"),
             ...(element ? this.#readModes(element) : {}),
             ...(element ? this.#readView(element) : {}),
             measureState: element?.measureState ?? null,
@@ -232,7 +243,13 @@ export class EcadViewer {
             if (this.view === "pcb") this.#pollPcb(element, 0);
             // An element React created before the bundle defined it gains its API on upgrade.
             void this.#defined().then(() => {
-                if (this.#element === element) this.#update({ ...this.#readModes(element), ...this.#readView(element) });
+                if (this.#element !== element) return;
+                this.#replayPending(element);
+                this.#update({
+                    defined: true,
+                    ...this.#readModes(element),
+                    ...this.#readView(element),
+                });
             });
         }
         this.onAttach?.(element, previous);
@@ -308,18 +325,22 @@ export class EcadViewer {
     }
 
     setInsetMode(on: boolean): void {
+        this.#pendingInsetMode = on;
         this.#element?.setInsetMode?.(on);
     }
 
     setMeasureMode(on: boolean): void {
+        this.#pendingMeasureMode = on;
         this.#element?.setMeasureMode?.(on);
     }
 
     setMeasureUnits(units: EcadMeasureUnits): void {
+        this.#pendingMeasureUnits = units;
         this.#element?.setMeasureUnits?.(units);
     }
 
     setCommentMode(enabled: boolean): void {
+        this.#pendingCommentMode = enabled;
         const element = this.#element;
         if (!element) return;
         element.setCommentMode?.(enabled);
@@ -328,11 +349,17 @@ export class EcadViewer {
     }
 
     setCommentOverlays(overlays: EcadCommentOverlaySet): EcadCommentAnchorResolution[] {
-        return this.#element ? this.#element.setCommentOverlays(overlays) : [];
+        const element = this.#element;
+        return typeof element?.setCommentOverlays === "function"
+            ? element.setCommentOverlays(overlays)
+            : [];
     }
 
     clearCommentOverlays(context: EcadCommentContext): void {
-        this.#element?.clearCommentOverlays(context);
+        const element = this.#element;
+        if (typeof element?.clearCommentOverlays === "function") {
+            element.clearCommentOverlays(context);
+        }
     }
 
     /** Screen position of a world point, in client coordinates. */
@@ -341,12 +368,18 @@ export class EcadViewer {
     }
 
     zoomToLocation(x: number, y: number): void {
-        this.#element?.zoomToLocation(x, y);
+        const element = this.#element;
+        if (typeof element?.zoomToLocation === "function") {
+            element.zoomToLocation(x, y);
+        }
     }
 
     switchPage(page: string): void {
-        this.#element?.switchPage(page);
-        this.#refreshView();
+        const element = this.#element;
+        if (typeof element?.switchPage === "function") {
+            element.switchPage(page);
+            this.#refreshView();
+        }
     }
 
     /** Switch page and resolve once applied; null when the element cannot. */
@@ -375,7 +408,10 @@ export class EcadViewer {
 
     /** Drop the inspected object, keeping the highlighted nets. */
     clearSelection(): void {
-        this.#element?.clearSelection({ keepHighlights: true });
+        const element = this.#element;
+        if (typeof element?.clearSelection === "function") {
+            element.clearSelection({ keepHighlights: true });
+        }
     }
 
     /** Null when no element can take the probe. */
@@ -385,15 +421,38 @@ export class EcadViewer {
     }
 
     setHighlightedNets(nets: readonly EcadNetRef[]): void {
+        this.#pendingHighlightedNets = nets;
         this.#element?.setHighlightedNets?.(nets);
     }
 
     setSchematicHighlightedNets(nets: readonly SchematicNetMembers[]): void {
+        this.#pendingSchematicHighlightedNets = nets;
         void this.#element?.setSchematicHighlightedNets?.(nets);
     }
 
     setSchematicNetClasses(entries: readonly SchematicNetclassMembers[]): void {
+        this.#pendingSchematicNetClasses = entries;
         void this.#element?.setSchematicNetClasses?.(entries);
+    }
+
+    #replayPending(element: ECadViewerElement): void {
+        if (this.#pendingInsetMode !== null) element.setInsetMode?.(this.#pendingInsetMode);
+        if (this.#pendingMeasureMode !== null) element.setMeasureMode?.(this.#pendingMeasureMode);
+        if (this.#pendingMeasureUnits !== null) element.setMeasureUnits?.(this.#pendingMeasureUnits);
+        if (this.#pendingCommentMode !== null) {
+            element.setCommentMode?.(this.#pendingCommentMode);
+            if (this.#pendingCommentMode) element.setAttribute("comment-mode", "true");
+            else element.removeAttribute("comment-mode");
+        }
+        if (this.#pendingHighlightedNets !== null) {
+            element.setHighlightedNets?.(this.#pendingHighlightedNets);
+        }
+        if (this.#pendingSchematicNetClasses !== null) {
+            void element.setSchematicNetClasses?.(this.#pendingSchematicNetClasses);
+        }
+        if (this.#pendingSchematicHighlightedNets !== null) {
+            void element.setSchematicHighlightedNets?.(this.#pendingSchematicHighlightedNets);
+        }
     }
 
     focusHighlightedNets(): void {

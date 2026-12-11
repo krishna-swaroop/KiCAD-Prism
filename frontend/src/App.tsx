@@ -105,6 +105,11 @@ function App() {
     const deferredWorkspaceSearchQuery = useDeferredValue(workspaceSearchQuery);
     const isAuthCallbackRoute = typeof window !== "undefined" && isAuthCallbackPath();
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const [paletteMounted, setPaletteMounted] = useState(false);
+    const openPalette = useCallback((next: boolean) => {
+        if (next) setPaletteMounted(true);
+        setPaletteOpen(next);
+    }, []);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
     // Set when a data endpoint 401s mid-session. The app stays mounted so the
     // user keeps their context; the banner routes them through sign-in.
@@ -124,7 +129,7 @@ function App() {
     }, []);
 
     useHotkeys([
-        { combo: 'mod+k', handler: () => setPaletteOpen(true), allowInInputs: true },
+        { combo: 'mod+k', handler: () => openPalette(true), allowInInputs: true },
         { combo: 'shift+/', handler: () => setShortcutsOpen(true) },
         { combo: '/', handler: focusSearchField },
     ]);
@@ -315,11 +320,11 @@ function App() {
             ) : null}
             <Toaster richColors position="top-right" />
             <HelpDialogHost authConfig={authConfig} />
-            {paletteOpen ? (
+            {paletteMounted ? (
                 <Suspense fallback={null}>
                     <CommandPalette
                         open={paletteOpen}
-                        onOpenChange={setPaletteOpen}
+                        onOpenChange={openPalette}
                         user={user}
                         onShowShortcuts={() => setShortcutsOpen(true)}
                         onLogout={handleLogout}
@@ -345,7 +350,7 @@ function App() {
                                     <Button
                                         variant="outline"
                                         size="sm"
-                                        onClick={() => setPaletteOpen(true)}
+                                        onClick={() => openPalette(true)}
                                         aria-label="Open command palette"
                                         className="hidden gap-1.5 text-muted-foreground lg:inline-flex"
                                     >

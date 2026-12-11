@@ -111,7 +111,7 @@ class PostgresCatalogRuntime:
                 autocommit=False,
             )
         with connection_context as connection:
-            connection.execute("SET LOCAL search_path TO catalog, public")
+            connection.execute("SET search_path TO catalog, public")
             yield CatalogPostgresConnection(connection)
 
 
