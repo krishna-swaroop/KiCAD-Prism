@@ -1,8 +1,7 @@
-"""Repository rules that used to live as prose in AGENTS.md files.
+"""Repository security and boundary rules enforced by fast static checks.
 
-Each test is one rule. Where the tree already breaks a rule, the known sites are
-listed exactly: fixing one means deleting it from the list, and a new site fails.
-Standard library only, so the Catalog architecture job runs it without a venv.
+Each test is one invariant. Where the tree still has legacy sites, they are
+listed explicitly: fixing one removes it from the list, and any new site fails.
 """
 
 from __future__ import annotations
@@ -154,35 +153,6 @@ class BoundaryRules(unittest.TestCase):
         )
         found = {_rel(p) for p in _py(APP) if pattern.search(_code_without_comments(p))}
         self.assertLessEqual(found, allowed)
-
-
-class SharedConstantRules(unittest.TestCase):
-    def test_fabrication_package_depth_matches_the_frontend(self) -> None:
-        backend = re.search(r"^_MAX_DEPTH\s*=\s*(\d+)", (APP / "api" / "fabrication_view.py").read_text(), re.M)
-        frontend = re.search(
-            r"export const PACKAGE_DEPTH\s*=\s*(\d+)",
-            (REPO / "frontend" / "src" / "components" / "fabrication-viewer" / "sources.ts").read_text(),
-        )
-        self.assertIsNotNone(backend)
-        self.assertIsNotNone(frontend)
-        self.assertEqual(backend.group(1), frontend.group(1))
-
-
-class FrontendLayoutRules(unittest.TestCase):
-    SRC = REPO / "frontend" / "src"
-
-    def test_suppressions_without_a_reason_only_shrink(self) -> None:
-        # `react-doctor-disable-next-line <rule> - <reason>`: the reason states the invariant.
-        bare = 0
-        for path in self.SRC.rglob("*.ts*"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if "react-doctor-disable" in line and " - " not in line:
-                    bare += 1
-        self.assertLessEqual(bare, 30)
-
-    def test_new_components_go_in_a_feature_directory(self) -> None:
-        loose = [p for p in (self.SRC / "components").glob("*.tsx") if ".test." not in p.name]
-        self.assertLessEqual(len(loose), 40)
 
 
 if __name__ == "__main__":

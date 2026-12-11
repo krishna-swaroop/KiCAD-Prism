@@ -135,9 +135,30 @@ WEBHOOK_SECRET = "webhook-secret-fixture-tr45"
 class AdversarialPostgresSuite(unittest.TestCase):
     """Every F5–F8 scenario runs against a disposable schema + shared forge."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        from app.services.comments_schema_migrations import COMMENTS_LEDGER
+        from support.postgres import open_scratch_schema, tracker_tables
+
+        cls._schema_cm = open_scratch_schema("tr45", ledgers=(COMMENTS_LEDGER,), then=(tracker_tables,))
+        cls._shared_scratch = cls._schema_cm.__enter__()
+        rows = cls._shared_scratch.conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = %s AND tablename NOT LIKE '%%schema_migrations%%'",
+            (cls._shared_scratch.name,),
+        ).fetchall()
+        cls._tables = [str(r["tablename"]) for r in rows]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._schema_cm.__exit__(None, None, None)
+
     def setUp(self) -> None:
-        self.scratch = tracker_schema(self, "tr45")
+        self.scratch = self._shared_scratch
+        self.scratch.reset_path()
         self.conn = self.scratch.conn
+        if self._tables:
+            quoted = ", ".join(f'"{self.scratch.name}"."{t}"' for t in self._tables)
+            self.conn.execute(f"TRUNCATE {quoted} RESTART IDENTITY CASCADE")
         self.store = TrackerStore(self.conn)
         self.ops = OpStore(self.conn)
         self.inbox = InboxStore(self.conn)

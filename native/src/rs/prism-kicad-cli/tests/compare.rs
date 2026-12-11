@@ -2,7 +2,7 @@
 //! a source tree against its own bundle, the three precondition refusals, a
 //! bad bundle and usage errors.
 
-mod support;
+use crate::support;
 
 use prism_bundle::zip::ZipWriter;
 use prism_bundle::{BundleReader, Limits, Work};

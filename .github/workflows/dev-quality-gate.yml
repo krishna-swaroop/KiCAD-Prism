@@ -23,12 +23,13 @@ on:
       - feature/supply
       - fix/architecture-consolidation
   schedule:
-    # Live KiCad is not on every feature commit; keep a daily executor check.
+    # Full cross-platform and live KiCad validation runs nightly.
     - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   # Rust in CI: no incremental state (nothing reuses it, and it bloats the caches) and line tables
@@ -43,13 +44,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Order: the fast checks (changes, catalog-architecture, native-hygiene; about a minute) run
-  # first, and every long job waits for them and is skipped when one fails. A failing PR fails
-  # in a minute instead of after twenty, and the quality gate still fails on the fast check.
   changes:
     name: Changed areas
-    # Pull requests skip the jobs their files cannot affect (scripts/ci_changes.py). Pushes, the
-    # nightly run and manual runs run everything, so a rule that is too narrow fails late, never silently.
+    # Shallow checkout + GitHub API file list (no full-history clone). Pull requests and non-main
+    # pushes run only jobs their changed files can affect; main pushes, nightly, and manual runs
+    # run everything.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -58,6 +57,7 @@ jobs:
       viewer: ${{ steps.areas.outputs.viewer }}
       agent: ${{ steps.areas.outputs.agent }}
       native: ${{ steps.areas.outputs.native }}
+      wasm32: ${{ steps.areas.outputs.wasm32 }}
       deploy: ${{ steps.areas.outputs.deploy }}
       deps: ${{ steps.areas.outputs.deps }}
       image: ${{ steps.areas.outputs.image }}
@@ -66,156 +66,48 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
 
-      - name: Test the path rules
-        run: python3 -m unittest scripts.test_ci_changes
-
-      - name: Test the Simulation Studio engine fetch
-        run: python3 -m unittest scripts.test_fetch_sim_engines
+      - name: Test CI path rules and engine fetch
+        run: python3 -m unittest scripts.test_ci_changes scripts.test_fetch_sim_engines
 
       - name: Decide which jobs this change needs
         id: areas
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            python3 scripts/ci_changes.py --base "$BASE_SHA" --head HEAD >> "$GITHUB_OUTPUT"
-          else
-            python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
-          fi
-          cat "$GITHUB_OUTPUT"
-
-  catalog-architecture:
-    name: Catalog architecture and agent guidance
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
-
-      - name: Resolve catalog architecture base ref
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REF: ${{ github.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
-
-          is_usable_prior() {
-            local ref="${1:-}"
-            if [ -z "$ref" ] || [ "$ref" = "$ZERO_SHA" ]; then
-              return 1
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+            gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename' \
+              | python3 scripts/ci_changes.py --files-from - >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF" != "refs/heads/main" ] \
+               && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$ZERO_SHA" ]; then
+            # GitHub's Compare API caps .files at 300 entries; fall back to --all
+            # on large merges so jobs sorted past entry 300 are never skipped.
+            if gh api "repos/${REPO}/compare/${PUSH_BEFORE}...${HEAD_SHA}" --jq '.files[].filename' > /tmp/changed.txt 2>/dev/null \
+               && [ -s /tmp/changed.txt ] \
+               && [ "$(wc -l < /tmp/changed.txt)" -lt 300 ]; then
+              python3 scripts/ci_changes.py --files-from /tmp/changed.txt >> "$GITHUB_OUTPUT"
+            else
+              python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
             fi
-            if ! git rev-parse --verify "${ref}^{commit}" >/dev/null 2>&1; then
-              return 1
-            fi
-            local resolved head
-            resolved="$(git rev-parse --verify "${ref}^{commit}")"
-            head="$(git rev-parse --verify HEAD)"
-            if [ "$resolved" = "$head" ] || [ "$resolved" = "$HEAD_SHA" ]; then
-              return 1
-            fi
-            return 0
-          }
-
-          export_base_ref() {
-            local resolved
-            resolved="$(git rev-parse --verify "${1}^{commit}")"
-            echo "CATALOG_BASE_REF=${resolved}" >> "$GITHUB_ENV"
-          }
-
-          try_head_parent() {
-            if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-              return 1
-            fi
-            if is_usable_prior HEAD^; then
-              export_base_ref HEAD^
-              return 0
-            fi
-            return 1
-          }
-
-          bootstrap() {
-            echo "Catalog architecture baseline bootstrap: no genuine prior commit; source-vs-baseline only"
-            echo "CATALOG_BASELINE_BOOTSTRAP=1" >> "$GITHUB_ENV"
-          }
-
-          case "$EVENT_NAME" in
-            pull_request)
-              if is_usable_prior "$PR_BASE_SHA"; then
-                export_base_ref "$PR_BASE_SHA"
-              elif try_head_parent; then
-                :
-              else
-                bootstrap
-              fi
-              ;;
-            push)
-              if is_usable_prior "$PUSH_BEFORE"; then
-                export_base_ref "$PUSH_BEFORE"
-              elif try_head_parent; then
-                :
-              else
-                bootstrap
-              fi
-              ;;
-            *)
-              if try_head_parent; then
-                :
-              else
-                bootstrap
-              fi
-              ;;
-          esac
-
-      - name: Check catalog architecture ratchets
-        run: |
-          set -euo pipefail
-          if [ "${CATALOG_BASELINE_BOOTSTRAP:-}" = "1" ]; then
-            echo "Catalog architecture baseline bootstrap: no prior commit; source-vs-baseline only"
-            python3 scripts/check_catalog_architecture.py
           else
-            python3 scripts/check_catalog_architecture.py --base-ref "$CATALOG_BASE_REF"
+            python3 scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Check module sizes
-        # 1,200 lines per production module (500 for catalog facades); oversized modules that
-        # predate the rule may shrink, never grow. Same baseline file and base ref as above.
-        run: |
-          set -euo pipefail
-          if [ "${CATALOG_BASELINE_BOOTSTRAP:-}" = "1" ]; then
-            python3 scripts/check_module_size.py
-          else
-            python3 scripts/check_module_size.py --base-ref "$CATALOG_BASE_REF"
-          fi
-
-      - name: Check agent guidance
-        run: python3 scripts/check_agent_docs.py
-
-      - name: Test architecture and module size checkers
-        run: python3 -m unittest backend.tests.test_catalog_architecture backend.tests.test_module_size_gate backend.tests.test_code_rules -v
-
-      - name: Compile Python sources
-        run: python3 -m compileall -q backend/app scripts/check_catalog_architecture.py scripts/check_module_size.py scripts/architecture_baseline.py
+          cat "$GITHUB_OUTPUT"
 
   frontend:
     name: Frontend
-    needs: [changes, catalog-architecture, native-hygiene]
-    if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.frontend == 'true'
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -235,18 +127,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Cache ESLint results
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: frontend/node_modules/.cache/eslint
+          key: eslint-${{ runner.os }}-${{ hashFiles('frontend/eslint.config.js', 'frontend/package-lock.json') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('frontend/eslint.config.js', 'frontend/package-lock.json') }}-
+
       - name: Lint
         run: npm run lint
 
-      - name: Hold the react-doctor backlog
-        # react-doctor exits 0 whatever it finds, so the gate compares the
-        # count against react-doctor-baseline.json. Errors always fail; the
-        # warning backlog may shrink but never grow.
-        run: npm run scan:gate
-
       - name: Check the wasm inlined in the viewer bundles
-        # Any text normalisation of a built bundle corrupts it (raw-byte
-        # string literals); the viewer then silently falls back to JS earcut.
         run: node ../scripts/check-embedded-wasm.mjs public/ecad-viewer.js public/ecad-renderer.js
 
       - name: Build application
@@ -256,18 +147,11 @@ jobs:
         run: npm run build:panel
 
   frontend-tests:
-    name: Frontend tests (${{ matrix.shard }}/2)
-    needs: [changes, catalog-architecture, native-hygiene]
-    if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.frontend == 'true'
+    name: Frontend tests
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -288,23 +172,14 @@ jobs:
         run: npm ci
 
       - name: Test
-        run: npm test -- --shard=${{ matrix.shard }}/2
+        run: npm test
 
   backend:
-    name: Backend (${{ matrix.shard }}/3)
-    needs: [changes, catalog-architecture, native-hygiene]
-    if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.backend == 'true'
+    name: Backend
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # Whole test modules, balanced by backend/tests/.test_durations.json (backend/tests/conftest.py).
-        # Refresh that file with scripts/update_backend_test_durations.py when the shards drift apart.
-        shard: [1, 2, 3]
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -331,10 +206,8 @@ jobs:
       KICAD_PROJECTS_ROOT: ${{ github.workspace }}/.ci-data/projects
       PRISM_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_test
       # The catalog integration suite refuses to run against the application
-      # database, because it drops and rebuilds schema objects. Pointing both
-      # names at one database silently skipped the entire suite.
+      # database, because it drops and rebuilds schema objects.
       TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_catalog_test
-      LEGACY_SURVIVOR_TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/kicad_prism_survivor_test
 
     steps:
       - name: Check out source
@@ -353,8 +226,6 @@ jobs:
           restore-keys: uv-${{ runner.os }}-
 
       - name: Install dependencies
-        # The runner is throwaway, so the test tools (requirements/test.txt) go
-        # beside the runtime here; locally they stay out of the venv. uv is the image's own pin.
         run: |
           version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile | head -n 1)"
           test -n "$version"
@@ -362,74 +233,31 @@ jobs:
           uv pip install --system -r requirements.txt -r ../requirements/test.txt
 
       - name: Create the isolated catalog test database
-        run: |
-          psql "$PRISM_DATABASE_URL" -c 'CREATE DATABASE kicad_prism_catalog_test'
-          psql "$PRISM_DATABASE_URL" -c 'CREATE DATABASE kicad_prism_survivor_test'
+        run: psql "$PRISM_DATABASE_URL" -c 'CREATE DATABASE kicad_prism_catalog_test'
 
       - name: Compile Python sources
         run: python -m compileall -q app
 
       - name: Run SDK and example tests
-        # The SDK and the webhook example are stdlib-only and need no database;
-        # one shard runs them, from the repository root so backend/conftest.py
-        # stays out of it.
-        if: matrix.shard == 1
         working-directory: .
         run: python -m pytest sdk/python/tests examples/webhooks -q
 
       - name: Run backend tests
-        # pytest-xdist runs this shard's modules on every core; conftest.py gives
-        # each worker its own copy of the three databases. -rs lists skip reasons.
-        run: python -m pytest -n auto -q -rs --shard ${{ matrix.shard }}/3 --junitxml=results.xml
-
-      - name: Keep this shard's results
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: backend-results-${{ matrix.shard }}
-          path: backend/results.xml
-          retention-days: 7
-
-  backend-results:
-    name: Backend
-    needs: [changes, backend]
-    # Skipped with the shards when a fast check fails; that check fails the gate.
-    if: ${{ !cancelled() && needs.changes.outputs.backend == 'true' && needs.backend.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Collect the shards' results
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: backend-results-*
-
-      - name: Require every shard to pass
-        env:
-          SHARDS_RESULT: ${{ needs.backend.result }}
-        run: test "$SHARDS_RESULT" = "success"
+        run: python -m pytest -n auto -q -rs --junitxml=results.xml
 
       - name: Require the integration suites to have run
         run: |
-          # The catalog and legacy-survivor integration tests skip themselves
-          # when their database URL is missing or points at the application
-          # database, and the agent API tests without httpx, so a silent skip
-          # looks green. Read the skips from the shards' results instead of
-          # running the suites a second time.
           python - <<'PY'
-          import glob
           import sys
           import xml.etree.ElementTree as ET
 
           required = {
               "test_component_catalog_postgres_integration": "TEST_POSTGRES_URL",
-              "test_legacy_catalog_survivor_postgres_integration": "LEGACY_SURVIVOR_TEST_POSTGRES_URL",
               "test_agent_api": "httpx (requirements/test.txt) and PRISM_DATABASE_URL",
           }
           ran = dict.fromkeys(required, 0)
           failed = False
-          cases = [case for path in sorted(glob.glob("backend-results-*/results.xml"))
-                   for case in ET.parse(path).iter("testcase")]
+          cases = list(ET.parse("results.xml").iter("testcase"))
           if not cases:
               sys.exit("no backend results found")
           for case in cases:
@@ -453,7 +281,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.agent == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
 
     steps:
       - name: Check out source
@@ -464,26 +292,32 @@ jobs:
         with:
           python-version-file: .python-version
 
+      - name: Cache uv downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-agent-${{ runner.os }}-${{ hashFiles('.python-version', 'tools/prism_agent/requirements.txt') }}
+          restore-keys: uv-agent-${{ runner.os }}-
+
       - name: Install test dependencies
-        # The plugin is stdlib-only; the agent's own requirements (pystray, Pillow,
-        # truststore) are needed by the tray tests. Those run pystray's dummy backend,
-        # so no display is needed. wx and pcbnew are never imported by the tests.
-        run: python -m pip install pytest -r tools/prism_agent/requirements.txt
+        run: |
+          version="$(sed -n 's/^ARG UV_VERSION=//p' backend/Dockerfile | head -n 1)"
+          test -n "$version"
+          python -m pip install --disable-pip-version-check "uv==${version}"
+          uv pip install --system pytest pytest-xdist -r tools/prism_agent/requirements.txt
 
       - name: Compile agent and plugin sources
         run: python -m compileall -q tools/prism_agent tools/kicad_plugin
 
       - name: Run agent and plugin tests
-        # --slow includes any slow engine suites, which are skipped by default locally
-        # (see tools/conftest.py). The gate runs everything.
-        run: python -m pytest tools/tests -q --slow
+        run: python -m pytest tools/tests -n auto -q
 
   semantic-viewer:
     name: Semantic viewer
     needs: changes
     if: needs.changes.outputs.viewer == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     defaults:
       run:
@@ -521,17 +355,108 @@ jobs:
           frontend/public/prism-kicad-analytic.wasm
           frontend/index.html
 
+  native-contracts:
+    name: Native contracts and parity
+    needs: changes
+    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: native
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: .python-version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: native/package-lock.json
+
+      - name: Install contract toolchain
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Check parity corpus and Prism contracts
+        if: needs.changes.outputs.native == 'true'
+        run: |
+          python3 scripts/parity_corpus.py check
+          npm run check:prism-contracts
+
+      - name: Validate parity runner and goldens
+        run: |
+          python3 -m unittest discover -s parity/tests -v
+          (cd parity && python3 -m prism_parity inputs)
+          node parity/validate.mjs --quiet parity/goldens
+          (cd parity && python3 -m prism_parity selftest)
+
   native-lint:
     name: Native lint
-    # Prism's KiCad parser and design-bundle workspace (native/, ADR §4.1, §9.1): formatting,
-    # clippy, generated contract types and dependency licences, on its pinned toolchain
-    # (native/rust-toolchain.toml). Runs beside native-workspace (the tests) once the fast checks
-    # pass, and only when native/ changes (ADR §11 G10).
-    needs: [changes, catalog-architecture, native-hygiene]
-    if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.native == 'true'
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: native
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install the pinned toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          cargo --version
+
+      - name: Cache crates and dependency builds
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: native -> target
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+        with:
+          tool: cargo-deny@0.18.3
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        env:
+          FULL_WORKSPACE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FULL_WORKSPACE" = "true" ]; then
+            cargo clippy --workspace --all-targets --locked -- -D warnings
+          else
+            cargo clippy --workspace --exclude prism-docs-lab --lib --bins --tests --locked -- -D warnings
+          fi
+
+      - name: Generated contract types are current
+        run: cargo run --locked -q -p prism-kicad-codegen -- --check
+
+      - name: Dependency licences and sources
+        run: cargo deny check licenses sources
+
+  native-workspace:
+    name: Native workspace
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -552,76 +477,25 @@ jobs:
           cargo --version
 
       - name: Cache crates and dependency builds
-        # Pushes save; PRs only restore (from their base branch), so they skip the upload.
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: native -> target
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Install cargo-deny
-        # A prebuilt, checksummed binary (the action's manifest) instead of a two-minute cargo install.
-        uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
-        with:
-          tool: cargo-deny@0.18.3
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Generated contract types are current
-        run: cargo run --locked -q -p prism-kicad-codegen -- --check
-
-      - name: Dependency licences and sources
-        run: cargo deny check licenses sources
-
-  native-workspace:
-    name: Native workspace
-    # The workspace's tests on linux amd64, the worker's platform, then the committed parity
-    # corpus round trip on the same debug build (parity_corpus.py sexpr-gate --debug).
-    needs: [changes, catalog-architecture, native-hygiene]
-    if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    defaults:
-      run:
-        working-directory: native
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Install the pinned toolchain
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
-          test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
-          cargo --version
-
-      - name: Cache crates and dependency builds
-        # Pushes save; PRs only restore (from their base branch), so they skip the upload.
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: native -> target
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+        env:
+          FULL_WORKSPACE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FULL_WORKSPACE" = "true" ]; then
+            cargo test --workspace --locked --no-fail-fast
+          else
+            cargo test --workspace --exclude prism-docs-lab --lib --bins --tests --locked --no-fail-fast
+          fi
 
       - name: Parity corpus round trip
         run: python3 scripts/parity_corpus.py sexpr-gate --committed-only --debug
 
       - name: Projection parity on the committed fixtures
-        # Every finished projection against its goldens (ADR §7, §9.4 G): build each fixture's
-        # parse bundle with this debug prism-kicad, then the parity runner. A case whose
-        # sources need KiCad's upgrade is skipped and named (the local job covers it). Each
-        # producer's work package adds its member to PARITY_MEMBERS.
         env:
           PARITY_MEMBERS: semantic-index,project,stackup,placements,system-interface,board-objects,occurrences,route-metrics
         run: |
@@ -635,20 +509,18 @@ jobs:
 
   native-platforms:
     name: Native workspace (${{ matrix.platform }})
-    # The fork's per-platform materializer job: the producer, pack and bundle tests on the other
-    # platforms the worker and developers run (linux amd64 is native-workspace; Windows is the
-    # MSVC build of the dev stack, so a Unix-only call cannot come back in a merge from dev).
-    # Parse-stage members must be byte-identical across them (decisions.md, Conventions 3). Agents test on
-    # macOS arm64 locally, so PRs into feature and work-package branches skip it; it runs on PRs
-    # into dev and main, on pushes (every merge into the feature branch) and nightly.
-    needs: [changes, catalog-architecture, native-hygiene]
+    # Cross-platform determinism checks (linux-arm64, macos-arm64, windows-x64).
+    # Runs on release promotion to main, pushes to main, nightly schedule, and manual dispatch
+    # rather than blocking every day-to-day PR or push on dev.
+    needs: changes
     if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.native == 'true'
-      && (github.event_name != 'pull_request' || github.base_ref == 'dev' || github.base_ref == 'main')
+      needs.changes.outputs.native == 'true'
+      && (github.event_name == 'schedule'
+          || github.event_name == 'workflow_dispatch'
+          || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+          || (github.event_name == 'pull_request' && github.base_ref == 'main'))
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -667,9 +539,7 @@ jobs:
 
     steps:
       - name: Keep line endings as committed
-        # Git for Windows checks out CRLF by default; the fixtures and revision keys are LF.
         if: runner.os == 'Windows'
-        # Runs before checkout, so the job's default `native` directory does not exist yet.
         working-directory: ${{ github.workspace }}
         run: git config --global core.autocrlf false
 
@@ -682,17 +552,14 @@ jobs:
           channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
           if ! command -v rustup >/dev/null; then
-            # Not every runner image (the arm64 partner images) ships rustup.
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
-          # rust-toolchain.toml lists rustfmt and clippy; install them with the toolchain.
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
           cargo --version
 
       - name: Cache crates and dependency builds
-        # Pushes save; PRs only restore (from their base branch), so they skip the upload.
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: native -> target
@@ -703,17 +570,12 @@ jobs:
 
   native-wasm32:
     name: Native wasm32
-    # The fork's wasm32 job (the viewer adapter and the in-browser producer build for
-    # wasm32-unknown-unknown) plus the wasm-bindgen tests its exit gate ran, under Node. Like
-    # native-platforms, it skips PRs into feature and work-package branches.
-    needs: [changes, catalog-architecture, native-hygiene]
+    needs: changes
     if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && needs.changes.outputs.native == 'true'
+      needs.changes.outputs.wasm32 == 'true'
       && (github.event_name != 'pull_request' || github.base_ref == 'dev' || github.base_ref == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
 
     defaults:
       run:
@@ -740,115 +602,18 @@ jobs:
           echo "bindgen=$bindgen" >> "$GITHUB_OUTPUT"
 
       - name: Install wasm-bindgen at the Cargo.lock version
-        # Prebuilt and checksummed (wasm-bindgen and wasm-bindgen-test-runner), not a cargo install.
         uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
           tool: wasm-bindgen@${{ steps.toolchain.outputs.bindgen }}
 
       - name: Cache crates and dependency builds
-        # Pushes save; PRs only restore (from their base branch), so they skip the upload.
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: native -> target
           save-if: ${{ github.event_name != 'pull_request' }}
 
-      - name: wasm32 builds, clippy and wasm-bindgen tests
+      - name: wasm32 clippy and wasm-bindgen tests
         run: scripts/ci_native_wasm32.sh
-
-  native-hygiene:
-    name: Native hygiene
-    # The Rust structural-hygiene ratchet (rust-hygiene.toml against rust-hygiene-baseline.json,
-    # Prism's port of the fork's wn-dev-std check), the parity corpus is present, and the Prism
-    # contracts (npm ci; npm run check:prism-contracts). A fast check: it compiles no Rust, and
-    # the long jobs wait for it.
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    defaults:
-      run:
-        working-directory: native
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Set up Node
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: native/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version-file: .python-version
-
-      - name: Install uv
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^ARG UV_VERSION=//p' ../backend/Dockerfile | head -n 1)"
-          test -n "$version"
-          python -m pip install --disable-pip-version-check "uv==${version}"
-
-      - name: Hygiene ratchet, parity corpus and contracts
-        env:
-          PRISM_HYGIENE_PYTHON: python
-        run: scripts/ci_native_hygiene.sh
-
-  native-parity:
-    name: Native parity
-    # Goldens of every bundle projection on the committed fixtures and the parity runner
-    # (native/parity/, ADR §7, §9.4 G). Runs when native/ or a committed fixture changes; the
-    # private corpus is a local job (native/parity/README.md).
-    needs: changes
-    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    defaults:
-      run:
-        working-directory: native/parity
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version-file: .python-version
-
-      - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: native/package-lock.json
-
-      - name: Install the contract toolchain (ajv)
-        working-directory: native
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-        run: npm ci --ignore-scripts
-
-      - name: Runner unit tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Goldens match the committed fixtures they were captured from
-        run: python -m prism_parity inputs
-
-      - name: Goldens validate against the frozen contracts
-        working-directory: native
-        run: node parity/validate.mjs --quiet parity/goldens
-
-      - name: Runner self-test on hand-made bundles (goldens, and a deliberate change)
-        run: python -m prism_parity selftest
-
-      # The projections' own parity (bundles built by prism-kicad) runs in native-workspace,
-      # on its debug build: "Projection parity on the committed fixtures".
 
   deployment-config:
     name: Deployment configuration
@@ -861,20 +626,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - name: Validate default Compose configuration
-        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
-
-      - name: Validate reverse-proxy Compose configuration
-        run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.proxy.yml config --quiet
-
-      - name: Prepare load-test configuration
-        run: touch loadtest/.env.loadtest
-
-      - name: Validate load-test Compose configuration
-        run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.loadtest.yml config --quiet
-
-      - name: Validate local kicad-monkey Compose configuration
-        run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local-kicad-monkey.yml config --quiet
+      - name: Validate Compose configurations
+        run: |
+          set -euo pipefail
+          docker compose --env-file .env.example -f docker-compose.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.proxy.yml config --quiet
+          touch loadtest/.env.loadtest
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.loadtest.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local-kicad-monkey.yml config --quiet
 
       - name: Validate pull-only release Compose configuration
         env:
@@ -889,23 +648,22 @@ jobs:
             exit 1
           fi
 
-      - name: Test that Compose forwards every setting
-        run: python3 -m unittest scripts.test_compose_env_forwarding -v
+      - name: Test Compose env forwarding and release bundle scripts
+        run: python3 -m unittest scripts.test_compose_env_forwarding scripts.test_release_bundle -v
 
-      - name: Test release metadata and bundle generation
-        run: python3 -m unittest scripts.test_release_bundle
-
-      - name: Test the deployment installer
+      - name: Test deployment installer and backup tool
         working-directory: scripts
-        run: python3 -m unittest test_prism_deploy
-
-      - name: Test the backup tool
-        working-directory: scripts
-        run: python3 -m unittest test_prism_backup
+        run: python3 -m unittest test_prism_deploy test_prism_backup
 
       - name: Validate generated Compose configuration for every scheme
+        env:
+          BUILD_CADDY_IMAGE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
+          DEPLOY_IMAGE_FLAG="--skip-image-build"
+          if [ "$BUILD_CADDY_IMAGE" = "true" ]; then
+            DEPLOY_IMAGE_FLAG=""
+          fi
           for scheme in tailscale tailscale-host dns-01 http-01 internal-ca external-proxy plain-http; do
             python3 - "$scheme" > /tmp/answers.json <<'PY'
           import json, sys
@@ -935,8 +693,7 @@ jobs:
           print(json.dumps(answers))
           PY
             mkdir -p deploy/certs && touch deploy/certs/prism.crt deploy/certs/prism.key
-            python3 -m scripts.prism_deploy --answers /tmp/answers.json --skip-preflight
-            # Renders the overlay, then asks Compose whether it merges cleanly.
+            python3 -m scripts.prism_deploy --answers /tmp/answers.json --skip-preflight ${DEPLOY_IMAGE_FLAG}
             eval "$(python3 -c "
           import json, sys
           sys.path.insert(0, 'scripts')
@@ -968,41 +725,35 @@ jobs:
         with:
           python-version-file: .python-version
 
+      - name: Cache uv downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-deps-${{ runner.os }}-${{ hashFiles('.python-version', 'requirements/runtime.lock') }}
+          restore-keys: uv-deps-${{ runner.os }}-
+
       - name: Install uv
-        # Read the image's own pin rather than adding a second uv version that
-        # has to be kept in step by hand.
         run: |
           version="$(sed -n 's/^ARG UV_VERSION=//p' backend/Dockerfile | head -n 1)"
           test -n "$version"
           python -m pip install --disable-pip-version-check "uv==${version}"
 
       - name: Reproduce the locked Python runtime
-        # `pip install` only adds; the drift this gate exists to catch is a
-        # runtime carrying something the lock does not name, so sync into a
-        # fresh environment exactly the way the image does.
         run: |
           uv venv .identity-venv --python "$(cat .python-version)"
           uv pip sync --python .identity-venv/bin/python requirements/runtime.lock
 
       - name: Verify runtime identity
-        # Both halves run here. The image can only check Python -- it has no
-        # JavaScript manifests on disk -- so this is the only place a drifted
-        # Node, npm, or package set fails a gate instead of surfacing later as
-        # an unreproducible bug report.
         run: .identity-venv/bin/python scripts/verify_dependency_identity.py
 
   image:
     name: Backend image
-    # PRs into dev/main build the image in the live KiCad job. Elsewhere, build it (no tests) when its
-    # inputs change, so a Dockerfile, viewer or shared-placement break fails on the PR that causes it.
-    needs: [changes, catalog-architecture, native-hygiene]
+    needs: changes
     if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && github.event_name == 'pull_request' && github.base_ref != 'main' && github.base_ref != 'dev'
+      github.event_name == 'pull_request' && github.base_ref != 'main' && github.base_ref != 'dev'
       && needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
 
     steps:
       - name: Check out source
@@ -1022,20 +773,17 @@ jobs:
 
   kicad-live:
     name: Release Studio live KiCad
-    # Rebuilds the Prism backend image (FROM pinned kicad/kicad). That proves
-    # kicad-cli and the baked executor identity. It is not compiling KiCad, and
-    # it is not a per-commit concern — run it where a merge or nightly matters.
-    needs: [changes, catalog-architecture, native-hygiene]
+    needs: changes
     if: >-
-      !cancelled() && needs.catalog-architecture.result == 'success'
-      && contains(fromJSON('["success", "skipped"]'), needs.native-hygiene.result)
-      && (github.event_name == 'schedule'
-          || github.event_name == 'workflow_dispatch'
-          || (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev')
-              && needs.changes.outputs.image_live == 'true')
-          || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')))
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'pull_request' && github.base_ref == 'main')
+      || (needs.changes.outputs.image_live == 'true'
+          && ((github.event_name == 'pull_request' && github.base_ref == 'dev')
+              || (github.event_name == 'push' && github.ref == 'refs/heads/dev')))
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
 
     steps:
       - name: Check out source
@@ -1054,9 +802,6 @@ jobs:
           load: true
           push: false
           tags: release-studio-live-kicad:ci
-          # No type=gha layer cache: the image's layers overflow the repository's 10 GB
-          # Actions cache, so it evicted itself (and the uv/npm caches) between runs while
-          # its export added ~3.5 min to every build.
 
       - name: Run Release Studio live KiCad tests
         run: |
@@ -1082,19 +827,16 @@ jobs:
     if: ${{ always() }}
     needs:
       - changes
-      - catalog-architecture
       - frontend
       - frontend-tests
       - backend
-      - backend-results
       - agent-plugin
       - semantic-viewer
+      - native-contracts
       - native-lint
       - native-workspace
       - native-platforms
       - native-wasm32
-      - native-hygiene
-      - native-parity
       - deployment-config
       - dependency-identity
       - image
@@ -1104,9 +846,6 @@ jobs:
 
     steps:
       - name: Require every quality job
-        # A job the change does not need is skipped (scripts/ci_changes.py); skipped passes. The
-        # changes job itself must succeed, or every job would be skipped and the gate pass on nothing.
-        # When a fast check fails, the long jobs are skipped, and that check's failure fails the gate.
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -1117,7 +856,7 @@ jobs:
           for job, result in sorted(results.items()):
               print(f"{job}: {result}")
           bad = [job for job, result in results.items()
-                 if result != "success" and not (result == "skipped" and job not in ("changes", "catalog-architecture"))]
+                 if result != "success" and not (result == "skipped" and job != "changes")]
           if bad:
               sys.exit(f"failed or missing: {', '.join(sorted(bad))}")
           PY

@@ -34,15 +34,19 @@ DOCUMENTS_STUB = Path(__file__).resolve().parent / "support" / "prism_kicad_docu
 def documents_stub() -> Iterator[Path]:
     """A fake ``prism-kicad`` for ``version``/``stroke-text``/``drawing-sheet``.
 
-    Yields the invocation log the stub appends to. The documents'renderer
-    caches are cleared on the way in and out, so a case can count the CLI calls
-    it actually made.
+    Yields the invocation log the stub appends to. Runs in-process when
+    ``bundle_cli._execute`` targets this stub so tests do not pay 50+ Python
+    subprocess startups while still exercising request files, stdout JSON
+    parsing, batching, and cache invalidation.
     """
 
+    import io
     from unittest import mock
 
     from app.core.config import settings
     from app.release_studio.documents import fonts, worksheet
+    from app.services.design_bundle import cli as bundle_cli
+    from tests.support import prism_kicad_documents_stub as stub_module
 
     directory = Path(tempfile.mkdtemp(prefix="prism-kicad-documents-"))
     executable = directory / "prism-kicad"
@@ -54,15 +58,39 @@ def documents_stub() -> Iterator[Path]:
     log = directory / "invocations.jsonl"
     fonts._reset_stroke_caches()
     worksheet._reset_drawing_sheet_cache()
+
+    real_execute = bundle_cli._execute
+    stub_exe = str(executable)
+
+    def _in_process_execute(args, *, timeout_seconds, cancel, env):
+        exe = bundle_cli.executable()
+        if exe != stub_exe:
+            return real_execute(args, timeout_seconds=timeout_seconds, cancel=cancel, env=env)
+        str_args = [str(part) for part in args]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = stub_module.main(str_args)
+        stdout = buf.getvalue().encode("utf-8")
+        result = bundle_cli.CliRun(
+            argv=(exe, *str_args),
+            exit_code=code,
+            document=None,
+            stderr_lines=(),
+            elapsed_ms=0,
+            peak_rss_bytes=0,
+        )
+        return result, stdout
+
     try:
         with (
             mock.patch.object(
-                settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", str(executable)
+                settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", stub_exe
             ),
             mock.patch.object(
                 settings, "KICAD_PROJECTS_ROOT", str(directory / "projects")
             ),
             mock.patch.dict(os.environ, {"PRISM_KICAD_STUB_LOG": str(log)}),
+            mock.patch.object(bundle_cli, "_execute", _in_process_execute),
         ):
             yield log
     finally:

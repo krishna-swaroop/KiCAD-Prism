@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-kicad-svg"
 description = "Bounded deterministic SVG serialization for frozen KiCad Monkey Plotter-IR"
 version.workspace = true
@@ -20,3 +21,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

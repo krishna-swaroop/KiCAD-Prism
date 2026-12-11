@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use prism_kicad_contracts::generated::board_plot_document::BoardPlotDocumentA0;
 use prism_kicad_contracts::generated::footprint_plot_document::FootprintPlotDocumentA0;
 use prism_kicad_contracts::generated::schematic_plot_document::SchematicPlotDocumentA0;

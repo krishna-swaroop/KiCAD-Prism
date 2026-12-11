@@ -1,5 +1,4 @@
-#[path = "support/schematic_plot_vectors.rs"]
-mod schematic_plot_vectors;
+use crate::schematic_plot_vectors;
 use prism_kicad_contracts::generated::schematic_plot_document::SchematicPlotDocumentA0;
 use prism_kicad_contracts::validate_schematic_plot_document;
 use prism_kicad_core::{

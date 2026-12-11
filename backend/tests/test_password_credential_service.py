@@ -71,6 +71,11 @@ class PasswordCredentialStoreTests(unittest.TestCase):
     EMAIL = "pwtest@example.com"
 
     def setUp(self) -> None:
+        from unittest.mock import patch
+        import bcrypt
+
+        real_gensalt = bcrypt.gensalt
+        self.enterContext(patch.object(bcrypt, "gensalt", lambda rounds=4, *a, **kw: real_gensalt(rounds=4)))
         pcs.initialize_credential_store()
         pcs.delete_credential(self.EMAIL)
 
@@ -148,6 +153,11 @@ class BootstrapSeedTests(unittest.TestCase):
     SEED = VALID_PASSWORD
 
     def setUp(self) -> None:
+        from unittest.mock import patch
+        import bcrypt
+
+        real_gensalt = bcrypt.gensalt
+        self.enterContext(patch.object(bcrypt, "gensalt", lambda rounds=4, *a, **kw: real_gensalt(rounds=4)))
         pcs.initialize_credential_store()
         pcs.delete_credential(self.EMAIL)
 

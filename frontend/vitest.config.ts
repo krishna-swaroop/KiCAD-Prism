@@ -14,6 +14,7 @@ export default defineConfig({
     },
     test: {
         environment: "jsdom",
+        environmentMatchGlobs: [["**/*.test.ts", "node"]],
         setupFiles: ["./src/test/setup.ts"],
         // Has to clear the Testing Library budget in `src/test/setup.ts`, with
         // room for the several sequential `waitFor`s a single test can make.
