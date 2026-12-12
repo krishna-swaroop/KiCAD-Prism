@@ -51,7 +51,8 @@ pub(super) struct FootprintAppendContext<'a, 'source, 'font> {
     pub text_cache: Option<&'a PlotterTextCacheSession<'font>>,
     pub board_mask_clearance: f64,
     pub limits: BoardPlotLimits,
-    pub layer_flash_resolver: &'a BoardLayerFlashResolver,
+    pub layer_flash_resolver: Option<&'a BoardLayerFlashResolver>,
+    pub presentation_only: bool,
 }
 
 struct FootprintRenderContext<'a, 'font> {
@@ -63,7 +64,7 @@ struct FootprintRenderContext<'a, 'font> {
     text_cache: Option<&'a PlotterTextCacheSession<'font>>,
     board_mask_clearance: f64,
     limits: BoardPlotLimits,
-    layer_flash_resolver: &'a BoardLayerFlashResolver,
+    layer_flash_resolver: Option<&'a BoardLayerFlashResolver>,
 }
 
 struct ChildDescriptor<'a> {
@@ -97,6 +98,7 @@ pub(super) fn append_footprint_records(
     let inputs = decode_inputs(
         context.view,
         context.limits,
+        context.presentation_only,
         &mut decoded_inputs.0,
         &mut decoded_inputs.1,
     )?;
@@ -115,24 +117,22 @@ pub(super) fn append_footprint_records(
 fn decode_inputs(
     view: &PcbView<'_>,
     limits: BoardPlotLimits,
+    presentation_only: bool,
     decoded_input_points: &mut usize,
     decoded_input_polygons: &mut usize,
 ) -> Result<Vec<FootprintInputs>, Error> {
-    let footprints = view
-        .footprints()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(normalize_input_limit_error)?;
-    let mut inputs = footprints
-        .into_iter()
-        .map(|footprint| FootprintInputs {
+    let mut inputs = Vec::with_capacity(view.decoded_footprints().len());
+    for footprint in view.decoded_footprints() {
+        let footprint = footprint.clone().map_err(normalize_input_limit_error)?;
+        inputs.push(FootprintInputs {
             footprint,
             properties: Vec::new(),
             texts: Vec::new(),
             text_boxes: Vec::new(),
             graphics: Vec::new(),
             pads: Vec::new(),
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     let mut carriers = inputs.len();
     let mut charge_carrier = || -> Result<(), Error> {
         carriers = carriers.checked_add(1).ok_or_else(limit_error)?;
@@ -141,8 +141,8 @@ fn decode_inputs(
         }
         Ok(())
     };
-    for property in view.footprint_properties() {
-        let property = property.map_err(normalize_input_limit_error)?;
+    for property in view.decoded_footprint_properties() {
+        let property = property.clone().map_err(normalize_input_limit_error)?;
         charge_carrier()?;
         input_mut(&mut inputs, property.footprint_index)?
             .properties
@@ -165,6 +165,9 @@ fn decode_inputs(
         input_mut(&mut inputs, text_box.footprint_index)?
             .text_boxes
             .push(text_box);
+    }
+    if presentation_only {
+        return Ok(inputs);
     }
     for graphic in view.footprint_graphics() {
         let graphic = graphic.map_err(normalize_input_limit_error)?;
@@ -782,8 +785,8 @@ fn pad_block_layers(
 ) -> Option<(Vec<String>, Vec<String>)> {
     let layers = match (hole, pad.kind.as_str()) {
         (true, "np_thru_hole") => Vec::new(),
-        (true, _) => context.layer_flash_resolver.pad_drill_layers(pad),
-        (false, _) => context.layer_flash_resolver.pad_item_layers(pad),
+        (true, _) => context.layer_flash_resolver?.pad_drill_layers(pad),
+        (false, _) => context.layer_flash_resolver?.pad_item_layers(pad),
     };
     let legacy_unlayered_flash = pad.layers.is_empty() && pad.remove_unused_layers != Some(true);
     if !hole && layers.is_empty() && !legacy_unlayered_flash {

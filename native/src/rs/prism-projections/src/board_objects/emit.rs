@@ -36,6 +36,19 @@ impl Document {
         }
     }
 
+    /// Clear the per-item digest index between independent top-level board items.
+    pub(crate) fn clear_index(&mut self) {
+        self.index.clear();
+    }
+
+    /// Append a chunk's collected objects and warnings in file order.
+    pub(crate) fn extend_from(&mut self, other: Self) {
+        self.objects.extend(other.objects);
+        self.warnings.extend(other.warnings);
+        self.invalid += other.invalid;
+        self.invalid_paths += other.invalid_paths;
+    }
+
     /// Index one top-level item's forms (`contentDigest`) before its objects
     /// are built.
     pub(crate) fn index_form(&mut self, item: &Node<'_>) {

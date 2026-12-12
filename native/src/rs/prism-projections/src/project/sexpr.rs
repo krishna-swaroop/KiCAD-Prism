@@ -88,10 +88,15 @@ pub(super) fn uuid_of(form: &Sexp) -> Option<String> {
 
 /// `project.py:426-437`: a `(embedded_files …)` map, name to file type.
 pub(super) fn embedded_files(form: &Sexp) -> BTreeMap<String, String> {
+    match child(form, "embedded_files") {
+        Some(holder) => embedded_files_from_holder(holder),
+        None => BTreeMap::new(),
+    }
+}
+
+/// Parse `(file …)` entries inside an `(embedded_files …)` form.
+pub(super) fn embedded_files_from_holder(holder: &Sexp) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
-    let Some(holder) = child(form, "embedded_files") else {
-        return files;
-    };
     for file in children(holder, "file") {
         let Some(name) = str_atom(child(file, "name"), 1) else {
             continue;

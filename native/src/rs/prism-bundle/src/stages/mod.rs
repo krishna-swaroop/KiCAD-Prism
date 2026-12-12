@@ -110,11 +110,45 @@ impl Carried {
     }
 }
 
+/// A member whose uncompressed bytes, SHA-256, CRC-32 and deflated body have
+/// already been computed (typically overlapped with earlier stage work).
+#[derive(Clone, Debug)]
+pub struct PreEncoded {
+    /// The uncompressed bytes.
+    pub bytes: Arc<[u8]>,
+    /// SHA-256 of the uncompressed bytes.
+    pub sha256: String,
+    /// Whether `body` is deflated (method 8) rather than stored.
+    pub deflated: bool,
+    /// CRC-32 of the uncompressed bytes.
+    pub crc: u32,
+    /// The encoded body ready for [`ZipWriter::add_copied`].
+    pub body: Arc<[u8]>,
+}
+
+impl PreEncoded {
+    /// Compute SHA-256, CRC-32 and deflate encoding for `bytes`.
+    #[must_use]
+    pub fn from_bytes(bytes: Arc<[u8]>) -> Self {
+        let sha256 = crate::generator::sha256_hex(&bytes);
+        let (deflated, crc, body) = crate::zip::encode_arc(&bytes);
+        Self {
+            bytes,
+            sha256,
+            deflated,
+            crc,
+            body,
+        }
+    }
+}
+
 /// Where a member's content comes from.
 #[derive(Clone, Debug)]
 pub enum MemberContent {
     /// Uncompressed bytes this invocation produced or read.
     Bytes(Arc<[u8]>),
+    /// Uncompressed bytes alongside their pre-computed digest and zip encoding.
+    PreEncoded(PreEncoded),
     /// An entry this invocation copies from `--in` without inflating it.
     Carried(Carried),
 }
@@ -140,6 +174,7 @@ impl MemberData {
     pub fn bytes(&self) -> Option<&Arc<[u8]>> {
         match &self.content {
             MemberContent::Bytes(bytes) => Some(bytes),
+            MemberContent::PreEncoded(pre) => Some(&pre.bytes),
             MemberContent::Carried(_) => None,
         }
     }
@@ -148,7 +183,7 @@ impl MemberData {
     #[must_use]
     pub fn carried(&self) -> Option<&Carried> {
         match &self.content {
-            MemberContent::Bytes(_) => None,
+            MemberContent::Bytes(_) | MemberContent::PreEncoded(_) => None,
             MemberContent::Carried(carried) => Some(carried),
         }
     }
@@ -158,6 +193,7 @@ impl MemberData {
     pub fn size(&self) -> u64 {
         match &self.content {
             MemberContent::Bytes(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            MemberContent::PreEncoded(pre) => u64::try_from(pre.bytes.len()).unwrap_or(u64::MAX),
             MemberContent::Carried(carried) => carried.size,
         }
     }
@@ -167,6 +203,7 @@ impl MemberData {
     pub fn sha256(&self) -> String {
         match &self.content {
             MemberContent::Bytes(bytes) => crate::generator::sha256_hex(bytes),
+            MemberContent::PreEncoded(pre) => pre.sha256.clone(),
             MemberContent::Carried(carried) => carried.sha256.clone(),
         }
     }
@@ -227,7 +264,7 @@ impl Built {
         mut written: Vec<String>,
     ) -> Self {
         members.sort_by(|a, b| a.path.cmp(&b.path));
-        manifest.members = members.iter().map(MemberData::record).collect();
+        manifest.members = member_records(&members);
         written.sort();
         written.dedup();
         let manifest_bytes = to_bytes(&manifest);
@@ -276,6 +313,16 @@ impl Built {
                         limits,
                     )
                     .map_err(map)?,
+                Prepared::PreEncoded(pre) => writer
+                    .add_copied(
+                        &member.path,
+                        u64::try_from(pre.bytes.len()).unwrap_or(u64::MAX),
+                        pre.crc,
+                        pre.deflated,
+                        &pre.body,
+                        limits,
+                    )
+                    .map_err(map)?,
             }
         }
         writer.finish(limits).map_err(map)
@@ -288,46 +335,33 @@ impl Built {
     }
 }
 
-/// A member ready to write: encoded from its bytes, or copied from `--in`.
-enum Prepared<'a> {
-    /// Deflated now, on this thread or another.
-    Encoded(crate::zip::Encoded<'a>),
-    /// Copied from the input archive's compressed body.
-    Carried(&'a Carried),
-}
-
-/// Every member ready for the archive, in `members` order. Deflate is most of
-/// a write, and members are independent, so they are encoded on up to eight
-/// threads; carried members need no work. The archive is still written in
-/// member order.
-fn prepare_all(members: &[MemberData]) -> Vec<Prepared<'_>> {
+/// Compute manifest member records in parallel when multiple raw byte members
+/// need SHA-256 hashing.
+fn member_records(members: &[MemberData]) -> Vec<a3::BundleManifestMember> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let jobs: Vec<usize> = members
+    let raw_count = members
         .iter()
-        .enumerate()
-        .filter(|(_, member)| member.bytes().is_some())
-        .map(|(index, _)| index)
-        .collect();
+        .filter(|member| matches!(member.content, MemberContent::Bytes(_)))
+        .count();
     let workers = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .clamp(1, 8)
-        .min(jobs.len().max(1));
+        .min(raw_count);
+    if workers <= 1 {
+        return members.iter().map(MemberData::record).collect();
+    }
     let next = AtomicUsize::new(0);
-    let encoded: Vec<(usize, crate::zip::Encoded<'_>)> = std::thread::scope(|scope| {
+    let results: Vec<(usize, a3::BundleManifestMember)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
                     let mut done = Vec::new();
                     loop {
-                        let job = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&index) = jobs.get(job) else {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(member) = members.get(index) else {
                             break done;
                         };
-                        let member = &members[index];
-                        let bytes = member
-                            .bytes()
-                            .unwrap_or_else(|| unreachable!("a job names an encoded member"));
-                        done.push((index, crate::zip::encode_member(bytes)));
+                        done.push((index, member.record()));
                     }
                 })
             })
@@ -341,6 +375,73 @@ fn prepare_all(members: &[MemberData]) -> Vec<Prepared<'_>> {
             })
             .collect()
     });
+    let mut ordered: Vec<Option<a3::BundleManifestMember>> = vec![None; members.len()];
+    for (index, record) in results {
+        ordered[index] = Some(record);
+    }
+    ordered.into_iter().flatten().collect()
+}
+
+/// A member ready to write: encoded from its bytes, pre-encoded, or copied from `--in`.
+enum Prepared<'a> {
+    /// Deflated now, on this thread or another.
+    Encoded(crate::zip::Encoded<'a>),
+    /// Pre-encoded earlier in the stage.
+    PreEncoded(&'a PreEncoded),
+    /// Copied from the input archive's compressed body.
+    Carried(&'a Carried),
+}
+
+/// Every member ready for the archive, in `members` order. Deflate is most of
+/// a write, and members are independent, so they are encoded on up to eight
+/// threads; pre-encoded and carried members need no work. The archive is still
+/// written in member order.
+fn prepare_all(members: &[MemberData]) -> Vec<Prepared<'_>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut jobs: Vec<usize> = members
+        .iter()
+        .enumerate()
+        .filter(|(_, member)| matches!(member.content, MemberContent::Bytes(_)))
+        .map(|(index, _)| index)
+        .collect();
+    // Schedule largest members first so no huge member starts last.
+    jobs.sort_by(|a, b| members[*b].size().cmp(&members[*a].size()));
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 8)
+        .min(jobs.len().max(1));
+    let next = AtomicUsize::new(0);
+    let encoded: Vec<(usize, crate::zip::Encoded<'_>)> = if jobs.is_empty() {
+        Vec::new()
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let job = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&index) = jobs.get(job) else {
+                                break done;
+                            };
+                            let MemberContent::Bytes(bytes) = &members[index].content else {
+                                unreachable!("a job names a raw bytes member");
+                            };
+                            done.push((index, crate::zip::encode_member(bytes)));
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        })
+    };
     let mut prepared: Vec<Option<Prepared<'_>>> = members.iter().map(|_| None).collect();
     for (index, encoded) in encoded {
         prepared[index] = Some(Prepared::Encoded(encoded));
@@ -350,9 +451,13 @@ fn prepare_all(members: &[MemberData]) -> Vec<Prepared<'_>> {
         .zip(members)
         .map(|(ready, member)| match ready {
             Some(ready) => ready,
-            None => Prepared::Carried(member.carried().unwrap_or_else(|| {
-                unreachable!("a member without bytes is copied from the input archive")
-            })),
+            None => match &member.content {
+                MemberContent::PreEncoded(pre) => Prepared::PreEncoded(pre),
+                MemberContent::Carried(carried) => Prepared::Carried(carried),
+                MemberContent::Bytes(_) => {
+                    unreachable!("every raw bytes member was scheduled above")
+                }
+            },
         })
         .collect()
 }

@@ -45,6 +45,7 @@ impl Input {
         let member = self.members.iter().find(|member| member.path == path)?;
         match &member.content {
             MemberContent::Bytes(bytes) => Some(bytes.clone()),
+            MemberContent::PreEncoded(pre) => Some(pre.bytes.clone()),
             MemberContent::Carried(carried) => {
                 if let Some(bytes) = self
                     .decoded
@@ -68,39 +69,87 @@ impl Input {
 /// Read and check every member of `reader` (bundle-format.md §9 step 6),
 /// keeping each one compressed: the stage's write copies it into the new
 /// archive without inflating or re-encoding it.
-pub fn load<R: ReadAt>(reader: &BundleReader<R>) -> Outcome<Input> {
+pub fn load<R: ReadAt + Sync>(reader: &BundleReader<R>) -> Outcome<Input> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let manifest = reader.manifest().clone();
+    let entries: Vec<_> = manifest
+        .members
+        .iter()
+        .map(|record| {
+            reader
+                .index()
+                .entry(&record.path)
+                .ok_or_else(|| internal("a listed member is not in the archive"))
+        })
+        .collect::<Outcome<Vec<_>>>()?;
+    let mut jobs: Vec<usize> = (0..manifest.members.len()).collect();
+    jobs.sort_by(|a, b| entries[*b].size.cmp(&entries[*a].size));
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 8)
+        .min(jobs.len().max(1));
+    let next = AtomicUsize::new(0);
+    let results: Vec<(usize, Outcome<MemberData>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let job = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = jobs.get(job) else {
+                            break done;
+                        };
+                        let record = &manifest.members[index];
+                        let entry = entries[index];
+                        let item =
+                            match verified_body(reader.source(), reader.index(), entry, record) {
+                                Ok(body) => Ok(MemberData {
+                                    path: record.path.0.clone(),
+                                    role: record.role,
+                                    content: MemberContent::Carried(Carried {
+                                        deflated: entry.is_deflated(),
+                                        crc: entry.crc,
+                                        size: entry.size,
+                                        sha256: record.sha256.0.clone(),
+                                        body: Arc::from(body),
+                                    }),
+                                    schema: record
+                                        .member_schema
+                                        .as_ref()
+                                        .map(|schema| schema.0.clone()),
+                                    source: record.source.clone(),
+                                }),
+                                Err(finding) => {
+                                    let mut failure = Failure::input(
+                                        "bundle-invalid",
+                                        format!("the input bundle is invalid: {}", finding.message),
+                                    )
+                                    .argument("in");
+                                    failure.finding.location = finding.location;
+                                    Err(failure)
+                                }
+                            };
+                        done.push((index, item));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    let mut ordered: Vec<Option<Outcome<MemberData>>> = vec![None; manifest.members.len()];
+    for (index, item) in results {
+        ordered[index] = Some(item);
+    }
     let mut members = Vec::with_capacity(manifest.members.len());
-    for record in &manifest.members {
-        let entry = reader
-            .index()
-            .entry(&record.path)
-            .ok_or_else(|| internal("a listed member is not in the archive"))?;
-        let body = match verified_body(reader.source(), reader.index(), entry, record) {
-            Ok(body) => body,
-            Err(finding) => {
-                let mut failure = Failure::input(
-                    "bundle-invalid",
-                    format!("the input bundle is invalid: {}", finding.message),
-                )
-                .argument("in");
-                failure.finding.location = finding.location;
-                return Err(failure);
-            }
-        };
-        members.push(MemberData {
-            path: record.path.0.clone(),
-            role: record.role,
-            content: MemberContent::Carried(Carried {
-                deflated: entry.is_deflated(),
-                crc: entry.crc,
-                size: entry.size,
-                sha256: record.sha256.0.clone(),
-                body: Arc::from(body),
-            }),
-            schema: record.member_schema.as_ref().map(|schema| schema.0.clone()),
-            source: record.source.clone(),
-        });
+    for item in ordered.into_iter().flatten() {
+        members.push(item?);
     }
     Ok(Input::new(
         manifest,
