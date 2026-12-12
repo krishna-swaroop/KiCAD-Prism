@@ -48,7 +48,7 @@ impl Report {
 }
 
 /// Verify the archive in `source` against this binary's `generator_bytes`.
-pub fn verify<R: ReadAt + ?Sized>(
+pub fn verify<R: ReadAt + Sync + ?Sized>(
     source: &R,
     limits: &Limits,
     generator_bytes: &[u8],
@@ -84,33 +84,89 @@ pub fn verify<R: ReadAt + ?Sized>(
         .findings
         .extend(check_listing(&index, &read.manifest));
     let pack_version = read.manifest.generator.pack_format_version;
-    for member in &read.manifest.members {
-        let Some(entry) = index.entry(&member.path) else {
-            continue;
-        };
-        report.members_checked += 1;
-        match depth {
-            // The self-verify of cli-spec.md §5.2.5 checks size and digest
-            // only; stream them instead of inflating every member of the
-            // freshly written archive into memory.
-            Depth::SelfVerify => {
-                if let Err(finding) = verified_body(source, &index, entry, member) {
-                    report.findings.push(finding);
-                }
-            }
-            Depth::Full => match read_checked(source, &index, entry, member) {
-                Ok(bytes) => {
-                    if let Err(finding) = check_structured(member, &bytes, pack_version, limits) {
-                        report.findings.push(finding);
-                    }
-                }
-                Err(finding) => report.findings.push(finding),
-            },
-        }
-    }
+    let (checked, member_findings) = verify_members(
+        source,
+        &index,
+        &read.manifest.members,
+        pack_version,
+        limits,
+        depth,
+    );
+    report.members_checked = checked;
+    report.findings.extend(member_findings);
     report.findings.extend(invariants(&read.manifest));
     report.manifest = Some(read.manifest);
     finish(report, limits)
+}
+
+fn verify_members<R: ReadAt + Sync + ?Sized>(
+    source: &R,
+    index: &ZipIndex,
+    members: &[a3::BundleManifestMember],
+    pack_version: u16,
+    limits: &Limits,
+    depth: Depth,
+) -> (u64, Vec<Finding>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut jobs: Vec<(&a3::BundleManifestMember, &crate::zip::Entry)> = members
+        .iter()
+        .filter_map(|member| index.entry(&member.path).map(|entry| (member, entry)))
+        .collect();
+    let checked = u64::try_from(jobs.len()).unwrap_or(u64::MAX);
+    if jobs.is_empty() {
+        return (0, Vec::new());
+    }
+    // Schedule largest members first to minimize tail latency.
+    jobs.sort_by_key(|a| std::cmp::Reverse(a.1.size));
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 8)
+        .min(jobs.len());
+    let next = AtomicUsize::new(0);
+    let findings: Vec<Finding> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let job = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&(member, entry)) = jobs.get(job) else {
+                            break local;
+                        };
+                        match depth {
+                            // The self-verify of cli-spec.md §5.2.5 checks size and digest
+                            // only; stream them instead of inflating every member of the
+                            // freshly written archive into memory.
+                            Depth::SelfVerify => {
+                                if let Err(finding) = verified_body(source, index, entry, member) {
+                                    local.push(finding);
+                                }
+                            }
+                            Depth::Full => match read_checked(source, index, entry, member) {
+                                Ok(bytes) => {
+                                    if let Err(finding) =
+                                        check_structured(member, &bytes, pack_version, limits)
+                                    {
+                                        local.push(finding);
+                                    }
+                                }
+                                Err(finding) => local.push(finding),
+                            },
+                        }
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    (checked, findings)
 }
 
 fn declared_schema<R: ReadAt + ?Sized>(source: &R, index: &ZipIndex) -> Option<String> {

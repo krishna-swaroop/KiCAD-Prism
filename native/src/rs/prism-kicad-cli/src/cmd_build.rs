@@ -63,12 +63,12 @@ fn digest(path: &str, bytes: &[u8]) -> Value {
 
 fn result_document(built: &Built, written: &atomic::Written) -> Value {
     let mut members = vec![digest(MANIFEST_PATH, &built.manifest_bytes)];
-    for member in &built.members {
-        if built.written.contains(&member.path) {
+    for member in &built.manifest.members {
+        if built.written.contains(&member.path.0) {
             members.push(json!({
-                "path": member.path,
-                "bytes": member.size(),
-                "sha256": member.sha256(),
+                "path": member.path.0,
+                "bytes": member.bytes.0,
+                "sha256": member.sha256.0,
             }));
         }
     }
