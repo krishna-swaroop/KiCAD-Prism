@@ -270,9 +270,20 @@ class PrismWorker:
         fence = int(job["fence"])
         attempt = int(job.get("attempt") or 1)
         log_dir = job_state_root() / "jobs" / job_id
-        log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"attempt-{attempt}-fence-{fence}.log"
-        log_handle = log_path.open("ab", buffering=0)
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_handle = log_path.open("ab", buffering=0)
+        except OSError as error:
+            # A missing or unwritable state folder must not take the worker down with the claim still held.
+            logger.exception("Could not open the log for job %s", job_id)
+            self._release_unstarted_claim(
+                job_id,
+                fence,
+                error_code="job_log_unavailable",
+                error_message=f"Worker could not open the job log: {error}",
+            )
+            return
         log_path_recorded = False
         for retry in range(3):
             try:
