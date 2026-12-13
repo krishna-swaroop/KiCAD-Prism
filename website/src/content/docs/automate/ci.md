@@ -31,7 +31,7 @@ The workflow checks out the repository with `fetch-depth: 0`, because the compar
 ## Forgejo Actions
 
 1. Copy `examples/ci/forgejo/prism-design-review.yml` from the Prism repository to `.forgejo/workflows/prism-design-review.yml` in your KiCad repository (or `.github/workflows/prism-design-review.yml` if the repository has no `.forgejo/workflows/` directory).
-2. Set `runs-on` to a label advertised by your Forgejo Runner (such as `docker` or `ubuntu-latest`) whose job container includes Python 3.12 and `git`.
+2. Make sure your Forgejo Runner maps the `ubuntu-latest` label to an Ubuntu job image, for example `ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04`. The runner's default `docker` label uses a Debian image, where `setup-python` fails.
 3. In the repository's **Settings → Actions → Variables**, add `PRISM_URL` and `PRISM_PROJECT`.
 4. Under **Settings → Actions → Secrets**, add `PRISM_TOKEN` with `api:read` and `design:write`.
 5. Set `PRISM_SDK_REF` in the workflow to a Prism release tag or a full commit sha matching your server.
@@ -39,7 +39,8 @@ The workflow checks out the repository with `fetch-depth: 0`, because the compar
 
 Forgejo differences to keep in mind:
 
-- **Artifact upload:** Upstream GitHub `actions/upload-artifact@v4` fails against Forgejo's artifact API. The Forgejo template uses Forgejo's patched v4 action (`https://code.forgejo.org/forgejo/upload-artifact@v4`); `v3` also works.
+- **Versions:** the template was checked on Forgejo 17.0.3 with Forgejo Runner 13.3.0.
+- **Artifact upload:** Upstream GitHub `actions/upload-artifact@v4` fails against Forgejo's artifact API. The Forgejo template uses Forgejo's fork of it (`https://code.forgejo.org/forgejo/upload-artifact@v4`).
 - **Action sources:** The template pins `https://data.forgejo.org/actions/checkout@v4` and `https://data.forgejo.org/actions/setup-python@v5` so runs do not depend on `DEFAULT_ACTIONS_URL` pointing to GitHub.
 - **External fork PRs:** Keep the trigger on `pull_request` (never `pull_request_target`) so untrusted fork pull requests never receive `PRISM_TOKEN`. Before enabling fork-PR reviews, confirm whether Prism can fetch the fork's head commit.
 

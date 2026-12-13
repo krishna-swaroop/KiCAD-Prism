@@ -10,21 +10,21 @@
 #   Variable PRISM_URL      Prism's origin, for example https://prism.example.com
 #   Variable PRISM_PROJECT  The project id Prism shows for this repository
 #   Secret   PRISM_TOKEN    A personal access token with api:read and
-#                           design:write (add comments:write if posting comments)
+#                           design:write
 #
 # `PRISM_SDK_REF` pins the SDK and CLI. Use a release tag or a full commit sha
 # in a real workflow; `main` follows the branch and can change between runs.
 #
-# Runner & Action notes for Forgejo:
-# - Set `runs-on` to a label advertised by your Forgejo Runner (for example
-#   `docker` or `ubuntu-latest`) whose job container provides Python 3.12 and git.
-# - Upstream GitHub `actions/upload-artifact@v4` does not work with Forgejo's
-#   artifact API; use Forgejo's patched v4 (`https://code.forgejo.org/forgejo/upload-artifact@v4`)
-#   or `v3`.
-# - Pull requests from external forks do not receive repository secrets on the
-#   `pull_request` trigger, avoiding credential exposure to untrusted code. Keep
-#   this workflow on `pull_request` (never `pull_request_target`) and verify
-#   whether Prism can fetch fork heads before relying on fork-PR runs.
+# Forgejo notes:
+# - `runs-on: ubuntu-latest` must map to an Ubuntu job image on your runner, for
+#   example `ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04`.
+#   `setup-python` only ships Ubuntu builds, so the runner's default `docker`
+#   label (a Debian `node` image) fails at that step.
+# - Upstream `actions/upload-artifact@v4` does not work with Forgejo's artifact
+#   API; this template uses Forgejo's fork of it.
+# - Pull requests from forks get no repository secrets on `pull_request`. Keep
+#   this trigger; never use `pull_request_target`.
+# - Checked on Forgejo 17.0.3 with Forgejo Runner 13.3.0.
 
 name: Prism design review
 
@@ -40,7 +40,7 @@ env:
 
 jobs:
   design-review:
-    runs-on: docker
+    runs-on: ubuntu-latest
     steps:
       - name: Check out the pull request
         uses: https://data.forgejo.org/actions/checkout@v4
