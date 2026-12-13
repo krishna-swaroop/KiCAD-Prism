@@ -160,6 +160,41 @@ class PrismWorkerTests(unittest.TestCase):
         self.assertEqual(worker.running, {})
         self.assertIn("job-db-outage", worker.pending_releases)
 
+    def test_launch_releases_claim_when_the_job_log_cannot_be_opened(self) -> None:
+        worker = prism_worker.PrismWorker()
+        job = {"job_id": "job-no-log", "fence": 1, "attempt": 1}
+        current = {
+            "job_id": "job-no-log",
+            "status": "running",
+            "fence": 1,
+            "lease_owner": worker.worker_id,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            # The state root's parent no longer exists, as when its bind-mounted folder was deleted.
+            missing_root = Path(temporary) / "deleted" / ".kicad-prism"
+            Path(temporary).joinpath("deleted").touch()
+            with (
+                mock.patch.object(
+                    prism_worker,
+                    "job_state_root",
+                    return_value=missing_root,
+                ),
+                mock.patch.object(prism_worker.jobs, "get", return_value=current),
+                mock.patch.object(prism_worker.jobs, "fail", return_value=True) as fail,
+                mock.patch.object(prism_worker.jobs, "set_log_path") as set_log_path,
+                mock.patch.object(prism_worker.subprocess, "Popen") as popen,
+            ):
+                worker.launch(job)
+
+        popen.assert_not_called()
+        set_log_path.assert_not_called()
+        fail.assert_called_once()
+        self.assertEqual(fail.call_args.args, ("job-no-log", worker.worker_id, 1))
+        self.assertEqual(fail.call_args.kwargs["error_code"], "job_log_unavailable")
+        self.assertTrue(fail.call_args.kwargs["transient"])
+        self.assertEqual(worker.running, {})
+        self.assertEqual(worker.pending_releases, {})
+
     def test_pending_release_is_flushed_after_database_recovers(self) -> None:
         worker = prism_worker.PrismWorker()
         worker._queue_pending_release(
