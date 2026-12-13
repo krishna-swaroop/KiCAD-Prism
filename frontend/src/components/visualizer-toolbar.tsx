@@ -22,6 +22,7 @@ const TAB_LABELS: Record<VisualizerTab, { label: string; icon: LucideIcon }> = {
 export function VisualizerToolbar({
     activeTab,
     onTab,
+    onTabIntent,
     trailing,
     commentMode,
     onToggleCommentMode,
@@ -31,6 +32,7 @@ export function VisualizerToolbar({
 }: {
     activeTab: VisualizerTab;
     onTab: (tab: VisualizerTab) => void;
+    onTabIntent?: (tab: VisualizerTab) => void;
     trailing?: ReactNode;
     /** Null when commenting mode does not apply to this tab or this user. */
     commentMode: boolean | null;
@@ -50,6 +52,8 @@ export function VisualizerToolbar({
                         size="sm"
                         data-visualizer-tab={tab}
                         onClick={() => onTab(tab)}
+                        onMouseEnter={() => onTabIntent?.(tab)}
+                        onFocus={() => onTabIntent?.(tab)}
                         title={`${label} (${index + 1})`}
                         className="text-xs"
                     >

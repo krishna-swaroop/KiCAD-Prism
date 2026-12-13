@@ -40,7 +40,9 @@ configure({ asyncUtilTimeout: 5_000 });
  * reason — there are no vitest globals here.
  */
 afterEach(async () => {
-  cleanup();
+  if (typeof document !== "undefined") {
+    cleanup();
+  }
   // Forget every kept server-state key too. The module keeps a key's data
   // after its last observer leaves (retention), so without this a later test
   // reading the same key would start from an earlier test's response. The
@@ -59,7 +61,7 @@ afterEach(async () => {
  * than guarded at each call site, so production code is not shaped around a
  * gap in the test environment.
  */
-if (!Element.prototype.scrollIntoView) {
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
 

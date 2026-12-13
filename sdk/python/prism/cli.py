@@ -12,9 +12,14 @@ import csv
 import json
 import sys
 import time
-from typing import Any, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
-from .client import Client, PrismError
+if TYPE_CHECKING:
+    pass
+
+# Lazily populated in main() so `prism --help` avoids importing 12k-line
+# `_generated.py`. Kept as a module attribute so tests can patch `cli.Client`.
+Client: Any = None
 
 __all__ = ["main"]
 
@@ -578,8 +583,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    from .client import Client as DefaultClient, PrismError
+
+    client_factory = Client if Client is not None else DefaultClient
     try:
-        client = Client()
+        client = client_factory()
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2

@@ -248,6 +248,96 @@ impl<'a> Lexer<'a> {
         self.position.offset = end;
     }
 
+    /// Fast-skip the body of a balanced list whose head was already consumed,
+    /// returning the exact `Position` of its closing `)` and advancing past it.
+    ///
+    /// Returns `None` without mutating `self` on any syntax/limit anomaly or
+    /// nested `(teardrops …)` form so the caller can fall back to token-by-token
+    /// lexing and preserve exact diagnostics.
+    pub(crate) fn skip_balanced_list_body(
+        &mut self,
+        current_depth: usize,
+        max_depth: usize,
+    ) -> Option<Position> {
+        let bytes = self.source.as_bytes();
+        let len = bytes.len();
+        let mut offset = self.position.offset;
+        let mut line = self.position.line;
+        let mut line_start = self.line_start;
+        let mut rel_depth = 1usize;
+
+        while offset < len {
+            match bytes[offset] {
+                b'(' => {
+                    if bytes.get(offset + 1) == Some(&b't')
+                        && bytes[offset + 1..].starts_with(b"teardrops")
+                    {
+                        return None;
+                    }
+                    rel_depth += 1;
+                    if current_depth.saturating_add(rel_depth - 1) > max_depth {
+                        return None;
+                    }
+                    offset += 1;
+                }
+                b')' => {
+                    rel_depth -= 1;
+                    if rel_depth == 0 {
+                        let prefix = &self.source[line_start..offset];
+                        let column = if prefix.is_ascii() {
+                            (offset - line_start) + 1
+                        } else {
+                            prefix.chars().count() + 1
+                        };
+                        let close_pos = Position {
+                            offset,
+                            line,
+                            column,
+                        };
+                        self.position = Position {
+                            offset: offset + 1,
+                            line,
+                            column: column + 1,
+                        };
+                        self.line_start = line_start;
+                        return Some(close_pos);
+                    }
+                    offset += 1;
+                }
+                b'"' => {
+                    offset = skip_quoted_bytes(bytes, offset + 1, &mut line, &mut line_start)?;
+                }
+                b'#' => {
+                    if self.source[line_start..offset].trim().is_empty() {
+                        while offset < len && !matches!(bytes[offset], b'\r' | b'\n') {
+                            offset += 1;
+                        }
+                    } else {
+                        offset += 1;
+                    }
+                }
+                b'\n' => {
+                    offset += 1;
+                    line += 1;
+                    line_start = offset;
+                }
+                b'\r' => {
+                    offset += if bytes.get(offset + 1) == Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                    line += 1;
+                    line_start = offset;
+                }
+                _ => {
+                    offset += 1;
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn advance_to(&mut self, end: usize) {
         while self.position.offset < end {
             let offset = self.position.offset;
@@ -270,6 +360,59 @@ impl<'a> Lexer<'a> {
             }
         }
     }
+}
+
+fn skip_quoted_bytes(
+    bytes: &[u8],
+    mut offset: usize,
+    line: &mut usize,
+    line_start: &mut usize,
+) -> Option<usize> {
+    let len = bytes.len();
+    while offset < len {
+        match bytes[offset] {
+            b'"' => return Some(offset + 1),
+            b'\\' => {
+                offset += 1;
+                if offset >= len {
+                    return None;
+                }
+                match bytes[offset] {
+                    b'\n' => {
+                        offset += 1;
+                        *line += 1;
+                        *line_start = offset;
+                    }
+                    b'\r' => {
+                        offset += if bytes.get(offset + 1) == Some(&b'\n') {
+                            2
+                        } else {
+                            1
+                        };
+                        *line += 1;
+                        *line_start = offset;
+                    }
+                    _ => offset += 1,
+                }
+            }
+            b'\n' => {
+                offset += 1;
+                *line += 1;
+                *line_start = offset;
+            }
+            b'\r' => {
+                offset += if bytes.get(offset + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                *line += 1;
+                *line_start = offset;
+            }
+            _ => offset += 1,
+        }
+    }
+    None
 }
 
 impl<'a> Iterator for Lexer<'a> {

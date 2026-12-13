@@ -4,12 +4,13 @@
 pytest==9.1.1
 pytest-xdist==3.8.0
 pytest-testmon==2.2.0
+ruff==0.17.6
 # Starlette's TestClient (the agent API tests); not in the runtime image.
 httpx==0.28.1
 # The design-bundle tests validate the stub CLI's documents and bundles against
 # native/contracts/generated/schema/. The runtime lock already pins it; it is
 # repeated, at the same pin, for test environments built on an older venv.
 jsonschema==4.26.0
-# native/parity/vendor/compare_jlcpcb.py compares JLCPCB workbooks cell by cell;
-# no runtime code reads .xlsx.
+# Runtime also reads Excel workbooks via openpyxl (requirements/runtime.lock);
+# repeated at the same pin for test environments built on an older venv.
 openpyxl==3.1.5

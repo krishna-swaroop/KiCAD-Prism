@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Mapping, Optional, Sequence
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping, Sequence
 
 from app.services.trackers.contracts import Destination, RemoteChange, UpdateCursor
 from app.services.trackers.errors import ProviderError
@@ -21,7 +21,6 @@ from app.services.trackers.github_updates import (
     change_to_hint,
     cursor_from_checkpoint,
     destination_for,
-    format_iso8601,
 )
 from app.services.trackers.inbox_store import InboxStore
 from app.services.trackers.scheduler import poll_interval_seconds

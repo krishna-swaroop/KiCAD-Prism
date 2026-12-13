@@ -45,7 +45,7 @@ from app.release_studio.documents.sheet_drawing import (
     _drawn_width,
     _view_caption,
 )
-from app.release_studio.documents.style import DEFAULT_SHEET_STYLE, MUTED, PRISM_STYLE
+from app.release_studio.documents.style import DEFAULT_SHEET_STYLE, PRISM_STYLE
 from app.release_studio.documents.worksheet import default_worksheet_elements
 
 #: Used only when nothing is known about the board -- a document set composed

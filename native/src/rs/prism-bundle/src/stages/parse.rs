@@ -18,7 +18,10 @@ use super::design::{self, Text};
 use super::keys::{source_entry, upgrade_invalid};
 use super::sexpr_check::{self, BOARD_FORMAT, CheckError, SCHEMATIC_FORMAT};
 use super::sources::SourceTree;
-use super::{Built, Document, Generator, MemberContent, MemberData, Reporter, internal, producers};
+use super::{
+    Built, Document, Generator, MemberContent, MemberData, PreEncoded, Reporter, internal,
+    producers,
+};
 use crate::finding::{Failure, Finding, Location, Outcome};
 use crate::limits::{LimitName, Limits};
 use crate::manifest::{
@@ -233,6 +236,7 @@ pub fn run(request: &ParseRequest<'_>) -> Outcome<ParseOutcome> {
         pending_index: None,
         unavailable_models: BTreeSet::new(),
         documents: BTreeMap::new(),
+        pre_encoded: BTreeMap::new(),
     };
     let error = stage.parse()?;
     stage
@@ -283,6 +287,9 @@ struct ParseRun<'a> {
     /// The 3D models the key lists but the worker could not materialize
     /// (`model-unavailable`): a reader finds them absent, as built.
     unavailable_models: BTreeSet<String>,
+    /// Large source members pre-compressed in the background while the model
+    /// and projections run.
+    pre_encoded: BTreeMap<String, PreEncoded>,
 }
 
 mod projections;
@@ -328,9 +335,43 @@ impl ParseRun<'_> {
                 return Ok(Some(finding));
             }
         };
-        self.read_companions()?;
-        self.read_jobsets()?;
-        self.build_model(&design)
+        let to_encode: Vec<(String, Arc<[u8]>)> = if self.request.in_memory {
+            Vec::new()
+        } else {
+            self.tree
+                .read_files()
+                .into_iter()
+                .filter(|(_, bytes)| bytes.len() >= 256 * 1024)
+                .collect()
+        };
+        if to_encode.is_empty() {
+            self.read_companions()?;
+            self.read_jobsets()?;
+            return self.build_model(&design);
+        }
+        let (result, encoded) = std::thread::scope(|scope| {
+            let handles: Vec<_> = to_encode
+                .into_iter()
+                .map(|(path, bytes)| scope.spawn(move || (path, PreEncoded::from_bytes(bytes))))
+                .collect();
+            let result = self
+                .read_companions()
+                .and_then(|()| self.read_jobsets())
+                .and_then(|()| self.build_model(&design));
+            let encoded: Vec<_> = handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect();
+            (result, encoded)
+        });
+        for (path, pre) in encoded {
+            self.pre_encoded.insert(path, pre);
+        }
+        result
     }
 
     fn read_anchors(&self) -> Outcome<()> {
@@ -615,11 +656,22 @@ impl ParseRun<'_> {
     /// A member already serialized (by its producer, or `design.json` once the
     /// semantic index has read it).
     pub(super) fn add_bytes(&mut self, path: &str, schema: &str, bytes: Vec<u8>) -> Outcome<()> {
-        self.limits().check(
-            LimitName::MaxMemberBytes,
-            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            path,
-        )?;
+        self.add_content(path, schema, MemberContent::Bytes(Arc::from(bytes)))
+    }
+
+    /// A member with ready [`MemberContent`] (raw bytes or pre-encoded).
+    pub(super) fn add_content(
+        &mut self,
+        path: &str,
+        schema: &str,
+        content: MemberContent,
+    ) -> Outcome<()> {
+        let len = match &content {
+            MemberContent::Bytes(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            MemberContent::PreEncoded(pre) => u64::try_from(pre.bytes.len()).unwrap_or(u64::MAX),
+            MemberContent::Carried(carried) => carried.size,
+        };
+        self.limits().check(LimitName::MaxMemberBytes, len, path)?;
         self.derived.push(MemberData {
             path: path.to_owned(),
             role: if path == DESIGN_PATH {
@@ -627,7 +679,7 @@ impl ParseRun<'_> {
             } else {
                 Role::Projection
             },
-            content: MemberContent::Bytes(Arc::from(bytes)),
+            content,
             schema: Some(schema.to_owned()),
             source: None,
         });
@@ -643,11 +695,19 @@ impl ParseRun<'_> {
     }
 
     fn build_model(&mut self, design: &Design) -> Outcome<Option<Finding>> {
-        let model = match self.parse_model(design)? {
+        let has_schematic = self.config.root_schematic.is_some();
+        let (model_result, parts) = std::thread::scope(|scope| {
+            let schematic_handle = scope.spawn(|| schematic_parts(has_schematic, design));
+            let model_result = self.parse_model(design);
+            let parts = schematic_handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (model_result, parts)
+        });
+        let model = match model_result? {
             Ok(model) => model,
             Err(finding) => return Ok(Some(finding)),
         };
-        let parts = self.schematic_parts(design);
         let facts = match &parts {
             Some(Ok((bundle, index))) => {
                 Some(design::facts(index, bundle, project_limits(self.limits())))
@@ -685,29 +745,31 @@ impl ParseRun<'_> {
         self.project(design, &model, schematic.as_ref(), design_inputs)?;
         Ok(None)
     }
+}
 
-    fn schematic_parts(
-        &self,
-        design: &Design,
-    ) -> Option<
-        Result<
-            (
-                prism_kicad_core::SourceBundle,
-                prism_kicad_core::SchematicBundleIndex,
-            ),
-            String,
-        >,
-    > {
-        self.config.root_schematic.as_ref()?;
-        Some(
-            design::source_bundle(&design.project, &design.sheets, Default::default()).and_then(
-                |bundle| {
-                    let index = design::index(&bundle, Default::default())?;
-                    Ok((bundle, index))
-                },
-            ),
-        )
+fn schematic_parts(
+    has_root_schematic: bool,
+    design: &Design,
+) -> Option<
+    Result<
+        (
+            prism_kicad_core::SourceBundle,
+            prism_kicad_core::SchematicBundleIndex,
+        ),
+        String,
+    >,
+> {
+    if !has_root_schematic {
+        return None;
     }
+    Some(
+        design::source_bundle(&design.project, &design.sheets, Default::default()).and_then(
+            |bundle| {
+                let index = design::index(&bundle, Default::default())?;
+                Ok((bundle, index))
+            },
+        ),
+    )
 }
 
 impl ParseRun<'_> {
@@ -755,7 +817,7 @@ impl ParseRun<'_> {
         let (design_json, results) =
             producers::run(&input, design_inputs, design, design_board, &wanted, encode);
         match design_json {
-            Some(Ok(bytes)) => self.add_bytes(DESIGN_PATH, DESIGN_SCHEMA, bytes)?,
+            Some(Ok(content)) => self.add_content(DESIGN_PATH, DESIGN_SCHEMA, content)?,
             Some(Err(message)) => self.design_failed(&message)?,
             None => {}
         }
@@ -827,26 +889,93 @@ impl ParseRun<'_> {
 }
 
 impl ParseRun<'_> {
-    fn source_members(&self) -> Outcome<Vec<MemberData>> {
+    fn source_members(&mut self) -> Outcome<Vec<MemberData>> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let record = self.request.key_record.as_ref();
-        let mut members = Vec::new();
-        for (path, bytes) in self.tree.read_files() {
-            let info = self
-                .tree
-                .info(&path)
-                .ok_or_else(|| internal("a read file left the source set"))?;
-            let role = source_role(info.category).ok_or_else(|| internal("a link was read"))?;
-            let mut source = source_entry(&path, &bytes, info.executable, record)?;
-            source.upgraded_from_version = self.upgraded_from(&path)?;
-            self.limits().check(
-                LimitName::MaxMemberBytes,
-                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                &member(&path),
-            )?;
+        let files: Vec<(String, Arc<[u8]>)> = self.tree.read_files().into_iter().collect();
+        let meta: Vec<(Role, bool, Option<i64>)> = files
+            .iter()
+            .map(|(path, bytes)| {
+                let info = self
+                    .tree
+                    .info(path)
+                    .ok_or_else(|| internal("a read file left the source set"))?;
+                let role = source_role(info.category).ok_or_else(|| internal("a link was read"))?;
+                let upgraded = self.upgraded_from(path)?;
+                self.limits().check(
+                    LimitName::MaxMemberBytes,
+                    u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    &member(path),
+                )?;
+                Ok((role, info.executable, upgraded))
+            })
+            .collect::<Outcome<Vec<_>>>()?;
+        let workers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, 8)
+            .min(files.len().max(1));
+        let sources: Vec<Outcome<a3::BundleManifestSourceEntry>> = if workers <= 1 {
+            files
+                .iter()
+                .zip(&meta)
+                .map(|((path, bytes), &(_, executable, upgraded))| {
+                    let mut source = source_entry(path, bytes, executable, record)?;
+                    source.upgraded_from_version = upgraded;
+                    Ok(source)
+                })
+                .collect()
+        } else {
+            let next = AtomicUsize::new(0);
+            let computed: Vec<(usize, Outcome<a3::BundleManifestSourceEntry>)> =
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = (0..workers)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                let mut done = Vec::new();
+                                loop {
+                                    let index = next.fetch_add(1, Ordering::Relaxed);
+                                    let Some((path, bytes)) = files.get(index) else {
+                                        break done;
+                                    };
+                                    let (_, executable, upgraded) = meta[index];
+                                    let entry = source_entry(path, bytes, executable, record).map(
+                                        |mut source| {
+                                            source.upgraded_from_version = upgraded;
+                                            source
+                                        },
+                                    );
+                                    done.push((index, entry));
+                                }
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .flat_map(|handle| {
+                            handle
+                                .join()
+                                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                        })
+                        .collect()
+                });
+            let mut ordered: Vec<Option<Outcome<a3::BundleManifestSourceEntry>>> =
+                (0..files.len()).map(|_| None).collect();
+            for (index, entry) in computed {
+                ordered[index] = Some(entry);
+            }
+            ordered.into_iter().flatten().collect()
+        };
+        let mut members = Vec::with_capacity(files.len());
+        for (((path, bytes), (role, _, _)), source) in files.into_iter().zip(meta).zip(sources) {
+            let source = source?;
+            let content = match self.pre_encoded.remove(&path) {
+                Some(pre) => MemberContent::PreEncoded(pre),
+                None => MemberContent::Bytes(bytes),
+            };
             members.push(MemberData {
                 path: member(&path),
                 role,
-                content: MemberContent::Bytes(bytes),
+                content,
                 schema: None,
                 source: Some(source),
             });

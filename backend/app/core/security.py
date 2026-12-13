@@ -69,6 +69,11 @@ def _resolve_allowed_user_role(email: str) -> Role | None:
     return normalize_role(role)
 
 
+def _resolve_allowed_user_and_role(email: str) -> tuple[dict[str, str] | None, Role | None]:
+    current, role = access_service.get_user_and_role_by_email(email)
+    return current, (normalize_role(role) if role is not None else None)
+
+
 PASSWORD_CHANGE_REQUIRED = "Password change required"
 
 
@@ -148,8 +153,7 @@ def _resolve_pat_user(row: dict) -> AuthenticatedUser:
     The token carries scopes, not identity: the owner is re-read on every request
     so a role change (or a removed account) takes effect immediately.
     """
-    current = access_service.get_user_by_email(str(row["user_email"]))
-    role = _resolve_allowed_user_role(str(row["user_email"]))
+    current, role = _resolve_allowed_user_and_role(str(row["user_email"]))
     if current is None or role is None:
         raise HTTPException(status_code=401, detail="Invalid bearer token")
     personal_tokens.touch(row)
@@ -184,8 +188,7 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
             agent_auth_service.touch_agent_token(payload)
             # Like MCP and provider tokens: re-read the owner and their role now,
             # so a role change or removed account takes effect at once.
-            current = access_service.get_user_by_email(str(payload["email"]))
-            role = _resolve_allowed_user_role(str(payload["email"]))
+            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
             if current is None or role is None:
                 raise HTTPException(status_code=401, detail="Invalid bearer token")
             return AuthenticatedUser(
@@ -208,8 +211,7 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
             payload = mcp_auth_service.validate_access_token(token)
             # MCP tokens carry scopes, not identity: re-read the owner and their
             # role now, so a role change or removed account takes effect at once.
-            current = access_service.get_user_by_email(str(payload["email"]))
-            role = _resolve_allowed_user_role(str(payload["email"]))
+            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
             if current is None or role is None:
                 raise HTTPException(status_code=401, detail="Invalid bearer token")
             return AuthenticatedUser(
@@ -233,9 +235,7 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
             scopes = str(payload.get("scope") or "").split()
             # Provider tokens carry scopes, not identity: re-read the owner and
             # their role now, so a role change or removed account takes effect at once.
-            email = str(payload["email"])
-            current = access_service.get_user_by_email(email)
-            role = _resolve_allowed_user_role(email)
+            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
             if current is None or role is None:
                 raise HTTPException(status_code=401, detail="Invalid bearer token")
             return AuthenticatedUser(

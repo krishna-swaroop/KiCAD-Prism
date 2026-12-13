@@ -168,6 +168,44 @@ def resolve_user_role(email: str) -> Role | None:
     return "viewer" if domain in _default_viewer_domain_set() else None
 
 
+def get_user_and_role_by_email(email: str) -> tuple[dict[str, str] | None, Role | None]:
+    """Fetch user identity and effective role in one pooled DB checkout."""
+    initialize_role_store()
+    try:
+        normalized = _normalize_email(email)
+    except ValueError:
+        return None, None
+    with database.connection() as connection:
+        connection.execute("SET search_path TO workspace, public")
+        row = connection.execute(
+            """
+            SELECT u.user_id, u.email, u.name, u.picture, r.role AS explicit_role
+            FROM users u
+            LEFT JOIN user_roles r ON r.email = u.email
+            WHERE u.email = %s
+            """,
+            (normalized,),
+        ).fetchone()
+    if row is None:
+        return None, None
+    user = {
+        "user_id": str(row["user_id"]),
+        "email": str(row["email"]),
+        "name": str(row["name"] or ""),
+        "picture": str(row["picture"] or ""),
+    }
+    if normalized in _bootstrap_admin_set():
+        role: Role | None = "admin"
+    else:
+        explicit = normalize_role(row["explicit_role"]) if row["explicit_role"] else None
+        if explicit:
+            role = explicit
+        else:
+            domain = normalized.split("@", 1)[-1]
+            role = "viewer" if domain in _default_viewer_domain_set() else None
+    return user, role
+
+
 def ensure_default_viewer_assignment(email: str) -> dict[str, str] | None:
     normalized_email = _normalize_email(email)
     if normalized_email in _bootstrap_admin_set():

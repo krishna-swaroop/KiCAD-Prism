@@ -122,19 +122,19 @@ describe("Visualizer through the ecad-viewer adapter", () => {
             new URL(String(input), "http://prism.test").pathname.endsWith("/schematic"))).toBe(false);
     });
 
-    it("reads only the status of the assembly page before its tab opens", async () => {
-        const cancel = vi.fn(async () => {});
-        vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    it("probes only the status of the assembly page with HEAD before its tab opens", async () => {
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
             if (new URL(url, "http://prism.test").pathname.endsWith("/ibom")) {
-                const response = new Response("<html>bom</html>", { headers: { "Content-Type": "text/html" } });
-                Object.defineProperty(response, "body", { value: { cancel } });
-                return response;
+                return new Response(null, { status: init?.method === "HEAD" ? 200 : 405 });
             }
             return serve(url);
-        }));
+        });
+        vi.stubGlobal("fetch", fetchMock);
         renderVisualizer();
-        await waitFor(() => expect(cancel).toHaveBeenCalled());
+        await waitFor(() => expect(fetchMock.mock.calls.some(([input, init]) =>
+            new URL(String(input), "http://prism.test").pathname.endsWith("/ibom") && init?.method === "HEAD",
+        )).toBe(true));
     });
 
     it("says a failed bundle once, in the view, not again in the index banner", async () => {
@@ -152,8 +152,9 @@ describe("Visualizer through the ecad-viewer adapter", () => {
         expect(screen.getAllByText("Design data could not be built")).toHaveLength(1);
     });
 
-    it("hands the schematic its project, page layout and subsheets with the root, in one load", async () => {
-        // Support files arriving after the sheet would reload the whole design.
+    it("hands the schematic its project and page layout with the root, then appends subsheets progressively", async () => {
+        // Support files arrive with the root in one replaceSources call; subsheets
+        // stream in via appendSources so the root sheet paints immediately.
         const project = { filename: "board.kicad_pro", content: "{}" };
         const layout = { filename: "frame.kicad_wks", content: "(kicad_wks)" };
         const sub = { filename: "Subsheets/power.kicad_sch", content: "(kicad_sch power)" };
@@ -172,11 +173,25 @@ describe("Visualizer through the ecad-viewer adapter", () => {
         const [sch] = viewers();
         await waitFor(() => expect(sch.replaceSources).toHaveBeenCalled());
         expect(sch.replaceSources).toHaveBeenCalledTimes(1);
-        expect(sch.replaceSources).toHaveBeenCalledWith({
-            revisionKey: "schematic:p1:latest",
-            sources: [{ filename: "root.kicad_sch", content: "(kicad_sch root)" }, project, layout, sub],
-        });
-        expect(sch.appendSources).not.toHaveBeenCalled();
+        const firstSources = sch.replaceSources.mock.calls[0]?.[0]?.sources ?? [];
+        expect(firstSources.slice(0, 3)).toEqual([
+            { filename: "root.kicad_sch", content: "(kicad_sch root)" },
+            project,
+            layout,
+        ]);
+        if (firstSources.length === 3) {
+            await waitFor(() => expect(sch.appendSources).toHaveBeenCalledWith({
+                revisionKey: "schematic:p1:latest",
+                sources: [sub],
+            }));
+        } else {
+            expect(firstSources).toEqual([
+                { filename: "root.kicad_sch", content: "(kicad_sch root)" },
+                project,
+                layout,
+                sub,
+            ]);
+        }
     });
 
     it("uses each inlined subsheet's content without a per-sheet read", async () => {
@@ -194,10 +209,14 @@ describe("Visualizer through the ecad-viewer adapter", () => {
         renderVisualizer();
         await waitFor(() => expect(viewers()).toHaveLength(1));
         const [sch] = viewers();
-        await waitFor(() => expect(sch.replaceSources).toHaveBeenCalledWith({
-            revisionKey: "schematic:p1:latest",
-            sources: [{ filename: "root.kicad_sch", content: "(kicad_sch root)" }, sub],
-        }));
+        await waitFor(() => {
+            const delivered = [
+                ...(sch.replaceSources.mock.calls.flatMap(([u]) => u.sources)),
+                ...(sch.appendSources.mock.calls.flatMap(([u]) => u.sources)),
+            ];
+            expect(delivered).toEqual([{ filename: "root.kicad_sch", content: "(kicad_sch root)" }, sub]);
+        });
+        expect(sch.replaceSources).toHaveBeenCalledTimes(1);
         expect(fetchMock.mock.calls.some(([input]) =>
             String(input).endsWith("/files/Subsheets/power.kicad_sch"),
         )).toBe(false);
@@ -222,10 +241,14 @@ describe("Visualizer through the ecad-viewer adapter", () => {
         renderVisualizer();
         await waitFor(() => expect(viewers()).toHaveLength(1));
         const [sch] = viewers();
-        await waitFor(() => expect(sch.replaceSources).toHaveBeenCalledWith({
-            revisionKey: "schematic:p1:latest",
-            sources: [{ filename: "root.kicad_sch", content: "(kicad_sch root)" }, inline, fetched],
-        }));
+        await waitFor(() => {
+            const delivered = [
+                ...(sch.replaceSources.mock.calls.flatMap(([u]) => u.sources)),
+                ...(sch.appendSources.mock.calls.flatMap(([u]) => u.sources)),
+            ];
+            expect(delivered).toEqual([{ filename: "root.kicad_sch", content: "(kicad_sch root)" }, inline, fetched]);
+        });
+        expect(sch.replaceSources).toHaveBeenCalledTimes(1);
         expect(fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes("/files/")))
             .toEqual([expect.stringContaining("/files/Subsheets/power.kicad_sch")]);
     });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { fetchApi, fetchJson } from "@/lib/api";
+import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 interface WebGpuStatus {
@@ -26,6 +27,9 @@ export function useBoardBundle(projectId: string, commit: string | undefined) {
             toast.error(error instanceof Error ? error.message : String(error));
         }
     }, [projectId, query]);
+    useEffect(() => {
+        void ensureSemanticViewerLoaded();
+    }, []);
     useEffect(() => { void loadStatus(); }, [loadStatus]);
     const pending = building || status?.status === "building";
     useEffect(() => {

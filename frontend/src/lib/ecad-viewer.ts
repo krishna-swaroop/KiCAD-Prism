@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { worldToViewportScreen, type ActiveSchematicPage } from "@/lib/comment-overlays";
 import { syncViewerVariant, type ViewerVariantSync } from "@/lib/ecad-viewer-variant";
 import { viewerRetries } from "@/lib/viewer-retry";
+import { ensureEcadViewerLoaded } from "@/lib/viewer-scripts";
 import type {
     CrossProbeRequest,
     ECadViewerElement,
@@ -58,6 +59,10 @@ export interface EcadViewerState {
     readyRevision: string | null;
     /** Completed loads so far; 0 until the first. */
     generation: number;
+    /** Number of sources loaded or appended into the current revision. */
+    loadedSourceCount: number;
+    /** True while a progressive appendSources call is queued or in flight. */
+    pendingAppend: boolean;
     insetsAvailable: boolean;
     insetMode: boolean;
     measureAvailable: boolean;
@@ -69,6 +74,8 @@ export interface EcadViewerState {
     schematicPages: EcadSchematicPageState[];
     /** Schematic only. */
     activePage: ActiveSchematicPage | null;
+    /** True once the `<ecad-viewer>` custom element has upgraded. */
+    defined: boolean;
 }
 
 /** Element events, decoded. `ready` is the adapter's own: a load finished. */
@@ -108,6 +115,8 @@ const EMPTY_STATE: EcadViewerState = {
     element: null,
     readyRevision: null,
     generation: 0,
+    loadedSourceCount: 0,
+    pendingAppend: false,
     insetsAvailable: false,
     insetMode: false,
     measureAvailable: false,
@@ -116,6 +125,7 @@ const EMPTY_STATE: EcadViewerState = {
     pcbViewState: null,
     schematicPages: [],
     activePage: null,
+    defined: false,
 };
 
 function samePage(a: ActiveSchematicPage | null, b: ActiveSchematicPage | null) {
@@ -165,6 +175,15 @@ export class EcadViewer {
     #pollTimer: ReturnType<typeof setTimeout> | undefined;
     #loadToken = 0;
     #loaded: { revisionKey: string; sources: readonly EcadSource[] } | null = null;
+    #op: Promise<void> = Promise.resolve();
+    #pendingAppends = 0;
+    #pendingCommentMode: boolean | null = null;
+    #pendingInsetMode: boolean | null = null;
+    #pendingMeasureMode: boolean | null = null;
+    #pendingMeasureUnits: EcadMeasureUnits | null = null;
+    #pendingHighlightedNets: readonly EcadNetRef[] | null = null;
+    #pendingSchematicHighlightedNets: readonly SchematicNetMembers[] | null = null;
+    #pendingSchematicNetClasses: readonly SchematicNetclassMembers[] | null = null;
 
     constructor(
         readonly view: EcadView,
@@ -207,11 +226,14 @@ export class EcadViewer {
         this.#stopPoll();
         this.#loadToken += 1;
         this.#loaded = null;
+        this.#pendingAppends = 0;
+        this.#op = Promise.resolve();
         this.#element = element;
         this.#state = {
             ...EMPTY_STATE,
             generation: this.#state.generation,
             element,
+            defined: Boolean(element && typeof element.setCommentOverlays === "function"),
             ...(element ? this.#readModes(element) : {}),
             ...(element ? this.#readView(element) : {}),
             measureState: element?.measureState ?? null,
@@ -221,7 +243,13 @@ export class EcadViewer {
             if (this.view === "pcb") this.#pollPcb(element, 0);
             // An element React created before the bundle defined it gains its API on upgrade.
             void this.#defined().then(() => {
-                if (this.#element === element) this.#update({ ...this.#readModes(element), ...this.#readView(element) });
+                if (this.#element !== element) return;
+                this.#replayPending(element);
+                this.#update({
+                    defined: true,
+                    ...this.#readModes(element),
+                    ...this.#readView(element),
+                });
             });
         }
         this.onAttach?.(element, previous);
@@ -245,7 +273,26 @@ export class EcadViewer {
     load(revisionKey: string, sources: readonly EcadSource[]): void {
         const element = this.#element;
         if (!element || sources.length === 0) return;
-        if (this.#loaded?.revisionKey === revisionKey && this.#loaded.sources === sources) return;
+        const previous = this.#loaded;
+        if (previous?.revisionKey === revisionKey && previous.sources === sources) return;
+
+        // Progressive subsheet loading: when the same revision already loaded
+        // its root + support files and additional sheets arrive later, append
+        // them without tearing down or repainting the visible root sheet.
+        if (
+            previous?.revisionKey === revisionKey
+            && previous.sources.length > 0
+            && sources.length > previous.sources.length
+            && typeof element.appendSources === "function"
+            && previous.sources.every((prev, idx) =>
+                sources[idx]?.filename === prev.filename && sources[idx]?.content === prev.content)
+        ) {
+            const additions = sources.slice(previous.sources.length);
+            this.#loaded = { revisionKey, sources };
+            void this.#append(element, revisionKey, additions);
+            return;
+        }
+
         this.#loaded = { revisionKey, sources };
         this.#setReadyRevision(null);
         void this.#load(element, revisionKey, [...sources]);
@@ -278,18 +325,22 @@ export class EcadViewer {
     }
 
     setInsetMode(on: boolean): void {
+        this.#pendingInsetMode = on;
         this.#element?.setInsetMode?.(on);
     }
 
     setMeasureMode(on: boolean): void {
+        this.#pendingMeasureMode = on;
         this.#element?.setMeasureMode?.(on);
     }
 
     setMeasureUnits(units: EcadMeasureUnits): void {
+        this.#pendingMeasureUnits = units;
         this.#element?.setMeasureUnits?.(units);
     }
 
     setCommentMode(enabled: boolean): void {
+        this.#pendingCommentMode = enabled;
         const element = this.#element;
         if (!element) return;
         element.setCommentMode?.(enabled);
@@ -298,11 +349,17 @@ export class EcadViewer {
     }
 
     setCommentOverlays(overlays: EcadCommentOverlaySet): EcadCommentAnchorResolution[] {
-        return this.#element ? this.#element.setCommentOverlays(overlays) : [];
+        const element = this.#element;
+        return typeof element?.setCommentOverlays === "function"
+            ? element.setCommentOverlays(overlays)
+            : [];
     }
 
     clearCommentOverlays(context: EcadCommentContext): void {
-        this.#element?.clearCommentOverlays(context);
+        const element = this.#element;
+        if (typeof element?.clearCommentOverlays === "function") {
+            element.clearCommentOverlays(context);
+        }
     }
 
     /** Screen position of a world point, in client coordinates. */
@@ -311,12 +368,18 @@ export class EcadViewer {
     }
 
     zoomToLocation(x: number, y: number): void {
-        this.#element?.zoomToLocation(x, y);
+        const element = this.#element;
+        if (typeof element?.zoomToLocation === "function") {
+            element.zoomToLocation(x, y);
+        }
     }
 
     switchPage(page: string): void {
-        this.#element?.switchPage(page);
-        this.#refreshView();
+        const element = this.#element;
+        if (typeof element?.switchPage === "function") {
+            element.switchPage(page);
+            this.#refreshView();
+        }
     }
 
     /** Switch page and resolve once applied; null when the element cannot. */
@@ -345,7 +408,10 @@ export class EcadViewer {
 
     /** Drop the inspected object, keeping the highlighted nets. */
     clearSelection(): void {
-        this.#element?.clearSelection({ keepHighlights: true });
+        const element = this.#element;
+        if (typeof element?.clearSelection === "function") {
+            element.clearSelection({ keepHighlights: true });
+        }
     }
 
     /** Null when no element can take the probe. */
@@ -355,15 +421,38 @@ export class EcadViewer {
     }
 
     setHighlightedNets(nets: readonly EcadNetRef[]): void {
+        this.#pendingHighlightedNets = nets;
         this.#element?.setHighlightedNets?.(nets);
     }
 
     setSchematicHighlightedNets(nets: readonly SchematicNetMembers[]): void {
+        this.#pendingSchematicHighlightedNets = nets;
         void this.#element?.setSchematicHighlightedNets?.(nets);
     }
 
     setSchematicNetClasses(entries: readonly SchematicNetclassMembers[]): void {
+        this.#pendingSchematicNetClasses = entries;
         void this.#element?.setSchematicNetClasses?.(entries);
+    }
+
+    #replayPending(element: ECadViewerElement): void {
+        if (this.#pendingInsetMode !== null) element.setInsetMode?.(this.#pendingInsetMode);
+        if (this.#pendingMeasureMode !== null) element.setMeasureMode?.(this.#pendingMeasureMode);
+        if (this.#pendingMeasureUnits !== null) element.setMeasureUnits?.(this.#pendingMeasureUnits);
+        if (this.#pendingCommentMode !== null) {
+            element.setCommentMode?.(this.#pendingCommentMode);
+            if (this.#pendingCommentMode) element.setAttribute("comment-mode", "true");
+            else element.removeAttribute("comment-mode");
+        }
+        if (this.#pendingHighlightedNets !== null) {
+            element.setHighlightedNets?.(this.#pendingHighlightedNets);
+        }
+        if (this.#pendingSchematicNetClasses !== null) {
+            void element.setSchematicNetClasses?.(this.#pendingSchematicNetClasses);
+        }
+        if (this.#pendingSchematicHighlightedNets !== null) {
+            void element.setSchematicHighlightedNets?.(this.#pendingSchematicHighlightedNets);
+        }
     }
 
     focusHighlightedNets(): void {
@@ -405,11 +494,53 @@ export class EcadViewer {
     }
 
     #defined(): Promise<unknown> {
-        return this.options.whenDefined?.() ?? customElements.whenDefined("ecad-viewer");
+        if (this.options.whenDefined) {
+            return this.options.whenDefined();
+        }
+        return ensureEcadViewerLoaded().then(() => customElements.whenDefined("ecad-viewer"));
+    }
+
+    #append(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
+        const token = this.#loadToken;
+        const stale = () => token !== this.#loadToken || this.#element !== element;
+        this.#pendingAppends += 1;
+        this.#update({ pendingAppend: true });
+        const run = async () => {
+            await this.#defined();
+            if (stale()) return;
+            await element.appendSources?.({ revisionKey, sources });
+            if (stale()) return;
+            // Refresh view pages and bump generation so variant sync, netclass
+            // styles, and subsheet deep-links re-run with the appended sheets.
+            this.#update({
+                ...this.#readView(element),
+                loadedSourceCount: this.#state.loadedSourceCount + sources.length,
+                generation: this.#state.generation + 1,
+            });
+        };
+        // Serialize after any in-flight #load or earlier #append so appendSources
+        // cannot race with replaceSources's reset().
+        const chained = this.#op
+            .catch(() => undefined)
+            .then(() => (stale() ? undefined : run()))
+            .catch((cause: unknown) => {
+                // Keep the already-rendered root schematic intact instead of
+                // tearing down the whole load if background subsheet append fails.
+                if (!stale()) console.warn("Failed to append schematic subsheets", cause);
+            })
+            .finally(() => {
+                if (token !== this.#loadToken) return;
+                this.#pendingAppends = Math.max(0, this.#pendingAppends - 1);
+                this.#update({ pendingAppend: this.#pendingAppends > 0 });
+            });
+        this.#op = chained;
+        return chained;
     }
 
     #load(element: ECadViewerElement, revisionKey: string, sources: EcadSource[]): Promise<void> {
         const token = ++this.#loadToken;
+        this.#pendingAppends = 0;
+        this.#update({ loadedSourceCount: 0, pendingAppend: false });
         const stale = () => token !== this.#loadToken || this.#element !== element;
         const run = async () => {
             await this.#defined();
@@ -419,11 +550,13 @@ export class EcadViewer {
             // Wait for parse and first paint: `ready` is a promise, not the `isReady` flag.
             await element.ready;
             if (stale()) return;
-            this.#markReady(revisionKey);
+            this.#markReady(revisionKey, sources.length);
         };
-        return run().catch((cause: unknown) => {
+        const op = run().catch((cause: unknown) => {
             if (!stale()) this.options.onLoadError?.(cause);
         });
+        this.#op = op;
+        return op;
     }
 
     #setReadyRevision(readyRevision: string | null) {
@@ -432,8 +565,13 @@ export class EcadViewer {
         this.#notify();
     }
 
-    #markReady(revisionKey: string) {
-        this.#state = { ...this.#state, readyRevision: revisionKey, generation: this.#state.generation + 1 };
+    #markReady(revisionKey: string, loadedSourceCount: number) {
+        this.#state = {
+            ...this.#state,
+            readyRevision: revisionKey,
+            loadedSourceCount,
+            generation: this.#state.generation + 1,
+        };
         this.#notify();
         this.#emit("ready", { revisionKey });
     }
@@ -447,7 +585,12 @@ export class EcadViewer {
         for (const name of RELAYED) {
             listen(`ecad-viewer:${name}`, (event) => this.#emit(name, event.detail as never));
         }
-        listen("ecad-viewer:view-state-change", () => this.#refreshView());
+        listen("ecad-viewer:view-state-change", () => {
+            this.#refreshView();
+            if (this.view === "pcb" && this.#state.pcbViewState?.layers?.length) {
+                this.#stopPoll();
+            }
+        });
         listen("ecad-viewer:inset-mode", (event) => {
             this.#update(this.#readModes(element));
             this.#emit("inset-mode", event.detail);

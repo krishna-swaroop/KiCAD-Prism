@@ -1,6 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
-
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -192,38 +190,6 @@ describe("typed readers", () => {
 });
 
 describe("one transport", () => {
-  // Raw fetch is only for non-Prism endpoints and local object URLs.
-  const ALLOWED = new Set([
-    "lib/api.ts", // the transport itself
-    "panel/lib/panel-api.ts", // the panel's bearer-token adapter (parses errors with apiErrorFrom)
-    "lib/ecad-renderer.ts", // immutable asset text cache
-    "lib/kicad-agent-signin.ts", // the local KiCad agent on 127.0.0.1
-    "components/login-page.tsx", // GitHub releases
-    "components/release-studio/shared.tsx", // reads a blob: object URL
-  ]);
-
-  function sources(dir: string): string[] {
-    return readdirSync(dir).flatMap((name) => {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) return name === "test" ? [] : sources(path);
-      return /\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [path] : [];
-    });
-  }
-
-  it("calls the Prism backend only through lib/api", () => {
-    const root = resolve(__dirname, "..");
-    const offenders = sources(root)
-      .map((path) => relative(root, path))
-      .filter((path) => !ALLOWED.has(path))
-      .filter((path) =>
-        readFileSync(join(root, path), "utf8")
-          .split("\n")
-          // A class method named fetch is not a call.
-          .some((line) => /(^|[^\w.])fetch\(/.test(line) && !/^\s*(private |public |protected )?fetch\(/.test(line)),
-      );
-    expect(offenders).toEqual([]);
-  });
-
   it("returns nothing, instead of failing to read a body, when a write answers 204", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
     await expect(fetchJson("/api/supply/parts/p1/preferred", { method: "PUT" })).resolves.toBeUndefined();

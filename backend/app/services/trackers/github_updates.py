@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
 from app.services.trackers.contracts import Destination, RemoteChange, UpdateCursor
 from app.services.trackers.github_issues import DEFAULT_SINCE

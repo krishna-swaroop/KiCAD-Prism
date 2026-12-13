@@ -57,7 +57,7 @@ def _project_path(project: Any) -> str:
 
 
 @router.get("/sim/a0/catalog")
-async def read_catalog(user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
+def read_catalog(user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
     return sim_studio.catalog()
 
 

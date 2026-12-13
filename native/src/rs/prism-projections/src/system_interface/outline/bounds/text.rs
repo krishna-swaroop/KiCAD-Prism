@@ -15,15 +15,17 @@ const DEFAULT_TEXT_SIZE: f64 = 1.27;
 /// posed estimate is `kicad_pcb_graphics.GrText.get_bounds`
 /// (`km:kicad_pcb_graphics.py:92-111`).
 pub(super) fn board_text_boxes(board: &BoardModel<'_>) -> Result<Vec<Bounds>, ProjectionError> {
-    let Sexp::List(items) = board.tree().map_err(board_error)? else {
-        return Ok(Vec::new());
-    };
     let mut boxes = Vec::new();
-    for item in items {
-        let Sexp::List(form) = item else { continue };
-        if form.first().and_then(atom) != Some("gr_text") {
+    for span in board.view.top_level_forms() {
+        if span.head.as_deref() != Some("gr_text") {
             continue;
         }
+        let text = span
+            .text(board.text)
+            .map_err(|error| board_error(ProjectionError::new(error.to_string())))?;
+        let parsed = prism_kicad_core::parse(text)
+            .map_err(|error| board_error(ProjectionError::new(error.to_string())))?;
+        let Sexp::List(form) = &parsed else { continue };
         if let Some(bounds) = gr_text_box(form) {
             boxes.push(bounds);
         }

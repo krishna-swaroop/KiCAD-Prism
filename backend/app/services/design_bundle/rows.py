@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from datetime import datetime
+import threading
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from psycopg.types.json import Jsonb
@@ -144,9 +146,35 @@ def get_bundle(project_id: str, bundle_key: str, *, connect: Connect | None = No
     return dict(row) if row else None
 
 
+_TOUCH_INTERVAL_SECONDS = 60.0
+_TOUCH_CACHE_MAX = 4096
+_touch_lock = threading.Lock()
+_touched_bundles: dict[tuple[str, str], float] = {}
+_touched_aliases: dict[tuple[str, str, str], float] = {}
+
+
+def _should_touch(cache: dict[Any, float], key: Any) -> bool:
+    now = time.monotonic()
+    with _touch_lock:
+        last = cache.get(key)
+        if last is not None and (now - last) < _TOUCH_INTERVAL_SECONDS:
+            return False
+        if len(cache) >= _TOUCH_CACHE_MAX:
+            cutoff = now - _TOUCH_INTERVAL_SECONDS
+            stale = [k for k, ts in cache.items() if ts < cutoff]
+            for k in stale:
+                cache.pop(k, None)
+            if len(cache) >= _TOUCH_CACHE_MAX:
+                cache.clear()
+        cache[key] = now
+        return True
+
+
 def touch_bundle(project_id: str, bundle_key: str, *, connect: Connect | None = None) -> None:
     """Mark a read (retention keeps bundles by use); at most once a minute per bundle."""
 
+    if connect is None and not _should_touch(_touched_bundles, (project_id, bundle_key)):
+        return
     with _with(connect)() as conn:
         conn.execute(
             """UPDATE ws_design_bundles SET last_used_at = NOW()
@@ -233,6 +261,8 @@ def get_alias(project_id: str, revision_key: str, generator_digest: str, *, conn
 def touch_alias(project_id: str, revision_key: str, generator_digest: str, *, connect: Connect | None = None) -> None:
     """Mark a read (retention keeps the archive by use); at most once a minute per alias."""
 
+    if connect is None and not _should_touch(_touched_aliases, (project_id, revision_key, generator_digest)):
+        return
     with _with(connect)() as conn:
         conn.execute(
             """UPDATE ws_design_bundle_aliases SET last_used_at = NOW()

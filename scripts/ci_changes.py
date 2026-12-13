@@ -1,8 +1,9 @@
-"""Which Quality gate jobs a pull request needs, from the files it changes.
+"""Which Quality gate jobs a change needs, from the files it touches.
 
 ``.github/workflows/dev-quality-gate.yml`` runs this in its ``changes`` job and skips the jobs a change
-cannot affect. Pushes, the nightly schedule and manual runs always run everything, so a rule that
-is too narrow costs one late failure on the target branch, never a missed one.
+cannot affect on pull requests and pushes to ``dev`` (falling back to ``--all`` if the GitHub Compare
+API hits its 300-file cap). Pushes to ``main``, the nightly schedule, and manual runs always run every
+job, so a rule that is too narrow is caught on promotion to ``main`` or nightly.
 
 A job runs when a changed file:
 - is in one of its own areas (``OWN``), or
@@ -31,7 +32,7 @@ EVERYTHING = (".github/*", ".python-version", ".node-version", "scripts/ci_chang
 
 OWN: dict[str, tuple[str, ...]] = {
     "backend": ("backend/*", "requirements/*", "requirements.txt", "fixtures/*",
-                "scripts/*", "assets/*", "deploy/release/*", "sdk/*", "examples/*"),
+                "deploy/release/*", "sdk/*", "examples/*"),
     "frontend": ("frontend/*", "backend/tests/fixtures/*", "scripts/check-embedded-wasm.mjs",
                  "scripts/build-ecad-viewer.sh"),
     "viewer": ("kicad-prism-viewer/*", "frontend/public/prism-semantic-viewer.js", "frontend/index.html",
@@ -39,13 +40,32 @@ OWN: dict[str, tuple[str, ...]] = {
     "agent": ("tools/*",),
     # Prism's KiCad parser and design-bundle workspace (native/): fmt, clippy, tests, codegen, licences.
     "native": ("native/*",),
+    # wasm32 builds & tests only when wasm crate or its direct Rust workspace dependencies change.
+    "wasm32": (
+        "native/src/rs/prism-kicad-wasm/*",
+        "native/src/rs/prism-kicad-core/*",
+        "native/src/rs/prism-kicad-contracts/*",
+        "native/src/rs/prism-kicad-materialization-pack/*",
+        "native/Cargo.toml",
+        "native/Cargo.lock",
+        "native/rust-toolchain.toml",
+    ),
     "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example", "loadtest/*"),
     "deps": ("*package.json", "*package-lock.json", "requirements/*", "backend/Dockerfile",
              "scripts/verify_dependency_identity.py"),
-    # A docker build of the backend image (PRs into feature branches); see ``image_live`` for dev/main.
-    "image": ("backend/Dockerfile", ".dockerignore", "native/*", "requirements/*"),
-    # The live KiCad job on PRs into dev/main: the image plus what its tests exercise.
-    "image_live": ("backend/*", ".dockerignore", "requirements/*", "fixtures/release-studio/*"),
+    # A docker build of the backend image only when its build definition or sim-engines lock changes.
+    "image": ("backend/Dockerfile", ".dockerignore", "backend/sim-engines.lock.json"),
+    # The live KiCad job on PRs into dev/main: Dockerfile, runtime/sim locks, Release Studio code/fixtures, or its live tests.
+    "image_live": (
+        "backend/Dockerfile",
+        ".dockerignore",
+        "requirements/runtime.lock",
+        "backend/sim-engines.lock.json",
+        "fixtures/release-studio/*",
+        "backend/app/release_studio/*",
+        "backend/tests/release_studio_live_runner.py",
+        "backend/tests/test_release_studio_live_ci.py",
+    ),
 }
 
 # The test sources whose by-name reads count for a job (see the module docstring).
@@ -113,11 +133,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--files-from", help="read newline-separated changed paths from a file ('-' for stdin)")
     parser.add_argument("--all", action="store_true", help="every job (pushes, schedules, manual runs)")
     args = parser.parse_args(argv)
-    if args.all or not args.base:
+    if args.all or (not args.base and not args.files_from):
         result = dict.fromkeys(JOBS, True)
         files: list[str] = []
+    elif args.files_from:
+        raw = sys.stdin.read() if args.files_from == "-" else Path(args.files_from).read_text(encoding="utf-8")
+        files = [line.strip() for line in raw.splitlines() if line.strip()]
+        result = needed(files)
     else:
         files = changed_files(args.base, args.head)
         result = needed(files)

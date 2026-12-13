@@ -1007,7 +1007,7 @@ class _PathResolver:
         resolved = candidate.resolve(strict=False)
         try:
             relative = resolved.relative_to(self.destination_root).as_posix()
-        except ValueError:
+        except ValueError as exc:
             for spec in self.toolchain_specs.values():
                 try:
                     toolchain_relative = resolved.relative_to(spec.root).as_posix()
@@ -1017,7 +1017,7 @@ class _PathResolver:
                     raise ClosureError(
                         f"path reference does not exist in the closure/toolchain: "
                         f"{source_path}: {reference!r} -> {resolved}"
-                    )
+                    ) from None
                 return ResolvedLibraryPath(
                     source_path=source_path,
                     reference=reference,
@@ -1027,7 +1027,7 @@ class _PathResolver:
             raise ExternalPathError(
                 f"path reference escapes the release closure: "
                 f"{source_path}: {reference!r} -> {resolved}"
-            )
+            ) from exc
         if not resolved.exists():
             raise ClosureError(
                 f"path reference does not exist in the closure/toolchain: "
@@ -1096,7 +1096,7 @@ class _PathResolver:
                     return os.fspath(resolved)
                 raise ExternalPathError(
                     f"host environment binding escapes closure/toolchain: {name}={value!r}"
-                )
+                ) from None
         stable = f"project:{self.project_rel}/{value}" if self.project_rel != "." else f"project:{value}"
         self.bindings[name] = EnvBinding(name, stable)
         return os.fspath(self.project_root / candidate)

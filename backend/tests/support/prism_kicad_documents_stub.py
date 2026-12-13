@@ -13,6 +13,7 @@ against the same calls.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -84,6 +85,7 @@ def _log(argv: list[str], **extra: object) -> None:
         handle.write(json.dumps({"args": argv, **extra}) + "\n")
 
 
+@functools.lru_cache(maxsize=1)
 def _metrics() -> dict:
     from kicad_monkey.kicad_stroke_font import get_glyph, get_space_width
 

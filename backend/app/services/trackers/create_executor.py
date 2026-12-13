@@ -11,17 +11,16 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from app.services.trackers.contracts import Destination, IssueRead, RemoteIssue
+from app.services.trackers.contracts import Destination, RemoteIssue
 from app.services.trackers.drafts import (
     render_issue_body_from_draft,
 )
 from app.services.trackers import attachment_links
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.executor_support import (
-    NON_CONSUMING_ERROR_CLASSES,
     apply_provider_error,
     build_draft_for_ctx as _build_draft,
     policy_check_for_ctx as _policy_check,
@@ -60,7 +59,6 @@ def execute_claimed_op(claimed: Mapping[str, Any]) -> str | None:
     with connector_runtime().connection() as conn:
         ops = OpStore(conn)
         op_id = str(claimed["id"])
-        fence = int(claimed["fence"])
         fresh = ops.get(op_id)
         if str(fresh.get("state") or "") == "confirmed":
             conn.commit()

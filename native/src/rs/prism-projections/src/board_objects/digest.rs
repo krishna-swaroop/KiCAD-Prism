@@ -6,8 +6,9 @@
 //! directly, so an object's digest costs one hash, not a `String` plus a hash.
 
 use super::tree::Node;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// A digest index over one document's forms: canonical uuid → (byte offset of
 /// the form, digest). A later form with the same uuid wins
@@ -21,9 +22,9 @@ use std::fmt::Write as _;
 /// its uuid, so a document's index is the same either way.
 #[derive(Debug, Default)]
 pub struct DigestIndex {
-    map: BTreeMap<String, (usize, String)>,
+    map: HashMap<String, (usize, String)>,
     board: bool,
-    net_table: BTreeMap<String, String>,
+    net_table: Arc<BTreeMap<String, String>>,
 }
 
 impl DigestIndex {
@@ -31,11 +32,23 @@ impl DigestIndex {
     /// resolves a board's `(net <code>)` references.
     #[must_use]
     pub fn new(board: bool, net_table: BTreeMap<String, String>) -> Self {
+        Self::new_shared(board, Arc::new(net_table))
+    }
+
+    /// An empty index sharing a pre-built `net_table` across worker threads.
+    #[must_use]
+    pub fn new_shared(board: bool, net_table: Arc<BTreeMap<String, String>>) -> Self {
         Self {
-            map: BTreeMap::new(),
+            map: HashMap::new(),
             board,
             net_table,
         }
+    }
+
+    /// Clear indexed entries between independent top-level board items so the
+    /// lookup map stays L1-cache-resident.
+    pub fn clear(&mut self) {
+        self.map.clear();
     }
 
     /// Index every form of `node`, one top-level item of a document.
@@ -74,7 +87,7 @@ fn walk(
     node: &Node<'_>,
     parent_head: Option<&str>,
     context: &Context<'_>,
-    map: &mut BTreeMap<String, (usize, String)>,
+    map: &mut HashMap<String, (usize, String)>,
 ) {
     let Node::List { items, start } = node else {
         return;
@@ -270,14 +283,62 @@ trait Canon {
     fn byte(&mut self, byte: u8);
 }
 
-impl Canon for sha2::Sha256 {
+/// Stack-buffered SHA-256 sink avoiding per-byte `Sha256::update` calls.
+struct BufferedSha256 {
+    hasher: sha2::Sha256,
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl BufferedSha256 {
+    fn new() -> Self {
+        use sha2::Digest as _;
+        Self {
+            hasher: sha2::Sha256::new(),
+            buf: [0; 512],
+            len: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        use sha2::Digest as _;
+        if self.len > 0 {
+            self.hasher.update(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 32] {
+        use sha2::Digest as _;
+        self.flush();
+        self.hasher.finalize().into()
+    }
+}
+
+impl Canon for BufferedSha256 {
     fn raw(&mut self, text: &str) {
         use sha2::Digest as _;
-        self.update(text.as_bytes());
+        let bytes = text.as_bytes();
+        if self.len + bytes.len() <= self.buf.len() {
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            self.flush();
+            if bytes.len() <= self.buf.len() {
+                self.buf[..bytes.len()].copy_from_slice(bytes);
+                self.len = bytes.len();
+            } else {
+                self.hasher.update(bytes);
+            }
+        }
     }
+
     fn byte(&mut self, byte: u8) {
-        use sha2::Digest as _;
-        self.update([byte]);
+        if self.len == self.buf.len() {
+            self.flush();
+        }
+        self.buf[self.len] = byte;
+        self.len += 1;
     }
 }
 
@@ -289,8 +350,7 @@ fn digest_form(
     children: &'static [&'static str],
     context: &Context<'_>,
 ) -> String {
-    use sha2::Digest as _;
-    let mut hasher = sha2::Sha256::new();
+    let mut hasher = BufferedSha256::new();
     write_form(&mut hasher, form, allow, children, context);
     hex16(&hasher.finalize())
 }

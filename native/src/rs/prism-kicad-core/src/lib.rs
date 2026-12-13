@@ -148,9 +148,9 @@ pub use pcb::{
     PcbProfilePrimitive, PcbProperty, PcbResolvedPadCopperLayer, PcbRoutingArc, PcbSegment,
     PcbSelection, PcbSetup, PcbStackup, PcbStackupLayer, PcbStackupSublayer, PcbTable,
     PcbTableCell, PcbTeardropParameters, PcbVia, PcbViaStack, PcbViaStackLayer, PcbView, PcbZone,
-    PcbZoneFilledPolygon, PcbZoneKeepout, PcbZoneLayerConnections, PcbZoneLayerProperty,
-    PcbZoneOutlineArc, PcbZonePlacement, PcbZonePlacementSource, PcbZonePolygon, kicad_rotate,
-    resolve_pad_copper_layer,
+    PcbZoneFilledPolygon, PcbZoneIdentity, PcbZoneKeepout, PcbZoneLayerConnections,
+    PcbZoneLayerProperty, PcbZoneOutlineArc, PcbZonePlacement, PcbZonePlacementSource,
+    PcbZonePolygon, kicad_rotate, resolve_pad_copper_layer,
 };
 pub use pcb_authoring::{
     AuthoredBackdrill, AuthoredBoardText, AuthoredChamferCorner, AuthoredColor,

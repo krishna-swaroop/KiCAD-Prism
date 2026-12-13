@@ -24,6 +24,8 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    "vite.config.ts"
+    "vite.config.ts",
+    "vite.config.panel.ts",
+    "vitest.config.ts"
   ]
 }

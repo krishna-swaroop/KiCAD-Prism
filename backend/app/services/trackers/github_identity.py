@@ -11,12 +11,12 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, ClassVar, Mapping, Optional, Sequence
+from typing import Any, Callable, ClassVar, Mapping
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.services.trackers.contracts import ForgeUser, IdentityToken
 from app.services.trackers.errors import ProviderError
-from app.services.trackers.github_auth import API_VERSION, GITHUB_COM_API, api_root_for
+from app.services.trackers.github_auth import API_VERSION, api_root_for
 from app.services.trackers.http import TrackerHttp
 from app.services.trackers._shared import split_scopes as _split_scopes
 

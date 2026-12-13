@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ProjectComponentImportProposal } from "@/types/catalog";
@@ -70,5 +70,33 @@ describe("LibraryImportRemediationGrid layout", () => {
     );
     expect(screen.queryByText(/Each row is one catalog component/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Showing one row per placed reference/)).not.toBeInTheDocument();
+  });
+});
+
+describe("LibraryImportRemediationGrid editing", () => {
+  it("keeps focus in the MPN cell while it is typed (#1343)", () => {
+    const blank = {
+      ...proposal,
+      metadata: { ...proposal.metadata, manufacturer_part_number: "" },
+    };
+    render(
+      <LibraryImportRemediationGrid
+        sessionId="session-1"
+        proposals={[blank]}
+        canWrite
+        onShowDetailView={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    let cell = screen.getByLabelText("MPN for C1");
+    cell.focus();
+    for (const value of ["C", "CL", "CL3"]) {
+      fireEvent.change(cell, { target: { value } });
+      expect(screen.getByLabelText("MPN for C1")).toBe(cell);
+      expect(cell).toHaveFocus();
+      cell = screen.getByLabelText("MPN for C1");
+    }
+    expect(cell).toHaveValue("CL3");
   });
 });

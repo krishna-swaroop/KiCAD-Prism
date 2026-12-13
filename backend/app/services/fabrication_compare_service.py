@@ -300,7 +300,7 @@ def parse_gerber(text: str) -> GerberLayer:
 
     layer = GerberLayer()
     scale = _UNIT_SCALE["MM"]
-    int_digits, dec_digits = 4, 6
+    dec_digits = 6
     macros: Dict[str, str] = {}
     aperture_by_code: Dict[str, str] = {}
 
@@ -320,7 +320,6 @@ def parse_gerber(text: str) -> GerberLayer:
         for statement in filter(None, (part.strip() for part in directive.split("*"))):
             format_match = _FORMAT_SPEC.match(statement)
             if format_match:
-                int_digits = int(format_match.group(1))
                 dec_digits = int(format_match.group(2))
             elif statement.startswith("MO"):
                 scale = _UNIT_SCALE.get(statement[2:4].upper(), scale)

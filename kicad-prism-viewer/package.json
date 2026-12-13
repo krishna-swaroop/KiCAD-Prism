@@ -8,7 +8,7 @@
     "npm": "11.19.x"
   },
   "scripts": {
-    "build:element": "esbuild viewer/src/element-entry.js --bundle --minify --format=esm --platform=browser --loader:.css=text --external:node:fs --external:node:path --outfile=dist/prism-semantic-viewer.js && esbuild viewer/src/analytic-lower-worker.js --bundle --minify --format=esm --platform=browser --log-override:empty-import-meta=silent --outfile=dist/prism-semantic-viewer-lower.js && node scripts/sync-served-element.mjs",
+    "build:element": "esbuild viewer/src/element-entry.js --bundle --minify --format=esm --platform=browser --loader:.css=text --external:node:fs --external:node:path --outfile=dist/prism-semantic-viewer.js && esbuild viewer/src/analytic-lower-worker.js --bundle --minify --format=esm --platform=browser --log-override:empty-import-meta=silent --outfile=dist/prism-semantic-viewer-lower.js && esbuild viewer/src/gltf-decode-worker.js --bundle --minify --format=esm --platform=browser --external:node:fs --external:node:path --outfile=dist/prism-semantic-viewer-gltf.js && node scripts/sync-served-element.mjs",
     "build:analytic-wasm": "node scripts/build-analytic-wasm.mjs",
     "build": "npm run build:element",
     "test:viewer": "node --test viewer/src/*.test.mjs",

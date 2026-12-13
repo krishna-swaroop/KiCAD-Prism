@@ -1,5 +1,16 @@
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
 import { Loader2, Play, RefreshCw } from "lucide-react";
+import {
+    CartesianGrid,
+    Line,
+    LineChart,
+    ReferenceDot,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+} from "recharts";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,7 +21,6 @@ import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-import { EChart, baseOption, type ChartTheme } from "../dc-drop/results/echart";
 import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
 
 import { FieldBoard } from "./field-board";
@@ -173,53 +183,96 @@ function ImpedanceChart({ result, load, target, curves, frequency, findings, onF
     findings: PiFinding[];
     onFrequency: (hz: number) => void;
 }) {
-    const option = useCallback((theme: ChartTheme) => {
-        const base = baseOption(theme);
-        const series: object[] = [];
-        const line = (name: string, kind: "" | "bare" | "nominal", color: string, dashed = false) => {
-            const curve = loadCurve(result, load, kind);
-            if (!curve) return;
-            series.push({ name, type: "line", showSymbol: false, symbolSize: 6, lineStyle: { width: 2, color, type: dashed ? "dashed" : "solid" },
-                itemStyle: { color }, data: curve.f.map((f, k) => [f, curve.z[k]]) });
-        };
-        if (curves.bare) line("Bare board", "bare", theme.warning, true);
-        if (curves.nominal) line("Without derating", "nominal", theme.success);
-        if (curves.parts) line("With parts", "", theme.primary);
+    const chartData = useMemo(() => {
         const withParts = loadCurve(result, load);
-        if (curves.target && target && withParts) {
-            const limit = targetCurve(target, withParts.f);
-            series.push({ name: "Target", type: "line", showSymbol: false, lineStyle: { width: 1.5, color: theme.destructive, type: "dashed" },
-                itemStyle: { color: theme.destructive }, data: withParts.f.map((f, k) => [f, limit[k] ?? "-"]) });
-        }
-        const pins = findings.filter((item) => item.at_hz && item.value_ohm);
-        if (pins.length && series.length) {
-            (series[series.length - 1] as { markPoint?: object }).markPoint = {
-                symbol: "pin", symbolSize: 26,
-                data: pins.map((item, k) => ({ name: item.kind, coord: [item.at_hz, item.value_ohm], value: k + 1,
-                    itemStyle: { color: item.severity === "fail" ? theme.destructive : theme.warning } })),
-            };
-        }
-        if (frequency !== null && series.length) {
-            (series[0] as { markLine?: object }).markLine = { symbol: "none", silent: true,
-                label: { formatter: formatHz(frequency), position: "insideEndTop", color: theme.muted },
-                lineStyle: { color: theme.muted }, data: [{ xAxis: frequency }] };
-        }
-        return {
-            ...base,
-            grid: { left: 64, right: 24, top: 16, bottom: 40 },
-            legend: { show: false },
-            tooltip: { ...(base.tooltip as object), trigger: "axis",
-                valueFormatter: (value: unknown) => (typeof value === "number" ? formatOhm(value) : "") },
-            xAxis: { ...(base.xAxis as object), type: "log", name: "Hz", axisLabel: { color: theme.muted, fontSize: 11, formatter: (v: number) => formatHz(v) } },
-            yAxis: { ...(base.yAxis as object), type: "log", axisLabel: { color: theme.muted, fontSize: 11, formatter: (v: number) => formatOhm(v) } },
-            series,
-        };
-    }, [curves, findings, frequency, load, result, target]);
-    return <EChart option={option} onPlotClick={([hz]) => onFrequency(hz)} onClick={(params) => {
-        const point = params.data as [number, number] | { coord?: [number, number] } | undefined;
-        const hz = Array.isArray(point) ? point[0] : point?.coord?.[0];
-        if (typeof hz === "number") onFrequency(hz);
-    }} />;
+        const nominal = loadCurve(result, load, "nominal");
+        const bare = loadCurve(result, load, "bare");
+        const primary = withParts ?? nominal ?? bare;
+        if (!primary) return [];
+        const limit = target && withParts ? targetCurve(target, withParts.f) : null;
+        return primary.f.map((hz, idx) => ({
+            hz,
+            parts: withParts?.z[idx] ?? null,
+            nominal: nominal?.z[idx] ?? null,
+            bare: bare?.z[idx] ?? null,
+            target: limit?.[idx] ?? null,
+        }));
+    }, [load, result, target]);
+    const pins = useMemo(
+        () => findings.filter((item) => item.at_hz && item.value_ohm),
+        [findings],
+    );
+    return (
+        <ResponsiveContainer width="100%" height="100%">
+            <LineChart
+                data={chartData}
+                margin={{ top: 16, right: 24, bottom: 24, left: 16 }}
+                onClick={(state) => {
+                    const label = state?.activeLabel;
+                    if (typeof label === "number" && Number.isFinite(label)) {
+                        onFrequency(label);
+                    }
+                }}
+            >
+                <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
+                <XAxis
+                    dataKey="hz"
+                    type="number"
+                    scale="log"
+                    domain={["auto", "auto"]}
+                    tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                    tickFormatter={(v: number) => formatHz(v)}
+                />
+                <YAxis
+                    scale="log"
+                    domain={["auto", "auto"]}
+                    tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                    tickFormatter={(v: number) => formatOhm(v)}
+                />
+                <Tooltip
+                    contentStyle={{
+                        backgroundColor: "hsl(var(--card))",
+                        border: "1px solid hsl(var(--border))",
+                        borderRadius: "6px",
+                        color: "hsl(var(--foreground))",
+                        fontSize: "12px",
+                    }}
+                    labelFormatter={(hz) => formatHz(Number(hz))}
+                    formatter={(value) => (typeof value === "number" ? formatOhm(value) : "")}
+                />
+                {curves.bare ? (
+                    <Line type="monotone" dataKey="bare" name="Bare board" stroke="hsl(var(--warning))" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                ) : null}
+                {curves.nominal ? (
+                    <Line type="monotone" dataKey="nominal" name="Without derating" stroke="hsl(var(--success))" strokeWidth={2} dot={false} isAnimationActive={false} />
+                ) : null}
+                {curves.parts ? (
+                    <Line type="monotone" dataKey="parts" name="With parts" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} isAnimationActive={false} />
+                ) : null}
+                {curves.target && target ? (
+                    <Line type="monotone" dataKey="target" name="Target" stroke="hsl(var(--destructive))" strokeWidth={1.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                ) : null}
+                {frequency !== null ? (
+                    <ReferenceLine
+                        x={frequency}
+                        stroke="hsl(var(--muted-foreground))"
+                        label={{ value: formatHz(frequency), position: "insideTopRight", fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                    />
+                ) : null}
+                {pins.map((item, k) => (
+                    <ReferenceDot
+                        key={`${item.kind}:${item.at_hz}:${k}`}
+                        x={item.at_hz!}
+                        y={item.value_ohm!}
+                        r={5}
+                        fill={item.severity === "fail" ? "hsl(var(--destructive))" : "hsl(var(--warning))"}
+                        stroke="hsl(var(--background))"
+                        onClick={() => item.at_hz && onFrequency(item.at_hz)}
+                    />
+                ))}
+            </LineChart>
+        </ResponsiveContainer>
+    );
 }
 
 function FindingList({ findings, onFrequency }: { findings: PiFinding[]; onFrequency: (hz: number) => void }) {

@@ -9,6 +9,7 @@ import type {
     ECadViewerElement,
     EcadViewportInsets,
 } from "@/types/ecad-viewer";
+import { ensureEcadViewerLoaded } from "@/lib/viewer-scripts";
 
 type ComparisonViewerHostProps = {
     viewerKey: string;
@@ -49,6 +50,7 @@ export function ComparisonViewerHost({
         let layoutReported = false;
 
         const reportWhenSized = async () => {
+            await ensureEcadViewerLoaded();
             await customElements.whenDefined("ecad-viewer");
             if (cancelled || latestViewerRef.current !== viewer) return;
             const settleSize = () => {

@@ -14,6 +14,9 @@ const wasmServed = path.join(repositoryRoot, "frontend", "public", "prism-kicad-
 // The analytic lowering worker the element starts beside itself (analytic-lower-client.js).
 const workerBuilt = path.join(packageRoot, "dist", "prism-semantic-viewer-lower.js");
 const workerServed = path.join(repositoryRoot, "frontend", "public", "prism-semantic-viewer-lower.js");
+// The GLTF component decode worker the element starts beside itself (gltf-decode-client.js).
+const gltfWorkerBuilt = path.join(packageRoot, "dist", "prism-semantic-viewer-gltf.js");
+const gltfWorkerServed = path.join(repositoryRoot, "frontend", "public", "prism-semantic-viewer-gltf.js");
 
 const bundle = await readFile(builtPath);
 const digest = createHash("sha256").update(bundle).digest("hex");
@@ -48,6 +51,7 @@ if (servedExists) {
   await writeFile(servedPath, bundle);
   await writeFile(wasmServed, await readFile(wasmSource));
   await writeFile(workerServed, await readFile(workerBuilt));
+  await writeFile(gltfWorkerServed, await readFile(gltfWorkerBuilt));
   await writeFile(
     indexPath,
     index.replace(scriptPattern, `/prism-semantic-viewer.js?v=${digest}`),

@@ -8,7 +8,6 @@ and says so when that token is missing or lacks write scope.
 from __future__ import annotations
 
 import io
-import json
 import re
 import tarfile
 from dataclasses import dataclass
