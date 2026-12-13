@@ -165,7 +165,7 @@ class ForgejoBotAuth:
 
         token = self.token_for_write()
         headers = self._headers(token.token)
-        server_version = self._probe_version()
+        server_version = self._probe_version(headers)
         if not server_version:
             return {"ok": False, "writesEnabled": False, "pausedReason": "test_failed",
                     "permissions": {"instance": "unconfirmed"}}
@@ -323,9 +323,12 @@ class ForgejoBotAuth:
             url = response.next_page()
         return repositories
 
-    def _probe_version(self) -> str | None:
+    def _probe_version(self, headers: Mapping[str, str]) -> str | None:
         url = f"{self.credentials.web_root}/api/forgejo/v1/version"
         response = self.http.request("GET", url, headers={"Accept": "application/json"})
+        if response.status in (401, 403):
+            # Servers with REQUIRE_SIGNIN_VIEW answer only signed-in callers.
+            response = self.http.request("GET", url, headers=headers)
         if response.status in (401, 403, 404, 410):
             return None
         self.http.outcome(response)

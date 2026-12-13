@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import {
     TrackerApiError,
     createConnector,
+    deleteConnector,
     getConnector,
     pauseConnector,
     resumeConnector,
@@ -65,6 +66,8 @@ export interface ConnectorSettingsProps {
     oauthCallbackUrl?: string | null;
     className?: string;
     onConnectorChange?: (connector: TrackerConnector) => void;
+    /** Called after the connection is deleted. */
+    onConnectorRemoved?: (connectorId: string) => void;
 }
 
 /** Step-by-step setup guides for deployers. */
@@ -143,6 +146,7 @@ export function ConnectorSettings({
     oauthCallbackUrl,
     className,
     onConnectorChange,
+    onConnectorRemoved,
 // react-doctor-disable-next-line prefer-useReducer - loading, credentials and lifecycle flags are independent async surfaces
 }: ConnectorSettingsProps) {
     const [connector, setConnector] = useState<TrackerConnector | null>(null);
@@ -275,11 +279,17 @@ export function ConnectorSettings({
         }
     };
 
-    const runLifecycle = async (action: "pause" | "resume" | "revoke") => {
+    const runLifecycle = async (action: "pause" | "resume" | "revoke" | "remove") => {
         if (!connector?.id) return;
         setLifecycleBusy(true);
         setFormError(null);
         try {
+            if (action === "remove") {
+                await deleteConnector(connector.id);
+                toast.success(`${connector.displayName} removed.`);
+                onConnectorRemoved?.(connector.id);
+                return;
+            }
             const fn = action === "pause" ? pauseConnector : action === "resume" ? resumeConnector : revokeConnector;
             const updated = await fn(connector.id);
             applyConnector(updated);

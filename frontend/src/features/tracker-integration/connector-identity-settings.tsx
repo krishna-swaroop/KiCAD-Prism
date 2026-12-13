@@ -24,8 +24,8 @@ const INSTANCES: Record<IssueHostProvider, InstanceOption[]> = {
         { value: "self-hosted", label: "Self-managed GitLab", selfHosted: true, supportsIssues: true },
     ],
     gitea: [
-        { value: "forgejo", label: "Forgejo (issues & account linking)", selfHosted: true, supportsIssues: true },
-        { value: "self-hosted", label: "Gitea / Forgejo (account linking only)", selfHosted: true, supportsIssues: false },
+        { value: "forgejo", label: "Forgejo", selfHosted: true, supportsIssues: true },
+        { value: "self-hosted", label: "Gitea", selfHosted: true, supportsIssues: false },
     ],
 };
 

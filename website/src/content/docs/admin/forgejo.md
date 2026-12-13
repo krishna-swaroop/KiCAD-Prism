@@ -43,6 +43,8 @@ a token with:
   - `write:issue` — create/edit issues, comments, labels, and state
   - `read:repository` — list repositories and verify visibility
   - `read:user` — verify bot identity during connection tests
+  - `read:organization` (optional) — reuse an organization's labels instead
+    of creating repository labels
 
 Copy the token; Forgejo displays it once.
 
@@ -50,9 +52,9 @@ Copy the token; Forgejo displays it once.
 
 1. Open **Settings → Code hosts**.
    - For a new server: click **Add code host**, choose **Gitea / Forgejo**,
-     and leave **Instance** on **Forgejo (issues & account linking)**.
+     and leave **Instance** on **Forgejo**.
    - For an existing Gitea / Forgejo connection created for account linking:
-     open it and switch **Instance** to **Forgejo (issues & account linking)**.
+     open it and switch **Instance** to **Forgejo**.
      The connection ID, OAuth app, and linked user accounts are preserved.
 2. Enter the server address, such as `https://forgejo.example.com` (not the
    `/api/v1` path), or click **Codeberg** for `https://codeberg.org`.
@@ -70,7 +72,7 @@ A passing test displays the bot username the connection publishes as. When
 upgrading or rotating credentials on an existing connection, click **Resume**
 after the test passes.
 
-Unconfirmed Gitea instances can stay on **Gitea / Forgejo (account linking only)**;
+Gitea servers stay on **Gitea**;
 they keep OAuth account linking and do not expose issue publishing.
 
 | Test result | Fix |

@@ -19,7 +19,7 @@ type View =
 const PROVIDER_CAPABILITY: Record<CodeHostProvider, string> = {
     github: "Issue publishing and account linking",
     gitlab: "Issue publishing and account linking",
-    gitea: "Issue publishing (Forgejo) and account linking",
+    gitea: "Issue publishing and account linking",
 };
 
 type StatusBadge = { label: string; variant: "success" | "warning" | "destructive" | "outline" };
@@ -100,6 +100,11 @@ export function CodeHostsSettings() {
             : current);
     }, [upsert]);
 
+    const hostRemoved = useCallback((connectorId: string) => {
+        setConnectors((current) => current.filter((row) => row.id !== connectorId));
+        setView({ kind: "list" });
+    }, []);
+
     const back = (
         <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setView({ kind: "list" })}>
             <ArrowLeft className="mr-1.5 size-4" aria-hidden="true" /> All code hosts
@@ -142,6 +147,7 @@ export function CodeHostsSettings() {
                     isAdmin
                     oauthCallbackUrl={callbackUrl}
                     onConnectorChange={hostChanged}
+                    onConnectorRemoved={hostRemoved}
                 />
             </div>
         );

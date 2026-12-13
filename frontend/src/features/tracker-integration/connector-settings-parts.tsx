@@ -68,7 +68,7 @@ export function ConnectorLifecycleFooter({ connector, isAdmin, saving, readyToSa
     readyToSave: boolean;
     lifecycleBusy: boolean;
     onSave: () => void;
-    onLifecycle: (action: "pause" | "resume" | "revoke") => void;
+    onLifecycle: (action: "pause" | "resume" | "revoke" | "remove") => void;
 }) {
     return (
         <CardFooter className="flex flex-wrap items-center gap-2 border-t py-3">
@@ -92,6 +92,9 @@ export function ConnectorLifecycleFooter({ connector, isAdmin, saving, readyToSa
                     )}
                     <HoldToConfirmButton type="button" size="sm" disabled={lifecycleBusy} onConfirm={() => onLifecycle("revoke")}>
                         Revoke credentials
+                    </HoldToConfirmButton>
+                    <HoldToConfirmButton type="button" size="sm" disabled={lifecycleBusy} onConfirm={() => onLifecycle("remove")}>
+                        Remove
                     </HoldToConfirmButton>
                 </span>
             ) : null}
