@@ -1,7 +1,7 @@
 """Read a revision's semantic index for design queries (ADR §3.8).
 
 The index is the bundle member ``projections/semantic-index.json``
-(``prism.semantic_index.a2``; native/contracts/prism/field-maps/semantic-index.md).
+(``prism.semantic_index.a3``; native/contracts/prism/field-maps/semantic-index.md).
 This module turns it into the three answers the MCP read set needs: search,
 one component, one net. It parses JSON only; the caller's worker thread runs
 ``load`` so a multi-megabyte member never blocks the event loop.

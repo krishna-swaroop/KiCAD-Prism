@@ -62,6 +62,7 @@ import {
   releaseComponent,
   verifyComponentAudit,
 } from "./catalog-client";
+import { CreateFromButton } from "./library-component-create-from";
 import { canAdministerCatalog, canOpenSupply, canReviewCatalogQa, canWriteCatalog, workflowStage } from "@/lib/roles";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { User } from "@/types/auth";
@@ -119,6 +120,7 @@ import {
 import { useReleasedAssetDownload } from "./library-component-asset-download";
 import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
 import { useLibraryComponentValidation } from "./library-component-validation";
+import { isCatalogComponent } from "./library-component-guards";
 
 type ComponentTab = "overview" | "assets" | "revisions" | "review" | "usage" | "sourcing" | "audit";
 
@@ -175,15 +177,6 @@ const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
  * It checks the fields the header commits to, not the whole shape, because
  * those are what the crash was about.
  */
-function isCatalogComponent(value: unknown): value is CatalogComponent {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<CatalogComponent>;
-  return typeof candidate.id === "string"
-    && typeof candidate.revision_id === "string"
-    && typeof candidate.validation === "object"
-    && candidate.validation !== null;
-}
-
 function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogComponent; canMutate: boolean; onEdit: () => void }) {
   const requiredAttached = component.assets.filter((asset) => asset.required).length;
 
@@ -682,6 +675,7 @@ export function LibraryComponentWorkspace({
             {!historical && !canMutate ? (
               <Badge variant="secondary" title={`Editing needs the Designer or Admin role${canReviewCatalogQa(user?.role) ? "; QA review stays available" : ""}`}><ShieldCheck className="h-3 w-3" />Read only</Badge>
             ) : null}
+            {canMutate ? <CreateFromButton component={currentComponent} onCreated={(created) => updateParams({ component: created.id, componentTab: "overview", revision: null, compare: null })} /> : null}
             <Button size="icon-sm" variant="ghost" aria-label="Refresh component workspace" title="Refresh" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw className="h-3.5 w-3.5" /></Button>
           </div>
         </div>

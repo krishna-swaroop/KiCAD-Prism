@@ -9,11 +9,10 @@ inbox. Hint claims use the same lease/fence pattern as ops.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 from uuid import uuid4
 
-from app.services.trackers.schema import FORBIDDEN_COLUMNS
+from app.services.trackers._shared import dump_row as _dump
 
 HINT_STATES = ("pending", "applied", "ignored", "failed")
 CHECKPOINT_KINDS = ("poll", "sweep", "recovery")
@@ -41,6 +40,7 @@ def apply_schema(conn: Any) -> None:
             object_kind TEXT NOT NULL,
             remote_container_id TEXT NOT NULL,
             external_id TEXT,
+            external_number TEXT,
             external_comment_id TEXT,
             event TEXT NOT NULL,
             actor_id TEXT,
@@ -75,21 +75,6 @@ def apply_schema(conn: Any) -> None:
         """,
         prepare=False,
     )
-
-
-def _dump(row: Mapping[str, Any] | None) -> Optional[dict]:
-    if row is None:
-        return None
-    leaked = set(row) & FORBIDDEN_COLUMNS
-    if leaked:
-        raise ValueError(f"owner/repo column leaked: {sorted(leaked)}")
-    out = {}
-    for key, value in row.items():
-        if isinstance(value, datetime):
-            out[key] = value.astimezone(timezone.utc)
-        else:
-            out[key] = value
-    return out
 
 
 class InboxStore:
@@ -132,8 +117,8 @@ class InboxStore:
                 """
                 INSERT INTO remote_hints (
                     id, connector_id, delivery_id, object_kind, remote_container_id,
-                    external_id, external_comment_id, event, actor_id, actor_login
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    external_id, external_number, external_comment_id, event, actor_id, actor_login
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     hint_id,
@@ -142,6 +127,7 @@ class InboxStore:
                     str(hint.get("objectKind") or hint.get("object_kind") or "issue"),
                     str(hint.get("remoteContainerId") or hint.get("remote_container_id") or ""),
                     hint.get("externalId") or hint.get("external_id"),
+                    hint.get("externalNumber") or hint.get("external_number"),
                     hint.get("externalCommentId") or hint.get("external_comment_id"),
                     str(hint.get("event") or "updated"),
                     actor.get("id") or hint.get("actor_id"),

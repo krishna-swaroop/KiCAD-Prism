@@ -20,8 +20,9 @@ from urllib.parse import quote, urlencode, urlparse, urlsplit
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from app.api.mcp_base_url import base_url as _base_url
 from app.core.config import settings
-from app.core.security import get_current_user, refuse_provider_token
+from app.core.security import get_current_user, is_guest, refuse_provider_token
 from app.services import mcp_auth_service, mcp_clients
 
 
@@ -35,14 +36,6 @@ def _require_mcp_enabled() -> None:
 router = APIRouter(dependencies=[Depends(_require_mcp_enabled)])
 
 ISSUER_PATH = "/oauth/mcp"
-
-
-def _base_url(request: Request) -> str:
-    """``PUBLIC_BASE_URL`` when configured, else the request's own origin."""
-    configured = settings.PUBLIC_BASE_URL.strip().rstrip("/")
-    if configured:
-        return configured
-    return str(request.base_url).rstrip("/")
 
 
 def _issuer(base: str) -> str:
@@ -83,13 +76,13 @@ def _authorization_server(base: str) -> dict[str, Any]:
 
 
 @router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-async def protected_resource_metadata(request: Request) -> dict[str, Any]:
+def protected_resource_metadata(request: Request) -> dict[str, Any]:
     base = _base_url(request)
     return _protected_resource(base)
 
 
 @router.get("/.well-known/oauth-protected-resource/mcp", include_in_schema=False)
-async def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
+def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
     base = _base_url(request)
     return _protected_resource(base)
 
@@ -98,7 +91,7 @@ async def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
     "/.well-known/oauth-authorization-server/oauth/mcp",
     include_in_schema=False,
 )
-async def authorization_server_metadata(request: Request) -> dict[str, Any]:
+def authorization_server_metadata(request: Request) -> dict[str, Any]:
     return _authorization_server(_base_url(request))
 
 
@@ -106,7 +99,7 @@ async def authorization_server_metadata(request: Request) -> dict[str, Any]:
     "/oauth/mcp/.well-known/oauth-authorization-server",
     include_in_schema=False,
 )
-async def authorization_server_metadata_suffix(request: Request) -> dict[str, Any]:
+def authorization_server_metadata_suffix(request: Request) -> dict[str, Any]:
     return _authorization_server(_base_url(request))
 
 
@@ -185,7 +178,7 @@ async def authorize(
         login_url = f"{base}/?next={quote(next_url, safe='')}"
         return RedirectResponse(login_url, status_code=302)
     refuse_provider_token(user)
-    if user.auth_type == "guest":
+    if is_guest(user):
         return _oauth_error("invalid_request", "Sign-in is not required on this server")
 
     granted_scope, dropped = mcp_auth_service.scope_for_user(normalized_scope, str(user.role))
@@ -247,7 +240,7 @@ async def authorize_submit(
 
     user = await get_current_user(request)
     refuse_provider_token(user)
-    if user.auth_type == "guest":
+    if is_guest(user):
         return _oauth_error("invalid_request", "Sign-in is not required on this server")
 
     if decision != "allow":

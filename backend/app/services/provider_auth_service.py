@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -12,8 +11,11 @@ from urllib.parse import urlparse
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.core.b64url import pkce_challenge as _pkce_challenge
+from app.core.b64url import b64_decode as _b64_decode, b64_encode as _b64_encode
 from app.core.roles import Role, normalize_role
 from app.core.session import create_oidc_transaction_token, decode_oidc_transaction_token
+from app.services import access_service
 from app.services.auth_service import ResolvedSessionUser, authenticate_oidc_auth_code, build_oidc_authorization_url
 
 REMOTE_SYMBOL_SCOPE = "remote_symbols.read"
@@ -27,15 +29,6 @@ def _db():
 
 def _now() -> int:
     return int(time.time())
-
-
-def _b64_encode(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _b64_decode(value: str) -> bytes:
-    pad = "=" * ((4 - len(value) % 4) % 4)
-    return base64.urlsafe_b64decode((value + pad).encode("ascii"))
 
 
 def _sign(message: str) -> str:
@@ -225,11 +218,6 @@ def issue_authorization_code(
     return code
 
 
-def _pkce_challenge(code_verifier: str) -> str:
-    digest = hashlib.sha256(code_verifier.encode("utf-8")).digest()
-    return _b64_encode(digest)
-
-
 def exchange_authorization_code(
     *,
     code: str,
@@ -281,12 +269,18 @@ def refresh_access_token(*, refresh_token: str, client_id: str) -> dict[str, Any
     if payload.get("client_id") != client_id:
         raise HTTPException(status_code=401, detail="client_id mismatch")
 
+    email = str(payload["email"])
+    current = access_service.get_user_by_email(email)
+    role = access_service.resolve_user_role(email)
+    if current is None or role is None:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
     access_token = issue_token(
         token_type="access",
-        email=str(payload["email"]),
-        name=str(payload["name"]),
-        picture=str(payload.get("picture") or ""),
-        role=str(payload["role"]),
+        email=str(current["email"]),
+        name=str(current["name"]),
+        picture=str(current.get("picture") or ""),
+        role=role,
         scope=str(payload.get("scope") or ""),
         ttl_seconds=settings.REMOTE_PROVIDER_ACCESS_TOKEN_TTL_SECONDS,
     )
@@ -404,6 +398,6 @@ def consume_bootstrap_token(token: str) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="Invalid bootstrap token")
     token_id = str(payload.get("jti") or "")
     exp = int(payload.get("exp", 0))
-    if token_id and exp > _now():
-        _db().add_revoked_token(token_id, exp)
+    if not token_id or exp <= _now() or not _db().claim_revocation(token_id, exp):
+        raise HTTPException(status_code=401, detail="Invalid bootstrap token")
     return payload

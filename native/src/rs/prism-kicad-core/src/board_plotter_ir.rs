@@ -907,6 +907,7 @@ fn build_board_plot_facts_internal<'a>(
             setup_ns: text_cache_setup_ns,
         },
         profile_enabled,
+        false,
     )?;
     Ok((
         BoardPlotFacts { document, view },
@@ -933,6 +934,30 @@ pub fn board_plot_document_with_text_cache_sidecar(
         text_variables,
         text_cache,
         false,
+    )
+    .map(|(document, _profile)| document)
+}
+
+/// Build a presentation-only plot document directly from an already-parsed
+/// `PcbView`, skipping copper routing, zones, pads, and footprint shapes while
+/// preserving exact record indices for text, text boxes, tables, dimensions,
+/// and footprint properties/texts.
+pub(crate) fn presentation_plot_document(
+    source: &str,
+    view: &PcbView<'_>,
+    limits: BoardPlotLimits,
+) -> Result<BoardPlotDocument, Error> {
+    let net_classes = BoardNetClassAssignments::default();
+    let text_variables = BoardTextVariables::default();
+    board_plot_document_from_view_internal(
+        source,
+        view,
+        limits,
+        &net_classes,
+        &text_variables,
+        PreparedTextCache::default(),
+        false,
+        true,
     )
     .map(|(document, _profile)| document)
 }
@@ -966,6 +991,7 @@ fn board_plot_document_with_text_cache_sidecar_internal(
             setup_ns: text_cache_setup_ns,
         },
         profile_enabled,
+        false,
     )?;
     profile.selected_view_parse_ns = selected_view_parse_ns;
     Ok((document, profile))
@@ -973,6 +999,7 @@ fn board_plot_document_with_text_cache_sidecar_internal(
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "one ordered board render pass keeps every bounded family and its opt-in timings aligned"
 )]
 fn board_plot_document_from_view_internal(
@@ -983,6 +1010,7 @@ fn board_plot_document_from_view_internal(
     text_variables: &BoardTextVariables,
     text_cache: PreparedTextCache<'_>,
     profile_enabled: bool,
+    presentation_only: bool,
 ) -> Result<(BoardPlotDocument, BoardPlotBuildProfile), Error> {
     let mut profile = BoardPlotBuildProfile {
         text_cache_setup_ns: text_cache.setup_ns,
@@ -995,7 +1023,11 @@ fn board_plot_document_from_view_internal(
     profile.metadata_ns = elapsed_ns(metadata_started);
 
     let mut budget = BudgetTracker::new(limits);
-    let layer_flash_resolver = BoardLayerFlashResolver::from_view(view)?;
+    let layer_flash_resolver = if presentation_only {
+        None
+    } else {
+        Some(BoardLayerFlashResolver::from_view(view)?)
+    };
     // Decode the shared graphics family once, then partition borrowed carriers
     // into the Python category order for geometry and text producers.
     let graphics_started = profile_enabled.then(Instant::now);
@@ -1044,14 +1076,16 @@ fn board_plot_document_from_view_internal(
     )?);
     profile.text_records_ns = elapsed_ns(text_started);
     let copper_started = profile_enabled.then(Instant::now);
-    append_copper_records(
-        view,
-        metadata.pad_to_mask_clearance,
-        net_classes,
-        &layer_flash_resolver,
-        &mut budget,
-        &mut records,
-    )?;
+    if let Some(resolver) = layer_flash_resolver.as_ref() {
+        append_copper_records(
+            view,
+            metadata.pad_to_mask_clearance,
+            net_classes,
+            resolver,
+            &mut budget,
+            &mut records,
+        )?;
+    }
     profile.copper_records_ns = elapsed_ns(copper_started);
     let table_records_started = profile_enabled.then(Instant::now);
     records.extend(table::table_records(
@@ -1082,15 +1116,17 @@ fn board_plot_document_from_view_internal(
         .ok_or_else(input_point_limit_error)?;
     let mut decoded_inputs = (decoded_input_points, 0usize);
     let zones_started = profile_enabled.then(Instant::now);
-    append_zone_records(
-        view,
-        net_classes,
-        &mut budget,
-        limits,
-        &mut decoded_inputs.0,
-        &mut decoded_inputs.1,
-        &mut records,
-    )?;
+    if !presentation_only {
+        append_zone_records(
+            view,
+            net_classes,
+            &mut budget,
+            limits,
+            &mut decoded_inputs.0,
+            &mut decoded_inputs.1,
+            &mut records,
+        )?;
+    }
     profile.zone_records_ns = elapsed_ns(zones_started);
     let footprints_started = profile_enabled.then(Instant::now);
     footprint::append_footprint_records(
@@ -1101,7 +1137,8 @@ fn board_plot_document_from_view_internal(
             text_cache: text_cache.as_ref(),
             board_mask_clearance: metadata.pad_to_mask_clearance,
             limits,
-            layer_flash_resolver: &layer_flash_resolver,
+            layer_flash_resolver: layer_flash_resolver.as_ref(),
+            presentation_only,
         },
         &mut budget,
         &mut decoded_inputs,

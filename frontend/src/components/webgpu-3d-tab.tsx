@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { Box, Eye, EyeOff, Focus, Layers3, Loader2, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
+import { Box, Eye, EyeOff, Focus, Layers3, Loader2, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import {
     CardTitle,
 } from "@/components/ui/card";
 import { fetchApi, fetchJson, readApiError } from "@/lib/api";
+import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { isAbortError, watchPrismJob, type PrismJobStatus } from "@/lib/jobs";
 import { canManageProjects } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ import { dnpVisibilityNotice } from "./design-variants/dnp-visibility";
 import { Semantic3dControls } from "./semantic-3d-controls";
 import type { User } from "@/types/auth";
 import type { PrismSelection } from "@/types/prism-selection";
+import { LibraryVariablesNote, type VariableCount } from "@/features/kicad-libraries/library-variables-note";
 import type { HighlightedNet } from "@/lib/net-highlights";
 import type { PrismInsetScene3D } from "@/lib/inset-scene-3d";
 import type {
@@ -57,6 +59,14 @@ interface WebGpu3dStatus {
     readiness?: WebGpu3dReadiness;
     /** The design bundle's build while one is queued or running (bundle mode). */
     job_id?: string | null;
+    /** The parts are being exported again because a KiCad library the board uses changed. */
+    refreshing?: boolean;
+    /** The last re-export of the parts failed; the earlier parts are still shown. */
+    refreshFailure?: string;
+    /** KiCad path variables the board's models use that this server does not define. */
+    unresolvedVariables?: VariableCount[];
+    /** Models a defined variable points to that are not in its library. */
+    missingModels?: VariableCount[];
 }
 
 /** How often the tab asks again while the revision's 3D data is still being built. */
@@ -192,10 +202,16 @@ export function WebGpu3dTab({
         [commit],
     );
     const statusUrl = `/api/projects/${projectId}/webgpu-3d/status${commitQuery}`;
+    const analyticPrefetchUrl = `/api/projects/${projectId}/webgpu-3d/analytic${commitQuery}`;
 
     const refreshStatus = useCallback(async (quiet = false) => {
         if (!quiet) setLoading(true);
         try {
+            // Prefetch /webgpu-3d/analytic in parallel with /status on initial open
+            // so <prism-semantic-viewer> hits HTTP cache immediately without RTT #2.
+            if (!quiet) {
+                void Promise.resolve(fetchApi(analyticPrefetchUrl)).catch(() => undefined);
+            }
             const next = await fetchJson<WebGpu3dStatus>(
                 statusUrl,
                 undefined,
@@ -209,7 +225,7 @@ export function WebGpu3dTab({
         } finally {
             setLoading(false);
         }
-    }, [statusUrl]);
+    }, [analyticPrefetchUrl, statusUrl]);
 
     useEffect(() => {
         setViewerReady(false);
@@ -222,7 +238,7 @@ export function WebGpu3dTab({
     // V2a: while the design bundle builds (no board yet) or its parts are
     // still exporting, ask again; each new stage changes the readiness
     // revision, which remounts the viewer with what is now stored.
-    const statusPending = status?.status === "building" || status?.readiness?.stage === "board-ready";
+    const statusPending = status?.status === "building" || status?.readiness?.stage === "board-ready" || Boolean(status?.refreshing);
     useEffect(() => {
         if (!statusPending || jobId) return;
         const timer = window.setInterval(() => void refreshStatus(true), STATUS_POLL_MS);
@@ -289,11 +305,25 @@ export function WebGpu3dTab({
         viewerRef.current?.setSelection(selectionForRenderer(selection));
     }, [selection, viewerReady]);
 
+    const [viewerDefined, setViewerDefined] = useState(
+        () => typeof customElements !== "undefined" && Boolean(customElements.get("prism-semantic-viewer")),
+    );
+
+    useEffect(() => {
+        let cancelled = false;
+        void ensureSemanticViewerLoaded()
+            .then(() => customElements.whenDefined("prism-semantic-viewer"))
+            .then(() => {
+                if (!cancelled) setViewerDefined(true);
+            });
+        return () => { cancelled = true; };
+    }, []);
+
     // The element replays the last set on its next controller, so applying
-    // before ready or across a reload is safe.
+    // once upgraded or across a reload is safe.
     useEffect(() => {
         viewerRef.current?.setHighlightedNets?.(highlightsForRenderer(highlightedNets));
-    }, [highlightedNets, viewerElement]);
+    }, [highlightedNets, viewerDefined, viewerElement, viewerReady]);
 
     useEffect(() => {
         if (!active || !viewerReady) return;
@@ -374,21 +404,16 @@ export function WebGpu3dTab({
     // component visibility. Ambiguous pairs are never in this list (VAR-18
     // keeps them visible), so no DNP state is guessed.
     useEffect(() => {
-        if (isStackup) return;
+        if (isStackup || !viewerDefined) return;
         const node = viewerElement;
         if (!node) return;
-        let cancelled = false;
-        void customElements.whenDefined("prism-semantic-viewer").then(() => {
-            if (cancelled) return;
-            // "Show only" hides every other reference; alternate-footprint parts
-            // stay visible, as they do for DNP and Hide.
-            const hidden = isolated
-                ? (node.getComponentReferences?.() ?? []).filter((reference) => reference !== isolated)
-                : [...hiddenComponents, ...userHidden];
-            node.setHiddenComponents([...new Set(hidden)]);
-        });
-        return () => { cancelled = true; };
-    }, [hiddenComponents, isStackup, isolated, userHidden, viewerElement, viewerReady]);
+        // "Show only" hides every other reference; alternate-footprint parts
+        // stay visible, as they do for DNP and Hide.
+        const hidden = isolated
+            ? (node.getComponentReferences?.() ?? []).filter((reference) => reference !== isolated)
+            : [...hiddenComponents, ...userHidden];
+        node.setHiddenComponents([...new Set(hidden)]);
+    }, [hiddenComponents, isStackup, isolated, userHidden, viewerDefined, viewerElement, viewerReady]);
 
     const ambiguityNotice = dnpVisibilityNotice({
         hidden: [],
@@ -625,6 +650,18 @@ export function WebGpu3dTab({
                         {stageLabel}
                     </Badge>
                 )}
+                {readinessStage === "semantic-ready" && status?.refreshing && (
+                    <Badge variant="secondary" className="pointer-events-auto gap-1 shadow-sm">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Updating models: a KiCad library changed
+                    </Badge>
+                )}
+                {readinessStage === "semantic-ready" && !status?.refreshing && status?.refreshFailure && (
+                    <Badge variant="destructive" className="pointer-events-auto gap-1 shadow-sm" title={status.refreshFailure}>
+                        <TriangleAlert className="h-3 w-3" />
+                        Models not updated
+                    </Badge>
+                )}
                 {!isStackup && onShowDnpChange && (
                     <Button
                         className="pointer-events-auto shadow-sm"
@@ -675,6 +712,15 @@ export function WebGpu3dTab({
                     </Button>
                 )}
             </div>
+            {!isStackup && status && (
+                <LibraryVariablesNote
+                    unresolved={status.unresolvedVariables ?? []}
+                    missing={status.missingModels ?? []}
+                    canConfigure={user?.role === "admin"}
+                    search={window.location.search}
+                    leftInset={leftInset}
+                />
+            )}
             {(jobId || status?.status === "building") && (
                 <div className="pointer-events-none absolute bottom-3 left-3 right-3 mx-auto max-w-xl border bg-background/95 p-3 shadow-sm backdrop-blur-sm">
                     <div className="mb-2 flex items-center justify-between gap-3 text-xs">

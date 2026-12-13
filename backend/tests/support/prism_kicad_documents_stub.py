@@ -13,6 +13,7 @@ against the same calls.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -34,7 +35,7 @@ VERSION = {
         {"path": "design.json", "schema": "kicad_monkey.design.a0"},
         {
             "path": "materialization/board.kmpack",
-            "schema": "kicad_monkey.materialization.a0",
+            "schema": "kicad_monkey.materialization.a1",
         },
         {
             "path": "models/assembly-hlr.json",
@@ -59,7 +60,7 @@ VERSION = {
         },
         {
             "path": "projections/semantic-index.json",
-            "schema": "prism.semantic_index.a2",
+            "schema": "prism.semantic_index.a3",
         },
         {"path": "projections/stackup.json", "schema": "prism.stackup.a0"},
         {
@@ -84,6 +85,7 @@ def _log(argv: list[str], **extra: object) -> None:
         handle.write(json.dumps({"args": argv, **extra}) + "\n")
 
 
+@functools.lru_cache(maxsize=1)
 def _metrics() -> dict:
     from kicad_monkey.kicad_stroke_font import get_glyph, get_space_width
 

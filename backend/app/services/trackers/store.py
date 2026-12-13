@@ -39,6 +39,7 @@ def resolve_threads_for_issue_ref(
     connector_id: str,
     container_id: str,
     issue_ref: str,
+    match_number: bool = True,
 ) -> list[dict]:
     """Match a linked thread by immutable id or repo issue number."""
 
@@ -53,11 +54,11 @@ def resolve_threads_for_issue_ref(
           AND t.unlinked_at IS NULL
           AND (
               t.external_id = %s
-              OR t.external_number = %s
+              OR (%s AND t.external_number = %s)
           )
         ORDER BY t.id ASC
         """,
-        (connector_id, container_id, ref, ref),
+        (connector_id, container_id, ref, match_number, ref),
     ).fetchall()
     return [dict(row) for row in rows]
 

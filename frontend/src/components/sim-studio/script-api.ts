@@ -9,6 +9,8 @@ import type { Candidates } from "./dc-drop/candidates";
 import { boardIndex, candidatesFor, createSetup, loadTree, saveTree, type StudioTab } from "./dc-drop/power-tree-session";
 import { withSetting } from "./dc-drop/settings";
 import type { BoardIndex } from "./dc-drop/board-index";
+import type { PiAcSummary, PiFinding, PiResult } from "./pi/pi-result";
+import { CHILD_RUN_EVENT } from "./pi/use-pi-run";
 import type {
     Converter,
     JsonPatchOperation,
@@ -37,6 +39,9 @@ import type {
  *   await prismSimStudio.validate(s.setup_id);
  *   await prismSimStudio.preflight(s.setup_id);
  *   await prismSimStudio.submit(s.setup_id);
+ *   await prismSimStudio.refreshImpedance(s.setup_id);       // one pi-ac check per rail
+ *   const run = await prismSimStudio.submit(s.setup_id, "z-3v3");
+ *   (await prismSimStudio.results(run.run_id)).loads;        // worst margin per load
  *
  * Elements are named `kind:id` (`rail:3v3`, `converter:u3-3v3`, `load:u1-0v9`,
  * `source:j1-20v0`). Writes read the current ETag first, so each call is
@@ -98,6 +103,25 @@ export interface SimStudioScriptApi {
     runs(): Promise<SimRun[]>;
     /** Show a finished run's result in the Studio. */
     view(runId: string): void;
+
+    // Impedance and plane noise (pi-ac)
+    /** Rebuild the per-rail impedance checks (`z-<rail>`) from the power tree; keeps targets, probes and settings. */
+    refreshImpedance(setupId: string): Promise<SetupRecord>;
+    /** A pi-ac run's summary: extraction, each load's worst margin and verdict, parts, modes, couplings and findings. */
+    results(runId: string): Promise<PiAcSummary>;
+    /** A pi-ac run's findings, optionally for one load or of one severity. */
+    findings(runId: string, filter?: { load?: string; severity?: PiFinding["severity"] }): Promise<PiFinding[]>;
+    /** Queue the plane voltage of a pi-ac run at `fHz`, 1 A into the part `drive`. */
+    field(runId: string, fHz: number, drive: string): Promise<SimRun>;
+    /** Queue a pi-ac run's frozen setup with a JSON Patch applied (part models, targets); the saved setup is untouched. */
+    whatIf(runId: string, operations: JsonPatchOperation[]): Promise<SimRun>;
+    /** A run's field views and what-ifs, newest first. */
+    children(runId: string): Promise<SimRun[]>;
+    /**
+     * Store a part's Touchstone or SPICE file; a component's model then names
+     * it (`ac.file`) and pins the hash (`file_sha256: {name: sha256}`).
+     */
+    uploadModelFile(name: string, content: string | Blob): Promise<api.ModelFile>;
 }
 
 declare global {
@@ -122,6 +146,8 @@ type Hooks = {
     onTab?(tab: StudioTab): void;
     onSelect?(node: string | null): void;
     commit?: string;
+    /** The branch head, for a setup that follows HEAD. */
+    headCommit?: string;
 };
 
 export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimStudioScriptApi {
@@ -136,7 +162,11 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
     const append = (collection: string) => (setupId: string, item: unknown) =>
         patch(setupId, [{ op: "add", path: `/${collection}/-`, value: item }]);
 
-    const commitOf = (record: SetupRecord) => record.source.commit ?? hooks.commit;
+    // A setup that follows HEAD has no commit of its own. Key its board reads
+    // by the resolved head, or a moved head leaves scripts editing against the
+    // board they first loaded.
+    const commit = hooks.commit ?? hooks.headCommit;
+    const commitOf = (record: SetupRecord) => record.source.commit ?? commit;
     /** Load the tree and board, apply one model edit, save what changed. */
     const editTree = async (
         setupId: string, change: (state: TreeState, board: BoardIndex) => TreeState | { state: TreeState; node: string },
@@ -156,7 +186,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         catalog: api.readCatalog,
         list: () => api.listSetups(projectId),
         draft: async (name, options = {}) =>
-            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, options.commit ?? hooks.commit)),
+            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, options.commit ?? commit)),
         read: (setupId) => api.readSetup(projectId, setupId),
         patch,
         replace: async (setupId, setup) => {
@@ -185,7 +215,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
             ]));
         },
         pads: async (net) => {
-            const query = hooks.commit ? `?commit=${encodeURIComponent(hooks.commit)}` : "";
+            const query = commit ? `?commit=${encodeURIComponent(commit)}` : "";
             const index = await fetchJson<{ terminals?: SemanticTerminal[] }>(
                 `/api/projects/${encodeURIComponent(projectId)}/semantic-index/identity${query}`,
                 undefined,
@@ -198,11 +228,11 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         },
         open: (setupId) => hooks.onOpen(setupId),
         newSetup: async (name, options = {}) => {
-            const created = await createSetup(projectId, name, options.seed ?? "inferred", options.commit ?? hooks.commit);
+            const created = await createSetup(projectId, name, options.seed ?? "inferred", options.commit ?? commit);
             hooks.onChange(created.record.setup_id);
             return created.record;
         },
-        inferPowerTree: (commit) => api.readPowerTree(projectId, commit ?? hooks.commit),
+        inferPowerTree: (commitArg) => api.readPowerTree(projectId, commitArg ?? commit),
         applyInferred: async (setupId, mode = "add") => {
             const record = await api.readSetup(projectId, setupId);
             const inferred = await api.readPowerTree(projectId, commitOf(record));
@@ -217,7 +247,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         },
         addElement: async (setupId, kind, fields = {}, position) =>
             (await editTree(setupId, (state, board) => addElement(state, board, kind, fields, position))).node!,
-        candidates: (commit) => candidatesFor(projectId, commit ?? hooks.commit),
+        candidates: (commitArg) => candidatesFor(projectId, commitArg ?? commit),
         addPicked: async (setupId, pick, position) =>
             (await editTree(setupId, (state, board) => addPicked(state, board, pick, position))).node!,
         updateElement: async (setupId, node, patch) =>
@@ -244,7 +274,25 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         },
         runs: () => api.listRuns(projectId),
         view: (runId) => hooks.onView?.(runId),
+        refreshImpedance: async (setupId) => {
+            const current = await api.readSetup(projectId, setupId);
+            return changed(await api.refreshImpedance(projectId, setupId, current.etag));
+        },
+        results: async (runId) => (await api.readResult<PiResult>(projectId, runId)).summary,
+        findings: async (runId, filter = {}) => (await api.readResult<PiResult>(projectId, runId)).summary.findings
+            .filter((item) => (!filter.load || item.load === filter.load) && (!filter.severity || item.severity === filter.severity)),
+        field: async (runId, fHz, drive) => announced(runId, await api.submitField(projectId, runId, fHz, drive)),
+        whatIf: async (runId, operations) => announced(runId, await api.submitWhatIf(projectId, runId, operations)),
+        children: (runId) => api.listChildren(projectId, runId),
+        uploadModelFile: (name, content) =>
+            api.uploadModelFile(projectId, typeof content === "string" ? new Blob([content], { type: "text/plain" }) : content, name),
     };
+}
+
+/** `run` after telling the views that `parentId` has a new child run. */
+function announced(parentId: string, run: SimRun): SimRun {
+    window.dispatchEvent(new CustomEvent(CHILD_RUN_EVENT, { detail: parentId }));
+    return run;
 }
 
 /** Installs the API on `window` and returns the function that removes it again. */

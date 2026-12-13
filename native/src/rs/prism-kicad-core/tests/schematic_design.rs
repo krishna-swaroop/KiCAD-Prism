@@ -660,7 +660,7 @@ fn exact_design_limits(
                                 + terminal.svg_id.len()
                         })
                         .sum::<usize>()
-                    + net.graphical.iter().map(String::len).sum::<usize>()
+                    + net.graphical_bytes()
                     + net
                         .endpoints
                         .iter()

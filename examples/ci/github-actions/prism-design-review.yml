@@ -5,8 +5,8 @@
 #
 #   Variable PRISM_URL      Prism's origin, for example https://prism.example.com
 #   Variable PRISM_PROJECT  The project id Prism shows for this repository
-#   Secret   PRISM_TOKEN    A personal access token with api:read,
-#                           comments:write and design:write
+#   Secret   PRISM_TOKEN    A personal access token with api:read and
+#                           design:write
 #
 # `PRISM_SDK_REF` pins the SDK and CLI. Use a release tag or a full commit sha
 # in a real workflow; `main` follows the branch and can change between runs.

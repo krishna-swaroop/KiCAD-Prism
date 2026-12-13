@@ -16,6 +16,9 @@ is the workspace database's.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from datetime import datetime
+import threading
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from psycopg.types.json import Jsonb
@@ -143,9 +146,35 @@ def get_bundle(project_id: str, bundle_key: str, *, connect: Connect | None = No
     return dict(row) if row else None
 
 
+_TOUCH_INTERVAL_SECONDS = 60.0
+_TOUCH_CACHE_MAX = 4096
+_touch_lock = threading.Lock()
+_touched_bundles: dict[tuple[str, str], float] = {}
+_touched_aliases: dict[tuple[str, str, str], float] = {}
+
+
+def _should_touch(cache: dict[Any, float], key: Any) -> bool:
+    now = time.monotonic()
+    with _touch_lock:
+        last = cache.get(key)
+        if last is not None and (now - last) < _TOUCH_INTERVAL_SECONDS:
+            return False
+        if len(cache) >= _TOUCH_CACHE_MAX:
+            cutoff = now - _TOUCH_INTERVAL_SECONDS
+            stale = [k for k, ts in cache.items() if ts < cutoff]
+            for k in stale:
+                cache.pop(k, None)
+            if len(cache) >= _TOUCH_CACHE_MAX:
+                cache.clear()
+        cache[key] = now
+        return True
+
+
 def touch_bundle(project_id: str, bundle_key: str, *, connect: Connect | None = None) -> None:
     """Mark a read (retention keeps bundles by use); at most once a minute per bundle."""
 
+    if connect is None and not _should_touch(_touched_bundles, (project_id, bundle_key)):
+        return
     with _with(connect)() as conn:
         conn.execute(
             """UPDATE ws_design_bundles SET last_used_at = NOW()
@@ -232,6 +261,8 @@ def get_alias(project_id: str, revision_key: str, generator_digest: str, *, conn
 def touch_alias(project_id: str, revision_key: str, generator_digest: str, *, connect: Connect | None = None) -> None:
     """Mark a read (retention keeps the archive by use); at most once a minute per alias."""
 
+    if connect is None and not _should_touch(_touched_aliases, (project_id, revision_key, generator_digest)):
+        return
     with _with(connect)() as conn:
         conn.execute(
             """UPDATE ws_design_bundle_aliases SET last_used_at = NOW()
@@ -399,6 +430,45 @@ def active_project_jobs(kind: str, project_id: str, *, connect: Connect | None =
             (kind, list(_ACTIVE), project_id),
         ).fetchone()
     return int(row["n"])
+
+
+def set_bundle_job(project_id: str, bundle_key: str, job_id: str, *, connect: Connect | None = None) -> None:
+    """Point a served bundle at the job refreshing it, leaving its state and stages alone."""
+
+    with _with(connect)() as conn:
+        conn.execute(
+            "UPDATE ws_design_bundles SET job_id=%s, updated_at=NOW() WHERE project_id=%s AND bundle_key=%s",
+            (job_id, project_id, bundle_key),
+        )
+
+
+def job_end(job_id: str | None, *, connect: Connect | None = None) -> tuple[str, datetime] | None:
+    """A job's status and when it last changed; ``None`` when there is no such job."""
+
+    if not job_id:
+        return None
+    with _with(connect)() as conn:
+        row = conn.execute("SELECT status, updated_at FROM ws_jobs WHERE id=%s", (job_id,)).fetchone()
+    return (str(row["status"]), row["updated_at"]) if row else None
+
+
+def job_outline(job_id: str | None, *, connect: Connect | None = None) -> dict[str, Any] | None:
+    """A job's status, payload, error and when it last changed; ``None`` when there is no such job."""
+
+    if not job_id:
+        return None
+    with _with(connect)() as conn:
+        row = conn.execute(
+            "SELECT status, payload, error_message, updated_at FROM ws_jobs WHERE id=%s", (job_id,)
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "status": str(row["status"]),
+        "payload": row["payload"] or {},
+        "error_message": row["error_message"] or "",
+        "ended_at": row["updated_at"],
+    }
 
 
 def job_status(job_id: str | None, *, connect: Connect | None = None) -> str | None:

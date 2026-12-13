@@ -1,6 +1,6 @@
 ---
 title: Review with comments
-description: Comment on parts, nets and areas of a schematic or board, discuss in threads, resolve them, and publish them as GitHub or GitLab issues.
+description: Comment on parts, nets and areas of a schematic or board, discuss in threads, resolve them, and publish them as GitHub, GitLab or Forgejo issues.
 sidebar:
   order: 3
 ---
@@ -67,8 +67,8 @@ can open them.
 
 Type `@` followed by an email address to mention a person. Prism records the
 mention but does not send an email or an in-app notification. When the thread
-is published as an issue and that person has linked their GitHub or GitLab
-account, the mention becomes a mention on the issue.
+is published as an issue and that person has linked their GitHub, GitLab or
+Forgejo account, the mention becomes a mention on the issue.
 
 ## Read and answer threads
 
@@ -123,8 +123,8 @@ is kept.
 
 ## Publish a thread as an issue
 
-If your administrator has connected GitHub or GitLab, a project can publish
-comment threads as issues in a repository. The project's rules are under
+If your administrator has connected GitHub, GitLab or Forgejo, a project can
+publish comment threads as issues in a repository. The project's rules are under
 **⋯ → Issue Tracker** in the project header: which
 repository, which severities publish automatically (for example **Minor and
 above**), whether tasks always publish, and **Who can publish**.
@@ -134,7 +134,8 @@ button names the tracker). Once linked, the thread shows **Open … issue** and
 the issue's sync state.
 
 - Replies, edits and resolving are mirrored to the issue, and replies made on
-  the issue appear in the thread marked **on github** or **on gitlab**.
+  the issue appear in the thread marked **on github**, **on gitlab** or
+  **on forgejo**.
 - A reply from someone who may not publish stays in Prism, marked **Not
   shared to the … issue**. Someone with publishing rights can select **Share
   to …** on it.
@@ -143,8 +144,8 @@ the issue's sync state.
 - Comments from before Prism recorded the commit cannot be published until
   they are reattached.
 
-Attachments travel with the published thread. Linking your own GitHub or
-GitLab account, under **Settings → Connected accounts**, lets issues credit
+Attachments travel with the published thread. Linking your own GitHub, GitLab
+or Forgejo account, under **Settings → Connected accounts**, lets issues credit
 you by your handle.
 
 Connecting a tracker is an administrator task; see

@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-bundle"
 description = "The board.prism design bundle: manifest a2, build, read and verify (ADR §6, bundle-format.md)"
 version = "0.1.0"
@@ -35,3 +36,7 @@ sha1_smol.workspace = true
 sha2.workspace = true
 unicode-casefold.workspace = true
 unicode-normalization.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

@@ -17,10 +17,14 @@ mesh (the mesh path went at System Builder v2, stage 0):
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping
 
-from app.services.design_bundle import cli, reader, rows
+from app.services import kicad_libraries
+from app.services.design_bundle import cli, reader, rows, store
 from app.services.design_bundle.manifest import Readiness
 
 STATUS_SCHEMA = "prism.webgpu_3d_status_a0"
@@ -78,10 +82,51 @@ def _generator_tag(opened: reader.OpenedRevision) -> dict[str, str]:
 
 
 def _job_id(opened: reader.OpenedRevision) -> str | None:
-    if not (opened.job_active and opened.bundle_key):
+    if not opened.job_active:
+        return None
+    if opened.job_id:
+        return opened.job_id
+    if not opened.bundle_key:
         return None
     bundle = rows.get_bundle(opened.project_id, opened.bundle_key)
     return str(bundle["job_id"]) if bundle and bundle.get("job_id") else None
+
+
+def _models_record(opened: reader.OpenedRevision) -> Mapping[str, Any] | None:
+    stored_as = opened.archive_revision_key or opened.revision_key
+    return store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
+
+
+def _models_tag(opened: reader.OpenedRevision, record: Mapping[str, Any] | None = None) -> str:
+    """Changes when the parts are exported again with other libraries, so the tab reloads the viewer."""
+
+    resolved = record if record is not None else _models_record(opened)
+    if resolved is None:
+        return ""
+    return hashlib.sha256(json.dumps(resolved["variables"], sort_keys=True).encode("utf-8")).hexdigest()[:8]
+
+
+def _variable_report(
+    opened: reader.OpenedRevision,
+    record: Mapping[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The path variables the board's models name that this server does not define, and the files missing under those it does.
+
+    From the record the models stage wrote; a bundle with none says nothing.
+    """
+
+    resolved = record if record is not None else _models_record(opened)
+    if resolved is None:
+        return [], []
+    used = {str(name): int(count) for name, count in (resolved.get("models") or {}).items()}
+    defined = kicad_libraries.current().fingerprints(used)
+    unresolved = [{"variable": name, "models": count} for name, count in sorted(used.items()) if defined[name] is None]
+    missing = [
+        {"variable": str(name), "models": int(count)}
+        for name, count in sorted((resolved.get("missing") or {}).items())
+        if int(count) > 0 and defined.get(str(name)) is not None
+    ]
+    return unresolved, missing
 
 
 def _message(view: _View) -> str:
@@ -104,7 +149,12 @@ def status(project_id: str, commit: str | None, *, requested_by: str = "") -> di
     """The tab's status for ``project_id`` at ``commit``, queueing the bundle's build when it needs one."""
 
     opened = reader.open_revision(project_id, commit, queue=True, requested_by=requested_by)
+    if reader.models_outdated(opened) and reader.refresh_models(opened, requested_by=requested_by):
+        # The board stays on screen: only the parts are exported again.
+        opened = reader.open_revision(project_id, commit, queue=False)
     view = _view(opened)
+    record = _models_record(opened)
+    unresolved, missing = _variable_report(opened, record)
     revision_key = opened.revision_key or ""
     available = view.status == "ready"
     answer: dict[str, Any] = {
@@ -122,10 +172,15 @@ def status(project_id: str, commit: str | None, *, requested_by: str = "") -> di
             "progress": view.progress,
             "available_assets": [name for name, path in MEMBERS.items() if _ready(view, path)],
             # Changes whenever the tab must reload the viewer: a new bundle or a new stage.
-            "revision": f"{opened.bundle_key or revision_key}:{view.stage}",
+            "revision": ":".join(filter(None, [opened.bundle_key or revision_key, view.stage, _models_tag(opened, record)])),
         },
         "job_id": _job_id(opened),
+        "unresolvedVariables": unresolved,
+        "missingModels": missing,
+        "refreshing": bool(opened.job_active and view.parts is not None and view.parts.state == "ready"),
     }
+    if opened.refresh_failure:
+        answer["refreshFailure"] = opened.refresh_failure
     message = _message(view)
     if message:
         answer["message"] = message
@@ -178,3 +233,24 @@ def member(project_id: str, revision_key: str, generator_digest: str, path: str)
     if opened is None or opened.readiness([path])[path].state != "ready":
         return None
     return opened.read(path), MEDIA_TYPES[path]
+
+
+def member_file(
+    project_id: str, revision_key: str, generator_digest: str, path: str
+) -> tuple[Path, str, str] | None:
+    """A 3D member's unpacked path, media type, and content digest; ``None`` when not stored.
+
+    Extracts once into the verified bundle cache directory so requests serve
+    via pre-compressed gzip copies and Nginx ``X-Accel-Redirect`` without
+    inflating tens of MB into Python RAM or running event-loop ``GZipMiddleware``.
+    """
+
+    if path not in MEDIA_TYPES:
+        return None
+    opened = reader.open_revision_key(project_id, revision_key, generator_digest)
+    if opened is None or opened.archive is None or opened.readiness([path])[path].state != "ready":
+        return None
+    member_meta = opened.archive.member(path) or {}
+    digest = str(member_meta.get("sha256") or f"{revision_key}-{generator_digest}-{path}")
+    extracted = opened.extract([path]) / path
+    return extracted, MEDIA_TYPES[path], digest

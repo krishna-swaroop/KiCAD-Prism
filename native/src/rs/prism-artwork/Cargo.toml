@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-artwork"
 description = "Artwork over the KiCad core: the assembly and testpoint views, NewStroke text and the default drawing sheet (ADR amendment C3)"
 version = "0.1.0"
@@ -21,3 +22,7 @@ serde.workspace = true
 [dev-dependencies]
 prism-bundle = { path = "../prism-bundle", default-features = false, features = ["reader"] }
 serde_json.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

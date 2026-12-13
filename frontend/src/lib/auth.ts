@@ -33,12 +33,63 @@ export async function startOidcLogin() {
   return authorization_url;
 }
 
+let cachedAuthConfig: Promise<AuthConfig> | null = null;
+
+export function resetAuthConfigCache() {
+  cachedAuthConfig = null;
+  commentLiveAvailability = null;
+}
+
 export function fetchAuthConfig(signal?: AbortSignal) {
-  return fetchJson<AuthConfig>(
-    "/api/auth/config",
-    signal ? { signal } : undefined,
-    "Failed to fetch auth config"
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  if (!cachedAuthConfig) {
+    cachedAuthConfig = fetchJson<AuthConfig>(
+      "/api/auth/config",
+      undefined,
+      "Failed to fetch auth config"
+    ).catch((err) => {
+      cachedAuthConfig = null;
+      throw err;
+    });
+  }
+  if (!signal) {
+    return cachedAuthConfig;
+  }
+  return new Promise<AuthConfig>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    cachedAuthConfig!.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+let commentLiveAvailability: Promise<boolean> | null = null;
+
+/**
+ * Whether the backend streams comment changes (PRISM_COMMENT_LIVE_ENABLED).
+ * Off, its socket closes immediately, so the client polls instead. A failed
+ * config read keeps the socket: the setting is on unless the backend says off.
+ */
+export function commentLiveAvailable(): Promise<boolean> {
+  commentLiveAvailability ??= fetchAuthConfig().then(
+    (config) => config.comment_live_enabled !== false,
+    () => {
+      // Not remembered: the next caller asks again.
+      commentLiveAvailability = null;
+      return true;
+    },
   );
+  return commentLiveAvailability;
 }
 
 export function fetchCurrentUser(signal?: AbortSignal) {

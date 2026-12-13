@@ -19,19 +19,18 @@ from typing import Any, Callable, Mapping, Optional
 from uuid import uuid4
 
 from app.core.config import Settings, settings as default_settings
+from app.core.b64url import b64_decode as _b64_decode, b64_encode as _b64_encode
 from app.services.trackers.connector_service import ConnectorNotFound, ConnectorService
 from app.services.trackers.errors import ProviderError
-from app.services.trackers.providers import host_kit
+from app.services.trackers.credential_sidecars import load_oauth_client, store_oauth_client
 from app.services.trackers.gitea_identity import GiteaIdentityAdapter, GiteaOAuthApp
 from app.services.trackers.github_identity import GitHubIdentityAdapter, GitHubOAuthApp
 from app.services.trackers.gitlab_identity import GitLabIdentityAdapter, GitLabOAuthApp
+from app.services.trackers.providers import host_kit
+from app.services.trackers.secrets import decrypt_secret, encrypt_secret
 
 OAuthApp = GitHubOAuthApp | GitLabOAuthApp | GiteaOAuthApp
 IdentityAdapter = GitHubIdentityAdapter | GitLabIdentityAdapter | GiteaIdentityAdapter
-
-
-from app.services.trackers.credential_sidecars import load_oauth_client, store_oauth_client
-from app.services.trackers.secrets import SecretStoreLocked, decrypt_secret, encrypt_secret
 
 STATE_TTL_SECONDS = 600
 TOKEN_FIELD = "user_oauth"
@@ -565,19 +564,6 @@ class IdentityService:
 
 def _token_context(identity_id: str) -> dict[str, str]:
     return {"record": identity_id, "field": TOKEN_FIELD}
-
-
-def _b64_encode(raw: bytes) -> str:
-    import base64
-
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _b64_decode(value: str) -> bytes:
-    import base64
-
-    pad = "=" * ((4 - len(value) % 4) % 4)
-    return base64.urlsafe_b64decode((value + pad).encode("ascii"))
 
 
 def _sign(encoded: str, settings: Settings) -> str:

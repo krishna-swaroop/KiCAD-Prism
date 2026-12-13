@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-kicad-transport"
 description = "Bounded native process transport for KiCad Monkey"
 version.workspace = true
@@ -20,3 +21,7 @@ prism-kicad-svg = { path = "../prism-kicad-svg" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

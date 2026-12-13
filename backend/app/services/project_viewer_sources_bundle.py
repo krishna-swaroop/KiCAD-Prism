@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import functools
 import posixpath
-from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 

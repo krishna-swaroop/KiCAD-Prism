@@ -13,8 +13,15 @@ pub(super) fn scan_form_spans_unsorted(
         ));
     }
     let mut scanner = FormScanner::new(selector, limits);
-    for token in Lexer::new(source) {
+    let mut lexer = Lexer::new(source);
+    while let Some(token) = lexer.next() {
         scanner.consume(token?)?;
+        if let Some((depth, allow_skip)) = scanner.can_fast_skip()
+            && allow_skip
+            && let Some(close_pos) = lexer.skip_balanced_list_body(depth, limits.max_depth)
+        {
+            scanner.close(close_pos)?;
+        }
     }
     scanner.finish()
 }
@@ -44,6 +51,18 @@ impl<'selector, 'source> FormScanner<'selector, 'source> {
             TokenKind::Right => self.close(token.position),
             _ => self.scalar(token),
         }
+    }
+
+    /// When the active frame will not scan children and is not a `teardrops`
+    /// block, return its current nesting depth so the lexer can fast-skip its
+    /// body directly to the matching `)`.
+    fn can_fast_skip(&self) -> Option<(usize, bool)> {
+        let frame = self.stack.last()?;
+        if frame.awaiting_head || frame.scan_children {
+            return None;
+        }
+        let allow = frame.head.as_deref() != Some("teardrops");
+        Some((self.stack.len(), allow))
     }
 
     fn open(&mut self, position: Position) -> Result<(), Error> {

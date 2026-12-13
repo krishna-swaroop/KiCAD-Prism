@@ -1,0 +1,555 @@
+{
+  "schema": "prism.sim.setup",
+  "version": "a0",
+  "name": "Power integrity, 3V3",
+  "bundle": {
+    "board_id": "main",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "materials": {
+    "slices": {
+      "main:copper.f": {
+        "conductor": {
+          "conductivity_s_per_m": 58000000.0,
+          "reference_temperature_c": 20,
+          "temperature_coefficient_per_k": 0.00393,
+          "source": "assumed"
+        }
+      }
+    }
+  },
+  "components": {
+    "main:R12": {
+      "source": "component-db",
+      "model": {
+        "kind": "shunt",
+        "revision_id": "rev-81",
+        "dc": {
+          "resistance_ohm": 0.01
+        }
+      }
+    },
+    "main:C4": {
+      "source": "ignored"
+    }
+  },
+  "rails": [
+    {
+      "id": "3v3",
+      "net": "main:+3V3",
+      "voltage_v": 3.3,
+      "tolerance_pct": 3
+    },
+    {
+      "id": "12v",
+      "net": "main:+12V",
+      "voltage_v": 12
+    }
+  ],
+  "terminals": [
+    {
+      "id": "vrm-out",
+      "positive": [
+        "main:U5.2"
+      ],
+      "reference": [
+        "main:U5.3"
+      ]
+    },
+    {
+      "id": "vrm-in",
+      "positive": [
+        "main:U5.1"
+      ],
+      "reference": [
+        "main:U5.3"
+      ]
+    },
+    {
+      "id": "mcu-vdd",
+      "positive": [
+        "main:U1.12",
+        "main:U1.30"
+      ],
+      "reference": [
+        "main:U1.13"
+      ]
+    },
+    {
+      "id": "tp3",
+      "positive": [
+        "main:TP3.1"
+      ],
+      "reference": []
+    }
+  ],
+  "sources": [
+    {
+      "id": "vrm",
+      "rail": "3v3",
+      "terminal": "vrm-out",
+      "component": "main:U5"
+    },
+    {
+      "id": "vin",
+      "rail": "12v",
+      "terminal": "vrm-in"
+    }
+  ],
+  "loads": [
+    {
+      "id": "mcu",
+      "rail": "3v3",
+      "terminal": "mcu-vdd",
+      "current_a": 0.35,
+      "distribution": "uniform",
+      "component": "main:U1"
+    }
+  ],
+  "converters": [],
+  "probes": [
+    {
+      "id": "tp3",
+      "terminal": "tp3"
+    }
+  ],
+  "analyses": [
+    {
+      "id": "dc",
+      "kind": "dc-drop",
+      "rails": [
+        "3v3"
+      ],
+      "settings": {
+        "mesh": {
+          "max_element_um": 250,
+          "refine_near_vias": true,
+          "accuracy_level": 2,
+          "budget_mode": "trial",
+          "representative_point": "cell-blend",
+          "adaptive": false
+        },
+        "vias": {
+          "plating_um": 25,
+          "classes": [
+            {
+              "id": "filled-microvia",
+              "match": {
+                "spans": [
+                  "blind"
+                ],
+                "max_layers": 2,
+                "filled": true
+              },
+              "fill": {
+                "kind": "conductive",
+                "conductivity_s_per_m": 58000000.0
+              }
+            },
+            {
+              "id": "through",
+              "match": {
+                "sources": [
+                  "via"
+                ],
+                "spans": [
+                  "through"
+                ],
+                "min_drill_um": 200
+              },
+              "plating_um": 20,
+              "fill": {
+                "kind": "non-conductive"
+              }
+            }
+          ]
+        },
+        "linear_solver": {
+          "method": "direct"
+        },
+        "outputs": {
+          "fields": [
+            "voltage",
+            "current-density"
+          ],
+          "via_currents": true
+        },
+        "engine_options": {
+          "dc-drop-ref": {
+            "debug_mesh": true
+          }
+        },
+        "terminals": {
+          "contact": "ideal-pad",
+          "source_pin_resistance_ohm": 1e-06
+        }
+      }
+    },
+    {
+      "id": "pdn",
+      "kind": "ac-pdn",
+      "rails": [
+        "3v3"
+      ],
+      "ports": [
+        "mcu",
+        "c4"
+      ],
+      "targets": [
+        "mcu-mask"
+      ],
+      "settings": {
+        "sweep": {
+          "f_min_hz": 1000.0,
+          "f_max_hz": 1000000000.0,
+          "points_per_decade": 60
+        },
+        "mesh": {
+          "adaptive": true,
+          "max_adaptive_passes": 3
+        },
+        "vias": {
+          "form": "auto"
+        },
+        "outputs": {
+          "s_parameters": {
+            "reference_impedance_ohm": 1.0
+          },
+          "touchstone": true,
+          "field_frequencies_hz": [
+            100000000.0
+          ],
+          "field_excitation_port": "mcu",
+          "fields": [
+            "gap-voltage",
+            "mode-shape"
+          ],
+          "sensitivity": true
+        }
+      }
+    },
+    {
+      "id": "decap",
+      "kind": "decoupling",
+      "rails": [
+        "3v3"
+      ],
+      "device_ports": [
+        "mcu"
+      ],
+      "vrm_ports": [
+        "vrm"
+      ],
+      "targets": [
+        "mcu-mask"
+      ],
+      "settings": {
+        "tier": "distributed",
+        "band": {
+          "f_min_hz": 1000.0,
+          "f_max_hz": 100000000.0
+        },
+        "candidates": {
+          "unpopulated": true,
+          "generated": {
+            "footprint": "Capacitor_SMD:C_0402_1005Metric",
+            "max_sites": 100
+          }
+        },
+        "optimiser": {
+          "objective": "min-cost",
+          "parts": [
+            {
+              "id": "c100n",
+              "part": "cdb:CAP-100N-0402",
+              "cost": 0.01
+            }
+          ],
+          "existing": "swappable",
+          "priority": [
+            "count",
+            "bom-lines"
+          ],
+          "annealing": {
+            "seed": 7
+          }
+        }
+      }
+    },
+    {
+      "id": "droop",
+      "kind": "pdn-transient",
+      "rails": [
+        "3v3"
+      ],
+      "ports": [
+        "mcu"
+      ],
+      "stimuli": [
+        "mcu-step",
+        "mcu-bounds"
+      ],
+      "settings": {
+        "macromodel": {
+          "max_order": 40
+        },
+        "output": {
+          "max_points": 20000,
+          "capacitor_currents": true
+        },
+        "worst_case": {
+          "lp_points": 4000
+        }
+      }
+    },
+    {
+      "id": "heat",
+      "kind": "thermal",
+      "heat_sources": [
+        {
+          "component": "main:U1",
+          "power_w": 1.2,
+          "compact_model": {
+            "kind": "two-resistor",
+            "theta_jc_k_per_w": 12,
+            "theta_jb_k_per_w": 20
+          }
+        },
+        {
+          "component": "main:U5",
+          "power_w": 0.4,
+          "compact_model": {
+            "kind": "pad-resolved",
+            "groups": [
+              {
+                "pads": [
+                  "main:U5.9"
+                ],
+                "theta_k_per_w": 6
+              }
+            ]
+          }
+        },
+        {
+          "component": "main:R12",
+          "power_w": 0.1
+        }
+      ],
+      "settings": {
+        "mesh": {
+          "source_power_fraction": 0.05,
+          "gradient_tolerance_k": 0.5
+        },
+        "nonlinear": {
+          "max_iterations": 30
+        }
+      }
+    },
+    {
+      "id": "et",
+      "kind": "electro-thermal",
+      "rails": [
+        "3v3"
+      ],
+      "heat_sources": [
+        {
+          "component": "main:U1",
+          "power_w": 1.2
+        }
+      ],
+      "settings": {
+        "thermal": {
+          "mesh": {
+            "source_power_fraction": 0.05,
+            "gradient_tolerance_k": 0.5
+          },
+          "nonlinear": {
+            "max_iterations": 30
+          }
+        },
+        "dc": {
+          "mesh": {
+            "accuracy_level": 4
+          }
+        },
+        "coupling": {
+          "mode": "two-way",
+          "max_iterations": 20
+        }
+      }
+    },
+    {
+      "id": "hot-loop",
+      "kind": "loop-inductance",
+      "loops": [
+        {
+          "id": "input",
+          "port": "c4",
+          "closures": [
+            {
+              "component": "main:Q1",
+              "kind": "short",
+              "pads": [
+                "2",
+                "3"
+              ]
+            },
+            {
+              "component": "main:L1",
+              "kind": "series-rl",
+              "r_ohm": 0.002,
+              "l_h": 1e-09
+            },
+            {
+              "component": "main:Q2",
+              "kind": "open"
+            }
+          ]
+        }
+      ],
+      "region": {
+        "nets": [
+          "main:+12V",
+          "main:GND"
+        ],
+        "margin_m": 0.005
+      },
+      "frequencies": {
+        "kind": "log",
+        "f_min_hz": 100000.0,
+        "f_max_hz": 100000000.0,
+        "points_per_decade": 5
+      },
+      "settings": {
+        "skin_refinement": true
+      }
+    }
+  ],
+  "ports": [
+    {
+      "id": "mcu",
+      "terminal": "mcu-vdd",
+      "grouping": "tie"
+    },
+    {
+      "id": "c4",
+      "positive": [
+        "main:C4.1"
+      ],
+      "reference": [
+        "main:C4.2"
+      ],
+      "grouping": "uniform"
+    },
+    {
+      "id": "vrm",
+      "terminal": "vrm-out",
+      "grouping": "tie"
+    }
+  ],
+  "targets": [
+    {
+      "id": "mcu-flat",
+      "port": "mcu",
+      "kind": "flat",
+      "z_ohm": 0.03,
+      "band": {
+        "f_min_hz": 1000.0,
+        "f_max_hz": 100000000.0
+      }
+    },
+    {
+      "id": "mcu-mask",
+      "port": "mcu",
+      "kind": "mask",
+      "points": [
+        {
+          "f_hz": 1000.0,
+          "z_ohm": 0.02
+        }
+      ]
+    }
+  ],
+  "stimuli": [
+    {
+      "id": "mcu-step",
+      "port": "mcu",
+      "kind": "step",
+      "i_initial_a": 0.1,
+      "i_final_a": 1.1,
+      "t_start_s": 1e-06,
+      "rise_time_s": 1e-09
+    },
+    {
+      "id": "mcu-burst",
+      "port": "mcu",
+      "kind": "pwl",
+      "points": [
+        {
+          "t_s": 0,
+          "i_a": 0.1
+        },
+        {
+          "t_s": 1e-08,
+          "i_a": 1.0
+        },
+        {
+          "t_s": 5e-08,
+          "i_a": 0.1
+        }
+      ]
+    },
+    {
+      "id": "mcu-bounds",
+      "port": "mcu",
+      "kind": "bounds",
+      "i_min_a": 0.1,
+      "i_max_a": 1.5,
+      "slew_a_per_s": 1000000000.0
+    }
+  ],
+  "thermal_environment": {
+    "medium": "air",
+    "ambient_c": 25,
+    "top": {
+      "convection": {
+        "kind": "natural",
+        "orientation": "vertical",
+        "up": "-y"
+      },
+      "emissivity": 0.9
+    },
+    "bottom": {
+      "convection": {
+        "kind": "forced",
+        "air_speed_m_per_s": 1.5,
+        "direction": "+x"
+      }
+    },
+    "edges": {
+      "convection": {
+        "kind": "none"
+      },
+      "emissivity": 0
+    },
+    "mounts": [
+      {
+        "id": "mh1",
+        "region": {
+          "pads": [
+            "main:H1.1"
+          ]
+        },
+        "temperature_c": 40,
+        "resistance_k_per_w": 2.5
+      }
+    ],
+    "attachments": [
+      {
+        "component": "main:U5",
+        "resistance_k_per_w": 8,
+        "sink_c": 40
+      }
+    ]
+  }
+}

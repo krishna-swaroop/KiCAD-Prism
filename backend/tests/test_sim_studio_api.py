@@ -63,7 +63,7 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         kinds = {entry["kind"]: entry["status"] for entry in response.json["entries"]}
         self.assertEqual(kinds["dc-drop"], "available")
-        self.assertEqual(kinds["ac-pdn"], "planned")
+        self.assertEqual(kinds["decoupling"], "planned")
 
 
 @requires_scratch_postgres("Simulation Studio API tests")
@@ -205,7 +205,7 @@ class SetupApiTest(unittest.TestCase):
         self.assertEqual(self.call("GET", f"{SETUPS}/nope/layout", user="viewer").status, 404)
 
     def test_unavailable_kind_is_refused(self) -> None:
-        response = self.call("POST", SETUPS, body={"kind": "ac-pdn", "name": "x"})
+        response = self.call("POST", SETUPS, body={"kind": "decoupling", "name": "x"})
         self.assertEqual((response.status, response.json["code"]), (422, "sim_kind_unavailable"))
 
 

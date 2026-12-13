@@ -1,6 +1,7 @@
 //! Bounded `.kicad_pro` JSON source model and exact owned writer.
 
 mod json_preflight;
+mod net_assignments;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -8,6 +9,7 @@ use std::fmt::{Display, Formatter};
 use std::io::{Read, Write};
 
 use json_preflight::preflight_json_structure;
+use net_assignments::net_assignments;
 
 /// Hard safety ceiling applied after the caller's project JSON depth limit.
 pub const PROJECT_MAX_JSON_DEPTH: usize = 512;
@@ -654,49 +656,6 @@ fn validate_promoted(document: &ProjectDocument) -> Result<(), ProjectError> {
     view.net_settings()?;
     view.board_design_settings()?;
     Ok(())
-}
-
-fn net_assignments(
-    settings: Option<&Map<String, Value>>,
-    limits: ProjectLimits,
-    budget: &mut StringBudget,
-) -> Result<Vec<(String, Vec<String>)>, ProjectError> {
-    let Some(values) = settings
-        .and_then(|value| value.get("netclass_assignments"))
-        .and_then(Value::as_object)
-    else {
-        return Ok(Vec::new());
-    };
-    check_count(
-        values.len(),
-        limits.max_netclass_assignments,
-        "netclass assignments",
-    )?;
-    let mut reference_count = 0usize;
-    let mut result = Vec::with_capacity(values.len());
-    for (name, classes) in values {
-        let classes = classes.as_array().map_or(&[][..], Vec::as_slice);
-        let mut typed = Vec::new();
-        for class in classes {
-            let class = project_string(class);
-            if class.is_empty() {
-                continue;
-            }
-            reference_count = reference_count
-                .checked_add(1)
-                .ok_or_else(|| limit_error("assignment reference count overflows"))?;
-            check_count(
-                reference_count,
-                limits.max_netclass_assignment_references,
-                "netclass assignment references",
-            )?;
-            budget.string(&class)?;
-            typed.push(class);
-        }
-        budget.string(name)?;
-        result.push((name.clone(), typed));
-    }
-    Ok(result)
 }
 
 fn net_patterns(

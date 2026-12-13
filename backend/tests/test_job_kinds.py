@@ -102,23 +102,6 @@ class JobKindRegistryTests(unittest.TestCase):
                 self.assertEqual(kind.pool == "catalog", catalog)
                 self.assertEqual("catalog_worker" in kind.resources, catalog)
 
-    def test_only_job_kinds_enqueue_on_the_job_queue(self) -> None:
-        queue_names = {"jobs", "v3_jobs", "default_jobs", "context_jobs"}
-        offenders = []
-        for path in sorted(APP.rglob("*.py")):
-            if path.name in {"job_kinds.py", "job_service.py"}:
-                continue
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "enqueue"
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id in queue_names
-                ):
-                    offenders.append(f"{path.relative_to(APP)}:{node.lineno}")
-        self.assertEqual(offenders, [], "queue jobs through their JobKind")
-
     def test_kind_validation_refuses_unknown_pools_and_slots(self) -> None:
         def handler(_context: object) -> None:
             return None

@@ -51,6 +51,8 @@ fn profiled_facts_and_design_json_preserve_public_results() {
             "components",
             "schematic_hierarchy",
             "nets",
+            "pinless_nets",
+            "schematic_buses",
             "compiled_schematic_graph",
             "net_classes",
             "net_name_to_classes",

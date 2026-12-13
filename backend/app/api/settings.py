@@ -359,7 +359,7 @@ async def forget_git_host_key(host: str):
 
 
 @router.get("/access/users", response_model=List[RoleAssignmentResponse])
-async def list_access_users():
+def list_access_users():
     credentialed = (
         set(password_credential_service.list_credentialed_emails())
         if settings.PASSWORD_AUTH_ENABLED
@@ -375,7 +375,7 @@ async def list_access_users():
 
 
 @router.put("/access/users/{email}", response_model=RoleAssignmentResponse)
-async def upsert_access_user(
+def upsert_access_user(
     email: str,
     request: UpsertRoleRequest,
     user: AuthenticatedUser = Depends(require_admin),
@@ -400,7 +400,7 @@ async def upsert_access_user(
     response_model_exclude_unset=True,
     summary="Withdraw an account's role and end its sessions",
 )
-async def delete_access_user(email: str, user: AuthenticatedUser = Depends(require_admin)):
+def delete_access_user(email: str, user: AuthenticatedUser = Depends(require_admin)):
     with value_errors_as(400):
         deleted = access_service.delete_user_role(email=email, updated_by=user.email)
 
@@ -426,7 +426,7 @@ async def delete_access_user(email: str, user: AuthenticatedUser = Depends(requi
     response_model_exclude_unset=True,
     summary="Set or reset a user's local password",
 )
-async def set_user_password(
+def set_user_password(
     email: str,
     request: SetPasswordRequest,
     user: AuthenticatedUser = Depends(require_admin),
@@ -463,7 +463,7 @@ async def set_user_password(
     response_model_exclude_unset=True,
     summary="Remove a user's local password",
 )
-async def delete_user_password(email: str, user: AuthenticatedUser = Depends(require_admin)):
+def delete_user_password(email: str, user: AuthenticatedUser = Depends(require_admin)):
     if not settings.PASSWORD_AUTH_ENABLED:
         raise HTTPException(status_code=400, detail="Password login is not enabled on this deployment")
     deleted = password_credential_service.delete_credential(email)

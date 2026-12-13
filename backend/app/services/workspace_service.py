@@ -303,6 +303,7 @@ class WorkspaceService:
         has_ibom: bool = False,
         prism_json_hash: Optional[str] = None,
         project_id: Optional[str] = None,
+        import_branch: Optional[str] = None,
     ) -> str:
         """Register a project, minting an id unless the caller already has one.
 
@@ -319,14 +320,14 @@ class WorkspaceService:
                     project_file_rel,
                     schematic_rel,pcb_rel,thumbnail_rel,thumbnail_source,thumbnail_digest,
                     thumbnail_media_type,thumbnail_size_bytes,jobset_rel,
-                    has_3d_model,has_ibom,registered_at,last_modified,prism_json_hash)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    has_3d_model,has_ibom,registered_at,last_modified,prism_json_hash,import_branch)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     project_id, repo_id, name, display_name, description, relative_path, folder_id,
                     project_file_rel,
                     schematic_rel, pcb_rel, thumbnail_rel, thumbnail_source, thumbnail_digest,
                     thumbnail_media_type, thumbnail_size_bytes, jobset_rel,
-                    has_3d_model, has_ibom, now, now, prism_json_hash,
+                    has_3d_model, has_ibom, now, now, prism_json_hash, import_branch,
                 ),
             )
             conn.commit()
@@ -404,6 +405,13 @@ class WorkspaceService:
             ).fetchone()
         return self._project_row_to_dict(row) if row else None
 
+    def get_project_counts_by_repo(self) -> Dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT repo_id, COUNT(*) AS project_count FROM ws_projects GROUP BY repo_id"
+            ).fetchall()
+        return {str(r["repo_id"]): int(r["project_count"]) for r in rows}
+
     def get_projects_by_repo(self, repo_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -421,7 +429,7 @@ class WorkspaceService:
             return False
         allowed = {
             "name", "display_name", "description", "folder_id",
-            "project_file_rel",
+            "project_file_rel", "import_branch",
             "schematic_rel", "pcb_rel", "thumbnail_rel", "jobset_rel",
             "thumbnail_source", "thumbnail_digest", "thumbnail_media_type",
             "thumbnail_size_bytes",
@@ -834,7 +842,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         return {"id": folder_id, "name": name, "parent_id": parent_id, "visibility_mode": visibility_mode,
                 "allowed_roles": allowed_roles or [], "created_at": now, "updated_at": now}
 
@@ -885,7 +893,7 @@ class WorkspaceService:
             except Exception as error:
                 if getattr(error, "sqlstate", None) != "23505":
                     raise
-                raise ValueError("A folder with this name already exists in this location")
+                raise ValueError("A folder with this name already exists in this location") from error
         folder["name"] = target_name
         folder["parent_id"] = target_parent
         folder["updated_at"] = now

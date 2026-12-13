@@ -16,7 +16,7 @@ always serializes to the same bytes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Iterable, Literal, Sequence
 
 from app.release_studio.documents.fonts import (

@@ -1,0 +1,202 @@
+{
+ "schema": "prism.sim.setup",
+ "version": "a0",
+ "name": "3V3 impedance check",
+ "bundle": {
+  "board_id": "main",
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ "materials": {
+  "slices": {
+   "main:copper.f": {
+    "conductor": {
+     "conductivity_s_per_m": 58000000.0,
+     "reference_temperature_c": 20,
+     "temperature_coefficient_per_k": 0.00393,
+     "source": "assumed"
+    }
+   }
+  }
+ },
+ "components": {
+  "main:C4": {
+   "source": "component-db",
+   "model": {
+    "kind": "capacitor",
+    "ac": {
+     "kind": "rlc",
+     "capacitance_f": 1e-07,
+     "esr_ohm": 0.01,
+     "esl_h": 4e-10
+    },
+    "derating": {
+     "dc_bias": [
+      {
+       "v": 0,
+       "c_ratio": 1.0
+      },
+      {
+       "v": 3.3,
+       "c_ratio": 0.55
+      }
+     ],
+     "temperature": [
+      {
+       "t_c": 25,
+       "c_ratio": 1.0
+      },
+      {
+       "t_c": 85,
+       "c_ratio": 0.9
+      }
+     ]
+    }
+   }
+  },
+  "main:C5": {
+   "source": "override",
+   "model": {
+    "kind": "capacitor",
+    "file_sha256": {
+     "c5.s2p": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "ac": {
+     "kind": "touchstone",
+     "file": "c5.s2p",
+     "mount": "shunt-through"
+    }
+   }
+  },
+  "main:U5": {
+   "source": "override",
+   "model": {
+    "kind": "regulator",
+    "ac": {
+     "kind": "vrm",
+     "phases": [
+      {
+       "percent": 100,
+       "r0_ohm": 0.0005,
+       "l_out_h": 4e-08,
+       "r_flat_ohm": 0.001,
+       "l_skew_h": 8e-09
+      }
+     ]
+    }
+   }
+  }
+ },
+ "rails": [
+  {
+   "id": "3v3",
+   "net": "main:+3V3",
+   "voltage_v": 3.3,
+   "tolerance_pct": 3
+  },
+  {
+   "id": "12v",
+   "net": "main:+12V",
+   "voltage_v": 12
+  }
+ ],
+ "terminals": [
+  {
+   "id": "vrm-out",
+   "positive": [
+    "main:U5.2"
+   ],
+   "reference": [
+    "main:U5.3"
+   ]
+  },
+  {
+   "id": "vrm-in",
+   "positive": [
+    "main:U5.1"
+   ],
+   "reference": [
+    "main:U5.3"
+   ]
+  },
+  {
+   "id": "mcu-vdd",
+   "positive": [
+    "main:U1.12",
+    "main:U1.30"
+   ],
+   "reference": [
+    "main:U1.13"
+   ]
+  },
+  {
+   "id": "tp3",
+   "positive": [
+    "main:TP3.1"
+   ],
+   "reference": []
+  }
+ ],
+ "sources": [
+  {
+   "id": "vrm",
+   "rail": "3v3",
+   "terminal": "vrm-out",
+   "component": "main:U5"
+  },
+  {
+   "id": "vin",
+   "rail": "12v",
+   "terminal": "vrm-in"
+  }
+ ],
+ "loads": [
+  {
+   "id": "mcu",
+   "rail": "3v3",
+   "terminal": "mcu-vdd",
+   "current_a": 0.35,
+   "distribution": "uniform",
+   "component": "main:U1"
+  }
+ ],
+ "converters": [],
+ "probes": [
+  {
+   "id": "tp3",
+   "terminal": "tp3"
+  }
+ ],
+ "analyses": [
+  {
+   "id": "z",
+   "kind": "pi-ac",
+   "rails": [
+    "3v3"
+   ],
+   "loads": [],
+   "vrm": "U5",
+   "probes": [
+    "TP3"
+   ],
+   "settings": {
+    "f_min_hz": 30000.0,
+    "f_max_hz": 2000000000.0,
+    "points": 160,
+    "derate": true,
+    "board_temperature_c": 25
+   }
+  }
+ ],
+ "targets": [
+  {
+   "kind": "flat",
+   "id": "mcu-z",
+   "port": "mcu",
+   "z_ohm": 0.03,
+   "band": {
+    "f_min_hz": 10000.0,
+    "f_max_hz": 100000000.0
+   }
+  }
+ ]
+}

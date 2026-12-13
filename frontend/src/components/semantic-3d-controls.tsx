@@ -3,6 +3,7 @@ import { Box } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
 import {
     Select,
     SelectContent,
@@ -146,9 +147,11 @@ export function Semantic3dControls({
                         <div className="p-2">
                             <PcbLayerList
                                 layers={layers}
-                                onToggleVisibility={(name, visible) => {
-                                    const id = layerIdByName.get(name);
-                                    if (id !== undefined) viewer?.setLayerVisible?.(id, visible);
+                                onToggleVisibility={(names, visible) => {
+                                    for (const name of names) {
+                                        const id = layerIdByName.get(name);
+                                        if (id !== undefined) viewer?.setLayerVisible?.(id, visible);
+                                    }
                                 }}
                             />
                             {!layers.length && (
@@ -179,6 +182,15 @@ export function Semantic3dControls({
                             label="Realistic colours"
                             checked={viewState?.realisticColors ?? true}
                             onChange={(checked) => viewer?.setRealisticColors?.(checked)}
+                        />
+                        <Separator />
+                        <RailSlider
+                            label="Pan & orbit sensitivity"
+                            value={viewState?.navigationSensitivity ?? 0.65}
+                            min={0.2}
+                            max={2}
+                            step={0.05}
+                            onChange={(value) => viewer?.setNavigationSensitivity?.(value)}
                         />
                     </div>
                 </ScrollArea>

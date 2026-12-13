@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Mapping, Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from app.core.config import settings as default_settings
@@ -28,9 +28,19 @@ from app.services.trackers.connector_runtime import (
     decrypt_material,
 )
 from app.services.trackers.errors import ProviderError
-from app.services.trackers.providers import host_kit, host_kits, is_issue_provider, issue_adapter_for, kit_for
+from app.services.trackers.providers import (
+    effective_provider,
+    host_kit,
+    host_kits,
+    is_issue_connector,
+    is_issue_provider,
+    issue_adapter_for,
+    kit_for,
+)
 from app.services.trackers.secrets import encrypt_secret
 from app.services.trackers.store import TrackerStore
+from app.services.trackers._shared import qual_checked as _qual
+from app.services.trackers.health import iso8601_duration as _iso8601_duration
 
 BOOTSTRAP_ENV_FIELDS = ("GITHUB_TOKEN",)
 # Hosts and their instance kinds come from ``providers`` (one kit each). Hosts
@@ -43,30 +53,6 @@ ALLOWED_INSTANCE_KINDS = set().union(*INSTANCE_KINDS_BY_PROVIDER.values())
 
 class ConnectorNotFound(KeyError):
     """No connector row for this id."""
-
-
-def _qual(schema: str, table: str) -> str:
-    if not schema.replace("_", "").isalnum():
-        raise ValueError("invalid schema name")
-    return f'"{schema}".{table}'
-
-
-def _iso8601_duration(delta: timedelta) -> str:
-    total = max(0, int(delta.total_seconds()))
-    if total < 60:
-        return f"PT{total}S"
-    minutes, seconds = divmod(total, 60)
-    if minutes < 60:
-        return f"PT{minutes}M" if seconds == 0 else f"PT{minutes}M{seconds}S"
-    hours, minutes = divmod(minutes, 60)
-    if seconds == 0 and minutes == 0:
-        return f"PT{hours}H"
-    parts = f"{hours}H"
-    if minutes:
-        parts += f"{minutes}M"
-    if seconds:
-        parts += f"{seconds}S"
-    return f"PT{parts}"
 
 
 class ConnectorService:
@@ -178,8 +164,14 @@ class ConnectorService:
         self._validate_identity(provider, instance_kind, base_url)
         cid = (connector_id or f"cn_{uuid4().hex[:12]}").strip()
         envelope = None
-        if credentials and is_issue_provider(provider) and kit_for(provider).has_credentials(credentials):
-            envelope = self._encrypt(provider, cid, credentials)
+        if credentials:
+            self._reject_disallowed_bot_credentials(provider, instance_kind, credentials)
+        if (
+            credentials
+            and is_issue_provider(provider, instance_kind=instance_kind)
+            and kit_for(provider, instance_kind=instance_kind).has_credentials(credentials)
+        ):
+            envelope = self._encrypt(provider, cid, credentials, instance_kind=instance_kind)
         with self.connection() as conn:
             store = TrackerStore(conn)
             if connector_id:
@@ -230,10 +222,21 @@ class ConnectorService:
             kind = instance_kind if instance_kind is not None else str(current["instance_kind"])
             url = base_url if base_url is not None else str(current.get("base_url") or "")
             self._validate_identity(str(current["provider"]), kind, url)
+            if current["provider"] == "gitea" and current["instance_kind"] == "forgejo" and kind != "forgejo":
+                raise ProviderError(
+                    "invalid_request",
+                    "A Forgejo connection cannot be downgraded. Remove the unused connection to start over.",
+                )
             envelope = None
-            if credentials and is_issue_provider(str(current["provider"])):
+            if credentials:
+                self._reject_disallowed_bot_credentials(str(current["provider"]), kind, credentials)
+            if credentials and is_issue_provider(str(current["provider"]), instance_kind=kind):
                 envelope = self._merge_envelope(
-                    str(current["provider"]), connector_id, credentials, envelope_row["credential_envelope"]
+                    str(current["provider"]),
+                    connector_id,
+                    credentials,
+                    envelope_row["credential_envelope"],
+                    instance_kind=kind,
                 )
             if credentials:
                 self._apply_credential_sidecars(conn, connector_id, credentials)
@@ -250,7 +253,17 @@ class ConnectorService:
                 or kind != str(current["instance_kind"])
                 or url != str(current.get("base_url") or "")
             )
-            if installation_changed:
+            if (
+                not is_issue_provider(str(current["provider"]), instance_kind=kind)
+                and current.get("paused_reason") == "revoked"
+                and oauth_client_configured(conn, connector_id)
+            ):
+                # Revocation erased the OAuth sidecar. A newly saved app restores linking.
+                conn.execute(
+                    "UPDATE tracker_connectors SET paused = FALSE, paused_reason = NULL WHERE id = %s",
+                    (connector_id,),
+                )
+            elif installation_changed:
                 # The old probe says nothing about new credentials or an API
                 # endpoint. Require a new test before allowing writes.
                 conn.execute(
@@ -434,7 +447,8 @@ class ConnectorService:
     def require_issue_capable(self, conn: Any, connector_id: str) -> None:
         """Issue publication, tests and repository pickers need an issue-capable provider."""
 
-        kit_for(str(self._require(conn, connector_id)["provider"]))
+        row = self._require(conn, connector_id)
+        kit_for(str(row["provider"]), instance_kind=str(row.get("instance_kind") or ""))
 
     def test_connection(self, connector_id: str, *, actor_user_id: str) -> dict[str, Any]:
         # Never hold a database connection open during a provider request.
@@ -465,7 +479,10 @@ class ConnectorService:
             writes = bool(probe.get("writesEnabled"))
             bot = probe.get("bot") or {}
             paused_reason = probe.get("pausedReason")
-            if not writes:
+            connected = not paused_reason and (writes or (
+                probe.get("destinationCheckRequired") is True and probe.get("ok") is True and bool(bot.get("id"))
+            ))
+            if not connected:
                 conn.execute(
                     """
                     UPDATE tracker_connectors
@@ -507,12 +524,12 @@ class ConnectorService:
                 action="connector.test",
                 actor_user_id=actor_user_id,
                 connector_id=connector_id,
-                detail={"ok": writes, "pausedReason": paused_reason, "writesEnabled": writes},
+                detail={"ok": connected, "pausedReason": paused_reason, "writesEnabled": writes},
             )
             conn.commit()
             public = self._public(TrackerStore(conn).get_connector(connector_id), conn)
             public["test"] = {
-                "ok": writes,
+                "ok": connected,
                 "writesEnabled": writes,
                 "pausedReason": paused_reason,
                 "visibility": probe.get("visibility"),
@@ -530,12 +547,16 @@ class ConnectorService:
                 raise ProviderError("auth_lost", "Connector has no installation credentials.")
         if self._repository_lister is not None:
             return self._repository_lister(row, material)
-        return kit_for(str(row["provider"])).list_repositories(row, material)
+        return kit_for(str(row["provider"]), instance_kind=str(row.get("instance_kind") or "")).list_repositories(
+            row, material
+        )
 
     def _run_test(self, row: Mapping[str, Any], material: Mapping[str, str]) -> dict[str, Any]:
         if self._tester is not None:
             return self._tester(row, material)
-        return kit_for(str(row["provider"])).test_connection(row, material)
+        return kit_for(str(row["provider"]), instance_kind=str(row.get("instance_kind") or "")).test_connection(
+            row, material
+        )
 
     def _installation_material(
         self, conn: Any, connector_id: str
@@ -550,8 +571,25 @@ class ConnectorService:
             return row, None, None
         return row, blob, decrypt_material(connector_id, blob, settings=self.settings)
 
-    def _encrypt(self, provider: str, connector_id: str, credentials: Mapping[str, str]) -> str:
-        kit = kit_for(provider)
+    def _reject_disallowed_bot_credentials(
+        self, provider: str, instance_kind: str, credentials: Mapping[str, Any]
+    ) -> None:
+        if is_issue_provider(provider, instance_kind=instance_kind):
+            return
+        host = host_kit(provider)
+        if host.issues is not None and host.issues.has_credentials(credentials):
+            # Trigger the canonical capability_missing error for linking-only instances.
+            kit_for(provider, instance_kind=instance_kind)
+
+    def _encrypt(
+        self,
+        provider: str,
+        connector_id: str,
+        credentials: Mapping[str, str],
+        *,
+        instance_kind: str | None = None,
+    ) -> str:
+        kit = kit_for(provider, instance_kind=instance_kind)
         payload = kit.credential_payload(credentials)
         kit.require_complete(payload)
         if self._uses_env_bootstrap(payload):
@@ -564,10 +602,12 @@ class ConnectorService:
         connector_id: str,
         credentials: Mapping[str, str],
         existing_blob: str | None,
+        *,
+        instance_kind: str | None = None,
     ) -> str | None:
         """Rotate only the envelope fields the admin filled in; keep the rest."""
 
-        kit = kit_for(provider)
+        kit = kit_for(provider, instance_kind=instance_kind)
         if not kit.has_credentials(credentials):
             return None
         payload = kit.credential_payload(credentials)
@@ -577,7 +617,7 @@ class ConnectorService:
                 if payload[key]:
                     merged[key] = payload[key]
             payload = merged
-        return self._encrypt(provider, connector_id, payload)
+        return self._encrypt(provider, connector_id, payload, instance_kind=instance_kind)
 
     def _apply_credential_sidecars(self, conn: Any, connector_id: str, credentials: Mapping[str, str]) -> None:
         webhook_secret = str(credentials.get("webhookSecret") or credentials.get("webhook_secret") or "").strip()
@@ -680,13 +720,16 @@ class ConnectorService:
             },
             "credentialConfigured": bool(row.get("credentialConfigured")),
             "webhookConfigured": webhook_configured(conn, str(row["id"])),
-            "webhookUrl": self.webhook_url(str(row["id"]), provider=str(row["provider"])),
+            "webhookUrl": self.webhook_url(
+                str(row["id"]),
+                provider=effective_provider(str(row["provider"]), str(row.get("instance_kind") or "")),
+            ),
             "oauthClientConfigured": oauth_client_configured(conn, str(row["id"])),
             "writesEnabled": status == "ready",
             "auditCount": int((audit_count or {}).get("n") or 0),
             "host": connector_host(row),
             "capabilities": {
-                "issues": is_issue_provider(str(row["provider"])),
+                "issues": is_issue_connector(row),
                 "accountLinking": oauth_client_configured(conn, str(row["id"])),
             },
         }

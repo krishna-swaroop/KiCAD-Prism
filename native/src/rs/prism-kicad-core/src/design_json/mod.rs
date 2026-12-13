@@ -125,12 +125,21 @@ fn build_kicad_design_facts_internal<'index>(
         })?;
     let project_parse_ns = elapsed_ns(project_started);
     let project_view = project.as_ref().map(ProjectDocument::view);
-    let graph_started = profile.then(std::time::Instant::now);
-    let graph = build_compiled_schematic_graph(index, graph_limits)?;
-    let compiled_graph_ns = elapsed_ns(graph_started);
-    let netlist_started = profile.then(std::time::Instant::now);
-    let netlist = build_kicad_netlist(index, project_view, netlist_limits)?;
-    let netlist_ns = elapsed_ns(netlist_started);
+    let ((graph, compiled_graph_ns), (netlist, netlist_ns)) =
+        crate::board_materialization::parallel::join(
+            || {
+                let started = profile.then(std::time::Instant::now);
+                let graph = build_compiled_schematic_graph(index, graph_limits);
+                (graph, elapsed_ns(started))
+            },
+            || {
+                let started = profile.then(std::time::Instant::now);
+                let netlist = build_kicad_netlist(index, project_view, netlist_limits);
+                (netlist, elapsed_ns(started))
+            },
+        );
+    let graph = graph?;
+    let netlist = netlist?;
     Ok((
         KiCadDesignFacts {
             index,
@@ -356,7 +365,12 @@ pub fn build_kicad_design_semantic_inputs(
     let mut netlist_json = build_kicad_netlist_json(netlist, KiCadNetlistJsonMetadata::default());
     let components = components::components_json(netlist, &netlist_json);
     let nets = netlist_json["nets"].take();
-    Ok(json!({"components": components, "nets": nets}))
+    Ok(json!({
+        "components": components,
+        "nets": nets,
+        "pinless_nets": netlist_json["pinless_nets"].take(),
+        "schematic_buses": netlist_json["schematic_buses"].take(),
+    }))
 }
 
 #[allow(
@@ -684,6 +698,8 @@ fn assemble_design_json<S: DesignJsonSink>(
         hierarchy::schematic_hierarchy_json(index, paths),
     )?;
     let kept_nets = sink.add_kept("nets", netlist_json["nets"].take())?;
+    let kept_pinless = sink.add_kept("pinless_nets", netlist_json["pinless_nets"].take())?;
+    let kept_buses = sink.add_kept("schematic_buses", netlist_json["schematic_buses"].take())?;
     record_profile(
         &mut profile,
         |profile| &mut profile.hierarchy_and_nets_ns,
@@ -716,10 +732,19 @@ fn assemble_design_json<S: DesignJsonSink>(
         |profile| &mut profile.classes_and_indexes_ns,
         indexes_started,
     );
-    Ok(match (kept_components, kept_nets) {
-        (Some(components), Some(nets)) => Some(json!({"components": components, "nets": nets})),
-        _ => None,
-    })
+    Ok(
+        match (kept_components, kept_nets, kept_pinless, kept_buses) {
+            (Some(components), Some(nets), Some(pinless_nets), Some(schematic_buses)) => {
+                Some(json!({
+                    "components": components,
+                    "nets": nets,
+                    "pinless_nets": pinless_nets,
+                    "schematic_buses": schematic_buses,
+                }))
+            }
+            _ => None,
+        },
+    )
 }
 
 fn validate_facts_binding(

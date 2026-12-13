@@ -135,9 +135,30 @@ WEBHOOK_SECRET = "webhook-secret-fixture-tr45"
 class AdversarialPostgresSuite(unittest.TestCase):
     """Every F5–F8 scenario runs against a disposable schema + shared forge."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        from app.services.comments_schema_migrations import COMMENTS_LEDGER
+        from support.postgres import open_scratch_schema, tracker_tables
+
+        cls._schema_cm = open_scratch_schema("tr45", ledgers=(COMMENTS_LEDGER,), then=(tracker_tables,))
+        cls._shared_scratch = cls._schema_cm.__enter__()
+        rows = cls._shared_scratch.conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = %s AND tablename NOT LIKE '%%schema_migrations%%'",
+            (cls._shared_scratch.name,),
+        ).fetchall()
+        cls._tables = [str(r["tablename"]) for r in rows]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._schema_cm.__exit__(None, None, None)
+
     def setUp(self) -> None:
-        self.scratch = tracker_schema(self, "tr45")
+        self.scratch = self._shared_scratch
+        self.scratch.reset_path()
         self.conn = self.scratch.conn
+        if self._tables:
+            quoted = ", ".join(f'"{self.scratch.name}"."{t}"' for t in self._tables)
+            self.conn.execute(f"TRUNCATE {quoted} RESTART IDENTITY CASCADE")
         self.store = TrackerStore(self.conn)
         self.ops = OpStore(self.conn)
         self.inbox = InboxStore(self.conn)
@@ -558,6 +579,35 @@ class AdversarialPostgresSuite(unittest.TestCase):
         execute_claimed_op({**self.ops.get(OP_CREATE), "dispatch": RECOVERY_DISPATCH})
         self.assertEqual(self.ops.get(OP_CREATE)["state"], "confirmed")
         self.assertEqual(len(self.forge.create_calls), 0)
+
+    def test_unrelated_issue_event_leaves_a_pending_create_alone(self) -> None:
+        # A webhook for another issue in the same repository must not apply its
+        # state to a thread whose issue has not been confirmed yet.
+        self._seed_pending_create()
+        claimed = self.ops.claim("worker-a")
+        self.ops.mark_sent(OP_CREATE, int(claimed["fence"]))
+        other = self.forge.seed_issue(external_id="555", number=555, body="Unrelated", state="closed")
+        hint = self.inbox.enqueue(
+            connector_id=CONNECTOR,
+            delivery_id=f"del_{uuid.uuid4().hex[:8]}",
+            hints=[{"objectKind": "issue", "remoteContainerId": CONTAINER, "externalId": "555", "event": "closed"}],
+        )["hints"][0]
+        result = fetch_then_apply_hint(
+            self.conn,
+            hint,
+            fetcher=CallableFetcher(issue=lambda *_a: other),
+            inbox=self.inbox,
+            ops=self.ops,
+            store=self.store,
+            bot_user_id=BOT_ID,
+            bot_login=BOT_LOGIN,
+        )
+        self.conn.commit()
+        self.assertEqual(result.outcome, "ignored_marker")
+        self.assertEqual(result.detail["threadCount"], 0)
+        self.assertEqual(self.ops.get(OP_CREATE)["state"], "sent")
+        status = self.conn.execute("SELECT status FROM comments WHERE id = %s", (COMMENT_ID,)).fetchone()
+        self.assertEqual(status["status"], "OPEN")
 
     def test_f5_reply_recovery(self) -> None:
         self._record("F5.reply_recovery")

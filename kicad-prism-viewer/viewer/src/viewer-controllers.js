@@ -157,15 +157,15 @@ export function normalizeEmphasisSets(sets) {
   });
 }
 
-/** Host state the controller replays onto each mount: the last selection and GPU budget. */
+/** Host state the controller replays onto each mount: the last selection, GPU budget and navigation sensitivity. */
 export function createSharedState() {
-  return { selection: null, gpuBudget: null };
+  return { selection: null, gpuBudget: null, navigationSensitivity: null };
 }
 
 /** The view members every mount has; the element sends them to its mounted controller. */
 export const COMMON_MEMBERS = Object.freeze([
   "setSelection", "resize", "getViewState", "setLayerVisible", "applyLayerPreset", "setShowBoard",
-  "setShowComponents", "setShowPlaceholders", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "showNetLayers",
+  "setShowComponents", "setShowPlaceholders", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
   "setNetIsolation", "setStatsOverlay", "getStats", "setLodOverride", "setGpuBudget", "pickAt",
   "projectComponent", "projectPoint",
 ]);
@@ -177,9 +177,20 @@ class ModeController {
     this.shared = shared;
   }
 
-  /** The mounted scene, or null between mounts. */
-  get port() {
+  /** The mounted scene even when it no longer drives the page-wide session (see `port`). */
+  get attachedPort() {
     return this.#port;
+  }
+
+  /**
+   * The mounted scene while it still drives the page-wide session, else null.
+   * Another element's mount disposes this scene without telling this
+   * controller; forwarding host state into its dead port would write into the
+   * module-global board the other element now owns.
+   */
+  get port() {
+    const port = this.#port;
+    return port?.isCurrent?.() === false ? null : port;
   }
 
   /** Drive a freshly mounted scene and replay the host's state onto it. */
@@ -205,7 +216,7 @@ class ModeController {
 
   setSelection(selection) {
     this.shared.selection = selection || null;
-    const port = this.#port;
+    const port = this.port;
     // The viewer's own selection echoed back is already shown.
     if (port?.takeEcho?.(this.shared.selection)) return;
     if (port) port.quietly(() => this.applySelection(port, this.shared.selection));
@@ -213,81 +224,86 @@ class ModeController {
 
   setGpuBudget(bytes) {
     this.shared.gpuBudget = bytes;
-    this.#port?.setGpuBudget(gpuBudgetBytes(bytes));
+    this.port?.setGpuBudget(gpuBudgetBytes(bytes));
   }
 
   resize() {
-    this.#port?.resize();
+    this.port?.resize();
   }
 
   /** The host-rendered 3D controls' state; null until mounted. */
   getViewState() {
-    return this.#port?.getViewState() ?? null;
+    return this.port?.getViewState() ?? null;
   }
 
   setLayerVisible(layerId, visible, placement = null) {
-    this.#port?.setLayerVisible(layerId, visible, placement);
+    this.port?.setLayerVisible(layerId, visible, placement);
   }
 
   applyLayerPreset(preset, placement = null) {
-    this.#port?.applyLayerPreset(preset, placement);
+    this.port?.applyLayerPreset(preset, placement);
   }
 
   setShowBoard(visible) {
-    this.#port?.setShowBoard(visible);
+    this.port?.setShowBoard(visible);
   }
 
   setShowComponents(visible) {
-    this.#port?.setShowComponents(visible);
+    this.port?.setShowComponents(visible);
   }
 
   setShowPlaceholders(visible) {
-    this.#port?.setShowPlaceholders(visible);
+    this.port?.setShowPlaceholders(visible);
   }
 
   setRealisticColors(enabled) {
-    this.#port?.setRealisticColors(enabled);
+    this.port?.setRealisticColors(enabled);
   }
 
   setBoardLayerVisible(role, side, visible) {
-    this.#port?.setBoardLayerVisible(role, side, visible);
+    this.port?.setBoardLayerVisible(role, side, visible);
   }
 
   setSeparation(value, placement = null) {
-    this.#port?.setSeparation(value, placement);
+    this.port?.setSeparation(value, placement);
+  }
+
+  setNavigationSensitivity(value) {
+    this.shared.navigationSensitivity = value;
+    this.port?.setNavigationSensitivity(value);
   }
 
   showNetLayers() {
-    this.#port?.showNetLayers();
+    this.port?.showNetLayers();
   }
 
   setNetIsolation(enabled) {
-    this.#port?.setNetIsolation(enabled);
+    this.port?.setNetIsolation(enabled);
   }
 
   setStatsOverlay(visible) {
-    this.#port?.setStatsOverlay(visible);
+    this.port?.setStatsOverlay(visible);
   }
 
   getStats() {
-    return this.#port?.stats() ?? null;
+    return this.port?.stats() ?? null;
   }
 
   setLodOverride(lod) {
-    this.#port?.setLodOverride(lod);
+    this.port?.setLodOverride(lod);
   }
 
   /** What is under a client point, without selecting it; resolves null before mount. */
   pickAt(clientX, clientY) {
-    return Promise.resolve(this.#port?.pickAt(clientX, clientY) ?? null);
+    return Promise.resolve(this.port?.pickAt(clientX, clientY) ?? null);
   }
 
   projectComponent(reference, occurrenceKey) {
-    return this.#port?.projectComponent(reference, occurrenceKey) ?? null;
+    return this.port?.projectComponent(reference, occurrenceKey) ?? null;
   }
 
   projectPoint(point, occurrenceKey) {
-    return this.#port?.projectPoint(point, occurrenceKey) ?? null;
+    return this.port?.projectPoint(point, occurrenceKey) ?? null;
   }
 }
 
@@ -297,6 +313,9 @@ export const BOARD_MEMBERS = Object.freeze([
   "renderInset", "insetReady", "insetSurfaceZ", "releaseInset", "insetTarget", "projectInset",
   "onSceneChange", "insetStats", "insetSettings", "gpuIdle",
   "loadAnalyticPack", "setAnalyticOverlay", "setAnalyticVectors", "setAnalyticStyle", "analyticColormaps", "setAnalyticRelief", "setClickSelect", "analyticProbe", "analyticAt", "analyticStats", "unloadAnalyticPack",
+  "loadMeshPack", "meshPacks", "setMeshPack", "setMeshStyle", "setMeshSelection", "meshElement", "meshElementAt",
+  "meshWorst", "frameMeshElement", "meshMarkers", "meshStats", "unloadMeshPack",
+  "cameraState", "setCameraState",
 ]);
 
 /**
@@ -314,6 +333,9 @@ export class BoardModeController extends ModeController {
   #analytic = null;
   #clickSelect = true;
   #relief = null;
+  // Mesh packs (spec 11) by key, the shown one, the style and the selected element: replayed like the analytic pack.
+  #meshPacks = new Map();
+  #mesh = { shown: null, style: null, selection: null };
 
   attach(port, { workspace = "pcb" } = {}) {
     this.#workspace = workspace;
@@ -327,10 +349,12 @@ export class BoardModeController extends ModeController {
     // The hidden set is view state that outlives a reload.
     if (this.#hiddenComponents) port.setHiddenComponents(this.#hiddenComponents);
     if (this.shared.gpuBudget != null) port.setGpuBudget(gpuBudgetBytes(this.shared.gpuBudget));
+    if (this.shared.navigationSensitivity != null) port.setNavigationSensitivity(this.shared.navigationSensitivity);
     // A fresh viewer is already unselected: no redundant clear while it sets up its first frame.
     if (this.shared.selection) port.quietly(() => this.applySelection(port, this.shared.selection));
     if (this.#highlightedNets.length) this.#applyHighlightedNets(port, this.#highlightedNets);
     if (this.#analytic) void this.#replayAnalytic(port, this.#analytic);
+    if (this.#meshPacks.size) void this.#replayMesh(port);
     if (!this.#clickSelect) port.setClickSelect(false);
   }
 
@@ -340,6 +364,14 @@ export class BoardModeController extends ModeController {
     if (this.#relief) port.setAnalyticRelief(this.#relief);
     if (analytic.style) port.setAnalyticStyle(analytic.style);
     if (analytic.vectors) port.setAnalyticVectors(analytic.vectors);
+  }
+
+  async #replayMesh(port) {
+    for (const [key, bytes] of this.#meshPacks) await port.loadMeshPack(bytes, { key });
+    if (this.port !== port) return;
+    if (this.#mesh.style) port.setMeshStyle(this.#mesh.style);
+    if (this.#mesh.shown != null) port.setMeshPack(this.#mesh.shown);
+    if (this.#mesh.selection != null) port.setMeshSelection(this.#mesh.selection);
   }
 
   release() {
@@ -496,6 +528,84 @@ export class BoardModeController extends ModeController {
     this.#analytic = null;
     this.port?.unloadAnalyticPack();
   }
+
+  /** Where the camera rests, or null before mount; `setCameraState` puts it back. */
+  cameraState() {
+    return this.port?.cameraState() ?? null;
+  }
+
+  setCameraState(view) {
+    return Boolean(this.port?.setCameraState(view));
+  }
+
+  // --- Simulation meshes (mesh-view.js; spec 11) ---
+
+  /** Read a mesh pack (bytes as written) under `options.key`; resolves to its summary, null before mount. */
+  async loadMeshPack(bytes, options = {}) {
+    const copy = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
+    const port = this.port;
+    if (!port) {
+      const key = String(options.key ?? `mesh ${this.#meshPacks.size + 1}`);
+      this.#meshPacks.set(key, copy);
+      return null;
+    }
+    const summary = await port.loadMeshPack(copy, options);
+    if (summary) this.#meshPacks.set(summary.key, copy);
+    return summary;
+  }
+
+  meshPacks() {
+    return this.port?.meshPacks() ?? [];
+  }
+
+  /** Show one loaded pack by key, or none (null). */
+  setMeshPack(key) {
+    this.#mesh.shown = key ?? null;
+    this.#mesh.selection = null;
+    return this.port?.setMeshPack(this.#mesh.shown) ?? null;
+  }
+
+  setMeshStyle(style) {
+    this.#mesh.style = { ...(this.#mesh.style || {}), ...(style || {}) };
+    return this.port?.setMeshStyle(style) ?? null;
+  }
+
+  setMeshSelection(index) {
+    this.#mesh.selection = Number.isInteger(index) ? index : null;
+    this.port?.setMeshSelection(this.#mesh.selection);
+  }
+
+  meshElement(index) {
+    return this.port?.meshElement(index) ?? null;
+  }
+
+  meshElementAt(clientX, clientY) {
+    return this.port?.meshElementAt(clientX, clientY) ?? null;
+  }
+
+  meshWorst(query) {
+    return this.port?.meshWorst(query) ?? [];
+  }
+
+  frameMeshElement(index, options) {
+    const framed = Boolean(this.port?.frameMeshElement(index, options));
+    if (framed) this.#mesh.selection = Number(index);
+    return framed;
+  }
+
+  meshMarkers() {
+    return this.port?.meshMarkers() ?? [];
+  }
+
+  meshStats() {
+    return this.port?.meshStats() ?? null;
+  }
+
+  unloadMeshPack(key) {
+    this.#meshPacks.delete(String(key));
+    if (this.#mesh.shown === String(key)) this.#mesh.shown = null;
+    this.port?.unloadMeshPack(key);
+  }
 }
 
 /** Members only the system mode has. */
@@ -527,6 +637,7 @@ export class SystemModeController extends ModeController {
 
   replay(port) {
     if (this.shared.gpuBudget != null) port.setGpuBudget(gpuBudgetBytes(this.shared.gpuBudget));
+    if (this.shared.navigationSensitivity != null) port.setNavigationSensitivity(this.shared.navigationSensitivity);
     if (this.#scene) port.setSystemScene(this.#scene);
     if (this.#netEmphasis) this.#applyNetEmphasis(port, this.#netEmphasis);
     port.setMoveAllowed(this.#moveAllowed);

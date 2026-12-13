@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::reference::{EmbeddedLayer, RefKind, Target};
 use super::resolver::{Resolver, normalize, segments};
 use super::sexpr::{
-    atom, child, children, document_property, embedded_files, is_scalar_at, scalar,
-    sheet_file_value, sheet_name, str_atom, uuid_of,
+    atom, child, children, document_property, embedded_files, embedded_files_from_holder,
+    is_scalar_at, scalar, sheet_file_value, sheet_name, str_atom, uuid_of,
 };
 use super::text_paths::{ScanKind, Scanned, json_text_paths, sexpr_text_paths, typed_atoms};
 use super::title_block::{TitleBlock, expanded_block};
@@ -130,21 +130,6 @@ impl<'a> Producer<'a> {
         parse_with_limits(text, Limits::default()).map_err(|error| {
             ProjectionError::new(format!("{NAME}: {path} does not parse: {error}"))
         })
-    }
-
-    /// `project.py:557-582`: the board's tree. The parse stage already owns a
-    /// tree for the board it read (shared through [`BoardModel::tree`]); reuse
-    /// it when it is this path, otherwise parse once here. Wrapped so the error
-    /// text stays the producer's own.
-    fn board_tree(&self, board: &str) -> Result<Cow<'a, Sexp>, ProjectionError> {
-        if let Some(model) = self.board_model
-            && model.path == board
-        {
-            return model.tree().map(Cow::Borrowed).map_err(|error| {
-                ProjectionError::new(format!("{NAME}: {board} does not parse: {error}"))
-            });
-        }
-        self.read_sexpr(board).map(Cow::Owned)
     }
 
     /// Resolve one reference from the producer's configuration.
@@ -336,7 +321,12 @@ impl<'a> Producer<'a> {
         if !self.sources.exists(&board) {
             return Ok(());
         }
-        let tree = self.board_tree(&board)?;
+        if let Some(model) = self.board_model
+            && model.path == board
+        {
+            return self.scan_board_view(&board, model);
+        }
+        let tree = self.read_sexpr(&board)?;
         let document = self.header(&tree, &board, "board");
         self.documents.push(document);
         self.board_embedded = embedded_files(&tree);
@@ -356,7 +346,84 @@ impl<'a> Producer<'a> {
         }
         self.scanned.push(Scanned {
             path: board,
-            tree,
+            tree: Cow::Owned(tree),
+            kind: ScanKind::Board,
+        });
+        Ok(())
+    }
+
+    /// Scan `model.view` without building a full-board `Sexp` tree: only the
+    /// header forms, board `embedded_files`, footprints carrying `(model …)`,
+    /// and top-level forms containing `$` (possible `${VAR}` text paths) are
+    /// parsed from their indexed spans.
+    fn scan_board_view(
+        &mut self,
+        board: &str,
+        model: &BoardModel<'_>,
+    ) -> Result<(), ProjectionError> {
+        let mut header_forms: Vec<Sexp> = vec![Sexp::Atom("kicad_pcb".into())];
+        let mut dollar_forms: Vec<Sexp> = vec![Sexp::Atom("kicad_pcb".into())];
+        let mut footprints_with_models: Vec<Sexp> = Vec::new();
+        let mut got_embedded = false;
+        let parse_span = |text: &str| {
+            parse_with_limits(text, Limits::default()).map_err(|error| {
+                ProjectionError::new(format!("{NAME}: {board} does not parse: {error}"))
+            })
+        };
+        for span in model.view.top_level_forms() {
+            let head = span.head.as_deref();
+            let is_header = matches!(
+                head,
+                Some("version" | "generator" | "generator_version" | "property" | "title_block")
+            );
+            let is_embedded = !got_embedded && head == Some("embedded_files");
+            let text = span.text(model.text).map_err(|error| {
+                ProjectionError::new(format!("{NAME}: {board} does not parse: {error}"))
+            })?;
+            let has_dollar = text.as_bytes().contains(&b'$');
+            let is_model_fp = head == Some("footprint") && text.contains("model");
+            if !(is_header || is_embedded || has_dollar || is_model_fp) {
+                continue;
+            }
+            let parsed = parse_span(text)?;
+            if is_embedded {
+                self.board_embedded = embedded_files_from_holder(&parsed);
+                got_embedded = true;
+            }
+            if is_header {
+                if has_dollar {
+                    dollar_forms.push(parsed.clone());
+                }
+                header_forms.push(parsed);
+            } else if is_model_fp {
+                if has_dollar {
+                    dollar_forms.push(parsed.clone());
+                }
+                footprints_with_models.push(parsed);
+            } else if has_dollar {
+                dollar_forms.push(parsed);
+            }
+        }
+        let header_tree = Sexp::List(header_forms.into_boxed_slice());
+        let document = self.header(&header_tree, board, "board");
+        self.documents.push(document);
+        let mut model_keys: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+        for footprint in &footprints_with_models {
+            let footprint_uuid = uuid_of(footprint);
+            let own = embedded_files(footprint);
+            for model in children(footprint, "model") {
+                self.model_reference(
+                    board,
+                    model,
+                    footprint_uuid.as_deref(),
+                    &own,
+                    &mut model_keys,
+                );
+            }
+        }
+        self.scanned.push(Scanned {
+            path: board.to_owned(),
+            tree: Cow::Owned(Sexp::List(dollar_forms.into_boxed_slice())),
             kind: ScanKind::Board,
         });
         Ok(())

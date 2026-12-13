@@ -88,6 +88,9 @@ These tools change nothing in Prism.
 | `get_project_supply` | whether a project's BOM can be built, for a variant and a build size you choose (the project's usual build when left out): the cost for the build, the boards the stock covers, the lines that need a look (at risk, short, or not in the Component Database) and the health of its release snapshots. Lines count their components' approved alternates. It reads what Prism holds and calls no distributor. |
 | `get_component_supply` | a library component's main part and approved alternates with their status, distributor stock, lifecycle and price, plus its local stock and watch. It calls no distributor. |
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
+| `pi_power_tree` | a power tree's rails, sources, loads and converters, each part's AC model and derating, the impedance targets and checks, and the revision to edit it at. It needs Simulation Studio. |
+| `pi_results` | a finished impedance run: each load's worst margin to its target, where, the verdict, and the parts whose removal costs most; plane modes and the coupling between loads. It returns no curves. |
+| `pi_findings` | an impedance run's findings, such as over target or an anti-resonance between two parts, for one load or severity if you choose |
 
 To review a change, an assistant calls `compare_revisions`, polls `get_job` until the job is completed, then reads `get_changes`. A client that supports the MCP tasks extension gets a task for `compare_revisions` instead, and follows it with `tasks/get`.
 
@@ -98,7 +101,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `sync_project` | queues a sync of the project with its remote; returns a job id | `design:write` |
 | `start_release_build` | queues a Release Studio candidate build for one commit; returns a job id. It never approves or publishes. | `design:write` |
 | `request_release_approval` | changes nothing: returns the project's Release Studio page, where a person approves | `design:write` |
-| `create_catalog_draft` | creates an unreviewed catalog component in the open workflow stage | `catalog:write` |
+| `create_catalog_draft` | creates an unreviewed catalog component in the open workflow stage; with `source`, it also links the symbol, footprint, 3D models and representations of another component's released revision | `catalog:write` |
 | `update_import_proposal` | saves draft edits to a catalog import session's proposals; it doesn't accept, reject or release anything | `catalog:write` |
 | `update_catalog_component` | fills in or corrects a component's metadata | `catalog:write` |
 | `create_asset_upload` | returns a one-time URL to `PUT` a file too large to send inline, such as a STEP model | `catalog:write` |
@@ -114,6 +117,9 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `resolve_comment` | changes nothing: returns the Prism page where you resolve the thread yourself | `comments:write` |
 | `watch_component` | puts a component's main part on watch, in the packaging you choose, so Prism reads its stock and price on a schedule. Watching again changes only the packaging. | `supply:write` |
 | `refresh_component_supply` | reads a component's main part from its distributors now. It needs a supply role (designer, QA or administrator), and runs once every 15 minutes per person and part. | `supply:write` |
+| `pi_update_power_tree` | changes a power tree's PI fields (a part's AC model or derating, a target, a check's settings) at the revision it read. It is refused if someone saved a newer revision. | `design:write` |
+| `pi_run` | builds one impedance check per rail with loads from the power tree and queues them, for every rail or the ones you name; returns run ids | `design:write` |
+| `pi_what_if` | runs a finished impedance check again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |
 
 `resolve_comment`, `request_release_approval` and `request_catalog_approval` hand the step back to you as a link. Your client opens it, and you act in Prism.
 

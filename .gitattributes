@@ -31,17 +31,26 @@ Caddyfile.* text eol=lf
 
 # Binary assets: never touch.
 *.png binary
+*.jpg binary
+*.jpeg binary
 *.gif binary
 *.ico binary
+*.mp4 binary
+*.webm binary
 *.wasm binary
 *.dylib binary
 *.so binary
 *.dll binary
+*.ttf binary
+*.otf binary
 *.woff binary
 *.woff2 binary
 *.pdf binary
 *.zip binary
 *.gz binary
+*.zlib binary
+*.step binary
+*.stp binary
 
 # Generated viewer bundles inline wasm as raw-byte string literals: their
 # "trailing whitespace" is data. Keep whitespace checks off them.

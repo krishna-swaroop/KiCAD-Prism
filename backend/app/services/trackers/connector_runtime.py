@@ -22,7 +22,13 @@ from app.services.trackers.contracts import CommentRead, Destination, IssueRead
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.github_updates import destination_for, list_destination_updates
 from app.services.trackers.inbound import InboundFetcher
-from app.services.trackers.providers import comment_adapter_for, host_kit, is_issue_provider, issue_adapter_for
+from app.services.trackers.providers import (
+    comment_adapter_for,
+    effective_provider,
+    host_kit,
+    is_issue_connector,
+    issue_adapter_for,
+)
 from app.services.trackers.secrets import decrypt_secret
 
 # Part of every stored envelope's authenticated data, for every provider.
@@ -60,7 +66,7 @@ def connector_status(row: Mapping[str, Any]) -> str:
     reason = str(row.get("paused_reason") or "")
     if reason in LOST_CREDENTIAL_REASONS:
         return REVOKED
-    if not is_issue_provider(provider):
+    if not is_issue_connector(row):
         return LINKING_ONLY
     if not (row.get("credentialConfigured") or row.get("credential_envelope")):
         return LINKING_ONLY if host_kit(provider).links_without_credentials else REVOKED
@@ -206,7 +212,10 @@ def resolve_destination_context(
         container_path=str((row or {}).get("container_path") or ""),
         destination_generation=int((row or {}).get("destination_generation") or 1),
         paused=bool(connector.get("paused")),
-        provider=str(connector.get("provider") or "github"),
+        provider=effective_provider(
+            str(connector.get("provider") or "github"),
+            str(connector.get("instance_kind") or ""),
+        ),
         writes_enabled=can_write(connector),
     )
 
@@ -266,7 +275,7 @@ class ConnectorRuntime:
         """
 
         connector = _load_connector(conn, connector_id)
-        if connector is None or not is_issue_provider(str(connector.get("provider") or "")):
+        if connector is None or not is_issue_connector(connector):
             return None
         try:
             issue, comment = self._adapters(connector)
@@ -274,7 +283,10 @@ class ConnectorRuntime:
             return None
         return TrackerProviderBundle(
             connector_id=str(connector["id"]),
-            provider=str(connector.get("provider") or ""),
+            provider=effective_provider(
+                str(connector.get("provider") or ""),
+                str(connector.get("instance_kind") or ""),
+            ),
             issue=issue,
             comment=comment,
             bot_user_id=str(connector.get("bot_forge_user_id") or ""),

@@ -139,6 +139,7 @@ class RemoteHint(_FrozenDto):
     externalId: str
     event: str
     receivedAt: str
+    externalNumber: Optional[int] = None
     externalCommentId: Optional[str] = None
     actor: Optional[ForgeUser] = None
 
@@ -147,6 +148,7 @@ class RemoteChange(_FrozenDto):
     objectKind: Literal["issue", "comment"]
     remoteContainerId: str
     externalId: str
+    externalNumber: Optional[int] = None
     observedUpdatedAt: Optional[str] = None
     externalCommentId: Optional[str] = None
 

@@ -105,6 +105,53 @@ pub struct SchematicDesignNet {
     pub terminals: Vec<SchematicDesignNetTerminal>,
     pub graphical: SchematicGraphicalIds,
     pub endpoints: Vec<SchematicDesignNetEndpoint>,
+    /// Classes named by the `Netclass` fields of the net's labels and flags,
+    /// and of any bus it is a member of; sorted, unique (amendment S).
+    pub netclasses: Vec<String>,
+    /// The same items as `graphical`, per sheet occurrence, in member order
+    /// (amendment S): what lets a reused sheet's instances be told apart.
+    pub occurrence_graphical: Vec<SchematicDesignOccurrenceGraphical>,
+}
+
+impl SchematicDesignNet {
+    /// Bytes of every graphical id the net retains, its per-occurrence lists
+    /// and their sheet paths included.
+    pub fn graphical_bytes(&self) -> usize {
+        let occurrences = self.occurrence_graphical.iter().flat_map(|entry| {
+            entry
+                .graphical
+                .iter()
+                .chain(std::iter::once(&entry.legacy_address))
+        });
+        self.graphical
+            .iter()
+            .chain(occurrences)
+            .map(String::len)
+            .sum()
+    }
+}
+
+/// A net's items on one sheet occurrence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchematicDesignOccurrenceGraphical {
+    /// KiCad's KIID path of the occurrence (`/` for the root, `/<sheet>/…/`).
+    pub legacy_address: String,
+    pub graphical: SchematicGraphicalIds,
+}
+
+/// The bus connection one bus subgraph carries on one sheet occurrence
+/// (amendment S §2.3).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchematicDesignBusGroup {
+    pub legacy_address: String,
+    /// The bus wires' uuids, in file order.
+    pub bus_uuids: Vec<String>,
+    /// The bus connection's name; empty for an unnamed bus.
+    pub name: String,
+    /// Classes named by `Netclass` fields of labels and flags on the bus.
+    pub netclasses: Vec<String>,
+    /// Its members' nets, as indices into `nets`, sorted, unique.
+    pub member_nets: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -127,5 +174,9 @@ impl SchematicHierarchyNetBinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchematicScalarDesignNetlist {
     pub nets: Vec<SchematicDesignNet>,
+    /// Nets with wires but no symbol pin, which KiCad's netlist leaves out
+    /// (amendment S §2.4); `terminals` is empty and `code` 0.
+    pub pinless_nets: Vec<SchematicDesignNet>,
+    pub bus_groups: Vec<SchematicDesignBusGroup>,
     pub hierarchy_bindings: Vec<SchematicHierarchyNetBinding>,
 }

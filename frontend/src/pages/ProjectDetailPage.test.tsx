@@ -18,12 +18,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 vi.mock("@/components/markdown-content", () => ({ MarkdownContent: () => null }));
 vi.mock("@/components/release-studio/ReleaseStudioPanel", () => ({ ReleaseStudioPanel: () => null }));
+vi.mock("@/components/sim-studio/use-sim-studio-available", () => ({ useSimStudioAvailable: () => true }));
+vi.mock("@/components/sim-studio/SimStudioPanel", () => ({
+    SimStudioPanel: ({ headCommit }: { headCommit?: string }) => <div>studio at {headCommit}</div>,
+}));
 vi.mock("@/components/visualizer", () => ({
     Visualizer: ({ commit }: { commit: string | null }) => <div>viewer at {commit}</div>,
 }));
 
 const MAIN = { name: "main", ref: "main", source: "local", is_current: true, hash: "a1", commit: "a1" };
-let BRANCHES = { branches: [{ ...MAIN }] };
+let BRANCHES: { branches: (typeof MAIN)[]; default_ref?: string } = { branches: [{ ...MAIN }] };
 
 function branchRequests(): number {
     return vi.mocked(fetchJson).mock.calls.filter(([url]) => String(url).endsWith("/branches")).length;
@@ -116,6 +120,20 @@ describe("ProjectDetailPage branch polling", () => {
         expect(branchRequests()).toBe(1);
     });
 
+    it("opens the imported branch and keeps the shared checkout branch selectable", async () => {
+        BRANCHES = {
+            branches: [MAIN, { ...MAIN, name: "board-b", ref: "origin/board-b", is_current: false, commit: "b2" }],
+            default_ref: "origin/board-b",
+        };
+        renderPage("/project/p1?section=visualizers");
+        expect(await screen.findByText("viewer at b2")).toBeInTheDocument();
+        expect(screen.getByRole("option", { name: "board-b" })).toHaveValue("");
+        expect(screen.getByRole("option", { name: "main" })).toHaveValue("main");
+
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "main" } });
+        expect(await screen.findByText("viewer at a1")).toBeInTheDocument();
+    });
+
     it("keeps the visualizer on the commit it opened when the branch head moves", async () => {
         renderPage("/project/p1?section=visualizers");
         expect(await screen.findByText("viewer at a1")).toBeInTheDocument();
@@ -127,6 +145,16 @@ describe("ProjectDetailPage branch polling", () => {
         expect(screen.getByText("viewer at a1")).toBeInTheDocument();
         fireEvent.click(offer);
         expect(await screen.findByText("viewer at b2")).toBeInTheDocument();
+    });
+
+    it("gives the simulation studio the resolved branch head, and a new one after it moves", async () => {
+        renderPage("/project/p1?section=simulation-studio");
+        expect(await screen.findByText("studio at a1")).toBeInTheDocument();
+
+        BRANCHES = { branches: [{ ...MAIN, hash: "b2", commit: "b2" }] };
+        await invalidateServerState(["project", "p1", "branches"]);
+
+        expect(await screen.findByText("studio at b2")).toBeInTheDocument();
     });
 
     it("stays up while it reads the overview again for the branch head, so open sections are not loaded twice", async () => {

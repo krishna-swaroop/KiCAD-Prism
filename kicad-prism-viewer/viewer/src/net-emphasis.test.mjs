@@ -139,3 +139,33 @@ describe("per-occurrence emphasis (SB2-31)", () => {
         assert.match(OCCURRENCE_EMPHASIS_WGSL, /slot >= arrayLength\(&netMask\)/);
     });
 });
+
+it("packNetEmphasis gives each net its own colour, in order, cycling", async () => {
+  const { packNetEmphasis, packEmphasisColor, CROSS_PROBE_COLORS, NET_EMPHASIS_ON } = await import("./net-emphasis.js");
+  const plain = packNetEmphasis([5, 3], 16);
+  assert.equal(plain[5], NET_EMPHASIS_ON);
+  assert.equal(plain[3], NET_EMPHASIS_ON);
+  const colours = ["#3B82F6", "#F59E0B"];
+  const packed = packNetEmphasis([5, 3, 9], 16, colours);
+  assert.equal(packed[5], packEmphasisColor("#3B82F6"));
+  assert.equal(packed[3], packEmphasisColor("#F59E0B"));
+  assert.equal(packed[9], packEmphasisColor("#3B82F6"));
+  assert.equal(packed[4], 0);
+  assert.equal(CROSS_PROBE_COLORS[0], "#3B82F6");
+});
+
+it("assignColorSlots keeps each lit net's colour when others come and go", async () => {
+  const { assignColorSlots, packNetEmphasis, packEmphasisColor } = await import("./net-emphasis.js");
+  const slots = assignColorSlots(new Map(), [10, 20, 30]);
+  assert.deepEqual([slots.get(10), slots.get(20), slots.get(30)], [0, 1, 2]);
+  assignColorSlots(slots, [20, 30]);
+  assert.equal(slots.has(10), false);
+  assert.deepEqual([slots.get(20), slots.get(30)], [1, 2]);
+  assignColorSlots(slots, [20, 30, 40]);
+  assert.equal(slots.get(40), 0);
+  const colours = ["#3B82F6", "#F59E0B", "#EC4899"];
+  const packed = packNetEmphasis([20, 30, 40], 64, colours, slots);
+  assert.equal(packed[20], packEmphasisColor("#F59E0B"));
+  assert.equal(packed[30], packEmphasisColor("#EC4899"));
+  assert.equal(packed[40], packEmphasisColor("#3B82F6"));
+});

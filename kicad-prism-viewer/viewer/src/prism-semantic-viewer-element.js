@@ -1,9 +1,10 @@
 import { ANALYTIC_BUNDLE_SCHEMA } from "./analytic-scene.js";
 import viewerCss from "../styles.css";
+import { escapeHtml } from "./escape-html.js";
 import { AssetCache } from "./asset-cache.js";
 import { absolutizeAssetPaths, bundleIsFinal } from "./bundle-urls.js";
 import { mountStandaloneViewer, mountSystemViewer } from "./main.js";
-import { createReloadOwner, runSemanticViewerReload } from "./semantic-viewer-reload.js";
+import { createReloadOwner, runSemanticViewerReload, shouldReloadStaleScene, viewerIsShown } from "./semantic-viewer-reload.js";
 import { BoardModeController, SystemModeController, createSharedState, installModeMembers } from "./viewer-controllers.js";
 
 function shellHtml() {
@@ -15,7 +16,7 @@ function shellHtml() {
       #app.workspace-stackup { grid-template-columns: minmax(0, 1fr); }
       #selection-card { display: none !important; }
       #scene-stats {
-        position: absolute; top: 12px; right: 12px; z-index: 4; margin: 0; padding: 8px 10px;
+        position: absolute; top: 52px; right: 122px; z-index: 4; margin: 0; padding: 8px 10px;
         display: grid; grid-template-columns: auto auto; gap: 2px 12px;
         background: rgb(15 20 28 / 0.82); color: #dbe4f0; border-radius: 6px;
         font: 11px/1.4 "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums;
@@ -80,7 +81,9 @@ function shellHtml() {
         <div id="stackup-workspace-view" hidden></div>
         <div id="panel-labels"></div>
         <div id="selection-card" hidden></div>
-        <canvas id="axis-gizmo" width="112" height="112" title="Click an axis to align the camera"></canvas>
+        <div id="nav-gizmo">
+          <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
+        </div>
         <dl id="scene-stats" hidden></dl>
         <div id="system-labels" hidden></div>
         <svg id="move-gizmo" hidden aria-hidden="true"></svg>
@@ -90,6 +93,7 @@ function shellHtml() {
           <dt><kbd>Home</kbd> <kbd>A</kbd></dt><dd>Frame every board</dd>
           <dt><kbd>Double-click</kbd></dt><dd>Select and frame</dd>
           <dt><kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd></dt><dd>Look along an axis (Shift: from the other side)</dd>
+          <dt><kbd>5</kbd></dt><dd>Toggle Perspective / Orthographic projection</dd>
           <dt><kbd>F</kbd> <kbd>R</kbd></dt><dd>Flip the view, turn it a quarter</dd>
           <dt><kbd>I</kbd></dt><dd>Isolate the lit nets' copper, or back</dd>
           <dt><kbd>M</kbd></dt><dd>Move mode on or off (editors)</dd>
@@ -130,16 +134,9 @@ function shellHtml() {
   `;
 }
 
-function escapeHtml(value) {
-  return String(value).replace(
-    /[&<>"']/g,
-    (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
-  );
-}
-
 async function fetchJson(url, timings = null, label = "fetch", signal = undefined) {
   const started = performance.now();
-  const response = await fetch(url, { cache: "no-store", signal });
+  const response = await fetch(url, { cache: "default", signal });
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   const value = await response.json();
   if (timings) {
@@ -180,7 +177,7 @@ async function loadBundle(bundleUrl, timings, signal) {
 
 export class PrismSemanticViewerElement extends HTMLElement {
   static get observedAttributes() {
-    return ["bundle-url", "workspace", "mode", "move-allowed"];
+    return ["bundle-url", "workspace", "mode", "move-allowed", "active"];
   }
 
   constructor() {
@@ -195,6 +192,10 @@ export class PrismSemanticViewerElement extends HTMLElement {
     this.modes = Object.freeze({ board: new BoardModeController(shared), system: new SystemModeController(shared) });
     /** The controller with a mounted scene, or null between mounts. */
     this.mounted = null;
+    /** Whether the element currently intersects the viewport (see `visibilityObserver`). */
+    this.intersecting = false;
+    /** Answers "is this element shown"; null when the browser has no IntersectionObserver. */
+    this.visibilityObserver = null;
   }
 
   /** The controller common members go to: the mounted one, else the one the `mode` attribute names. */
@@ -209,13 +210,42 @@ export class PrismSemanticViewerElement extends HTMLElement {
   }
 
   connectedCallback() {
+    this.#observeVisibility();
     this.queueReload();
   }
 
   disconnectedCallback() {
+    this.visibilityObserver?.disconnect();
+    this.visibilityObserver = null;
+    this.intersecting = false;
     this.reloadOwner.cancel();
     this.detachModes();
     this.reloadSource = null;
+  }
+
+  /**
+   * Watch this element's own visibility. A host that shows it again without
+   * touching `active` (a section switch) leaves a scene that another element
+   * has since taken, so becoming visible is the reload trigger.
+   */
+  #observeVisibility() {
+    if (this.visibilityObserver || typeof IntersectionObserver !== "function") return;
+    this.visibilityObserver = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      this.intersecting = entry.isIntersecting;
+      if (entry.isIntersecting) this.queueReload();
+    });
+    this.visibilityObserver.observe(this);
+  }
+
+  /** Whether this element is shown (intersecting, or the host's `active` attribute on older browsers). */
+  get shown() {
+    return viewerIsShown({
+      observed: Boolean(this.visibilityObserver),
+      intersecting: this.intersecting,
+      active: this.getAttribute("active") === "true",
+    });
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
@@ -227,6 +257,13 @@ export class PrismSemanticViewerElement extends HTMLElement {
     // mode="system": whether this reader may move boards (the host sets it for editors).
     if (name === "move-allowed") {
       this.modes.system.setMoveAllowed(newValue === "true");
+      return;
+    }
+    // `active` is the host's "this element is shown" signal on browsers without
+    // IntersectionObserver; it stays a trigger everywhere. A scene it no longer
+    // owns must be rebuilt when it comes back (queueReload checks).
+    if (name === "active") {
+      if (newValue === "true") this.queueReload();
       return;
     }
     this.queueReload();
@@ -243,7 +280,17 @@ export class PrismSemanticViewerElement extends HTMLElement {
 
   queueReload() {
     const source = this.systemMode ? "system" : this.getAttribute("bundle-url");
-    if (!source || source === this.reloadSource) return;
+    if (!source) return;
+    // A second element's mount disposes this element's renderer and takes over
+    // the page-wide session (main.js beginViewerSession). When this element is
+    // shown again it owns a dead scene, so it rebuilds even though its source
+    // is unchanged; render-on-demand then starts afresh with the new mount.
+    const stale = shouldReloadStaleScene({
+      shown: this.shown,
+      mounted: this.mounted,
+      isCurrent: () => this.mounted?.attachedPort?.isCurrent?.() ?? true,
+    });
+    if (source === this.reloadSource && !stale) return;
     this.reloadSource = source;
     if (this.reloadQueued) return;
     this.reloadQueued = true;

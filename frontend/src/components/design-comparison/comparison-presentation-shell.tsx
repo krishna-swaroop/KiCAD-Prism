@@ -66,6 +66,7 @@ import type {
     KiCadProjectDiffBundle,
 } from "./types";
 import type { ComparisonPresentationMode } from "./comparison-url";
+import { isAbortError } from "@/lib/jobs";
 import { useComparisonCameraSync } from "./use-comparison-camera-sync";
 import {
     logComparisonDebug,
@@ -114,10 +115,6 @@ const ignoreRightRailChange = () => undefined;
  * a hang into an error, not to police performance.
  */
 const PREPARE_COMPARISON_TIMEOUT_MS = 45_000;
-
-function isAbortError(error: unknown): boolean {
-    return error instanceof DOMException && error.name === "AbortError";
-}
 
 function normalizedPath(value: string): string {
     return value.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -1264,13 +1261,14 @@ export function ComparisonPresentationShell({
         setLayerFocusReleasedFor(layerFocusKey);
     };
 
-    const toggleLayer = (name: string, visible: boolean) => {
+    const toggleLayers = (names: readonly string[], visible: boolean) => {
         releaseLayerFocus();
+        const changed = new Set(names);
         for (const viewer of activeLayerViewers) {
-            viewer.setPcbLayerVisibility?.(name, visible);
+            for (const name of changed) viewer.setPcbLayerVisibility?.(name, visible);
         }
         const next = pcbLayers.map((layer) =>
-            layer.name === name ? { ...layer, visible } : layer,
+            changed.has(layer.name) ? { ...layer, visible } : layer,
         );
         publishPcbLayers(next);
         onVisibleLayersChange(
@@ -1580,7 +1578,7 @@ export function ComparisonPresentationShell({
                     {rightRailTab === "layers" && domain === "pcb" ? (
                         <ComparisonPcbLayersPanel
                             layers={pcbLayers}
-                            onToggleVisibility={toggleLayer}
+                            onToggleVisibility={toggleLayers}
                             onApplyPreset={applyPreset}
                             onHighlight={highlightLayer}
                         />

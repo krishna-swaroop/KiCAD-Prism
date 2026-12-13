@@ -2,7 +2,6 @@ import { useParams, useNavigate, useSearchParams, useLocation } from "react-rout
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ReleaseStudioPanel } from "@/components/release-studio/ReleaseStudioPanel";
 import { useSimStudioAvailable } from "@/components/sim-studio/use-sim-studio-available";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ArrowLeft, RefreshCw } from "lucide-react";
@@ -26,6 +25,7 @@ import { VISUALIZER_DESIGN_SEARCH_SLOT_ID } from "@/lib/design-search";
 import { installPrismScriptApi } from "@/lib/prism-script-api";
 import { canAdministerWorkspace, canCommentOnProjects, canManageProjects } from "@/lib/roles";
 import { projectLastUpdated } from "@/lib/project-dates";
+import { getDisplayName } from "@/lib/project-display-name";
 import { HelpMenu } from "@/features/bug-report/help-menu";
 import { LibraryUsageButton } from "@/features/library-usage/library-usage-button";
 import { canOpenSupply } from "@/lib/roles";
@@ -37,6 +37,11 @@ import { WorkflowsPanel } from "./project-detail/workflows-panel";
 
 const AssetsPortal = lazy(() =>
     import("@/components/assets-portal").then((module) => ({ default: module.AssetsPortal }))
+);
+const ReleaseStudioPanel = lazy(() =>
+    import("@/components/release-studio/ReleaseStudioPanel").then((module) => ({
+        default: module.ReleaseStudioPanel,
+    }))
 );
 // Experimental, and its charts are heavy: loaded when the section first opens.
 const SimStudioPanel = lazy(() =>
@@ -80,6 +85,7 @@ interface ProjectOverviewResponse {
 
 interface ProjectBranchesResponse {
     branches: ProjectBranch[];
+    default_ref?: string | null;
 }
 
 const NO_BRANCHES: ProjectBranch[] = [];
@@ -101,11 +107,6 @@ function sectionFromSearchParams(searchParams: URLSearchParams): ProjectSection 
     }
     return "overview";
 }
-
-// Closes over nothing in the component.
-const getDisplayName = (project: Project) => {
-    return project.display_name || project.name;
-};
 
 // react-doctor-disable-next-line no-giant-component - page aggregating tabs, builds, and branch state for one project
 export function ProjectDetailPage({ user }: { user: User | null }) {
@@ -156,13 +157,12 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
             null,
         [branches, selectedBranchRef]
     );
-    // The empty-value option means "the branch the repo is checked out to".
-    // Show that branch's name rather than the generic "Current checkout".
     const currentBranch = useMemo(
         () => branches.find((branch) => branch.is_current) || null,
         [branches]
     );
-    const defaultBranch = currentBranch || branches[0] || null;
+    const defaultBranch = branches.find((branch) => branch.ref === branchesRead.data?.default_ref)
+        || currentBranch || branches[0] || null;
     const activeBranchRef = selectedBranchRef || defaultBranch?.ref || null;
     const activeCommit = currentCommit || selectedBranch?.commit || defaultBranch?.commit || null;
     const viewerSelectionKey = `${projectId ?? ""}:${activeBranchRef ?? ""}:${currentCommit ?? ""}`;
@@ -457,7 +457,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                 <BranchSelect
                     branches={branches}
                     selected={selectedBranch}
-                    current={currentBranch}
+                    current={defaultBranch}
                     loading={branchesLoading}
                     error={branchError}
                     onChange={handleBranchChange}
@@ -605,7 +605,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                             active={activeSection === "visualizers"}
                             fill
                         >
-                            {projectId && (
+                            {projectId && (currentCommit || !branchesLoading) ? (
                                 <ErrorBoundary label="the visualizer" resetKeys={[projectId, viewerCommit]}>
                                     <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading visualizers...</div>}>
                                         <Visualizer
@@ -620,7 +620,9 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                                         />
                                     </Suspense>
                                 </ErrorBoundary>
-                            )}
+                            ) : projectId ? (
+                                <div className="p-6 text-sm text-muted-foreground">Loading visualizers...</div>
+                            ) : null}
                         </ProjectSectionPanel>
                     )}
 
@@ -632,7 +634,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                         >
                             <ErrorBoundary label="the simulation studio panel" resetKeys={[projectId]}>
                                 <Suspense fallback={null}>
-                                    <SimStudioPanel key={projectId} projectId={projectId!} canMutate={canMutateProject} active={activeSection === "simulation-studio"} />
+                                    <SimStudioPanel key={projectId} projectId={projectId!} canMutate={canMutateProject} active={activeSection === "simulation-studio"} headCommit={currentBranch?.commit ?? undefined} />
                                 </Suspense>
                             </ErrorBoundary>
                         </ProjectSectionPanel>
@@ -645,11 +647,13 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                             fill
                         >
                             <ErrorBoundary label="the release studio panel" resetKeys={[projectId]}>
-                                <ReleaseStudioPanel
-                                    projectId={projectId!}
-                                    canMutate={canMutateProject}
-                                    userRole={user?.role}
-                                />
+                                <Suspense fallback={<Skeleton className="h-full w-full" />}>
+                                    <ReleaseStudioPanel
+                                        projectId={projectId!}
+                                        canMutate={canMutateProject}
+                                        userRole={user?.role}
+                                    />
+                                </Suspense>
                             </ErrorBoundary>
                         </ProjectSectionPanel>
                     )}

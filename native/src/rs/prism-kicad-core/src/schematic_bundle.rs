@@ -7,9 +7,9 @@ use crate::schematic_effective::{SchematicEffectiveSymbol, resolve_effective_sym
 use crate::schematic_project::{ProjectSchematicSettings, project_schematic_settings_with_limits};
 use crate::schematic_source::{
     SchematicBusAlias, SchematicBusEntry, SchematicConnectivity, SchematicJunction, SchematicLabel,
-    SchematicLegacySymbolInstance, SchematicLibrarySymbol, SchematicNoConnect,
-    SchematicPlacedSymbol, SchematicPolyline, SchematicSheetPin, SchematicSymbolProperty,
-    direct_scalars, parse_bus_aliases, parse_embedded_library_symbols,
+    SchematicLegacySymbolInstance, SchematicLibrarySymbol, SchematicNetclassFlag,
+    SchematicNoConnect, SchematicPlacedSymbol, SchematicPolyline, SchematicSheetPin,
+    SchematicSymbolProperty, direct_scalars, parse_bus_aliases, parse_embedded_library_symbols,
     parse_legacy_symbol_instances, parse_placed_symbols, parse_sheet_pin, parse_source_carriers,
     property_scalars,
 };
@@ -72,6 +72,8 @@ pub struct SchematicDefinition {
     pub junctions: Vec<SchematicJunction>,
     pub no_connects: Vec<SchematicNoConnect>,
     pub labels: Vec<SchematicLabel>,
+    /// Netclass flags (amendment S); not connectivity drivers.
+    pub flags: Vec<SchematicNetclassFlag>,
     pub connectivity: SchematicConnectivity,
     legacy_symbol_instance_by_path: HashMap<String, usize>,
     pub(crate) library_symbol_by_key: HashMap<String, usize>,
@@ -157,17 +159,22 @@ impl SchematicBundleIndex {
         profile: bool,
     ) -> Result<(Self, SchematicBundleIndexBuildProfile), SourceBundleError> {
         let definitions_started = profile.then(std::time::Instant::now);
-        let mut definitions = Vec::new();
-        let mut definition_by_path = HashMap::new();
         let root_path = bundle.root_schematic_path();
-        let root = parse_schematic_definition(bundle.root_schematic(), limits)?;
-        definition_by_path.insert(root.source_path.clone(), 0);
-        definitions.push(root);
+        let mut ordered_sources = Vec::with_capacity(bundle.sources().len());
+        ordered_sources.push(bundle.root_schematic());
         for source in bundle.sources() {
-            if source.kind() != SourceKind::Schematic || source.path() == root_path {
-                continue;
+            if source.kind() == SourceKind::Schematic && source.path() != root_path {
+                ordered_sources.push(source);
             }
-            let definition = parse_schematic_definition(source, limits)?;
+        }
+        let parsed =
+            crate::board_materialization::parallel::map_in_order(&ordered_sources, 4, |source| {
+                parse_schematic_definition(source, limits)
+            });
+        let mut definitions = Vec::with_capacity(parsed.len());
+        let mut definition_by_path = HashMap::with_capacity(parsed.len());
+        for definition in parsed {
+            let definition = definition?;
             definition_by_path.insert(definition.source_path.clone(), definitions.len());
             definitions.push(definition);
         }
@@ -399,6 +406,7 @@ fn parse_schematic_definition_text(
         junctions: Vec::new(),
         no_connects: Vec::new(),
         labels: Vec::new(),
+        flags: Vec::new(),
         connectivity: SchematicConnectivity::default(),
         legacy_symbol_instance_by_path: HashMap::new(),
         library_symbol_by_key: HashMap::new(),
@@ -436,6 +444,7 @@ fn parse_schematic_definition_text(
     definition.junctions = carriers.junctions;
     definition.no_connects = carriers.no_connects;
     definition.labels = carriers.labels;
+    definition.flags = carriers.flags;
     definition.connectivity = carriers.connectivity;
     if definition
         .sheets
@@ -736,6 +745,8 @@ fn schematic_selector() -> Selector {
         &["kicad_sch", "label"],
         &["kicad_sch", "global_label"],
         &["kicad_sch", "hierarchical_label"],
+        &["kicad_sch", "netclass_flag"],
+        &["kicad_sch", "directive_label"],
         &["kicad_sch", "symbol"],
         &["kicad_sch", "lib_symbols"],
         &["kicad_sch", "symbol_instances"],

@@ -34,6 +34,7 @@ function fakeScene(overrides = {}) {
   const calls = [];
   const scene = { nets: NETS, lit: false, isolating: false, quiet: false, sceneListeners: new Set() };
   const own = {
+    isCurrent: () => true,
     nets: () => scene.nets,
     anyEmphasis: () => scene.lit,
     isolating: () => scene.isolating,
@@ -382,6 +383,22 @@ test("detach disposes the scene and keeps the host's state for the next mount", 
   assert.throws(() => board.attach(null), TypeError);
 });
 
+test("a controller whose scene lost the page session stops forwarding host state to it", () => {
+  let current = true;
+  const board = new BoardModeController();
+  const { port, calls } = fakeScene({ isCurrent: () => current });
+  board.attach(port);
+  board.setHiddenComponents(["R1"]);
+  assert.deepEqual(calls.filter((call) => call[0] === "setHiddenComponents"), [["setHiddenComponents", ["R1"]]]);
+  current = false;
+  calls.length = 0;
+  board.setHiddenComponents(["R2"]);
+  board.setSelection({ netName: "GND" });
+  assert.deepEqual(calls, [], "the dead scene is not written to");
+  assert.equal(board.port, null, "a stale scene is not the controller's live port");
+  assert.equal(board.attachedPort, port, "but it stays attached, so the element can see it is stale");
+});
+
 test("the GPU budget falls back to 1.5 GB for anything that is not a positive number", () => {
   assert.equal(gpuBudgetBytes(2e9), 2e9);
   assert.equal(gpuBudgetBytes("5"), 5);
@@ -602,4 +619,27 @@ test("Prism's d.ts declares each member under the interface that has it", () => 
     for (const member of names) assert.ok(members.includes(member), `${name}.${member}`);
   }
   assert.match(dts, /interface PrismSemanticViewerElement\s+extends HTMLElement, PrismSemanticViewerCommon, PrismSemanticBoardMode, PrismSemanticSystemMode \{\}/);
+});
+
+test("mesh packs, the shown one, the style and the selection are replayed onto a new mount", async () => {
+  const controller = new BoardModeController();
+  const loads = [];
+  const first = fakeScene({ loadMeshPack: async (bytes, { key }) => (loads.push([key, bytes.length]), { key }) });
+  controller.attach(first.port);
+  assert.deepEqual(await controller.loadMeshPack(new Uint8Array([1, 2, 3]), { key: "pass 0" }), { key: "pass 0" });
+  controller.setMeshStyle({ colorBy: "size" });
+  controller.setMeshPack("pass 0");
+  controller.setMeshSelection(7);
+  const second = fakeScene({ loadMeshPack: async (bytes, { key }) => (loads.push([key, bytes.length]), { key }) });
+  controller.attach(second.port);
+  await new Promise((done) => setTimeout(done, 0));
+  assert.deepEqual(loads, [["pass 0", 3], ["pass 0", 3]]);
+  assert.deepEqual(second.calls.filter((call) => call[0].startsWith("setMesh")), [
+    ["setMeshStyle", { colorBy: "size" }],
+    ["setMeshPack", "pass 0"],
+    ["setMeshSelection", 7],
+  ]);
+  controller.unloadMeshPack("pass 0");
+  const third = fakeScene({ loadMeshPack: async () => assert.fail("an unloaded pack is not replayed") });
+  controller.attach(third.port);
 });

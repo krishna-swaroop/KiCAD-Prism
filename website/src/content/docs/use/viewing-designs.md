@@ -34,7 +34,15 @@ for what that means and what to do if it fails.
 ![The Schematic tab: the Schematic pages panel on the left lists the root sheet and its 19 sub-sheets, and the canvas shows the root sheet's hierarchical blocks](../../../assets/screenshots/schematic.jpg)
 
 The **Schematic pages** panel on the left lists every sheet in hierarchy
-order.
+order. The canvas draws each visible symbol field, including custom fields
+shown on the schematic.
+
+Wires, buses, labels, junctions, sheets and netclass flags look as they do in
+KiCad. A colour, width or line style set on an item is kept. An item that sets
+none takes its net's netclass from the project's **Net Classes** setup,
+including classes assigned by netclass flags and by netclass patterns. For a net
+in more than one class, each style setting comes from the highest-priority
+class that sets it.
 
 <video autoplay loop muted playsinline poster="/KiCAD-Prism/media/schematic-pages-poster.jpg">
   <source src="/KiCAD-Prism/media/schematic-pages.webm" type="video/webm" />
@@ -54,11 +62,21 @@ The **Board display** panel on the left of the **PCB** tab has two parts.
 
 **Layers**
 
-- **Layer preset** switches to a set of layers: **Front**, **Back**, **All
-  copper**, **Outer copper**, **Inner copper**, **Drawings**, **Show all** or
-  **Hide all**.
-- The eye icon next to each layer shows or hides it. Click a layer's name to
-  bring it to the front.
+- **Top** and **Bottom** show one side of the board with its outline.
+- **Presets** switches to a set of layers: **All copper**, **Outer copper**,
+  **Inner copper**, **Drawings**, **Show all** or **Hide all**.
+- Layers are grouped as on the physical board: **Copper**, **Solder mask**,
+  **Solder paste**, **Silkscreen**, **Adhesive**, **Mechanical**,
+  **Fabrication** and **Documentation**. Click a group's name to fold it; its
+  eye icon shows or hides every layer in the group. **Solder mask**,
+  **Fabrication** and **Adhesive** start folded, and so does
+  **Documentation** unless it holds a layer you renamed.
+- Each layer has a plain name (**Top**, **Inner 2**, **Board outline**) with
+  KiCad's name (such as `In2.Cu`) next to it in grey. A layer you renamed in
+  KiCad's board setup appears under your name instead.
+- The eye icon next to a layer shows or hides it; a visible layer's eye
+  appears when you point at the row. Click a layer's name to bring it to the
+  front.
 
 <video autoplay loop muted playsinline poster="/KiCAD-Prism/media/layers-poster.jpg">
   <source src="/KiCAD-Prism/media/layers.webm" type="video/webm" />
@@ -73,6 +91,10 @@ The **Board display** panel on the left of the **PCB** tab has two parts.
   tracks & vias**.
 - **Highlight connected track** emphasizes the copper connected to what you
   select.
+
+The board body fills closed `Edge.Cuts` outlines and leaves cutouts open.
+Hide `Edge.Cuts` to hide the body. Solder mask and paste openings for standard
+pads use the margins from the pad, its footprint, or the board setup.
 
 Net names drawn inside filled zones are not shown.
 
@@ -254,16 +276,24 @@ the parts; a badge at the top shows the loading stage until everything is in.
 - **Show DNP** shows the parts marked do-not-populate, which the 3D view hides
   by default.
 
-Highlighted nets are emphasized in 3D as well. With a net selected:
+Highlighted nets are emphasized in 3D as well, as an X-ray of the board:
+
+- Each net is drawn in its own colour, with an outline, over everything in
+  front of it, so a net on an inner layer stays in view.
+- The copper of every layer stays, faint, around it.
+- Only the parts the net connects to stay, as see-through shells. The board
+  body and the other parts return when you clear the net.
+
+A selected part keeps its colours and gets an outline. With a net selected:
 
 - **Net layers** shows only the layers that net uses.
 - **Isolate**, or `I`, hides everything except that net.
 
-![The 3D tab with the +3V3 net isolated: only its copper is drawn, in green](../../../assets/screenshots/net-isolate-3d.jpg)
+![ThunderScope in the 3D tab with /ADC/D4B_P lit in X-ray: the net in blue on Inner 3, the board's copper faint around it, and the ADC and FPGA it connects as see-through shells](../../../assets/screenshots/net-xray-3d.jpg)
 
-<video autoplay loop muted playsinline poster="/KiCAD-Prism/media/3d-isolate-poster.jpg">
-  <source src="/KiCAD-Prism/media/3d-isolate.webm" type="video/webm" />
-  <source src="/KiCAD-Prism/media/3d-isolate.mp4" type="video/mp4" />
+<video autoplay loop muted playsinline poster="/KiCAD-Prism/media/3d-xray-poster.jpg">
+  <source src="/KiCAD-Prism/media/3d-xray.webm" type="video/webm" />
+  <source src="/KiCAD-Prism/media/3d-xray.mp4" type="video/mp4" />
 </video>
 
 If a revision's 3D model has not been built yet, the tab says so. A designer

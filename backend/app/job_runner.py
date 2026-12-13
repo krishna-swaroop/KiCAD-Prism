@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 
+from app.services import kicad_libraries
 from app.services.job_handlers import get_job_handler, load_builtin_job_handlers, settle_job_end
 from app.services.job_runtime import (
     JobCancelled,
@@ -57,6 +57,12 @@ def _execute(job_id: str, fence: int, worker_id: str) -> int:
 
     context = JobContext(job, worker_id=worker_id)
     try:
+        # One answer to "which KiCad path variable points where" for the whole job: a library that
+        # publishes while it runs changes the next job, never what this one keyed or recorded.
+        try:
+            kicad_libraries.pin(strict=True)
+        except kicad_libraries.LibrariesUnreadable as error:
+            raise RetryableJobError(str(error), code="kicad_libraries_unreadable", retry_after_seconds=15) from error
         context.check_cancelled()
         result = handler(context)
         context.flush_progress()

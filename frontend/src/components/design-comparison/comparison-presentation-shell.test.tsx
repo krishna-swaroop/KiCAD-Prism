@@ -81,7 +81,7 @@ class FakeEcadViewer extends HTMLElement {
     readonly focusBBox = vi.fn(async () => null);
     readonly focusItem = vi.fn(async () => null);
     readonly getPcbViewState = vi.fn(() => ({
-        layers: this.layers,
+        layers: this.layers.map((layer) => ({ ...layer })),
         objectOpacity: {
             tracks: 1,
             vias: 1,
@@ -1132,7 +1132,7 @@ describe("ComparisonPresentationShell", () => {
         });
     });
 
-    it("toggles Old/New without reloading either revision", async () => {
+    it("toggles Old/New in one viewport without reloading or moving the camera", async () => {
         // Old/New flips the already prepared session inside one viewport.
         const view = render(
             <ComparisonPresentationShell
@@ -1149,8 +1149,9 @@ describe("ComparisonPresentationShell", () => {
                     FakeEcadViewer.instances[0],
                 );
         });
-        const prepareCallsBefore =
-            FakeEcadViewer.instances[0]!.prepareComparison.mock.calls.length;
+        const first = FakeEcadViewer.instances[0]!;
+        const prepareCallsBefore = first.prepareComparison.mock.calls.length;
+        first.camera = { x: 1, y: 2, zoom: 3 } as never;
 
         view.getByRole("button", { name: /Old/ }).click();
         await waitFor(() => {
@@ -1164,31 +1165,7 @@ describe("ComparisonPresentationShell", () => {
                 "reference",
                 FakeEcadViewer.instances[0],
             );
-        expect(FakeEcadViewer.instances[0]?.prepareComparison)
-            .toHaveBeenCalledTimes(prepareCallsBefore);
-    });
-
-    it("keeps the Old/New viewport mounted across a toggle", async () => {
-        const view = render(
-            <ComparisonPresentationShell
-                {...shellProps}
-                presentationMode="old-new"
-            />,
-        );
-        await waitFor(() => {
-            expect(FakeEcadViewer.instances).toHaveLength(1);
-        });
-
-        const first = FakeEcadViewer.instances[0]!;
-        first.camera = { x: 1, y: 2, zoom: 3 } as never;
-
-        view.getByRole("button", { name: /Old/ }).click();
-        await waitFor(() => {
-            expect(
-                view.getByRole("button", { name: /Old/ }).getAttribute("aria-pressed"),
-            ).toBe("true");
-        });
-
+        expect(first.prepareComparison).toHaveBeenCalledTimes(prepareCallsBefore);
         expect(first.camera).toEqual({ x: 1, y: 2, zoom: 3 });
         expect(FakeEcadViewer.instances).toHaveLength(1);
     });
@@ -2126,7 +2103,7 @@ describe("ComparisonPresentationShell", () => {
         // The focus never writes the reviewer's shareable layer state.
         expect(onVisibleLayersChange).not.toHaveBeenCalled();
 
-        const toggle = await view.findByRole("button", { name: "Show In1.Cu" });
+        const toggle = await view.findByRole("button", { name: "Show Inner 1 (In1.Cu)" });
         fireEvent.click(toggle);
 
         await waitFor(() => {
@@ -2137,6 +2114,33 @@ describe("ComparisonPresentationShell", () => {
             "In1.Cu",
             "Edge.Cuts",
         ]);
+    });
+
+    it("publishes the full set of copper layers after a group toggle", async () => {
+        const onVisibleLayersChange = vi.fn();
+        const view = render(
+            <ComparisonPresentationShell
+                {...shellProps}
+                domain="pcb"
+                presentationMode="side-by-side"
+                documentDiff={pcbDocumentDiff}
+                files={pcbFiles}
+                initialVisibleLayers={["Edge.Cuts"]}
+                onVisibleLayersChange={onVisibleLayersChange}
+                rightRailTab="layers"
+            />,
+        );
+
+        fireEvent.click(await view.findByRole("button", { name: "Show all copper layers" }));
+        const expected = ["F.Cu", "In1.Cu", "B.Cu", "Edge.Cuts"];
+        expect(visibleLayers(0)).toEqual(expected);
+        expect(visibleLayers(1)).toEqual(expected);
+        expect(onVisibleLayersChange.mock.calls).toEqual([[expected]]);
+
+        fireEvent.click(view.getByRole("button", { name: "Hide all copper layers" }));
+        expect(visibleLayers(0)).toEqual(["Edge.Cuts"]);
+        expect(visibleLayers(1)).toEqual(["Edge.Cuts"]);
+        expect(onVisibleLayersChange.mock.calls).toEqual([[expected], [["Edge.Cuts"]]]);
     });
 
     it("overlays the shared PCB rail and insets only the compare pane", async () => {

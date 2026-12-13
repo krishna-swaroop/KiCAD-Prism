@@ -324,17 +324,17 @@ The vectors use the generator id in `examples/CliVersionA0.example.json`:
 - all four procedures at a0 (`hlr_procedure` names Geometer 2026.9.19);
 - the eleven member schemas of ADR §6 and `models/assembly-hlr.json`.
 
-Its generator bytes are 1268 bytes long. Its `generator_digest` is `5fcf5d171e0b2963255943243debc170cd9f7f003b4df74236b8f8537d8d1e6d`.
+Its generator bytes are 1268 bytes long. Its `generator_digest` is `3b2e39809103b595c8af41405956d0fadeddf2201b2d4d821c7cb82dd3d7ea06`.
 
 | revision_key | bundle_key |
 |---|---|
-| `0000000000000000000000000000000000000000000000000000000000000000` | `d9d2ae76b28e528cfd62df09b90e8112fca45ad1746e13b0730ad720a45bf197` |
-| `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `23b688087d6efb63414cd9d2f0ef53251c3d34bb00387bc79e48583fbe54cf3f` |
-| `42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34` | `64c0f2b230556b97022d9dea90021f7262d8f6f5e7ff61fe665c8afa63f7d58c` |
+| `0000000000000000000000000000000000000000000000000000000000000000` | `bb14c12405722cbadbe1f4d70633a40e06dc921a21f1416f70c9fff59d84e439` |
+| `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `24fdf511aff4855f8af1e8ee35a6ebc55cc6172d3dbf834c0ca49f918429c0a8` |
+| `42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34` | `70f29e8bdd0acddf4183b7feaa46b5dbe169ff150cf5419c36a5b365fa22a033` |
 
 Changing only `kicad_version`, to `10.0.7`:
-- `generator_digest` becomes `485f89f2a4cebeebcdbe85c36da68d9f209f61baf2e6912928563e2fd9b8582d`;
-- the all-zero revision key gives `11e12e1714acba8f8e8f410e349a738affcca789c1f520c07f4cd28929c7e1c7`.
+- `generator_digest` becomes `a5898ecd70f3a853dffb5d7af474c8d34785c4a7ce8b57b4a5ae167201ab41c1`;
+- the all-zero revision key gives `b1feb545f010157776f0a8df40dc7e6c4522032e2385d838e3af76ec3e260924`.
 
 These values were computed by the Python above and checked with the shell recipe. WP-B (Rust) and WP-K (Python) both reproduce them, the same acceptance as the revision-key vectors (ADR §9.3).
 
@@ -658,6 +658,7 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 - **`vendor list`** prints `CliVendorListA0`: each vendor's `id`, name, outputs (file kind, format, version) and config schema id. The list is fixed by the binary.
 - **`vendor run <vendor-id>`** reads `projections/occurrences.json` and `projections/placements.json`; `placements` a1 provides the aux origin. It writes the vendor's files to `<dir>` atomically and prints `CliVendorRunResultA0` (files, sha256, row counts, and any components it excluded and why).
   - An unknown id is exit 2, `vendor-unknown`.
+  - `--variant` must be `default` or name a variant the occurrences declare or record, ignoring case; otherwise exit 2, `variant-unknown`, naming the variants the design defines. `default` applies no overrides unless the design has a variant of that name.
   - `--config` is the vendor's config schema; for JLCPCB, `VendorJlcpcbConfigA0`.
 - **JLCPCB:**
   - BOM columns `Comment, Designator, Footprint, JLCPCB Part #` and CPL columns `Designator, Layer, Mid X, Mid Y, Rotation`;
@@ -866,7 +867,7 @@ Codes are `DiagnosticCode` (kebab-case). A code never changes meaning; a new mea
 | `output-changed` | error | precondition / 7 | `-o` changed between reading `--in` and the rename (§5.2.5) |
 | `member-not-found` | error | precondition / 7 | an `extract` `<member>` selects nothing; for `compare`, a bundle has no `projections/board-objects.json` (§5.6) |
 | `anchor-mismatch` | error | precondition / 7 | `compare`: the two bundles' project files are in different directories (§5.6) |
-| `view-unknown`, `vendor-unknown` | error | usage / 2 | `artwork --view` names no view of the config; `vendor run` names no registered vendor (§5.7, §5.8) |
+| `view-unknown`, `vendor-unknown`, `variant-unknown` | error | usage / 2 | `artwork --view` names no view of the config; `vendor run` names no registered vendor or no variant the design defines (§5.7, §5.8) |
 | `geometer-version-mismatch` | error | precondition / 7 | stage `models`: `--geometer` is not the runtime `hlr_procedure` names (§5.2.4) |
 | `geometer-unavailable` | error | internal / 1 | stage `models`: the Geometer runtime could not be started; K retries (§5.2.4) |
 | `model-not-step`, `projection-failed` | `models/assembly-hlr.json` per footprint | — | the footprint's first model is not STEP, or Geometer could not project it (§5.2.4); with `model-unavailable`, these are recorded, not failures |

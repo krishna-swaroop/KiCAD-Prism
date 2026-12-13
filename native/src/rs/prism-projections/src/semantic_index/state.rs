@@ -66,6 +66,8 @@ pub(crate) struct Indexes {
 pub(crate) struct State {
     pub components: Vec<Value>,
     pub nets: Vec<Value>,
+    /// a3: schematic nets with no symbol pin (amendment S §2.4).
+    pub pinless_nets: Vec<Value>,
     pub terminals: Vec<Value>,
     pub sheet_instances: Vec<Value>,
     pub buses: Vec<Value>,
@@ -77,6 +79,9 @@ pub(crate) struct State {
     pub net_index_by_name: BTreeMap<String, usize>,
     /// `terminal_index_by_pair`: `<reference>:<pin>` → position in `terminals`.
     pub terminal_index_by_pair: BTreeMap<String, usize>,
+    /// a3: KiCad's KIID path of each occurrence → its placement, for the
+    /// per-occurrence items `design.json` lists (amendment S §2.2).
+    pub placement_by_legacy: BTreeMap<String, Placement>,
 }
 
 impl State {
@@ -104,6 +109,7 @@ impl State {
             "schema": super::SCHEMA,
             "components": self.components,
             "nets": self.nets,
+            "pinlessNets": self.pinless_nets,
             "terminals": self.terminals,
             "sheetInstances": self.sheet_instances,
             "buses": self.buses,

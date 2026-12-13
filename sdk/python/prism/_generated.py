@@ -298,6 +298,7 @@ class AuditVerification(TypedDict, total=False):
 class AuthConfig(TypedDict, total=False):
     """Authentication configuration exposed to frontend."""
     auth_enabled: bool
+    comment_live_enabled: bool
     dev_mode: bool
     oidc_enabled: bool
     oidc_provider_name: str
@@ -397,6 +398,10 @@ class Body_upload_comment_attachment(TypedDict, total=True):
 class Body_upload_folder_snapshot_file(TypedDict, total=True):
     file: str
     relative_path: str
+
+
+class Body_upload_model_file(TypedDict, total=True):
+    file: str
 
 
 class Body_upload_project_thumbnail(TypedDict, total=True):
@@ -1022,6 +1027,14 @@ class CheckProgress(TypedDict, total=True):
     total: int
 
 
+class CheckResult(TypedDict, total=False):
+    error: str | None
+    library: LibraryView
+    moved: bool
+    queued: bool
+    remoteCommit: str
+
+
 class CheckStarted(TypedDict, total=True):
     already_tracked: int
     id: str
@@ -1583,6 +1596,7 @@ class ConfirmAliasRequest(TypedDict, total=False):
 
 
 class ConnectorCredentials(TypedDict, total=False):
+    accessToken: str
     appId: str
     installationId: str
     oauthClientId: str
@@ -1594,6 +1608,8 @@ class ConnectorCredentials(TypedDict, total=False):
 class ConnectorHealth(TypedDict, total=True):
     budget: int | None
     calls_today: int
+    catalogue_error: str
+    catalogue_failed_at: str | None
     connector_id: str
     enabled: bool
     failing: int
@@ -1713,6 +1729,12 @@ class CreateFolderRequest(TypedDict, total=False):
     parent_id: str | None
 
 
+class CreateFromSource(TypedDict, total=True):
+    """Link this component's released assets; a release newer than ``expected_revision_id`` is 412."""
+    component_id: str
+    expected_revision_id: str
+
+
 class CreateManualComponentRequest(TypedDict, total=False):
     category: str
     change_summary: str
@@ -1728,6 +1750,7 @@ class CreateManualComponentRequest(TypedDict, total=False):
     rqjc_c_w: str
     rqjc_top_c_w: str
     sap_code: str
+    source: CreateFromSource | None
     temp_max_c: str
     temp_min_c: str
     value: str
@@ -2380,6 +2403,12 @@ class FailingFeed(TypedDict, total=True):
     kind: str
     name: str
     since: str | None
+
+
+class FieldRunRequest(TypedDict, total=True):
+    """Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part)."""
+    drive: str
+    f_hz: float
 
 
 class FileItem(TypedDict, total=True):
@@ -3343,6 +3372,69 @@ class LearnedAlias(TypedDict, total=True):
 
 class LibraryComponentOf(TypedDict, total=True):
     component_id: str | None
+
+
+class LibraryCreate(TypedDict, total=False):
+    checkIntervalSeconds: int
+    git: str | None
+    name: str
+    path: str | None
+    ref: str
+    subdir: str
+    updatePolicy: str
+    variables: list[str]
+
+
+class LibraryList(TypedDict, total=True):
+    checkIntervals: list[int]
+    libraries: list[LibraryView]
+    pathLibrariesEnabled: bool
+    usage: list[VariableUsage]
+
+
+class LibraryUpdate(TypedDict, total=False):
+    checkIntervalSeconds: int | None
+    ref: str | None
+    subdir: str | None
+    updatePolicy: str | None
+    variables: list[str] | None
+
+
+class LibraryView(TypedDict, total=False):
+    """A library as the console shows it.
+
+``ready`` is whether it serves a version now (the disk decides); ``state`` is
+the last fetch's report. ``servedCommit`` is what is bound, ``remoteCommit``
+what the last check saw the ref at."""
+    checkIntervalSeconds: int
+    createdAt: str | None
+    error: str | None
+    etag: str
+    fetchedAt: str | None
+    fetchedCommit: str
+    git: str
+    kind: str
+    lastCheckError: str | None
+    lastCheckedAt: str | None
+    name: str
+    overriddenVariables: list[str]
+    path: str
+    pinnedCommit: str
+    problem: str | None
+    progress: int | None
+    projectsUsing: int
+    ready: bool
+    ref: str
+    remoteCommit: str
+    rowVersion: int
+    servedCommit: str
+    sizeBytes: int | None
+    state: str
+    subdir: str
+    updatePolicy: str
+    updatedAt: str | None
+    updatedBy: str
+    variables: list[str]
 
 
 class LifecycleInsights(TypedDict, total=True):
@@ -4853,7 +4945,7 @@ class ProjectSearchResults(TypedDict, total=True):
 
 
 class ProjectSupply(TypedDict, total=False):
-    """How a project stands in supply, from its stored BOM. Without a BOM read, only ``available``, the variants, releases and notes."""
+    """How a project stands in supply, from its stored BOM. Without parts, only ``available``, ``has_usage``, the variants, releases and notes."""
     attrition_percent: float | None
     available: bool
     build_quantity: int | None
@@ -4861,6 +4953,7 @@ class ProjectSupply(TypedDict, total=False):
     cost_history: list[CostDay] | None
     cost_history_left_out: list[CostDay] | None
     has_schematic: bool | None
+    has_usage: bool
     money: ProjectMoney | None
     notes: list[SupplyBomComment]
     parts: list[ProjectSupplyPart] | None
@@ -5295,6 +5388,20 @@ class ReliabilityBin(TypedDict, total=True):
     cases: int
     happened: float
     said: float
+
+
+class RemoteCheck(TypedDict, total=False):
+    git: str
+    ref: str
+
+
+class RemoteCheckResult(TypedDict, total=False):
+    branches: list[str]
+    defaultBranch: str | None
+    error: str | None
+    reachable: bool
+    refFound: bool | None
+    tags: list[str]
 
 
 class RenderHighlight(TypedDict, total=False):
@@ -6226,6 +6333,8 @@ class SupplyConnector(TypedDict, total=False):
     block_streak: int
     catalogue: bool
     catalogue_available: bool
+    catalogue_error: str
+    catalogue_failed_at: str | None
     cooldown_until: str | None
     created_at: str | None
     created_by: str
@@ -7346,6 +7455,19 @@ class ValidationSummary(TypedDict, total=True):
     warning_count: int
 
 
+class VariableCount(TypedDict, total=True):
+    models: int
+    variable: str
+
+
+class VariableUsage(TypedDict, total=True):
+    bound: bool
+    models: int
+    projects: int
+    sheets: int
+    variable: str
+
+
 class VariantCatalogDiagnostic(TypedDict, total=False):
     """A catalog-builder diagnostic, in today's key order."""
     code: str | None
@@ -7381,6 +7503,14 @@ class VendorReadiness(TypedDict, total=True):
     required_artifacts: list[str]
     title: str
     vendor_id: str
+
+
+class VersionView(TypedDict, total=True):
+    commit: str
+    fetchedAt: str
+    ref: str
+    requestedBy: str
+    serving: bool
 
 
 class ViewerSupportFile(TypedDict, total=True):
@@ -7435,11 +7565,15 @@ class WebGpu3dStatus(TypedDict, total=False):
     generator: GeneratorTag
     job_id: str | None
     message: str | None
+    missingModels: list[VariableCount]
     readiness: StatusReadiness
+    refreshFailure: str | None
+    refreshing: bool
     schema: str
     sourceRevisionKey: str
     source_fingerprint: str
     status: str
+    unresolvedVariables: list[VariableCount]
 
 
 class WebhookAccepted(TypedDict, total=True):
@@ -7517,6 +7651,11 @@ class WebhookView(TypedDict, total=False):
     projectIds: list[str] | None
     status: str
     url: str
+
+
+class WhatIfRequest(TypedDict, total=True):
+    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+    operations: list[dict[str, Any]]
 
 
 class WorkItemChange(TypedDict, total=False):
@@ -7963,6 +8102,14 @@ class GeneratedClient:
             path_params={"source_id": source_id},
         )
 
+    def check_library(self, name: str) -> CheckResult:
+        """Check a library's remote now"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/check",
+            path_params={"name": name},
+        )
+
     def check_notices(self, part_id: str) -> SupplyNoticeCheck:
         """Check Notices"""
         return self._request(
@@ -7977,6 +8124,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/projects/{project_id}/release-studio/tags/{tag}",
             path_params={"project_id": project_id, "tag": tag},
+        )
+
+    def check_remote(self, *, body: dict[str, Any] | None = None) -> RemoteCheckResult:
+        """Check that a repository and ref exist"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/check",
+            body=body,
         )
 
     def choose_line(self, project_id: str, *, body: dict[str, Any] | None = None) -> None:
@@ -8221,6 +8376,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_library(self, *, body: dict[str, Any] | None = None) -> LibraryView:
+        """Declare a KiCad path library"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries",
+            body=body,
+        )
+
     def create_metadata_batch(self, *, body: dict[str, Any] | None = None) -> MetadataBatch:
         """Stage a metadata batch"""
         return self._request(
@@ -8428,6 +8591,14 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/inventory-sources/{source_id}",
             path_params={"source_id": source_id},
+        )
+
+    def delete_library(self, name: str) -> None:
+        """Remove a KiCad path library"""
+        return self._request(
+            "DELETE",
+            "/api/v1/settings/kicad-libraries/{name}",
+            path_params={"name": name},
         )
 
     def delete_project_endpoint(self, project_id: str) -> ProjectDeleted:
@@ -8681,6 +8852,14 @@ class GeneratedClient:
             query={"field": field},
         )
 
+    def fetch_library(self, name: str) -> LibraryView:
+        """Fetch a KiCad path library again"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/fetch",
+            path_params={"name": name},
+        )
+
     def find_part(self, *, mpn: str, manufacturer: str = '') -> PartLookup:
         """Find Part"""
         return self._request(
@@ -8736,6 +8915,14 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/connectors/{connector_id}/signin",
             path_params={"connector_id": connector_id},
+        )
+
+    def freeze_library(self, name: str) -> LibraryView:
+        """Pin a library at the commit it serves now"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/freeze",
+            path_params={"name": name},
         )
 
     def generate_missing_previews(self) -> CatalogJobQueued:
@@ -9805,6 +9992,14 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def library_versions(self, name: str) -> list[VersionView]:
+        """The versions a library has served"""
+        return self._request(
+            "GET",
+            "/api/v1/settings/kicad-libraries/{name}/versions",
+            path_params={"name": name},
+        )
+
     def link_library_asset(self, component_id: str, asset_type: str, *, body: dict[str, Any] | None = None) -> ComponentMutation:
         """Link a stored library asset to a component"""
         return self._request(
@@ -10006,6 +10201,13 @@ class GeneratedClient:
             "/api/v1/supply/inventory-sources",
         )
 
+    def list_libraries(self) -> LibraryList:
+        """List KiCad path libraries"""
+        return self._request(
+            "GET",
+            "/api/v1/settings/kicad-libraries",
+        )
+
     def list_linkable_connectors(self) -> list[dict[str, Any]]:
         """List Linkable Connectors"""
         return self._request(
@@ -10132,6 +10334,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/ops/requests",
             query={"limit": limit, "min_duration_ms": min_duration_ms, "status_min": status_min, "route_prefix": route_prefix},
+        )
+
+    def list_run_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
+        """List Run Children"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children",
+            path_params={"project_id": project_id, "run_id": run_id},
         )
 
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
@@ -10727,12 +10937,28 @@ class GeneratedClient:
             "/api/v1/sim/a0/catalog",
         )
 
+    def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
+        """Read Impedance Sites"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def read_layout(self, project_id: str, setup_id: str) -> dict[str, Any]:
         """Read Layout"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
             path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
+    def read_model_file(self, project_id: str, sha256: str) -> Any:
+        """Download a stored model file"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
+            path_params={"project_id": project_id, "sha256": sha256},
         )
 
     def read_part_now(self, part_id: str) -> SupplyReadNow:
@@ -10837,6 +11063,22 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/comments/{comment_id}/reattach",
             path_params={"project_id": project_id, "comment_id": comment_id},
             body=body,
+        )
+
+    def refresh_impedance(self, project_id: str, setup_id: str) -> dict[str, Any]:
+        """Refresh Impedance"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
+    def refresh_library(self, name: str) -> LibraryView:
+        """Read a path library's folder again"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/refresh",
+            path_params={"name": name},
         )
 
     def refresh_rates(self) -> SupplyFxRatesSaved:
@@ -11445,12 +11687,30 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def submit_field(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit Field"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/field",
+            path_params={"project_id": project_id, "run_id": run_id},
+            body=body,
+        )
+
     def submit_setup(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Submit Setup"""
         return self._request(
             "POST",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/submit",
             path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def submit_what_if(self, project_id: str, run_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Submit What If"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if",
+            path_params={"project_id": project_id, "run_id": run_id},
             body=body,
         )
 
@@ -11613,6 +11873,14 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def unfreeze_library(self, name: str) -> LibraryView:
+        """Let a library follow its ref again"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/unfreeze",
+            path_params={"name": name},
+        )
+
     def unlink_comment_tracker(self, project_id: str, comment_id: str) -> dict[str, Any]:
         """Unlink Comment Tracker"""
         return self._request(
@@ -11691,6 +11959,15 @@ class GeneratedClient:
             body=body,
         )
 
+    def update_library(self, name: str, *, body: dict[str, Any] | None = None) -> LibraryView:
+        """Change a KiCad path library"""
+        return self._request(
+            "PATCH",
+            "/api/v1/settings/kicad-libraries/{name}",
+            path_params={"name": name},
+            body=body,
+        )
+
     def update_metadata_field(self, field_id: str, *, body: dict[str, Any] | None = None) -> MetadataField:
         """Update a metadata field"""
         return self._request(
@@ -11698,6 +11975,14 @@ class GeneratedClient:
             "/api/v1/catalog/metadata/fields/{field_id}",
             path_params={"field_id": field_id},
             body=body,
+        )
+
+    def update_now(self, name: str) -> LibraryView:
+        """Fetch a library's ref as it is now"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/update",
+            path_params={"name": name},
         )
 
     def update_project_config(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectConfigSaved:
@@ -11788,6 +12073,14 @@ class GeneratedClient:
             path_params={"snapshot_id": snapshot_id},
         )
 
+    def upload_model_file(self, project_id: str) -> dict[str, Any]:
+        """Upload Model File"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/model-files",
+            path_params={"project_id": project_id},
+        )
+
     def upload_offers_csv(self, connector_id: str, *, filename: str = '') -> SupplyCsvResult:
         """Upload Offers Csv"""
         return self._request(
@@ -11821,6 +12114,14 @@ class GeneratedClient:
             "/api/v1/supply/review/choices/{part_id}/numbers",
             path_params={"part_id": part_id},
             body=body,
+        )
+
+    def use_version(self, name: str, commit: str) -> LibraryView:
+        """Pin a library at an earlier version"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/kicad-libraries/{name}/versions/{commit}/use",
+            path_params={"name": name, "commit": commit},
         )
 
     def validate_catalog(self) -> CatalogJobQueued:

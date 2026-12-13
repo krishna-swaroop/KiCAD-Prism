@@ -11,7 +11,7 @@
 
 use super::{Placement, Placements, State, stable_uid, string};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
 /// Append every named `design.json` net and its terminals to `state.nets` and
 /// `state.terminals`, and fill `netByName`, `netBySchematicUuid`,
@@ -35,7 +35,8 @@ pub(super) fn project(design: &Value, placements: &Placements, state: &mut State
             .unwrap_or(&empty);
 
         let net_index = state.nets.len();
-        let mut schematic_refs = group_schematic_refs(graphical, placements);
+        let mut schematic_refs = group_schematic_refs(raw, &state.placement_by_legacy);
+        order_like_a2(&mut schematic_refs, graphical, placements);
         // `indexes["netBySchematicUuid"]` from every placed or unplaced
         // wire/label/junction uuid, before the pins (:958-961).
         index_net_items(state, &schematic_refs, net_index);
@@ -76,7 +77,13 @@ pub(super) fn project(design: &Value, placements: &Placements, state: &mut State
 /// (semantic_index_service.py:958-961).
 fn index_net_items(state: &mut State, schematic_refs: &[Value], net_index: usize) {
     for schematic_ref in schematic_refs {
-        for bucket in ["wireUuids", "labelUuids", "junctionUuids"] {
+        for bucket in [
+            "wireUuids",
+            "labelUuids",
+            "junctionUuids",
+            "busEntryUuids",
+            "flagUuids",
+        ] {
             let Some(uuids) = schematic_ref.get(bucket).and_then(Value::as_array) else {
                 continue;
             };
@@ -218,94 +225,111 @@ fn append_terminals(
     }
 }
 
-/// `_group_schematic_refs` (semantic_index_service.py:721-781): the net's
-/// wires, labels and junctions grouped by sheet instance, in first-seen order
-/// (walking wires, then labels, then junctions), with the unplaced entry last.
-fn group_schematic_refs(graphical: &Map<String, Value>, placements: &Placements) -> Vec<Value> {
-    let wires = string_list(graphical, "wires");
-    let label_values = string_list(graphical, "labels");
-    let mut labels = label_values.clone();
-    labels.extend(string_list(graphical, "ports"));
-    labels.extend(string_list(graphical, "power_ports"));
-    let mut junctions = string_list(graphical, "junctions");
-    junctions.extend(string_list(graphical, "sheet_entries"));
-
-    // The local labels whose uuid counts once per placement (:737-739).
-    let counted_labels: BTreeSet<String> = label_values
-        .iter()
-        .filter(|value| !value.is_empty())
-        .cloned()
-        .collect();
-
+/// a3 (ADR amendment S §2.2): the net's items grouped by sheet instance,
+/// from `design.json`'s per-occurrence lists, so an instance lists only its
+/// own items. Instances in the order the net meets them; items whose
+/// occurrence is unknown go to the unplaced entry, last.
+fn group_schematic_refs(raw: &Value, by_legacy: &BTreeMap<String, Placement>) -> Vec<Value> {
     let mut refs: Vec<SchematicRef> = Vec::new();
-    let mut by_key: HashMap<(String, String), usize> = HashMap::new();
     let mut unplaced = SchematicRef::unplaced();
-    for (bucket, values) in [
-        (Bucket::Wire, &wires),
-        (Bucket::Label, &labels),
-        (Bucket::Junction, &junctions),
-    ] {
-        accumulate_bucket(
-            &mut refs,
-            &mut by_key,
-            &mut unplaced,
-            placements,
-            bucket,
-            values,
-            &counted_labels,
-        );
+    for occurrence in value_list(raw, "graphical_occurrences") {
+        // As a2: an instance where the net has only pins adds no ref.
+        let mut items = SchematicRef::unplaced();
+        items.add_occurrence(occurrence);
+        if items.is_empty() {
+            continue;
+        }
+        let target = match by_legacy.get(&string(occurrence.get("sheet"))) {
+            Some(placement) => {
+                let slot = refs
+                    .iter()
+                    .position(|item| item.placement.as_ref() == Some(placement))
+                    .unwrap_or_else(|| {
+                        refs.push(SchematicRef::placed(placement));
+                        refs.len() - 1
+                    });
+                &mut refs[slot]
+            }
+            None => &mut unplaced,
+        };
+        target.add_occurrence(occurrence);
     }
-
     let mut out: Vec<Value> = refs.iter().map(ref_to_value).collect();
-    let any_unplaced = !unplaced.wire_uuids.is_empty()
-        || !unplaced.label_uuids.is_empty()
-        || !unplaced.junction_uuids.is_empty();
-    if any_unplaced {
-        // The unplaced entry's count is the net's total local-label count
-        // (:777).
-        unplaced.label_instance_count = label_values.len() as u64;
-        out.push(ref_to_value(&unplaced));
-    }
-    if out.is_empty() {
+    if !unplaced.is_empty() || out.is_empty() {
         out.push(ref_to_value(&unplaced));
     }
     out
 }
 
-/// Fold one bucket's source uuids into the refs, in first-seen order, grouping
-/// placed uuids by `(sheetInstancePath, page)` and collecting the rest in
-/// `unplaced` (semantic_index_service.py:748-774).
-fn accumulate_bucket(
-    refs: &mut Vec<SchematicRef>,
-    by_key: &mut HashMap<(String, String), usize>,
-    unplaced: &mut SchematicRef,
-    placements: &Placements,
-    bucket: Bucket,
-    values: &[String],
-    counted_labels: &BTreeSet<String>,
-) {
-    for source_uuid in values {
-        let Some(source_placements) = placements.get(source_uuid) else {
-            unplaced.bucket_mut(bucket).push(source_uuid.clone());
+/// Keep a2's ref order (semantic_index_service.py:748-774): the order the
+/// walk over the net's wires, then labels, then junctions first meets each
+/// instance, each uuid's instances in placement order. A ref only flags or
+/// bus entries reach keeps its place after them; the unplaced entry stays last.
+fn order_like_a2(refs: &mut [Value], graphical: &Map<String, Value>, placements: &Placements) {
+    let walk = [
+        "wires",
+        "labels",
+        "ports",
+        "power_ports",
+        "junctions",
+        "sheet_entries",
+    ]
+    .into_iter()
+    .flat_map(|key| object_list(graphical, key))
+    .map(|uuid| string(Some(uuid)));
+    let mut rank = BTreeMap::<String, usize>::new();
+    for uuid in walk {
+        for placement in placements.get(&uuid).into_iter().flatten() {
+            let next = rank.len();
+            rank.entry(placement.sheet_instance_path.clone())
+                .or_insert(next);
+        }
+    }
+    let key = |item: &Value| match item.get("sheetInstancePath").and_then(Value::as_str) {
+        Some(path) => (0, rank.get(path).copied().unwrap_or(usize::MAX)),
+        None => (1, 0),
+    };
+    refs.sort_by_key(key);
+}
+
+/// a3: every pinless schematic net (`design.json` `pinless_nets`), in order.
+pub(super) fn project_pinless(design: &Value, state: &mut State) {
+    for raw in value_list(design, "pinless_nets") {
+        let name = string(raw.get("name"));
+        if name.is_empty() {
+            continue;
+        }
+        let schematic_refs = group_schematic_refs(raw, &state.placement_by_legacy);
+        state.pinless_nets.push(json!({
+            "name": name,
+            "netClass": string(raw.get("net_class")),
+            "schematicRefs": schematic_refs,
+        }));
+    }
+}
+
+/// a3: each bus wire's class (`design.json` `schematic_buses`), matched by
+/// sheet instance and source uuid.
+pub(super) fn project_bus_classes(design: &Value, state: &mut State) {
+    let mut classes = BTreeMap::<(String, String), String>::new();
+    for raw in value_list(design, "schematic_buses") {
+        let Some(placement) = state.placement_by_legacy.get(&string(raw.get("sheet"))) else {
             continue;
         };
-        for placement in source_placements {
-            let key = (
-                placement.sheet_instance_path.clone(),
-                placement.page.clone(),
+        for uuid in value_list(raw, "bus_uuids") {
+            classes.insert(
+                (placement.sheet_instance_path.clone(), string(Some(uuid))),
+                string(raw.get("net_class")),
             );
-            let index = *by_key.entry(key).or_insert_with(|| {
-                refs.push(SchematicRef::placed(placement));
-                refs.len() - 1
-            });
-            let item = &mut refs[index];
-            let bucket_uuids = item.bucket_mut(bucket);
-            if !bucket_uuids.contains(source_uuid) {
-                bucket_uuids.push(source_uuid.clone());
-            }
-            if bucket == Bucket::Label && counted_labels.contains(source_uuid) {
-                item.label_instance_count += 1;
-            }
+        }
+    }
+    for bus in state.buses.iter_mut().filter(|bus| bus["kind"] == "bus") {
+        let key = (
+            string(bus.get("sheetInstancePath")),
+            string(bus.get("sourceUuid")),
+        );
+        if let Some(class) = classes.remove(&key) {
+            bus["netClass"] = Value::String(class);
         }
     }
 }
@@ -390,16 +414,6 @@ fn object_list<'a>(graphical: &'a Map<String, Value>, key: &str) -> &'a [Value] 
         .map_or(&[][..], Vec::as_slice)
 }
 
-/// `[_string(value) for value in graphical.get(key) or ()]`
-/// (semantic_index_service.py:725-735).
-fn string_list(graphical: &Map<String, Value>, key: &str) -> Vec<String> {
-    graphical
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|items| items.iter().map(|item| string(Some(item))).collect())
-        .unwrap_or_default()
-}
-
 /// Python truthiness of a `design.json` value, for the `a or b` form at
 /// semantic_index_service.py:993.
 fn truthy(value: &Value) -> bool {
@@ -420,6 +434,8 @@ struct SchematicRef {
     wire_uuids: Vec<String>,
     label_uuids: Vec<String>,
     junction_uuids: Vec<String>,
+    bus_entry_uuids: Vec<String>,
+    flag_uuids: Vec<String>,
     pin_uuids: Vec<String>,
     label_instance_count: u64,
 }
@@ -428,11 +444,7 @@ impl SchematicRef {
     fn placed(placement: &Placement) -> Self {
         Self {
             placement: Some(placement.clone()),
-            wire_uuids: Vec::new(),
-            label_uuids: Vec::new(),
-            junction_uuids: Vec::new(),
-            pin_uuids: Vec::new(),
-            label_instance_count: 0,
+            ..Self::unplaced()
         }
     }
 
@@ -442,25 +454,52 @@ impl SchematicRef {
             wire_uuids: Vec::new(),
             label_uuids: Vec::new(),
             junction_uuids: Vec::new(),
+            bus_entry_uuids: Vec::new(),
+            flag_uuids: Vec::new(),
             pin_uuids: Vec::new(),
             label_instance_count: 0,
         }
     }
 
-    fn bucket_mut(&mut self, bucket: Bucket) -> &mut Vec<String> {
-        match bucket {
-            Bucket::Wire => &mut self.wire_uuids,
-            Bucket::Label => &mut self.label_uuids,
-            Bucket::Junction => &mut self.junction_uuids,
-        }
+    fn is_empty(&self) -> bool {
+        self.wire_uuids.is_empty()
+            && self.label_uuids.is_empty()
+            && self.junction_uuids.is_empty()
+            && self.bus_entry_uuids.is_empty()
+            && self.flag_uuids.is_empty()
+    }
+
+    /// One occurrence's lists: labels, then ports, then power ports; junctions,
+    /// then sheet entries; each local label counted once per instance.
+    fn add_occurrence(&mut self, occurrence: &Value) {
+        let list = |key: &str| {
+            value_list(occurrence, key)
+                .iter()
+                .map(|item| string(Some(item)))
+        };
+        let before = self.label_uuids.len();
+        extend_unique(&mut self.label_uuids, list("labels"));
+        self.label_instance_count += (self.label_uuids.len() - before) as u64;
+        extend_unique(&mut self.wire_uuids, list("wires"));
+        extend_unique(
+            &mut self.label_uuids,
+            list("ports").chain(list("power_ports")),
+        );
+        extend_unique(
+            &mut self.junction_uuids,
+            list("junctions").chain(list("sheet_entries")),
+        );
+        extend_unique(&mut self.bus_entry_uuids, list("bus_entries"));
+        extend_unique(&mut self.flag_uuids, list("flags"));
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bucket {
-    Wire,
-    Label,
-    Junction,
+fn extend_unique(target: &mut Vec<String>, values: impl Iterator<Item = String>) {
+    for value in values {
+        if !value.is_empty() && !target.contains(&value) {
+            target.push(value);
+        }
+    }
 }
 
 /// The ref as today's `{**placement, wireUuids, labelUuids, junctionUuids,
@@ -482,6 +521,11 @@ fn ref_to_value(item: &SchematicRef) -> Value {
     object.insert("wireUuids".to_owned(), uuid_array(&item.wire_uuids));
     object.insert("labelUuids".to_owned(), uuid_array(&item.label_uuids));
     object.insert("junctionUuids".to_owned(), uuid_array(&item.junction_uuids));
+    object.insert(
+        "busEntryUuids".to_owned(),
+        uuid_array(&item.bus_entry_uuids),
+    );
+    object.insert("flagUuids".to_owned(), uuid_array(&item.flag_uuids));
     object.insert("pinUuids".to_owned(), uuid_array(&item.pin_uuids));
     object.insert(
         "labelInstanceCount".to_owned(),
@@ -544,27 +588,24 @@ mod tests {
         }
     }
 
-    fn placements(rows: &[(&str, Placement)]) -> Placements {
-        let mut map = Placements::new();
-        for (uuid, placement) in rows {
-            map.entry((*uuid).to_owned())
-                .or_default()
-                .push(placement.clone());
-        }
-        map
+    fn by_legacy(rows: &[(&str, Placement)]) -> BTreeMap<String, Placement> {
+        rows.iter()
+            .map(|(legacy, placement)| ((*legacy).to_owned(), placement.clone()))
+            .collect()
     }
 
     #[test]
     fn an_empty_net_gets_one_unplaced_entry() {
         // `if not refs: refs.append(unplaced)` (semantic_index_service.py:779-780).
-        let graphical = Map::new();
-        let refs = group_schematic_refs(&graphical, &Placements::new());
+        let refs = group_schematic_refs(&json!({}), &BTreeMap::new());
         assert_eq!(
             refs,
             vec![json!({
                 "wireUuids": [],
                 "labelUuids": [],
                 "junctionUuids": [],
+                "busEntryUuids": [],
+                "flagUuids": [],
                 "pinUuids": [],
                 "labelInstanceCount": 0,
             })]
@@ -572,40 +613,39 @@ mod tests {
     }
 
     #[test]
-    fn refs_group_by_sheet_instance_in_first_seen_order() {
-        // The key is `(sheetInstancePath or "/", page or "")`; a later item on
-        // an existing instance joins its bucket (semantic_index_service.py:748-774).
-        let graphical = json!({
-            "wires": ["w1", "w2"],
-            "labels": ["l1"],
-        });
-        let graphical = graphical.as_object().unwrap();
+    fn refs_group_by_occurrence_in_the_order_the_net_meets_them() {
+        // a3 (amendment S §2.2): each occurrence's own lists, so a sheet used
+        // twice lists a net only under the instance it is on.
+        let raw = json!({"graphical_occurrences": [
+            {"sheet": "/A/", "wires": ["w1"], "labels": ["l1"], "flags": ["f1"]},
+            {"sheet": "/B/", "wires": ["w2"], "sheet_entries": ["s1"], "bus_entries": ["e1"]},
+            {"sheet": "/A/", "ports": ["p1"]},
+        ]});
         let rows = [
-            ("w1", placement("/a", "/A/", "a.kicad_sch")),
-            ("w2", placement("/b", "/B/", "b.kicad_sch")),
-            ("l1", placement("/a", "/A/", "a.kicad_sch")),
+            ("/A/", placement("/r/a", "/A/", "a.kicad_sch")),
+            ("/B/", placement("/r/b", "/B/", "a.kicad_sch")),
         ];
-        let refs = group_schematic_refs(graphical, &placements(&rows));
+        let refs = group_schematic_refs(&raw, &by_legacy(&rows));
         assert_eq!(refs.len(), 2);
-        assert_eq!(refs[0]["sheetInstancePath"], "/a");
+        assert_eq!(refs[0]["sheetInstancePath"], "/r/a");
         assert_eq!(refs[0]["wireUuids"], json!(["w1"]));
-        assert_eq!(refs[0]["labelUuids"], json!(["l1"]));
+        assert_eq!(refs[0]["labelUuids"], json!(["l1", "p1"]));
+        assert_eq!(refs[0]["flagUuids"], json!(["f1"]));
         assert_eq!(refs[0]["labelInstanceCount"], 1);
-        assert_eq!(refs[1]["sheetInstancePath"], "/b");
+        assert_eq!(refs[1]["sheetInstancePath"], "/r/b");
         assert_eq!(refs[1]["wireUuids"], json!(["w2"]));
+        assert_eq!(refs[1]["junctionUuids"], json!(["s1"]));
+        assert_eq!(refs[1]["busEntryUuids"], json!(["e1"]));
     }
 
     #[test]
-    fn unplaced_items_go_to_a_last_entry_with_the_total_label_count() {
-        // `any(unplaced[bucket])` appends the unplaced entry last, with the
-        // net's total local-label count (semantic_index_service.py:776-778).
-        let graphical = json!({
-            "wires": ["w1"],
-            "labels": ["l1", "l2"],
-        });
-        let graphical = graphical.as_object().unwrap();
-        let rows = [("w1", placement("/a", "/A/", "a.kicad_sch"))];
-        let refs = group_schematic_refs(graphical, &placements(&rows));
+    fn an_unknown_occurrence_goes_to_a_last_unplaced_entry() {
+        let raw = json!({"graphical_occurrences": [
+            {"sheet": "/A/", "wires": ["w1"]},
+            {"sheet": "/gone/", "labels": ["l1", "l2"]},
+        ]});
+        let rows = [("/A/", placement("/r/a", "/A/", "a.kicad_sch"))];
+        let refs = group_schematic_refs(&raw, &by_legacy(&rows));
         assert_eq!(refs.len(), 2);
         assert_eq!(refs[1]["wireUuids"], json!([]));
         assert_eq!(refs[1]["labelUuids"], json!(["l1", "l2"]));

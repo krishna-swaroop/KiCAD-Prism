@@ -163,7 +163,32 @@ def _semantic_index_envelope_a2(golden: dict, siblings: dict[str, Any]) -> dict:
     return golden
 
 
+def _semantic_index_shape_a3(golden: dict, siblings: dict[str, Any]) -> dict:
+    """semantic-index S0 (field map, "Expected divergences"): the a3 shape.
+
+    ADR amendment S adds, with no a1 counterpart: ``busEntryUuids`` and
+    ``flagUuids`` on every schematic ref, ``pinlessNets``, and a bus wire's
+    ``netClass``. A golden case with no bus entries, flags or pinless nets
+    gets them empty; one with a bus wire gets the class a net with no
+    assignment has, ``Default``. Values that do differ are the divergences
+    listed per case (S1-S4), not this rule.
+    """
+
+    golden = _semantic_index_envelope_a2(golden, siblings)
+    golden["schema"] = "prism.semantic_index.a3"
+    for net in golden.get("nets", []):
+        for ref in net.get("schematicRefs", []):
+            ref.setdefault("busEntryUuids", [])
+            ref.setdefault("flagUuids", [])
+    golden.setdefault("pinlessNets", [])
+    for bus in golden.get("buses", []):
+        if bus.get("kind") == "bus":
+            bus.setdefault("netClass", "Default")
+    return golden
+
+
 RULES: dict[str, Callable[[Any, dict[str, Any]], Any]] = {
     "route-metrics/via-spans-used-layers": _route_metrics_via_spans_used_layers,
     "semantic-index/envelope-a2": _semantic_index_envelope_a2,
+    "semantic-index/shape-a3": _semantic_index_shape_a3,
 }
