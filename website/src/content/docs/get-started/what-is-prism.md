@@ -118,8 +118,8 @@ comments or perform catalog QA. See
 - A user has exactly one role. You cannot combine, for example, designer and
   QA on one account.
 - Mentions in comments are recorded but send no email or inbox notification.
-- Issue publication covers GitHub and GitLab. Gitea and Forgejo can be linked
-  as accounts, but issues are not published to them.
+- Issue publication covers GitHub, GitLab and confirmed Forgejo instances.
+  Unconfirmed Gitea servers remain account-linking only.
 - Prism does not hold a pull request's approved or changes-requested state.
   Keep the final approval in your Git host or change-management system.
 

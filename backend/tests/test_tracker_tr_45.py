@@ -580,6 +580,35 @@ class AdversarialPostgresSuite(unittest.TestCase):
         self.assertEqual(self.ops.get(OP_CREATE)["state"], "confirmed")
         self.assertEqual(len(self.forge.create_calls), 0)
 
+    def test_unrelated_issue_event_leaves_a_pending_create_alone(self) -> None:
+        # A webhook for another issue in the same repository must not apply its
+        # state to a thread whose issue has not been confirmed yet.
+        self._seed_pending_create()
+        claimed = self.ops.claim("worker-a")
+        self.ops.mark_sent(OP_CREATE, int(claimed["fence"]))
+        other = self.forge.seed_issue(external_id="555", number=555, body="Unrelated", state="closed")
+        hint = self.inbox.enqueue(
+            connector_id=CONNECTOR,
+            delivery_id=f"del_{uuid.uuid4().hex[:8]}",
+            hints=[{"objectKind": "issue", "remoteContainerId": CONTAINER, "externalId": "555", "event": "closed"}],
+        )["hints"][0]
+        result = fetch_then_apply_hint(
+            self.conn,
+            hint,
+            fetcher=CallableFetcher(issue=lambda *_a: other),
+            inbox=self.inbox,
+            ops=self.ops,
+            store=self.store,
+            bot_user_id=BOT_ID,
+            bot_login=BOT_LOGIN,
+        )
+        self.conn.commit()
+        self.assertEqual(result.outcome, "ignored_marker")
+        self.assertEqual(result.detail["threadCount"], 0)
+        self.assertEqual(self.ops.get(OP_CREATE)["state"], "sent")
+        status = self.conn.execute("SELECT status FROM comments WHERE id = %s", (COMMENT_ID,)).fetchone()
+        self.assertEqual(status["status"], "OPEN")
+
     def test_f5_reply_recovery(self) -> None:
         self._record("F5.reply_recovery")
         self._seed_linked_thread()

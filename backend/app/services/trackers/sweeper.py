@@ -394,6 +394,7 @@ def _verify_replies(
                 objectKind="comment",
                 remoteContainerId=dest.remoteContainerId,
                 externalId=str(thread.get("external_id") or ""),
+                externalNumber=thread.get("external_number"),
                 observedUpdatedAt=_comment_version_key(comment),
                 externalCommentId=str(comment.externalCommentId),
             )

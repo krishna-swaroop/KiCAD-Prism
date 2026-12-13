@@ -47,6 +47,14 @@ export const HOST_WORDS: Record<string, {
         listEmpty: "The bot is not a member of any project yet. ",
         grantAccess: "Add the bot to it as a Developer.",
     },
+    gitea: {
+        noun: "repository",
+        noRemote: "This project has no remote on this Forgejo",
+        notReachable: (path) => `Prism's bot cannot access ${path}.`,
+        listFailed: "Could not list the bot's repositories. ",
+        listEmpty: "The bot has no accessible repositories yet. ",
+        grantAccess: "Add the bot user as a collaborator with issue write access.",
+    },
 };
 
 export function hostWords(provider: string | undefined) {

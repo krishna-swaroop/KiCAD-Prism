@@ -32,6 +32,7 @@ T = TypeVar("T")
 class ConnectorCredentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    accessToken: str = ""
     appId: str = ""
     installationId: str = ""
     privateKey: str = ""

@@ -19,7 +19,7 @@ from app.core.config import Settings, settings as default_settings
 from app.core import errors
 from app.core.roles import Role, normalize_role, role_meets_minimum
 from app.services.trackers.connector_service import ConnectorNotFound, ConnectorService, connector_host
-from app.services.trackers.providers import host_kit, is_issue_provider
+from app.services.trackers.providers import host_kit, is_issue_connector
 from app.services.trackers.store import TrackerStore
 
 DEFAULT_LABELS = {
@@ -126,7 +126,7 @@ def _default_connector(conn: Any, repo_url: str | None) -> tuple[str | None, str
         "SELECT * FROM tracker_connectors WHERE paused = FALSE AND credential_envelope IS NOT NULL "
         "ORDER BY created_at ASC, id ASC"
     ).fetchall()
-    usable = [dict(row) for row in rows if is_issue_provider(str(row["provider"]))]
+    usable = [dict(row) for row in rows if is_issue_connector(row)]
     for row in usable:
         path = repo_path_for_host(repo_url or "", connector_host(row), provider=str(row["provider"]))
         if path:

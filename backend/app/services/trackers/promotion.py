@@ -82,7 +82,8 @@ def load_policy_row(conn: Any, project_id: str, *, workspace_schema: str = WORKS
         with conn.transaction():
             row = conn.execute(
                 f"""
-                SELECT pt.*, tc.paused AS connector_paused, tc.provider AS connector_provider
+                SELECT pt.*, tc.paused AS connector_paused, tc.provider AS connector_provider,
+                       tc.instance_kind AS connector_instance_kind
                 FROM {_qual(workspace_schema, "project_trackers")} pt
                 LEFT JOIN {_qual(workspace_schema, "tracker_connectors")} tc ON tc.id = pt.connector_id
                 WHERE pt.project_id = %s

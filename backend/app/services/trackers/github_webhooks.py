@@ -261,11 +261,17 @@ class TrackerWebhookService:
             }
 
     def _secret(self, connector_id: str, provider: str = "github") -> str:
+        from app.services.trackers.providers import effective_provider, is_issue_connector
+
         with self.connection() as conn:
             row = conn.execute(
-                "SELECT provider FROM tracker_connectors WHERE id = %s", (connector_id,)
+                "SELECT provider, instance_kind FROM tracker_connectors WHERE id = %s", (connector_id,)
             ).fetchone()
-            if row is None or str(row["provider"]) != provider:
+            if row is None or not is_issue_connector(row):
+                raise WebhookRejected("webhook_not_configured")
+            row_provider = str(row["provider"])
+            row_effective = effective_provider(row_provider, str(row.get("instance_kind") or ""))
+            if provider not in {row_provider, row_effective}:
                 raise WebhookRejected("webhook_not_configured")
             try:
                 return load_webhook_secret(conn, connector_id, settings=self.settings)
