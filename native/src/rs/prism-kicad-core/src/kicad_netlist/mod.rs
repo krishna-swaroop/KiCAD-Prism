@@ -11,6 +11,7 @@ mod types;
 mod variables;
 
 pub use build::build_kicad_netlist;
+pub(crate) use build::{build_kicad_netlist_from_scalar, netlist_design_limits};
 pub use emit::emit_kicad_netlist;
 pub use json::{KiCadNetlistJsonMetadata, build_kicad_netlist_json};
 pub use types::{

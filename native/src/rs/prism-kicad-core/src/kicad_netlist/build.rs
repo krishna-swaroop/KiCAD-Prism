@@ -11,9 +11,9 @@ use super::{
     KiCadNetlistTerminal,
 };
 use crate::{
-    ProjectNetSettings, ProjectView, SchematicBundleIndex, SchematicEffectiveSymbol,
-    SchematicLibrarySymbol, SchematicOccurrence, SchematicPlacedSymbol, SourceBundleError,
-    build_schematic_scalar_design_nets,
+    ProjectNetSettings, ProjectView, SchematicBundleIndex, SchematicDesignNetLimits,
+    SchematicEffectiveSymbol, SchematicLibrarySymbol, SchematicOccurrence, SchematicPlacedSymbol,
+    SchematicScalarDesignNetlist, SourceBundleError, build_schematic_scalar_design_nets,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,12 +23,28 @@ pub fn build_kicad_netlist(
     project: Option<ProjectView<'_>>,
     limits: KiCadNetlistLimits,
 ) -> Result<KiCadNetlist, SourceBundleError> {
-    let mut budget = StringBudget::new(limits.max_retained_string_bytes);
-    let mut expansion_work = ExpansionWorkBudget::new(limits.max_variable_expansion_work_bytes);
+    let scalar = build_schematic_scalar_design_nets(index, 1, netlist_design_limits(limits))?;
+    build_kicad_netlist_from_scalar(index, project, limits, scalar)
+}
+
+/// The design limits [`build_kicad_netlist`] compiles the schematic with.
+pub(crate) fn netlist_design_limits(limits: KiCadNetlistLimits) -> SchematicDesignNetLimits {
     let mut design_limits = limits.design;
     design_limits.max_nets = design_limits.max_nets.min(limits.max_nets);
     design_limits.max_terminals = design_limits.max_terminals.min(limits.max_terminals);
-    let scalar = build_schematic_scalar_design_nets(index, 1, design_limits)?;
+    design_limits
+}
+
+/// [`build_kicad_netlist`] from a scalar netlist already compiled with
+/// [`netlist_design_limits`].
+pub(crate) fn build_kicad_netlist_from_scalar(
+    index: &SchematicBundleIndex,
+    project: Option<ProjectView<'_>>,
+    limits: KiCadNetlistLimits,
+    scalar: SchematicScalarDesignNetlist,
+) -> Result<KiCadNetlist, SourceBundleError> {
+    let mut budget = StringBudget::new(limits.max_retained_string_bytes);
+    let mut expansion_work = ExpansionWorkBudget::new(limits.max_variable_expansion_work_bytes);
     let project_settings = project
         .map(|view| view.net_settings())
         .transpose()
