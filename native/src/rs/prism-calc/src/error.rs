@@ -52,6 +52,31 @@ pub(crate) fn positive(name: &'static str, value: f64) -> Result<f64, CalcError>
     }
 }
 
+/// Require a finite relative permittivity of at least 1 (vacuum).
+pub(crate) fn permittivity(name: &'static str, value: f64) -> Result<f64, CalcError> {
+    if value.is_finite() && value >= 1.0 {
+        Ok(value)
+    } else {
+        Err(CalcError::OutOfDomain {
+            reason: match name {
+                "eps_avg" => "anisotropy leaves the averaged permittivity below 1",
+                _ => "relative permittivity must be at least 1",
+            },
+        })
+    }
+}
+
+/// Require a temperature above copper's resistivity zero (−234.5 °C), where the linear model ends.
+pub(crate) fn above_copper_zero(value: f64) -> Result<f64, CalcError> {
+    if value.is_finite() && value > -234.5 {
+        Ok(value)
+    } else {
+        Err(CalcError::OutOfDomain {
+            reason: "temperature must be above -234.5 °C",
+        })
+    }
+}
+
 /// Require a finite, non-negative value (for example a thickness that may be zero).
 pub(crate) fn non_negative(name: &'static str, value: f64) -> Result<f64, CalcError> {
     if value.is_finite() && value >= 0.0 {

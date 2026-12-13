@@ -5,12 +5,12 @@
 
 use crate::Warning;
 use crate::constants::C0;
-use crate::error::{CalcError, check_range, non_negative, positive};
+use crate::error::{CalcError, check_range, non_negative, permittivity, positive};
 use std::f64::consts::PI;
 
-/// Edge-coupled stripline coupling coefficient k in D7 as commonly cited (AN-905).
+/// Edge-coupled stripline coupling coefficient k in D7, as given in National Semiconductor AN-905.
 ///
-/// Some calculators use 0.374. The primary source is still to be checked (spec 02 Q2).
+/// A transposed 0.374 also circulates; 0.347 is AN-905's value.
 pub const STRIPLINE_COUPLING_K: f64 = 0.347;
 
 /// Hammerstad/Schneider microstrip εeff, spec 02 D2.
@@ -22,7 +22,7 @@ pub const STRIPLINE_COUPLING_K: f64 = 0.347;
 pub fn microstrip_eps_eff_schneider(width: f64, height: f64, eps_r: f64) -> Result<f64, CalcError> {
     positive("width", width)?;
     positive("height", height)?;
-    positive("eps_r", eps_r)?;
+    permittivity("eps_r", eps_r)?;
     let u = width / height;
     let narrow = if u < 1.0 {
         0.04 * (1.0 - u).powi(2)
@@ -65,7 +65,7 @@ pub fn stripline_z0_for_coupling(
     positive("width", width)?;
     positive("plane_spacing", plane_spacing)?;
     non_negative("thickness", thickness)?;
-    positive("eps_r", eps_r)?;
+    permittivity("eps_r", eps_r)?;
     let arg = 4.0 * plane_spacing / (0.67 * PI * (0.8 * width + thickness));
     if arg <= 1.0 {
         return Err(CalcError::OutOfDomain {

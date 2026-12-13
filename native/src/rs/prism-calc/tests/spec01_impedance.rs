@@ -1,12 +1,11 @@
 //! Spec 01 test vectors and physics cross-checks.
-mod common;
 
-use common::cases;
+use crate::common::cases;
 use prism_calc::elliptic_k_ratio;
 use prism_calc::tline::*;
 use std::f64::consts::PI;
 
-fn microstrip(c: &common::Case) -> Microstrip {
+fn microstrip(c: &crate::common::Case) -> Microstrip {
     Microstrip {
         width: c.input("width"),
         height: c.input("height"),
@@ -15,7 +14,7 @@ fn microstrip(c: &common::Case) -> Microstrip {
     }
 }
 
-fn check(c: &common::Case, r: &LineResult) {
+fn check(c: &crate::common::Case, r: &LineResult) {
     c.expect("z0", r.z0);
     c.expect("eps_eff", r.eps_eff);
 }
@@ -58,7 +57,7 @@ fn dispersive_microstrip_vectors() {
     }
 }
 
-fn stripline(c: &common::Case) -> Stripline {
+fn stripline(c: &crate::common::Case) -> Stripline {
     Stripline {
         width: c.input("width"),
         height: c.input("height"),
@@ -134,6 +133,68 @@ fn wheeler_matches_exact_zero_thickness_stripline() {
             "W/b={w_over_b}: wheeler {wheeler} exact {exact}"
         );
     }
+}
+
+/// Cohn's thick-strip stripline (wide strips, W/(b − t) ≥ 0.35), an independent closed form.
+fn cohn_thick_strip_air(width: f64, thickness: f64, b: f64) -> f64 {
+    let x = thickness / b;
+    let cf_over_eps = (2.0 / (1.0 - x) * (1.0 / (1.0 - x) + 1.0).ln()
+        - (1.0 / (1.0 - x) - 1.0) * (1.0 / (1.0 - x).powi(2) - 1.0).ln())
+        / PI;
+    94.15 / (width / b / (1.0 - x) + cf_over_eps)
+}
+
+#[test]
+fn wheeler_matches_cohn_for_thick_wide_strips() {
+    let b = 1e-3;
+    for (w_over_b, t_over_b) in [(0.5, 0.1), (1.0, 0.1), (1.0, 0.2), (2.0, 0.15), (0.7, 0.25)] {
+        let (w, t) = (w_over_b * b, t_over_b * b);
+        let wheeler = wheeler_stripline(&Stripline {
+            width: w,
+            height: (b - t) / 2.0,
+            thickness: t,
+            eps_r: 1.0,
+        })
+        .expect("valid")
+        .z0;
+        let cohn = cohn_thick_strip_air(w, t, b);
+        assert!(
+            (wheeler - cohn).abs() / cohn < 0.01,
+            "W/b={w_over_b} t/b={t_over_b}: wheeler {wheeler} cohn {cohn}"
+        );
+    }
+}
+
+#[test]
+fn asymmetric_stripline_refuses_a_non_physical_result() {
+    let wide = AsymmetricStripline {
+        width: 10e-3,
+        thickness: 35e-6,
+        height_a: 0.1e-3,
+        height_b: 0.2e-3,
+        eps_r: 4.0,
+    };
+    assert!(ipc2141_asymmetric_stripline(&wide).is_err());
+    let outside_fit = AsymmetricStripline {
+        width: 0.5e-3,
+        ..wide
+    };
+    let r = ipc2141_asymmetric_stripline(&outside_fit).expect("still computes");
+    assert!(r.z0 > 0.0);
+    assert!(r.warnings.iter().any(|w| w.parameter == "W/(b-T)"));
+}
+
+#[test]
+fn permittivity_below_vacuum_is_rejected() {
+    let g = Microstrip {
+        width: 0.3e-3,
+        height: 0.2e-3,
+        thickness: 35e-6,
+        eps_r: 0.5,
+    };
+    assert!(hammerstad_jensen(&g).is_err());
+    assert!(microstrip_dispersive(&g, 1e9).is_err());
+    assert!(ipc2141_microstrip(&g).is_err());
 }
 
 #[test]

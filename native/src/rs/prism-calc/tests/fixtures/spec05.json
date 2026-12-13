@@ -1,6 +1,6 @@
 {
  "spec": "05",
- "generator": "Generated from the calculator-spec reference implementations of the published equations. SI units.",
+ "generator": "Expected values computed from the published equations cited in the crate's doc comments. SI units.",
  "cases": [
   {
    "id": "V1",
@@ -42,8 +42,8 @@
     "eps_avg": 5.013999999999999,
     "z_single": 53.877312702064806,
     "z_diff": 107.75462540412961,
-    "eps_eff": 6.517536142849086,
-    "max_stub_length": 0.00835740172814907
+    "eps_eff": 5.013999999999999,
+    "max_stub_length": 0.00952841881205051
    },
    "rel_tol": 1e-09
   }

@@ -2,7 +2,7 @@
 
 use super::LineResult;
 use crate::constants::ETA0;
-use crate::error::{CalcError, check_range, non_negative, positive};
+use crate::error::{CalcError, check_range, non_negative, permittivity, positive};
 use std::f64::consts::{E, PI};
 
 /// Surface microstrip geometry. All lengths in metres.
@@ -23,7 +23,7 @@ impl Microstrip {
         positive("width", self.width)?;
         positive("height", self.height)?;
         non_negative("thickness", self.thickness)?;
-        positive("eps_r", self.eps_r)?;
+        permittivity("eps_r", self.eps_r)?;
         Ok(())
     }
 }
@@ -73,7 +73,7 @@ pub fn ipc2141_embedded_microstrip(g: &EmbeddedMicrostrip) -> Result<LineResult,
     positive("height", g.height)?;
     non_negative("thickness", g.thickness)?;
     positive("dielectric_height", g.dielectric_height)?;
-    positive("eps_r", g.eps_r)?;
+    permittivity("eps_r", g.eps_r)?;
     if g.dielectric_height < g.height + g.thickness {
         return Err(CalcError::OutOfDomain {
             reason: "dielectric height H1 must be at least H + T",

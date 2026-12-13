@@ -2,7 +2,7 @@
 
 use super::LineResult;
 use crate::constants::ETA0;
-use crate::error::{CalcError, check_range, non_negative, positive};
+use crate::error::{CalcError, check_range, non_negative, permittivity, positive};
 use std::f64::consts::PI;
 
 /// Symmetric stripline. All lengths in metres.
@@ -51,7 +51,7 @@ pub struct DualStripline {
 fn validate_common(width: f64, thickness: f64, eps_r: f64) -> Result<(), CalcError> {
     positive("width", width)?;
     non_negative("thickness", thickness)?;
-    positive("eps_r", eps_r)?;
+    permittivity("eps_r", eps_r)?;
     Ok(())
 }
 
@@ -82,7 +82,8 @@ pub fn ipc2141_stripline(g: &Stripline) -> Result<LineResult, CalcError> {
     Ok(LineResult::new(z0, g.eps_r, warnings))
 }
 
-/// Wheeler (1978) thick-strip stripline impedance in air for plane spacing `b`, spec 01 E8.
+/// Wheeler (1978) thick-strip stripline impedance in air for plane spacing `b`, spec 01 E8
+/// (Wadell, *Transmission Line Design Handbook*, §3.5.1).
 fn wheeler_z0_air(width: f64, thickness: f64, b: f64) -> f64 {
     let dw = if thickness > 0.0 {
         let m = 6.0 / (3.0 + 2.0 * thickness / (b - thickness));
@@ -93,8 +94,8 @@ fn wheeler_z0_air(width: f64, thickness: f64, b: f64) -> f64 {
         0.0
     };
     let w_eff = width + dw;
-    let q = 4.0 * b / (PI * w_eff);
-    let r = 2.0 * q; // 8b/(πW′)
+    let q = 4.0 * (b - thickness) / (PI * w_eff); // 4(b − t)/(πW′)
+    let r = 2.0 * q; // 8(b − t)/(πW′)
     ETA0 / (4.0 * PI) * (1.0 + q * (r + (r * r + 6.27).sqrt())).ln()
 }
 
@@ -116,7 +117,7 @@ pub fn wheeler_stripline(g: &Stripline) -> Result<LineResult, CalcError> {
 /// reordered internally so that A is the nearer plane.
 ///
 /// # Errors
-/// Non-positive geometry.
+/// Non-positive geometry, or a trace so wide that the correction exceeds Z0.
 pub fn ipc2141_asymmetric_stripline(g: &AsymmetricStripline) -> Result<LineResult, CalcError> {
     validate_common(g.width, g.thickness, g.eps_r)?;
     positive("height_a", g.height_a)?;
@@ -137,8 +138,16 @@ pub fn ipc2141_asymmetric_stripline(g: &AsymmetricStripline) -> Result<LineResul
         * z_air
         * (0.5 - 0.5 * (2.0 * a + t) / span).powf(2.2)
         * ((t + w) / span).powf(2.9);
+    if dz_air >= z_air {
+        return Err(CalcError::OutOfDomain {
+            reason: "trace too wide for the asymmetric correction (Z0 would not be positive)",
+        });
+    }
+    let mut warnings = Vec::new();
+    check_range(&mut warnings, "W/(b-T)", w / (span - t), 0.0, 0.35);
+    check_range(&mut warnings, "T/b", t / span, -1.0, 0.25);
     let z0 = (z_air - dz_air) / g.eps_r.sqrt();
-    Ok(LineResult::new(z0, g.eps_r, Vec::new()))
+    Ok(LineResult::new(z0, g.eps_r, warnings))
 }
 
 /// IPC-2141A dual stripline, spec 01 E11.

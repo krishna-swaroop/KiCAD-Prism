@@ -1,7 +1,7 @@
 //! Spec 05: via properties (Johnson & Graham lumped model) and the differential-via quick model.
 
 use crate::constants::{ALPHA_CU, CU_THERMAL_CONDUCTIVITY, RHO_CU_20C};
-use crate::error::{CalcError, positive};
+use crate::error::{CalcError, permittivity, positive};
 use crate::units::INCH;
 use std::f64::consts::PI;
 
@@ -55,10 +55,15 @@ pub fn via_properties(v: &Via) -> Result<ViaProperties, CalcError> {
     positive("pad_diameter", v.pad_diameter)?;
     positive("antipad_diameter", v.antipad_diameter)?;
     positive("length", v.length)?;
-    positive("eps_r", v.eps_r)?;
+    permittivity("eps_r", v.eps_r)?;
     if v.antipad_diameter <= v.pad_diameter {
         return Err(CalcError::OutOfDomain {
             reason: "antipad diameter must exceed the pad diameter",
+        });
+    }
+    if 4.0 * v.length / v.hole_diameter <= (-1.0_f64).exp() {
+        return Err(CalcError::OutOfDomain {
+            reason: "via length too short for the inductance model (4h/d must exceed 1/e)",
         });
     }
     let barrel_area = PI * (v.hole_diameter + v.plating) * v.plating;
@@ -137,7 +142,9 @@ impl DiffViaProperties {
     }
 }
 
-/// Differential via quick model (Lamsim), spec 05 V9–V11.
+/// Differential via quick model, spec 05 V9–V11: the single-via impedance is the geometric mean of the
+/// coaxial (barrel in antipad) and two-wire (barrel pair) forms. The field is entirely in the dielectric,
+/// so εeff is the averaged permittivity.
 ///
 /// # Errors
 /// Non-positive dimensions, s ≤ d, or an antipad smaller than the drill.
@@ -146,14 +153,17 @@ pub fn diff_via_pair(p: &DiffViaPair) -> Result<DiffViaProperties, CalcError> {
     positive("spacing", p.spacing)?;
     positive("antipad_height", p.antipad_height)?;
     positive("antipad_width", p.antipad_width)?;
-    positive("eps_r", p.eps_r)?;
+    permittivity("eps_r", p.eps_r)?;
     if p.spacing <= p.drill_diameter || p.antipad_height + p.antipad_width <= 2.0 * p.drill_diameter
     {
         return Err(CalcError::OutOfDomain {
             reason: "spacing and antipad must exceed the drill diameter",
         });
     }
-    let eps_avg = ((1.0 + p.anisotropy_pct / 100.0) * p.eps_r + p.eps_r) / 2.0;
+    let eps_avg = permittivity(
+        "eps_avg",
+        ((1.0 + p.anisotropy_pct / 100.0) * p.eps_r + p.eps_r) / 2.0,
+    )?;
     let g_coax = ((p.antipad_height + p.antipad_width) / (2.0 * p.drill_diameter)).ln();
     let g_pair = (p.spacing / p.drill_diameter).acosh();
     let z_single = 60.0 / eps_avg.sqrt() * (g_coax * g_pair).sqrt();
@@ -161,6 +171,6 @@ pub fn diff_via_pair(p: &DiffViaPair) -> Result<DiffViaProperties, CalcError> {
         eps_avg,
         z_single,
         z_diff: 2.0 * z_single,
-        eps_eff: eps_avg * g_pair / g_coax,
+        eps_eff: eps_avg,
     })
 }

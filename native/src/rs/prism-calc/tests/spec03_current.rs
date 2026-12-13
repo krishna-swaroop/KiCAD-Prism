@@ -1,7 +1,6 @@
 //! Spec 03 test vectors.
-mod common;
 
-use common::cases;
+use crate::common::cases;
 use prism_calc::current::*;
 
 fn layer(s: &str) -> Layer {

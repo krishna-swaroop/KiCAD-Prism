@@ -152,7 +152,7 @@ pub fn width_for_area(area: f64, thickness: f64, etch: Etch) -> Result<f64, Calc
 /// DC resistance with linear temperature correction, spec 03 C5: R = ρ₂₀(1 + α(T − 20))·L/A.
 ///
 /// # Errors
-/// Non-positive resistivity, length or area.
+/// Non-positive resistivity, length or area, or a temperature where 1 + α(T − 20) ≤ 0.
 pub fn dc_resistance_with(
     resistivity_20c: f64,
     alpha: f64,
@@ -163,7 +163,13 @@ pub fn dc_resistance_with(
     positive("resistivity_20c", resistivity_20c)?;
     positive("length", length)?;
     positive("area", area)?;
-    Ok(resistivity_20c * (1.0 + alpha * (temperature_c - 20.0)) * length / area)
+    let factor = 1.0 + alpha * (temperature_c - 20.0);
+    if !(factor.is_finite() && factor > 0.0) {
+        return Err(CalcError::OutOfDomain {
+            reason: "temperature is outside the linear resistivity model",
+        });
+    }
+    Ok(resistivity_20c * factor * length / area)
 }
 
 /// Copper DC resistance at `temperature_c` (ρ₂₀ = 1.72e-8 Ω·m, α = 0.00393), spec 03 C5.

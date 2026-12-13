@@ -2,7 +2,7 @@
 
 use super::LineResult;
 use crate::elliptic::elliptic_k_ratio;
-use crate::error::{CalcError, positive};
+use crate::error::{CalcError, permittivity, positive};
 use std::f64::consts::PI;
 
 /// Conductor-backed CPW geometry (zero-thickness conductors). All lengths in metres.
@@ -26,7 +26,7 @@ pub fn conductor_backed_cpw(g: &CoplanarWaveguide) -> Result<LineResult, CalcErr
     positive("strip_width", g.strip_width)?;
     positive("gap", g.gap)?;
     positive("height", g.height)?;
-    positive("eps_r", g.eps_r)?;
+    permittivity("eps_r", g.eps_r)?;
     let a = g.strip_width;
     let b = a + 2.0 * g.gap;
     let k = a / b;

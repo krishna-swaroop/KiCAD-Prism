@@ -1,5 +1,4 @@
 //! Shared fixture loading for the spec-vector tests.
-#![allow(dead_code, reason = "each test binary uses a subset of the helpers")]
 
 use serde_json::Value;
 

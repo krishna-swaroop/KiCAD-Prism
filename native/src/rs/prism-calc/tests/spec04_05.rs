@@ -1,7 +1,6 @@
 //! Spec 04 (fusing) and spec 05 (vias) test vectors.
-mod common;
 
-use common::cases;
+use crate::common::cases;
 use prism_calc::fusing::{adiabatic_copper, onderdonk_copper};
 use prism_calc::via::*;
 
@@ -73,6 +72,43 @@ fn diff_via_vectors() {
         c.expect("eps_eff", r.eps_eff);
         c.expect("max_stub_length", r.max_stub_length(c.input("baud_rate")));
     }
+}
+
+#[test]
+fn diff_via_eps_eff_stays_within_the_dielectric() {
+    for spacing_mm in [0.5, 0.8, 1.2, 2.0, 4.0] {
+        let p = DiffViaPair {
+            drill_diameter: 0.3e-3,
+            spacing: spacing_mm * 1e-3,
+            antipad_height: 1.0e-3,
+            antipad_width: 2.5e-3,
+            eps_r: 4.0,
+            anisotropy_pct: 0.0,
+        };
+        let r = diff_via_pair(&p).expect("valid");
+        assert!(
+            (1.0..=4.0).contains(&r.eps_eff),
+            "s={spacing_mm} mm: eps_eff {}",
+            r.eps_eff
+        );
+    }
+    let negative = DiffViaPair {
+        drill_diameter: 0.3e-3,
+        spacing: 1.0e-3,
+        antipad_height: 1.0e-3,
+        antipad_width: 2.5e-3,
+        eps_r: 1.0,
+        anisotropy_pct: -150.0,
+    };
+    assert!(diff_via_pair(&negative).is_err());
+}
+
+#[test]
+fn temperatures_below_the_copper_model_are_rejected() {
+    use prism_calc::current::copper_dc_resistance;
+    assert!(adiabatic_copper(1e-8, 1.0, -300.0).is_err());
+    assert!(onderdonk_copper(1e-8, 1.0, -300.0).is_err());
+    assert!(copper_dc_resistance(1.0, 1e-8, -300.0).is_err());
 }
 
 #[test]

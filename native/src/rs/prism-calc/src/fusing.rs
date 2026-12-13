@@ -5,7 +5,7 @@
 use crate::constants::{
     ALPHA_CU, CU_DENSITY, CU_LATENT_HEAT, CU_MELT_C, CU_SPECIFIC_HEAT, RHO_CU_20C,
 };
-use crate::error::{CalcError, positive};
+use crate::error::{CalcError, above_copper_zero, positive};
 use crate::units::CIRCULAR_MIL;
 
 /// Onderdonk's equation, spec 04 F1:
@@ -25,6 +25,7 @@ pub fn onderdonk(
     positive("area", area)?;
     positive("time", time)?;
     positive("multiplier", multiplier)?;
+    above_copper_zero(ambient_c)?;
     if ambient_c >= melt_c {
         return Err(CalcError::OutOfDomain {
             reason: "ambient temperature must be below the melting point",
@@ -51,6 +52,7 @@ pub fn onderdonk_copper(area: f64, time: f64, ambient_c: f64) -> Result<f64, Cal
 pub fn adiabatic_copper(area: f64, time: f64, ambient_c: f64) -> Result<f64, CalcError> {
     positive("area", area)?;
     positive("time", time)?;
+    above_copper_zero(ambient_c)?;
     if ambient_c >= CU_MELT_C {
         return Err(CalcError::OutOfDomain {
             reason: "ambient temperature must be below the melting point",

@@ -1,7 +1,6 @@
 //! Spec 02 test vectors.
-mod common;
 
-use common::cases;
+use crate::common::cases;
 use prism_calc::coupled::*;
 use prism_calc::tline::{Microstrip, ipc2141_microstrip};
 

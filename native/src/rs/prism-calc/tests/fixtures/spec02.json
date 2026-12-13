@@ -1,6 +1,6 @@
 {
  "spec": "02",
- "generator": "Generated from the calculator-spec reference implementations of the published equations. SI units.",
+ "generator": "Expected values computed from the published equations cited in the crate's doc comments. SI units.",
  "cases": [
   {
    "id": "X1",
