@@ -22,12 +22,17 @@ import { useLatest } from "../use-latest";
 import * as api from "../api";
 import type { SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
 
+/** The setup's DC drop analysis (the tree's own; pi-ac analyses sit beside it). */
+const dcAnalysis = (setup: SimSetup | undefined) => setup?.analyses.find((item) => item.kind === "dc-drop")?.id ?? "dc";
+
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
 import { autoArrange, mergeInferred, nodeId, treeOf, type TreeState } from "./power-tree-model";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
+import { ImpedanceView } from "../pi/ImpedanceView";
+import { NoiseView } from "../pi/NoiseView";
 import { SetupSettingsPane } from "./SetupSettingsPane";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 
@@ -180,7 +185,10 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         return () => { cancelled = true; if (timer) window.clearInterval(timer); };
     }, [projectId, reloadKey, running]);
 
-    const setupRuns = useMemo(() => runs.filter((run) => run.setup_id === setupId), [runs, setupId]);
+    const allSetupRuns = useMemo(() => runs.filter((run) => run.setup_id === setupId), [runs, setupId]);
+    const dcId = dcAnalysis(tree?.record.setup);
+    // DC results and the run switcher are the DC drop analysis's runs only.
+    const setupRuns = useMemo(() => allSetupRuns.filter((run) => run.analysis_id === dcId && !run.parent_run_id), [allSetupRuns, dcId]);
     useEffect(() => {
         if (viewedRun && setupRuns.some((run) => run.run_id === viewedRun)) return;
         setViewedRun(setupRuns.find((run) => run.status === "succeeded" || run.status === "failed")?.run_id ?? null);
@@ -275,7 +283,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         try {
             await queue.current;
             const current = treeRef.current!.record;
-            const run = await api.submitSetup(projectId, current.setup_id, current.etag, current.setup.analyses[0]?.id ?? "dc");
+            const run = await api.submitSetup(projectId, current.setup_id, current.etag, dcAnalysis(current.setup));
             setViewedRun(run.run_id);
             setReloadKey((key) => key + 1);
             onTabChange("results");
@@ -333,6 +341,36 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     };
 
     const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+    /** The impedance views change the setup through the same save queue as the canvas. */
+    const editSetup = useCallback((change: (setup: SimSetup) => SimSetup) =>
+        edit((state) => ({ ...state, setup: change(state.setup) })), [edit]);
+    const refreshImpedance = useCallback(async () => {
+        try {
+            await queue.current;
+            const current = treeRef.current;
+            if (!current) return;
+            const record = await api.refreshImpedance(projectId, current.record.setup_id, current.record.etag);
+            setTreeState({ ...current, record: { ...current.record, ...record } });
+        } catch (error) {
+            toast.error(message(error));
+        }
+    }, [projectId]);
+    const [submitting, setSubmitting] = useState(false);
+    const [piRail, setPiRail] = useState<string | null>(null);
+    const runAnalysis = useCallback(async (analysisId: string) => {
+        setSubmitting(true);
+        try {
+            await queue.current;
+            const current = treeRef.current!.record;
+            await api.submitSetup(projectId, current.setup_id, current.etag, analysisId);
+            setReloadKey((key) => key + 1);
+        } catch (error) {
+            toast.error(message(error));
+        } finally {
+            setSubmitting(false);
+        }
+    }, [projectId]);
     useImperativeHandle(controls, () => ({
         setupId,
         open: onSetupChange,
@@ -351,17 +389,21 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                 <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={onBack} title="All simulations" aria-label="All simulations">
                     <ArrowLeft className="size-4" aria-hidden />
                 </Button>
-                <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold"><Zap className="size-4 text-primary" aria-hidden /> DC IR Drop</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold"><Zap className="size-4 text-primary" aria-hidden /> Power Integrity</span>
                 <span className="text-muted-foreground">/</span>
                 <SetupSwitcher setups={setups} current={record ?? null} canMutate={canMutate}
                     onPick={onSetupChange} onNew={() => setCreating(true)} />
                 <Tabs value={tab} onValueChange={(value) => onTabChange(value as StudioTab)} className="shrink-0">
                     <StudioTabsList>
-                        <StudioTabsTrigger value="setup">Setup</StudioTabsTrigger>
+                        <StudioTabsTrigger value="setup">Overview</StudioTabsTrigger>
                         <StudioTabsTrigger value="results">
-                            Results
+                            DC drop
                             {setupRuns.some((run) => run.status === "queued" || run.status === "running") && <Loader2 className="size-3 animate-spin" aria-hidden />}
                         </StudioTabsTrigger>
+                        <StudioTabsTrigger value="impedance">Impedance</StudioTabsTrigger>
+                        <StudioTabsTrigger value="noise">Plane noise</StudioTabsTrigger>
+                        <StudioTabsTrigger value="droop" disabled title="Needs load steps">Droop</StudioTabsTrigger>
+                        <StudioTabsTrigger value="thermal" disabled title="Needs heat sources">Thermal</StudioTabsTrigger>
                     </StudioTabsList>
                 </Tabs>
                 {tab === "results" && <RunSwitcher runs={setupRuns} current={shownRun} onPick={setViewedRun} />}
@@ -376,12 +418,16 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <StageButton label="Pre-flight" report={preflighted} busy={checking === "preflight"} disabled={!validated?.ok || checking !== null}
                         title={validated?.ok ? "Check that the engine can run it" : "Validate first"} onClick={() => void check("preflight")} />
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <Button size="sm" className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
-                        title={preflighted?.ok ? "Freeze this revision and queue the run" : "Pre-flight first"}>
-                        {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
-                        Run
-                    </Button>
+                    {(tab === "setup" || tab === "results") && (
+                        <>
+                            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            <Button size="sm" className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
+                                title={preflighted?.ok ? "Freeze this revision and queue the DC drop run" : "Pre-flight first"}>
+                                {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
+                                Run
+                            </Button>
+                        </>
+                    )}
                 </div>
             </header>
 
@@ -415,6 +461,14 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     </ResizablePanel>
                 </div>
                 )}
+                {(tab === "impedance" || tab === "noise") && record && (() => {
+                    const View = tab === "impedance" ? ImpedanceView : NoiseView;
+                    return (
+                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
+                            canMutate={canMutate} visible={active} onSetup={editSetup} onRefresh={refreshImpedance} onRun={runAnalysis}
+                            running={submitting} rail={piRail} onRail={setPiRail} />
+                    );
+                })()}
                 {/* Results stay mounted once opened (hidden on Setup), so switching tabs keeps the
                     board, the net and field being viewed and the camera instead of reloading them. */}
                 {(tab === "results" || resultsSeen) && (

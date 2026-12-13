@@ -12,6 +12,7 @@ be three-way merged textually. Git will happily produce a board neither author d
 `pull` is fast-forward only and a divergence is an error, not a merge commit.
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -45,16 +46,27 @@ class Repo(type(Path())):
     with_cache: str = ""
 
 
-@pytest.fixture
-def repo(tmp_path):
-    """A board repo with two commits on main."""
-    path = Repo(tmp_path / "board")
+@pytest.fixture(scope="session")
+def _template_repo(tmp_path_factory):
+    """Build the two-commit template repo once per session instead of spawning 9 git calls per test."""
+    path = tmp_path_factory.mktemp("board_template") / "board"
     path.mkdir()
     git("init", "-b", "main", cwd=path)
     git("config", "user.email", "t@t.t", cwd=path)
     git("config", "user.name", "T", cwd=path)
-    path.first = commit(path, "board.kicad_pcb", "(kicad_pcb v1)", "first")
-    path.second = commit(path, "board.kicad_pcb", "(kicad_pcb v2)", "second")
+    first = commit(path, "board.kicad_pcb", "(kicad_pcb v1)", "first")
+    second = commit(path, "board.kicad_pcb", "(kicad_pcb v2)", "second")
+    return path, first, second
+
+
+@pytest.fixture
+def repo(tmp_path, _template_repo):
+    """A board repo with two commits on main."""
+    template, first, second = _template_repo
+    path = Repo(tmp_path / "board")
+    shutil.copytree(template, path)
+    path.first = first
+    path.second = second
     return path
 
 

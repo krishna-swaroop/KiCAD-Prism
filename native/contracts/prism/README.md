@@ -78,7 +78,7 @@ Known issue for F1 and L:
 | Bundle member | Schema id | Root model | Contract | Example | Field map | Producer | Consumers |
 |---|---|---|---|---|---|---|---|
 | `bundle.json` | `prism.bundle.manifest.a3` | `BundleManifestA3` | [`bundle-manifest-a3.tsp`](../../src/tsp/prism/bundle-manifest-a3.tsp) | [example](examples/BundleManifestA3.example.json) | [bundle-manifest](field-maps/bundle-manifest.md) | B | all |
-| `projections/semantic-index.json` | `prism.semantic_index.a2` | `SemanticIndexA2` | [`semantic-index-a2.tsp`](../../src/tsp/prism/semantic-index-a2.tsp) | [example](examples/SemanticIndexA2.example.json) | [semantic-index](field-maps/semantic-index.md) | P1 | C1, C3, C6 |
+| `projections/semantic-index.json` | `prism.semantic_index.a3` | `SemanticIndexA3` | [`semantic-index-a3.tsp`](../../src/tsp/prism/semantic-index-a3.tsp) | [example](examples/SemanticIndexA3.example.json) | [semantic-index](field-maps/semantic-index.md) | P1 | C1, C3, C6 |
 | `projections/board-objects.json` | `prism.board_objects.a0` | `BoardObjectsA0` | [`board-objects-a0.tsp`](../../src/tsp/prism/board-objects-a0.tsp) | [example](examples/BoardObjectsA0.example.json) | [board-objects](field-maps/board-objects.md) | P2 | C2 |
 | `projections/occurrences.json` | `prism.occurrences.a0` | `OccurrencesA0` | [`occurrences-a0.tsp`](../../src/tsp/prism/occurrences-a0.tsp) | [example](examples/OccurrencesA0.example.json) | [occurrences](field-maps/occurrences.md) | P2 | C2, C3, C4a, C7 |
 | `projections/stackup.json` | `prism.stackup.a0` | `StackupA0` | [`stackup-a0.tsp`](../../src/tsp/prism/stackup-a0.tsp) | [example](examples/StackupA0.example.json) | [stackup](field-maps/stackup.md) | P3 | C2, C3, C4b, C5, C6 |
@@ -89,7 +89,7 @@ Known issue for F1 and L:
 | stdout and stderr of `prism-kicad` | `prism.cli.*.a0` (7 roots: version, build_result, verify_report, extract_result, error, project_absent, diagnostic) | `Cli*A0` | [`cli-a0.tsp`](../../src/tsp/prism/cli-a0.tsp) | `examples/Cli*A0.example.json` | [cli](field-maps/cli.md) | B | K, MCP |
 | revision key, effective config, vectors | `prism.revision_key.{record,effective_config,vectors}.a1` | `RevisionKey*A1` | [`revision-key-a1.tsp`](../../src/tsp/prism/revision-key-a1.tsp) | `examples/RevisionKey*A1.example.json` | [revision-key](field-maps/revision-key.md) | B and K (two references) | K, B |
 
-`design.json` keeps the fork's `kicad_monkey.design.a0` and has no schema yet (ADR G16). `materialization/board.kmpack` is the fork's `kicad_monkey.materialization.a0`.
+`design.json` keeps the fork's `kicad_monkey.design.a0` and has no schema yet (ADR G16). `materialization/board.kmpack` is the fork's `kicad_monkey.materialization.a1` (amendment PI; readers also accept a0). Its contract is fork TypeSpec (`src/tsp/kicad_monkey/materialization-a0.tsp`, roots `MaterializationDocument` a0 and `MaterializationDocumentA1`); the header facts a1 added have a field map, [materialization](field-maps/materialization.md).
 
 Specs and records:
 

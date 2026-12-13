@@ -70,6 +70,10 @@ export interface SemanticSchematicRef {
     wireUuids?: string[];
     labelUuids?: string[];
     junctionUuids?: string[];
+    /** a3: wire-to-bus entries on this sheet instance. */
+    busEntryUuids?: string[];
+    /** a3: netclass flags on this sheet instance. */
+    flagUuids?: string[];
     pinUuids?: string[];
 }
 
@@ -108,11 +112,28 @@ export interface SemanticNet {
     netUid: string;
     name: string;
     netCode?: number;
+    /** KiCad's effective netclass name; a3 names composites as KiCad's netlist does (`HV,Default`). */
     netClass?: string;
     aliases?: string[];
     schematicRefs?: SemanticSchematicRef[];
     pcbRefs?: SemanticPcbRef[];
     webgpuRefs?: SemanticWebGpuRef[];
+}
+
+/** a3: a schematic net with no symbol pin, which KiCad's netlist leaves out. */
+export interface SemanticPinlessNet {
+    name: string;
+    netClass: string;
+    schematicRefs: SemanticSchematicRef[];
+}
+
+/** A bus object of the index's `buses` (only the fields the frontend reads). */
+export interface SemanticBus {
+    kind: "bus" | "bus_entry" | "bus_alias";
+    sourceUuid?: string;
+    sheetInstancePath: string;
+    /** a3: a bus wire's effective netclass; empty when the bus has no name. */
+    netClass?: string;
 }
 
 export interface SemanticTerminal {
@@ -248,8 +269,8 @@ export interface AssemblyState {
 export type PhysicalVisibility = "visible" | "hidden" | "ambiguous" | "absent";
 
 export interface PrismSemanticIndex {
-    /** a0: today's Python index; a1/a2: the design bundle's `projections/semantic-index.json` (a2 replaces `sourceRevisionKey` with `designKey`). */
-    schema: "prism.semantic_index_a0" | "prism.semantic_index.a1" | "prism.semantic_index.a2";
+    /** a0: today's Python index; a1/a2/a3: the design bundle's `projections/semantic-index.json` (a2 replaces `sourceRevisionKey` with `designKey`; a3 is ADR amendment S). */
+    schema: "prism.semantic_index_a0" | "prism.semantic_index.a1" | "prism.semantic_index.a2" | "prism.semantic_index.a3";
     /** a0/a1: the revision key; absent in a2, whose design key is `designKey`. */
     sourceRevisionKey?: string;
     /** a2: the design key (bundle-format.md §2.3); absent in a0/a1. */
@@ -262,7 +283,10 @@ export interface PrismSemanticIndex {
     generatedAt?: string;
     components: SemanticComponent[];
     nets: SemanticNet[];
+    /** a3: absent before a3. */
+    pinlessNets?: SemanticPinlessNet[];
     terminals: SemanticTerminal[];
+    buses?: SemanticBus[];
     indexes: SemanticIndexMaps;
     assembly?: AssemblyState;
 }

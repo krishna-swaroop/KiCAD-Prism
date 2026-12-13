@@ -72,6 +72,8 @@ export interface PrismSemanticViewState {
     realisticColors: boolean;
     /** 0..1 */
     separation: number;
+    /** 0.2..2 multiplier for 3D pan and orbit speed (default 0.65). */
+    navigationSensitivity?: number;
     /** mode="system": a section per placed board. */
     boards?: PrismSystemBoardViewState[];
     /** mode="system": the occurrence the selection belongs to, or null. */
@@ -128,6 +130,8 @@ export interface PrismSemanticViewerCommon {
     setBoardLayerVisible(role: PrismSemanticBoardLayerRole, side: PrismSemanticBoardSide, visible: boolean): void;
     /** In a system scene, `placement` names one placed board (the selected board when omitted). */
     setSeparation(value: number, placement?: string | null): void;
+    /** Pan & orbit speed multiplier (0.2..2, persisted locally). */
+    setNavigationSensitivity(value: number): void;
     showNetLayers(): void;
     setNetIsolation(enabled: boolean): void;
     /** Show the scene stats overlay (SB2-25); the backquote key toggles it. */
@@ -192,8 +196,39 @@ export interface PrismSemanticBoardMode {
     /** The operation under a client point, its binding and overlay value; null off the analytic copper. */
     analyticAt(clientX: number, clientY: number): Promise<PrismAnalyticHit | null>;
     analyticStats(): PrismAnalyticStats | null;
+    /** Read a simulation mesh pack and keep it under `key` (default its label); packs of one group show together. */
+    loadMeshPack?(bytes: ArrayBuffer | Uint8Array, options?: { key?: string }): Promise<PrismMeshPackSummary | null>;
+    /** Show the pack under `key` (with its group), or no mesh for null. */
+    setMeshPack?(key: string | null): PrismMeshPackSummary | null;
+    /** Change how the mesh looks; returns the style in force. */
+    setMeshStyle?(style: Partial<PrismMeshStyle>): PrismMeshStyle;
+    meshPacks?(): PrismMeshPackSummary[];
+    cameraState?(): { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number };
+    setCameraState?(state: { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number }): void;
+    unloadMeshPack?(key: string): void;
     /** Back to mesh copper. */
     unloadAnalyticPack(): void;
+}
+
+export interface PrismMeshPackSummary {
+    key: string;
+    label: string;
+    group: string | null;
+    elements: number;
+    /** Per conductor on the slice: its net, how many triangles draw its copper and its area (mm²). */
+    layers?: { sliceKey: string; netKey: string; pieceTriangles: number; areaMm2?: number; fields: string[] }[];
+    /** Fields the mesh can be coloured by, with their finite ranges. */
+    fields: { name: string; unit?: string; scope: "element" | "layer"; range: [number, number] | null }[];
+}
+
+export interface PrismMeshStyle {
+    edges: "copper" | "all" | "off";
+    pieces: "layers" | "domain" | "none";
+    markers: boolean;
+    /** An element field to colour by, or null (plain). */
+    colorBy: string | null;
+    colormap: string | string[];
+    range: [number, number] | null;
 }
 
 export interface PrismAnalyticStyle {

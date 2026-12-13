@@ -66,7 +66,4 @@ sidebar:
 
 A pull request that changes something a user, an administrator or a script
 can see (a page, a button, a setting, an API route, an MCP tool, a deployment
-file) also changes the matching page here. The `Docs` check fails a pull
-request that touches those areas without touching `website/src/content/docs`.
-Add the `no-docs` label when a change really has nothing to document, such as
-an internal refactor or a test, and say why in the description.
+file) should also update the matching page here in the same pull request.

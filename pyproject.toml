@@ -1,0 +1,23 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+include = [
+    "backend/app/**/*.py",
+    "scripts/**/*.py",
+    "tools/kicad_plugin/**/*.py",
+    "tools/prism_agent/**/*.py",
+    "sdk/python/prism/**/*.py",
+]
+extend-exclude = [
+    "sdk/python/prism/_generated.py",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = [
+    "B008", # FastAPI Depends()/Query()/Body() in parameter defaults
+    "B905", # zip() without explicit strict=
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["F401"]

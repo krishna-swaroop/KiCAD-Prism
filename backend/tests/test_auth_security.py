@@ -73,12 +73,10 @@ class AuthSecurityTests(unittest.TestCase):
             "has_credential",
             return_value=False,
         ):
-            assignment = asyncio.run(
-                upsert_access_user(
-                    "qa@example.com",
-                    UpsertRoleRequest(role="qa"),
-                    admin,
-                )
+            assignment = upsert_access_user(
+                "qa@example.com",
+                UpsertRoleRequest(role="qa"),
+                admin,
             )
 
         self.assertEqual(assignment.role, "qa")

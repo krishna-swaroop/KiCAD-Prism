@@ -2,7 +2,7 @@
 //! by one rule the core, stage parse and the projections share
 //! (`prism_kicad_core::sheet_file`): what KiCad resolves, Prism resolves.
 
-mod support;
+use crate::support;
 
 use prism_bundle::{BundleReader, Limits, Work};
 use serde_json::Value;

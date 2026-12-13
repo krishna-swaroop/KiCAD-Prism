@@ -10,7 +10,7 @@
 //! with more than one top-level sheet KiCad names local nets under the sheet
 //! (`SCH_SHEET_PATH::PathHumanReadable`).
 
-mod support;
+use crate::support;
 
 use prism_bundle::{BundleReader, Limits, Work};
 use serde_json::Value;

@@ -8,7 +8,7 @@ author field.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Sequence
 
 from app.services.comments_revisions import ORIGIN_REMOTE, Editor
 from app.services.trackers.contracts import ForgeUser, RemoteComment, RemoteIssue

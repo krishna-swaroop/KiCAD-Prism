@@ -64,6 +64,9 @@ TOOL_ORDER = [
     "get_project_supply",
     "get_component_supply",
     "find_part_alternatives",
+    "pi_power_tree",
+    "pi_results",
+    "pi_findings",
     "sync_project",
     "start_release_build",
     "request_release_approval",
@@ -83,6 +86,9 @@ TOOL_ORDER = [
     "request_catalog_approval",
     "watch_component",
     "refresh_component_supply",
+    "pi_update_power_tree",
+    "pi_run",
+    "pi_what_if",
 ]
 
 #: The one place the client-visible tool order is written down: a change to it

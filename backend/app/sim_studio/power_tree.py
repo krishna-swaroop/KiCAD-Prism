@@ -561,7 +561,7 @@ def candidates(facts: BoardFacts) -> dict[str, list[dict[str, Any]]]:
             loads.append({**part_row(ref), "net": net, "pads": len(pins), "power_in": powered, "connector": connector,
                           "reason": f"{powered} power-input pad{'s' if powered != 1 else ''} on {_leaf(net)}" if powered
                           else f"{len(pins)} pad{'s' if len(pins) != 1 else ''} on {_leaf(net)}"})
-    loads.sort(key=lambda l: (l["connector"], -l["power_in"], -l["pads"], l["component"], l["net"]))
+    loads.sort(key=lambda load: (load["connector"], -load["power_in"], -load["pads"], load["component"], load["net"]))
     return {"rails": rail_list, "converters": converters, "sources": sources, "loads": loads}
 
 

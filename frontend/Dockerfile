@@ -1,20 +1,29 @@
 # Frontend Dockerfile - Multi-stage build
 
 # Stage 1: Build the React application with the same Node release as CI and
-# the backend's embedded provider-panel build.
-FROM node:24.22.0-alpine AS builder
+# the backend's embedded provider-panel build. The bundle is
+# platform-independent, so it builds on the build host's own platform.
+FROM --platform=$BUILDPLATFORM node:24.22.0-alpine AS builder
 
 WORKDIR /app
 
-# Copy package files and install dependencies
-COPY package*.json ./
-RUN npm ci --include=dev
+# Dependencies first; the npm cache mount keeps downloaded tarballs between
+# builds when the lockfile changes.
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm,sharing=locked \
+    npm ci --include=dev --prefer-offline --no-audit --fund=false
 
-# Copy source and build. The build args reach `npm run build` as environment
-# variables, where vite.config.ts bakes them into the bundle for the About
-# dialog and bug reports. They come after the source copy so a new revision
-# does not invalidate the dependency layer.
-COPY . .
+# Only the files `npm run build` reads. Copying the whole context would let an
+# nginx config, lint config or README edit rerun the full build.
+COPY index.html panel.html components.json postcss.config.js tailwind.config.js \
+     tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
+COPY public ./public
+COPY src ./src
+
+# The build args reach `npm run build` as environment variables, where
+# vite.config.ts bakes them into the bundle for the About dialog and bug
+# reports. They come after the source copy so a new revision does not
+# invalidate the dependency layer.
 ARG PRISM_RELEASE=development
 ARG PRISM_REVISION=unknown
 ARG PRISM_BUILD_DATE=unknown

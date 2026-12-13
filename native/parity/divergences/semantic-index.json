@@ -4,9 +4,19 @@
  "accepted": [
   {
    "id": "D1",
-   "summary": "The bundle writes the a2 envelope (schema prism.semantic_index.a2, designKey); the goldens hold the a1 envelope until they are recaptured.",
-   "cases": ["*"],
-   "rule": "semantic-index/envelope-a2"
+   "summary": "The bundle writes the a3 envelope and shape (schema prism.semantic_index.a3, designKey, busEntryUuids, flagUuids, pinlessNets, bus netClass); the goldens hold the a1 envelope until they are recaptured.",
+   "cases": [
+    "*"
+   ],
+   "rule": "semantic-index/shape-a3"
+  },
+  {
+   "id": "S1",
+   "summary": "ADR amendment S §2.2: a net's schematic refs list only its own sheet instance's items. On a sheet used more than once, a net local to one instance (/CH_A/CH_PWR, /CH_B/CH_PWR) is no longer listed under the other; the golden is updated.",
+   "cases": [
+    "sb-mini_payload-F0"
+   ],
+   "rule": null
   }
  ]
 }

@@ -32,7 +32,6 @@ from .widgets import (
     LinkLabel,
     ScrollThumb,
     StatusIcon,
-    draw_kind_icon,
     fit_width_to_content,
     ui_font,
 )

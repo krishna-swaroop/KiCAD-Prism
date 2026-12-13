@@ -76,13 +76,13 @@ def _authorization_server(base: str) -> dict[str, Any]:
 
 
 @router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-async def protected_resource_metadata(request: Request) -> dict[str, Any]:
+def protected_resource_metadata(request: Request) -> dict[str, Any]:
     base = _base_url(request)
     return _protected_resource(base)
 
 
 @router.get("/.well-known/oauth-protected-resource/mcp", include_in_schema=False)
-async def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
+def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
     base = _base_url(request)
     return _protected_resource(base)
 
@@ -91,7 +91,7 @@ async def protected_resource_metadata_mcp(request: Request) -> dict[str, Any]:
     "/.well-known/oauth-authorization-server/oauth/mcp",
     include_in_schema=False,
 )
-async def authorization_server_metadata(request: Request) -> dict[str, Any]:
+def authorization_server_metadata(request: Request) -> dict[str, Any]:
     return _authorization_server(_base_url(request))
 
 
@@ -99,7 +99,7 @@ async def authorization_server_metadata(request: Request) -> dict[str, Any]:
     "/oauth/mcp/.well-known/oauth-authorization-server",
     include_in_schema=False,
 )
-async def authorization_server_metadata_suffix(request: Request) -> dict[str, Any]:
+def authorization_server_metadata_suffix(request: Request) -> dict[str, Any]:
     return _authorization_server(_base_url(request))
 
 

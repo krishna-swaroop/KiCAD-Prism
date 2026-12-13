@@ -43,8 +43,12 @@ class McpClientError(Exception):
         self.status_code = status_code
 
 
+def _default_fetcher(url: str, address: str) -> tuple[int, str, bytes]:
+    return _pinned_fetch(url, address)
+
+
 # Injectable seams: tests replace these rather than reaching the network.
-_FETCHER: Callable[[str, str], tuple[int, str, bytes]] = lambda url, address: _pinned_fetch(url, address)
+_FETCHER: Callable[[str, str], tuple[int, str, bytes]] = _default_fetcher
 _RESOLVER: Callable[..., Any] = socket.getaddrinfo
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}

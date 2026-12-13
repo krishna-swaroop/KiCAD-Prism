@@ -80,6 +80,9 @@ fn build_sheet_instances(schematic: &SchematicModel<'_>, state: &mut State) -> P
             "parentPage": Value::Null,
         }));
 
+        state
+            .placement_by_legacy
+            .insert(occurrence.legacy_address.clone(), placement.clone());
         let Some(definition) = index.definition(&occurrence.source_path) else {
             continue;
         };
@@ -246,6 +249,8 @@ fn append_buses(
                 .iter()
                 .map(|point| json!([point.x_mm(), point.y_mm()]))
                 .collect::<Vec<_>>(),
+            // a3: filled from `design.json` `schematic_buses` by the nets pass.
+            "netClass": "",
             "at": Value::Null,
             "size": Value::Null,
         }));

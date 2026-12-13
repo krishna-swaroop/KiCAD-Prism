@@ -124,9 +124,4 @@ repository README.
 
 A pull request that changes something a user, an administrator or a script can
 see (a page, a button, a setting, an API route, an MCP tool, a deployment file)
-also changes the matching page here, in the same pull request.
-
-The **Docs** check fails a pull request that touches those areas without
-touching `website/src/content/docs`. When a change really has nothing to
-document, such as an internal refactor or a test, add the `no-docs` label and
-say why in the description.
+should also update the matching page here, in the same pull request.

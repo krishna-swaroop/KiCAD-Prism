@@ -40,6 +40,13 @@ pub struct PcbFootprintZone {
     pub zone: PcbZone,
 }
 
+/// One barcode owned by a footprint, already placed on the board.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PcbFootprintBarcode {
+    pub footprint_index: usize,
+    pub barcode: PcbBarcode,
+}
+
 /// One source-authored footprint-local text item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbFootprintText {

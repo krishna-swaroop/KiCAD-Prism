@@ -1,5 +1,5 @@
-use super::glob::{GlobPattern, GlobWorkBudget};
 use super::merge::merge_component_group;
+use super::netclass::design_classes;
 use super::resource::{
     StringBudget, check_count, ensure_capacity, limit_error, project_error, schematic_error,
 };
@@ -7,7 +7,8 @@ use super::variables::{ExpansionWorkBudget, VariableResolver};
 use super::{
     KiCadDesignSheet, KiCadLibPart, KiCadLibPartPin, KiCadNet, KiCadNetClass, KiCadNetlist,
     KiCadNetlistComponent, KiCadNetlistComponentUnit, KiCadNetlistEndpoint,
-    KiCadNetlistGraphicalIds, KiCadNetlistLimits, KiCadNetlistTerminal,
+    KiCadNetlistGraphicalIds, KiCadNetlistLimits, KiCadNetlistOccurrenceGraphical,
+    KiCadNetlistTerminal,
 };
 use crate::{
     ProjectNetSettings, ProjectView, SchematicBundleIndex, SchematicEffectiveSymbol,
@@ -38,8 +39,16 @@ pub fn build_kicad_netlist(
         .map_err(project_error)?
         .unwrap_or_default();
     let variable_index = project_variable_index(project_variables, &mut expansion_work)?;
+    let classes = design_classes(
+        &scalar,
+        project_settings.as_ref(),
+        limits.max_wildcard_match_work,
+    )?;
+    budget.reserve_many(classes.buses.iter().map(|bus| bus.net_class.len()))?;
     let mut netlist = KiCadNetlist {
-        nets: build_nets(scalar.nets, project_settings.as_ref(), limits, &mut budget)?,
+        nets: build_nets(scalar.nets, classes.nets, limits, &mut budget)?,
+        pinless_nets: build_nets(scalar.pinless_nets, classes.pinless, limits, &mut budget)?,
+        buses: classes.buses,
         components: build_components(
             index,
             &variable_index,
@@ -108,18 +117,14 @@ fn project_variable_index(
 
 fn build_nets(
     nets: Vec<crate::SchematicDesignNet>,
-    settings: Option<&ProjectNetSettings>,
+    classes: Vec<String>,
     limits: KiCadNetlistLimits,
     budget: &mut StringBudget,
 ) -> Result<Vec<KiCadNet>, SourceBundleError> {
     check_count(nets.len(), limits.max_nets, "KiCad netlist net count")?;
-    let class_names = settings.map(class_names).unwrap_or_default();
-    let exact_classes = settings.map(exact_class_assignments).unwrap_or_default();
-    let patterns = settings.map(compile_class_patterns).unwrap_or_default();
-    let mut wildcard_work = GlobWorkBudget::new(limits.max_wildcard_match_work);
     let mut terminal_count = 0usize;
     let mut result = Vec::with_capacity(nets.len());
-    for net in nets {
+    for (net, net_class) in nets.into_iter().zip(classes) {
         terminal_count = terminal_count
             .checked_add(net.terminals.len())
             .ok_or_else(|| limit_error("KiCad netlist terminal count overflows"))?;
@@ -150,18 +155,6 @@ fn build_nets(
                 svg_id: terminal.svg_id,
             });
         }
-        let net_class = settings
-            .map(|_| {
-                resolve_class(
-                    &net.name,
-                    &class_names,
-                    &exact_classes,
-                    &patterns,
-                    &mut wildcard_work,
-                )
-            })
-            .transpose()?
-            .unwrap_or_default();
         let driver_kind = net
             .driver_kind
             .map_or_else(String::new, |kind| kind.as_str().to_owned());
@@ -175,14 +168,15 @@ fn build_nets(
             auto_named: net.auto_named,
             net_class,
             aliases: Vec::new(),
-            graphical: KiCadNetlistGraphicalIds {
-                wires: net.graphical.wires,
-                junctions: net.graphical.junctions,
-                labels: net.graphical.labels,
-                power_ports: net.graphical.power_ports,
-                ports: net.graphical.ports,
-                sheet_entries: net.graphical.sheet_entries,
-            },
+            graphical: netlist_graphical(net.graphical),
+            occurrence_graphical: net
+                .occurrence_graphical
+                .into_iter()
+                .map(|entry| KiCadNetlistOccurrenceGraphical {
+                    sheet: entry.legacy_address,
+                    graphical: netlist_graphical(entry.graphical),
+                })
+                .collect(),
             endpoints: net
                 .endpoints
                 .into_iter()
@@ -203,59 +197,17 @@ fn build_nets(
     Ok(result)
 }
 
-fn class_names(settings: &ProjectNetSettings) -> HashSet<&str> {
-    settings
-        .classes
-        .iter()
-        .filter(|class| !class.name.is_empty())
-        .map(|class| class.name.as_str())
-        .chain(std::iter::once("Default"))
-        .collect()
-}
-
-fn exact_class_assignments(settings: &ProjectNetSettings) -> HashMap<&str, &[String]> {
-    settings
-        .assignments
-        .iter()
-        .map(|(net, classes)| (net.as_str(), classes.as_slice()))
-        .collect()
-}
-
-fn compile_class_patterns(settings: &ProjectNetSettings) -> Vec<(GlobPattern, &str)> {
-    settings
-        .patterns
-        .iter()
-        .filter(|pattern| !pattern.pattern.is_empty())
-        .map(|pattern| {
-            (
-                GlobPattern::compile(&pattern.pattern),
-                pattern.netclass_name.as_str(),
-            )
-        })
-        .collect()
-}
-
-fn resolve_class(
-    net: &str,
-    classes: &HashSet<&str>,
-    assignments: &HashMap<&str, &[String]>,
-    patterns: &[(GlobPattern, &str)],
-    work: &mut GlobWorkBudget,
-) -> Result<String, SourceBundleError> {
-    if let Some(class) = assignments.get(net).and_then(|assigned| {
-        assigned
-            .iter()
-            .map(String::as_str)
-            .find(|class| classes.contains(class))
-    }) {
-        return Ok(class.to_owned());
+fn netlist_graphical(graphical: crate::SchematicGraphicalIds) -> KiCadNetlistGraphicalIds {
+    KiCadNetlistGraphicalIds {
+        wires: graphical.wires,
+        junctions: graphical.junctions,
+        labels: graphical.labels,
+        power_ports: graphical.power_ports,
+        ports: graphical.ports,
+        sheet_entries: graphical.sheet_entries,
+        bus_entries: graphical.bus_entries,
+        flags: graphical.flags,
     }
-    for (pattern, class) in patterns {
-        if classes.contains(class) && pattern.matches(net, work)? {
-            return Ok((*class).to_owned());
-        }
-    }
-    Ok("Default".to_owned())
 }
 
 #[derive(Clone)]

@@ -59,7 +59,8 @@ A QA reviewer who sends a component back moves it to **In progress** and must
 leave a note saying what to change. A released revision never changes: to
 change a released component, move it back to **Open**, which starts a new draft
 revision. The released revision stays available until the new one is
-released.
+released. Archiving the draft withdraws the released revision too, so the part
+leaves KiCad.
 
 ## Create a component
 
@@ -72,6 +73,28 @@ released.
    and optionally 3D models and SPICE models.
 5. Under **Representations**, check that the symbol is paired with the right
    footprint. Add another pairing if the part comes in more than one variant.
+
+### Create a component from another one
+
+Parts in a series, such as 0603 resistors, use the same symbol, footprint and
+3D model. To add a value to a series:
+
+1. Open a released component of the series and select **Create from**.
+2. The form shows the released revision's fields. **Manufacturer part number**
+   and **Datasheet URL** are empty: enter the values of the new part, and change
+   **Value** and **Description**. The source's custom fields are below the form:
+   change or clear any that belong to one part only.
+3. Select **Create revision**.
+
+The new component links the same files as the released revision: symbol,
+footprint, 3D models, SPICE models and representations. Prism does not copy the
+files, and later changes to the source component do not change the new one. The
+new component also keeps the source's vendor, thermal, temperature and power
+fields, and the custom fields as the form leaves them, but not its vendor part
+number or SAP code. A 3D model keeps the source's alignment. It starts in
+**Open**, and it goes through review and release like any other component.
+
+**Create from** is available only when the component has a released revision.
 
 ## Import components
 

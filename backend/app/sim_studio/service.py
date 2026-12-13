@@ -205,6 +205,35 @@ class SimStudioService:
         return runs.submit(project, setup_id, expected_revision, analysis_id, actor,
                            self._facts, setups=self.store, runs=self.runs)
 
+    def submit_child(self, project: Any, run_id: str, variant: dict[str, Any], actor: str) -> dict[str, Any]:
+        from app.sim_studio import runs
+
+        return runs.submit_child(project, run_id, variant, actor, self._facts, runs=self.runs)
+
+    def list_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
+        self.runs.read(run_id, project_id)
+        return [public_run(row) for row in self.runs.children(run_id)]
+
+    def refresh_impedance(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """Rebuild the setup's per-rail pi-ac analyses from its power tree and the board."""
+
+        from app.sim_studio import pi_drafting
+
+        project_id = str(project.id)
+        facts = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
+        row = self.store.update(project_id, setup_id, expected_revision=expected_revision,
+                                change=lambda old: parse_setup(pi_drafting.refresh(old, facts)).document())
+        return record(row)
+
+    def pi_sites(self, project: Any, setup_id: str) -> list[dict[str, Any]]:
+        """Each impedance check's decoupling sites with their board values and models."""
+
+        from app.sim_studio import pi_validation
+
+        row = self.store.read(str(project.id), setup_id)
+        setup = parse_setup(row["document"])
+        return pi_validation.site_list(setup, self._facts(project, row.get("source_commit")))
+
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         return [public_run(row) for row in self.runs.list(project_id)]
 

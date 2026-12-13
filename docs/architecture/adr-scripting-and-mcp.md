@@ -409,3 +409,28 @@ Supply joins the registry instead of keeping its own MCP endpoint: `POST /api/su
 | `refresh_component_supply` | write, `supply_write` | `GET /supply/components/{id}/parts`, then `POST /supply/parts/{main}/refresh` (D35) |
 
 The tools live in `backend/app/services/mcp/tools_supply.py`.
+
+## 14. Power integrity: the power tree, its checks and what-ifs
+
+The PI tools sit on the Simulation Studio routes and answer only while it is on. An agent reads and edits the power tree's PI fields (part AC models, derating, targets), runs the impedance checks, and reads verdicts and findings. It never sees the curves: a result is the worst margin per load, the parts whose removal costs most, modes, couplings and findings (p1 tooling design §7).
+
+### 14.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| D36 | **Edits are JSON Patch at a revision.** `pi_update_power_tree` patches the setup with `If-Match` from the revision the agent read, so it never overwrites a person's newer edit. |
+| D37 | **A what-if never changes the saved tree.** `pi_what_if` queues a child run on the parent's frozen setup with the patch applied. Keeping a change is a `pi_update_power_tree` call. |
+| D38 | **No field images yet.** Board views of the plane voltage stay in the workspace until a render route can return them (`pi_view` waits for it). |
+
+### 14.2 Tools
+
+| Tool | Kind | Route |
+| --- | --- | --- |
+| `pi_power_tree` | read | `GET /projects/{id}/sim/a0/setups/{setup}`, shaped to the PI fields |
+| `pi_results` | read | `GET /projects/{id}/sim/a0/runs/{run}/result`, shaped to verdicts, parts, modes and couplings, without curves |
+| `pi_findings` | read | the same route, findings filtered by load and severity |
+| `pi_update_power_tree` | write, `design` | `PATCH /projects/{id}/sim/a0/setups/{setup}` with `If-Match` (D36) |
+| `pi_run` | write, `design` | `GET .../setups/{setup}`, `POST .../setups/{setup}/pi-ac`, then `POST .../setups/{setup}/submit` per rail |
+| `pi_what_if` | write, `design` | `POST /projects/{id}/sim/a0/runs/{run}/what-if` (D37) |
+
+The tools live in `backend/app/services/mcp/tools_pi.py`.

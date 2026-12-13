@@ -6,7 +6,7 @@
 //! upgraded sources the goldens were captured from; it is small enough to
 //! commit (`tests/data/rs-synthetic.prism`).
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
 const GEOMETRY_TOLERANCE_MM: f64 = 1e-6;
+const SPATIAL_CELL_MM: f64 = 2.0;
+const SPATIAL_MAX_SPAN_CELLS: i64 = 16;
+const BBOX_PAD_MM: f64 = 1e-5;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum NetKey {
@@ -14,7 +17,204 @@ enum NetKey {
 }
 
 type Point = (f64, f64);
-type RoutingKey = (NetKey, String);
+
+#[derive(Clone, Copy, Debug)]
+struct BBox {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+}
+
+impl BBox {
+    fn empty() -> Self {
+        Self {
+            min_x: f64::INFINITY,
+            min_y: f64::INFINITY,
+            max_x: f64::NEG_INFINITY,
+            max_y: f64::NEG_INFINITY,
+        }
+    }
+
+    fn is_finite(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+            && self.min_x <= self.max_x
+            && self.min_y <= self.max_y
+    }
+
+    fn merge(&mut self, other: Self) {
+        if other.min_x < self.min_x {
+            self.min_x = other.min_x;
+        }
+        if other.min_y < self.min_y {
+            self.min_y = other.min_y;
+        }
+        if other.max_x > self.max_x {
+            self.max_x = other.max_x;
+        }
+        if other.max_y > self.max_y {
+            self.max_y = other.max_y;
+        }
+    }
+
+    fn intersects(&self, other: &Self) -> bool {
+        self.min_x <= other.max_x + BBOX_PAD_MM
+            && other.min_x <= self.max_x + BBOX_PAD_MM
+            && self.min_y <= other.max_y + BBOX_PAD_MM
+            && other.min_y <= self.max_y + BBOX_PAD_MM
+    }
+
+    fn cell_range(&self) -> Option<(i32, i32, i32, i32)> {
+        if !self.is_finite() {
+            return None;
+        }
+        let x0 = ((self.min_x - BBOX_PAD_MM) / SPATIAL_CELL_MM).floor();
+        let x1 = ((self.max_x + BBOX_PAD_MM) / SPATIAL_CELL_MM).floor();
+        let y0 = ((self.min_y - BBOX_PAD_MM) / SPATIAL_CELL_MM).floor();
+        let y1 = ((self.max_y + BBOX_PAD_MM) / SPATIAL_CELL_MM).floor();
+        let (x0, x1, y0, y1) = (x0 as i64, x1 as i64, y0 as i64, y1 as i64);
+        if x1 - x0 > SPATIAL_MAX_SPAN_CELLS || y1 - y0 > SPATIAL_MAX_SPAN_CELLS {
+            return None;
+        }
+        Some((
+            i32::try_from(x0).ok()?,
+            i32::try_from(x1).ok()?,
+            i32::try_from(y0).ok()?,
+            i32::try_from(y1).ok()?,
+        ))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SpatialGrid {
+    cells: HashMap<(i32, i32), Vec<usize>>,
+    large: Vec<usize>,
+}
+
+impl SpatialGrid {
+    fn new() -> Self {
+        Self {
+            cells: HashMap::new(),
+            large: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, index: usize, bbox: BBox) {
+        let Some((x0, x1, y0, y1)) = bbox.cell_range() else {
+            self.large.push(index);
+            return;
+        };
+        for cx in x0..=x1 {
+            for cy in y0..=y1 {
+                self.cells.entry((cx, cy)).or_default().push(index);
+            }
+        }
+    }
+
+    fn any_in(&self, bbox: BBox, mut predicate: impl FnMut(usize) -> bool) -> bool {
+        if self.large.iter().any(|&index| predicate(index)) {
+            return true;
+        }
+        let Some((x0, x1, y0, y1)) = bbox.cell_range() else {
+            return self.cells.values().flatten().any(|&index| predicate(index));
+        };
+        for cx in x0..=x1 {
+            for cy in y0..=y1 {
+                if let Some(bucket) = self.cells.get(&(cx, cy))
+                    && bucket.iter().any(|&index| predicate(index))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn for_each_in(&self, bbox: BBox, mut visit: impl FnMut(usize)) {
+        for &index in &self.large {
+            visit(index);
+        }
+        let Some((x0, x1, y0, y1)) = bbox.cell_range() else {
+            for &index in self.cells.values().flatten() {
+                visit(index);
+            }
+            return;
+        };
+        for cx in x0..=x1 {
+            for cy in y0..=y1 {
+                if let Some(bucket) = self.cells.get(&(cx, cy)) {
+                    for &index in bucket {
+                        visit(index);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct LayerMask {
+    low: u64,
+    extra: Vec<u64>,
+}
+
+impl LayerMask {
+    fn empty() -> Self {
+        Self {
+            low: 0,
+            extra: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, index: usize) {
+        if index < 64 {
+            self.low |= 1u64 << index;
+        } else {
+            let word = (index - 64) / 64;
+            if self.extra.len() <= word {
+                self.extra.resize(word + 1, 0);
+            }
+            self.extra[word] |= 1u64 << (index % 64);
+        }
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        if index < 64 {
+            (self.low & (1u64 << index)) != 0
+        } else {
+            let word = (index - 64) / 64;
+            self.extra
+                .get(word)
+                .is_some_and(|bits| (bits & (1u64 << (index % 64))) != 0)
+        }
+    }
+
+    fn intersects(&self, other: &Self) -> bool {
+        if (self.low & other.low) != 0 {
+            return true;
+        }
+        self.extra
+            .iter()
+            .zip(&other.extra)
+            .any(|(left, right)| (left & right) != 0)
+    }
+
+    fn is_superset_of(&self, other: &Self) -> bool {
+        if (other.low & !self.low) != 0 {
+            return false;
+        }
+        for (word, &bits) in other.extra.iter().enumerate() {
+            let mine = self.extra.get(word).copied().unwrap_or(0);
+            if (bits & !mine) != 0 {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 #[derive(Clone, Debug)]
 enum CopperShape {
@@ -30,22 +230,126 @@ enum CopperShape {
     Polygon(Vec<Point>),
 }
 
+impl CopperShape {
+    fn bbox(&self) -> BBox {
+        match self {
+            Self::Circle { center, radius } => BBox {
+                min_x: center.0 - *radius,
+                min_y: center.1 - *radius,
+                max_x: center.0 + *radius,
+                max_y: center.1 + *radius,
+            },
+            Self::Capsule { start, end, radius } => BBox {
+                min_x: start.0.min(end.0) - *radius,
+                min_y: start.1.min(end.1) - *radius,
+                max_x: start.0.max(end.0) + *radius,
+                max_y: start.1.max(end.1) + *radius,
+            },
+            Self::Polygon(points) => {
+                let mut bbox = BBox::empty();
+                for &(x, y) in points {
+                    if x < bbox.min_x {
+                        bbox.min_x = x;
+                    }
+                    if y < bbox.min_y {
+                        bbox.min_y = y;
+                    }
+                    if x > bbox.max_x {
+                        bbox.max_x = x;
+                    }
+                    if y > bbox.max_y {
+                        bbox.max_y = y;
+                    }
+                }
+                bbox
+            }
+        }
+    }
+}
+
+fn shapes_bbox(shapes: &[CopperShape]) -> BBox {
+    let mut bbox = BBox::empty();
+    for shape in shapes {
+        bbox.merge(shape.bbox());
+    }
+    bbox
+}
+
+#[derive(Clone, Debug)]
+struct RoutingLayer {
+    shapes: Vec<(BBox, CopperShape)>,
+    grid: SpatialGrid,
+}
+
+impl RoutingLayer {
+    fn new() -> Self {
+        Self {
+            shapes: Vec::new(),
+            grid: SpatialGrid::new(),
+        }
+    }
+
+    fn push(&mut self, shape: CopperShape) {
+        let bbox = shape.bbox();
+        let index = self.shapes.len();
+        self.shapes.push((bbox, shape));
+        self.grid.insert(index, bbox);
+    }
+
+    fn intersects(&self, target_bbox: BBox, target_shapes: &[CopperShape]) -> bool {
+        self.grid.any_in(target_bbox, |index| {
+            let (bbox, shape) = &self.shapes[index];
+            bbox.intersects(&target_bbox)
+                && target_shapes
+                    .iter()
+                    .any(|target| shapes_intersect(target, shape))
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ConnectedItem {
     source_start: usize,
+    full_bbox: BBox,
     full_shapes: Vec<CopperShape>,
+    hole_bbox: BBox,
     hole_shapes: Vec<CopperShape>,
-    layers: Vec<String>,
-    conditional_layers: HashSet<String>,
+    layers: LayerMask,
+    conditional_layers: LayerMask,
     footprint_owner: Option<usize>,
     is_pad: bool,
     conditional_pad: bool,
 }
 
+#[derive(Clone, Debug)]
+struct NetItems {
+    items: Vec<ConnectedItem>,
+    grid: SpatialGrid,
+}
+
+impl NetItems {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            grid: SpatialGrid::new(),
+        }
+    }
+
+    fn push(&mut self, item: ConnectedItem) {
+        let mut bbox = item.full_bbox;
+        bbox.merge(item.hole_bbox);
+        let index = self.items.len();
+        self.items.push(item);
+        self.grid.insert(index, bbox);
+    }
+}
+
 struct ConnectionTarget<'a> {
     source_start: usize,
+    bbox: BBox,
     shapes: &'a [CopperShape],
-    physical_layers: &'a [String],
+    physical_indices: &'a [usize],
+    physical_mask: &'a LayerMask,
     footprint_owner: Option<usize>,
     is_pad: bool,
     conditional_pad: bool,
@@ -64,8 +368,9 @@ pub(crate) struct FlashInputs<'a> {
 
 pub(crate) struct BoardLayerFlashResolver {
     copper_stack: Vec<String>,
-    routing_shapes: HashMap<RoutingKey, Vec<CopperShape>>,
-    items_by_net: HashMap<NetKey, Vec<ConnectedItem>>,
+    layer_index: HashMap<String, usize>,
+    routing_shapes: HashMap<(NetKey, usize), RoutingLayer>,
+    items_by_net: HashMap<NetKey, NetItems>,
     footprint_placements: Vec<(f64, f64, f64)>,
 }
 
@@ -91,6 +396,11 @@ impl BoardLayerFlashResolver {
     /// [`Self::from_view`] from families a caller has already decoded.
     pub(crate) fn from_decoded(inputs: &FlashInputs<'_>) -> Self {
         let copper_stack = inputs.copper_stack.to_vec();
+        let layer_index: HashMap<String, usize> = copper_stack
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), index))
+            .collect();
         let footprint_placements = inputs
             .footprints
             .iter()
@@ -103,71 +413,13 @@ impl BoardLayerFlashResolver {
             })
             .collect::<Vec<_>>();
 
-        let mut routing_shapes: HashMap<RoutingKey, Vec<CopperShape>> = HashMap::new();
-        for segment in inputs.segments {
-            let (Some(net), Some(layer)) = (net_key(&segment.net), segment.layer.clone()) else {
-                continue;
-            };
-            if !layer.ends_with(".Cu") {
-                continue;
-            }
-            routing_shapes
-                .entry((net, layer))
-                .or_default()
-                .push(segment_shape(segment));
-        }
-        for arc in inputs.arcs {
-            let (Some(net), Some(layer)) = (net_key(&arc.net), arc.layer.clone()) else {
-                continue;
-            };
-            if !layer.ends_with(".Cu") {
-                continue;
-            }
-            routing_shapes
-                .entry((net, layer))
-                .or_default()
-                .extend(arc_shapes(arc));
-        }
-
-        let mut items_by_net: HashMap<NetKey, Vec<ConnectedItem>> = HashMap::new();
-        for via in inputs.vias {
-            if let Some(net) = net_key(&via.net) {
-                let layers = copper_span_layers(&via.layers, &copper_stack);
-                items_by_net.entry(net).or_default().push(ConnectedItem {
-                    source_start: via.source_range.start,
-                    full_shapes: vec![via_shape(via)],
-                    hole_shapes: vec![via_hole_shape(via)],
-                    conditional_layers: via_conditional_layers(via, &layers),
-                    layers,
-                    footprint_owner: None,
-                    is_pad: false,
-                    conditional_pad: false,
-                });
-            }
-        }
-        for pad in inputs.pads {
-            let Some(&(fp_x, fp_y, fp_angle)) = footprint_placements.get(pad.footprint_index)
-            else {
-                continue;
-            };
-            if let Some(net) = net_key(&pad.net) {
-                let layers = pad_copper_layers(&pad.layers, &copper_stack);
-                items_by_net.entry(net).or_default().push(ConnectedItem {
-                    source_start: pad.source_range.start,
-                    full_shapes: pad_shapes(pad, fp_x, fp_y, fp_angle),
-                    hole_shapes: pad_hole_shapes(pad, fp_x, fp_y, fp_angle),
-                    conditional_layers: pad_conditional_layers(pad, &layers),
-                    layers,
-                    footprint_owner: Some(pad.footprint_index),
-                    is_pad: true,
-                    conditional_pad: pad_policy_applies(pad)
-                        && pad.remove_unused_layers == Some(true),
-                });
-            }
-        }
+        let routing_shapes = build_routing_shapes(inputs, &layer_index);
+        let items_by_net =
+            build_net_items(inputs, &copper_stack, &layer_index, &footprint_placements);
 
         Self {
             copper_stack,
+            layer_index,
             routing_shapes,
             items_by_net,
             footprint_placements,
@@ -178,24 +430,23 @@ impl BoardLayerFlashResolver {
         if self.copper_stack.is_empty() {
             return via.layers.clone();
         }
-        let connected =
-            if via.remove_unused_layers == Some(true) && via.start_end_only != Some(true) {
-                let shapes = [via_hole_shape(via)];
-                let physical_layers = copper_span_layers(&via.layers, &self.copper_stack);
-                self.connected_layers(
-                    &via.net,
-                    ConnectionTarget {
-                        source_start: via.source_range.start,
-                        shapes: &shapes,
-                        physical_layers: &physical_layers,
-                        footprint_owner: None,
-                        is_pad: false,
-                        conditional_pad: false,
-                    },
-                )
-            } else {
-                HashSet::new()
-            };
+        let connected = if via.remove_unused_layers == Some(true)
+            && via.start_end_only != Some(true)
+        {
+            let shapes = [via_hole_shape(via)];
+            let indices = copper_span_indices(&via.layers, &self.copper_stack, &self.layer_index);
+            self.connected_layers_set(
+                &via.net,
+                via.source_range.start,
+                &shapes,
+                &indices,
+                None,
+                false,
+                false,
+            )
+        } else {
+            HashSet::new()
+        };
         effective_copper_layers(via, &self.copper_stack, connected)
     }
 
@@ -208,17 +459,16 @@ impl BoardLayerFlashResolver {
                 .get(pad.footprint_index)
                 .map_or_else(HashSet::new, |&(fp_x, fp_y, fp_angle)| {
                     let shapes = pad_hole_shapes(pad, fp_x, fp_y, fp_angle);
-                    let physical_layers = pad_copper_layers(&pad.layers, &self.copper_stack);
-                    self.connected_layers(
+                    let indices =
+                        pad_copper_indices(&pad.layers, &self.copper_stack, &self.layer_index);
+                    self.connected_layers_set(
                         &pad.net,
-                        ConnectionTarget {
-                            source_start: pad.source_range.start,
-                            shapes: &shapes,
-                            physical_layers: &physical_layers,
-                            footprint_owner: Some(pad.footprint_index),
-                            is_pad: true,
-                            conditional_pad: true,
-                        },
+                        pad.source_range.start,
+                        &shapes,
+                        &indices,
+                        Some(pad.footprint_index),
+                        true,
+                        true,
                     )
                 })
         } else {
@@ -237,36 +487,276 @@ impl BoardLayerFlashResolver {
         }
     }
 
-    fn connected_layers(&self, net: &PcbNetRef, target: ConnectionTarget<'_>) -> HashSet<String> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal helper forwarding target descriptors without extra allocation"
+    )]
+    fn connected_layers_set(
+        &self,
+        net: &PcbNetRef,
+        source_start: usize,
+        shapes: &[CopperShape],
+        physical_indices: &[usize],
+        footprint_owner: Option<usize>,
+        is_pad: bool,
+        conditional_pad: bool,
+    ) -> HashSet<String> {
         let Some(net) = net_key(net) else {
             return HashSet::new();
         };
-        let mut connected = self.connected_routing_layers(&net, &target);
-        for other in self.items_by_net.get(&net).into_iter().flatten() {
-            if connection_candidate(&target, other) {
-                append_connected_item_layers(&target, other, &mut connected);
-            }
+        let physical_mask = mask_from_indices(physical_indices);
+        let target = ConnectionTarget {
+            source_start,
+            bbox: shapes_bbox(shapes),
+            shapes,
+            physical_indices,
+            physical_mask: &physical_mask,
+            footprint_owner,
+            is_pad,
+            conditional_pad,
+        };
+        let mask = self.connected_layers_mask(&net, &target);
+        physical_indices
+            .iter()
+            .copied()
+            .filter(|&index| mask.contains(index))
+            .map(|index| self.copper_stack[index].clone())
+            .collect()
+    }
+
+    fn connected_layers_mask(&self, net: &NetKey, target: &ConnectionTarget<'_>) -> LayerMask {
+        let mut connected = self.connected_routing_layers(net, target);
+        if connected.is_superset_of(target.physical_mask) {
+            return connected;
         }
+        let Some(net_items) = self.items_by_net.get(net) else {
+            return connected;
+        };
+        net_items.grid.for_each_in(target.bbox, |index| {
+            if connected.is_superset_of(target.physical_mask) {
+                return;
+            }
+            let other = &net_items.items[index];
+            if connection_candidate(target, other) {
+                append_connected_item_layers(target, other, &mut connected);
+            }
+        });
         connected
     }
 
-    fn connected_routing_layers(
-        &self,
-        net: &NetKey,
-        target: &ConnectionTarget<'_>,
-    ) -> HashSet<String> {
-        let mut connected = HashSet::new();
-        for layer in target.physical_layers {
-            if self
-                .routing_shapes
-                .get(&(net.clone(), layer.clone()))
-                .is_some_and(|routes| shape_sets_intersect(target.shapes, routes))
+    fn connected_routing_layers(&self, net: &NetKey, target: &ConnectionTarget<'_>) -> LayerMask {
+        let mut connected = LayerMask::empty();
+        for &layer in target.physical_indices {
+            if let Some(routes) = self.routing_shapes.get(&(net.clone(), layer))
+                && routes.intersects(target.bbox, target.shapes)
             {
-                connected.insert(layer.clone());
+                connected.insert(layer);
             }
         }
         connected
     }
+}
+
+fn build_routing_shapes(
+    inputs: &FlashInputs<'_>,
+    layer_index: &HashMap<String, usize>,
+) -> HashMap<(NetKey, usize), RoutingLayer> {
+    let mut routing_shapes: HashMap<(NetKey, usize), RoutingLayer> = HashMap::new();
+    for segment in inputs.segments {
+        let (Some(net), Some(layer)) = (
+            net_key(&segment.net),
+            segment
+                .layer
+                .as_deref()
+                .and_then(|name| layer_index.get(name).copied()),
+        ) else {
+            continue;
+        };
+        routing_shapes
+            .entry((net, layer))
+            .or_insert_with(RoutingLayer::new)
+            .push(segment_shape(segment));
+    }
+    for arc in inputs.arcs {
+        let (Some(net), Some(layer)) = (
+            net_key(&arc.net),
+            arc.layer
+                .as_deref()
+                .and_then(|name| layer_index.get(name).copied()),
+        ) else {
+            continue;
+        };
+        let entry = routing_shapes
+            .entry((net, layer))
+            .or_insert_with(RoutingLayer::new);
+        for shape in arc_shapes(arc) {
+            entry.push(shape);
+        }
+    }
+    routing_shapes
+}
+
+fn build_net_items(
+    inputs: &FlashInputs<'_>,
+    copper_stack: &[String],
+    layer_index: &HashMap<String, usize>,
+    footprint_placements: &[(f64, f64, f64)],
+) -> HashMap<NetKey, NetItems> {
+    let mut items_by_net: HashMap<NetKey, NetItems> = HashMap::new();
+    for via in inputs.vias {
+        if let Some(net) = net_key(&via.net) {
+            let indices = copper_span_indices(&via.layers, copper_stack, layer_index);
+            let full_shapes = vec![via_shape(via)];
+            let hole_shapes = vec![via_hole_shape(via)];
+            items_by_net
+                .entry(net)
+                .or_insert_with(NetItems::new)
+                .push(ConnectedItem {
+                    source_start: via.source_range.start,
+                    full_bbox: shapes_bbox(&full_shapes),
+                    full_shapes,
+                    hole_bbox: shapes_bbox(&hole_shapes),
+                    hole_shapes,
+                    conditional_layers: via_conditional_mask(via, &indices),
+                    layers: mask_from_indices(&indices),
+                    footprint_owner: None,
+                    is_pad: false,
+                    conditional_pad: false,
+                });
+        }
+    }
+    for pad in inputs.pads {
+        let Some(&(fp_x, fp_y, fp_angle)) = footprint_placements.get(pad.footprint_index) else {
+            continue;
+        };
+        if let Some(net) = net_key(&pad.net) {
+            let indices = pad_copper_indices(&pad.layers, copper_stack, layer_index);
+            let full_shapes = pad_shapes(pad, fp_x, fp_y, fp_angle);
+            let hole_shapes = pad_hole_shapes(pad, fp_x, fp_y, fp_angle);
+            items_by_net
+                .entry(net)
+                .or_insert_with(NetItems::new)
+                .push(ConnectedItem {
+                    source_start: pad.source_range.start,
+                    full_bbox: shapes_bbox(&full_shapes),
+                    full_shapes,
+                    hole_bbox: shapes_bbox(&hole_shapes),
+                    hole_shapes,
+                    conditional_layers: pad_conditional_mask(pad, &indices, copper_stack),
+                    layers: mask_from_indices(&indices),
+                    footprint_owner: Some(pad.footprint_index),
+                    is_pad: true,
+                    conditional_pad: pad_policy_applies(pad)
+                        && pad.remove_unused_layers == Some(true),
+                });
+        }
+    }
+    items_by_net
+}
+
+fn mask_from_indices(indices: &[usize]) -> LayerMask {
+    let mut mask = LayerMask::empty();
+    for &index in indices {
+        mask.insert(index);
+    }
+    mask
+}
+
+fn copper_span_indices(
+    authored: &[String],
+    copper_stack: &[String],
+    layer_index: &HashMap<String, usize>,
+) -> Vec<usize> {
+    if authored.iter().any(|layer| layer == "*.Cu") {
+        return (0..copper_stack.len()).collect();
+    }
+    let mut first = None;
+    let mut last = None;
+    for layer in authored {
+        if let Some(&index) = layer_index.get(layer) {
+            if first.is_none() {
+                first = Some(index);
+            }
+            last = Some(index);
+        }
+    }
+    match (first, last) {
+        (Some(start), Some(end)) => {
+            let (low, high) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            (low..=high).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn pad_copper_indices(
+    authored: &[String],
+    copper_stack: &[String],
+    layer_index: &HashMap<String, usize>,
+) -> Vec<usize> {
+    if authored.iter().any(|layer| layer == "*.Cu") {
+        return (0..copper_stack.len()).collect();
+    }
+    let has_fb = authored.iter().any(|item| item == "F&B.Cu");
+    let mut mask = LayerMask::empty();
+    for layer in authored {
+        if let Some(&index) = layer_index.get(layer) {
+            mask.insert(index);
+        }
+    }
+    if has_fb {
+        if let Some(&index) = layer_index.get("F.Cu") {
+            mask.insert(index);
+        }
+        if let Some(&index) = layer_index.get("B.Cu") {
+            mask.insert(index);
+        }
+    }
+    (0..copper_stack.len())
+        .filter(|&index| mask.contains(index))
+        .collect()
+}
+
+fn via_conditional_mask(via: &PcbVia, indices: &[usize]) -> LayerMask {
+    let first = indices.first().copied();
+    let last = indices.last().copied();
+    let is_end = |index: usize| first == Some(index) || last == Some(index);
+    let mut mask = LayerMask::empty();
+    if via.start_end_only == Some(true) {
+        for &index in indices {
+            if !is_end(index) {
+                mask.insert(index);
+            }
+        }
+        return mask;
+    }
+    if via.remove_unused_layers != Some(true) {
+        return mask;
+    }
+    for &index in indices {
+        if !(via.keep_end_layers == Some(true) && is_end(index)) {
+            mask.insert(index);
+        }
+    }
+    mask
+}
+
+fn pad_conditional_mask(pad: &PcbPad, indices: &[usize], copper_stack: &[String]) -> LayerMask {
+    let mut mask = LayerMask::empty();
+    if !pad_policy_applies(pad) || pad.remove_unused_layers != Some(true) {
+        return mask;
+    }
+    for &index in indices {
+        let name = copper_stack[index].as_str();
+        if !(pad.keep_end_layers == Some(true) && matches!(name, "F.Cu" | "B.Cu")) {
+            mask.insert(index);
+        }
+    }
+    mask
 }
 
 fn connection_candidate(target: &ConnectionTarget<'_>, other: &ConnectedItem) -> bool {
@@ -282,19 +772,30 @@ fn connection_candidate(target: &ConnectionTarget<'_>, other: &ConnectedItem) ->
 fn append_connected_item_layers(
     target: &ConnectionTarget<'_>,
     other: &ConnectedItem,
-    connected: &mut HashSet<String>,
+    connected: &mut LayerMask,
 ) {
-    for layer in target.physical_layers {
-        if !other.layers.contains(layer) {
+    if !other.layers.intersects(target.physical_mask) {
+        return;
+    }
+    let mut checked_hole: Option<bool> = None;
+    let mut checked_full: Option<bool> = None;
+    for &layer in target.physical_indices {
+        if connected.contains(layer) || !other.layers.contains(layer) {
             continue;
         }
-        let shapes = if other.conditional_layers.contains(layer) {
-            &other.hole_shapes
+        let hit = if other.conditional_layers.contains(layer) {
+            *checked_hole.get_or_insert_with(|| {
+                other.hole_bbox.intersects(&target.bbox)
+                    && shape_sets_intersect(target.shapes, &other.hole_shapes)
+            })
         } else {
-            &other.full_shapes
+            *checked_full.get_or_insert_with(|| {
+                other.full_bbox.intersects(&target.bbox)
+                    && shape_sets_intersect(target.shapes, &other.full_shapes)
+            })
         };
-        if shape_sets_intersect(target.shapes, shapes) {
-            connected.insert(layer.clone());
+        if hit {
+            connected.insert(layer);
         }
     }
 }
@@ -528,42 +1029,6 @@ fn via_hole_shape(via: &PcbVia) -> CopperShape {
 
 fn pad_policy_applies(pad: &PcbPad) -> bool {
     pad.kind == "thru_hole"
-}
-
-fn via_conditional_layers(via: &PcbVia, layers: &[String]) -> HashSet<String> {
-    let ends = layers
-        .first()
-        .into_iter()
-        .chain(layers.last())
-        .collect::<HashSet<_>>();
-    if via.start_end_only == Some(true) {
-        return layers
-            .iter()
-            .filter(|layer| !ends.contains(layer))
-            .cloned()
-            .collect();
-    }
-    if via.remove_unused_layers != Some(true) {
-        return HashSet::new();
-    }
-    layers
-        .iter()
-        .filter(|layer| !(via.keep_end_layers == Some(true) && ends.contains(layer)))
-        .cloned()
-        .collect()
-}
-
-fn pad_conditional_layers(pad: &PcbPad, layers: &[String]) -> HashSet<String> {
-    if !pad_policy_applies(pad) || pad.remove_unused_layers != Some(true) {
-        return HashSet::new();
-    }
-    layers
-        .iter()
-        .filter(|layer| {
-            !(pad.keep_end_layers == Some(true) && matches!(layer.as_str(), "F.Cu" | "B.Cu"))
-        })
-        .cloned()
-        .collect()
 }
 
 fn pad_shapes(pad: &PcbPad, fp_x: f64, fp_y: f64, fp_angle: f64) -> Vec<CopperShape> {

@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
-# CI entry: the fork's per-platform materializer job (native/.github/workflows/materializer.yml,
-# "native"), run by the quality gate's native-platforms job on linux arm64 and macOS. Linux
-# amd64 runs the whole workspace in native-workspace. Parse-stage members must be byte-identical
-# across these platforms (decisions.md, Conventions 3), so the producer and pack tests run on each.
+# CI entry: per-platform materializer & bundle tests on linux-arm64, macOS, and Windows.
+# Linux amd64 runs the full workspace in native-workspace (including platform-independent
+# prism-kicad-contracts). Consolidated integration targets keep linking fast.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-cargo test --locked -p prism-kicad-contracts -p prism-kicad-materialization-pack
-tests=()
-for file in src/rs/prism-kicad-core/tests/board_materialization_*.rs; do
-  tests+=(--test "$(basename "${file}" .rs)")
-done
 cargo test --locked -p prism-kicad-core --lib board_materialization
-cargo test --locked -p prism-kicad-core "${tests[@]}"
-cargo test --locked -p prism-kicad-wasm --lib materialization
-cargo test --locked -p prism-bundle -p prism-projections -p prism-kicad-cli
+cargo test --locked -p prism-kicad-core --test board_materialization
+cargo test --locked -p prism-kicad-materialization-pack -p prism-kicad-wasm -p prism-bundle -p prism-projections -p prism-kicad-cli

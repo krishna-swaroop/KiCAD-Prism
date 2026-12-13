@@ -45,6 +45,8 @@ pub fn build_kicad_netlist_json(
         "nets": netlist.nets.iter().enumerate().map(|(index, net)| {
             net_json(net, index + 1, &component_svg_ids)
         }).collect::<Vec<_>>(),
+        "pinless_nets": netlist.pinless_nets.iter().map(pinless_net_json).collect::<Vec<_>>(),
+        "schematic_buses": netlist.buses,
         "net_classes": net_classes_json(netlist),
         "design": {
             "source": metadata.source,
@@ -138,7 +140,40 @@ fn net_json(net: &KiCadNet, index: usize, component_svg_ids: &BTreeMap<&str, &st
         "driver_priority": net.driver_priority,
         "driver_kind": net.driver_kind,
         "net_class": net.net_class,
+        "graphical_occurrences": occurrences_json(net),
     })
+}
+
+/// A net KiCad's netlist leaves out for having no pin (amendment S §2.4).
+fn pinless_net_json(net: &KiCadNet) -> Value {
+    json!({
+        "name": net.name,
+        "net_class": net.net_class,
+        "graphical_occurrences": occurrences_json(net),
+    })
+}
+
+/// The net's items per sheet occurrence, keyed by KiCad's KIID path
+/// (amendment S §2.2).
+fn occurrences_json(net: &KiCadNet) -> Value {
+    Value::Array(
+        net.occurrence_graphical
+            .iter()
+            .map(|entry| {
+                json!({
+                    "sheet": entry.sheet,
+                    "wires": entry.graphical.wires,
+                    "junctions": entry.graphical.junctions,
+                    "labels": entry.graphical.labels,
+                    "power_ports": entry.graphical.power_ports,
+                    "ports": entry.graphical.ports,
+                    "sheet_entries": entry.graphical.sheet_entries,
+                    "bus_entries": entry.graphical.bus_entries,
+                    "flags": entry.graphical.flags,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn sorted_terminals(terminals: &[KiCadNetlistTerminal]) -> Vec<&KiCadNetlistTerminal> {
@@ -191,6 +226,8 @@ fn graphical_json(
         "power_ports": sorted_unique(&net.graphical.power_ports),
         "ports": sorted_unique(&net.graphical.ports),
         "sheet_entries": sorted_unique(&net.graphical.sheet_entries),
+        "bus_entries": sorted_unique(&net.graphical.bus_entries),
+        "flags": sorted_unique(&net.graphical.flags),
         "pins": pins,
     })
 }

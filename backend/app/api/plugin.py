@@ -45,7 +45,7 @@ DOWNLOAD_URL = settings.PRISM_PLUGIN_DOWNLOAD_URL
 
 
 @router.get("/version")
-async def plugin_version() -> dict:
+def plugin_version() -> dict:
     """The plugin version this server expects, and where to get it."""
     return {
         "expected": PLUGIN_EXPECTED,

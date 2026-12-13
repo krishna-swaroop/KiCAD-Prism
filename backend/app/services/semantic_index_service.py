@@ -1,7 +1,7 @@
 """The semantic index served from the design bundle, plus the revision key.
 
 The index itself is a member of a revision's design bundle
-(``projections/semantic-index.json``, ``prism.semantic_index.a2``) and every
+(``projections/semantic-index.json``, ``prism.semantic_index.a3``) and every
 public reader here serves it. A request without a commit reads the checkout's
 HEAD (``design_bundle.consumer``). A member that is building raises
 ``DesignDataPending``; one that failed raises ``DesignDataFailed``.

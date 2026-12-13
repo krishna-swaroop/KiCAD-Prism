@@ -78,3 +78,20 @@ export function planComponentVisibility(references, groups) {
 export function isComponentHidden(reference, hiddenReferences) {
   return Boolean(reference) && hiddenReferences.has(String(reference));
 }
+
+/**
+ * What an X-ray net view shows of the parts: only those the lit nets connect
+ * to. Every other part's features join the host's own hidden set for as long
+ * as the net is lit. `groups` as buildComponentFeatureGroups returns them.
+ */
+export function planXrayVisibility(groups, connectedReferences, hiddenFeatureIds = new Set()) {
+  const connected = new Set([...(connectedReferences || [])].map(String));
+  const hidden = new Set(hiddenFeatureIds);
+  const shown = new Set();
+  for (const [reference, group] of groups) {
+    const target = connected.has(reference) ? shown : hidden;
+    for (const featureId of group.featureIds) target.add(featureId);
+  }
+  for (const featureId of hidden) shown.delete(featureId);
+  return { hiddenFeatureIds: hidden, shownFeatureIds: shown };
+}

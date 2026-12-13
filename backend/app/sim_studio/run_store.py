@@ -19,7 +19,7 @@ class RunNotFound(errors.NotFound):
 _COLUMNS = (
     "run_id, project_id, setup_id, setup_revision, setup_sha256, setup_document, analysis_id, "
     "source_commit, project_path, job_id, status, message, bundle_sha256, solved_commit, result, created_by, "
-    "created_at, updated_at"
+    "created_at, updated_at, parent_run_id, variant"
 )
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
@@ -35,6 +35,8 @@ class RunStore:
 
     def create(self, row: dict[str, Any]) -> dict[str, Any]:
         values = dict(row, setup_document=Jsonb(row["setup_document"]))
+        if values.get("variant") is not None:
+            values["variant"] = Jsonb(values["variant"])
         columns = ", ".join(values)
         placeholders = ", ".join(["%s"] * len(values))
         with self._connect() as conn:
@@ -58,10 +60,21 @@ class RunStore:
         return dict(row)
 
     def list(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """A project's runs, newest first; child runs are listed under their parent (``children``)."""
+
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM ws_sim_runs WHERE project_id = %s ORDER BY created_at DESC LIMIT %s",
+                f"SELECT {_COLUMNS} FROM ws_sim_runs WHERE project_id = %s AND parent_run_id IS NULL"
+                " ORDER BY created_at DESC LIMIT %s",
                 (project_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def children(self, run_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM ws_sim_runs WHERE parent_run_id = %s ORDER BY created_at DESC LIMIT %s",
+                (run_id, limit),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -79,8 +92,8 @@ class RunStore:
     def prune(self, *, keep_succeeded: int) -> list[str]:
         """Delete runs past retention; returns their ids.
 
-        The newest ``keep_succeeded`` succeeded runs of each setup are kept
-        indefinitely; older succeeded runs go. Failed and cancelled runs go,
+        The newest ``keep_succeeded`` succeeded runs of each setup (and of each
+        run's children) are kept indefinitely; older succeeded runs go. Failed and cancelled runs go,
         except a setup's newest run, whose message the Studio shows until a
         newer run replaces it. Runs still queued or running are never touched.
         """
@@ -90,9 +103,12 @@ class RunStore:
                 """
                 WITH ranked AS (
                     SELECT run_id, status,
-                           ROW_NUMBER() OVER (PARTITION BY project_id, setup_id ORDER BY created_at DESC) AS newest,
                            ROW_NUMBER() OVER (
-                               PARTITION BY project_id, setup_id, status = 'succeeded' ORDER BY created_at DESC
+                               PARTITION BY project_id, setup_id, parent_run_id ORDER BY created_at DESC
+                           ) AS newest,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY project_id, setup_id, parent_run_id, status = 'succeeded'
+                               ORDER BY created_at DESC
                            ) AS newest_of_kind
                     FROM ws_sim_runs
                 )
@@ -164,4 +180,7 @@ def public(row: dict[str, Any]) -> dict[str, Any]:
         run["commit"] = row.get("solved_commit") or row["source_commit"]
     if row.get("message") and row["status"] in {"failed", "cancelled"}:
         run["message"] = row["message"]
+    if row.get("parent_run_id"):
+        run["parent_run_id"] = row["parent_run_id"]
+        run["variant"] = row.get("variant")
     return run

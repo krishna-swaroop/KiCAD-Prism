@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 
 from app.services import kicad_libraries
 from app.services.job_handlers import get_job_handler, load_builtin_job_handlers, settle_job_end

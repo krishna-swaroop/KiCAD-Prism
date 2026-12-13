@@ -40,15 +40,55 @@ export function netMaskCapacityFor(ids, currentCapacity = 0) {
 }
 
 /** A fresh all-off mask with exactly the given ids on. */
-export function packNetEmphasis(ids, capacity) {
+export function packNetEmphasis(ids, capacity, colors = null, slots = null) {
   const size = Math.max(MIN_NET_MASK_CAPACITY, Math.floor(capacity) || 0);
   const data = new Uint32Array(size);
   data.fill(NET_EMPHASIS_OFF);
+  let index = 0;
   for (const id of normalizeNetIds(ids)) {
-    if (id < size) data[id] = NET_EMPHASIS_ON;
+    // With `colors`, a net takes the colour of its slot (assignColorSlots), else the i-th
+    // colour (cycling), packed as packEmphasisColor; any non-zero word still means lit.
+    const slot = slots?.get(id) ?? index;
+    if (id < size) data[id] = colors?.length ? packEmphasisColor(colors[slot % colors.length]) : NET_EMPHASIS_ON;
+    index += 1;
   }
   return data;
 }
+
+/**
+ * Keep each lit net's colour slot while it stays lit: nets that went out free
+ * their slots, and a new net takes the lowest free one. So lighting or
+ * clearing one net never recolours the others. Updates `slots` in place.
+ */
+export function assignColorSlots(slots, ids) {
+  const lit = normalizeNetIds(ids);
+  for (const id of [...slots.keys()]) if (!lit.has(id)) slots.delete(id);
+  const taken = new Set(slots.values());
+  let next = 0;
+  for (const id of lit) {
+    if (slots.has(id)) continue;
+    while (taken.has(next)) next += 1;
+    slots.set(id, next);
+    taken.add(next);
+  }
+  return slots;
+}
+
+/**
+ * The one-board viewer's colours for emphasised (cross-probed) nets, in the
+ * order the host names them: Prism blue first (the app's --primary), then
+ * distinct hues that read on dark and light grounds alike.
+ */
+export const CROSS_PROBE_COLORS = Object.freeze([
+  "#3B82F6", // blue (Prism)
+  "#F59E0B", // amber
+  "#EC4899", // pink
+  "#10B981", // emerald
+  "#8B5CF6", // violet
+  "#F97316", // orange
+  "#06B6D4", // cyan
+  "#84CC16", // lime
+]);
 
 /**
  * The scene net a name stands for: its own name, or one of the aliases the

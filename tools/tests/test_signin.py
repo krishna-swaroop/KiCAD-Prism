@@ -173,7 +173,7 @@ def test_a_browser_that_never_returns_times_out(prism):
     base, _ = prism
     # A browser that opens nothing: the listener is never hit, so we time out.
     with pytest.raises(signin.SignInError) as exc:
-        signin.sign_in(base, open_browser=lambda _url: None, timeout=1)
+        signin.sign_in(base, open_browser=lambda _url: None, timeout=0.05)
     assert "timed out" in str(exc.value).lower()
 
 

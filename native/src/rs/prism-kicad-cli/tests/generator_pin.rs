@@ -15,7 +15,7 @@
 //! `bundle.json` that lists them, are pinned per `<arch>-<os>` and checked
 //! only on an architecture the table has.
 
-mod support;
+use crate::support;
 
 use serde_json::{Map, Value, json};
 use support::{build_all, fixtures, run, s, scratch, sha256};

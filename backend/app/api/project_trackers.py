@@ -6,7 +6,7 @@ import asyncio
 from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app.api._helpers import get_project_for_role_or_404
 from app.core import errors

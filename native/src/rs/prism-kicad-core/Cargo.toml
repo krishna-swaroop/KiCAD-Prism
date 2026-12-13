@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-kicad-core"
 description = "KiCad source parsing, round-trip, and close-to-format operations"
 version.workspace = true
@@ -44,3 +45,11 @@ required-features = ["measurement"]
 prism-kicad-materialization-pack = { path = "../prism-kicad-materialization-pack" }
 serde.workspace = true
 stats_alloc = "0.1.10"
+
+[[test]]
+name = "board_materialization"
+path = "tests/board_materialization.rs"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

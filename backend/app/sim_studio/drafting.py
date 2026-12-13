@@ -11,15 +11,9 @@ from app.sim_studio.models import CatalogEntry
 CATALOG: tuple[CatalogEntry, ...] = (
     CatalogEntry(
         kind="dc-drop",
-        display_name="DC IR drop",
-        summary="Voltage drop, current density and via currents across power nets, from sources to loads.",
+        display_name="Power integrity",
+        summary="One power tree per board: DC drop, the impedance each load sees against its target, and plane noise.",
         status="available",
-    ),
-    CatalogEntry(
-        kind="ac-pdn",
-        display_name="PDN impedance",
-        summary="Impedance of each rail seen from its loads, against a target mask.",
-        status="planned",
     ),
     CatalogEntry(
         kind="decoupling",

@@ -183,6 +183,58 @@ def library_header(text: str) -> tuple[str, str]:
     return version, generator
 
 
+#: Every ``.kicad_sym`` format version KiCad has written, oldest first
+#: (``SEXPR_SYMBOL_LIB_FILE_VERSION`` in ``eeschema/sch_file_versions.h``).
+#: KiCad 10.0 reads up to 20251024; its schematics are 20260306.
+SYMBOL_LIBRARY_VERSIONS = (
+    20200126, 20200820, 20200827, 20200908, 20201005, 20210619, 20211014,
+    20220101, 20220102, 20220126, 20220328, 20220331, 20220914, 20230620,
+    20231120, 20240529, 20240819, 20241209, 20250318, 20250324, 20250829,
+    20250901, 20250925, 20251024, 20260508, 20260622, 20260629, 20260710,
+    20260826, 20260830, 20261015, 20261106,
+)
+_SYMBOL_LIBRARY_VERSION_SET = frozenset(SYMBOL_LIBRARY_VERSIONS)
+_SYMBOL_LIBRARY_HEADER = re.compile(rb"\A(\s*\(kicad_symbol_lib\s+\(version\s+)(\d+)(\s*\))")
+
+
+def symbol_library_version(version: str) -> str:
+    """The ``.kicad_sym`` version matching a format version read from any KiCad file.
+
+    Schematics and symbol libraries are versioned separately, so a symbol
+    cached in a schematic carries the schematic's version, which KiCad's
+    library reader refuses as "created with a more recent version" (#1344).
+    A version KiCad never wrote for a library maps to the newest library
+    version not after it: the library format the same KiCad wrote. A library
+    version, a version newer than this table and anything not a date pass
+    through unchanged.
+    """
+
+    if not version.isdigit():
+        return version
+    value = int(version)
+    if value in _SYMBOL_LIBRARY_VERSION_SET or value > SYMBOL_LIBRARY_VERSIONS[-1]:
+        return version
+    earlier = [known for known in SYMBOL_LIBRARY_VERSIONS if known <= value]
+    return str(earlier[-1]) if earlier else version
+
+
+def with_symbol_library_version(payload: bytes) -> bytes:
+    """``payload`` with its ``(kicad_symbol_lib (version …))`` header made a library version.
+
+    Repairs libraries stored before extraction translated a schematic's
+    version (see :func:`symbol_library_version`); any other payload is
+    returned as is.
+    """
+
+    match = _SYMBOL_LIBRARY_HEADER.match(payload)
+    if not match:
+        return payload
+    version = symbol_library_version(match.group(2).decode("ascii"))
+    if version == match.group(2).decode("ascii"):
+        return payload
+    return payload[: match.start(2)] + version.encode("ascii") + payload[match.end(2):]
+
+
 def single_symbol_library(
     text: str,
     symbol_name: str,
@@ -350,7 +402,10 @@ __all__ = [
     "model_references",
     "property_value",
     "single_symbol_library",
+    "SYMBOL_LIBRARY_VERSIONS",
+    "symbol_library_version",
     "symbol_names",
     "symbol_properties",
     "top_level_symbol_blocks",
+    "with_symbol_library_version",
 ]

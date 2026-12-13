@@ -113,7 +113,7 @@ class DeleteDesignCompareResponse(BaseModel):
     response_model_exclude_unset=True,
     summary="Append one comparison-view transition event to the debug log",
 )
-async def append_design_compare_debug_log(
+def append_design_compare_debug_log(
     project_id: str,
     request: DesignCompareDebugEvent,
     user: AuthenticatedUser = Depends(require_viewer),
