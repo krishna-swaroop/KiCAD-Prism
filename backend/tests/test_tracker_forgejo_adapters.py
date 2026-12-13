@@ -177,6 +177,17 @@ class ForgejoAuthTests(unittest.TestCase):
         self.assertNotIn("Authorization", self.forge.calls[0]["headers"])
         self.assertEqual(len(self.forge.calls), 1)
 
+    def test_sign_in_required_forge_is_confirmed_with_the_bot_token(self) -> None:
+        version = f"{ORIGIN}/api/forgejo/v1/version"
+        self.forge.on("GET", version, 401, {})
+        self.forge.on("GET", version, 200, {"version": "17.0.3+gitea-1.22.0"})
+        self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "write:issue, read:repository, read:user"})
+        result = self._auth().test_connection()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["serverVersion"], "17.0.3+gitea-1.22.0")
+        self.assertNotIn("Authorization", self.forge.calls[0]["headers"])
+        self.assertEqual(self.forge.calls[1]["headers"]["Authorization"], f"token {TOKEN}")
+
     def test_readonly_token_and_unknown_visibility_pause_writes(self) -> None:
         self.forge.on("GET", f"{API}/user", 200, BOT, headers={"x-oauth-scopes": "read:user, read:issue"})
         self.forge.on("GET", f"{ORIGIN}/api/forgejo/v1/version", 200, {"version": "9.0.3"})
@@ -812,6 +823,213 @@ class ForgejoPersistenceAcceptanceTests(unittest.TestCase):
                 body,
                 provider="gitea",
             )
+
+
+
+# Moved from test_tracker_providers.py / test_tracker_code_hosts.py / test_tracker_tr_28.py,
+# which dev removed; these cover behaviour this change adds.
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
+import uuid  # noqa: E402
+
+from app.api import tracker_identity as identity_api  # noqa: E402
+from app.services.trackers.connector_runtime import connector_status  # noqa: E402
+from app.services.trackers.contracts import ForgeUser, IdentityToken, IssueContainerRef, RemoteComment, RemoteIssue, RemoteVersion  # noqa: E402
+from app.services.trackers.identity_service import IdentityService  # noqa: E402
+from app.services.trackers.inbound import CallableFetcher, fetch_then_apply_hint  # noqa: E402
+from app.services.trackers.inbox_store import InboxStore  # noqa: E402
+from app.services.trackers.provenance import resolve_editor  # noqa: E402
+from app.services.trackers.state_mutations import supersession_message  # noqa: E402
+from app.services.trackers.store import TrackerStore  # noqa: E402
+from support.postgres import seed_comment, tracker_schema  # noqa: E402
+from test_tracker_tr_21 import _request, _settings as _tr21_settings, run, session  # noqa: E402
+
+
+class ForgejoProviderRegistryTests(unittest.TestCase):
+    def _row(self, **overrides):  # noqa: ANN003
+        row = {"provider": "gitea", "instance_kind": "forgejo", "credentialConfigured": True,
+               "bot_forge_user_id": "900", "paused": False, "paused_reason": None}
+        row.update(overrides)
+        return row
+
+    def test_issue_publishing_requires_confirmed_forgejo(self) -> None:
+        self.assertTrue(providers.is_issue_provider("github"))
+        self.assertTrue(providers.is_issue_provider("gitlab"))
+        self.assertFalse(providers.is_issue_provider("gitea"))
+        self.assertFalse(providers.is_issue_provider("gitea", instance_kind="self-hosted"))
+        self.assertTrue(providers.is_issue_provider("gitea", instance_kind="forgejo"))
+        kit = providers.host_kit("gitea")
+        self.assertEqual(kit.instance_kinds, ("self-hosted", "forgejo"))
+        self.assertFalse(kit.supports_issues("self-hosted"))
+        self.assertTrue(kit.supports_issues("forgejo"))
+
+    def test_web_urls_and_names(self) -> None:
+        forgejo = {"provider": "gitea", "instance_kind": "forgejo", "base_url": "https://codeberg.org"}
+        self.assertEqual(providers.issue_web_url(forgejo, "hw/board", 7), "https://codeberg.org/hw/board/issues/7")
+        self.assertEqual(providers.comment_web_url(forgejo, "hw/board", 7, "99"),
+                         "https://codeberg.org/hw/board/issues/7#issuecomment-99")
+        self.assertEqual(providers.display_name("gitea", instance_kind="forgejo"), "Forgejo")
+        self.assertEqual(providers.display_name("gitea", instance_kind="self-hosted"), "Gitea / Forgejo")
+        self.assertEqual(providers.effective_provider("gitea", "forgejo"), "forgejo")
+        self.assertEqual(providers.effective_provider("gitea", "self-hosted"), "gitea")
+        self.assertEqual(resolve_editor(actor_login="ana", provider="forgejo").display, "ana (Forgejo)")
+        self.assertEqual(supersession_message(remote_state="closed", local_intent_state="open", provider="forgejo"),
+                         "Closed on Forgejo after this thread was reopened in Prism")
+
+    def test_connector_status(self) -> None:
+        self.assertEqual(connector_status(self._row(instance_kind="self-hosted", credentialConfigured=False)),
+                         "linking-only")
+        self.assertEqual(connector_status(self._row(credentialConfigured=False)), "linking-only")
+        self.assertEqual(connector_status(self._row(bot_forge_user_id=None)), "needs-test")
+        self.assertEqual(connector_status(self._row()), "ready")
+
+
+class _FakeIdentityAdapter:
+    kind = "gitea"
+
+    def pkce_challenge_s256(self, verifier: str) -> str:
+        return "challenge"
+
+    def authorize_url(self, state: str, challenge: str) -> str:
+        return f"https://codeberg.org/login/oauth/authorize?state={state}"
+
+    def exchange(self, code: str, verifier: str) -> IdentityToken:
+        return IdentityToken(accessToken="gt-token", scopes=["read:user"])
+
+    def whoami(self, token: IdentityToken) -> ForgeUser:
+        return ForgeUser(id="7", login="ana", isBot=False, displayName="Ana")
+
+
+@requires_scratch_postgres("tracker persistence tests")
+class ForgejoUpgradePostgresTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.scratch = scratch_schema(self, "fjup", ledgers=(COMMENTS_LEDGER,), then=(
+            migrate_workspace_tracker_tables, migrate_tracker_webhook_oauth_tables,
+        ))
+        self.schema = self.scratch.name
+        self.settings = _tr21_settings()
+        self.connectors = ConnectorService(connect=self._factory, settings=self.settings,
+                                           comments_schema=self.schema, workspace_schema=self.schema)
+        identities = IdentityService(connect=self._factory, settings=self.settings,
+                                     connector_service=self.connectors,
+                                     adapter_factory=lambda _app: _FakeIdentityAdapter(),
+                                     workspace_schema=self.schema)
+        identity_api.service = identities
+        self.addCleanup(lambda: setattr(identity_api, "service", IdentityService()))
+
+    @contextmanager
+    def _factory(self):
+        conn = self.scratch.connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def test_revoked_linking_only_host_can_register_a_new_oauth_app(self) -> None:
+        host = self.connectors.create(actor_user_id="admin", provider="gitea",
+                                      instance_kind="self-hosted", base_url="https://codeberg.org")
+        self.connectors.revoke(host["id"], actor_user_id="admin")
+        self.assertEqual(run(identity_api.list_linkable_connectors(user=session("viewer"))), [])
+        restored = self.connectors.update(host["id"], actor_user_id="admin", credentials={
+            "oauthClientId": "new_app", "oauthClientSecret": "new_secret",
+        })
+        self.assertEqual(restored["status"], "linking-only")
+        self.assertFalse(restored["writesEnabled"])
+        listed = run(identity_api.list_linkable_connectors(user=session("viewer")))
+        self.assertEqual([item["id"] for item in listed], [host["id"]])
+
+    def test_upgrade_to_forgejo_keeps_connector_and_linked_identities(self) -> None:
+        gitea = self.connectors.create(
+            actor_user_id="u_admin", provider="gitea", instance_kind="self-hosted", display_name="Codeberg",
+            base_url="https://codeberg.org",
+            credentials={"oauthClientId": "gt_app", "oauthClientSecret": "gt_secret"},
+        )
+        self.assertEqual(gitea["capabilities"], {"issues": False, "accountLinking": True})
+        with self.assertRaises(ProviderError) as refused:
+            self.connectors.update(gitea["id"], actor_user_id="u_admin", credentials={"accessToken": "fj-bot-token"})
+        self.assertEqual(refused.exception.class_, "capability_missing")
+        user = session("designer", user_id="u_1", session_id="sid_1")
+        begun = run(identity_api.begin_oauth(gitea["id"], request=_request(), returnTo="/?settings=accounts", user=user))
+        state = parse_qs(urlsplit(begun.authorizeUrl).query)["state"][0]
+        run(identity_api.oauth_callback(request=_request(), code="code", state=state, user=user))
+        before = run(identity_api.list_identities(user=user))
+        self.assertEqual(len(before), 1)
+
+        upgraded = self.connectors.update(gitea["id"], actor_user_id="u_admin", instance_kind="forgejo",
+                                          credentials={"accessToken": "fj-bot-token"})
+        self.assertEqual(upgraded["id"], gitea["id"])
+        self.assertEqual(upgraded["capabilities"], {"issues": True, "accountLinking": True})
+        self.assertEqual(upgraded["status"], "needs-test")
+        self.assertEqual(upgraded["webhookUrl"],
+                         f"{self.settings.PUBLIC_BASE_URL}/api/trackers/webhooks/forgejo/{gitea['id']}")
+        with self.assertRaises(ProviderError) as downgrade:
+            self.connectors.update(upgraded["id"], actor_user_id="u_admin", instance_kind="self-hosted")
+        self.assertEqual(downgrade.exception.class_, "invalid_request")
+        self.assertEqual(run(identity_api.list_identities(user=user)), before)
+
+
+@requires_scratch_postgres("tracker persistence tests")
+class ForgejoInboundPostgresTests(unittest.TestCase):
+    """Forgejo issues have an immutable id and a per-repository number; hints carry both."""
+
+    def setUp(self) -> None:
+        self.scratch = tracker_schema(self, "fjin")
+        self.conn = self.scratch.conn
+        self.store = TrackerStore(self.conn)
+        self.inbox = InboxStore(self.conn)
+        self.store.upsert_connector(connector_id="cn_fj", provider="gitea", instance_kind="forgejo",
+                                    bot_forge_user_id="900", bot_login="prism-bot")
+        self.conn.commit()
+
+    def _seed(self, *, project_id: str, comment_id: str, thread_id: str, external_id: str,
+              external_number: str | None) -> None:
+        self.store.set_project_tracker(project_tracker_id=f"pt_{project_id}", project_id=project_id,
+                                       connector_id="cn_fj", container_kind="repo",
+                                       container_path="hw/openswitch", remote_container_id="77", generation=2)
+        seed_comment(self.conn, comment_id, project_id, author="Priya", content="root content")
+        self.store.insert_thread(thread_id=thread_id, comment_id=comment_id,
+                                 project_tracker_id=f"pt_{project_id}", destination_generation=2,
+                                 connector_id="cn_fj", remote_container_id="77", external_id=external_id,
+                                 external_number=external_number,
+                                 external_url=f"{ORIGIN}/hw/openswitch/issues/{external_number or external_id}")
+
+    def test_issue_and_reply_use_distinct_id_and_number(self) -> None:
+        self._seed(project_id="first", comment_id="c1", thread_id="tt1", external_id="17", external_number="1")
+        self._seed(project_id="second", comment_id="c17", thread_id="tt17", external_id="45", external_number="17")
+        self._seed(project_id="pending", comment_id="cp", thread_id="ttp", external_id="pending",
+                   external_number=None)
+        bot = ForgeUser(id="900", login="prism-bot", isBot=True)
+        issue = RemoteIssue(
+            externalId="45", url=f"{ORIGIN}/hw/openswitch/issues/17", number=17, title="Issue 17",
+            body="Issue 17", state="closed", author=bot, version=RemoteVersion(updatedAt="2026-09-20T16:00:00Z"),
+            container=IssueContainerRef(remoteContainerId="77", path="hw/openswitch"),
+        )
+        reply = RemoteComment(
+            externalCommentId="2211003", externalId="", externalNumber=17,
+            url=f"{ORIGIN}/hw/openswitch/issues/17#issuecomment-2211003", body="Reply to issue 17",
+            author=ForgeUser(id="42", login="ana", isBot=False),
+            version=RemoteVersion(updatedAt="2026-09-20T16:01:00Z"),
+        )
+
+        def fetch_issue(_connector, _container, number):
+            self.assertEqual(number, "17")
+            return issue
+
+        fetcher = CallableFetcher(issue=fetch_issue, comment=lambda *_: reply, provider="forgejo")
+        for kind in ("issue", "comment"):
+            hint = self.inbox.enqueue(connector_id="cn_fj", delivery_id=f"del_{uuid.uuid4().hex[:8]}", hints=[{
+                "objectKind": kind, "remoteContainerId": "77", "externalId": "45", "externalNumber": "17",
+                "externalCommentId": "2211003", "event": "edited",
+            }])["hints"][0]
+            self.conn.commit()
+            self.assertEqual(hint["external_number"], "17")
+            result = fetch_then_apply_hint(self.conn, hint, fetcher=fetcher)
+            self.assertEqual(result.detail["threadCount"], 1)
+        statuses = self.conn.execute("SELECT id, status FROM comments ORDER BY id").fetchall()
+        self.assertEqual([(r["id"], r["status"]) for r in statuses],
+                         [("c1", "OPEN"), ("c17", "RESOLVED"), ("cp", "OPEN")])
+        replies = self.conn.execute("SELECT comment_id FROM comment_replies WHERE content = %s",
+                                    (reply.body,)).fetchall()
+        self.assertEqual([r["comment_id"] for r in replies], ["c17"])
 
 
 if __name__ == "__main__":
