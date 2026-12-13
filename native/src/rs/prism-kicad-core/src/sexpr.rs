@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fmt::Write as _;
 
-mod lexer;
+pub(crate) mod lexer;
 
 /// The phase that produced an S-expression error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
