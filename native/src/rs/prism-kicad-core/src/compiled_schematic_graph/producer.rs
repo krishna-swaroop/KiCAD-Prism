@@ -15,6 +15,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 mod connectivity;
+use crate::SchematicScalarDesignNetlist;
+use crate::schematic_design::{SchematicCompiledDesign, build_schematic_compiled_design};
 
 const GRAPH_SCHEMA: &str = "kicad_monkey.compiled_schematic_graph.a0";
 const GRAPH_TYPE: &str = "sch.compiled_schematic_graph";
@@ -61,7 +63,35 @@ pub fn build_compiled_schematic_graph(
     index: &SchematicBundleIndex,
     limits: CompiledSchematicGraphLimits,
 ) -> Result<CompiledSchematicGraphA0, SourceBundleError> {
-    StructuralGraphBuilder::new(index, limits)?.build()
+    let builder = StructuralGraphBuilder::new(index, limits)?;
+    builder.build(compile_design(index, limits.design)?)
+}
+
+/// The graph and `with_nets` applied to the scalar netlist, both from one
+/// schematic compile, run at the same time. The compile uses `limits.design`,
+/// so `with_nets` sees what `build_schematic_scalar_design_nets` returns for
+/// those limits. Errors come in the order `build_compiled_schematic_graph`
+/// raises them, the graph's first.
+pub(crate) fn build_graph_sharing_compile<R: Send>(
+    index: &SchematicBundleIndex,
+    limits: CompiledSchematicGraphLimits,
+    with_nets: impl FnOnce(SchematicScalarDesignNetlist) -> R + Send,
+) -> Result<(CompiledSchematicGraphA0, R), SourceBundleError> {
+    let builder = StructuralGraphBuilder::new(index, limits)?;
+    let compiled = compile_design(index, limits.design)?;
+    let nets = compiled.netlist.clone();
+    let (graph, other) = crate::board_materialization::parallel::join(
+        || builder.build(compiled),
+        || with_nets(nets),
+    );
+    Ok((graph?, other))
+}
+
+fn compile_design(
+    index: &SchematicBundleIndex,
+    limits: crate::SchematicDesignNetLimits,
+) -> Result<SchematicCompiledDesign, SourceBundleError> {
+    build_schematic_compiled_design(index, 1, index.subpart_settings(), limits)
 }
 
 #[derive(Clone)]
@@ -134,8 +164,11 @@ impl<'a> StructuralGraphBuilder<'a> {
         })
     }
 
-    fn build(mut self) -> Result<CompiledSchematicGraphA0, SourceBundleError> {
-        let mut connectivity = self.prepare_connectivity()?;
+    fn build(
+        mut self,
+        compiled: SchematicCompiledDesign,
+    ) -> Result<CompiledSchematicGraphA0, SourceBundleError> {
+        let mut connectivity = self.prepare_connectivity(compiled);
         for (position, occurrence) in self.index.occurrences().enumerate() {
             let definition = self.definition(occurrence)?;
             let definition_refs = self.ensure_definition(definition, occurrence)?;

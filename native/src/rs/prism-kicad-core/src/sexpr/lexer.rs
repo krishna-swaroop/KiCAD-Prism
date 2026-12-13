@@ -251,91 +251,34 @@ impl<'a> Lexer<'a> {
     /// Fast-skip the body of a balanced list whose head was already consumed,
     /// returning the exact `Position` of its closing `)` and advancing past it.
     ///
-    /// Returns `None` without mutating `self` on any syntax/limit anomaly or
-    /// nested `(teardrops …)` form so the caller can fall back to token-by-token
-    /// lexing and preserve exact diagnostics.
+    /// The byte walk follows this lexer's token rules exactly (quotes inside
+    /// atoms, vertical tabs, `#` line comments, escapes). It stops without
+    /// moving the lexer where the token stream has to decide: a nested list
+    /// that may be `teardrops`, nesting past `max_depth`, or malformed input.
+    /// On a stop, `chain` holds the start offsets of the nested lists still
+    /// open at that point, in source order.
     pub(crate) fn skip_balanced_list_body(
         &mut self,
         current_depth: usize,
         max_depth: usize,
-    ) -> Option<Position> {
-        let bytes = self.source.as_bytes();
-        let len = bytes.len();
-        let mut offset = self.position.offset;
-        let mut line = self.position.line;
-        let mut line_start = self.line_start;
-        let mut rel_depth = 1usize;
-
-        while offset < len {
-            match bytes[offset] {
-                b'(' => {
-                    if bytes.get(offset + 1) == Some(&b't')
-                        && bytes[offset + 1..].starts_with(b"teardrops")
-                    {
-                        return None;
-                    }
-                    rel_depth += 1;
-                    if current_depth.saturating_add(rel_depth - 1) > max_depth {
-                        return None;
-                    }
-                    offset += 1;
-                }
-                b')' => {
-                    rel_depth -= 1;
-                    if rel_depth == 0 {
-                        let prefix = &self.source[line_start..offset];
-                        let column = if prefix.is_ascii() {
-                            (offset - line_start) + 1
-                        } else {
-                            prefix.chars().count() + 1
-                        };
-                        let close_pos = Position {
-                            offset,
-                            line,
-                            column,
-                        };
-                        self.position = Position {
-                            offset: offset + 1,
-                            line,
-                            column: column + 1,
-                        };
-                        self.line_start = line_start;
-                        return Some(close_pos);
-                    }
-                    offset += 1;
-                }
-                b'"' => {
-                    offset = skip_quoted_bytes(bytes, offset + 1, &mut line, &mut line_start)?;
-                }
-                b'#' => {
-                    if self.source[line_start..offset].trim().is_empty() {
-                        while offset < len && !matches!(bytes[offset], b'\r' | b'\n') {
-                            offset += 1;
-                        }
-                    } else {
-                        offset += 1;
-                    }
-                }
-                b'\n' => {
-                    offset += 1;
-                    line += 1;
-                    line_start = offset;
-                }
-                b'\r' => {
-                    offset += if bytes.get(offset + 1) == Some(&b'\n') {
-                        2
-                    } else {
-                        1
-                    };
-                    line += 1;
-                    line_start = offset;
-                }
-                _ => {
-                    offset += 1;
-                }
-            }
-        }
-        None
+        chain: &mut Vec<usize>,
+    ) -> Result<Position, SkipStop> {
+        let state = scan_balanced_body(
+            self.source,
+            self.position,
+            self.line_start,
+            current_depth,
+            max_depth,
+            chain,
+        )?;
+        let close_pos = state.close_position(self.source, self.position);
+        self.position = Position {
+            offset: close_pos.offset + 1,
+            line: close_pos.line,
+            column: close_pos.column + 1,
+        };
+        self.line_start = state.line_start;
+        Ok(close_pos)
     }
 
     pub(super) fn advance_to(&mut self, end: usize) {
@@ -362,57 +305,219 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn skip_quoted_bytes(
-    bytes: &[u8],
-    mut offset: usize,
-    line: &mut usize,
-    line_start: &mut usize,
-) -> Option<usize> {
-    let len = bytes.len();
-    while offset < len {
-        match bytes[offset] {
-            b'"' => return Some(offset + 1),
-            b'\\' => {
-                offset += 1;
-                if offset >= len {
-                    return None;
-                }
-                match bytes[offset] {
-                    b'\n' => {
-                        offset += 1;
-                        *line += 1;
-                        *line_start = offset;
-                    }
-                    b'\r' => {
-                        offset += if bytes.get(offset + 1) == Some(&b'\n') {
-                            2
-                        } else {
-                            1
-                        };
-                        *line += 1;
-                        *line_start = offset;
-                    }
-                    _ => offset += 1,
-                }
-            }
-            b'\n' => {
-                offset += 1;
-                *line += 1;
-                *line_start = offset;
-            }
-            b'\r' => {
-                offset += if bytes.get(offset + 1) == Some(&b'\n') {
-                    2
-                } else {
-                    1
-                };
-                *line += 1;
-                *line_start = offset;
-            }
-            _ => offset += 1,
+/// Why [`Lexer::skip_balanced_list_body`] stopped before the closing `)`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SkipStop {
+    /// A nested list opens at this byte offset that the token stream must
+    /// read: it may be `teardrops`, whose bare-field quirk changes how `)`
+    /// pair up, or it nests past `max_depth`.
+    Blocked(usize),
+    /// An unterminated string or a missing `)`. The token stream reports it.
+    Malformed,
+}
+
+struct FastSkipState {
+    close_offset: usize,
+    newlines: usize,
+    line_start: usize,
+}
+
+impl FastSkipState {
+    fn close_position(&self, source: &str, start: Position) -> Position {
+        let column = if self.newlines == 0 {
+            start.column + scalar_count(&source[start.offset..self.close_offset])
+        } else {
+            1 + scalar_count(&source[self.line_start..self.close_offset])
+        };
+        Position {
+            offset: self.close_offset,
+            line: start.line + self.newlines,
+            column,
         }
     }
-    None
+}
+
+fn scalar_count(slice: &str) -> usize {
+    if slice.is_ascii() {
+        slice.len()
+    } else {
+        slice.chars().count()
+    }
+}
+
+/// Byte walk over a list body that follows the lexer's token rules exactly.
+struct BodyCursor<'a> {
+    source: &'a str,
+    offset: usize,
+    newlines: usize,
+    line_start: usize,
+    in_atom: bool,
+}
+
+fn scan_balanced_body(
+    source: &str,
+    start: Position,
+    line_start: usize,
+    current_depth: usize,
+    max_depth: usize,
+    chain: &mut Vec<usize>,
+) -> Result<FastSkipState, SkipStop> {
+    chain.clear();
+    let mut cursor = BodyCursor {
+        source,
+        offset: start.offset,
+        newlines: 0,
+        line_start,
+        in_atom: false,
+    };
+    while let Some(&byte) = source.as_bytes().get(cursor.offset) {
+        match byte {
+            b'(' => cursor.open(chain, current_depth, max_depth)?,
+            b')' => {
+                if chain.pop().is_none() {
+                    return Ok(cursor.finish());
+                }
+                cursor.step(1, false);
+            }
+            b'"' if !cursor.in_atom => cursor.skip_quoted()?,
+            b'#' if !cursor.in_atom && cursor.at_line_comment() => cursor.skip_line_comment(),
+            b'\r' | b'\n' => cursor.newline(),
+            _ => cursor.step_other(byte),
+        }
+    }
+    Err(SkipStop::Malformed)
+}
+
+impl BodyCursor<'_> {
+    fn bytes(&self) -> &[u8] {
+        self.source.as_bytes()
+    }
+
+    fn finish(self) -> FastSkipState {
+        FastSkipState {
+            close_offset: self.offset,
+            newlines: self.newlines,
+            line_start: self.line_start,
+        }
+    }
+
+    fn step(&mut self, len: usize, in_atom: bool) {
+        self.offset += len;
+        self.in_atom = in_atom;
+    }
+
+    fn open(
+        &mut self,
+        chain: &mut Vec<usize>,
+        current_depth: usize,
+        max_depth: usize,
+    ) -> Result<(), SkipStop> {
+        // `chain.len() + 1` lists are open inside the skipped one once this
+        // one is pushed; leave anything near the depth limit to the scanner,
+        // which reports it.
+        let past_depth_limit = current_depth.saturating_add(chain.len() + 1) > max_depth;
+        if past_depth_limit || may_open_teardrops(self.bytes(), self.offset + 1) {
+            return Err(SkipStop::Blocked(self.offset));
+        }
+        chain.push(self.offset);
+        self.step(1, false);
+        Ok(())
+    }
+
+    fn at_line_comment(&self) -> bool {
+        self.source[self.line_start..self.offset].trim().is_empty()
+    }
+
+    fn skip_line_comment(&mut self) {
+        let rest = &self.bytes()[self.offset..];
+        let len = rest
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .unwrap_or(rest.len());
+        self.step(len, false);
+    }
+
+    fn newline(&mut self) {
+        let crlf =
+            self.bytes()[self.offset] == b'\r' && self.bytes().get(self.offset + 1) == Some(&b'\n');
+        self.step(1 + usize::from(crlf), false);
+        self.newlines += 1;
+        self.line_start = self.offset;
+    }
+
+    /// A vertical tab is layout between tokens but part of an atom
+    /// (`scan_atom` stops only on `is_ascii_whitespace`), so it keeps the
+    /// current atom state.
+    fn step_other(&mut self, byte: u8) {
+        match byte {
+            0x0b => self.step(1, self.in_atom),
+            b' ' | b'\t' | 0x0c => self.step(1, false),
+            _ if byte.is_ascii() => self.step(1, true),
+            _ => {
+                let character = self.source[self.offset..]
+                    .chars()
+                    .next()
+                    .expect("offset is on a char boundary");
+                self.step(character.len_utf8(), !character.is_whitespace());
+            }
+        }
+    }
+
+    fn skip_quoted(&mut self) -> Result<(), SkipStop> {
+        self.offset += 1;
+        while let Some(&byte) = self.bytes().get(self.offset) {
+            match byte {
+                b'"' => {
+                    self.offset += 1;
+                    return Ok(());
+                }
+                b'\\' => self.skip_escape()?,
+                b'\r' | b'\n' => self.newline(),
+                _ => self.offset += 1,
+            }
+        }
+        Err(SkipStop::Malformed)
+    }
+
+    fn skip_escape(&mut self) -> Result<(), SkipStop> {
+        self.offset += 1;
+        match self.bytes().get(self.offset) {
+            None => Err(SkipStop::Malformed),
+            Some(b'\r' | b'\n') => {
+                self.newline();
+                Ok(())
+            }
+            Some(_) => {
+                self.offset += 1;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// True when the list opened just before `offset` may have the head
+/// `teardrops`. Anything not plainly decided here (a comment, a non-ASCII
+/// byte, an escaped quoted head) counts as a possible match.
+fn may_open_teardrops(bytes: &[u8], mut offset: usize) -> bool {
+    while bytes
+        .get(offset)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | 0x0b | 0x0c | b'\r' | b'\n'))
+    {
+        offset += 1;
+    }
+    let rest = &bytes[offset..];
+    match rest.first() {
+        Some(b'"') => quoted_head_may_be_teardrops(&rest[1..]),
+        Some(&byte) if byte == b'#' || !byte.is_ascii() => true,
+        _ => rest.starts_with(b"teardrops"),
+    }
+}
+
+fn quoted_head_may_be_teardrops(text: &[u8]) -> bool {
+    match text.iter().position(|byte| matches!(byte, b'"' | b'\\')) {
+        Some(end) if text[end] == b'"' => &text[..end] == b"teardrops",
+        _ => true,
+    }
 }
 
 impl<'a> Iterator for Lexer<'a> {

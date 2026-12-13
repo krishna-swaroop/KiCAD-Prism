@@ -1,5 +1,5 @@
 use super::*;
-use crate::schematic_design::{SchematicCompiledDesign, build_schematic_compiled_design};
+use crate::schematic_design::SchematicCompiledDesign;
 use crate::{
     SchematicDesignNet, SchematicGraphicalIds, SchematicHierarchyNetBinding,
     SchematicWireDriverKind, SchematicWireSubgraph,
@@ -81,24 +81,20 @@ struct LocalNetInput<'a> {
 impl StructuralGraphBuilder<'_> {
     pub(super) fn prepare_connectivity(
         &self,
-    ) -> Result<ConnectivityCompilation, SourceBundleError> {
+        compiled: SchematicCompiledDesign,
+    ) -> ConnectivityCompilation {
         let SchematicCompiledDesign {
             netlist,
             occurrences,
             unmaterialized_net_names,
-        } = build_schematic_compiled_design(
-            self.index,
-            1,
-            self.index.subpart_settings(),
-            self.limits.design,
-        )?;
+        } = compiled;
         let mut net_by_member = HashMap::new();
         for (net_index, net) in netlist.nets.iter().enumerate() {
             for member in &net.members {
                 net_by_member.insert((member.occurrence_index, member.subgraph_index), net_index);
             }
         }
-        Ok(ConnectivityCompilation {
+        ConnectivityCompilation {
             occurrences,
             nets: netlist.nets,
             hierarchy_bindings: netlist.hierarchy_bindings,
@@ -109,7 +105,7 @@ impl StructuralGraphBuilder<'_> {
                 terminal_index_by_id: HashMap::new(),
                 hierarchical_port_by_name: HashMap::new(),
             },
-        })
+        }
     }
 
     pub(super) fn append_compiled_occurrence_connectivity(

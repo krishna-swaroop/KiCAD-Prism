@@ -1,3 +1,5 @@
+use crate::compiled_schematic_graph::build_graph_sharing_compile;
+use crate::kicad_netlist::{build_kicad_netlist_from_scalar, netlist_design_limits};
 use crate::{
     CompiledSchematicGraphLimits, KiCadNetlist, KiCadNetlistJsonMetadata, KiCadNetlistLimits,
     PcbView, ProjectDocument, ProjectLimits, ProjectView, SchematicBundleIndex, SourceBundle,
@@ -126,18 +128,7 @@ fn build_kicad_design_facts_internal<'index>(
     let project_parse_ns = elapsed_ns(project_started);
     let project_view = project.as_ref().map(ProjectDocument::view);
     let ((graph, compiled_graph_ns), (netlist, netlist_ns)) =
-        crate::board_materialization::parallel::join(
-            || {
-                let started = profile.then(std::time::Instant::now);
-                let graph = build_compiled_schematic_graph(index, graph_limits);
-                (graph, elapsed_ns(started))
-            },
-            || {
-                let started = profile.then(std::time::Instant::now);
-                let netlist = build_kicad_netlist(index, project_view, netlist_limits);
-                (netlist, elapsed_ns(started))
-            },
-        );
+        build_graph_and_netlist(index, project_view, graph_limits, netlist_limits, profile)?;
     let graph = graph?;
     let netlist = netlist?;
     Ok((
@@ -151,6 +142,41 @@ fn build_kicad_design_facts_internal<'index>(
             project_parse_ns,
             compiled_graph_ns,
             netlist_ns,
+        },
+    ))
+}
+
+type Timed<T> = (Result<T, SourceBundleError>, u64);
+
+/// The graph and the netlist, run at the same time. When both compile the
+/// schematic with the same design limits (the defaults do) they share one
+/// compile; the graph's time then includes it.
+fn build_graph_and_netlist(
+    index: &SchematicBundleIndex,
+    project: Option<ProjectView<'_>>,
+    graph_limits: CompiledSchematicGraphLimits,
+    netlist_limits: KiCadNetlistLimits,
+    profile: bool,
+) -> Result<(Timed<CompiledSchematicGraphA0>, Timed<KiCadNetlist>), SourceBundleError> {
+    if netlist_design_limits(netlist_limits) == graph_limits.design {
+        let started = profile.then(std::time::Instant::now);
+        let (graph, netlist) = build_graph_sharing_compile(index, graph_limits, |scalar| {
+            let started = profile.then(std::time::Instant::now);
+            let netlist = build_kicad_netlist_from_scalar(index, project, netlist_limits, scalar);
+            (netlist, elapsed_ns(started))
+        })?;
+        return Ok(((Ok(graph), elapsed_ns(started)), netlist));
+    }
+    Ok(crate::board_materialization::parallel::join(
+        || {
+            let started = profile.then(std::time::Instant::now);
+            let graph = build_compiled_schematic_graph(index, graph_limits);
+            (graph, elapsed_ns(started))
+        },
+        || {
+            let started = profile.then(std::time::Instant::now);
+            let netlist = build_kicad_netlist(index, project, netlist_limits);
+            (netlist, elapsed_ns(started))
         },
     ))
 }
