@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "prism-kicad-cli"
 description = "prism-kicad: parse a KiCad revision once and write its design bundle (cli-spec.md)"
 version = "0.16.1"
@@ -53,3 +54,7 @@ sha2.workspace = true
 
 [dev-dependencies]
 miniz_oxide.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

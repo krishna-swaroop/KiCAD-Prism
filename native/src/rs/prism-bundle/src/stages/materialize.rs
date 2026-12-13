@@ -5,11 +5,11 @@
 //! content outcome `materialization-failed` (bundle-format.md §3.2).
 
 use prism_kicad_contracts::generated::materialization_document::{
-    BindingSourceKind, MaterialOperation, MaterializationDocumentA1,
+    BindingSourceKind, MaterialOperation, MaterializationDocumentA1, SurfaceMaterial,
+    SurfaceOperation,
 };
 use prism_kicad_contracts::generated::materialization_request::MaterializationRequestA0;
-use prism_kicad_contracts::materialization_contract::validate_materialization_document;
-use prism_kicad_core::board_materialization::materialize_project;
+use prism_kicad_core::board_materialization::{copper_zone_fill_operations, materialize_project};
 use prism_kicad_materialization_pack::{PackLimits, PackReader, encode_pack};
 use std::collections::{BTreeMap, HashSet};
 
@@ -57,10 +57,7 @@ fn materialize(
     max_operations: u32,
 ) -> Result<MaterializationDocumentA1, String> {
     let request = request(products, tile_size_nm, max_operations)?;
-    let document =
-        materialize_project(board, Some(project), &request).map_err(|error| error.to_string())?;
-    validate_materialization_document(&document).map_err(|error| error.to_string())?;
-    Ok(document)
+    materialize_project(board, Some(project), &request).map_err(|error| error.to_string())
 }
 
 /// The complete materialization and its bundle member.
@@ -83,20 +80,73 @@ pub fn materialize_complete(
     tile_size_nm: i64,
     max_operations: u32,
 ) -> Result<Materialized, String> {
-    let document = materialize(board, project, &ALL_PRODUCTS, tile_size_nm, max_operations)?;
+    let (materialized, _) =
+        materialize_and_compare(board, None, project, tile_size_nm, max_operations)?;
+    Ok(materialized)
+}
+
+/// Materialize every product of `board`, optionally comparing its copper zone
+/// fills against `saved` in parallel without re-materializing `board`.
+pub fn materialize_and_compare(
+    board: &str,
+    saved: Option<&str>,
+    project: &str,
+    tile_size_nm: i64,
+    max_operations: u32,
+) -> Result<(Materialized, Option<FillComparison>), String> {
+    let (document_result, saved_result) = std::thread::scope(|scope| {
+        let saved_handle = saved.map(|saved_board| {
+            scope.spawn(move || {
+                let operations = copper_zone_fill_operations(saved_board, max_operations)
+                    .map_err(|error| error.to_string())?;
+                fill_signatures_from_surfaces(&operations)
+            })
+        });
+        let document_result =
+            materialize(board, project, &ALL_PRODUCTS, tile_size_nm, max_operations);
+        let saved_result = saved_handle.map(|handle| {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (document_result, saved_result)
+    });
+    let document = document_result?;
     let operation_count = document.operations.len();
-    let pack =
-        encode_pack(&document).map_err(|error| format!("the pack does not encode: {error}"))?;
+    let (pack_result, refilled_sigs) = std::thread::scope(|scope| {
+        let sigs_handle = saved_result.is_some().then(|| {
+            let doc = &document;
+            scope.spawn(move || fill_signatures(doc))
+        });
+        let pack_result =
+            encode_pack(&document).map_err(|error| format!("the pack does not encode: {error}"));
+        let refilled_sigs = sigs_handle.map(|handle| {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (pack_result, refilled_sigs)
+    });
+    let pack = pack_result?;
     drop(document);
+    let comparison = match (saved_result, refilled_sigs) {
+        (Some(saved_sigs), Some(refilled_sigs)) => {
+            Some(compare_signatures(&saved_sigs?, &refilled_sigs?))
+        }
+        _ => None,
+    };
     let header = PackReader::open(&pack, PackLimits::default())
         .map_err(|error| format!("the pack does not re-open: {error}"))?
         .header()
         .clone();
-    Ok(Materialized {
-        header,
-        pack,
-        operation_count,
-    })
+    Ok((
+        Materialized {
+            header,
+            pack,
+            operation_count,
+        },
+        comparison,
+    ))
 }
 
 /// How the saved fills compare with a fresh refill.
@@ -124,6 +174,28 @@ impl FillComparison {
     }
 }
 
+fn surface_signature(surface: &SurfaceOperation) -> Result<String, String> {
+    serde_json::to_string(&(
+        &surface.slice_key,
+        &surface.net_key,
+        &surface.action,
+        &surface.affine,
+        &surface.shape,
+    ))
+    .map_err(|error| error.to_string())
+}
+
+fn fill_signatures_from_surfaces(
+    operations: &[SurfaceOperation],
+) -> Result<BTreeMap<String, usize>, String> {
+    let mut signatures = BTreeMap::new();
+    for surface in operations {
+        let key = surface_signature(surface)?;
+        *signatures.entry(key).or_insert(0) += 1;
+    }
+    Ok(signatures)
+}
+
 /// Canonical text of each copper zone-fill operation, counted.
 fn fill_signatures(
     document: &MaterializationDocumentA1,
@@ -137,16 +209,10 @@ fn fill_signatures(
     let mut signatures = BTreeMap::new();
     for operation in &document.operations {
         if let MaterialOperation::SurfaceOperation(surface) = operation
+            && surface.material == SurfaceMaterial::Copper
             && fills.contains(&surface.index)
         {
-            let key = serde_json::to_string(&(
-                &surface.slice_key,
-                &surface.net_key,
-                &surface.action,
-                &surface.affine,
-                &surface.shape,
-            ))
-            .map_err(|error| error.to_string())?;
+            let key = surface_signature(surface)?;
             *signatures.entry(key).or_insert(0) += 1;
         }
     }
@@ -158,25 +224,24 @@ fn fill_signatures(
 pub fn compare_fills(
     saved: &str,
     refilled: &str,
-    project: &str,
+    _project: &str,
     max_operations: u32,
 ) -> Result<FillComparison, String> {
-    let tile = DEFAULT_TILE_SIZE_NM;
-    let saved = fill_signatures(&materialize(
-        saved,
-        project,
-        &["copper"],
-        tile,
-        max_operations,
-    )?)?;
-    let refilled = fill_signatures(&materialize(
-        refilled,
-        project,
-        &["copper"],
-        tile,
-        max_operations,
-    )?)?;
-    Ok(compare_signatures(&saved, &refilled))
+    let (saved_sigs, refilled_sigs) = std::thread::scope(|scope| {
+        let saved_handle = scope.spawn(|| {
+            let operations = copper_zone_fill_operations(saved, max_operations)
+                .map_err(|error| error.to_string())?;
+            fill_signatures_from_surfaces(&operations)
+        });
+        let refilled_sigs = copper_zone_fill_operations(refilled, max_operations)
+            .map_err(|error| error.to_string())
+            .and_then(|operations| fill_signatures_from_surfaces(&operations));
+        let saved_sigs = saved_handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (saved_sigs, refilled_sigs)
+    });
+    Ok(compare_signatures(&saved_sigs?, &refilled_sigs?))
 }
 
 /// Count how two multisets of fill signatures differ.

@@ -22,6 +22,7 @@ from app.services.catalog.dbl_export import (  # noqa: E402
 )
 from app.services.catalog.metadata_normalization import is_reserved_stamp_key  # noqa: E402
 from app.services.catalog.placement_payloads import (  # noqa: E402
+    materialize_asset,
     remote_library_nickname,
     rewrite_footprint_payload,
     rewrite_symbol_payload,
@@ -169,6 +170,18 @@ class SymbolRewriteTests(unittest.TestCase):
     def test_missing_footprint_ref_keeps_the_existing_footprint_block(self) -> None:
         rewritten = rewrite_symbol_payload(SYMBOL.encode("utf-8"), None, None).decode("utf-8")
         self.assertIn('(property "Footprint" "Old:FP"', rewritten)
+
+
+class StoredSymbolVersionTests(unittest.TestCase):
+    def test_a_symbol_stored_at_a_schematic_version_is_served_at_a_library_version(self) -> None:
+        # #1344: symbols imported before the fix are stored at the schematic's
+        # 20260306; placement must still hand KiCad 10.0 a library it opens.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "R_Test.kicad_sym"
+            path.write_text(SYMBOL.replace("(version 20231120)", "(version 20260306)", 1), encoding="utf-8")
+            asset = {"id": "sym", "asset_type": "symbol", "canonical_path": str(path)}
+            served = materialize_asset(asset, [asset])["payload"].decode("utf-8")
+        self.assertTrue(served.startswith("(kicad_symbol_lib (version 20251024)"), served[:60])
 
 
 class PrismIdFieldTests(unittest.TestCase):

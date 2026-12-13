@@ -725,14 +725,14 @@ async def mcp_post(request: Request) -> Response:
 
 
 @router.get("/mcp", include_in_schema=False)
-async def mcp_get() -> Response:
+def mcp_get() -> Response:
     if not settings.PRISM_MCP_ENABLED:
         raise HTTPException(status_code=404, detail="Not Found")
     raise HTTPException(status_code=405, detail="Method Not Allowed")
 
 
 @router.delete("/mcp", include_in_schema=False)
-async def mcp_delete() -> Response:
+def mcp_delete() -> Response:
     if not settings.PRISM_MCP_ENABLED:
         raise HTTPException(status_code=404, detail="Not Found")
     raise HTTPException(status_code=405, detail="Method Not Allowed")

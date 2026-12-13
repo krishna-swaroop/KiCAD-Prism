@@ -387,6 +387,17 @@ pub fn check_structured(
         return Ok(());
     }
     json_bounds(bytes, limits, false, path).map_err(|failure| failure.finding)?;
+    if !prism {
+        let declared = serde_json::from_slice::<TopLevelSchema>(bytes)
+            .map_err(|error| invalid(format!("{path} is not JSON: {error}"), None))?;
+        if declared.0.as_deref() != Some(schema) {
+            return Err(invalid(
+                format!("{path} does not declare schema {schema}"),
+                Some("/schema".to_owned()),
+            ));
+        }
+        return Ok(());
+    }
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|error| invalid(format!("{path} is not JSON: {error}"), None))?;
     if value.get("schema").and_then(Value::as_str) != Some(schema) {
@@ -395,11 +406,118 @@ pub fn check_structured(
             Some("/schema".to_owned()),
         ));
     }
-    if prism {
-        crate::schema::validate(schema, &value)
-            .map_err(|violation| invalid(violation.message, Some(violation.pointer)))?;
-    }
+    crate::schema::validate(schema, &value)
+        .map_err(|violation| invalid(violation.message, Some(violation.pointer)))?;
     Ok(())
+}
+
+/// Streaming deserializer that validates full JSON syntax and extracts only a
+/// root object's string `"schema"` field without building a DOM.
+struct TopLevelSchema(Option<String>);
+
+struct MaybeString(Option<String>);
+
+impl<'de> serde::Deserialize<'de> for MaybeString {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = MaybeString;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeString(Some(value.to_owned())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(MaybeString(Some(value)))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeString(None))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(MaybeString(None))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TopLevelSchema {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = TopLevelSchema;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(TopLevelSchema(None))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut found = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "schema" {
+                        found = map.next_value::<MaybeString>()?.0;
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(TopLevelSchema(found))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 /// The pack opens, has the generator's format, and its header declares the

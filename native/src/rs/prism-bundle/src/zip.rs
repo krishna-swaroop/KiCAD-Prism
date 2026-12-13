@@ -77,6 +77,20 @@ pub fn encode_member(data: &[u8]) -> Encoded<'_> {
     }
 }
 
+/// Encode `data` into an owned `(deflated, crc, body)` tuple identical to
+/// [`encode_member`]. When stored uncompressed, reuses `data` without copying.
+#[must_use]
+pub fn encode_arc(data: &std::sync::Arc<[u8]>) -> (bool, u32, std::sync::Arc<[u8]>) {
+    let crc = crc32(data);
+    if !data.is_empty() {
+        let deflated = miniz_oxide::deflate::compress_to_vec(data, DEFLATE_LEVEL);
+        if deflated.len() < data.len() {
+            return (true, crc, std::sync::Arc::from(deflated));
+        }
+    }
+    (false, crc, std::sync::Arc::clone(data))
+}
+
 #[derive(Clone, Copy)]
 struct Header {
     method: u16,

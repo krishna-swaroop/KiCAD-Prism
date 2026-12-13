@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * VAR-16: the bridge must call the vendored variant API, must not mask an
  * outdated bundle, and must report the element's actual state.

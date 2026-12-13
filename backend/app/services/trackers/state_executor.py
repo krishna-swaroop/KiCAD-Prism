@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from app.services.trackers.contracts import Destination, RemoteEvent, RemoteIssue
+from app.services.trackers.contracts import Destination, RemoteIssue
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.op_store import OpStore
 from app.services.trackers.state_mutations import (
@@ -15,7 +15,6 @@ from app.services.trackers.state_mutations import (
     append_system_note,
     observed_snapshot,
     preflight_mismatch,
-    remote_state_to_local_status,
     supersession_message,
     target_state_for_op,
     version_payload,

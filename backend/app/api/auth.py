@@ -217,7 +217,7 @@ async def _enforce_login_rate_limit(request: Request, action: str) -> str:
 
 
 @router.get("/config", response_model=AuthConfig)
-async def get_auth_config():
+def get_auth_config():
     """
     Get authentication configuration for the frontend.
 
@@ -354,7 +354,7 @@ async def login_with_password(
     response_model_exclude_unset=True,
     summary="Change the signed-in user's local password",
 )
-async def change_own_password(
+def change_own_password(
     request: ChangePasswordRequest,
     user: AuthenticatedUser = Depends(require_viewer_allowing_password_change),
 ):
@@ -377,12 +377,12 @@ async def change_own_password(
 
 
 @router.get("/me", response_model=UserSession)
-async def get_current_session_user(user: AuthenticatedUser = Depends(require_viewer_allowing_password_change)):
+def get_current_session_user(user: AuthenticatedUser = Depends(require_viewer_allowing_password_change)):
     return _build_user_session(user)
 
 
 @router.get("/sessions", response_model=list[ActiveSession])
-async def list_my_sessions(user: AuthenticatedUser = Depends(require_viewer)):
+def list_my_sessions(user: AuthenticatedUser = Depends(require_viewer)):
     """Every live browser session for the signed-in account."""
     return [ActiveSession(**item) for item in session_store_service.list_sessions(user.email)]
 
@@ -393,7 +393,7 @@ async def list_my_sessions(user: AuthenticatedUser = Depends(require_viewer)):
     response_model_exclude_unset=True,
     summary="Sign out everywhere except this browser",
 )
-async def revoke_other_sessions(user: AuthenticatedUser = Depends(require_viewer)):
+def revoke_other_sessions(user: AuthenticatedUser = Depends(require_viewer)):
     """Sign out everywhere except the browser making this request."""
     revoked = _revoke_account_sessions(
         user.email, reason="user_revoked_others", keep_session_id=user.session_id
@@ -407,7 +407,7 @@ async def revoke_other_sessions(user: AuthenticatedUser = Depends(require_viewer
     response_model_exclude_unset=True,
     summary="Terminate every session belonging to an account",
 )
-async def revoke_user_sessions(email: str, user: AuthenticatedUser = Depends(require_admin)):
+def revoke_user_sessions(email: str, user: AuthenticatedUser = Depends(require_admin)):
     """Terminate every session belonging to an account. Used when access is withdrawn."""
     revoked = _revoke_account_sessions(email, reason=f"admin:{user.email}")
     return {"email": email.strip().lower(), "revoked": revoked}
@@ -419,7 +419,7 @@ async def revoke_user_sessions(email: str, user: AuthenticatedUser = Depends(req
     response_model_exclude_unset=True,
     summary="Revoke this browser's session",
 )
-async def logout(http_request: Request, response: Response):
+def logout(http_request: Request, response: Response):
     payload = decode_session_token(http_request.cookies.get(SESSION_COOKIE_NAME) or "")
     if payload:
         session_store_service.revoke_session(payload["sid"], reason="logout")

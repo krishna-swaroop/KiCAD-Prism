@@ -60,7 +60,7 @@ class AgentTokenView(BaseModel):
 
 
 @router.get("/config")
-async def config() -> dict[str, bool]:
+def config() -> dict[str, bool]:
     """Whether this server requires the agent to sign in.
 
     When auth is disabled the agent stays a guest and the whole flow is a no-op,

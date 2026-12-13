@@ -8,42 +8,63 @@ use super::tree::{self, Node};
 use super::units::centroid_nm;
 use crate::ProducerWarning;
 use prism_kicad_contracts::generated::prism_board_objects_a0 as bo;
+use prism_kicad_core::PcbView;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-/// Every object and review-only object of one `.kicad_pcb`.
-///
-/// The board is read one top-level item at a time ([`tree::items`]): each item
-/// is indexed for `contentDigest`, turned into its objects, and dropped, so the
-/// document is never held as one tree (about 600 MiB of nodes for a 55 MB
-/// board).
+/// Board net table keyed by normalized `f64::to_bits` of the net code.
+type NetMap = HashMap<u64, String>;
+
+fn net_code_bits(code: f64) -> u64 {
+    if code == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        code.to_bits()
+    }
+}
+
+/// Every object and review-only object of one `.kicad_pcb`, reusing `view`'s
+/// indexed top-level spans when available to avoid rescanning the board bytes.
 #[must_use]
-pub(crate) fn document(
+pub(crate) fn document_with_view(
     path: &str,
     text: &str,
+    view: Option<&PcbView<'_>>,
     warnings: &mut Vec<ProducerWarning>,
 ) -> super::DocumentParts {
-    let net_forms = tree::children_with_head(text, "net");
+    let spans: Vec<(usize, usize, Option<&str>)> = match view {
+        Some(view) => view
+            .top_level_forms()
+            .map(|span| (span.range.start, span.range.end, span.head.as_deref()))
+            .collect(),
+        None => tree::board_child_spans(text),
+    };
+    let net_forms: Vec<Node<'_>> = spans
+        .iter()
+        .filter(|(_, _, head)| *head == Some("net"))
+        .filter_map(|&(start, end, _)| tree::parse_range(text, start, end))
+        .collect();
     let nets = nets_by_code(&net_forms);
-    let mut document = Document::new(path, DigestIndex::new(true, digest::net_table(&net_forms)));
-    let mut setup: Option<Node<'_>> = None;
-    let mut layers: Option<Node<'_>> = None;
-    for item in tree::items(text) {
-        document.index_form(&item);
-        match item.head() {
-            Some("footprint" | "module") => footprints(&mut document, &item, &nets),
-            Some("segment" | "arc") => segments(&mut document, &item, &nets),
-            Some("via") => vias(&mut document, &item, &nets),
-            Some("zone") => zones(&mut document, &item, &nets),
+    let digest_nets = Arc::new(digest::net_table(&net_forms));
+    let mut setup_span: Option<(usize, usize)> = None;
+    let mut layers_span: Option<(usize, usize)> = None;
+    let mut item_spans: Vec<(usize, usize)> = Vec::new();
+    for &(start, end, head) in &spans {
+        match head {
+            Some("setup") => setup_span = Some((start, end)),
+            Some("layers") => layers_span = Some((start, end)),
             Some(
-                "gr_line" | "gr_rect" | "gr_arc" | "gr_circle" | "gr_poly" | "gr_text"
-                | "dimension",
-            ) => drawings(&mut document, &item),
-            Some("group") => groups(&mut document, &item),
-            Some("setup") => setup = Some(item),
-            Some("layers") => layers = Some(item),
+                "footprint" | "module" | "segment" | "arc" | "via" | "zone" | "gr_line" | "gr_rect"
+                | "gr_arc" | "gr_circle" | "gr_poly" | "gr_text" | "dimension" | "group",
+            ) => item_spans.push((start, end)),
             _ => {}
         }
     }
+
+    let document = process_board_items(path, text, &item_spans, &nets, &digest_nets);
+    let setup = setup_span.and_then(|(start, end)| tree::parse_range(text, start, end));
+    let layers = layers_span.and_then(|(start, end)| tree::parse_range(text, start, end));
 
     let mut review_only = Vec::new();
     review::push_review(
@@ -62,15 +83,90 @@ pub(crate) fn document(
     }
 }
 
+fn process_board_chunk(
+    path: &str,
+    text: &str,
+    spans: &[(usize, usize)],
+    nets: &NetMap,
+    digest_nets: &Arc<std::collections::BTreeMap<String, String>>,
+) -> Document {
+    let mut document = Document::new(path, DigestIndex::new_shared(true, Arc::clone(digest_nets)));
+    for &(start, end) in spans {
+        let Some(item) = tree::parse_board_item(&text[start..end], start) else {
+            continue;
+        };
+        document.clear_index();
+        document.index_form(&item);
+        match item.head() {
+            Some("footprint" | "module") => footprints(&mut document, &item, nets),
+            Some("segment" | "arc") => segments(&mut document, &item, nets),
+            Some("via") => vias(&mut document, &item, nets),
+            Some("zone") => zones(&mut document, &item, nets),
+            Some(
+                "gr_line" | "gr_rect" | "gr_arc" | "gr_circle" | "gr_poly" | "gr_text"
+                | "dimension",
+            ) => drawings(&mut document, &item),
+            Some("group") => groups(&mut document, &item),
+            _ => {}
+        }
+    }
+    document
+}
+
+fn process_board_items(
+    path: &str,
+    text: &str,
+    spans: &[(usize, usize)],
+    nets: &NetMap,
+    digest_nets: &Arc<std::collections::BTreeMap<String, String>>,
+) -> Document {
+    if spans.len() < 512 {
+        return process_board_chunk(path, text, spans, nets, digest_nets);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 4);
+    if workers <= 1 {
+        return process_board_chunk(path, text, spans, nets, digest_nets);
+    }
+    let chunk_size = spans.len().div_ceil(workers);
+    let mut parts: Vec<Document> = std::thread::scope(|scope| {
+        let handles: Vec<_> = spans
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || process_board_chunk(path, text, chunk, nets, digest_nets))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    let mut merged = parts.remove(0);
+    for part in parts {
+        merged.extend_from(part);
+    }
+    merged
+}
+
 /// The board net table, `number -> name` (`ecad-parse.mjs:1293`).
-fn nets_by_code(forms: &[Node<'_>]) -> Vec<(f64, String)> {
-    forms
-        .iter()
-        .filter_map(|net| {
-            let number = tree::number_at(net, 1)?;
-            Some((number, tree::text_at(net, 2).unwrap_or_default()))
-        })
-        .collect()
+fn nets_by_code(forms: &[Node<'_>]) -> NetMap {
+    let mut map = HashMap::with_capacity(forms.len());
+    for net in forms {
+        let Some(number) = tree::number_at(net, 1) else {
+            continue;
+        };
+        if number.is_nan() {
+            continue;
+        }
+        map.entry(net_code_bits(number))
+            .or_insert_with(|| tree::text_at(net, 2).unwrap_or_default());
+    }
+    map
 }
 
 /// `net_name_of` (`ecad-parse.mjs:1167-1179`), by the form's shape.
@@ -80,13 +176,14 @@ fn nets_by_code(forms: &[Node<'_>]) -> Vec<(f64, String)> {
 ///   name here gave the code: JTYU-OBC's pads all reported nets like `"722"`.
 /// - `(net "<name>")` (KiCad 10): the name, unless the board has a net table
 ///   with that code (a legacy code-only form), whose name is used instead.
-fn net_name_of(item: &Node<'_>, nets: &[(f64, String)]) -> Option<String> {
+fn net_name_of(item: &Node<'_>, nets: &NetMap) -> Option<String> {
     let net = item.child("net")?;
     let by_code = |code: f64| {
-        nets.iter()
-            .find(|(number, _)| *number == code)
-            .map(|(_, name)| name.clone())
+        (!code.is_nan())
+            .then(|| nets.get(&net_code_bits(code)))
+            .flatten()
             .filter(|name| !name.is_empty())
+            .cloned()
     };
     let count = net.items().map_or(0, <[Node<'_>]>::len);
     if count >= 3 {
@@ -160,7 +257,7 @@ fn layer_list(node: Option<&Node<'_>>) -> Vec<bo::LayerName> {
 // ---------------------------------------------------------------- footprints
 
 /// `index_board` footprints and their children (`ecad-parse.mjs:1380-1496`).
-fn footprints(document: &mut Document, footprint: &Node<'_>, nets: &[(f64, String)]) {
+fn footprints(document: &mut Document, footprint: &Node<'_>, nets: &NetMap) {
     let Some(uuid) = identity(footprint) else {
         return;
     };
@@ -320,7 +417,7 @@ fn pads(
     pad: &Node<'_>,
     parent: &str,
     reference: &Option<String>,
-    nets: &[(f64, String)],
+    nets: &NetMap,
 ) {
     let Some(uuid) = identity(pad) else {
         return;
@@ -411,7 +508,7 @@ fn footprint_zones(
     zone: &Node<'_>,
     parent: &str,
     reference: &Option<String>,
-    nets: &[(f64, String)],
+    nets: &NetMap,
 ) {
     let Some(uuid) = identity(zone) else {
         return;
@@ -501,7 +598,7 @@ fn fp_text_layer(text: &Node<'_>) -> Option<bo::LayerName> {
 // ------------------------------------------------------------------- tracks
 
 /// `index_board` segments and arcs (`ecad-parse.mjs:1498-1513`).
-fn segments(document: &mut Document, item: &Node<'_>, nets: &[(f64, String)]) {
+fn segments(document: &mut Document, item: &Node<'_>, nets: &NetMap) {
     let Some(uuid) = identity(item) else {
         return;
     };
@@ -536,7 +633,7 @@ fn segments(document: &mut Document, item: &Node<'_>, nets: &[(f64, String)]) {
 }
 
 /// `index_board` vias (`ecad-parse.mjs:1515-1541`).
-fn vias(document: &mut Document, via: &Node<'_>, nets: &[(f64, String)]) {
+fn vias(document: &mut Document, via: &Node<'_>, nets: &NetMap) {
     let Some(uuid) = identity(via) else {
         return;
     };
@@ -578,7 +675,7 @@ fn via_type(via: &Node<'_>) -> Option<String> {
 }
 
 /// `index_board` zones (`ecad-parse.mjs:1543-1555`).
-fn zones(document: &mut Document, zone: &Node<'_>, nets: &[(f64, String)]) {
+fn zones(document: &mut Document, zone: &Node<'_>, nets: &NetMap) {
     let Some(uuid) = identity(zone) else {
         return;
     };
@@ -648,7 +745,7 @@ fn zone_layer_spec(zone: &Node<'_>) -> Option<bo::BoardObjectsLayerSpec> {
         .and_then(|text| parse_nonempty(text.to_owned()))
 }
 
-fn zone_net(zone: &Node<'_>, nets: &[(f64, String)]) -> Option<bo::NetName> {
+fn zone_net(zone: &Node<'_>, nets: &NetMap) -> Option<bo::NetName> {
     if let Some(name) = tree::child_text(zone, "net_name")
         && !name.is_empty()
     {

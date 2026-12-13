@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from app.services.trackers.contracts import Destination, RemoteComment
 from app.services.trackers.errors import ProviderError
-from app.services.trackers.markers import MarkerValidation, ParsedMarker, build_marker, extract_markers, validate_marker
+from app.services.trackers.markers import MarkerValidation, build_marker, extract_markers, validate_marker
 
 @dataclass(frozen=True)
 class RecoveryCandidate:

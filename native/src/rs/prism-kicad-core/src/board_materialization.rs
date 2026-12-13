@@ -34,7 +34,7 @@ mod net_patterns;
 mod net_ties;
 mod nets;
 mod pads;
-mod parallel;
+pub(crate) mod parallel;
 mod prepared;
 mod producer;
 mod profile;
@@ -56,7 +56,7 @@ pub use sexpr_view::materialization_sexpr;
 use prism_kicad_contracts::generated::materialization_document::{
     DiagnosticSeverity, MaterialOperation, MaterialProduct, MaterializationCoordinateSystem,
     MaterializationDiagnostic, MaterializationDocumentA1, MaterializationProducer,
-    MaterializationScope, MaterializationSource, PathSegment, Shape2d, Stack,
+    MaterializationScope, MaterializationSource, PathSegment, Shape2d, Stack, SurfaceOperation,
 };
 use prism_kicad_contracts::generated::materialization_request::MaterializationRequestA0;
 use sha2::{Digest, Sha256};
@@ -175,6 +175,17 @@ pub fn materialize_project(
         prepared::selected(&emitted, &scope)
     };
     assemble(emitted, &identity, &scope, request)
+}
+
+/// Emit only the copper zone-fill surface operations of `source`, matching the
+/// copper `ZoneFill` operations produced by [`materialize_project`] without
+/// decoding pads, footprints, routing, or running flash/text passes.
+pub fn copper_zone_fill_operations(
+    source: &str,
+    max_operations: u32,
+) -> Result<Vec<SurfaceOperation>, MaterializationError> {
+    let limit = usize::try_from(max_operations).unwrap_or(usize::MAX);
+    producer::emit_copper_zone_fills(source, Some(limit))
 }
 
 fn operation_limit(request: &MaterializationRequestA0) -> usize {

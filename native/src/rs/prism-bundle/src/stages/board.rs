@@ -4,9 +4,9 @@
 
 use super::chain::{self, Input};
 use super::crosscheck::{CrossCheckReport, DesignView, cross_check, manifest_report};
-use super::materialize::{DEFAULT_TILE_SIZE_NM, compare_fills, materialize_complete};
+use super::materialize::{DEFAULT_TILE_SIZE_NM, FillComparison, materialize_and_compare};
 use super::sexpr_check::{self, BOARD_FORMAT, CheckError};
-use super::{Built, Generator, MemberContent, MemberData, Reporter, internal};
+use super::{Built, Generator, MemberContent, MemberData, PreEncoded, Reporter, internal};
 use crate::finding::{Failure, Finding, Outcome};
 use crate::limits::{LimitName, Limits};
 use crate::manifest::{
@@ -15,7 +15,7 @@ use crate::manifest::{
 };
 use crate::paths::file_name;
 use crate::revision_key::EffectiveConfig;
-use prism_kicad_core::{PcbLimits, PcbView};
+use prism_kicad_core::{PcbFamily, PcbLimits, PcbSelection, PcbView};
 use std::collections::BTreeMap;
 
 /// The backend's refilled board (`--refilled-board`, `--refill-tool`).
@@ -45,11 +45,13 @@ pub struct BoardRequest<'a> {
 }
 
 fn footprint_ids(text: &str) -> Result<BTreeMap<Option<String>, usize>, String> {
-    let view = PcbView::parse(text, PcbLimits::default()).map_err(|error| error.to_string())?;
+    let selection = PcbSelection::none().with(PcbFamily::Footprints);
+    let view = PcbView::parse_selected(text, PcbLimits::default(), selection)
+        .map_err(|error| error.to_string())?;
     let mut ids = BTreeMap::new();
-    for footprint in view.footprints() {
-        let footprint = footprint.map_err(|error| error.to_string())?;
-        *ids.entry(footprint.uuid).or_insert(0) += 1;
+    for footprint in view.decoded_footprints() {
+        let footprint = footprint.as_ref().map_err(|error| error.to_string())?;
+        *ids.entry(footprint.uuid.clone()).or_insert(0) += 1;
     }
     Ok(ids)
 }
@@ -105,10 +107,18 @@ fn refilled_text(
         Err(CheckError::Limit(failure)) => return Err(failure.argument("refilled-board")),
     }
     let text = String::from_utf8(refilled.bytes.clone()).map_err(internal)?;
-    let refilled_ids = footprint_ids(&text).map_err(|message| {
+    let (refilled_ids, source_ids) = std::thread::scope(|scope| {
+        let source_handle = scope.spawn(|| footprint_ids(source_board));
+        let refilled_ids = footprint_ids(&text);
+        let source_ids = source_handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (refilled_ids, source_ids)
+    });
+    let refilled_ids = refilled_ids.map_err(|message| {
         invalid(Finding::new("refilled-board-invalid", message).at_path(member))
     })?;
-    let source_ids = footprint_ids(source_board).map_err(internal)?;
+    let source_ids = source_ids.map_err(internal)?;
     if refilled_ids != source_ids {
         return Err(Failure::precondition(
             "refilled-board-mismatch",
@@ -146,15 +156,11 @@ fn text_of(bytes: &[u8]) -> Outcome<&str> {
     std::str::from_utf8(bytes).map_err(internal)
 }
 
-fn fill_check(
+fn record_fill_check(
     work: &mut Work,
     reporter: &dyn Reporter,
-    saved: &str,
-    refilled: &str,
-    project: &str,
-    max_operations: u32,
-) -> Result<Outcome<()>, String> {
-    let fills = compare_fills(saved, refilled, project, max_operations)?;
+    fills: FillComparison,
+) -> Outcome<()> {
     let stale = !fills.matches();
     let wide = |value: usize| a3::Count(u64::try_from(value).unwrap_or(u64::MAX));
     work.fill_check = Some(a3::BundleManifestFillCheck {
@@ -164,7 +170,7 @@ fn fill_check(
         stale,
     });
     if stale {
-        return Ok(work.warn(
+        return work.warn(
             reporter,
             "stale-saved-fills",
             format!(
@@ -173,9 +179,9 @@ fn fill_check(
                  was materialized",
                 fills.differing_operations, fills.saved_operations, fills.refilled_operations
             ),
-        ));
+        );
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
 fn report_cross_check(reporter: &dyn Reporter, report: &CrossCheckReport) {
@@ -223,11 +229,22 @@ pub fn run(request: &BoardRequest<'_>) -> Outcome<Built> {
         fill_check: None,
         cross_check: None,
     };
-    if let Some(refilled) = &request.refilled {
+    let board = refilled.as_deref().unwrap_or(source_board);
+    if let Some(refilled_input) = &request.refilled {
+        let refilled_arc = std::sync::Arc::from(refilled_input.bytes.clone());
+        let (mat_result, pre) = std::thread::scope(|scope| {
+            let pre_handle = scope.spawn(move || PreEncoded::from_bytes(refilled_arc));
+            let mat_result = materialize(request, &mut work, board, source_board, project, true);
+            let pre = pre_handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (mat_result, pre)
+        });
+        mat_result?;
         work.members.push(MemberData {
             path: refilled_member.clone(),
             role: Role::RefilledBoard,
-            content: MemberContent::Bytes(std::sync::Arc::from(refilled.bytes.clone())),
+            content: MemberContent::PreEncoded(pre),
             schema: None,
             source: None,
         });
@@ -238,16 +255,8 @@ pub fn run(request: &BoardRequest<'_>) -> Outcome<Built> {
             "the project uses its saved zone fills: they were not refilled and may be stale"
                 .to_owned(),
         )?;
+        materialize(request, &mut work, board, source_board, project, false)?;
     }
-    let board = refilled.as_deref().unwrap_or(source_board);
-    materialize(
-        request,
-        &mut work,
-        board,
-        source_board,
-        project,
-        refilled.is_some(),
-    )?;
     finish(request, work, &refilled_member)
 }
 
@@ -273,28 +282,27 @@ fn materialize(
     }
     let max_operations = u32::try_from(request.limits.get(LimitName::MaxMaterializationOperations))
         .unwrap_or(u32::MAX);
-    let outcome = materialize_complete(
-        implicit.as_deref().unwrap_or(board),
-        project,
-        DEFAULT_TILE_SIZE_NM,
-        max_operations,
-    )
-    .and_then(|materialized| {
-        if refilled {
-            fill_check(
-                work,
-                request.reporter,
-                saved,
-                board,
-                project,
-                max_operations,
-            )?
-            .map_err(|failure| failure.finding.message)?;
-        }
-        Ok(materialized)
+    let (outcome, design_view) = std::thread::scope(|scope| {
+        let design_handle = scope.spawn(|| {
+            request
+                .input
+                .member(DESIGN_PATH)
+                .map(|bytes| serde_json::from_slice::<DesignView>(&bytes).map_err(internal))
+        });
+        let outcome = materialize_and_compare(
+            implicit.as_deref().unwrap_or(board),
+            refilled.then_some(saved),
+            project,
+            DEFAULT_TILE_SIZE_NM,
+            max_operations,
+        );
+        let design_view = design_handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (outcome, design_view)
     });
-    let materialized = match outcome {
-        Ok(materialized) => materialized,
+    let (materialized, fills) = match outcome {
+        Ok(result) => result,
         Err(message) if message.starts_with(super::materialize::OPERATION_LIMIT) => {
             return Err(request
                 .limits
@@ -319,11 +327,11 @@ fn materialize(
             return Ok(());
         }
     };
-    let report = match request.input.member(DESIGN_PATH) {
-        Some(bytes) => {
-            let view: DesignView = serde_json::from_slice(&bytes).map_err(internal)?;
-            cross_check(&materialized.header, &view).report
-        }
+    if let Some(fills) = fills {
+        record_fill_check(work, request.reporter, fills)?;
+    }
+    let report = match design_view {
+        Some(view) => cross_check(&materialized.header, &view?).report,
         None => CrossCheckReport::skipped(),
     };
     report_cross_check(request.reporter, &report);

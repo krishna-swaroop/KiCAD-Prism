@@ -6,12 +6,10 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.core.config import settings
 from app.core.session import (
     OIDC_TRANSACTION_COOKIE_NAME,
     clear_oidc_transaction_cookie,
     create_session_token,
-    set_oidc_transaction_cookie,
     set_session_cookie,
 )
 from app.services import rate_limit_service, session_store_service
@@ -37,12 +35,12 @@ def _oauth_metadata_payload(request: Request):
 
 
 @router.get("/oauth/.well-known/oauth-authorization-server", include_in_schema=False)
-async def oauth_authorization_server_metadata(request: Request):
+def oauth_authorization_server_metadata(request: Request):
     return _oauth_metadata_payload(request)
 
 
 @router.get("/oauth/.well-known/openid-configuration", include_in_schema=False)
-async def openid_configuration(request: Request):
+def openid_configuration(request: Request):
     return _oauth_metadata_payload(request)
 
 
@@ -89,7 +87,7 @@ async def authorize(
 
 
 @router.get("/oauth/oidc/callback", include_in_schema=False)
-async def oidc_callback(request: Request, code: str = Query(...), state: str = Query(...)):
+def oidc_callback(request: Request, code: str = Query(...), state: str = Query(...)):
     _require_provider_auth()
     user, return_to = provider_auth_service.resolve_oidc_callback(
         code,
@@ -112,7 +110,7 @@ async def oidc_callback(request: Request, code: str = Query(...), state: str = Q
 
 
 @router.post("/oauth/token", include_in_schema=False)
-async def token(
+def token(
     grant_type: str = Form(...),
     client_id: str = Form(...),
     code: str = Form(default=""),
@@ -198,7 +196,7 @@ async def session_bootstrap_from_agent(request: Request):
 
 
 @router.get("/oauth/bootstrap", include_in_schema=False)
-async def bootstrap_redirect(token: str = Query(...)):
+def bootstrap_redirect(token: str = Query(...)):
     _require_provider_auth()
     payload = provider_auth_service.consume_bootstrap_token(token)
     session_id, _ = session_store_service.create_session(

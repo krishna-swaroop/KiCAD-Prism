@@ -226,10 +226,15 @@
    light/dark with the rest of the app. */
 ecad-viewer {
   --inset-bg: hsl(var(--card));
+  --inset-header-bg: hsl(var(--background) / 0.96);
+  --inset-pill-bg: hsl(var(--background) / 0.92);
+  --inset-halo: hsl(var(--background));
   --inset-fg: hsl(var(--card-foreground));
   --inset-muted: hsl(var(--muted-foreground));
   --inset-muted-bg: hsl(var(--muted));
   --inset-border: hsl(var(--border));
+  --inset-shadow: 0 12px 28px rgb(15 23 42 / 14%), 0 2px 6px rgb(15 23 42 / 8%);
+  --inset-shadow-hover: 0 18px 40px rgb(15 23 42 / 20%), 0 4px 10px rgb(15 23 42 / 12%);
   --inset-radius: var(--radius);
   --inset-font: 'Inter Variable', sans-serif;
   --inset-tip-bg: hsl(var(--popover-foreground));
@@ -237,4 +242,11 @@ ecad-viewer {
   --inset-bottom-bg: hsl(var(--primary) / 0.14);
   --inset-bottom-fg: hsl(var(--primary));
   --inset-focus: hsl(var(--ring));
+}
+
+.dark ecad-viewer {
+  --inset-header-bg: hsl(var(--background) / 0.95);
+  --inset-pill-bg: hsl(var(--background) / 0.9);
+  --inset-shadow: 0 14px 36px rgb(0 0 0 / 52%), 0 2px 8px rgb(0 0 0 / 32%);
+  --inset-shadow-hover: 0 20px 48px rgb(0 0 0 / 64%), 0 4px 12px rgb(0 0 0 / 40%);
 }

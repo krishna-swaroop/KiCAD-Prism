@@ -39,28 +39,78 @@ pub const SCHEMA: &str = "prism.board_objects.a0";
 /// an object. Each `.kicad_sch`/`.kicad_pcb` tree is dropped as soon as its
 /// document is emitted.
 pub fn produce(input: &ProjectionInput<'_>) -> Result<Produced<BoardObjectsA0>, ProjectionError> {
-    let mut warnings = Vec::new();
-    let mut documents: Vec<bo::BoardObjectsDocument> = Vec::new();
-    for path in project_documents(input.schematic, input) {
+    let paths = project_documents(input.schematic, input);
+    let mut loaded: Vec<(String, DocumentKind, std::sync::Arc<[u8]>)> = Vec::new();
+    for path in paths {
         let Some(kind) = DocumentKind::of(&path) else {
             continue;
         };
         let Some(bytes) = input.sources.read(&path) else {
             continue;
         };
+        loaded.push((path, kind, bytes));
+    }
+    let board_view = input.board;
+    let process_one = |(path, kind, bytes): (String, DocumentKind, std::sync::Arc<[u8]>)| {
+        let mut local_warnings = Vec::new();
         let Ok(text) = std::str::from_utf8(&bytes) else {
-            warnings.push(unreadable(&path));
-            continue;
+            local_warnings.push(unreadable(&path));
+            return (None, local_warnings);
         };
-        let parts = document(&path, text, kind, &mut warnings);
-        let Some(parts) = parts else {
-            continue;
-        };
-        documents.push(bo::BoardObjectsDocument {
+        let view = board_view
+            .filter(|board| board.path == path)
+            .map(|board| board.view);
+        let parts = document(&path, text, kind, view, &mut local_warnings);
+        let doc = parts.map(|parts| bo::BoardObjectsDocument {
             path: bo::RepoPath(path),
             objects: parts.objects,
             review_only_objects: parts.review_only,
         });
+        (doc, local_warnings)
+    };
+    let mut warnings = Vec::new();
+    let mut documents: Vec<bo::BoardObjectsDocument> = Vec::new();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 4);
+    let outcomes: Vec<_> = if loaded.len() >= 4 && workers > 1 {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<std::sync::Mutex<Option<_>>> = (0..loaded.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers.min(loaded.len()))
+                .map(|_| {
+                    scope.spawn(|| {
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if idx >= loaded.len() {
+                                break;
+                            }
+                            let outcome = process_one(loaded[idx].clone());
+                            *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+                        }
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            }
+        });
+        results
+            .into_iter()
+            .filter_map(|slot| slot.into_inner().unwrap_or_else(|e| e.into_inner()))
+            .collect()
+    } else {
+        loaded.into_iter().map(process_one).collect()
+    };
+    for (doc, local_warnings) in outcomes {
+        warnings.extend(local_warnings);
+        if let Some(doc) = doc {
+            documents.push(doc);
+        }
     }
     documents.sort_by(|left, right| left.path.0.cmp(&right.path.0));
     Ok(Produced {
@@ -124,18 +174,17 @@ fn document(
     path: &str,
     text: &str,
     kind: DocumentKind,
+    board_view: Option<&prism_kicad_core::PcbView<'_>>,
     warnings: &mut Vec<ProducerWarning>,
 ) -> Option<DocumentParts> {
     match kind {
         DocumentKind::Board => {
-            // A board with no text has no root and is left out with a warning;
-            // one with text but no root list yields an empty document, as when
-            // the first root was not a list.
-            if tree::unbalanced(text).is_some() || text.trim().is_empty() {
+            if board_view.is_none() && (tree::unbalanced(text).is_some() || text.trim().is_empty())
+            {
                 warnings.push(unreadable(path));
                 return None;
             }
-            Some(board::document(path, text, warnings))
+            Some(board::document_with_view(path, text, board_view, warnings))
         }
         DocumentKind::Schematic => {
             if tree::unbalanced(text).is_some() {

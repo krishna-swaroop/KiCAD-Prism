@@ -10,7 +10,6 @@ See .env.example for available configuration options.
 from dotenv import dotenv_values
 from functools import lru_cache
 from pydantic import AliasChoices, Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings
 from typing import List
 import os
 import re

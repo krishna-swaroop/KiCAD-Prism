@@ -125,12 +125,21 @@ fn build_kicad_design_facts_internal<'index>(
         })?;
     let project_parse_ns = elapsed_ns(project_started);
     let project_view = project.as_ref().map(ProjectDocument::view);
-    let graph_started = profile.then(std::time::Instant::now);
-    let graph = build_compiled_schematic_graph(index, graph_limits)?;
-    let compiled_graph_ns = elapsed_ns(graph_started);
-    let netlist_started = profile.then(std::time::Instant::now);
-    let netlist = build_kicad_netlist(index, project_view, netlist_limits)?;
-    let netlist_ns = elapsed_ns(netlist_started);
+    let ((graph, compiled_graph_ns), (netlist, netlist_ns)) =
+        crate::board_materialization::parallel::join(
+            || {
+                let started = profile.then(std::time::Instant::now);
+                let graph = build_compiled_schematic_graph(index, graph_limits);
+                (graph, elapsed_ns(started))
+            },
+            || {
+                let started = profile.then(std::time::Instant::now);
+                let netlist = build_kicad_netlist(index, project_view, netlist_limits);
+                (netlist, elapsed_ns(started))
+            },
+        );
+    let graph = graph?;
+    let netlist = netlist?;
     Ok((
         KiCadDesignFacts {
             index,

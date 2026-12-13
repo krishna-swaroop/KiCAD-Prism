@@ -11,7 +11,7 @@ no @wraps monkey-patch of ``create_executor.execute_claimed_op``.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from app.services.trackers import attachment_links
@@ -20,7 +20,6 @@ from app.services.trackers.connector_runtime import connector_runtime
 from app.services.trackers.create_executor import load_execution_context
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.executor_support import (
-    NON_CONSUMING_ERROR_CLASSES,
     apply_provider_error,
     build_draft_for_ctx as _build_draft,
     policy_check_for_ctx as _policy_check,
@@ -28,12 +27,10 @@ from app.services.trackers.executor_support import (
 from app.services.trackers.github_recovery import next_quarantine_at
 from app.services.trackers.markers import build_marker
 from app.services.trackers.op_store import EXECUTE_DISPATCH, RECOVERY_DISPATCH, OpStore
-from app.services.trackers.promotion import DispatchPause, PublicationDenied, evaluate_dispatch
 from app.services.trackers.provenance import body_hash
 from app.services.trackers.store import issue_number_for_api
 from app.services.trackers.thread_mutations import (
     DELETION_NOTE,
-    THREAD_OPS,
     compose_outbound_issue_body,
     should_rewrite_title,
 )

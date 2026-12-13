@@ -144,6 +144,34 @@ struct ZoneCollections {
     filled_polygons: Vec<PcbZoneFilledPolygon>,
 }
 
+/// Lightweight zone identity: only `uuid` and resolved `net`, without
+/// decoding authored outlines or cached filled polygons.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PcbZoneIdentity {
+    pub uuid: Option<String>,
+    pub net: PcbNetRef,
+}
+
+pub(super) fn zone_identity_from_span(
+    source: &str,
+    span: &FormSpan,
+    limits: PcbLimits,
+) -> Result<PcbZoneIdentity, Error> {
+    let children = direct_children(source, span, limits.max_object_children, limits)?;
+    let net_name_span = child(&children, "net_name");
+    let net_name = net_name_span
+        .map(|item| first_string(source, item))
+        .transpose()?
+        .flatten()
+        .or_else(|| net_name_span.map(|_| String::new()));
+    let mut net = child_net_ref_or_zero(source, &children)?;
+    if let Some(explicit_name) = &net_name {
+        net.name = Some(explicit_name.clone());
+    }
+    let uuid = optional_uuid(source, &children)?;
+    Ok(PcbZoneIdentity { uuid, net })
+}
+
 pub(super) fn zone_from_span(
     source: &str,
     span: &FormSpan,

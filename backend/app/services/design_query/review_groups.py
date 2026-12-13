@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import re
 from functools import cmp_to_key
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from app.services.design_query.review_evidence import (
     CATEGORY_ORDER,

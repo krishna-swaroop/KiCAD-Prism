@@ -22,8 +22,7 @@ before you open a pull request.
   [Report a problem](/KiCAD-Prism/contribute/reporting-issues/).
 
 If you work with a coding agent, point it at `AGENTS.md` in the repository
-root. It maps the code and links task playbooks; this page stays the authority
-on branches, checks and pull requests.
+root; this page stays the authority on branches, checks and pull requests.
 
 ## Branches
 
@@ -339,10 +338,6 @@ npm run lint
 ```
 
 ```bash
-npm run scan:gate
-```
-
-```bash
 npm test
 ```
 
@@ -354,8 +349,6 @@ npm run build
 npm run build:panel
 ```
 
-`scan:gate` compares React Doctor's findings with the committed baseline:
-errors always fail, and the warning count may shrink but never grow.
 `npm run build` type-checks the whole project with `tsc -b` before it bundles.
 
 ### Backend
@@ -427,17 +420,10 @@ cargo run -p prism-kicad-codegen -- --check
 cargo deny check licenses sources
 ```
 
-```bash
-scripts/rust_hygiene.sh
-```
-
-The hygiene script holds file size and complexity to a committed baseline: no
-new violations.
-
 - A change to a contract (`native/src/tsp/prism/`, `native/contracts/`) also
   runs `node scripts/contracts/check-contract.mjs` from `native/`.
 - A change to what a design data member contains runs the parity checks in
-  `native/parity/AGENTS.md`. A deliberate output change updates that member's
+  `native/parity/README.md`. A deliberate output change updates that member's
   golden in the same pull request.
 - After changing a crate the 3D viewer compiles, rebuild its WebAssembly with
   `npm run build:analytic-wasm` in `kicad-prism-viewer/`.

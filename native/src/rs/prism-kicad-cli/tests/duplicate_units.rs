@@ -2,7 +2,7 @@
 //! (`SCH_SCREENS::ReplaceDuplicateTimeStamps` runs only on legacy files) and
 //! they stay two units of one reference; the bundle must pass `bundle verify`.
 
-mod support;
+use crate::support;
 
 use prism_bundle::{BundleReader, Limits, Work};
 use serde_json::Value;
