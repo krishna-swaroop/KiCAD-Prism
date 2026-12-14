@@ -44,6 +44,8 @@ class SearchDocumentIndexTests(unittest.TestCase):
         self.service = ComponentCatalogPostgresService(store_root=Path(tmp.name) / "components", database_url=CATALOG_URL)
         self.service.initialize()
         self.addCleanup(self.service.close)
+        known_fields = {str(field["id"]) for field in self.service.list_metadata_fields(include_archived=True)}
+        self.addCleanup(self._archive_fields_added_since, known_fields)
 
     def test_an_edit_that_sends_every_empty_custom_field_saves(self) -> None:
         created = self.service.create_manual_component(
@@ -61,6 +63,11 @@ class SearchDocumentIndexTests(unittest.TestCase):
         )
 
         self.assertEqual(updated["extra_fields"]["Rated Current"], "5A")
+
+    def _archive_fields_added_since(self, known_fields: set[str]) -> None:
+        for field in self.service.list_metadata_fields():
+            if str(field["id"]) not in known_fields:
+                self.service.set_metadata_field_archived(str(field["id"]), True, actor="librarian@example.com")
 
 
 if __name__ == "__main__":
