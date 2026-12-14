@@ -40559,6 +40559,17 @@
             ],
             "title": "Mpn"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "package_name": {
             "anyOf": [
               {

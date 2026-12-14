@@ -168,6 +168,8 @@ async def _update_component(
     }
     if arguments.get("extra_fields"):
         body["extra_fields"] = arguments["extra_fields"]
+    if "name" in arguments:
+        body["name"] = arguments["name"]
     body["change_summary"] = arguments["change_summary"]
     return await _guarded(app, arguments, authorization, request, "patch", "", body)
 
@@ -347,6 +349,13 @@ register(
             {
                 "component_id": _COMPONENT_ID,
                 "revision_id": _REVISION_ID,
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "The display name. An empty string makes it follow the manufacturer "
+                        "part number, or the value when there is none."
+                    ),
+                },
                 **{key: dict(_TEXT) for key in _METADATA_FIELDS},
                 "extra_fields": {
                     "type": "object",

@@ -161,6 +161,26 @@ describe("metadata edit session", () => {
         expect(screen.queryByDisplayValue("leaked-value")).not.toBeInTheDocument();
     });
 
+    it("sends a changed name and leaves an untouched one out", async () => {
+        const onSuccess = vi.fn();
+        const { unmount } = render(
+            <MetadataEditDialog session={metadataEditSessionFrom(catalogComponent())} onClose={vi.fn()} onSuccess={onSuccess} />,
+        );
+        fireEvent.click(await screen.findByRole("button", { name: /save new revision/i }));
+        await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+        expect(patchCallBody()).not.toHaveProperty("name");
+        unmount();
+
+        vi.mocked(patchComponent).mockClear();
+        render(
+            <MetadataEditDialog session={metadataEditSessionFrom(catalogComponent())} onClose={vi.fn()} onSuccess={onSuccess} />,
+        );
+        fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "  Pull-up 10k " } });
+        fireEvent.click(screen.getByRole("button", { name: /save new revision/i }));
+        await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2));
+        expect(patchCallBody()).toMatchObject({ name: "Pull-up 10k" });
+    });
+
     it("sends the revision captured when the session opened", async () => {
         const onSuccess = vi.fn();
         const session = metadataEditSessionFrom({

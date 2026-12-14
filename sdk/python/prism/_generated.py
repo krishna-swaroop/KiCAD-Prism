@@ -7265,6 +7265,7 @@ class UpdateComponentMetadataRequest(TypedDict, total=False):
     manufacturer: str | None
     mass_g: str | None
     mpn: str | None
+    name: str | None
     package_name: str | None
     power_dissipation_w: str | None
     rate: str | None
