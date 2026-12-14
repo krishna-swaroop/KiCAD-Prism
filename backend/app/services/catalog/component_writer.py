@@ -415,6 +415,23 @@ class CatalogComponentWriter:
         metadata = normalize_metadata(payload)
         self.assert_custom_fields_present(conn, metadata)
         if not source:
+            holder = self.identity_holder(
+                conn,
+                manufacturer=metadata["manufacturer"],
+                mpn=metadata["mpn"],
+                identity_kind=metadata["identity_kind"],
+                identity_source=metadata["identity_source"],
+                source_internal_part_number=metadata["source_internal_part_number"],
+            )
+            if holder and not holder["is_active"]:
+                return self.restore_component(
+                    conn,
+                    runtime,
+                    str(holder["id"]),
+                    metadata,
+                    actor=actor,
+                    change_summary=change_summary,
+                )
             self.upsert_metadata_row(
                 conn,
                 runtime,
@@ -460,6 +477,55 @@ class CatalogComponentWriter:
                 "change_summary": change_summary,
                 "source_component_id": source_component_id,
                 "source_revision_id": source_revision_id,
+            },
+        )
+        return component_id
+
+    def restore_component(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        component_id: str,
+        metadata: dict[str, Any],
+        *,
+        actor: str = "",
+        change_summary: str = "Create component",
+    ) -> str:
+        self._catalog_locks.lock_component_for_mutation(conn, component_id)
+        component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        if not component or int(component["is_active"] or 0):
+            raise ValueError("A component with this manufacturer-part identity already exists")
+        if not revision:
+            raise ValueError("The deleted component with this manufacturer-part identity has no revision to restore")
+        now = utc_now_iso()
+        _, revision_id = self.upsert_metadata_row(
+            conn,
+            runtime,
+            component_id=component_id,
+            metadata=metadata,
+            now=now,
+            existing_component_id=component_id,
+            actor=actor,
+            change_summary=change_summary,
+            expected_revision_id=str(revision["id"]),
+            finalize_revision=False,
+            change_kind="new_draft",
+        )
+        conn.execute(
+            "UPDATE components SET is_active = 1, released_revision_id = '', updated_at = %s WHERE id = %s",
+            (now, component_id),
+        )
+        self._finalizer.finalize_revision(
+            conn,
+            runtime,
+            component_id=component_id,
+            revision_id=revision_id,
+            event_type="component.restored",
+            actor=actor,
+            details={
+                "change_kind": "new_draft",
+                "change_summary": change_summary,
+                "previous_released_revision_id": str(component.get("released_revision_id") or ""),
             },
         )
         return component_id
