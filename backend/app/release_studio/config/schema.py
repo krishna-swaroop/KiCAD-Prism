@@ -55,6 +55,7 @@ CONFIGURATION_KEYS = frozenset(
         "release_date",
         "release_notes",
         "bom_preset",
+        "bom_definition",
     }
 )
 
@@ -253,6 +254,11 @@ def validate_configuration_mapping(
                 value,
                 source=f"{source}.{optional_str}",
             )
+    bom_definition = data.get("bom_definition")
+    if bom_definition is not None:
+        normalized["bom_definition"] = _normalize_bom_definition(
+            bom_definition, source=f"{source}.bom_definition"
+        )
     template = data.get("template")
     if template is not None:
         normalized["template"] = _normalize_repository_path(
@@ -266,6 +272,20 @@ def validate_configuration_mapping(
         data.get("vendors"), source=f"{source}.vendors"
     )
     return normalized
+
+
+def _normalize_bom_definition(value: Any, *, source: str) -> dict[str, Any]:
+    """An organization BOM preset as the build snapshotted it (``bom_presets.definition``)."""
+
+    from app.core.errors import Invalid
+    from app.services import bom_presets
+
+    if not isinstance(value, Mapping):
+        raise ConfigSchemaError(f"{source} must be a mapping")
+    try:
+        return bom_presets.definition(bom_presets.validate(value))
+    except Invalid as error:
+        raise ConfigSchemaError(f"{source}: {error.detail}") from error
 
 
 def validate_policy_mapping(

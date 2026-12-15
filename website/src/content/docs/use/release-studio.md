@@ -42,9 +42,12 @@ every PDF carries it.
 3. Choose a **Variant**. **Default** is the design without any variant
    applied. The other entries are the design variants Prism found at that
    commit (see [Variants and BOM](/KiCAD-Prism/use/variants-and-bom/)).
-4. Choose a **BOM preset**. The list holds the BOM presets saved in the
-   schematic, **Current project settings**, and KiCad's built-in presets
-   (**Grouped By Value**, **Grouped By Value and Footprint**, **Attributes**).
+4. Choose a **BOM preset**. The list starts with your organization's presets,
+   marked **(organization)**, which an administrator defines in **Settings >
+   BOM presets**. Then come the BOM presets saved in the schematic, **Current
+   project settings**, and KiCad's built-in presets (**Grouped By Value**,
+   **Grouped By Value and Footprint**, **Attributes**). The first organization
+   preset is chosen unless this project's last release used another.
 5. Select **Continue**.
 
 Prism remembers your board, schematic, variant and BOM preset for the

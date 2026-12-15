@@ -25,6 +25,7 @@ def synthesize_configuration(
     manufacturing: Mapping[str, Any] | None = None,
     vendors: list[str] | None = None,
     bom_preset: str = "",
+    bom_definition: Mapping[str, Any] | None = None,
     title: str = "",
 ) -> dict[str, Any]:
     """Build the mapping the document engine and closure already consume."""
@@ -65,4 +66,6 @@ def synthesize_configuration(
         document["release_notes"] = notes.strip()
     if bom_preset.strip():
         document["bom_preset"] = bom_preset.strip()
+    if bom_definition:
+        document["bom_definition"] = dict(bom_definition)
     return validate_configuration_mapping(document, source="<release-inputs>")

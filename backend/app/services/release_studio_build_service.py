@@ -696,6 +696,7 @@ def run_release_studio_build_job(context: JobContext) -> JobResult:
     board = str(payload.get("board") or "")
     schematic = str(payload.get("schematic") or "")
     bom_preset = str(payload.get("bom_preset") or "")
+    bom_definition = payload.get("bom_definition") if isinstance(payload.get("bom_definition"), dict) else None
 
     row = workspace_service.workspace.get_project_by_id(project_id)
     if not row:
@@ -731,6 +732,7 @@ def run_release_studio_build_job(context: JobContext) -> JobResult:
             manufacturing=manufacturing,
             vendors=list(manufacturing.get("vendors") or payload.get("vendors") or []),
             bom_preset=bom_preset,
+            bom_definition=bom_definition,
             title=str(identity.get("document_name") or identity.get("tag") or ""),
         )
         config_key = "release"

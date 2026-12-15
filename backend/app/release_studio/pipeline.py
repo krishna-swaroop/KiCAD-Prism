@@ -404,6 +404,7 @@ def run_build_waves(
     board_rel = str(config.get("board") or "")
     schematic_rel = str(config.get("schematic") or "") or None
     bom_preset = str(config.get("bom_preset") or "")
+    bom_definition = config.get("bom_definition") or None
     project_relpath = str((candidate or {}).get("project_relpath") or "")
     design_board_path: Path | None = None
     design_schematic_path: Path | None = None
@@ -443,6 +444,7 @@ def run_build_waves(
                 progress=lambda **kwargs: progress(**kwargs),
                 on_step=tracker.catalogue_event,
                 bom_preset=bom_preset if with_bom_preset else "",
+                bom_definition=bom_definition if with_bom_preset else None,
                 board_path=design_board_path,
                 schematic_path=design_schematic_path,
                 board_label=design_board_label,

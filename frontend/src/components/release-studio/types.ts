@@ -161,6 +161,8 @@ export type ReleaseSource = {
     project: string;
     variants: string[];
     bom_presets: string[];
+    /** Presets an administrator defined for every project; listed first in `bom_presets`. */
+    organization_bom_presets?: string[];
     default_bom_preset: string;
     variant?: string;
 };
