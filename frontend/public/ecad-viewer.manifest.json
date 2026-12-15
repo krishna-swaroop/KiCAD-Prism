@@ -2,7 +2,7 @@
   "schema": "prism.ecad_viewer_build_a0",
   "version": "prism-native-document-diff-v1",
   "upstreamCommit": "c3537042ff7156ce077d204df00a9d4add0e29b1",
-  "adapterCommit": "66604ad0b264a48b96b25e607c1f2461554b7022",
+  "adapterCommit": "bb6bc26b865eb95f1c09a0df642716c869c64eee",
   "dirty": false,
   "worktreePatchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "sourceTreeSha256": "aba16f63a61859851f8971e405e430127741280d0f269573df7f28bd776a7db0",
