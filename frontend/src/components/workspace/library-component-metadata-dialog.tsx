@@ -63,6 +63,8 @@ export function MetadataEditDialog({
 }) {
   const [fields, setFields] = useState<CatalogMetadataField[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [name, setName] = useState(session.component.name ?? "");
+  const [nameTouched, setNameTouched] = useState(false);
   const [unknownExtrasJson, setUnknownExtrasJson] = useState("{}");
   const [changeSummary, setChangeSummary] = useState("Update component metadata");
   const [loadError, setLoadError] = useState("");
@@ -109,12 +111,14 @@ export function MetadataEditDialog({
     if (!parsed.ok) return;
     setSubmitting(true);
     try {
-      await patchComponent(session.componentId, buildMetadataPatch({
+      const patch = buildMetadataPatch({
         values,
         fields,
         unknownExtras: parsed.extras,
         changeSummary,
-      }), session.expectedRevisionId);
+      });
+      if (nameTouched) patch.name = name.trim();
+      await patchComponent(session.componentId, patch, session.expectedRevisionId);
       if (!aliveRef.current) return;
       toast.success("Metadata saved as a new revision.");
       onSuccess();
@@ -147,6 +151,20 @@ export function MetadataEditDialog({
         {loadError ? <p className="text-destructive text-sm" role="alert">{loadError}</p> : null}
         {fields ? (
           <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="component-edit-builtin-name">Name</Label>
+              <Input
+                id="component-edit-builtin-name"
+                value={name}
+                placeholder={session.identityKind === "provisional_ipn"
+                  ? "Leave blank to use the value"
+                  : "Leave blank to use the manufacturer part number"}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameTouched(true);
+                }}
+              />
+            </div>
             {fields.map((field) => (
               <MetadataFieldControl
                 key={field.key}
