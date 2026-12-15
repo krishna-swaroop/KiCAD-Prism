@@ -42,6 +42,7 @@ SOURCE_NOT_RELEASED_CODE = "source_not_released"
 
 # Request keys a metadata patch may carry, mapped to the revision column they set.
 METADATA_PATCH_COLUMNS: dict[str, str] = {
+    "name": "name",
     "datasheet_url": "datasheet_url",
     "mpn": "mpn",
     "value": "value",
@@ -130,6 +131,9 @@ def merge_metadata_patch(
             merged["identity_kind"] = IDENTITY_KIND_MPN
             merged["identity_source"] = ""
     merged["extra_fields"] = json_loads(revision.get("extra_fields"), {})
+    derived_name = str(revision.get("mpn") or "") or str(revision.get("value") or "")
+    if "name" not in updates and str(revision.get("name") or "") == derived_name:
+        merged["name"] = ""
     for key, column in METADATA_PATCH_COLUMNS.items():
         if key in updates:
             merged[column] = str(updates[key] or "")

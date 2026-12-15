@@ -201,7 +201,7 @@ BUILTIN_METADATA_DESCRIPTORS: tuple[BuiltinMetadataDescriptor, ...] = (
 # ``source`` names the released component whose assets a new component links.
 CREATE_REQUEST_PASSTHROUGH_FIELDS = frozenset({"change_summary", "extra_fields", "kind", "source"})
 UPDATE_REQUEST_PASSTHROUGH_FIELDS = frozenset(
-    {"change_summary", "extra_fields", "expected_revision_id"}
+    {"change_summary", "extra_fields", "expected_revision_id", "name"}
 )
 INSERT_COLUMN_PASSTHROUGH_FIELDS = frozenset(
     {"name", "normalized_manufacturer", "normalized_mpn", "mpn_source", "summary"}
