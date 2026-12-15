@@ -155,10 +155,48 @@ def resolve_commit(where: ProjectLocation | Path | str, ref: str) -> str:
     return result.stdout.strip()
 
 
+def remote_default_ref(repo_root: Path | str) -> str | None:
+    """``refs/remotes/origin/<branch>`` that ``origin/HEAD`` names, or None when unset."""
+
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    target = result.stdout.strip()
+    if result.returncode != 0 or not target.startswith("refs/remotes/origin/") or target.endswith("/HEAD"):
+        return None
+    return target
+
+
+def _has_path(repo_root: Path, ref: str, relative_path: str) -> bool:
+    spec = f"{ref}:{relative_path}" if relative_path not in ("", ".") else f"{ref}^{{tree}}"
+    return subprocess.run(
+        ["git", "-C", str(repo_root), "cat-file", "-e", spec],
+        capture_output=True,
+        check=False,
+    ).returncode == 0
+
+
 def default_ref(project: Any) -> str:
-    """The project's imported branch tip, or the checkout HEAD for older projects."""
+    """The branch a project opens on: the remote's default branch when it holds
+    the project, else the branch picked at import, else the checkout HEAD.
+
+    Matches ``git_service.get_branches``'s ``default_ref``, so the page, the
+    project's properties and its default design bundle read the same commit.
+    """
+
     branch = _field(project, "import_branch")
-    return f"refs/remotes/origin/{branch}" if branch else "HEAD"
+    fallback = f"refs/remotes/origin/{branch}" if branch else "HEAD"
+    try:
+        location = locate(project)
+    except Exception:  # noqa: BLE001 - an unlocatable project keeps the old answer
+        return fallback
+    remote_default = remote_default_ref(location.repo_root)
+    if remote_default and _has_path(location.repo_root, remote_default, location.relative_path or ""):
+        return remote_default
+    return fallback
 
 
 def project_file_rel(location: ProjectLocation) -> str:

@@ -71,6 +71,24 @@ def apply_source_defaults(
     return result
 
 
+def with_organization_presets(discovered: Mapping[str, Any], names: list[str]) -> dict[str, Any]:
+    """Put the organization's BOM presets first and make the first one the default.
+
+    A project preset with the same name as an organization preset is dropped:
+    a build resolves that name to the organization's definition.
+    """
+
+    result = dict(discovered)
+    organization = [name for name in names if str(name).strip()]
+    taken = {name.casefold() for name in organization}
+    project = [name for name in result.get("bom_presets") or [] if str(name).casefold() not in taken]
+    result["bom_presets"] = organization + project
+    result["organization_bom_presets"] = organization
+    if organization:
+        result["default_bom_preset"] = organization[0]
+    return result
+
+
 def discover_source(
     repo_root: Path | str,
     commit_sha: str,
