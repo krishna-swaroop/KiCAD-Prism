@@ -5,6 +5,7 @@ Handles Type-1 (single project) and Type-2 (multiple projects) imports.
 """
 import os
 import hashlib
+import logging
 import mimetypes
 import shutil
 import subprocess
@@ -36,6 +37,8 @@ from app.services.project_import_plan import (
     build_project_import_plan,
 )
 from app.services.workspace_service import workspace
+
+logger = logging.getLogger(__name__)
 
 
 # Separates a directory from the project file inside it. A directory may hold
@@ -1347,6 +1350,20 @@ _FETCH_LOW_SPEED_ENV = {
 }
 
 
+def _follow_remote_default(repo: Repo, env: dict[str, str], timeout_seconds: int) -> None:
+    """Point ``origin/HEAD`` at the remote's current default branch.
+
+    ``git fetch`` never moves it, so a repository whose default changed after
+    the clone kept opening on the old one. Best effort: a failure leaves the
+    previous ``origin/HEAD``, which is what Prism used before.
+    """
+
+    try:
+        repo.git.remote("set-head", "origin", "--auto", env=env, kill_after_timeout=timeout_seconds)
+    except Exception as error:  # noqa: BLE001
+        logger.info("Could not refresh origin/HEAD for %s: %s", repo.working_dir, error)
+
+
 def _fetch_timed_out(error: BaseException) -> bool:
     """Whether GitPython's ``kill_after_timeout`` watchdog stopped the fetch.
 
@@ -1427,6 +1444,8 @@ def sync_project(project_id: str, *, fetch_only: bool = False) -> dict:
                 "code": "git-fetch-timeout",
                 "retryable": True,
             }
+
+        _follow_remote_default(repo, env, timeout_seconds)
 
         synced: dict[str, str] | None = None
         if not fetch_only and not repo.head.is_detached:
