@@ -530,6 +530,8 @@ def detect_paths(project_path: str, anchor: Optional[str] = None) -> PathConfig:
         project_path: Absolute path to project root
         anchor: This project's own ``.kicad_pro``/board filename, when the
             directory holds more than one project
+        repo_root: The checkout holding the project; found from ``.git``
+            when omitted. Paths that resolve outside it are ignored.
 
     Returns:
         PathConfig with detected paths
@@ -615,10 +617,49 @@ def get_path_config(
     return merged
 
 
+def repository_root(project_dir: Path | str) -> Path:
+    """The checkout that holds ``project_dir``.
+
+    The nearest folder upward with a ``.git`` entry (a directory, or a file in
+    a worktree), else ``project_dir`` itself.
+    """
+    start = Path(project_dir).resolve()
+    for folder in (start, *start.parents):
+        if (folder / ".git").exists():
+            return folder
+    return start
+
+
+def inside_repository(path: Path | str, root: Path) -> bool:
+    """True when ``path``, symlinks followed, lies inside ``root``.
+
+    Settings are written by whoever commits to the repository, so a path they
+    name must not reach the server's other files (``/etc/hosts``, ``../../``,
+    or a committed symlink pointing out).
+    """
+    try:
+        Path(path).resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError):
+        return False
+    return True
+
+
+def _settings_glob(project_dir: Path, pattern: str, root: Path) -> list[Path]:
+    """A settings glob's matches inside the repository; none for an absolute pattern."""
+    if Path(pattern).is_absolute():
+        return []
+    try:
+        matches = list(project_dir.glob(pattern))
+    except (ValueError, NotImplementedError):
+        return []
+    return [item for item in matches if inside_repository(item, root)]
+
+
 def resolve_paths(
     project_path: str,
     config: Optional[PathConfig] = None,
     anchor: Optional[str] = None,
+    repo_root: Optional[str] = None,
 ) -> ResolvedPaths:
     """
     Resolve all paths to absolute paths.
@@ -636,19 +677,25 @@ def resolve_paths(
         config = get_path_config(project_path, anchor=anchor)
     
     project_dir = Path(project_path)
-    
+    root = Path(repo_root).resolve() if repo_root else repository_root(project_dir)
+
     def resolve_path(path: Optional[str]) -> Optional[str]:
         if not path:
             return None
         resolved = project_dir / path
-        return str(resolved) if resolved.exists() else None
+        if not resolved.exists():
+            return None
+        if not inside_repository(resolved, root):
+            logger.warning("Ignoring project path outside its repository: %s", path)
+            return None
+        return str(resolved)
     
     # Handle glob patterns for schematic and pcb
     schematic_path = None
     if config.schematic:
         if '*' in config.schematic:
             selected = _select_root_schematic(
-                project_dir, list(project_dir.glob(config.schematic)), anchor
+                project_dir, _settings_glob(project_dir, config.schematic, root), anchor
             )
             if selected:
                 schematic_path = str(selected)
@@ -658,7 +705,7 @@ def resolve_paths(
     pcb_path = None
     if config.pcb:
         if '*' in config.pcb:
-            matches = sorted(project_dir.glob(config.pcb), key=lambda item: item.name.casefold())
+            matches = sorted(_settings_glob(project_dir, config.pcb, root), key=lambda item: item.name.casefold())
             stem = anchor_stem(anchor)
             anchored = next(
                 (item for item in matches if stem and item.stem.casefold() == stem.casefold()),
@@ -775,6 +822,7 @@ def validate_config(project_path: str, config: PathConfig) -> Dict[str, Any]:
         Dict with validation results
     """
     project_dir = Path(project_path)
+    root = repository_root(project_dir)
     results = {
         "valid": True,
         "errors": [],
@@ -792,7 +840,7 @@ def validate_config(project_path: str, config: PathConfig) -> Dict[str, Any]:
             
         if '*' in value:
             # Glob pattern
-            matches = list(project_dir.glob(value))
+            matches = _settings_glob(project_dir, value, root)
             if matches:
                 results["resolved"][key] = str(matches[0])
             else:
@@ -800,7 +848,9 @@ def validate_config(project_path: str, config: PathConfig) -> Dict[str, Any]:
         else:
             # Direct path
             full_path = project_dir / value
-            if full_path.exists():
+            if full_path.exists() and not inside_repository(full_path, root):
+                results["errors"].append(f"{key}: Path is outside the project's repository")
+            elif full_path.exists():
                 results["resolved"][key] = str(full_path)
             else:
                 results["errors"].append(f"{key}: Path '{value}' does not exist")

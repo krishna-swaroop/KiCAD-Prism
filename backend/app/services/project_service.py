@@ -90,7 +90,16 @@ def resolved_paths_for(
 ) -> path_config_service.ResolvedPaths:
     """Resolve a project's paths, honouring its anchor."""
     return path_config_service.resolve_paths(
-        _project_path_of(project), config, anchor=project_anchor(project)
+        _project_path_of(project),
+        config,
+        anchor=project_anchor(project),
+        # A multi-project import's checkout is a subdirectory of the clone.
+        repo_root=(
+            project.get("parent_repo_path")
+            if isinstance(project, dict)
+            else getattr(project, "parent_repo_path", None)
+        )
+        or None,
     )
 
 
