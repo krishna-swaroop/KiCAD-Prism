@@ -131,7 +131,7 @@ def get_source(
             break
         repo_root = repo_root.parent
     from app.release_studio.ipc import public_ipc_payload
-    from app.release_studio.source import apply_source_defaults, discover_source
+    from app.release_studio.source import apply_source_defaults, discover_source, with_organization_presets
 
     try:
         source = discover_source(
@@ -150,6 +150,12 @@ def get_source(
             status_code=400,
             detail="Could not inspect this revision's Release Studio source.",
         ) from exc
+    try:
+        from app.services import bom_preset_store
+
+        source = with_organization_presets(source, bom_preset_store.names())
+    except Exception:
+        logger.exception("Could not read the organization BOM presets")
     try:
         source = apply_source_defaults(source, store.get_source_defaults(project_id))
     except Exception:
@@ -255,8 +261,14 @@ def _create_candidate(
 ) -> dict[str, Any]:
     project = authorized_project(user, project_id, "design")
     PUBLISHER.require_new_tag(project, request.identity)
+    from app.services import bom_preset_store
+
+    # An organization preset is resolved now and travels with the job, so the
+    # build exports the layout that was chosen even if the preset changes later.
+    bom_definition = bom_preset_store.snapshot(request.bom_preset) if request.bom_preset.strip() else None
     job = RELEASE_BUILD.enqueue(
         {
+            **({"bom_definition": bom_definition} if bom_definition else {}),
             "project_id": project_id,
             "config_key": request.config_key,
             "commit_sha": request.commit_sha,

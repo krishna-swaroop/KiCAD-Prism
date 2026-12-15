@@ -1062,6 +1062,11 @@ class ClaimLatency(TypedDict, total=True):
     p95: float
 
 
+class ColumnModel(TypedDict, total=False):
+    field: str
+    label: str
+
+
 class CommentAnchorView(TypedDict, total=False):
     baseCommit: str | None
     commit: str | None
@@ -4495,6 +4500,34 @@ class PreferredStanding(TypedDict, total=True):
     stock: int
 
 
+class PresetBody(TypedDict, total=False):
+    columns: list[ColumnModel]
+    description: str
+    exclude_dnp: bool
+    filter: str
+    group_by: list[str]
+    name: str
+    sort_field: str
+
+
+class PresetList(TypedDict, total=True):
+    presets: list[PresetView]
+
+
+class PresetView(TypedDict, total=False):
+    columns: list[ColumnModel]
+    created_at: str | None
+    description: str
+    etag: str
+    exclude_dnp: bool
+    filter: str
+    group_by: list[str]
+    name: str
+    sort_field: str
+    updated_at: str | None
+    updated_by: str
+
+
 class PriceAt(TypedDict, total=True):
     date: str
     high: float
@@ -6012,11 +6045,12 @@ class SourceDefaultsResponse(TypedDict, total=True):
     defaults: SourceDefaults
 
 
-class SourceDiscovery(TypedDict, total=True):
+class SourceDiscovery(TypedDict, total=False):
     board: str
     boards: list[str]
     bom_presets: list[str]
     default_bom_preset: str
+    organization_bom_presets: list[str]
     project: str
     schematic: str
     schematics: list[str]
@@ -8408,6 +8442,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_preset(self, *, body: dict[str, Any] | None = None) -> PresetView:
+        """Define an organization BOM preset"""
+        return self._request(
+            "POST",
+            "/api/v1/settings/bom-presets",
+            body=body,
+        )
+
     def create_project_import_session(self, *, body: dict[str, Any] | None = None) -> ImportSessionCreated:
         """Start a project component import"""
         return self._request(
@@ -8598,6 +8640,14 @@ class GeneratedClient:
         return self._request(
             "DELETE",
             "/api/v1/settings/kicad-libraries/{name}",
+            path_params={"name": name},
+        )
+
+    def delete_preset(self, name: str) -> None:
+        """Delete an organization BOM preset"""
+        return self._request(
+            "DELETE",
+            "/api/v1/settings/bom-presets/{name}",
             path_params={"name": name},
         )
 
@@ -9469,6 +9519,14 @@ class GeneratedClient:
             query={"representation": representation, "revision": revision},
         )
 
+    def get_preset(self, name: str) -> PresetView:
+        """Read one organization BOM preset"""
+        return self._request(
+            "GET",
+            "/api/v1/settings/bom-presets/{name}",
+            path_params={"name": name},
+        )
+
     def get_preview_job(self, job_id: str) -> CatalogJob:
         """Read a preview generation job"""
         return self._request(
@@ -10297,6 +10355,13 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/auth/tokens",
+        )
+
+    def list_presets(self) -> PresetList:
+        """List organization BOM presets"""
+        return self._request(
+            "GET",
+            "/api/v1/settings/bom-presets",
         )
 
     def list_project_import_proposals(self, session_id: str) -> ImportProposalPage:
@@ -11983,6 +12048,15 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/kicad-libraries/{name}/update",
             path_params={"name": name},
+        )
+
+    def update_preset(self, name: str, *, body: dict[str, Any] | None = None) -> PresetView:
+        """Replace an organization BOM preset"""
+        return self._request(
+            "PUT",
+            "/api/v1/settings/bom-presets/{name}",
+            path_params={"name": name},
+            body=body,
         )
 
     def update_project_config(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectConfigSaved:
