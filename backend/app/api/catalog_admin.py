@@ -107,6 +107,7 @@ class CreateManualComponentRequest(BaseModel):
 
 
 class UpdateComponentMetadataRequest(BaseModel):
+    name: str | None = None
     value: str | None = None
     description: str | None = None
     datasheet_url: str | None = None

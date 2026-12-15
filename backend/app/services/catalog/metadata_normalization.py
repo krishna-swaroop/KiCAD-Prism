@@ -58,7 +58,9 @@ def metadata_search_document(payload: dict[str, Any]) -> str:
         for key in ("name", *BUILTIN_SEARCH_DOCUMENT_KEYS)
     ).strip()
     extra_fields = payload.get("extra_fields") or {}
-    extra = " ".join(f"{key} {value}" for key, value in dict(extra_fields).items())
+    extra = " ".join(
+        f"{key} {value}" for key, value in dict(extra_fields).items() if str(value or "").strip()
+    )
     return f"{fixed} {extra}".strip()
 
 

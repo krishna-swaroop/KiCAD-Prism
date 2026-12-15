@@ -91,7 +91,9 @@ class CatalogMetadataBatchApplication:
             "change_kind": "metadata_bulk",
             "change_summary": change_summary,
             "metadata_batch_id": metadata_batch_id,
-            "changed_fields": sorted(patch),
+            "changed_fields": sorted(
+                set(patch) | ({"name"} if metadata["name"] != str(revision.get("name") or "") else set())
+            ),
             "workflow_stage": "qa_review",
         }
         return PreparedMetadataBatchApplication(

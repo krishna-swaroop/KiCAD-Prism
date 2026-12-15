@@ -76,7 +76,11 @@ export function CreateComponentDialog({
         change_summary: form.changeSummary.trim(),
         ...(source ? createFromRequest(source, extraFields) : {}),
       });
-      toast.success(`${component.name} v${component.revision} created`);
+      toast.success(
+        component.revision > 1
+          ? `${component.name} was deleted before; restored as draft v${component.revision}`
+          : `${component.name} v${component.revision} created`,
+      );
       setForm(EMPTY_CREATE_FORM);
       onOpenChange(false);
       onCreated(component);
