@@ -66,7 +66,12 @@ _BUILTIN_BOM_CLI: dict[str, tuple[str, ...]] = {
 }
 
 
-def _bom_extra_argv(bom_preset: str) -> tuple[str, ...]:
+def _bom_extra_argv(bom_preset: str, bom_definition: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+    if bom_definition:
+        # An organization preset, snapshotted when the build was requested.
+        from app.services.bom_presets import cli_argv
+
+        return cli_argv(bom_definition)
     name = (bom_preset or "").strip()
     if not name or name == _CURRENT_BOM_SETTINGS:
         return ()
@@ -367,6 +372,7 @@ def run_step_catalogue(
     progress: Any = None,
     on_step: Any = None,
     bom_preset: str = "",
+    bom_definition: Mapping[str, Any] | None = None,
     board_path: Path | None = None,
     schematic_path: Path | None = None,
     board_label: str | None = None,
@@ -458,6 +464,7 @@ def run_step_catalogue(
         variant=variant,
         timeout_seconds=timeout_seconds,
         bom_preset=bom_preset,
+        bom_definition=bom_definition,
         parity=parity,
     )
     completed = len(results)
@@ -522,6 +529,7 @@ def _run_one(
     variant: str,
     timeout_seconds: int,
     bom_preset: str = "",
+    bom_definition: Mapping[str, Any] | None = None,
     parity: bool = False,
 ) -> StepOutput:
     destination = output_root / spec.output_name
@@ -551,7 +559,7 @@ def _run_one(
         argv.extend(("--variant", variant))
         normalized.extend(("--variant", variant))
     if spec.step_id == "bom":
-        extra = _bom_extra_argv(bom_preset)
+        extra = _bom_extra_argv(bom_preset, bom_definition)
         argv.extend(extra)
         normalized.extend(extra)
     if spec.step_id == "drc" and parity:

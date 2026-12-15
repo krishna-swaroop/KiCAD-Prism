@@ -396,6 +396,35 @@ The mount root must be a folder of its own. If it is `KICAD_PROJECTS_ROOT`, or
 holds it, or sits inside it, the API and the workers refuse to start: a path
 library could otherwise serve another project's repository to every board.
 
+## BOM presets
+
+An organization's release BOM format is defined once, in **Settings > BOM
+presets** (administrators only), instead of being saved into every project.
+
+A preset holds:
+
+- **Columns**, in order. Each names the symbol field KiCad reads (`Manufacturer`,
+  `Manufacturer Part Number`, or a generated field such as `${ITEM_NUMBER}`,
+  `${QUANTITY}` or `${DNP}`) and the header the BOM prints. To start from a
+  spreadsheet, copy its header cells into **Paste a header row**, then set each
+  column's field. A field or header cannot contain a comma.
+- **Group lines by**: the fields whose equal values share one line.
+- **Sort by**: the field lines sort on, always ascending. KiCad 10.0's command
+  line cannot sort descending.
+- An optional KiCad BOM **Filter**, and whether do-not-populate parts are left
+  out.
+
+Release Studio lists the organization's presets first on every project's
+**Source** stage, marked **(organization)**, and picks the first one unless the
+project's last release chose another. A project preset with the same name as an
+organization preset is hidden. The build exports with explicit `kicad-cli`
+flags, so the schematic does not need the preset saved in it.
+
+When a build is requested, Prism copies the preset's layout into the release
+configuration (`bom_definition`), which is part of the technical digest. Editing
+or deleting a preset changes later releases only; a release already built keeps
+its BOM and its digest.
+
 ## Design bundles
 
 A design bundle is Prism's parsed copy of one revision of a project. The
