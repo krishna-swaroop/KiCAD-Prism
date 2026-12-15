@@ -284,8 +284,11 @@ def _working_tree(project, output_type: str, folder: str, kind=_LAYERS):
 
 def _at_commit(project, output_type: str, folder: str, commit: str, kind=_LAYERS):
     config = project_outputs.path_config_at(project, commit)
-    base = project_outputs.join_relative_paths(
-        project_outputs.output_dir_in(config, output_type), folder
+    # The outputs folder comes from the settings and may reach elsewhere in the
+    # repository; the requested folder stays inside it.
+    base = posixpath.join(
+        project_outputs.output_dir_in(config, output_type),
+        project_outputs.join_relative_paths(folder),
     )
     items = [
         item

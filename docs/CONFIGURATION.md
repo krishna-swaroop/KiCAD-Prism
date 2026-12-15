@@ -347,6 +347,11 @@ Supported path fields:
 - `readme`
 - `jobset`
 
+Paths are relative to the project's folder. A project in a subfolder of its
+repository may name files elsewhere in the same repository, such as
+`"readme": "../README.md"` or `"documentation": "../docs"`. A path that is
+absolute or leaves the repository is refused.
+
 ### Settings edited in Prism
 
 Settings changed in Prism's project properties (paths, display name,

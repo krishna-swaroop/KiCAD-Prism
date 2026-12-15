@@ -81,6 +81,25 @@ def output_dir_in(config: PathConfig, output_type: str) -> str:
     return found
 
 
+def settings_path_in_repo(sub_path: Optional[str], settings_path: Optional[str]) -> str:
+    """A path from the project's settings as a repository-relative one.
+
+    Settings are written by whoever commits to the repository, so a subproject's
+    ``.prism.json`` may name a folder or file elsewhere in the same repository
+    (``../docs``, ``../README.md``). The joined path is checked, not each part:
+    it may not be absolute or leave the repository (issue #1358). Paths a
+    request supplies are still joined with :func:`join_relative_paths`, which
+    keeps them inside the folder the settings name.
+    """
+    text = str(settings_path or "").replace("\\", "/")
+    if text.startswith("/"):
+        raise errors.BadRequest("Invalid file path")
+    joined = posixpath.normpath(posixpath.join(sub_path or "", text))
+    if joined == ".." or joined.startswith("../") or joined.startswith("/"):
+        raise errors.BadRequest("Invalid file path")
+    return "" if joined == "." else joined
+
+
 def join_relative_paths(*parts: Optional[str]) -> str:
     """Join repository-relative parts, refusing any that would leave the repository."""
     cleaned = []
@@ -104,11 +123,13 @@ def read_commit_file(
     relative_prefix: Optional[str] = None,
     not_found_detail: str = "File not found",
 ) -> file_service.CommitFile:
-    """One file at ``commit``, ``file_path`` relative to ``relative_prefix`` in the project."""
+    """One file at ``commit``, ``file_path`` relative to ``relative_prefix`` in the project.
+
+    ``relative_prefix`` comes from the project's settings and may reach
+    elsewhere in the repository; ``file_path`` may not leave it.
+    """
     repo_path, sub_path = repo_context(project)
-    prefix = sub_path
-    if relative_prefix:
-        prefix = join_relative_paths(prefix, relative_prefix)
+    prefix = settings_path_in_repo(sub_path, relative_prefix) if relative_prefix else sub_path
 
     return file_service.read_file_from_commit(
         repo_path,
@@ -119,16 +140,38 @@ def read_commit_file(
     )
 
 
+def read_settings_file(
+    project: project_service.Project,
+    commit: str,
+    settings_path: str,
+    *,
+    not_found_detail: str = "File not found",
+) -> file_service.CommitFile:
+    """The file a project setting names (such as ``readme``) at ``commit``."""
+    repo_path, sub_path = repo_context(project)
+    directory, name = posixpath.split(settings_path_in_repo(sub_path, settings_path))
+    return file_service.read_file_from_commit(
+        repo_path,
+        commit,
+        name,
+        relative_prefix=directory or None,
+        not_found_detail=not_found_detail,
+    )
+
+
 def list_commit_files(
     project: project_service.Project,
     commit: str,
     directory_path: str,
 ) -> List[file_service.FileItem]:
-    """The files under ``directory_path`` (relative to the project) at ``commit``."""
+    """The files under ``directory_path`` at ``commit``.
+
+    ``directory_path`` is a folder the project's settings name, relative to the
+    project; it may reach elsewhere in the repository.
+    """
     repo_path, sub_path = repo_context(project)
     return file_service.get_files_from_commit(
         repo_path,
         commit,
-        directory_path,
-        relative_prefix=sub_path,
+        settings_path_in_repo(sub_path, directory_path),
     )
