@@ -21,6 +21,7 @@ import threading
 from typing import Any, Callable
 
 from app.core.config import settings
+from app.services.catalog import mass_unit
 from app.services.catalog.asset_files import content_type_for_asset
 from app.services.catalog.kicad_embedded_files import (
     EMBED_MAX_RAW_MODEL_BYTES,
@@ -87,10 +88,23 @@ def symbol_property_block(name: str, value: str, *, indent: str = "    ", hidden
     )
 
 
+def symbol_metadata_field_order() -> tuple[str, ...]:
+    """The built-in symbol fields in order, the mass under this installation's label."""
+    label = mass_unit.symbol_label()
+    return tuple(label if name == mass_unit.GRAMS_LABEL else name for name in SYMBOL_METADATA_FIELD_ORDER)
+
+
 def symbol_metadata_fields(component: dict[str, Any] | None, *, stamp: bool = False) -> dict[str, str]:
     if not component:
-        return {label: "" for label in SYMBOL_METADATA_FIELD_ORDER}
-    fields = {label: str(component.get(key) or "") for label, key in SYMBOL_METADATA_LABEL_TO_KEY.items()}
+        return {label: "" for label in symbol_metadata_field_order()}
+    fields = {
+        (mass_unit.symbol_label() if label == mass_unit.GRAMS_LABEL else label): (
+            mass_unit.symbol_value(str(component.get(key) or ""))
+            if label == mass_unit.GRAMS_LABEL
+            else str(component.get(key) or "")
+        )
+        for label, key in SYMBOL_METADATA_LABEL_TO_KEY.items()
+    }
     for key, value in sorted(dict(component.get("extra_fields") or {}).items()):
         normalized_key = str(key).strip()
         if (
@@ -165,9 +179,13 @@ def rewrite_symbol_payload(
 
     if stamp:
         extracted_blocks = [(name, block) for name, block in extracted_blocks if not is_reserved_stamp_key(name)]
+    if component is not None and mass_unit.in_milligrams():
+        # The grams field an earlier placement wrote would contradict the milligrams one.
+        extracted_blocks = [(name, block) for name, block in extracted_blocks if name != mass_unit.GRAMS_LABEL]
     existing_blocks = {name: block for name, block in extracted_blocks}
     ordered_names = [name for name, _ in extracted_blocks]
     metadata_fields = symbol_metadata_fields(component, stamp=stamp)
+    field_order = symbol_metadata_field_order()
     custom_blocks = {
         label: symbol_property_block(label, value, indent=indent, hidden=label != "Value")
         for label, value in metadata_fields.items()
@@ -177,10 +195,10 @@ def rewrite_symbol_payload(
     elif "Footprint" in existing_blocks:
         custom_blocks["Footprint"] = existing_blocks["Footprint"]
 
-    for property_name in SYMBOL_METADATA_FIELD_ORDER:
+    for property_name in field_order:
         if property_name not in ordered_names:
             ordered_names.append(property_name)
-    for property_name in sorted(set(metadata_fields) - set(SYMBOL_METADATA_FIELD_ORDER)):
+    for property_name in sorted(set(metadata_fields) - set(field_order)):
         if property_name not in ordered_names:
             ordered_names.append(property_name)
     if "Footprint" not in ordered_names:
@@ -516,6 +534,7 @@ def materialize_asset(
 
 __all__ = [
     "SYMBOL_METADATA_FIELD_ORDER",
+    "symbol_metadata_field_order",
     "clear_embedded_footprint_cache",
     "embed_max_compressed_bytes",
     "escape_symbol_property_value",

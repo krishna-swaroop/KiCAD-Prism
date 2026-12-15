@@ -550,6 +550,7 @@ follow redirects while it sends a token.
 | `CATALOG_IMPORT_MAX_SNAPSHOT_BYTES` | `214748364800` (200 GiB) | Largest folder snapshot. |
 | `CATALOG_DBL_EXPORT_DIR` | `<KICAD_PROJECTS_ROOT>/.kicad-prism/exports/kicad-dbl` | Where KiCad database library exports are written. |
 | `CATALOG_KLC_ENABLED` | `false` | Checks symbols and footprints against the KiCad Library Convention. The shipped Compose files and `.env.example` set `true`. |
+| `CATALOG_MASS_UNIT` | `g` | Unit of the Mass field Prism writes onto placed symbols and reads from imported ones. `g` writes `Mass (g)` with the stored value; `mg` writes `Mass (mg)` with the value times 1000, and drops a `Mass (g)` field an earlier placement wrote. The catalog, its API and its exports keep grams. A project import reads `Mass (g)`, or else `Mass (mg)` divided by 1000. |
 | `CATALOG_KLC_RELEASE_GATE` | `warn` | What a failed check does to a release: `off`, `warn` or `block`. |
 | `CATALOG_KLC_UTILS_PATH` | `/opt/kicad-library-utils` | Checkout of `kicad-library-utils` holding the checkers. |
 | `CATALOG_KLC_TIMEOUT_SECONDS` | `30` | Time limit of one check. |
