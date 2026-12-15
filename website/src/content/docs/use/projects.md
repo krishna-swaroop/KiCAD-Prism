@@ -28,8 +28,9 @@ usual, and Prism follows the remote.
    for KiCad projects. The dialog shows each step while it runs.
 4. Pick the branch to import in **Branch**. Changing it analyzes that branch
    again, since another branch can hold different boards. Each project opens
-   on the branch selected at import, even when another project from the same
-   repository was imported from a different branch.
+   on the repository's default branch. A project that the default branch does
+   not hold opens on the branch selected at import, even when another project
+   from the same repository was imported from a different branch.
 5. If the repository holds several KiCad projects, tick the ones you want, or
    use **Select All**. Projects already in the workspace are marked
    **Imported**.
@@ -99,7 +100,8 @@ To fetch immediately:
 
 A notification tracks the sync and reports when it completes or why it failed.
 Sync fetches the remote and moves Prism's checkout forward when that can be
-done safely.
+done safely. It also reads the repository's default branch again, so a project
+whose default branch changed on GitHub or GitLab opens on the new one.
 
 ### View another branch or commit
 
