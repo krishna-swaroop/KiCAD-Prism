@@ -17,12 +17,15 @@ def find_kicad_project(project_path: str, anchor: Optional[str] = None) -> Path:
     correcting the paths in project settings changed nothing.
     """
     root = Path(project_path)
+    repository = path_config_service.repository_root(root)
     config = path_config_service.get_path_config(project_path, anchor=anchor)
 
     def _candidate(name: object) -> Optional[Path]:
         if not name:
             return None
         candidate = (root / str(name)).resolve()
+        if not path_config_service.inside_repository(candidate, repository):
+            return None
         return candidate if candidate.is_file() and candidate.suffix == ".kicad_pro" else None
 
     # The project's own anchor first, then an explicitly configured project file.

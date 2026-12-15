@@ -350,7 +350,8 @@ Supported path fields:
 Paths are relative to the project's folder. A project in a subfolder of its
 repository may name files elsewhere in the same repository, such as
 `"readme": "../README.md"` or `"documentation": "../docs"`. A path that is
-absolute or leaves the repository is refused.
+absolute or leaves the repository, directly or through a committed symlink, is
+refused or ignored.
 
 ### Settings edited in Prism
 
