@@ -449,6 +449,20 @@ def get_commit_distance(repo_path: str, commit_hash: str, relative_path: str = N
         raise HTTPException(status_code=500, detail=f"Git error: {str(error)}") from error
 
 
+def remote_default_ref(repo: Repo) -> str | None:
+    """``origin/<branch>`` that ``origin/HEAD`` points at, or None when it is unset.
+
+    Clones set ``origin/HEAD`` to the remote's default branch; Sync refreshes it
+    (``git remote set-head origin --auto``) so a changed default is followed.
+    """
+
+    try:
+        target = repo.git.symbolic_ref("--quiet", "--short", "refs/remotes/origin/HEAD").strip()
+    except GitCommandError:
+        return None
+    return target if target.startswith("origin/") and target != "origin/HEAD" else None
+
+
 def get_branches(
     repo_path: str, relative_path: str | None = None, *, import_branch: str | None = None
 ) -> dict[str, Any]:
@@ -529,11 +543,16 @@ def get_branches(
             item["ref"].casefold(),
         )
     )
-    preferred = next(
-        (item for item in branches if item["ref"] == f"origin/{import_branch}"), None
-    ) if import_branch else None
-    default_branch = preferred or next(
-        (item for item in branches if item["is_current"]), branches[0] if branches else None
+    # The remote's own default branch comes first, so a repository whose default
+    # moved after import (``main`` -> ``release``) opens on the new one. The
+    # branch picked at import is next: a monorepo board that exists only on a
+    # feature branch is filtered out of the default and lands there.
+    remote_default = remote_default_ref(repo)
+    by_ref = {item["ref"]: item for item in branches}
+    default_branch = (
+        (by_ref.get(remote_default) if remote_default else None)
+        or (by_ref.get(f"origin/{import_branch}") if import_branch else None)
+        or next((item for item in branches if item["is_current"]), branches[0] if branches else None)
     )
     return {
         "branches": branches,
