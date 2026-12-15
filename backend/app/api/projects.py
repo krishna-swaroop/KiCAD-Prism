@@ -179,7 +179,12 @@ def _load_project_readme_content(
 
     if commit:
         try:
-            return _read_file_from_commit(project, commit, readme_filename)
+            commit_file = project_outputs.read_settings_file(
+                project, commit, readme_filename, not_found_detail="README not found"
+            )
+            return commit_file.content.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise HTTPException(status_code=400, detail="Binary file cannot be decoded") from error
         except HTTPException as error:
             if error.status_code == 404:
                 return None
