@@ -106,7 +106,10 @@ export function SourceStep({
                         </SelectTrigger>
                         <SelectContent>
                             {(source?.bom_presets ?? []).map((item) => (
-                                <SelectItem key={item} value={item}>{item}</SelectItem>
+                                <SelectItem key={item} value={item}>
+                                    {item}
+                                    {source?.organization_bom_presets?.includes(item) ? " (organization)" : ""}
+                                </SelectItem>
                             ))}
                         </SelectContent>
                     </Select>

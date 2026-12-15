@@ -31,6 +31,7 @@ _TECHNICAL_KEYS = frozenset(
         "release_date",
         "release_notes",
         "bom_preset",
+        "bom_definition",
     }
 )
 _GOVERNANCE_KEYS = frozenset({"policy"})

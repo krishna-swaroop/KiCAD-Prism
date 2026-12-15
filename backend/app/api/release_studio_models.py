@@ -155,6 +155,8 @@ class SourceDiscovery(WireModel):
     project: str
     variants: list[str]
     bom_presets: list[str]
+    #: The presets an administrator defined for every project; listed first in ``bom_presets``.
+    organization_bom_presets: list[str] = []
     default_bom_preset: str
     variant: str
 

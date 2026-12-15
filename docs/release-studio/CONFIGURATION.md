@@ -14,7 +14,10 @@ At the chosen commit, Prism discovers KiCad files from the imported project
 - board (`.kicad_pcb`)
 - schematic (`.kicad_sch`)
 - variants (the shared catalog discovery, with the explicit `default` entry first)
-- BOM presets from the schematic (`kicad-cli sch export bom --preset`)
+- BOM presets: the organization's (Settings > BOM presets, exported with
+  explicit `--fields`/`--labels`/`--group-by` flags and snapshotted into the
+  configuration as `bom_definition`), then those saved in the schematic
+  (`kicad-cli sch export bom --preset`)
 
 The variant list is the same service behind the Visualizer's variant selector;
 `default` is the native design, not a KiCad variant name.
@@ -113,7 +116,7 @@ after the layer plots.
 At build time, `synthesize_configuration` assembles a normalized mapping from
 identity, manufacturing, and the selected KiCad paths. That mapping is
 validated, snapshotted, and digest-bound to the build. It includes document
-metadata, IPC fields, variant, vendors, `bom_preset`, typography, sheet
+metadata, IPC fields, variant, vendors, `bom_preset`, `bom_definition`, typography, sheet
 style, and artwork line weights.
 
 ## Sheet style and typography

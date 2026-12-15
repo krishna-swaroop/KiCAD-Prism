@@ -75,7 +75,49 @@ def remote_unchanged(path: str) -> bool:
         if ref.startswith("refs/remotes/origin/"):
             ref = "refs/heads/" + ref[len("refs/remotes/origin/"):]
         tracked[ref] = sha
-    return bool(upstream) and upstream == tracked
+    if not upstream or upstream != tracked:
+        return False
+    return _remote_default_unchanged(path)
+
+
+def _remote_default_unchanged(path: str) -> bool:
+    """Whether ``origin/HEAD`` still names the remote's default branch.
+
+    A default branch can change without any ref moving; the fetch job then
+    refreshes ``origin/HEAD``. A remote that does not advertise its HEAD gives
+    nothing to compare, so it counts as unchanged.
+    """
+
+    from app.services import git_remote_access
+
+    try:
+        remote = subprocess.run(
+            ["git", "-C", path, "ls-remote", "--symref", "origin", "HEAD"],
+            capture_output=True, text=True, timeout=LS_REMOTE_TIMEOUT_SECONDS,
+            env=git_remote_access.git_env(), check=False,
+        )
+        local = subprocess.run(
+            ["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+            capture_output=True, text=True, timeout=LS_REMOTE_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if remote.returncode != 0:
+        return False
+    advertised = next(
+        (
+            line[len("ref: "):].split("\t", 1)[0]
+            for line in remote.stdout.splitlines()
+            if line.startswith("ref: ") and line.endswith("\tHEAD")
+        ),
+        None,
+    )
+    if advertised is None:
+        return True
+    if not advertised.startswith("refs/heads/"):
+        return False
+    expected = "refs/remotes/origin/" + advertised[len("refs/heads/"):]
+    return local.returncode == 0 and local.stdout.strip() == expected
 
 
 def enqueue_due_fetches(

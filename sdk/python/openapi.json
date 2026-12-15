@@ -6090,6 +6090,26 @@
         "title": "ClaimLatency",
         "type": "object"
       },
+      "ColumnModel": {
+        "properties": {
+          "field": {
+            "maxLength": 200,
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "ColumnModel",
+        "type": "object"
+      },
       "CommentAnchorView": {
         "additionalProperties": true,
         "properties": {
@@ -24527,6 +24547,164 @@
         "title": "PreferredStanding",
         "type": "object"
       },
+      "PresetBody": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnModel"
+            },
+            "maxItems": 60,
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "exclude_dnp": {
+            "default": false,
+            "title": "Exclude Dnp",
+            "type": "boolean"
+          },
+          "filter": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Filter",
+            "type": "string"
+          },
+          "group_by": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "title": "Group By",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "sort_field": {
+            "default": "Reference",
+            "maxLength": 200,
+            "title": "Sort Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "columns"
+        ],
+        "title": "PresetBody",
+        "type": "object"
+      },
+      "PresetList": {
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/PresetView"
+            },
+            "title": "Presets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "presets"
+        ],
+        "title": "PresetList",
+        "type": "object"
+      },
+      "PresetView": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnModel"
+            },
+            "maxItems": 60,
+            "title": "Columns",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "exclude_dnp": {
+            "default": false,
+            "title": "Exclude Dnp",
+            "type": "boolean"
+          },
+          "filter": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Filter",
+            "type": "string"
+          },
+          "group_by": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "title": "Group By",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "sort_field": {
+            "default": "Reference",
+            "maxLength": 200,
+            "title": "Sort Field",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "default": "",
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "columns",
+          "etag"
+        ],
+        "title": "PresetView",
+        "type": "object"
+      },
       "PriceAt": {
         "additionalProperties": true,
         "properties": {
@@ -32755,6 +32933,14 @@
           "default_bom_preset": {
             "title": "Default Bom Preset",
             "type": "string"
+          },
+          "organization_bom_presets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Organization Bom Presets",
+            "type": "array"
           },
           "project": {
             "title": "Project",
@@ -60697,6 +60883,191 @@
           }
         },
         "summary": "Set or reset a user's local password",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/bom-presets": {
+      "get": {
+        "operationId": "list_presets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List organization BOM presets",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "create_preset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Define an organization BOM preset",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/bom-presets/{name}": {
+      "delete": {
+        "operationId": "delete_preset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete an organization BOM preset",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "operationId": "get_preset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one organization BOM preset",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "update_preset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace an organization BOM preset",
         "tags": [
           "settings"
         ]
