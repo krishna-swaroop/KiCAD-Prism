@@ -10,7 +10,7 @@ See .env.example for available configuration options.
 from dotenv import dotenv_values
 from functools import lru_cache
 from pydantic import AliasChoices, Field, SecretStr, field_validator
-from typing import List
+from typing import List, Literal
 import os
 import re
 
@@ -732,6 +732,14 @@ class Settings(PipelineSettings, DesignBundleSettings, SimStudioSettings, Supply
         description=(
             "Output directory for generated KiCad DBL bundles. Defaults under "
             "KICAD_PROJECTS_ROOT/.kicad-prism/exports/kicad-dbl."
+        ),
+    )
+
+    CATALOG_MASS_UNIT: Literal["g", "mg"] = Field(
+        default="g",
+        description=(
+            "Unit of the Mass field Prism writes onto placed symbols and reads from imported "
+            "ones: g writes 'Mass (g)', mg writes 'Mass (mg)'. The catalog stores grams either way."
         ),
     )
 

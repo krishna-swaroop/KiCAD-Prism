@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
+from app.services.catalog import mass_unit
 from app.services.catalog.asset_files import CatalogAssetFiles
 from app.services.catalog.asset_links import CatalogAssetLinks
 from app.services.catalog.asset_registry import CatalogAssetRegistry
@@ -91,6 +92,8 @@ class CatalogProjectImportAcceptance:
                 key: fields.get(label, "")
                 for label, key in PROJECT_IMPORT_SYMBOL_LABEL_TO_KEY.items()
             },
+            # Grams as written, else a milligrams field divided by 1000.
+            "mass_g": mass_unit.grams_from_symbol(fields),
             "extra_fields": fields,
             **(metadata_overrides or {}),
         }

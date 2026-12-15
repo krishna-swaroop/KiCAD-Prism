@@ -28,6 +28,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 
 from app.services import kicad_library_reader
+from app.services.catalog import mass_unit
 from app.services.catalog.component_identity import ComponentIdentity, find_identity_holder
 from app.services.catalog.metadata_descriptors import BUILTIN_METADATA_DESCRIPTORS, read_builtin_metadata_value
 from app.services.catalog.normalization import json_loads, utc_now_iso
@@ -104,13 +105,18 @@ class CatalogProjectPlacements:
         compared = 0
         for descriptor in _SYMBOL_DESCRIPTORS:
             expected = read_builtin_metadata_value(revision, descriptor)
-            actual = kicad_library_reader.property_value(symbol.properties, str(descriptor.symbol_label))
+            label = str(descriptor.symbol_label)
+            if label == mass_unit.GRAMS_LABEL:
+                label, expected = mass_unit.symbol_label(), mass_unit.symbol_value(expected)
+            actual = kicad_library_reader.property_value(symbol.properties, label)
             if not expected and not actual:
                 continue
             if _norm(expected) != _norm(actual):
                 return False
             compared += 1
         for key, value in dict(json_loads(revision.get("extra_fields"), {}) or {}).items():
+            if str(key) == mass_unit.symbol_label():
+                continue  # the built-in mass is written under this name
             actual = kicad_library_reader.property_value(symbol.properties, str(key))
             if (value or actual) and _norm(value) != _norm(actual):
                 return False
