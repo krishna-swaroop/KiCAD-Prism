@@ -245,7 +245,7 @@ class Settings(PipelineSettings, DesignBundleSettings, SimStudioSettings, Supply
 
     PASSWORD_MIN_LENGTH: int = Field(
         default=12,
-        ge=8,
+        ge=1,
         le=72,
         description="Minimum length for a local password (bcrypt truncates at 72 bytes)."
     )

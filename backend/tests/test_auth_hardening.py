@@ -48,6 +48,19 @@ class AuthConfigurationFailClosedTests(unittest.TestCase):
     def test_complete_configuration_is_accepted(self) -> None:
         self.assertEqual(self._settings().auth_configuration_errors(), [])
 
+    def test_password_minimum_can_be_configured_for_any_nonempty_password(self) -> None:
+        self.assertEqual(self._settings().PASSWORD_MIN_LENGTH, 12)
+        for minimum in (1, 7, 8, 12, 72):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(
+                    self._settings(PASSWORD_MIN_LENGTH=minimum).PASSWORD_MIN_LENGTH,
+                    minimum,
+                )
+        for minimum in (-1, 0, 73):
+            with self.subTest(minimum=minimum):
+                with self.assertRaises(ValidationError):
+                    self._settings(PASSWORD_MIN_LENGTH=minimum)
+
     def test_missing_oidc_secret_blocks_startup_instead_of_disabling_auth(self) -> None:
         broken = self._settings(OIDC_CLIENT_SECRET="")
         # The old behaviour: AUTH_ENABLED silently became False and every caller

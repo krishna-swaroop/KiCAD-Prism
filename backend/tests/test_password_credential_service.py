@@ -26,6 +26,17 @@ class PasswordPolicyTests(unittest.TestCase):
         # Exactly the default minimum (12) must pass.
         pcs.validate_password_policy("a" * 12)
 
+    def test_one_character_policy_accepts_nonempty_passwords_only(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(pcs.settings, "PASSWORD_MIN_LENGTH", 1):
+            pcs.validate_password_policy("x")
+            pcs.validate_password_policy("short")
+            with self.assertRaises(pcs.PasswordPolicyError):
+                pcs.validate_password_policy("")
+            with self.assertRaises(pcs.PasswordPolicyError):
+                pcs.validate_password_policy("x" * 73)
+
     def test_rejects_over_bcrypt_byte_limit(self) -> None:
         with self.assertRaises(pcs.PasswordPolicyError):
             pcs.validate_password_policy("a" * 73)

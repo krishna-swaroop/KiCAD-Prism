@@ -33,7 +33,7 @@ Source builds use Docker build arguments instead.
 | `DEV_GUEST_ROLE` | role used only when authentication is disabled |
 | `OIDC_*` | OIDC issuer, client, claims, scopes, and provider label |
 | `PASSWORD_AUTH_ENABLED` | local email/password login (off by default) |
-| `PASSWORD_MIN_LENGTH` | minimum local password length (default 12) |
+| `PASSWORD_MIN_LENGTH` | minimum local password length, configurable from 1 to 72 (default 12) |
 | `SESSION_REMEMBER_ME_DAYS` | remember-me session lifetime |
 | `BOOTSTRAP_ADMIN_PASSWORD` | one-time seed for bootstrap admins; clear after first login |
 | `SESSION_SECRET` | signs session and provider tokens |
