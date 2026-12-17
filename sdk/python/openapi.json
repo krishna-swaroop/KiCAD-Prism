@@ -2029,6 +2029,25 @@
         "title": "Body_import_auxiliary_asset",
         "type": "object"
       },
+      "Body_import_design_blocks": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "library": {
+            "default": "",
+            "title": "Library",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_design_blocks",
+        "type": "object"
+      },
       "Body_import_footprint": {
         "properties": {
           "counterpart_asset_id": {
@@ -2132,6 +2151,32 @@
           "file"
         ],
         "title": "Body_preview_metadata_csv",
+        "type": "object"
+      },
+      "Body_replace_design_block_files": {
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board"
+          },
+          "schematic": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Schematic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schematic"
+        ],
+        "title": "Body_replace_design_block_files",
         "type": "object"
       },
       "Body_token": {
@@ -7920,6 +7965,61 @@
         "title": "ComponentAsset",
         "type": "object"
       },
+      "ComponentBlockUse": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "release_status": {
+            "title": "Release Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "library",
+          "name",
+          "version",
+          "release_status",
+          "reference"
+        ],
+        "title": "ComponentBlockUse",
+        "type": "object"
+      },
+      "ComponentBlockUseList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentBlockUse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ComponentBlockUseList",
+        "type": "object"
+      },
       "ComponentDeleteResult": {
         "additionalProperties": true,
         "properties": {
@@ -11015,6 +11115,573 @@
           }
         },
         "title": "DesignAssemblyOut",
+        "type": "object"
+      },
+      "DesignBlock": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "current_revision": {
+            "$ref": "#/components/schemas/DesignBlockRevision"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kicad_lib_id": {
+            "title": "Kicad Lib Id",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "released_revision_id": {
+            "title": "Released Revision Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "library",
+          "name",
+          "kicad_lib_id",
+          "released_revision_id",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "etag",
+          "current_revision"
+        ],
+        "title": "DesignBlock",
+        "type": "object"
+      },
+      "DesignBlockAuditEvent": {
+        "additionalProperties": true,
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "event_hash": {
+            "title": "Event Hash",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "previous_hash": {
+            "title": "Previous Hash",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sequence",
+          "revision_id",
+          "event_type",
+          "actor",
+          "details",
+          "previous_hash",
+          "event_hash",
+          "created_at"
+        ],
+        "title": "DesignBlockAuditEvent",
+        "type": "object"
+      },
+      "DesignBlockAuditList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBlockAuditEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DesignBlockAuditList",
+        "type": "object"
+      },
+      "DesignBlockList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBlock"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DesignBlockList",
+        "type": "object"
+      },
+      "DesignBlockMetadataUpdate": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          }
+        },
+        "title": "DesignBlockMetadataUpdate",
+        "type": "object"
+      },
+      "DesignBlockPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBlockSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "DesignBlockPage",
+        "type": "object"
+      },
+      "DesignBlockPart": {
+        "additionalProperties": true,
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "catalog_revision_id": {
+            "title": "Catalog Revision Id",
+            "type": "string"
+          },
+          "component_id": {
+            "title": "Component Id",
+            "type": "string"
+          },
+          "component_mpn": {
+            "title": "Component Mpn",
+            "type": "string"
+          },
+          "component_name": {
+            "title": "Component Name",
+            "type": "string"
+          },
+          "lib_id": {
+            "title": "Lib Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "current",
+              "update_available",
+              "unreleased",
+              "retired",
+              "unknown_revision",
+              "unknown_component",
+              "not_in_catalog"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol_uuid": {
+            "title": "Symbol Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "symbol_uuid",
+          "lib_id",
+          "component_id",
+          "catalog_revision_id",
+          "basis",
+          "component_name",
+          "component_mpn",
+          "status"
+        ],
+        "title": "DesignBlockPart",
+        "type": "object"
+      },
+      "DesignBlockProjectUse": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "scanned_at": {
+            "title": "Scanned At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "project_name",
+          "commit",
+          "scanned_at",
+          "documents",
+          "groups"
+        ],
+        "title": "DesignBlockProjectUse",
+        "type": "object"
+      },
+      "DesignBlockProjectUseList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBlockProjectUse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DesignBlockProjectUseList",
+        "type": "object"
+      },
+      "DesignBlockReviewEvidence": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "releases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Releases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decisions",
+          "releases"
+        ],
+        "title": "DesignBlockReviewEvidence",
+        "type": "object"
+      },
+      "DesignBlockRevision": {
+        "additionalProperties": true,
+        "properties": {
+          "board_sha256": {
+            "title": "Board Sha256",
+            "type": "string"
+          },
+          "change_summary": {
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "has_board": {
+            "title": "Has Board",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keywords": {
+            "title": "Keywords",
+            "type": "string"
+          },
+          "manifest_hash": {
+            "title": "Manifest Hash",
+            "type": "string"
+          },
+          "parent_revision_id": {
+            "title": "Parent Revision Id",
+            "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DesignBlockPart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "schematic_sha256": {
+            "title": "Schematic Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "workflow_stage": {
+            "title": "Workflow Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "parent_revision_id",
+          "change_summary",
+          "workflow_stage",
+          "description",
+          "keywords",
+          "fields",
+          "has_board",
+          "schematic_sha256",
+          "board_sha256",
+          "manifest_hash",
+          "created_by",
+          "created_at"
+        ],
+        "title": "DesignBlockRevision",
+        "type": "object"
+      },
+      "DesignBlockRevisionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBlockRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DesignBlockRevisionList",
+        "type": "object"
+      },
+      "DesignBlockSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "current_revision_id": {
+            "title": "Current Revision Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "has_board": {
+            "title": "Has Board",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keywords": {
+            "title": "Keywords",
+            "type": "string"
+          },
+          "kicad_lib_id": {
+            "title": "Kicad Lib Id",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "released_revision_id": {
+            "title": "Released Revision Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "workflow_stage": {
+            "title": "Workflow Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "library",
+          "name",
+          "kicad_lib_id",
+          "current_revision_id",
+          "released_revision_id",
+          "version",
+          "workflow_stage",
+          "description",
+          "keywords",
+          "has_board",
+          "updated_at"
+        ],
+        "title": "DesignBlockSummary",
+        "type": "object"
+      },
+      "DesignBlockTransition": {
+        "properties": {
+          "expected_manifest_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Manifest Hash",
+            "type": "string"
+          },
+          "review_note": {
+            "default": "",
+            "title": "Review Note",
+            "type": "string"
+          },
+          "self_approval_override_reason": {
+            "default": "",
+            "title": "Self Approval Override Reason",
+            "type": "string"
+          },
+          "workflow_stage": {
+            "minLength": 1,
+            "title": "Workflow Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_stage",
+          "expected_manifest_hash"
+        ],
+        "title": "DesignBlockTransition",
         "type": "object"
       },
       "DesignBundleStatus": {
@@ -29697,6 +30364,108 @@
         "title": "ReleaseTagCheck",
         "type": "object"
       },
+      "ReleasedBlock": {
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "files": {
+            "$ref": "#/components/schemas/ReleasedBlockFiles"
+          },
+          "manifest_hash": {
+            "title": "Manifest Hash",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block_id",
+          "name",
+          "revision_id",
+          "version",
+          "manifest_hash",
+          "files"
+        ],
+        "title": "ReleasedBlock",
+        "type": "object"
+      },
+      "ReleasedBlockFiles": {
+        "properties": {
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "metadata": {
+            "title": "Metadata",
+            "type": "string"
+          },
+          "schematic": {
+            "title": "Schematic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schematic",
+          "board",
+          "metadata"
+        ],
+        "title": "ReleasedBlockFiles",
+        "type": "object"
+      },
+      "ReleasedLibrary": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReleasedBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "kicad_nickname": {
+            "title": "Kicad Nickname",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          }
+        },
+        "required": [
+          "library",
+          "kicad_nickname",
+          "blocks"
+        ],
+        "title": "ReleasedLibrary",
+        "type": "object"
+      },
+      "ReleasedLibraryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReleasedLibrary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ReleasedLibraryList",
+        "type": "object"
+      },
       "ReleasedRevision": {
         "additionalProperties": true,
         "properties": {
@@ -47421,6 +48190,676 @@
         "summary": "Read a component's validation",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks": {
+      "get": {
+        "operationId": "list_design_blocks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "library",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Library",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 32,
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List design blocks",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/by-component/{component_id}": {
+      "get": {
+        "operationId": "list_blocks_using_component",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComponentBlockUseList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Design blocks that place a component",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/import": {
+      "post": {
+        "description": "Import a zip of a ``.kicad_blocks`` library or of ``.kicad_block`` directories.",
+        "operationId": "import_design_blocks",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_design_blocks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import KiCad design blocks",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/released": {
+      "get": {
+        "description": "What the desktop agent installs into KiCad's design block library table.\n\nEvery role that may browse the catalog may place what it released.",
+        "operationId": "list_released_design_blocks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasedLibraryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Released design blocks per library",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}": {
+      "get": {
+        "operationId": "get_design_block",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get a design block",
+        "tags": [
+          "design-blocks"
+        ]
+      },
+      "patch": {
+        "operationId": "update_design_block",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignBlockMetadataUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update a design block's metadata",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/audit": {
+      "get": {
+        "operationId": "get_design_block_audit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockAuditList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A design block's audit events",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/files": {
+      "put": {
+        "description": "A new revision with these files. Without ``board`` the block becomes schematic-only.",
+        "operationId": "replace_design_block_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_replace_design_block_files"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace a design block's KiCad files",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/release": {
+      "post": {
+        "operationId": "transition_design_block",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignBlockTransition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transition a design block's workflow stage",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/reviews": {
+      "get": {
+        "operationId": "get_design_block_reviews",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockReviewEvidence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A design block's review decisions and release records",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/revisions": {
+      "get": {
+        "operationId": "list_design_block_revisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockRevisionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a design block's revisions",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/revisions/{revision_id}": {
+      "get": {
+        "operationId": "get_design_block_revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockRevision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get a design block revision",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/revisions/{revision_id}/files/{kind}": {
+      "get": {
+        "operationId": "get_design_block_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "schematic",
+                "board",
+                "metadata"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a design block file",
+        "tags": [
+          "design-blocks"
+        ]
+      }
+    },
+    "/api/v1/catalog/design-blocks/{block_id}/usage": {
+      "get": {
+        "description": "Only projects the caller may see are listed.",
+        "operationId": "get_design_block_usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "block_id",
+            "required": true,
+            "schema": {
+              "title": "Block Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBlockProjectUseList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Projects that placed a design block",
+        "tags": [
+          "design-blocks"
         ]
       }
     },

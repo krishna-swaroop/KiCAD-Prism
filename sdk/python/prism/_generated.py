@@ -357,6 +357,11 @@ class Body_import_auxiliary_asset(TypedDict, total=False):
     target_library: str
 
 
+class Body_import_design_blocks(TypedDict, total=False):
+    file: str
+    library: str
+
+
 class Body_import_footprint(TypedDict, total=False):
     counterpart_asset_id: str
     file: str
@@ -382,6 +387,11 @@ class Body_import_symbol_library(TypedDict, total=False):
 class Body_preview_metadata_csv(TypedDict, total=False):
     change_summary: str
     file: str
+
+
+class Body_replace_design_block_files(TypedDict, total=False):
+    board: str | None
+    schematic: str
 
 
 class Body_token(TypedDict, total=False):
@@ -1370,6 +1380,19 @@ class ComponentAsset(TypedDict, total=True):
     target_name: str
 
 
+class ComponentBlockUse(TypedDict, total=True):
+    id: str
+    library: str
+    name: str
+    reference: str
+    release_status: str
+    version: int
+
+
+class ComponentBlockUseList(TypedDict, total=True):
+    items: list[ComponentBlockUse]
+
+
 class ComponentDeleteResult(TypedDict, total=True):
     ok: bool
 
@@ -1968,6 +1991,124 @@ class DesignAssemblyOut(TypedDict, total=False):
     excludeFromBom: bool | None
     excludeFromPosFiles: bool | None
     excludeFromSim: bool | None
+
+
+class DesignBlock(TypedDict, total=True):
+    created_at: str
+    created_by: str
+    current_revision: DesignBlockRevision
+    etag: str
+    id: str
+    kicad_lib_id: str
+    library: str
+    name: str
+    released_revision_id: str
+    updated_at: str
+
+
+class DesignBlockAuditEvent(TypedDict, total=True):
+    actor: str
+    created_at: str
+    details: dict[str, Any]
+    event_hash: str
+    event_type: str
+    id: str
+    previous_hash: str
+    revision_id: str
+    sequence: int
+
+
+class DesignBlockAuditList(TypedDict, total=True):
+    items: list[DesignBlockAuditEvent]
+
+
+class DesignBlockList(TypedDict, total=True):
+    items: list[DesignBlock]
+
+
+class DesignBlockMetadataUpdate(TypedDict, total=False):
+    description: str | None
+    fields: dict[str, str] | None
+    keywords: str | None
+
+
+class DesignBlockPage(TypedDict, total=True):
+    items: list[DesignBlockSummary]
+    total: int
+
+
+class DesignBlockPart(TypedDict, total=True):
+    basis: str
+    catalog_revision_id: str
+    component_id: str
+    component_mpn: str
+    component_name: str
+    lib_id: str
+    reference: str
+    status: str
+    symbol_uuid: str
+
+
+class DesignBlockProjectUse(TypedDict, total=True):
+    commit: str
+    documents: list[str]
+    groups: int
+    project_id: str
+    project_name: str
+    scanned_at: str
+
+
+class DesignBlockProjectUseList(TypedDict, total=True):
+    items: list[DesignBlockProjectUse]
+
+
+class DesignBlockReviewEvidence(TypedDict, total=True):
+    decisions: list[dict[str, Any]]
+    releases: list[dict[str, Any]]
+
+
+class DesignBlockRevision(TypedDict, total=False):
+    board_sha256: str
+    change_summary: str
+    created_at: str
+    created_by: str
+    description: str
+    fields: dict[str, str]
+    has_board: bool
+    id: str
+    keywords: str
+    manifest_hash: str
+    parent_revision_id: str
+    parts: list[DesignBlockPart] | None
+    schematic_sha256: str
+    version: int
+    workflow_stage: str
+
+
+class DesignBlockRevisionList(TypedDict, total=True):
+    items: list[DesignBlockRevision]
+
+
+class DesignBlockSummary(TypedDict, total=True):
+    current_revision_id: str
+    description: str
+    has_board: bool
+    id: str
+    keywords: str
+    kicad_lib_id: str
+    library: str
+    name: str
+    released_revision_id: str
+    updated_at: str
+    version: int
+    workflow_stage: str
+
+
+class DesignBlockTransition(TypedDict, total=False):
+    expected_manifest_hash: str
+    review_note: str
+    self_approval_override_reason: str
+    workflow_stage: str
 
 
 class DesignBundleStatus(TypedDict, total=True):
@@ -5409,6 +5550,31 @@ class ReleaseStatusRequest(TypedDict, total=False):
 class ReleaseTagCheck(TypedDict, total=True):
     exists: bool
     tag: str
+
+
+class ReleasedBlock(TypedDict, total=True):
+    block_id: str
+    files: ReleasedBlockFiles
+    manifest_hash: str
+    name: str
+    revision_id: str
+    version: int
+
+
+class ReleasedBlockFiles(TypedDict, total=True):
+    board: str
+    metadata: str
+    schematic: str
+
+
+class ReleasedLibrary(TypedDict, total=True):
+    blocks: list[ReleasedBlock]
+    kicad_nickname: str
+    library: str
+
+
+class ReleasedLibraryList(TypedDict, total=True):
+    items: list[ReleasedLibrary]
 
 
 class ReleasedRevision(TypedDict, total=True):
@@ -9257,6 +9423,54 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def get_design_block(self, block_id: str) -> DesignBlock:
+        """Get a design block"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}",
+            path_params={"block_id": block_id},
+        )
+
+    def get_design_block_audit(self, block_id: str) -> DesignBlockAuditList:
+        """A design block's audit events"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/audit",
+            path_params={"block_id": block_id},
+        )
+
+    def get_design_block_file(self, block_id: str, revision_id: str, kind: str) -> None:
+        """Download a design block file"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/revisions/{revision_id}/files/{kind}",
+            path_params={"block_id": block_id, "revision_id": revision_id, "kind": kind},
+        )
+
+    def get_design_block_reviews(self, block_id: str) -> DesignBlockReviewEvidence:
+        """A design block's review decisions and release records"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/reviews",
+            path_params={"block_id": block_id},
+        )
+
+    def get_design_block_revision(self, block_id: str, revision_id: str) -> DesignBlockRevision:
+        """Get a design block revision"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/revisions/{revision_id}",
+            path_params={"block_id": block_id, "revision_id": revision_id},
+        )
+
+    def get_design_block_usage(self, block_id: str) -> DesignBlockProjectUseList:
+        """Projects that placed a design block"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/usage",
+            path_params={"block_id": block_id},
+        )
+
     def get_design_bundles(self, project_id: str) -> DesignBundleStatus:
         """The project's design-bundle counts, aliases and stored size"""
         return self._request(
@@ -9956,6 +10170,13 @@ class GeneratedClient:
             path_params={"component_id": component_id, "asset_type": asset_type},
         )
 
+    def import_design_blocks(self) -> DesignBlockList:
+        """Import KiCad design blocks"""
+        return self._request(
+            "POST",
+            "/api/v1/catalog/design-blocks/import",
+        )
+
     def import_footprint(self, component_id: str) -> FootprintImportResult:
         """Import a footprint for a component"""
         return self._request(
@@ -10106,6 +10327,14 @@ class GeneratedClient:
             "/api/v1/auth/tokens/all",
         )
 
+    def list_blocks_using_component(self, component_id: str) -> ComponentBlockUseList:
+        """Design blocks that place a component"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/by-component/{component_id}",
+            path_params={"component_id": component_id},
+        )
+
     def list_build_logs(self, project_id: str, build_id: str) -> BuildLogs:
         """Which steps have a log, how long each took, and how it ended"""
         return self._request(
@@ -10207,6 +10436,22 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/admin/trackers/connectors",
+        )
+
+    def list_design_block_revisions(self, block_id: str) -> DesignBlockRevisionList:
+        """List a design block's revisions"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/{block_id}/revisions",
+            path_params={"block_id": block_id},
+        )
+
+    def list_design_blocks(self, *, q: str = '', library: str = '', stage: str = '', limit: int = 50, offset: int = 0) -> DesignBlockPage:
+        """List design blocks"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks",
+            query={"q": q, "library": library, "stage": stage, "limit": limit, "offset": offset},
         )
 
     def list_document_sheets(self, project_id: str, build_id: str) -> DocumentSheetList:
@@ -10400,6 +10645,13 @@ class GeneratedClient:
             "GET",
             "/api/v1/ops/requests",
             query={"limit": limit, "min_duration_ms": min_duration_ms, "status_min": status_min, "route_prefix": route_prefix},
+        )
+
+    def list_released_design_blocks(self) -> ReleasedLibraryList:
+        """Released design blocks per library"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/design-blocks/released",
         )
 
     def list_run_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
@@ -11348,6 +11600,14 @@ class GeneratedClient:
             path_params={"project_id": project_id, "render_id": render_id},
         )
 
+    def replace_design_block_files(self, block_id: str) -> DesignBlock:
+        """Replace a design block's KiCad files"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/design-blocks/{block_id}/files",
+            path_params={"block_id": block_id},
+        )
+
     def replace_setup(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Replace Setup"""
         return self._request(
@@ -11889,6 +12149,15 @@ class GeneratedClient:
             "/api/v1/supply/room",
         )
 
+    def transition_design_block(self, block_id: str, *, body: dict[str, Any] | None = None) -> DesignBlock:
+        """Transition a design block's workflow stage"""
+        return self._request(
+            "POST",
+            "/api/v1/catalog/design-blocks/{block_id}/release",
+            path_params={"block_id": block_id},
+            body=body,
+        )
+
     def transition_release_status(self, component_id: str, *, body: dict[str, Any] | None = None) -> CatalogComponent:
         """Transition a component's release status"""
         return self._request(
@@ -12004,6 +12273,15 @@ class GeneratedClient:
             "PATCH",
             "/api/v1/admin/trackers/connectors/{connector_id}",
             path_params={"connector_id": connector_id},
+            body=body,
+        )
+
+    def update_design_block(self, block_id: str, *, body: dict[str, Any] | None = None) -> DesignBlock:
+        """Update a design block's metadata"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/design-blocks/{block_id}",
+            path_params={"block_id": block_id},
             body=body,
         )
 

@@ -40,6 +40,15 @@ export const VALIDATION_BADGE_VARIANT: Record<CatalogValidationStatus, BadgeVari
   not_run: "secondary",
 };
 
+export const WORKFLOW_LABEL: Record<WorkflowStage, string> = {
+  open: "Open",
+  in_progress: "In progress",
+  qa_review: "QA review",
+  done: "Approved",
+  released: "Released",
+  archived: "Archived",
+};
+
 export const WORKFLOW_BADGE_TITLE: Record<WorkflowStage, string> = {
   open: "Not started",
   in_progress: "Being worked on",

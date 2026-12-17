@@ -47,6 +47,7 @@ pub mod prism_cli_vendor_list_a0;
 pub mod prism_cli_vendor_run_result_a0;
 pub mod prism_cli_verify_report_a0;
 pub mod prism_cli_version_a0;
+pub mod prism_design_block_groups_a0;
 pub mod prism_design_compare_result_a1;
 pub mod prism_drawing_sheet_request_a0;
 pub mod prism_occurrences_a0;

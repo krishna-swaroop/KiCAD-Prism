@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, Optional
 from urllib.parse import quote
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.core import policy
@@ -20,6 +20,22 @@ from app.services.catalog.preview_files import stored_file
 
 
 VALID_OUTPUT_TYPES = {"design", "manufacturing"}
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def read_bounded_upload(file: UploadFile, max_bytes: int, label: str = "Uploaded file") -> bytes:
+    """The whole upload, or 413 as soon as it passes ``max_bytes``."""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MiB)",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 # There is deliberately no get_project_or_404 here. A lookup that ignores the
@@ -288,6 +304,16 @@ def gzip_json_response(
     return Response(content=body, media_type="application/json", headers=response_headers)
 
 
+def attachment_disposition(filename: str, *, disposition: str = "attachment") -> str:
+    """A ``Content-Disposition`` value for any file name.
+
+    Headers are Latin-1, so the plain ``filename`` is an ASCII fallback and
+    ``filename*`` carries the UTF-8 name (RFC 6266).
+    """
+    fallback = filename.encode("ascii", "replace").decode("ascii").replace('"', "").replace("\\", "")
+    return f'{disposition}; filename="{fallback}"; filename*=UTF-8\'\'{quote(filename)}'
+
+
 def commit_file_response(
     commit_file: file_service.CommitFile,
     *,
@@ -310,10 +336,8 @@ def commit_file_response(
         response_headers["ETag"] = etag
         if _etag_matches(request, etag):
             return Response(status_code=304, headers=response_headers)
-    disposition = "inline" if inline else "attachment"
-    safe_name = commit_file.name.replace('"', "")
-    response_headers["Content-Disposition"] = (
-        f'{disposition}; filename="{safe_name}"; filename*=UTF-8\'\'{quote(commit_file.name)}'
+    response_headers["Content-Disposition"] = attachment_disposition(
+        commit_file.name, disposition="inline" if inline else "attachment"
     )
     if commit_file.size > COMMIT_FILE_STREAM_BYTES:
         path = commit_file.cached_path()

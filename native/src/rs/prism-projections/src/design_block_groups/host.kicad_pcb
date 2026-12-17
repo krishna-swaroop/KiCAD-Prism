@@ -1,0 +1,428 @@
+(kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(general
+		(thickness 1.6)
+		(legacy_teardrops no)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(5 "F.SilkS" user "f.silkscreen")
+		(7 "B.SilkS" user "b.silkscreen")
+		(25 "Edge.Cuts" user)
+		(27 "Margin" user)
+		(31 "F.CrtYd" user "F.Courtyard")
+		(29 "B.CrtYd" user "B.Courtyard")
+	)
+	(setup
+		(pad_to_mask_clearance 0)
+		(allow_soldermask_bridges_in_footprints no)
+		(tenting
+			(front yes)
+			(back yes)
+		)
+		(covering
+			(front no)
+			(back no)
+		)
+		(plugging
+			(front no)
+			(back no)
+		)
+		(capping no)
+		(filling no)
+		(pcbplotparams
+			(layerselection 0x00000000_00000000_55555555_5755f5ff)
+			(plot_on_all_layers_selection 0x00000000_00000000_00000000_00000000)
+			(disableapertmacros no)
+			(usegerberextensions no)
+			(usegerberattributes yes)
+			(usegerberadvancedattributes yes)
+			(creategerberjobfile yes)
+			(dashed_line_dash_ratio 12)
+			(dashed_line_gap_ratio 3)
+			(svgprecision 4)
+			(plotframeref no)
+			(mode 1)
+			(useauxorigin no)
+			(pdf_front_fp_property_popups yes)
+			(pdf_back_fp_property_popups yes)
+			(pdf_metadata yes)
+			(pdf_single_document no)
+			(dxfpolygonmode yes)
+			(dxfimperialunits yes)
+			(dxfusepcbnewfont yes)
+			(psnegative no)
+			(psa4output no)
+			(plot_black_and_white yes)
+			(sketchpadsonfab no)
+			(plotpadnumbers no)
+			(hidednponfab no)
+			(sketchdnponfab yes)
+			(crossoutdnponfab yes)
+			(subtractmaskfromsilk no)
+			(outputformat 1)
+			(mirror no)
+			(drillshape 1)
+			(scaleselection 1)
+			(outputdirectory "")
+		)
+	)
+	(variants
+		(variant
+			(name "default")
+			(description "Populated reference assembly.")
+		)
+		(variant
+			(name "dnp-led")
+			(description "Status LED omitted from the assembly.")
+		)
+		(variant
+			(name "assembly-reduced")
+			(description "Status indication omitted for a reduced assembly.")
+		)
+	)
+	(footprint "LED_SMD:LED_0603_1608Metric"
+		(layer "F.Cu")
+		(uuid "4d0eb977-ea22-4d1c-b2ae-39d9eeea0ab6")
+		(at 163.5 100.5)
+		(property "Reference" "D1"
+			(at 0 -1.4 0)
+			(layer "F.SilkS")
+			(uuid "bdd21d2f-5a2c-46ac-819b-3181538b58a9")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "STATUS"
+			(at 0 1.4 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3a13c314-23d2-4baa-adfc-f6239ce2175d")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "784d06f2-c12b-4ca9-8742-e6c06946f224")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5cb48749-9bb0-4ebd-a180-07039680e402")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(attr smd)
+		(duplicate_pad_numbers_are_jumpers no)
+		(fp_rect
+			(start -1 -0.6)
+			(end 1 0.6)
+			(stroke
+				(width 0.12)
+				(type default)
+			)
+			(fill no)
+			(layer "F.SilkS")
+			(uuid "bdd4d6ee-c674-43aa-83cc-d1effc97bd59")
+		)
+		(pad "1" smd roundrect
+			(at -0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.25)
+			(net "STATUS")
+			(pinfunction "K")
+			(pintype "passive")
+			(uuid "7c1d2f87-c79e-4138-813d-f96c644b9d47")
+		)
+		(pad "2" smd roundrect
+			(at 0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.25)
+			(net "GND")
+			(pinfunction "A")
+			(pintype "passive")
+			(uuid "a29f754f-ba7e-4c57-a124-59c145efb1c9")
+		)
+		(variant
+			(name "assembly-reduced")
+			(dnp yes)
+		)
+		(variant
+			(name "default")
+		)
+		(variant
+			(name "dnp-led")
+			(dnp yes)
+		)
+		(embedded_fonts no)
+	)
+	(footprint "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+		(layer "F.Cu")
+		(uuid "9e197789-6cca-49d1-820c-48c54e740cd6")
+		(at 148.5 105.5)
+		(property "Reference" "J1"
+			(at 0 -2.2 0)
+			(layer "F.SilkS")
+			(uuid "2cd8ce01-b4c1-4946-923d-d25a731c6e8f")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "POWER_IN"
+			(at 0 4.8 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "23d60524-903a-4f1f-81b1-0d3cf267e4b4")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cb0e3145-f369-4dce-b951-6145b9adfe0e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "607f8528-7840-4433-8bb9-762dcb001b9c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(attr through_hole)
+		(duplicate_pad_numbers_are_jumpers no)
+		(fp_rect
+			(start -1.3 -1.3)
+			(end 1.3 3.84)
+			(stroke
+				(width 0.12)
+				(type default)
+			)
+			(fill no)
+			(layer "F.SilkS")
+			(uuid "b0fe3973-36d3-46b0-8349-13146a04c39f")
+		)
+		(pad "1" thru_hole rect
+			(at 0 0)
+			(size 1.8 1.8)
+			(drill 1)
+			(layers "*.Cu" "*.Mask")
+			(remove_unused_layers no)
+			(net "+5V")
+			(pinfunction "1")
+			(pintype "passive")
+			(uuid "e218a0f4-93fe-4d4f-8fdd-e9ea85dab922")
+		)
+		(pad "2" thru_hole circle
+			(at 0 2.54)
+			(size 1.8 1.8)
+			(drill 1)
+			(layers "*.Cu" "*.Mask")
+			(remove_unused_layers no)
+			(net "GND")
+			(pinfunction "2")
+			(pintype "passive")
+			(uuid "ac80be08-fa30-4544-8550-aebd5dd1609e")
+		)
+		(embedded_fonts no)
+	)
+	(footprint "Resistor_SMD:R_0603_1608Metric"
+		(layer "F.Cu")
+		(uuid "cca420ba-9a15-434e-8562-cd7f7085c486")
+		(at 153.5 100.5)
+		(property "Reference" "R1"
+			(at 0 -1.4 0)
+			(layer "F.SilkS")
+			(uuid "6edcae81-bd7b-4e2d-9fd2-b6c85aefb89d")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "1k"
+			(at 0 1.4 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2822aedb-8db2-43b3-9bc4-84330e7d5a65")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8d1ae181-b41b-448f-a437-a98ea78e3b36")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3f5ab0da-38a5-4cbb-b287-a02b922070f7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(attr smd)
+		(duplicate_pad_numbers_are_jumpers no)
+		(fp_rect
+			(start -1 -0.6)
+			(end 1 0.6)
+			(stroke
+				(width 0.12)
+				(type default)
+			)
+			(fill no)
+			(layer "F.SilkS")
+			(uuid "e2a0a157-7a0f-41c1-820f-0f1f0c834ec9")
+		)
+		(pad "1" smd roundrect
+			(at -0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.25)
+			(net "+5V")
+			(pinfunction "1")
+			(pintype "passive")
+			(uuid "4fc67fae-b02e-4e22-8413-4769dda86d73")
+		)
+		(pad "2" smd roundrect
+			(at 0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.25)
+			(net "STATUS")
+			(pinfunction "2")
+			(pintype "passive")
+			(uuid "4a1ca96a-1082-437b-9d52-54ecd198e35c")
+		)
+		(variant
+			(name "assembly-reduced")
+			(dnp yes)
+		)
+		(variant
+			(name "default")
+		)
+		(variant
+			(name "dnp-led")
+		)
+		(embedded_fonts no)
+	)
+	(gr_rect
+		(start 143.5 95.5)
+		(end 173.5 110.5)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill no)
+		(layer "Edge.Cuts")
+		(uuid "391ddf02-04f0-4324-a059-7679211f489e")
+	)
+	(gr_text "R0 SYNTHETIC"
+		(at 158.5 98 0)
+		(layer "F.SilkS")
+		(uuid "186e3c13-ea28-441b-b71c-a0cbfce4b424")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(segment
+		(start 148.5 105.5)
+		(end 152.7 100.5)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "+5V")
+		(uuid "a6d57cb3-0d6d-48ec-925b-eeefffcc986a")
+	)
+	(segment
+		(start 154.3 100.5)
+		(end 162.7 100.5)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "STATUS")
+		(uuid "0280fe08-21b4-4a95-9a33-f4e5fd84876a")
+	)
+	(segment
+		(start 164.3 100.5)
+		(end 168.5 100.5)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "GND")
+		(uuid "1ca6df32-91b2-44b0-86ed-38893944bcd8")
+	)
+	(segment
+		(start 148.5 108.04)
+		(end 168.5 108.04)
+		(width 0.25)
+		(layer "B.Cu")
+		(net "GND")
+		(uuid "c6ff9cc8-f8f8-46fc-a6e3-59412464ff52")
+	)
+	(group "synth"
+		(uuid "3102a70f-5759-4fc4-9b12-55518d63f490")
+		(lib_id "Prism_proto:synth")
+		(members "0280fe08-21b4-4a95-9a33-f4e5fd84876a" "186e3c13-ea28-441b-b71c-a0cbfce4b424"
+			"1ca6df32-91b2-44b0-86ed-38893944bcd8" "391ddf02-04f0-4324-a059-7679211f489e"
+			"4d0eb977-ea22-4d1c-b2ae-39d9eeea0ab6" "9e197789-6cca-49d1-820c-48c54e740cd6"
+			"a6d57cb3-0d6d-48ec-925b-eeefffcc986a" "c6ff9cc8-f8f8-46fc-a6e3-59412464ff52"
+			"cca420ba-9a15-434e-8562-cd7f7085c486"
+		)
+	)
+	(embedded_fonts no)
+)

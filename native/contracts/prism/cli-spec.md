@@ -322,19 +322,19 @@ The vectors use the generator id in `examples/CliVersionA0.example.json`:
 - KiCad 10.0.6, with file formats board `20260206` and schematic `20260306`;
 - pack format 0;
 - all four procedures at a0 (`hlr_procedure` names Geometer 2026.9.19);
-- the eleven member schemas of ADR §6 and `models/assembly-hlr.json`.
+- the twelve member schemas of ADR §6 (with `projections/design-block-groups.json`, issue #1374) and `models/assembly-hlr.json`.
 
-Its generator bytes are 1268 bytes long. Its `generator_digest` is `3b2e39809103b595c8af41405956d0fadeddf2201b2d4d821c7cb82dd3d7ea06`.
+Its generator bytes are 1356 bytes long. Its `generator_digest` is `508b4951971dc1c17312dc136cebdea50ba9ec24793376782a5cb062d6eaaf48`.
 
 | revision_key | bundle_key |
 |---|---|
-| `0000000000000000000000000000000000000000000000000000000000000000` | `bb14c12405722cbadbe1f4d70633a40e06dc921a21f1416f70c9fff59d84e439` |
-| `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `24fdf511aff4855f8af1e8ee35a6ebc55cc6172d3dbf834c0ca49f918429c0a8` |
-| `42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34` | `70f29e8bdd0acddf4183b7feaa46b5dbe169ff150cf5419c36a5b365fa22a033` |
+| `0000000000000000000000000000000000000000000000000000000000000000` | `22c55f37b245120e45bf44f953c1b6ed3916650e7f1efcb268c8ff0cc4f6ed01` |
+| `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `6195e13b1d2cf159935fc800723e210978c3346f2d2858609c55f45e9297a200` |
+| `42e41c598a193d09f6917ee92b7c71e52e9e15a251a63b7a955ef41beb841f34` | `e97793d96f61e258ba0605061afce9f9c59f875847730e9d51882a0a611f272d` |
 
 Changing only `kicad_version`, to `10.0.7`:
-- `generator_digest` becomes `a5898ecd70f3a853dffb5d7af474c8d34785c4a7ce8b57b4a5ae167201ab41c1`;
-- the all-zero revision key gives `b1feb545f010157776f0a8df40dc7e6c4522032e2385d838e3af76ec3e260924`.
+- `generator_digest` becomes `369c40b4830ade705b4f8a8983fa3eb8ce2098a3ad4dee7f9e34108739b5877b`;
+- the all-zero revision key gives `f0df4c0ac9d52179ebcbd09fe4d1b8a92e7610e8253b5be42f7c2a048978d4dc`.
 
 These values were computed by the Python above and checked with the shell recipe. WP-B (Rust) and WP-K (Python) both reproduce them, the same acceptance as the revision-key vectors (ADR §9.3).
 

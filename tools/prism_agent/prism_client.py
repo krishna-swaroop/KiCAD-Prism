@@ -172,6 +172,26 @@ class PrismClient:
 
     # -- API --------------------------------------------------------------
 
+    def released_design_blocks(self) -> list[dict]:
+        """The server's released design blocks per library. Raises on any failure.
+
+        The sync must not mistake "no answer" for "nothing released": that would
+        remove every installed block.
+        """
+        _status, raw = self._send("GET", "/api/v1/catalog/design-blocks/released", timeout=30)
+        items = json.loads(raw or b"{}").get("items")
+        if not isinstance(items, list):
+            raise PrismRefused(200, raw)
+        return items
+
+    def design_block_file(self, block_id: str, revision_id: str, kind: str) -> bytes:
+        """One file of a released block revision. Raises on any failure."""
+        path = "/api/v1/catalog/design-blocks/{}/revisions/{}/files/{}".format(
+            *(urllib.parse.quote(part, safe="") for part in (block_id, revision_id, kind))
+        )
+        _status, raw = self._send("GET", path, timeout=60)
+        return raw
+
     def health(self) -> str:
         """How the backend answers: ``"up"``, ``"down"`` or ``"refused"``.
 

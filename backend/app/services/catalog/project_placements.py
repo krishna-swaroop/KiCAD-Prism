@@ -45,6 +45,26 @@ STATUS_RETIRED = "retired"
 STATUS_UNRELEASED = "unreleased"
 STATUS_UNKNOWN_COMPONENT = "unknown_component"
 STATUS_UNKNOWN_REVISION = "unknown_revision"
+# The columns ``placement_status`` reads and the joins that give them, for a
+# query whose row alias ``placement`` has ``component_id`` and
+# ``catalog_revision_id``.
+STATUS_COLUMNS = """
+    component.is_active, component.released_revision_id,
+    (component.id IS NOT NULL) AS component_known,
+    EXISTS (
+        SELECT 1 FROM component_release_records ever
+        WHERE ever.component_id = component.id
+    ) AS ever_released,
+    recorded.id AS recorded_id, recorded.version AS recorded_version,
+    latest.version AS latest_version
+"""
+STATUS_JOINS = """
+    LEFT JOIN components component ON component.id = placement.component_id
+    LEFT JOIN component_revisions recorded
+      ON recorded.id = placement.catalog_revision_id AND recorded.component_id = placement.component_id
+    LEFT JOIN component_revisions latest ON latest.id = component.released_revision_id
+"""
+
 STATUSES = (
     STATUS_UPDATE, STATUS_RETIRED, STATUS_UNRELEASED,
     STATUS_UNKNOWN_REVISION, STATUS_UNKNOWN_COMPONENT, STATUS_CURRENT,
@@ -139,35 +159,48 @@ class CatalogProjectPlacements:
         return ""
 
     @staticmethod
-    def resolve(conn: Any, symbols: Iterable[PlacedSymbol]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-        """Rows ``{component_id, catalog_revision_id, basis, references}`` and the scan counts."""
+    def match_symbols(conn: Any, symbols: Iterable[PlacedSymbol]) -> list[tuple[PlacedSymbol, str, str, str]]:
+        """``(symbol, component id, catalog revision id, basis)`` for each catalog part in ``symbols``.
+
+        Power and virtual symbols are left out. A part the catalog does not know
+        has an empty component id and basis.
+        """
         parts = [symbol for symbol in symbols if not is_power_or_virtual(symbol)]
-        grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-        counts = {"symbol_count": len(parts), "stamped_count": 0, "inferred_count": 0, "untracked_count": 0}
-        unstamped: list[tuple[PlacedSymbol, str]] = []
+        matches: dict[int, tuple[str, str, str]] = {}
+        unstamped: list[tuple[int, str]] = []
         names: dict[tuple[str, str], set[str]] | None = None
-        for symbol in parts:
+        for index, symbol in enumerate(parts):
             if symbol.stamp is not None:
-                counts["stamped_count"] += 1
-                key = (symbol.stamp.component_id, symbol.stamp.revision_id, BASIS_STAMP)
-                grouped[key].extend(symbol.references)
+                matches[index] = (symbol.stamp.component_id, symbol.stamp.revision_id, BASIS_STAMP)
                 continue
             if names is None:
                 names = CatalogProjectPlacements._released_symbol_names(conn)
             component_id = CatalogProjectPlacements._identify(conn, symbol, names)
             if component_id:
-                unstamped.append((symbol, component_id))
+                unstamped.append((index, component_id))
             else:
-                counts["untracked_count"] += 1
-        revisions = CatalogProjectPlacements._released_revisions(conn, [cid for _symbol, cid in unstamped])
-        for symbol, component_id in unstamped:
+                matches[index] = ("", "", "")
+        revisions = CatalogProjectPlacements._released_revisions(conn, [cid for _index, cid in unstamped])
+        for index, component_id in unstamped:
             match = next(
-                (rev for rev in revisions.get(component_id, []) if CatalogProjectPlacements._fields_match(symbol, rev)),
+                (rev for rev in revisions.get(component_id, []) if CatalogProjectPlacements._fields_match(parts[index], rev)),
                 None,
             )
-            counts["inferred_count"] += 1
-            key = (component_id, str(match["id"]), BASIS_INFERRED) if match else (component_id, "", BASIS_IDENTITY)
-            grouped[key].extend(symbol.references)
+            matches[index] = (component_id, str(match["id"]), BASIS_INFERRED) if match else (component_id, "", BASIS_IDENTITY)
+        return [(parts[index], *matches[index]) for index in range(len(parts))]
+
+    @staticmethod
+    def resolve(conn: Any, symbols: Iterable[PlacedSymbol]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """Rows ``{component_id, catalog_revision_id, basis, references}`` and the scan counts."""
+        matches = CatalogProjectPlacements.match_symbols(conn, symbols)
+        grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+        counts = {"symbol_count": len(matches), "stamped_count": 0, "inferred_count": 0, "untracked_count": 0}
+        for symbol, component_id, revision_id, basis in matches:
+            if not basis:
+                counts["untracked_count"] += 1
+                continue
+            counts["stamped_count" if basis == BASIS_STAMP else "inferred_count"] += 1
+            grouped[(component_id, revision_id, basis)].extend(symbol.references)
         rows = [
             {
                 "component_id": component_id,
@@ -237,21 +270,10 @@ class CatalogProjectPlacements:
         """Each recorded placement of the commit against the catalog now, with a status."""
         scan = CatalogProjectPlacements.scan_row(conn, project_id, commit)
         rows = conn.execute(
-            """
-            SELECT placement.*, component.is_active, component.released_revision_id,
-                   (component.id IS NOT NULL) AS component_known,
-                   EXISTS (
-                       SELECT 1 FROM component_release_records ever
-                       WHERE ever.component_id = component.id
-                   ) AS ever_released,
-                   recorded.id AS recorded_id, recorded.version AS recorded_version,
-                   latest.version AS latest_version,
-                   head.name, head.manufacturer, head.mpn
+            f"""
+            SELECT placement.*, {STATUS_COLUMNS}, head.name, head.manufacturer, head.mpn
             FROM project_catalog_placements placement
-            LEFT JOIN components component ON component.id = placement.component_id
-            LEFT JOIN component_revisions recorded
-              ON recorded.id = placement.catalog_revision_id AND recorded.component_id = placement.component_id
-            LEFT JOIN component_revisions latest ON latest.id = component.released_revision_id
+            {STATUS_JOINS}
             LEFT JOIN component_revisions head ON head.id = COALESCE(
                 NULLIF(component.released_revision_id, ''), component.current_revision_id
             )
@@ -269,7 +291,7 @@ class CatalogProjectPlacements:
                 "componentId": str(row["component_id"]),
                 "revisionId": str(row["catalog_revision_id"]),
                 "basis": str(row["basis"]),
-                "status": CatalogProjectPlacements._status(row),
+                "status": placement_status(row),
                 "references": json_loads(row["references_json"], []),
                 "recordedVersion": row["recorded_version"],
                 "latestRevisionId": str(row["released_revision_id"] or ""),
@@ -297,23 +319,24 @@ class CatalogProjectPlacements:
             "items": items,
         }
 
-    @staticmethod
-    def _status(row: Any) -> str:
-        if not row["component_known"]:
-            return STATUS_UNKNOWN_COMPONENT
-        if not row["is_active"]:
-            return STATUS_RETIRED
-        if not row["released_revision_id"]:
-            # A cleared release id means a released revision was archived, unless
-            # the component never released, in which case it is still a draft.
-            return STATUS_RETIRED if row["ever_released"] else STATUS_UNRELEASED
-        if not row["recorded_id"]:
-            return STATUS_UNKNOWN_REVISION
-        if str(row["recorded_id"]) == str(row["released_revision_id"]):
-            return STATUS_CURRENT
-        if row["latest_version"] is not None and int(row["latest_version"]) > int(row["recorded_version"]):
-            return STATUS_UPDATE
+
+def placement_status(row: Any) -> str:
+    """A recorded catalog link against the catalog now; ``row`` has ``STATUS_COLUMNS``."""
+    if not row["component_known"]:
+        return STATUS_UNKNOWN_COMPONENT
+    if not row["is_active"]:
+        return STATUS_RETIRED
+    if not row["released_revision_id"]:
+        # A cleared release id means a released revision was archived, unless
+        # the component never released, in which case it is still a draft.
+        return STATUS_RETIRED if row["ever_released"] else STATUS_UNRELEASED
+    if not row["recorded_id"]:
+        return STATUS_UNKNOWN_REVISION
+    if str(row["recorded_id"]) == str(row["released_revision_id"]):
         return STATUS_CURRENT
+    if row["latest_version"] is not None and int(row["latest_version"]) > int(row["recorded_version"]):
+        return STATUS_UPDATE
+    return STATUS_CURRENT
 
 
 __all__ = [
@@ -321,5 +344,8 @@ __all__ = [
     "BASIS_INFERRED",
     "BASIS_STAMP",
     "STATUSES",
+    "STATUS_COLUMNS",
+    "STATUS_JOINS",
     "CatalogProjectPlacements",
+    "placement_status",
 ]

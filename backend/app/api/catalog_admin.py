@@ -24,6 +24,7 @@ from app.core.security import (
     require_catalog_reader,
     require_catalog_writer,
 )
+from app.api._helpers import read_bounded_upload
 from app.services.component_catalog_service import catalog_service
 from app.services.catalog import workflow_policy
 from app.services.catalog_job_service import catalog_jobs
@@ -36,21 +37,6 @@ from app.services.workspace_service import workspace
 
 _CSV_UPLOAD_MAX_BYTES = 32 * 1024 * 1024
 _ASSET_UPLOAD_MAX_BYTES = 128 * 1024 * 1024
-_UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-async def _read_bounded_upload(file: UploadFile, max_bytes: int, label: str = "Uploaded file") -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"{label} exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MiB)",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 
@@ -771,7 +757,7 @@ async def import_proposals_csv(
     """
     _import_session_for_user(session_id, user)
 
-    raw = await _read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
+    raw = await read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -1105,7 +1091,7 @@ async def import_symbol_library(
     counterpart_asset_id: str = Form(default=""), *, request: Request,
     user: AuthenticatedUser = Depends(require_catalog_writer),
 ):
-    payload = await _read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded symbol library")
+    payload = await read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded symbol library")
     if not payload:
         raise HTTPException(status_code=400, detail="Uploaded symbol library was empty")
 
@@ -1133,7 +1119,7 @@ async def import_footprint(
     counterpart_asset_id: str = Form(default=""), *, request: Request,
     user: AuthenticatedUser = Depends(require_catalog_writer),
 ):
-    payload = await _read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded footprint")
+    payload = await read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded footprint")
     if not payload:
         raise HTTPException(status_code=400, detail="Uploaded footprint payload was empty")
 
@@ -1159,7 +1145,7 @@ async def import_auxiliary_asset(
     target_library: str = Form(default=""), *, request: Request,
     user: AuthenticatedUser = Depends(require_catalog_writer),
 ):
-    payload = await _read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded asset")
+    payload = await read_bounded_upload(file, _ASSET_UPLOAD_MAX_BYTES, "Uploaded asset")
     if not payload:
         raise HTTPException(status_code=400, detail="Uploaded asset payload was empty")
 
@@ -1510,7 +1496,7 @@ async def preview_metadata_csv(
     change_summary: str = Form(default="Import component metadata from CSV"),
     user: AuthenticatedUser = Depends(require_catalog_writer),
 ):
-    content = await _read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
+    content = await read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
     if not content:
         raise HTTPException(status_code=400, detail="CSV file is empty")
     try:
@@ -1568,7 +1554,7 @@ async def import_inventory_csv(
     user: AuthenticatedUser = Depends(require_catalog_writer),
 ):
     _ = user
-    content = await _read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
+    content = await read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
     with caller_errors((ValueError, 400), unexpected="Inventory import failed", unexpected_status=400):
         csv_str = content.decode("utf-8")
         return await asyncio.to_thread(catalog_service.import_inventory_csv, csv_str)

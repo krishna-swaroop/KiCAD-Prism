@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 
 from app.services.catalog.postgres_runtime import PostgresCatalogRuntime
+from app.services.design_blocks.schema import IMMUTABLE_TABLES as DESIGN_BLOCK_IMMUTABLE_TABLES
 
 
 logger = logging.getLogger(__name__)
 
 POSTGRES_SEARCH_VERSION = "catalog-search-v3"
-POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v6"
+POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v7"
 
 
 def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
@@ -140,6 +141,7 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
             "component_revisions": "DELETE",
             "asset_previews": "UPDATE OR DELETE",
             "asset_preview_versions": "UPDATE OR DELETE",
+            **DESIGN_BLOCK_IMMUTABLE_TABLES,
         }
         for table, operations in guarded_tables.items():
             trigger_name = f"trg_{table}_immutable"
@@ -196,6 +198,46 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                            IS DISTINCT FROM
                            (to_jsonb(OLD) - ARRAY['release_status', 'updated_at']) THEN
                         RAISE EXCEPTION 'finalized component revision evidence is immutable';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$
+                """
+        )
+        conn.execute(
+            """
+                CREATE OR REPLACE FUNCTION prism_guard_design_block_part_insert()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                AS $$
+                BEGIN
+                    IF current_setting('prism.catalog_migration', true) = 'on' THEN
+                        RETURN NEW;
+                    END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM design_block_revisions revision
+                        WHERE revision.id = NEW.revision_id AND revision.manifest_hash <> ''
+                    ) THEN
+                        RAISE EXCEPTION 'finalized design block revision evidence is immutable';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$
+                """
+        )
+        conn.execute(
+            """
+                CREATE OR REPLACE FUNCTION prism_guard_design_block_identity()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                AS $$
+                BEGIN
+                    IF current_setting('prism.catalog_migration', true) = 'on' THEN
+                        RETURN NEW;
+                    END IF;
+                    IF (NEW.id, NEW.library, NEW.name, NEW.created_by, NEW.created_at)
+                       IS DISTINCT FROM (OLD.id, OLD.library, OLD.name, OLD.created_by, OLD.created_at) THEN
+                        RAISE EXCEPTION 'design block identity is immutable';
                     END IF;
                     RETURN NEW;
                 END;
@@ -380,6 +422,24 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                 "revision_representations",
                 "INSERT OR UPDATE",
                 "prism_validate_representation_assets",
+            ),
+            (
+                "trg_design_block_revisions_finalized",
+                "design_block_revisions",
+                "UPDATE",
+                "prism_guard_finalized_revision_update",
+            ),
+            (
+                "trg_design_block_parts_finalized",
+                "design_block_parts",
+                "INSERT",
+                "prism_guard_design_block_part_insert",
+            ),
+            (
+                "trg_design_blocks_identity",
+                "design_blocks",
+                "UPDATE",
+                "prism_guard_design_block_identity",
             ),
             (
                 "trg_component_revisions_release",

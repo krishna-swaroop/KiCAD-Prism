@@ -17,6 +17,7 @@
 //! |---|---|---|---|
 //! | [`semantic_index`] | `projections/semantic-index.json` | `prism_semantic_index_a3::SemanticIndexA3` | P1 |
 //! | [`board_objects`] | `projections/board-objects.json` | `prism_board_objects_a0::BoardObjectsA0` | P2 |
+//! | [`design_block_groups`] | `projections/design-block-groups.json` | `prism_design_block_groups_a0::DesignBlockGroupsA0` | #1374 |
 //! | [`occurrences`] | `projections/occurrences.json` | `prism_occurrences_a0::OccurrencesA0` | P2 |
 //! | [`route_metrics`] | `projections/route-metrics.json` | `prism_route_metrics_a0::RouteMetricsA0` | P2 |
 //! | [`stackup`] | `projections/stackup.json` | `prism_stackup_a0::StackupA0` | P3 |
@@ -61,6 +62,7 @@
 pub mod assembly_hlr;
 pub mod board_objects;
 pub mod compare;
+pub mod design_block_groups;
 pub mod occurrences;
 pub mod placements;
 pub mod project;

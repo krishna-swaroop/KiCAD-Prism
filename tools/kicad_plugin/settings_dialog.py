@@ -12,7 +12,7 @@ import wx
 
 from . import prism_theme as th
 from . import prompts
-from .agent_client import AgentClient, AgentUnavailable
+from .agent_client import AgentClient, AgentUnavailable, design_block_sync_message
 from .widgets import (
     Badge,
     Button,
@@ -155,6 +155,7 @@ class SettingsDialog(wx.Dialog):
         self.content.Add(
             self._two_col(library, server), 0, wx.EXPAND | wx.BOTTOM, th.SP_MD
         )
+        self.content.Add(self._render_design_blocks(), 0, wx.EXPAND | wx.BOTTOM, th.SP_MD)
 
         projects = self._render_projects(settings)
         if projects is None:
@@ -561,6 +562,43 @@ class SettingsDialog(wx.Dialog):
                 % (result.get("kicad_version") or ""),
                 "Prism")
         self._load()
+
+    def _render_design_blocks(self):
+        card = Card(self.scroll, "Design blocks", self.pal)
+        card.body.Add(
+            card.label(
+                "Install the released design blocks from Prism into KiCad's "
+                "Design Block libraries.",
+                tone="muted_fg",
+                small=True,
+                wrap=True,
+            ),
+            0,
+            wx.BOTTOM,
+            th.SP_XS,
+        )
+        card.body.Add(
+            Button(
+                card,
+                "Sync design blocks",
+                self.pal,
+                variant="secondary",
+                on_click=self._sync_design_blocks,
+            ),
+            0,
+            wx.TOP,
+            th.SP_XS,
+        )
+        return card
+
+    def _sync_design_blocks(self):
+        try:
+            with wx.BusyCursor():
+                result = AgentClient().sync_design_blocks()
+        except AgentUnavailable as exc:
+            prompts.tell(self, str(exc), "Prism")
+            return
+        prompts.tell(self, design_block_sync_message(result), "Prism")
 
     def _style_input(self, ctrl):
         ctrl.SetBackgroundColour(_c(self.pal["muted"]))

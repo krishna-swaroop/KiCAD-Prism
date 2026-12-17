@@ -7,7 +7,7 @@
 //! | `bundle.json` | manifest, always the first entry | every stage |
 //! | `sources/<repo path>` | `source-*` | parse |
 //! | `design.json` | `design` (`kicad_monkey.design.a0`) | parse |
-//! | `projections/<name>.json` | `projection` (eight Prism contracts) | parse |
+//! | `projections/<name>.json` | `projection` (nine Prism contracts) | parse |
 //! | `refilled/<board name>` | `refilled-board` (absent with saved fills) | board |
 //! | `materialization/board.kmpack` | `materialization` | board |
 //! | `viewer/models/components.glb` | `component-models` | models |

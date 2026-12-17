@@ -639,6 +639,13 @@ def _supply_catalogue_failure(conn: Any) -> None:
     add_catalogue_failure_state(getattr(conn, "_connection", conn))
 
 
+def _design_blocks(conn: Any) -> None:
+    """KiCad design blocks with their own revisions, review evidence and project placements (issue #1374)."""
+    from app.services.design_blocks.schema import create_design_block_tables
+
+    create_design_block_tables(conn)
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -663,6 +670,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (20, "supply_catalog_links", _supply_catalog_links),
     (21, "component_parts_reviewed_against", _component_parts_reviewed_against),
     (22, "supply_catalogue_failure", _supply_catalogue_failure),
+    (23, "design_blocks", _design_blocks),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

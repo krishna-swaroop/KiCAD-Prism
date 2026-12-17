@@ -209,6 +209,14 @@ class AgentClient:
         """
         return self._call("POST", "/library", {"remove": remove})
 
+    def sync_design_blocks(self):
+        """Install the server's released design blocks into KiCad's libraries.
+
+        Returns {kicad_version, libraries, added_libraries, updated_blocks,
+        removed_blocks, restart_required}.
+        """
+        return self._call("POST", "/design-blocks/sync", {}, timeout=DIFF_TIMEOUT)
+
     # -- moving around the history -----------------------------------------
 
     def branches(self, path):
@@ -419,3 +427,24 @@ class AgentClient:
 
     def quit(self):
         return self._call("POST", "/quit", {})
+
+
+def design_block_sync_message(result):
+    """The text that reports a design block sync to the user."""
+    libraries = result.get("libraries") or []
+    if not libraries:
+        return "Prism has no released design blocks."
+    lines = [
+        "Synced %d design block %s to KiCad %s."
+        % (
+            len(libraries),
+            "library" if len(libraries) == 1 else "libraries",
+            result.get("kicad_version") or "",
+        ),
+        "Updated blocks: %d. Removed blocks: %d."
+        % (result.get("updated_blocks", 0), result.get("removed_blocks", 0)),
+    ]
+    if result.get("restart_required"):
+        # KiCad reads design-block-lib-table only at startup.
+        lines.append("Restart KiCad to load the new libraries.")
+    return "\n".join(lines)

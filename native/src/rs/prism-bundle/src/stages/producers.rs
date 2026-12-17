@@ -9,7 +9,7 @@
 //! When the run writes a bundle, every other producer serializes its member
 //! on its own thread as soon as it has built it, and `design.json` once the
 //! semantic index has read it: a document's tree is then freed at once, and
-//! the trees of all eight are never alive together (EDA-04903's parse held
+//! the trees of all nine are never alive together (EDA-04903's parse held
 //! about 1.9 GB that way). `projections/project.json` stays a value: the stage
 //! reads its references.
 
@@ -37,7 +37,7 @@ fn content_for(bytes: Vec<u8>, pre_encode: bool) -> MemberContent {
 
 /// One producer's output.
 pub(super) enum ProjectionResult {
-    /// A document already kept as JSON, as the other six producers build it.
+    /// A document already kept as JSON, as the other seven producers build it.
     Json {
         /// The document.
         value: Value,
@@ -161,6 +161,17 @@ fn board_objects(
     prism_projections::board_objects::produce(input)
 }
 
+fn design_block_groups(
+    input: &prism_projections::ProjectionInput<'_>,
+    encode: bool,
+) -> Result<ProjectionResult, String> {
+    produced(
+        prism_projections::design_block_groups::produce(input),
+        |document| &document.schema,
+        encode,
+    )
+}
+
 fn occurrences(
     input: &prism_projections::ProjectionInput<'_>,
     encode: bool,
@@ -234,8 +245,9 @@ fn system_interface(
     )
 }
 
-const PRODUCERS: [ProducerKind; 8] = [
+const PRODUCERS: [ProducerKind; 9] = [
     ProducerKind::BoardObjects(board_objects),
+    ProducerKind::Json(design_block_groups),
     ProducerKind::Json(occurrences),
     ProducerKind::Json(placements),
     ProducerKind::Json(project),

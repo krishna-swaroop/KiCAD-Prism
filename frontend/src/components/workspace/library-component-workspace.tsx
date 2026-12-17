@@ -101,6 +101,7 @@ import {
   RevisionsPanel,
   WhereUsedPanel,
 } from "./library-component-evidence-panels";
+import { ComponentDesignBlocksPanel } from "./design-block-component-usage";
 import { AssetsPanel, ProvisionalNotice, isProvisionalPart } from "./library-component-assets";
 import { MatesWithPanel } from "./library-component-mates";
 import { ModelsPanel } from "./library-component-models";
@@ -758,6 +759,7 @@ export function LibraryComponentWorkspace({
             <EvidenceBoundary state={usageTabState} loadingLabel="Loading project usage evidence…" onRetry={retryActiveEvidence}>
               <div className="space-y-4">
                 <WhereUsedPanel usage={usage} projects={projects} />
+                <ComponentDesignBlocksPanel componentId={componentId} />
                 {canOpenSupply(user?.role) ? (
                   <Suspense fallback={null}>
                     <BomWhereUsed

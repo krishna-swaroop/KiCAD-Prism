@@ -29,7 +29,7 @@ from app.services.catalog.revision_kernel import (
     normalize_workflow_stage,
 )
 from app.services.catalog.runtime import CatalogRuntime
-from app.services.catalog.workflow_policy import WORKFLOW_TRANSITIONS
+from app.services.catalog.workflow_policy import WORKFLOW_TRANSITIONS, check_transition, review_decision_for
 
 _RELEASE_BLOCKING_VALIDATION = frozenset(
     {VALIDATION_STATUS_FAILED, VALIDATION_STATUS_SKIPPED, VALIDATION_STATUS_NOT_RUN}
@@ -38,24 +38,6 @@ _RELEASE_BLOCKING_VALIDATION = frozenset(
 
 def _compact_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
-
-def review_decision_for(
-    current_status: str,
-    release_status: str,
-    *,
-    self_approval_override: bool,
-) -> str:
-    """Name the review decision a transition records, or ``""`` for none."""
-    if current_status == "qa_review" and release_status == "done":
-        return "emergency_override" if self_approval_override else "approved"
-    if current_status == "qa_review" and release_status == "in_progress":
-        return "changes_requested"
-    if current_status == "done" and release_status == "released":
-        return "released"
-    if release_status == "archived":
-        return "archived"
-    return ""
 
 
 class CatalogReleaseWorkflow:
@@ -111,19 +93,14 @@ class CatalogReleaseWorkflow:
             revision = self._open_draft_from_release(conn, runtime, component_id, actor)
             current_status = normalize_workflow_stage(str(revision["release_status"]))
 
-        if release_status != current_status and release_status not in WORKFLOW_TRANSITIONS.get(
-            current_status, ()
-        ):
-            raise ValueError(f"Cannot transition revision from {current_status} to {release_status}")
-        if actor and current_status == "qa_review" and release_status == "in_progress" and not review_note.strip():
-            raise ValueError("A review note is required when requesting changes")
-        if (
-            actor
-            and release_status == "done"
-            and str(revision.get("created_by") or "").casefold() == actor.casefold()
-            and not self_approval_override_reason.strip()
-        ):
-            raise ValueError("Two-person approval required: revision authors cannot approve their own revision")
+        check_transition(
+            current_status,
+            release_status,
+            actor=actor,
+            author=str(revision.get("created_by") or ""),
+            review_note=review_note,
+            self_approval_override_reason=self_approval_override_reason,
+        )
         if (
             release_status in {"done", "released"}
             and str(component.get("identity_kind") or IDENTITY_KIND_MPN) != IDENTITY_KIND_MPN

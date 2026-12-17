@@ -28,6 +28,7 @@ A bundle is one zip file per (revision key, generator id) (ADR §5). It holds th
 | `design.json` | `design` | parse | `kicad_monkey.design.a0` | stage parse `complete` or `partial`, `config.root_schematic` present, and not in `failed_members` | B (fork core `design_json`) | Simulation Studio engines (C6), the cross-check |
 | `projections/semantic-index.json` | `projection` | parse | `prism.semantic_index.a3` | stage parse `complete`, or `partial` and not in `failed_members` | P1 | C1, C3, C6 |
 | `projections/board-objects.json` | `projection` | parse | `prism.board_objects.a0` | same | P2 | C2 |
+| `projections/design-block-groups.json` | `projection` | parse | `prism.design_block_groups.a0` | same | issue #1374 | Library Manager design blocks (project usage scan) |
 | `projections/occurrences.json` | `projection` | parse | `prism.occurrences.a0` | same | P2 | C2, C3, C4, C7 |
 | `projections/stackup.json` | `projection` | parse | `prism.stackup.a0` | same | P3 | C2, C3, C4, C5, C6 |
 | `projections/route-metrics.json` | `projection` | parse | `prism.route_metrics.a0` | same | P2 | C2 |

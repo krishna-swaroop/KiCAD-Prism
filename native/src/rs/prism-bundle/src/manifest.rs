@@ -47,9 +47,13 @@ pub const REFILLED_PREFIX: &str = "refilled/";
 /// The bundle's one board id.
 pub const BOARD_ID: &str = "main";
 
-/// The eight projections: archive path and schema id (ADR §6).
-pub const PROJECTIONS: [(&str, &str); 8] = [
+/// The nine projections: archive path and schema id (ADR §6), sorted by path.
+pub const PROJECTIONS: [(&str, &str); 9] = [
     ("projections/board-objects.json", "prism.board_objects.a0"),
+    (
+        "projections/design-block-groups.json",
+        "prism.design_block_groups.a0",
+    ),
     ("projections/occurrences.json", "prism.occurrences.a0"),
     ("projections/placements.json", "prism.placements.a1"),
     ("projections/project.json", "prism.project.a0"),

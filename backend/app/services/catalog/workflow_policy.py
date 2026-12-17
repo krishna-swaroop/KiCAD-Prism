@@ -101,6 +101,68 @@ def allowed_transitions(role: str, current_stage: str) -> tuple[str, ...]:
     )
 
 
+def stage_after_edit(parent_stage: str, *, new_draft: bool = False) -> str:
+    """The stage of a revision cloned from one at ``parent_stage``.
+
+    In-flight work keeps its stage. Work started from a released or archived
+    revision opens again, and an approved (``done``) revision goes back to
+    ``in_progress``: the approval names the old manifest, not the edit.
+    """
+    if new_draft or parent_stage in {"released", "archived"}:
+        return "open"
+    if parent_stage == "done":
+        return "in_progress"
+    return parent_stage if parent_stage in WORKFLOW_STAGES else "open"
+
+
+def transition_exists(current_stage: str, next_stage: str) -> bool:
+    """Whether the workflow has the move; a same-stage request is a re-affirmation."""
+    return next_stage == current_stage or next_stage in WORKFLOW_TRANSITIONS.get(current_stage, ())
+
+
+def check_transition(
+    current_stage: str,
+    next_stage: str,
+    *,
+    actor: str,
+    author: str,
+    review_note: str = "",
+    self_approval_override_reason: str = "",
+) -> None:
+    """Raise ``ValueError`` when a transition breaks a rule that does not depend on the item kind.
+
+    The rules: the move exists, a change request carries a review note, and the
+    author of a revision does not approve it without an override reason. A call
+    without ``actor`` is a system transition and skips the people rules.
+    """
+    if not transition_exists(current_stage, next_stage):
+        raise ValueError(f"Cannot transition revision from {current_stage} to {next_stage}")
+    if not actor:
+        return
+    if current_stage == "qa_review" and next_stage == "in_progress" and not review_note.strip():
+        raise ValueError("A review note is required when requesting changes")
+    if next_stage == "done" and author.casefold() == actor.casefold() and not self_approval_override_reason.strip():
+        raise ValueError("Two-person approval required: revision authors cannot approve their own revision")
+
+
+def review_decision_for(
+    current_status: str,
+    release_status: str,
+    *,
+    self_approval_override: bool,
+) -> str:
+    """Name the review decision a transition records, or ``""`` for none."""
+    if current_status == "qa_review" and release_status == "done":
+        return "emergency_override" if self_approval_override else "approved"
+    if current_status == "qa_review" and release_status == "in_progress":
+        return "changes_requested"
+    if current_status == "done" and release_status == "released":
+        return "released"
+    if release_status == "archived":
+        return "archived"
+    return ""
+
+
 def workflow_policy_contract() -> dict[str, Any]:
     """The JSON-able presentation contract a client derives its offers from."""
     return {
@@ -122,8 +184,12 @@ __all__ = [
     "WORKFLOW_TRANSITIONS",
     "allowed_transitions",
     "can_transition",
+    "check_transition",
     "is_workflow_stage",
     "normalize_workflow_stage",
+    "review_decision_for",
+    "stage_after_edit",
+    "transition_exists",
     "transition_action",
     "workflow_policy_contract",
 ]
