@@ -29,6 +29,7 @@ import {
   VALIDATION_BADGE_VARIANT,
   WORKFLOW_BADGE_TITLE,
   WORKFLOW_BADGE_VARIANT,
+  WORKFLOW_LABEL,
 } from "@/lib/catalog-badges";
 
 import { Badge } from "@/components/ui/badge";
@@ -139,15 +140,6 @@ const COMPONENT_TABS: Array<{ id: ComponentTab; label: string; icon: typeof Boxe
   { id: "audit", label: "Audit", icon: ShieldCheck },
 ];
 
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
-
 const AVAILABILITY_LABELS: Record<AvailabilityState, string> = {
   place_ready: "CAD complete",
   files_partial: "Files partial",
@@ -200,7 +192,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
     <div className="space-y-4">
       {isProvisionalPart(component) ? <ProvisionalNotice /> : null}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <MetricCard label="Release state" value={WORKFLOW_LABELS[workflowStage(component)]} detail={`Revision v${component.revision}`} />
+        <MetricCard label="Release state" value={WORKFLOW_LABEL[workflowStage(component)]} detail={`Revision v${component.revision}`} />
         <MetricCard label="Required assets" value={`${requiredAttached}/${requiredAttached + component.missing_assets.length}`} detail={component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "All required assets attached"} />
         <MetricCard label="Validation" value={VALIDATION_LABELS[component.validation.status]} detail={`${component.validation.error_count} errors · ${component.validation.warning_count} warnings`} />
         <MetricCard label="Project usage" value={component.place_enabled ? "Placeable" : "Not for new designs"} detail={`${AVAILABILITY_LABELS[component.availability_state]}${component.place_enabled ? "" : " · requires Released"}`} />
@@ -569,7 +561,7 @@ export function LibraryComponentWorkspace({
         self_approval_override_reason: overrideReason.trim(),
         expected_manifest_hash: currentComponent.manifest_hash,
       }, currentComponent.revision_id);
-      toast.success(`Component moved to ${WORKFLOW_LABELS[transitionTarget]}.`);
+      toast.success(`Component moved to ${WORKFLOW_LABEL[transitionTarget]}.`);
       setTransitionTarget(null);
       setReviewNote("");
       setOverrideReason("");
@@ -670,7 +662,7 @@ export function LibraryComponentWorkspace({
           <span className="min-w-0 truncate text-xs text-muted-foreground" title={activeComponent.manufacturer || undefined}>{activeComponent.mpn}</span>
           <Badge variant={historical ? "warning" : "default"} title={historical ? "Historical revision" : "Current revision"}>v{activeComponent.revision}</Badge>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABELS[workflowStage(activeComponent)]}</Badge>
+            <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABEL[workflowStage(activeComponent)]}</Badge>
             <Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
             <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge>
             {!historical && !canMutate ? (
@@ -788,7 +780,7 @@ export function LibraryComponentWorkspace({
       <Dialog open={Boolean(transitionTarget)} onOpenChange={(open) => { if (!open && !transitioning) { setTransitionTarget(null); setReviewNote(""); setOverrideReason(""); } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{transitionTarget ? `Move v${currentComponent.revision} to ${WORKFLOW_LABELS[transitionTarget]}` : "Workflow decision"}</DialogTitle>
+            <DialogTitle>{transitionTarget ? `Move v${currentComponent.revision} to ${WORKFLOW_LABEL[transitionTarget]}` : "Workflow decision"}</DialogTitle>
             <DialogDescription className="sr-only">Recorded as review evidence and in the audit trail</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
