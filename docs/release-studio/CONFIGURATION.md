@@ -16,7 +16,8 @@ At the chosen commit, Prism discovers KiCad files from the imported project
 - variants (the shared catalog discovery, with the explicit `default` entry first)
 - BOM presets: the organization's (Settings > BOM presets, exported with
   explicit `--fields`/`--labels`/`--group-by` flags and snapshotted into the
-  configuration as `bom_definition`), then those saved in the schematic
+  configuration as `bom_definition`; the dossier's BOM sheet then prints the
+  exported CSV's own columns and headers), then those saved in the schematic
   (`kicad-cli sch export bom --preset`)
 
 The variant list is the same service behind the Visualizer's variant selector;

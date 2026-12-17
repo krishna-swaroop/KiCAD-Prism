@@ -294,9 +294,64 @@ def _bom_header_index(headers: Sequence[str], aliases: Sequence[str]) -> int | N
     return None
 
 
-def bom_schedule_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Table:
-    """BOM as a bordered schedule: Qty second, manufacturer columns, tight wrap."""
+#: Character counts a BOM column is sized between when the sheet prints the
+#: CSV's own columns: narrow enough that a long description cannot starve the
+#: rest, wide enough that a header stays legible.
+_BOM_MIN_CHARS = 4
+_BOM_MAX_CHARS = 36
 
+
+def _exported_bom_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Table:
+    """The BOM exactly as exported: the CSV's columns, order and headers.
+
+    Each column gets a share of the usual schedule width in proportion to its
+    header or its typical (90th percentile) cell, clamped so one long field
+    cannot take the page.
+    """
+
+    columns = tuple(str(name).strip() or "—" for name in headers)
+    count = len(columns)
+    mapped: list[tuple[str, ...]] = []
+    for row in rows:
+        cells = [str(row[index]).strip() if index < len(row) else "" for index in range(count)]
+        mapped.append(tuple(cell or "—" for cell in cells))
+    if not mapped:
+        mapped.append(tuple("—" for _ in columns))
+    weights: list[float] = []
+    for index, name in enumerate(columns):
+        lengths = sorted(len(row[index]) for row in mapped)
+        typical = lengths[min(len(lengths) - 1, int(len(lengths) * 0.9))]
+        weights.append(float(min(_BOM_MAX_CHARS, max(_BOM_MIN_CHARS, len(name), typical))))
+    total = sum(_BOM_WIDTHS)
+    scale = total / sum(weights)
+    return Table(
+        title="BILL OF MATERIALS",
+        columns=columns,
+        rows=tuple(mapped),
+        widths=tuple(round(weight * scale, 2) for weight in weights),
+        align=tuple("start" for _ in columns),
+        bordered=True,
+        max_cell_lines=2,
+        cell_family="sans",
+        font_size=2.2,
+        row_height=4.0,
+    )
+
+
+def bom_schedule_table(
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    *,
+    as_exported: bool = False,
+) -> Table:
+    """BOM as a bordered schedule: Qty second, manufacturer columns, tight wrap.
+
+    ``as_exported`` prints the CSV's own columns instead of the fixed schedule:
+    an organization BOM preset chose them, so the sheet keeps its layout.
+    """
+
+    if as_exported and headers:
+        return _exported_bom_table(headers, rows)
     mapped: list[tuple[str, ...]] = []
     for row in rows:
         cells: list[str] = []

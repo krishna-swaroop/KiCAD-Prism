@@ -498,6 +498,16 @@ class DocumentSetTests(unittest.TestCase):
         payload.update(overrides)
         return compose(**payload)
 
+    def test_a_preset_bom_prints_the_columns_it_exported(self) -> None:
+        headers = ["Ref Des", "Qty", "Description", "Mfr", "Mfr P/N", "Supplier P/N"]
+        rows = [["C1, C2", "2", "100nF 50V X7R", "Murata", "GRM155R71H104KE14D", "490-1234-1-ND"]]
+        preset = _page(self._compose(bom_headers=headers, bom_rows=rows, bom_as_exported=True), "bom")
+        for text in ("Ref Des", "Mfr P/N", "Supplier P/N", "C1, C2", "GRM155R71H104KE14D", "490-1234-1-ND"):
+            self.assertIn(text, preset)
+        fixed = _page(self._compose(bom_headers=headers, bom_rows=rows), "bom")
+        self.assertNotIn("GRM155R71H104KE14D", fixed)
+        self.assertIn("Footprint", fixed)
+
     def test_the_full_sheet_set_is_produced_as_pdfs(self) -> None:
         result = self._compose()
         keys = [output.key for output in result.outputs]

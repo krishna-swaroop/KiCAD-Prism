@@ -15,6 +15,7 @@ from app.core.errors import Invalid  # noqa: E402
 from app.core.security import AuthenticatedUser  # noqa: E402
 from app.release_studio.config.digests import technical_config_digest  # noqa: E402
 from app.release_studio.config.errors import ConfigSchemaError  # noqa: E402
+from app.release_studio.documents.tables import bom_schedule_table  # noqa: E402
 from app.release_studio.inputs import synthesize_configuration  # noqa: E402
 from app.release_studio.source import apply_source_defaults, with_organization_presets  # noqa: E402
 from app.release_studio.steps import _bom_extra_argv  # noqa: E402
@@ -119,6 +120,33 @@ class BuildTests(unittest.TestCase):
             synthesize_configuration(
                 board="a.kicad_pcb", schematic="a.kicad_sch", bom_definition={"name": "X", "columns": []}
             )
+
+
+class DossierTableTests(unittest.TestCase):
+    HEADERS = ["Ref Des", "Qty", "Description", "Mfr", "Mfr P/N", "Package", "Fitted", "Supplier", "Supplier P/N"]
+    ROW = ["C1, C2", "2", "100nF 50V X7R", "Murata", "GRM155R71H104KE14D", "0402", "Yes", "Digikey", "490-1234-1-ND"]
+
+    def test_a_preset_bom_keeps_its_columns_order_and_headers(self) -> None:
+        table = bom_schedule_table(self.HEADERS, [self.ROW], as_exported=True)
+        self.assertEqual(table.columns, tuple(self.HEADERS))
+        self.assertEqual(table.rows, (tuple(self.ROW),))
+        self.assertEqual(table.title, "BILL OF MATERIALS")
+
+    def test_the_columns_share_the_schedule_width(self) -> None:
+        fixed = bom_schedule_table(self.HEADERS, [self.ROW])
+        table = bom_schedule_table(self.HEADERS, [self.ROW], as_exported=True)
+        self.assertEqual(len(table.widths), len(self.HEADERS))
+        self.assertAlmostEqual(sum(table.widths), sum(fixed.widths), places=0)
+        self.assertGreater(table.widths[4], table.widths[1])
+
+    def test_short_rows_and_blank_cells_print_a_dash(self) -> None:
+        table = bom_schedule_table(["Ref", "Value", "MPN"], [["R1", ""]], as_exported=True)
+        self.assertEqual(table.rows, (("R1", "—", "—"),))
+
+    def test_without_a_preset_the_fixed_schedule_is_unchanged(self) -> None:
+        table = bom_schedule_table(self.HEADERS, [self.ROW])
+        self.assertEqual(table.columns[:2], ("Reference", "Qty"))
+        self.assertEqual(len(table.columns), 8)
 
 
 class SourceTests(unittest.TestCase):
