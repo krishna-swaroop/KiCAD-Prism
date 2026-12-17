@@ -75,7 +75,7 @@ so.
 | `DEV_GUEST_ROLE` | `viewer` | Role of the guest when `AUTH_ENABLED=false`: `viewer`, `designer`, `qa` or `admin`. |
 | `WORKSPACE_NAME` | `KiCAD Prism` | Name shown on the sign-in page. |
 | `PASSWORD_AUTH_ENABLED` | `false` | Turns on email and password sign-in, alone or beside OIDC. |
-| `PASSWORD_MIN_LENGTH` | `12` | Shortest accepted password, 8 to 72. |
+| `PASSWORD_MIN_LENGTH` | `12` | Shortest accepted password, 1 to 72 characters. Empty passwords and passwords longer than 72 UTF-8 bytes are always rejected. |
 | `BOOTSTRAP_ADMIN_USERS_STR` | empty | Comma-separated emails that are always administrators. |
 | `BOOTSTRAP_ADMIN_PASSWORD` | empty | One-time password for the bootstrap administrators when password sign-in is on. They must change it at first sign-in. Clear it afterwards. |
 | `ALLOWED_USERS_STR` | empty | Comma-separated emails allowed to sign in. Empty allows anyone with a role. |
