@@ -16,9 +16,9 @@ from app.services.design_bundle.generator import bundle_key
 STAGES = ("parse", "board", "models")
 FINAL = frozenset({"complete", "partial", "failed", "skipped"})
 PROJECTIONS = (
-    "projections/board-objects.json", "projections/occurrences.json", "projections/placements.json",
-    "projections/project.json", "projections/route-metrics.json", "projections/semantic-index.json",
-    "projections/stackup.json", "projections/system-interface.json",
+    "projections/board-objects.json", "projections/design-block-groups.json", "projections/occurrences.json",
+    "projections/placements.json", "projections/project.json", "projections/route-metrics.json",
+    "projections/semantic-index.json", "projections/stackup.json", "projections/system-interface.json",
 )
 ROLE_STAGE = {"design": "parse", "projection": "parse", "refilled-board": "board", "materialization": "board", "component-models": "models"}
 SCHEMA_ROLES = frozenset({"design", "materialization", "projection"})

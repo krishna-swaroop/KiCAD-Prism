@@ -13,19 +13,11 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { WORKFLOW_LABEL } from "@/lib/catalog-badges";
 import { cn } from "@/lib/utils";
-import type { CatalogComponent, CatalogValidationStatus, WorkflowStage } from "@/types/catalog";
+import type { CatalogComponent, CatalogValidationStatus } from "@/types/catalog";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
 
 const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
   passed: "Passed",
@@ -107,7 +99,7 @@ export function LibraryComponentQuickView({
               <section aria-labelledby="quick-readiness" className="border-t pt-5">
                 <h4 id="quick-readiness" className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Lifecycle & readiness</h4>
                 <div className="flex flex-wrap gap-2">
-                  <Badge variant={component.workflow_stage === "released" ? "success" : "secondary"}><PackageCheck className="h-3 w-3" /> {WORKFLOW_LABELS[component.workflow_stage]}</Badge>
+                  <Badge variant={component.workflow_stage === "released" ? "success" : "secondary"}><PackageCheck className="h-3 w-3" /> {WORKFLOW_LABEL[component.workflow_stage]}</Badge>
                   <Badge variant={component.validation.status === "failed" ? "destructive" : component.validation.status === "warning" ? "warning" : component.validation.status === "passed" ? "success" : "outline"}><ShieldCheck className="h-3 w-3" /> {VALIDATION_LABELS[component.validation.status]}</Badge>
                 </div>
                 <div className="mt-3 border p-3 text-xs">

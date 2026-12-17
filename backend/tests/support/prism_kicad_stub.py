@@ -35,6 +35,7 @@ REPO = Path(__file__).resolve().parents[3]
 EXAMPLES = Path(os.environ.get("PRISM_KICAD_STUB_EXAMPLES") or REPO / "native" / "contracts" / "prism" / "examples")
 PROJECTIONS = {
     "projections/board-objects.json": "BoardObjectsA0",
+    "projections/design-block-groups.json": "DesignBlockGroupsA0",
     "projections/occurrences.json": "OccurrencesA0",
     "projections/placements.json": "PlacementsA1",
     "projections/project.json": "ProjectA0",

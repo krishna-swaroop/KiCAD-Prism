@@ -10,6 +10,8 @@ Endpoints
     GET  /settings                   -> {settings, identity, protocol}
     GET  /library                    -> is Prism KiCad's remote symbol provider, and
                                         does it point at the server we're configured for?
+    POST /design-blocks/sync         -> install the server's released design blocks into
+                                        KiCad's design block library table
     GET  /locate?id=<id>             -> where this machine keeps a project, by marker or git origin
     GET  /branches?path=<path>       -> local + remote branches, for a switch picker
     GET  /checkout?path=&ref=        -> could we check this ref out, and if not, why not
@@ -74,6 +76,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from . import (
     autostart,
     checkout,
+    design_blocks,
     discovery,
     gitignore,
     identity,
@@ -82,7 +85,7 @@ from . import (
     settings as settings_store,
     signin,
 )
-from .prism_client import PrismClient, PrismConfig
+from .prism_client import PrismClient, PrismConfig, PrismRefused, PrismUnreachable
 from .projects import git_status, identify_project
 from .version import PLUGIN_MIN, VERSION
 from .worktree_diff import uncommitted_changes
@@ -524,6 +527,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": str(exc)})
                 return
             self._send(200, {"ok": True, **result})
+            return
+
+        if route.path == "/design-blocks/sync":
+            self._send(*self._sync_design_blocks())
             return
 
         if route.path == "/checkout":
@@ -1050,6 +1057,20 @@ class _Handler(BaseHTTPRequestHandler):
             "user": self.state.prism.identity().get("user"),
             "library": remote_library.status(settings_store.load().server_url),
         }
+
+    def _sync_design_blocks(self) -> tuple[int, dict]:
+        """Install the released design blocks; the status and payload to answer with."""
+        server = settings_store.load().server_url
+        prism = self.state.prism
+        try:
+            result = design_blocks.sync(server, prism.released_design_blocks(), prism.design_block_file)
+        except PrismRefused as exc:
+            return 502, {"error": exc.detail() or f"Prism refused the request ({exc.status})"}
+        except PrismUnreachable as exc:
+            return 502, {"error": f"Prism is not reachable: {exc}"}
+        except design_blocks.DesignBlockSyncError as exc:
+            return 400, {"error": str(exc)}
+        return 200, {"ok": True, **result}
 
     def _changes_payload(self, path: str) -> dict:
         """Uncommitted changes, grouped the way the web UI groups a commit's."""

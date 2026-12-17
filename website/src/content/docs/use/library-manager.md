@@ -35,6 +35,8 @@ The **Import Center** and validation runs are not available to viewers.
 The tabs along the top are:
 
 - **Catalog**: search and filter every component, and open one.
+- **Design Blocks**: reusable KiCad circuits, see
+  [Design blocks](/KiCAD-Prism/use/design-blocks/).
 - **Bulk Edit**: edit metadata for many components in a spreadsheet.
 - **Import Center**: bring components in from KiCad libraries or projects.
 - **Release Queue**: components waiting for QA or ready to release.

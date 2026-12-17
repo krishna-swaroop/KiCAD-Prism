@@ -7,7 +7,7 @@
 //! 2. the root schematic and every sheet it reaches, breadth first;
 //! 3. the board;
 //! 4. the rules beside the project, its two library tables and every jobset;
-//! 5. the model, `design.json` and the eight projections;
+//! 5. the model, `design.json` and the nine projections;
 //! 6. the files `projections/project.json` references inside the sources.
 //!
 //! A content failure in 1–3 ends the stage `failed` with the archive holding

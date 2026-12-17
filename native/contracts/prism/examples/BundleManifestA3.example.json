@@ -35,6 +35,10 @@
         "schema": "prism.board_objects.a0"
       },
       {
+        "path": "projections/design-block-groups.json",
+        "schema": "prism.design_block_groups.a0"
+      },
+      {
         "path": "projections/occurrences.json",
         "schema": "prism.occurrences.a0"
       },
@@ -69,7 +73,7 @@
     "upgrade_procedure": "kicad-seeded-upgrade-a0"
   },
   "revision_key": "faea5ace66f591553c21fdcb2555e5a67e6e2fe73b7d17663375ac6f809206f5",
-  "bundle_key": "325304ed2c5785d742a6cb2399fc97a9e684b09d2ddfe95e9a081a6dd168b5c6",
+  "bundle_key": "6df4e480e6be8a257dfe579820eb80f32182a97fb02b0deb819e81119eb74caf",
   "config": {
     "schema": "prism.revision_key.effective_config.a1",
     "project_file": "USB-PD-Trigger-Board.kicad_pro",
@@ -173,6 +177,14 @@
       "sha256": "a7abcb13fe87730e95448c4411a2a0741cd15157f4e4010920f0a99b4d85f43f",
       "bytes": 11368,
       "member_schema": "prism.board_objects.a0"
+    },
+    {
+      "path": "projections/design-block-groups.json",
+      "role": "projection",
+      "stage": "parse",
+      "sha256": "fb653d206cdbbaa01c42df7e938287e896c484f7704e92ef3a1bfee328990ac7",
+      "bytes": 54,
+      "member_schema": "prism.design_block_groups.a0"
     },
     {
       "path": "projections/occurrences.json",

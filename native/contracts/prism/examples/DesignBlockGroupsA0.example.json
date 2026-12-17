@@ -1,0 +1,27 @@
+{
+  "schema": "prism.design_block_groups.a0",
+  "groups": [
+    {
+      "document": "board",
+      "documentPath": "boards/host/host.kicad_pcb",
+      "uuid": "3102a70f-5759-4fc4-9b12-55518d63f490",
+      "name": "buck",
+      "libId": "Prism_power:buck",
+      "memberUuids": [
+        "0280fe08-21b4-4a95-9a33-f4e5fd84876a",
+        "186e3c13-ea28-441b-b71c-a0cbfce4b424"
+      ]
+    },
+    {
+      "document": "schematic",
+      "documentPath": "boards/host/host.kicad_sch",
+      "uuid": "df76331b-26ae-407e-8c27-faad259b9316",
+      "name": "buck",
+      "libId": "Prism_power:buck",
+      "memberUuids": [
+        "55555555-5555-4555-8555-555555555555",
+        "77777777-7777-4777-8777-777777777777"
+      ]
+    }
+  ]
+}

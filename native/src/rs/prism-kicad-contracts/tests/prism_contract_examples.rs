@@ -58,6 +58,9 @@ fn every_prism_example_round_trips_through_its_generated_type() {
     );
     round_trip::<generated::prism_cli_verify_report_a0::CliVerifyReportA0>("CliVerifyReportA0");
     round_trip::<generated::prism_cli_version_a0::CliVersionA0>("CliVersionA0");
+    round_trip::<generated::prism_design_block_groups_a0::DesignBlockGroupsA0>(
+        "DesignBlockGroupsA0",
+    );
     round_trip::<generated::prism_design_compare_result_a1::DesignCompareResultA1>(
         "DesignCompareResultA1",
     );

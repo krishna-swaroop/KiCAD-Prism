@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any
 
+from app.services.catalog import audit_chain
 from app.services.catalog.conflicts import revision_conflict
 from app.services.catalog.locking import CatalogLockOperations
 from app.services.catalog.normalization import (
@@ -18,6 +18,7 @@ from app.services.catalog.workflow_policy import (
     LEGACY_WORKFLOW_STAGE_MAP,
     WORKFLOW_STAGES,
     normalize_workflow_stage,
+    stage_after_edit,
 )
 
 
@@ -75,47 +76,14 @@ class CatalogRevisionKernel:
         details: dict[str, Any] | None = None,
     ) -> None:
         self._catalog_locks.lock_audit_append(conn, component_id)
-        previous = conn.execute(
-            "SELECT sequence, event_hash FROM catalog_audit_events WHERE component_id = %s ORDER BY sequence DESC LIMIT 1",
-            (component_id,),
-        ).fetchone()
-        previous_hash = str(previous["event_hash"]) if previous else ""
-        sequence = int(previous["sequence"] or 0) + 1 if previous else 1
-        created_at = _utc_now_iso()
-        event_id = str(uuid.uuid4())
-        details_json = canonical_json(details or {})
-        canonical = canonical_json(
-            {
-                "id": event_id,
-                "component_id": component_id,
-                "revision_id": revision_id,
-                "event_type": event_type,
-                "actor": actor,
-                "details": json.loads(details_json),
-                "previous_hash": previous_hash,
-                "created_at": created_at,
-            }
-        )
-        event_hash = sha256_text(canonical)
-        conn.execute(
-            """
-            INSERT INTO catalog_audit_events (
-                id, component_id, sequence, revision_id, event_type, actor, details_json,
-                previous_hash, event_hash, created_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                event_id,
-                component_id,
-                sequence,
-                revision_id,
-                event_type,
-                actor,
-                details_json,
-                previous_hash,
-                event_hash,
-                created_at,
-            ),
+        event_hash = audit_chain.append_event(
+            conn,
+            "catalog_audit_events",
+            component_id,
+            revision_id=revision_id,
+            event_type=event_type,
+            actor=actor,
+            details=details,
         )
         conn.execute(
             "INSERT INTO catalog_meta (key, value) VALUES (%s, %s) "
@@ -232,15 +200,9 @@ class CatalogRevisionKernel:
                 (component_id,),
             ).fetchone()["max_version"]
         ) + 1
-        parent_status = normalize_workflow_stage(str(current["release_status"]))
-        # Preserve in-flight workflow across asset/metadata clones. Only branch
-        # back to open when starting new work from a released/archived revision.
-        if change_kind == "new_draft" or parent_status in {"released", "archived"}:
-            next_status = "open"
-        elif parent_status == "done":
-            next_status = "in_progress"
-        else:
-            next_status = parent_status if parent_status in WORKFLOW_STAGES else "open"
+        next_status = stage_after_edit(
+            normalize_workflow_stage(str(current["release_status"])), new_draft=change_kind == "new_draft"
+        )
         revision_id = str(uuid.uuid4())
         conn.execute(
             """

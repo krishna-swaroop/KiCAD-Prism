@@ -48,6 +48,7 @@ import {
   VALIDATION_BADGE_VARIANT,
   WORKFLOW_BADGE_TITLE,
   WORKFLOW_BADGE_VARIANT,
+  WORKFLOW_LABEL,
 } from "@/lib/catalog-badges";
 import { PermissionHint } from "@/components/ui/permission-hint";
 import { canAdministerCatalog, canEditSupply, canOpenSupply, canWriteCatalog } from "@/lib/roles";
@@ -88,15 +89,6 @@ const VALIDATION_KEYS: CatalogValidationStatus[] = ["passed", "warning", "failed
 const enumParam = <T extends string>(value: string | null, allowed: T[], fallback: T): T =>
   value && allowed.includes(value as T) ? value as T : fallback;
 
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
 
 const AVAILABILITY_LABELS: Record<AvailabilityState, string> = {
   place_ready: "CAD complete",
@@ -170,7 +162,7 @@ function AvailabilityBadge({ state }: { state: AvailabilityState }) {
 function WorkflowBadge({ stage }: { stage: WorkflowStage }) {
   return (
     <Badge variant={WORKFLOW_BADGE_VARIANT[stage]} className={BADGE_CELL} title={WORKFLOW_BADGE_TITLE[stage]}>
-      <span className="truncate">{WORKFLOW_LABELS[stage]}</span>
+      <span className="truncate">{WORKFLOW_LABEL[stage]}</span>
     </Badge>
   );
 }
@@ -378,7 +370,7 @@ export function LibraryCatalogWorkspace({
           <Input data-shortcut-search aria-label="Search component catalog" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="h-8 pl-8 pr-8 text-xs" />
           {query ? <Button size="icon-sm" variant="ghost" aria-label="Clear catalog search" title="Clear" className="absolute right-0.5 top-1/2 -translate-y-1/2" onClick={() => setQuery("")}><X className="h-3.5 w-3.5" /></Button> : null}
         </div>
-        <Select value={workflow} onValueChange={(value) => updateCatalogParams({ catalogWorkflow: value === "all" ? null : value, catalogPage: null })}><SelectTrigger size="sm" aria-label="Filter by workflow"><SelectValue placeholder="Workflow" /></SelectTrigger><SelectContent><SelectItem value="all">Any workflow</SelectItem>{Object.entries(WORKFLOW_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select>
+        <Select value={workflow} onValueChange={(value) => updateCatalogParams({ catalogWorkflow: value === "all" ? null : value, catalogPage: null })}><SelectTrigger size="sm" aria-label="Filter by workflow"><SelectValue placeholder="Workflow" /></SelectTrigger><SelectContent><SelectItem value="all">Any workflow</SelectItem>{Object.entries(WORKFLOW_LABEL).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select>
         <Select value={availability} onValueChange={(value) => updateCatalogParams({ catalogAvailability: value === "all" ? null : value, catalogPage: null })}><SelectTrigger size="sm" aria-label="Filter by CAD availability"><SelectValue placeholder="CAD" /></SelectTrigger><SelectContent><SelectItem value="all">Any CAD</SelectItem>{Object.entries(AVAILABILITY_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select>
         <Select value={validation} onValueChange={(value) => updateCatalogParams({ catalogValidation: value === "all" ? null : value, catalogPage: null })}><SelectTrigger size="sm" aria-label="Filter by validation"><SelectValue placeholder="Validation" /></SelectTrigger><SelectContent><SelectItem value="all">Any validation</SelectItem>{Object.entries(VALIDATION_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select>
         <Select value={category} onValueChange={(value) => updateCatalogParams({ catalogCategory: value === "all" ? null : value, catalogPage: null })}><SelectTrigger size="sm" aria-label="Filter by category" className="max-w-48"><SelectValue placeholder="Category" /></SelectTrigger><SelectContent><SelectItem value="all">Any category</SelectItem><SelectItem value="uncategorized">Uncategorized</SelectItem>{categories.flatMap((item) => (item.name ? [<SelectItem key={item.name} value={item.name}>{item.name} ({item.count})</SelectItem>] : []))}</SelectContent></Select>

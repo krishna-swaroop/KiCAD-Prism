@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { WORKFLOW_BADGE_VARIANT } from "@/lib/catalog-badges";
+import { WORKFLOW_BADGE_VARIANT, WORKFLOW_LABEL } from "@/lib/catalog-badges";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { catalogPreviewUrl as previewUrl, getComponentValidation } from "./catalog-client";
@@ -56,15 +56,6 @@ import {
 } from "./library-component-chrome";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
 
 const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
   passed: "KLC passed",
@@ -367,7 +358,7 @@ export function RevisionsPanel({
                   <span className="w-8 shrink-0 font-medium tabular-nums">v{revision.version}</span>
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary}</span>
                   {isCurrent ? <Badge className="h-4 shrink-0 px-1 text-[10px]">Current</Badge> : null}
-                  <Badge variant={WORKFLOW_BADGE_VARIANT[revision.release_status]} className="h-4 shrink-0 px-1 text-[10px]">{WORKFLOW_LABELS[revision.release_status]}</Badge>
+                  <Badge variant={WORKFLOW_BADGE_VARIANT[revision.release_status]} className="h-4 shrink-0 px-1 text-[10px]">{WORKFLOW_LABEL[revision.release_status]}</Badge>
                 </button>
                 {compare ? (
                   <Button size="icon-sm" variant="ghost" className="size-7 shrink-0" aria-label={compare.label} title={compare.label} onClick={compare.run}>
@@ -633,7 +624,7 @@ export function ReleaseReviewPanel({
         <PanelCard title="Decision">
           <div className="space-y-4">
             <DefinitionRows rows={[
-              { label: "Current stage", value: WORKFLOW_LABELS[workflowStage(component)] },
+              { label: "Current stage", value: WORKFLOW_LABEL[workflowStage(component)] },
               { label: "Revision owner", value: component.created_by },
               { label: "Reviewer", value: user?.email || "Signed-in user unavailable" },
               { label: "Evidence failures", value: String(checks.filter((check) => !check.passed).length) },
@@ -643,7 +634,7 @@ export function ReleaseReviewPanel({
               <div className="flex flex-wrap gap-2">
                 {transitions.map((next) => (
                   <Button key={next} variant={next === "archived" ? "destructive" : next === "done" || next === "released" ? "default" : "outline"} onClick={() => onTransition(next)}>
-                    {next === "in_progress" && workflowStage(component) === "qa_review" ? "Request changes" : `Move to ${WORKFLOW_LABELS[next]}`}
+                    {next === "in_progress" && workflowStage(component) === "qa_review" ? "Request changes" : `Move to ${WORKFLOW_LABEL[next]}`}
                   </Button>
                 ))}
               </div>

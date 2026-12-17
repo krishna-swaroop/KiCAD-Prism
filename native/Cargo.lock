@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "prism-kicad-cli"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "libc",
  "miniz_oxide",

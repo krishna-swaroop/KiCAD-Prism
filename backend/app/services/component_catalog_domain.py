@@ -60,6 +60,7 @@ from app.services.catalog.revision_finalization import CatalogRevisionFinalizer
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.signed_urls import CatalogAssetUrlSigner
 from app.services.catalog.part_relations_facade import CatalogPartRelationsFacade
+from app.services.design_blocks.service import DesignBlocksFacade
 from app.services.catalog.runtime import CatalogRuntime
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,11 @@ class ComponentCatalogDomainService:
         return CatalogPartRelationsFacade(
             connect=self._connect, initialize=self.initialize, runtime=self._runtime_for_compat(),
             revision_kernel=self._revision_kernel)
+
+    @property
+    def design_blocks(self) -> DesignBlocksFacade:
+        """KiCad design blocks (``design_blocks/service.py``)."""
+        return DesignBlocksFacade(connect=self._connect, initialize=self.initialize, runtime=self._runtime_for_compat())
 
     def _database_path(self, database_url: str | None) -> Path:
         _ = database_url

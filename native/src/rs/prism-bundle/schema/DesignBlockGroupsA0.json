@@ -1,0 +1,97 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:prism:schema:prism.design_block_groups:a0",
+    "type": "object",
+    "properties": {
+        "schema": {
+            "type": "string",
+            "const": "prism.design_block_groups.a0",
+            "description": "Schema id of this document."
+        },
+        "groups": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/DesignBlockGroup"
+            },
+            "description": "One entry per top-level `group` form with a non-empty `lib_id`, in each\nschematic file of the hierarchy (each file once, however many sheet\ninstances use it) and in the project's board. Sorted by `document`\n(`board` before `schematic`), then `documentPath`, then `uuid`, all in\ncode point order. Empty when no group carries a `lib_id`, or when the\nproject has no schematic and no board."
+        }
+    },
+    "required": [
+        "schema",
+        "groups"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "Every design-block group of the project's schematic hierarchy and board.\nThe document only reports what the files say: whether the `lib_id` names\na block that exists anywhere is the reader's question.",
+    "title": "Design block groups a0",
+    "$defs": {
+        "DesignBlockGroup": {
+            "type": "object",
+            "properties": {
+                "document": {
+                    "$ref": "#/$defs/DesignBlockGroupDocument",
+                    "description": "Whether the group is in the board or in a schematic file."
+                },
+                "documentPath": {
+                    "$ref": "#/$defs/RepoPath",
+                    "description": "Repository path of the `.kicad_pcb` or `.kicad_sch` that holds the group."
+                },
+                "uuid": {
+                    "$ref": "#/$defs/KiCadUuid",
+                    "description": "The group's `(uuid …)`, as written."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The group's name, the string after `group`, as written; may be empty."
+                },
+                "libId": {
+                    "$ref": "#/$defs/LibId",
+                    "description": "The group's `(lib_id …)`, as written: `<library nickname>:<block name>`\nof the design block it was placed from."
+                },
+                "memberUuids": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/KiCadUuid"
+                    },
+                    "description": "The `(members …)` uuids, in file order, as written. A member is a\nsymbol, wire, label or other item of the same file (schematic), or a\nfootprint, track, via, zone or other item (board)."
+                }
+            },
+            "required": [
+                "document",
+                "documentPath",
+                "uuid",
+                "name",
+                "libId",
+                "memberUuids"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One group that KiCad made when it placed a design block."
+        },
+        "DesignBlockGroupDocument": {
+            "type": "string",
+            "enum": [
+                "board",
+                "schematic"
+            ],
+            "description": "The file a group is written in."
+        },
+        "RepoPath": {
+            "type": "string",
+            "pattern": "^(?:[^/\\\\:.][^/\\\\:]*|\\.[^/\\\\:.][^/\\\\:]*|\\.\\.[^/\\\\:]+)(?:/(?:[^/\\\\:.][^/\\\\:]*|\\.[^/\\\\:.][^/\\\\:]*|\\.\\.[^/\\\\:]+))*$",
+            "description": "Repository-relative POSIX path, exactly as `git ls-tree` names the entry:\n`/`-separated, case preserved, no leading `/`, no empty, `.` or `..`\nsegment, no backslash and no `:`. The same character rule as ArchivePath.\nIt is the only path type in bundle documents: a file has one spelling\nwhichever project in the repository refers to it, and a file outside the\nproject directory needs no `..`."
+        },
+        "KiCadUuid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "KiCad object UUID in the canonical form KiCad writes (`KIID::AsString`):\nlowercase hexadecimal, 8-4-4-4-12. Copied from the file, never generated\nor re-cased."
+        },
+        "LibId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "KiCad library identifier as written in the file: `<nickname>:<name>` for a\nsymbol (`Device:R`) or a footprint (`Resistor_SMD:R_0603_1608Metric`). The\nnickname may be absent when the file has none."
+        }
+    }
+}

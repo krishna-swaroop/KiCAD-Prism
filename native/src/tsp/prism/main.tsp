@@ -9,6 +9,7 @@ import "./board-objects-a0.tsp";
 import "./bundle-manifest-a3.tsp";
 import "./cli-a0.tsp";
 import "./cli-compare-a1.tsp";
+import "./design-block-groups-a0.tsp";
 import "./design-compare-a1.tsp";
 import "./drawing-sheet-a0.tsp";
 import "./kicad-project-diff-v1.tsp";

@@ -167,5 +167,35 @@ def test_a_signin_error_from_the_agent_surfaces(agent):
         server.server_close()
 
 
+def test_design_block_sync_posts_to_the_agent(agent):
+    agent_client.AgentClient().sync_design_blocks()
+    call = agent.calls[-1]
+    assert (call["method"], call["path"]) == ("POST", "/design-blocks/sync")
+
+
+def test_design_block_sync_message_asks_for_a_restart_only_for_new_libraries():
+    result = {
+        "kicad_version": "10.0",
+        "libraries": ["Prism_power"],
+        "added_libraries": ["Prism_power"],
+        "updated_blocks": 2,
+        "removed_blocks": 1,
+        "restart_required": True,
+    }
+    message = agent_client.design_block_sync_message(result)
+    assert "1 design block library to KiCad 10.0" in message
+    assert "Updated blocks: 2. Removed blocks: 1." in message
+    assert "Restart KiCad" in message
+
+    result.update(added_libraries=[], restart_required=False)
+    assert "Restart KiCad" not in agent_client.design_block_sync_message(result)
+
+
+def test_design_block_sync_message_with_nothing_released():
+    assert agent_client.design_block_sync_message({"libraries": []}) == (
+        "Prism has no released design blocks."
+    )
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

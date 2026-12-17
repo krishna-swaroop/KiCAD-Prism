@@ -46,6 +46,10 @@ VERSION = {
             "schema": "prism.board_objects.a0",
         },
         {
+            "path": "projections/design-block-groups.json",
+            "schema": "prism.design_block_groups.a0",
+        },
+        {
             "path": "projections/occurrences.json",
             "schema": "prism.occurrences.a0",
         },
