@@ -1,0 +1,48 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { forgetServerState } from "@/lib/server-state";
+import { RepositoryModels } from "./repository-models";
+
+const api = vi.hoisted(() => ({ fetchJson: vi.fn(), fetchApi: vi.fn(), readApiError: vi.fn() }));
+vi.mock("@/lib/api", () => api);
+vi.mock("./model-viewport", () => ({ ModelViewport: ({ name }: { name: string }) => <div data-testid="model">{name}</div> }));
+function Location() { return <output data-testid="location">{useLocation().search}</output>; }
+function show(search = "?section=assets", commit: string | null = "a".repeat(40)) {
+    return render(<MemoryRouter initialEntries={[search]}><RepositoryModels projectId="p1" commit={commit} /><Location /></MemoryRouter>);
+}
+afterEach(() => { cleanup(); forgetServerState([]); vi.resetAllMocks(); });
+
+describe("repository STEP models", () => {
+    it("opens a sibling STEP at the listing's immutable commit and keeps unrelated URL state", async () => {
+        const sha = "b".repeat(40);
+        api.fetchJson.mockResolvedValue({ commit: sha, items: [{ path: "core/body.STP", name: "body.STP", sizeBytes: 123 }] });
+        api.fetchApi.mockResolvedValue({ ok: true, blob: async () => new Blob(["glTF"]) });
+        show("?section=assets&branch=feature", null);
+        fireEvent.click(await screen.findByRole("button", { name: "Preview core/body.STP" }));
+        expect(await screen.findByTestId("model")).toHaveTextContent("body.STP");
+        expect(api.fetchApi.mock.calls[0][0]).toContain(`commit=${sha}&path=core%2Fbody.STP`);
+        expect(screen.getByTestId("location").textContent).toContain("branch=feature");
+        expect(screen.getByTestId("location").textContent).toContain("model=core%2Fbody.STP");
+        fireEvent.click(screen.getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByTestId("model")).toBeNull());
+        expect(screen.getByTestId("location").textContent).not.toContain("model=");
+    });
+    it("shows empty repositories and read failures", async () => {
+        api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [] });
+        show();
+        expect(await screen.findByText(/No STEP exports/)).toBeTruthy();
+        cleanup(); forgetServerState([]);
+        api.fetchJson.mockRejectedValue(new Error("Access denied"));
+        show();
+        expect(await screen.findByRole("alert")).toHaveTextContent("Access denied");
+    });
+    it("shows conversion failure instead of an empty viewer", async () => {
+        api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [{ path: "bad.step", name: "bad.step", sizeBytes: 1 }] });
+        api.fetchApi.mockResolvedValue({ ok: false });
+        api.readApiError.mockResolvedValue("This STEP file could not be converted for preview");
+        show("?section=assets&model=bad.step");
+        expect(await screen.findByRole("alert")).toHaveTextContent("could not be converted");
+        expect(screen.queryByTestId("model")).toBeNull();
+    });
+});

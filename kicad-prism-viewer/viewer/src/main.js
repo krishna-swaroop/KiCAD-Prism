@@ -36,6 +36,7 @@ import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
 import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
+import { modelSource } from "./model-source.js";
 import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
   AXES, DEFAULT_MOVE_SNAP, axisAmount, canonicalPose, localAxes, moveDescriptor, moveTarget, normalizeMoveSnap, perpendicular,
@@ -968,6 +969,7 @@ export async function mountSystemViewer(options = {}) {
     onEmphasis: typeof options.onEmphasis === "function" ? options.onEmphasis : null,
     onMove: typeof options.onMove === "function" ? options.onMove : null,
     onHarness: typeof options.onHarness === "function" ? options.onHarness : null,
+    onModelError: typeof options.onModelError === "function" ? options.onModelError : null,
     // The host's descriptor; `descriptor` is what is shown (with an unsaved move preview).
     baseDescriptor: null,
     descriptor: null,
@@ -1312,12 +1314,13 @@ function ownGeometry(occurrence, world) {
   const model = occurrence.model;
   if (!model?.glbKey) return null;
   const placed = mat4Multiply(world, model.matrixMm || IDENTITY);
-  const entry = system.models.get(model.glbKey);
-  if (!entry) void loadModel(model.glbKey);
+  const source = modelSource(model, location.href);
+  const entry = system.models.get(source.key);
+  if (!entry) void loadModel(source);
   if (entry?.state === "ready") {
     const matrix = assetOccurrenceMatrix(placed, GLB_TO_STEP_MM);
     return {
-      rendererId: `model:${model.glbKey}`,
+      rendererId: `model:${source.key}`,
       matrix,
       primitives: entry.primitives,
       worldBounds: transformBounds(matrix, entry.bounds),
@@ -1337,12 +1340,12 @@ function ownGeometry(occurrence, world) {
 }
 
 /** Fetch a catalog GLB once; the scene is placed again when it is in (or failed). */
-async function loadModel(glbKey) {
+async function loadModel({ key: glbKey, url }) {
   system.models.set(glbKey, { state: "loading" });
   const token = activeViewerToken;
   try {
     const loaded = await loadGltf(
-      new URL(`/api/catalog/models/${encodeURIComponent(glbKey)}.glb`, location.href).toString(),
+      url,
       { fetchCache: "force-cache" },
     );
     if (!viewerSessionActive(token) || !system) return;
@@ -1364,8 +1367,10 @@ async function loadModel(glbKey) {
     // The triangles stay for surface picks on model occurrences.
     system.models.set(glbKey, { state: "ready", bounds, primitives: loaded.primitives });
   } catch (error) {
-    console.warn("[prism-semantic-viewer] catalog model failed", glbKey, error);
-    if (system) system.models.set(glbKey, { state: "failed" });
+    if (!viewerSessionActive(token) || !system) return;
+    console.warn("[prism-semantic-viewer] model failed", glbKey, error);
+    system.models.set(glbKey, { state: "failed" });
+    system.onModelError?.(error);
   }
   // A model may draw its first occurrence only now (it had no proxy bounds):
   // label the whole set again.

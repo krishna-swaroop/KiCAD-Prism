@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FileItem, TreeNode, formatBytes, buildFileTree, calculateTotalSize } from "@/lib/file-utils";
 import { fetchApi } from "@/lib/api";
 import { FabricationDialog } from "@/components/fabrication-viewer/fabrication-dialog";
+import { RepositoryModels } from "@/components/repository-models/repository-models";
 import { holdsLayers, isLayerName, outputsSource, type OutputType } from "@/components/fabrication-viewer/sources";
 
 interface FabricationTarget {
@@ -343,6 +344,8 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                     )}
                 </div>
             </div>
+
+            <RepositoryModels projectId={projectId} commit={commit} />
 
             {viewing && (
                 <FabricationDialog
