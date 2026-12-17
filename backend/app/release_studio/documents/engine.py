@@ -161,6 +161,7 @@ def compose(
     stackup_pdf: bytes | None = None,
     bom_headers: Sequence[str] | None = None,
     bom_rows: Sequence[Sequence[str]] | None = None,
+    bom_as_exported: bool = False,
     on_progress: Callable[[str, str, float], None] | None = None,
     acquirer: Callable[..., AcquiredArtwork] | None = None,
     drill_acquirer: Callable[..., AcquiredArtwork] | None = None,
@@ -196,6 +197,7 @@ def compose(
             stackup_pdf=stackup_pdf,
             bom_headers=bom_headers,
             bom_rows=bom_rows,
+            bom_as_exported=bom_as_exported,
             sheet_size=sheet_size,
             board=board,
             cli=cli,
@@ -577,7 +579,7 @@ def compose_documents(
         report("documents-bom", "Typesetting the bill of materials", 78.0)
         bom_sheet, bom_overflow = sheet_templates.continuation_sheet(
             context,
-            [table_templates.bom_schedule_table(bom_headers, bom_rows)],
+            [table_templates.bom_schedule_table(bom_headers, bom_rows, as_exported=inputs.bom_as_exported)],
             key="bom",
             title="BILL OF MATERIALS",
             size=sheet_size,

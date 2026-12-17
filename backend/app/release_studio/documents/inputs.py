@@ -38,6 +38,9 @@ class DocumentInputs:
     stackup_pdf: bytes | None = None
     bom_headers: Sequence[str] = ()
     bom_rows: Sequence[Sequence[str]] = ()
+    #: Print the BOM CSV's own columns, in its order and with its headers: the
+    #: build exported it with an organization preset, which chose them.
+    bom_as_exported: bool = False
     sheet_size: str | None = None
     #: The ratio the artwork was drawn at in `paper` line-weight mode. The
     #: sheet is placed at this ratio instead of choosing one again.
@@ -68,6 +71,7 @@ class DocumentInputs:
         stackup_pdf: bytes | None = None,
         bom_headers: Sequence[str] | None = None,
         bom_rows: Sequence[Sequence[str]] | None = None,
+        bom_as_exported: bool = False,
         sheet_size: str | None = None,
         artwork_paper_scale: float | None = None,
         board: Path | None = None,
@@ -99,6 +103,7 @@ class DocumentInputs:
             ),
             bom_headers=tuple(bom_headers or ()),
             bom_rows=tuple(tuple(row) for row in (bom_rows or ())),
+            bom_as_exported=bom_as_exported,
             sheet_size=sheet_size,
             artwork_paper_scale=artwork_paper_scale,
             board=board,

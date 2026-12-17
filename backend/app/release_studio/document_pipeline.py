@@ -342,6 +342,7 @@ def _gather_document_inputs(
         stackup_pdf=stackup_pdf if isinstance(stackup_pdf, (bytes, bytearray)) else None,
         bom_headers=bom_headers,
         bom_rows=bom_rows,
+        bom_as_exported=bool(config.get("bom_definition")),
         sheet_size=artwork_sheet_size,
         artwork_paper_scale=artwork_paper_scale,
         board=board if board and board.is_file() else None,
