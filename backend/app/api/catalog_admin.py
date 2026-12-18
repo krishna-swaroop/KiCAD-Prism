@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api import catalog_admin_models as models
-from app.api._helpers import preview_file_response
+from app.api._helpers import attachment_disposition, preview_file_response
 from app.core.errors import caller_errors, value_errors_as
 from app.core.config import settings
 from app.core import policy, preconditions
@@ -987,7 +987,7 @@ def get_catalog_asset_content(asset_id: str, user: AuthenticatedUser = Depends(r
         # row -- but they are catalog content, so keep the cache private.
         headers={
             "Cache-Control": "private, max-age=300",
-            "Content-Disposition": f'inline; filename="{filename}"',
+            "Content-Disposition": attachment_disposition(filename, disposition="inline"),
         },
     )
 

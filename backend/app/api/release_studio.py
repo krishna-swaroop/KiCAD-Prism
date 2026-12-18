@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from app.api import release_studio_models as models
 from app.api._helpers import (
     SANDBOXED_CONTENT_HEADERS,
+    attachment_disposition,
     authorized_project,
     get_project_for_role_or_404,
 )
@@ -382,7 +383,7 @@ def download_build_vendor_pack(
     return Response(
         content=pack,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="build-{build["id"]}-{pack_filename}"'},
+        headers={"Content-Disposition": attachment_disposition(f'build-{build["id"]}-{pack_filename}')},
     )
 
 
@@ -498,7 +499,7 @@ async def download_member(
         content=data,
         media_type=member["media_type"] or "application/octet-stream",
         headers={
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
+            "Content-Disposition": attachment_disposition(filename, disposition=disposition),
             # The bytes are immutable and named by their digest.
             "Cache-Control": "private, max-age=31536000, immutable",
             "ETag": f'"{digest}"',
