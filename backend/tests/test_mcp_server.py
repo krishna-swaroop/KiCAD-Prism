@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import sys
 import unittest
 import uuid
@@ -38,6 +39,22 @@ except RuntimeError:
     HAS_TEST_CLIENT = False
 
 TEST_SECRET = "test-secret-at-least-32-characters-long-x"
+
+
+class ToolOrderTests(unittest.TestCase):
+    def test_the_tool_order_does_not_depend_on_what_was_imported_first(self) -> None:
+        # app.main imported a tool module before the tool registry, so its tools
+        # came first in tools/list whenever app.main loaded before the tools.
+        list_tools = "from app.services.mcp import registry; print([tool.name for tool in registry.tools()])"
+        orders = {
+            first: subprocess.run(
+                [sys.executable, "-c", f"import {first}; {list_tools}"],
+                cwd=Path(__file__).resolve().parents[1], env=os.environ.copy(),
+                capture_output=True, text=True, check=True,
+            ).stdout.strip().splitlines()[-1]
+            for first in ("app.main", "app.services.mcp.tools")
+        }
+        self.assertEqual(orders["app.main"], orders["app.services.mcp.tools"])
 BASE = "https://prism.test"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
