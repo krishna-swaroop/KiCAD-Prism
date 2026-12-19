@@ -74,7 +74,7 @@ describe("CatalogPresenceRow", () => {
     renderRow();
 
     expect(await screen.findByRole("link", { name: "Open" })).toBeTruthy();
-    expect(screen.getByText("draft v3")).toBeTruthy();
+    expect(screen.getByText("v2 · v3 in draft")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Propose/ })).toBeNull();
   });
 

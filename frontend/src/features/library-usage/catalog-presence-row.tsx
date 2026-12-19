@@ -1,7 +1,6 @@
 import { LibraryBig, LoaderCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DesignDataPendingError } from "@/lib/api";
 import { useServerState } from "@/lib/server-state";
@@ -69,7 +68,7 @@ function ComponentActions({ component, canPropose, proposing, onPropose }: {
   proposing: boolean;
   onPropose: () => void;
 }) {
-  if (!component.active) return <Badge variant="destructive">Retired</Badge>;
+  if (!component.active) return <span className="text-xs text-destructive">Retired</span>;
   if (canPropose && missingAssets(component.assets).length > 0) {
     return <ProposeButton label="Propose missing" proposing={proposing} onPropose={onPropose} />;
   }
@@ -80,22 +79,29 @@ function ComponentActions({ component, canPropose, proposing, onPropose }: {
   );
 }
 
+/** `v3`, `v3 · v4 in draft`, or `v4 in draft` for a part that never released. */
+function versionText(component: CatalogComponentSummary): string {
+  const released = component.releasedVersion != null ? `v${component.releasedVersion}` : "";
+  const draft = component.draftVersion != null ? `v${component.draftVersion} in draft` : "";
+  return [released, draft].filter(Boolean).join(" · ");
+}
+
 function ComponentDetail({ component }: { component: CatalogComponentSummary }) {
   const title = [component.name, component.manufacturer, component.mpn].filter(Boolean).join(" · ");
+  const version = versionText(component);
   return (
-    <div className="mt-1.5 space-y-1 pl-6">
-      <div className="flex min-w-0 items-center gap-1.5 text-xs">
+    <div className="mt-1 flex items-center justify-between gap-3 pl-6">
+      <div className="min-w-0">
         <Link
           to={libraryComponentHref(component.componentId)}
-          className="min-w-0 truncate font-medium hover:underline"
+          className="block truncate text-sm hover:underline"
           title={title}
         >
           {component.name || component.mpn || component.componentId}
         </Link>
-        {component.releasedVersion != null ? <Badge variant="outline">v{component.releasedVersion}</Badge> : null}
-        {component.draftVersion != null ? <Badge variant="secondary">draft v{component.draftVersion}</Badge> : null}
+        {version ? <div className="text-xs tabular-nums text-muted-foreground">{version}</div> : null}
       </div>
-      <AssetTicks assets={component.assets} />
+      <AssetTicks assets={component.assets} className="shrink-0" />
     </div>
   );
 }
