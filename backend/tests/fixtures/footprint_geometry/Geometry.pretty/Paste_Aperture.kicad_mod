@@ -1,0 +1,9 @@
+(footprint "Paste_Aperture"
+  (version 20240108)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_rect (start -1 -1) (end 1 1) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask"))
+  (pad "" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Paste"))
+  (pad "" smd rect (at 0.9 0) (size 0.6 0.6) (layers "F.Paste"))
+)

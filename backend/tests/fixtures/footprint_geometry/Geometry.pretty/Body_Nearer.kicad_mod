@@ -1,0 +1,8 @@
+(footprint "Body_Nearer"
+  (version 20240108)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_rect (start -1 -1) (end 1 1) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -0.8 -0.8) (end 0.8 0.8) (stroke (width 0.05) (type solid)) (fill none) (layer "F.Fab"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))
+)

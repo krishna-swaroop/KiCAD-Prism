@@ -23,6 +23,7 @@ import zstandard
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services.catalog import placement_payloads  # noqa: E402
+from app.services.catalog.footprint_geometry import GEOMETRY_RULES  # noqa: E402
 from app.services.catalog.preview_files import read_preview  # noqa: E402
 from app.services.catalog.asset_imports import CatalogAssetImports  # noqa: E402
 from app.services.catalog.asset_registry import CatalogAssetRegistry  # noqa: E402
@@ -1895,6 +1896,64 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
                 include_inactive=include_inactive,
             )
             self.assertNotIn(component_id, {item["id"] for item in other_page["items"]})
+
+    def _record_run(self, component: dict, asset_type: str, status: str, tool_version: str) -> None:
+        asset_id = next(str(a["id"]) for a in component["assets"] if a["asset_type"] == asset_type)
+        with self.service.connection() as conn:
+            conn.execute(
+                "INSERT INTO asset_validation_runs (id, component_id, revision_id, asset_id, asset_type, "
+                "checker_type, status, tool_version, created_at, finished_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    uuid.uuid4().hex,
+                    str(component["id"]),
+                    str(component["revision_id"]),
+                    asset_id,
+                    asset_type,
+                    f"klc_{asset_type}",
+                    status,
+                    tool_version,
+                    "2026-12-02T00:00:00+00:00",
+                    "2026-12-02T00:00:00+00:00",
+                ),
+            )
+            conn.commit()
+
+    def _assert_validation(self, component: dict, status: str) -> None:
+        component_id = str(component["id"])
+        self.assertEqual(self._listed(component_id)["validation"]["status"], status)
+        for candidate in ("passed", "warning", "failed", "skipped", "not_run"):
+            page = self.service.list_components(
+                query=str(component.get("mpn") or component.get("name") or ""),
+                validation_status=candidate,
+                page=1,
+                page_size=50,
+            )
+            listed = component_id in {item["id"] for item in page["items"]}
+            self.assertEqual(listed, candidate == status, f"{candidate} filter for a {status} component")
+
+    def test_validation_filter_agrees_with_the_displayed_status(self) -> None:
+        current = f"abc1234 {GEOMETRY_RULES}"
+        # A symbol warning must not hide a skipped footprint.
+        skipped = self._complete_cad(self._component("val-skip-" + uuid.uuid4().hex[:8]), "ValSkip")
+        self._record_run(skipped, "symbol", "warning", "abc1234")
+        self._record_run(skipped, "footprint", "skipped", current)
+        self._assert_validation(skipped, "skipped")
+        # A footprint run from before the geometry rules is not run.
+        legacy = self._complete_cad(self._component("val-legacy-" + uuid.uuid4().hex[:8]), "ValLegacy")
+        self._record_run(legacy, "symbol", "passed", "abc1234")
+        self._record_run(legacy, "footprint", "passed", "abc1234")
+        self._assert_validation(legacy, "not_run")
+        # The same runs under the current rules pass; a warning shows when
+        # nothing blocks.
+        good = self._complete_cad(self._component("val-good-" + uuid.uuid4().hex[:8]), "ValGood")
+        self._record_run(good, "symbol", "passed", "abc1234")
+        self._record_run(good, "footprint", "passed", current)
+        self._assert_validation(good, "passed")
+        warned = self._complete_cad(self._component("val-warn-" + uuid.uuid4().hex[:8]), "ValWarn")
+        self._record_run(warned, "symbol", "passed", "abc1234")
+        self._record_run(warned, "footprint", "warning", current)
+        self._assert_validation(warned, "warning")
 
     def test_availability_agrees_across_filter_summary_and_detail(self) -> None:
         metadata = self._component("avail-meta-" + uuid.uuid4().hex[:8])

@@ -65,6 +65,12 @@ OWN: dict[str, tuple[str, ...]] = {
         "backend/app/release_studio/*",
         "backend/tests/release_studio_live_runner.py",
         "backend/tests/test_release_studio_live_ci.py",
+        # The footprint geometry check runs pcbnew in KiCad's Python; only the image has it.
+        "backend/app/services/catalog/footprint_geometry.py",
+        "backend/app/services/catalog/footprint_geometry_probe.py",
+        "backend/tests/test_catalog_footprint_geometry_kicad.py",
+        "backend/tests/fixtures/footprint_geometry/*",
+        "backend/app/services/kicad_tools.py",
     ),
 }
 
