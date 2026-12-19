@@ -126,6 +126,42 @@ Wording:
 - Read each string next to what is on screen. Redundancy is invisible when
   you read a string alone.
 
+## Walk through it with agents
+
+A pull request that adds or changes a screen, dialog or view, or a large
+feature, must include agent walkthroughs. Run the prompt below at least twice,
+each time on a different model from the
+[UI walkthrough list](/KiCAD-Prism/contribute/agent-models/#models-for-ui-walkthroughs),
+with a browser-driving agent against your branch running locally. Fix what the
+reports find, then attach each report and its screenshots to the pull request.
+
+Replace the parts in angle brackets:
+
+```text
+You are reviewing a change to KiCAD Prism's web UI. First read
+website/src/content/docs/contribute/ui-style.md in the repository: it is the
+standard you judge against.
+
+The app runs at <URL>, signed in as <ROLE>. The change adds or alters:
+<ONE SENTENCE>.
+
+1. Act as <PERSONA, e.g. a hardware designer checking a part before layout>.
+   Do <TASK> from start to finish using only the UI. Do not read the code.
+2. For every step, record what you looked for, what you clicked, and where you
+   hesitated or had to guess.
+3. Do it again as a user with the viewer role, and once in a narrow window.
+   Reach the loading, empty, error and no-permission states where you can.
+4. Now act as a senior product designer and critique what you saw against the
+   style guide. Cite the section for every point. Look for text that explains
+   instead of showing, components used differently from the rest of the app,
+   missing states, and anything a user had to guess.
+5. Output a table: step, problem, style guide rule, suggested fix, severity
+   (blocker, major, minor). Then list a screenshot of every screen you visited.
+
+Never suggest adding helper text, hints or tooltips. If something needs
+explaining, propose a change to the UI instead.
+```
+
 ## Before you open the pull request
 
 - Light and dark both checked.
@@ -133,3 +169,5 @@ Wording:
 - No new hint sentences, no palette colours, no new icon for an existing
   meaning.
 - `npm run lint`, `npm test` and `npm run build` pass in `frontend/`.
+- For a new screen, dialog, view or large feature: walkthrough reports from at
+  least two approved models are attached.
