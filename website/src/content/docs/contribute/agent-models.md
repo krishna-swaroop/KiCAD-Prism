@@ -32,6 +32,8 @@ code under existing tests, you can also use:
 | Model | Reasoning |
 | --- | --- |
 | DeepSeek V4.1 Flash | Max |
+| GLM 5.3 Flash | Max |
+| GLM 5.4 Flash | Max |
 
 ## Models for UI walkthroughs
 
