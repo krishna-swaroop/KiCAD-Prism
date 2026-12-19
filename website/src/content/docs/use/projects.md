@@ -235,11 +235,11 @@ without it, nothing happens.
 
 ## Preview mechanical STEP exports
 
-In Assets Portal, **Repository STEP Models** lists every committed `.step` and `.stp`
-files throughout the project's repository, including mechanical folders next to
-its KiCad subfolder, with its folder under each name. Filter the list by name or
-folder. Select the eye icon to rotate, zoom and fit a model in the
-existing 3D viewer. The preview names the exact commit it reads. To share that
+In Assets Portal, **Repository STEP Models** lists every `.step` and `.stp`
+file committed anywhere in the project's repository, including mechanical
+folders next to its KiCad subfolder. Each entry shows its folder and size, and
+the list can be filtered by name or folder. Select the eye icon to rotate, zoom
+and fit a model in the existing 3D viewer. The preview names the exact commit it reads. To share that
 revision, open the commit first, then copy the preview's URL.
 
 Keep the original CAD source and commit a STEP export when it changes. Native
