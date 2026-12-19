@@ -18,6 +18,8 @@ it("uses the existing read-only renderer and revokes its object URL on close", a
     await waitFor(() => expect(scene).toHaveBeenCalledOnce());
     expect(scene.mock.calls[0][0].occurrences[0].model.url).toBe("blob:http://localhost/model");
     expect(view.container.querySelector("prism-semantic-viewer")?.getAttribute("move-allowed")).toBe("false");
+    // A converted STEP file is already in the scene's axes.
+    expect(scene.mock.calls[0][0].occurrences[0].model.matrixMm).toBeUndefined();
     view.unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/model");
 });
@@ -27,4 +29,11 @@ it("reports asynchronous model load errors", async () => {
     await waitFor(() => expect(scene).toHaveBeenCalledOnce());
     fireEvent(view.container.querySelector("prism-semantic-viewer")!, new CustomEvent("prism-semantic-viewer:error"));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not display");
+});
+
+it("turns a Y-up glTF file into the scene's Z-up axes", async () => {
+    render(<ModelViewport blob={new Blob(["glTF"])} name="board.glb" yUp />);
+    await waitFor(() => expect(scene).toHaveBeenCalledOnce());
+    // Column-major: Y goes to Z and Z to -Y.
+    expect(scene.mock.calls[0][0].occurrences[0].model.matrixMm).toEqual([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]);
 });

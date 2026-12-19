@@ -10415,7 +10415,7 @@ class GeneratedClient:
         )
 
     def list_repository_models(self, project_id: str, *, commit: str | None = None) -> RepositoryModels:
-        """List committed STEP exports in the project's repository"""
+        """List committed STEP and GLB models in the project's repository"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/repository-models",
@@ -10850,7 +10850,7 @@ class GeneratedClient:
         )
 
     def preview_repository_model(self, project_id: str, *, path: str, commit: str) -> Any:
-        """Preview one committed STEP export"""
+        """Preview one committed STEP or GLB model"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/repository-models/preview",

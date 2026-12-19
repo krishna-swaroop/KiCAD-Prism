@@ -1,4 +1,4 @@
-"""Read committed mechanical STEP exports without parsing KiCad design files.
+"""Read committed 3D models (STEP exports and GLB files) without parsing KiCad design files.
 
 These are repository assets, like committed design outputs, not the board's
 analytic design bundle. A listing pins HEAD/branch to one immutable commit.
@@ -9,9 +9,11 @@ from pathlib import PurePosixPath
 
 from app.core import errors
 from app.services import file_service, project_outputs, project_revision, project_service
-from app.services.step_preview import convert_step
+from app.services.step_preview import MAX_GLB_BYTES, convert_step
 
 STEP_SUFFIXES = {".step", ".stp"}
+GLB_SUFFIX = ".glb"
+MODEL_SUFFIXES = STEP_SUFFIXES | {GLB_SUFFIX}
 MAX_STEP_BYTES = 32 * 1024 * 1024
 
 
@@ -42,15 +44,24 @@ def list_models(project: project_service.Project, ref: str | None) -> dict:
     files = file_service.get_files_from_commit(root, commit, "")
     return {"commit": commit, "outputFolders": output_folders(project, commit), "items": [
         {"path": item.path, "name": item.name, "sizeBytes": item.size}
-        for item in files if not item.is_dir and PurePosixPath(item.path).suffix.lower() in STEP_SUFFIXES
+        for item in files if not item.is_dir and PurePosixPath(item.path).suffix.lower() in MODEL_SUFFIXES
     ]}
 
 
 def model_glb(project: project_service.Project, ref: str, path: str) -> bytes:
-    if PurePosixPath(path).suffix.lower() not in STEP_SUFFIXES:
-        raise errors.BadRequest("Select a STEP or STP file")
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix not in MODEL_SUFFIXES:
+        raise errors.BadRequest("Select a STEP, STP or GLB file")
     root, commit = revision(project, ref)
     source = file_service.read_file_from_commit(root, commit, path)
+    if suffix == GLB_SUFFIX:
+        # Already the viewer's format: served as committed, within the converter's output cap.
+        if source.size > MAX_GLB_BYTES:
+            raise errors.BadRequest("GLB preview is limited to 64 MiB", status_code=413)
+        content = source.content
+        if not content.startswith(b"glTF"):
+            raise errors.BadRequest("This GLB file is not a binary glTF model", status_code=422)
+        return content
     if source.size > MAX_STEP_BYTES:
         raise errors.BadRequest("STEP preview is limited to 32 MiB", status_code=413)
     return convert_step(source.content)

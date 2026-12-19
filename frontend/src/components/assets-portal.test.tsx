@@ -19,13 +19,13 @@ it("previews STEP and GLB files in an output folder through the repository model
     }));
     api.fetchJson.mockResolvedValue({
         commit: sha, outputFolders: { design: "sub/Design-Outputs" },
-        items: [{ path: "sub/Design-Outputs/board.step", name: "board.step", sizeBytes: 10 }],
+        items: [{ path: "sub/Design-Outputs/board.step", name: "board.step", sizeBytes: 10 }, { path: "sub/Design-Outputs/board.glb", name: "board.glb", sizeBytes: 10 }],
     });
     render(<MemoryRouter initialEntries={["/?section=assets"]}><AssetsPortal projectId="p1" commit={sha} /><Location /></MemoryRouter>);
     const step = await screen.findByRole("button", { name: "Preview board.step" });
     const glb = screen.getByRole("button", { name: "Preview board.glb" });
     expect(screen.queryByRole("button", { name: "Preview board.pdf" })).toBeNull();
-    // Not in the listing at this commit, so nothing to convert.
+    // Not in the listing at this commit, so nothing to open.
     expect(screen.queryByRole("button", { name: "Preview other.stp" })).toBeNull();
     fireEvent.click(step);
     expect(screen.getByTestId("location").textContent).toContain("model=sub%2FDesign-Outputs%2Fboard.step");

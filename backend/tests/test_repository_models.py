@@ -28,7 +28,7 @@ class RepositoryModelTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.commit = init_repo(self.root, {
-            "coil/coil.kicad_pro": "{}", "core/part.step": "first STEP", "case.STP": "another STEP", "core/part.shapr": "native source",
+            "coil/coil.kicad_pro": "{}", "core/part.step": "first STEP", "case.STP": "another STEP", "core/part.shapr": "native source", "out/board.glb": "glTF binary",
         })
         self.project = SimpleNamespace(id="p1", path=str(self.root / "coil"))
         patcher = patch.object(models.project_outputs, "repo_context", return_value=(str(self.root), "coil"))
@@ -44,7 +44,7 @@ class RepositoryModelTests(unittest.TestCase):
         self.assertEqual(result["commit"], self.commit)
         # Output trees list paths inside these folders; unset folders are left out.
         self.assertEqual(result["outputFolders"], {"design": "coil/Design-Outputs"})
-        self.assertEqual([x["path"] for x in result["items"]], ["case.STP", "core/part.step"])
+        self.assertEqual([x["path"] for x in result["items"]], ["case.STP", "core/part.step", "out/board.glb"])
         self.assertEqual(result["items"][1]["sizeBytes"], 10)
 
     def test_preview_reads_the_selected_commit_not_working_tree_or_head(self):
@@ -53,6 +53,22 @@ class RepositoryModelTests(unittest.TestCase):
         with patch.object(models, "convert_step", return_value=b"glTF") as convert:
             self.assertEqual(models.model_glb(self.project, self.commit, "core/part.step"), b"glTF")
             convert.assert_called_once_with(b"first STEP")
+
+    def test_glb_is_served_as_committed_without_conversion(self):
+        with patch.object(models, "convert_step") as convert:
+            self.assertEqual(models.model_glb(self.project, self.commit, "out/board.glb"), b"glTF binary")
+            convert.assert_not_called()
+
+    def test_glb_must_be_binary_gltf_within_the_output_cap(self):
+        (self.root / "fake.glb").write_text("not a model")
+        sha = commit_all(self.root, "fake glb")
+        with self.assertRaises(errors.BadRequest) as raised:
+            models.model_glb(self.project, sha, "fake.glb")
+        self.assertEqual(raised.exception.status_code, 422)
+        source = SimpleNamespace(size=models.MAX_GLB_BYTES + 1)
+        with patch.object(models.file_service, "read_file_from_commit", return_value=source), self.assertRaises(errors.BadRequest) as raised:
+            models.model_glb(self.project, self.commit, "out/board.glb")
+        self.assertEqual(raised.exception.status_code, 413)
 
     def test_refuses_missing_revision_unsupported_extension_and_escaping_paths(self):
         with self.assertRaises(errors.NotFound):

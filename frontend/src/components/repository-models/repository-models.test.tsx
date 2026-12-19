@@ -13,7 +13,7 @@ function show(search = "?section=assets", commit: string | null = "a".repeat(40)
 }
 afterEach(() => { cleanup(); forgetServerState([]); vi.resetAllMocks(); });
 
-describe("repository STEP models", () => {
+describe("3D models", () => {
     it("opens a sibling STEP at the listing's immutable commit and keeps unrelated URL state", async () => {
         const sha = "b".repeat(40);
         api.fetchJson.mockResolvedValue({ commit: sha, items: [{ path: "core/body.STP", name: "body.STP", sizeBytes: 123 }] });
@@ -31,7 +31,7 @@ describe("repository STEP models", () => {
     it("shows empty repositories and read failures", async () => {
         api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [] });
         show();
-        expect(await screen.findByText(/No STEP files/)).toBeTruthy();
+        expect(await screen.findByText(/No 3D models/)).toBeTruthy();
         cleanup(); forgetServerState([]);
         api.fetchJson.mockRejectedValue(new Error("Access denied"));
         show();
@@ -52,16 +52,16 @@ describe("repository STEP models", () => {
         const rows = await screen.findAllByRole("button", { name: /^Preview / });
         expect(rows[0]).toHaveAccessibleName("Preview Design-Outputs/3DModel/board.step");
         expect(rows.at(-1)).toHaveAccessibleName("Preview z/last.step");
-        fireEvent.change(screen.getByRole("textbox", { name: "Filter STEP models" }), { target: { value: "PACKAGES3d" } });
+        fireEvent.change(screen.getByRole("textbox", { name: "Filter 3D models" }), { target: { value: "PACKAGES3d" } });
         expect(screen.getAllByRole("button", { name: /^Preview / })).toHaveLength(2);
-        fireEvent.change(screen.getByRole("textbox", { name: "Filter STEP models" }), { target: { value: "nothing" } });
+        fireEvent.change(screen.getByRole("textbox", { name: "Filter 3D models" }), { target: { value: "nothing" } });
         expect(screen.getByText("No matches")).toBeTruthy();
     });
     it("hides the filter for short lists", async () => {
         api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [{ path: "a.step", name: "a.step", sizeBytes: 1 }] });
         show();
         await screen.findByRole("button", { name: "Preview a.step" });
-        expect(screen.queryByRole("textbox", { name: "Filter STEP models" })).toBeNull();
+        expect(screen.queryByRole("textbox", { name: "Filter 3D models" })).toBeNull();
     });
 });
 
@@ -79,25 +79,25 @@ describe("outputModelPath", () => {
     });
 });
 
-describe("GLB outputs", () => {
-    const models = { commit: "f".repeat(40), outputFolders: { design: "sub/Design-Outputs" }, items: [] };
-    it("previews a committed GLB in an output folder without conversion", () => {
-        expect(outputModelPath(models, "design", "3D/board.GLB")).toBe("sub/Design-Outputs/3D/board.GLB");
-        const source = modelSource("p1", models, "sub/Design-Outputs/3D/board.GLB");
-        expect(source?.label).toBe("GLB preview");
-        expect(source?.url).toBe(`/api/projects/p1/download?path=3D%2Fboard.GLB&type=design&inline=true&commit=${"f".repeat(40)}`);
+describe("GLB models", () => {
+    const sha = "f".repeat(40);
+    const models = { commit: sha, outputFolders: { design: "sub/Design-Outputs" },
+        items: [{ path: "sub/Design-Outputs/3D/board.glb", name: "board.glb", sizeBytes: 1 }] };
+    it("previews a listed GLB through the same endpoint as STEP files", () => {
+        expect(outputModelPath(models, "design", "3D/board.glb")).toBe("sub/Design-Outputs/3D/board.glb");
+        expect(modelSource("p1", models, "sub/Design-Outputs/3D/board.glb")?.url)
+            .toBe(`/api/projects/p1/repository-models/preview?commit=${sha}&path=sub%2FDesign-Outputs%2F3D%2Fboard.glb`);
     });
-    it("has no GLB source outside the output folders", () => {
-        expect(outputModelPath(models, "manufacturing", "board.glb")).toBeNull();
+    it("has no source for unlisted models", () => {
+        expect(outputModelPath(models, "design", "other.glb")).toBeNull();
         expect(modelSource("p1", models, "elsewhere/board.glb")).toBeNull();
-        expect(modelSource("p1", models, "sub/Design-Outputs-old/board.glb")).toBeNull();
+        expect(modelSource("p1", models, null)).toBeNull();
     });
-    it("opens a GLB from the URL with the download endpoint", async () => {
+    it("opens a GLB named in the URL", async () => {
         api.fetchJson.mockResolvedValue(models);
         api.fetchApi.mockResolvedValue({ ok: true, blob: async () => new Blob(["glTF"]) });
-        show("?section=assets&model=sub%2FDesign-Outputs%2Fboard.glb");
+        show("?section=assets&model=sub%2FDesign-Outputs%2F3D%2Fboard.glb");
         expect(await screen.findByTestId("model")).toHaveTextContent("board.glb");
-        expect(screen.getByText("GLB preview")).toBeTruthy();
-        expect(api.fetchApi.mock.calls[0][0]).toContain("/download?path=board.glb&type=design");
+        expect(api.fetchApi.mock.calls[0][0]).toContain("/repository-models/preview?");
     });
 });

@@ -57542,7 +57542,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List committed STEP exports in the project's repository",
+        "summary": "List committed STEP and GLB models in the project's repository",
         "tags": [
           "projects"
         ]
@@ -57586,7 +57586,7 @@
             "content": {
               "model/gltf-binary": {}
             },
-            "description": "The STEP export converted to GLB"
+            "description": "The model as GLB: a STEP file converted, a GLB file as committed"
           },
           "422": {
             "content": {
@@ -57599,7 +57599,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Preview one committed STEP export",
+        "summary": "Preview one committed STEP or GLB model",
         "tags": [
           "projects"
         ]

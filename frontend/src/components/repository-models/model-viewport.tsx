@@ -4,9 +4,12 @@ import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+// The scene expects Geometer's STEP conversion, which keeps STEP's Z-up axes.
+// A committed GLB follows glTF and is Y-up: turn it a quarter about X to match.
+const GLTF_Y_UP = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 
 /** Own the viewer and its temporary GLB URL for exactly this preview's lifetime. */
-export function ModelViewport({ blob, name }: { blob: Blob; name: string }) {
+export function ModelViewport({ blob, name, yUp = false }: { blob: Blob; name: string; yUp?: boolean }) {
     const viewer = useRef<PrismSemanticViewerElement>(null);
     const [error, setError] = useState<string | null>(null);
     useEffect(() => {
@@ -24,7 +27,7 @@ export function ModelViewport({ blob, name }: { blob: Blob; name: string }) {
                     schema: "prism.system_scene.a0", assets: [], harnesses: [],
                     occurrences: [{
                         path: "/model", kind: "body", name, worldMatrix: IDENTITY,
-                        model: { glbKey: url, url },
+                        model: { glbKey: url, url, ...(yUp ? { matrixMm: GLTF_Y_UP } : {}) },
                     }],
                 });
                 node.setLabelsVisible(false);
@@ -35,7 +38,7 @@ export function ModelViewport({ blob, name }: { blob: Blob; name: string }) {
             node.removeEventListener("prism-semantic-viewer:error", onError);
             URL.revokeObjectURL(url);
         };
-    }, [blob, name]);
+    }, [blob, name, yUp]);
     return (
         <div className="relative h-full min-h-0" aria-label={`${name} 3D preview`}>
             <prism-semantic-viewer ref={viewer} mode="system" move-allowed="false" active="true"
