@@ -1,3 +1,6 @@
+import type { PresenceAssetType } from "@/features/library-usage/asset-ticks";
+import type { CatalogComponentSummary } from "@/features/library-usage/library-usage-api";
+
 export type ComponentSource = "manual" | "external" | "import";
 export type AvailabilityState = "metadata_only" | "files_partial" | "place_ready";
 export type WorkflowStage = "open" | "in_progress" | "qa_review" | "done" | "released" | "archived";
@@ -363,6 +366,8 @@ export interface ProjectComponentImportProposal {
   }>;
   findings: Array<{ code: string; severity: "warning" | "error"; message: string }>;
   draft?: ImportProposalDraft;
+  /** A candidate's library part and the asset types accepting would add; null for a new part (issue #157). */
+  catalog_match?: (CatalogComponentSummary & { adds: PresenceAssetType[] }) | null;
 }
 
 /** Accept-request metadata: the remediable built-in fields, plus custom field values. */

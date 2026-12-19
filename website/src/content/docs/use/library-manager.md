@@ -131,6 +131,34 @@ imported again. Discovery marks those parts **Retired**.
 Symbols and footprints from a project are not approved library assets just
 because a project uses them. Review each one before you accept it.
 
+Each candidate says what accepting does. **New part** creates a component.
+**Adds 3D** (or another asset type) names the library component with the same
+manufacturer part number: accepting adds only the asset types that component
+lacks, on a new draft revision, and keeps its metadata and its existing symbol
+and footprint. The released revision is served unchanged until the draft is
+released. **In library** means the component already has every asset type the
+candidate offers, so accepting adds nothing.
+
+## Check a part from a project
+
+Select a component in a project's schematic or board viewer. In the
+inspector, **Library & sourcing → Library** shows whether the part is in the
+component library and which of its **Symbol**, **Footprint** and **3D** model
+the released revision has, with the version and any newer draft. Prism matches
+the part by its library stamp, its library symbol name, then its manufacturer
+and manufacturer part number. It reports which files exist, never whether they
+match the project's files.
+
+Designers and administrators can then propose the part:
+
+- **Propose part** when the library does not have it;
+- **Propose missing** when the library part lacks a symbol, footprint or 3D
+  model.
+
+Either one opens an import session in **Import Center**. Nothing changes in
+the library until the candidate is accepted, and the new revision goes through
+review and release like any other change.
+
 A project import keeps the fields that describe the part and leaves out the
 ones that describe one placement: the reference designator, the sheet and
 sheet file, UUIDs, the DNP, BOM and board flags, and the library the schematic

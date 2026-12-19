@@ -1,5 +1,7 @@
 import { fetchJson } from "@/lib/api";
 
+import type { AssetPresence } from "./asset-ticks";
+
 /** How a placement was found: the placed symbol's stamp, or inferred for parts placed before it. */
 export type PlacementBasis = "stamp" | "inferred_metadata" | "identity";
 
@@ -24,6 +26,9 @@ export interface LibraryPlacement {
   name: string;
   manufacturer: string;
   mpn: string;
+  /** What the component's released revision carries; null when the catalog no longer knows it. */
+  assets: AssetPresence | null;
+  draftVersion: number | null;
 }
 
 export interface LibraryUsageScan {
@@ -98,4 +103,55 @@ export function versionLabel(item: LibraryPlacement): string {
 export function referencesLabel(references: string[], shown = 3): string {
   const head = references.slice(0, shown).join(", ");
   return references.length > shown ? `${head} +${references.length - shown}` : head;
+}
+
+/** A catalog component as the presence check describes it: its released revision, any newer draft, and what it carries. */
+export interface CatalogComponentSummary {
+  componentId: string;
+  name: string;
+  manufacturer: string;
+  mpn: string;
+  active: boolean;
+  releasedRevisionId: string;
+  releasedVersion: number | null;
+  draftRevisionId: string;
+  draftVersion: number | null;
+  /** `draft` when the component never released, so the assets describe its draft. */
+  assetsFrom: "released" | "draft";
+  assets: AssetPresence;
+}
+
+export interface CatalogPresenceItem {
+  reference: string;
+  basis: PlacementBasis | "";
+  placedRevisionId: string;
+  /** Null when no catalog component matches the part. */
+  component: CatalogComponentSummary | null;
+}
+
+export interface CatalogPresence {
+  commit: string;
+  items: CatalogPresenceItem[];
+}
+
+export const catalogPresenceKey = (projectId: string, commit: string | null, reference: string) =>
+  ["project", projectId, "catalog-presence", commit, reference] as const;
+
+/** `POST /api/projects/{id}/catalog-presence`: whether each part is in the catalog now, and with which assets. */
+export function getCatalogPresence(projectId: string, commit: string | null, references: string[], signal?: AbortSignal) {
+  return fetchJson<CatalogPresence>(
+    `/api/projects/${encodeURIComponent(projectId)}/catalog-presence`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ commit, references }),
+      signal,
+    },
+    "Could not look the part up in the library",
+  );
+}
+
+/** The Library Manager page of a catalog component. */
+export function libraryComponentHref(componentId: string): string {
+  return `/?section=library-manager&libraryView=catalog&component=${encodeURIComponent(componentId)}`;
 }

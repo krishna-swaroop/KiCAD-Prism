@@ -10,7 +10,6 @@ import {
     FolderTree,
     ExternalLink,
     LibraryBig,
-    LoaderCircle,
     Network,
     Route,
     Waypoints,
@@ -19,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { CatalogPresenceRow } from "@/features/library-usage/catalog-presence-row";
 import { SelectionSupplyRow } from "@/features/supply/selection-supply-row";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -59,6 +59,8 @@ interface SelectionInspectorProps {
     onImportComponent?: () => void;
     canImportComponent?: boolean;
     importingComponent?: boolean;
+    /** Where the selected part is looked up in the component library (issue #157). */
+    catalogPresence?: { projectId: string; commit: string | null };
     /** Who is looking, when Supply may be shown for the selected component (the viewer is at the head of the project). */
     supplyUser?: User | null;
     /** Matching schematic label instances for net / global-label selections. */
@@ -439,30 +441,6 @@ function HighlightsOnlyInspector({ embedded, onOpenChange, footer, children }: {
     );
 }
 
-function LibraryImportRow({ onImport, disabled, loading }: {
-    onImport: () => void;
-    disabled: boolean;
-    loading: boolean;
-}) {
-    return (
-        <div className="flex items-start gap-2.5 border-b py-2 last:border-b-0">
-            <div className="mt-0.5 border bg-muted/40 p-1.5">
-                <LibraryBig className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <div className="min-w-0 flex-1">
-                <span className="text-sm font-medium">Library Manager</span>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Stage this component's symbol, footprint, 3D model, and project metadata for review.
-                </p>
-                <Button className="mt-2" size="sm" variant="outline" onClick={onImport} disabled={disabled || loading}>
-                    {loading && <LoaderCircle className="mr-2 h-3.5 w-3.5 animate-spin" />}
-                    {loading ? "Staging…" : "Import into Library"}
-                </Button>
-            </div>
-        </div>
-    );
-}
-
 export function SelectionInspector({
     open,
     selection,
@@ -473,6 +451,7 @@ export function SelectionInspector({
     onImportComponent,
     canImportComponent = false,
     importingComponent = false,
+    catalogPresence,
     supplyUser = null,
     labelInstances = [],
     onNavigateLabelInstance,
@@ -692,11 +671,14 @@ export function SelectionInspector({
                             <Separator />
                             <CollapsibleSection title="Library & sourcing">
                                 <div className="border bg-card/40 px-3">
-                                    {onImportComponent ? (
-                                        <LibraryImportRow
-                                            onImport={onImportComponent}
-                                            disabled={!canImportComponent}
-                                            loading={importingComponent}
+                                    {onImportComponent && catalogPresence && component ? (
+                                        <CatalogPresenceRow
+                                            projectId={catalogPresence.projectId}
+                                            commit={catalogPresence.commit}
+                                            reference={component.reference}
+                                            canPropose={canImportComponent}
+                                            proposing={importingComponent}
+                                            onPropose={onImportComponent}
                                         />
                                     ) : (
                                         <IntegrationRow icon={LibraryBig} title="Library Manager" description="Open the selected symbol, footprint, and project overrides." />
