@@ -380,6 +380,7 @@ class ImportProposal(BaseModel):
     status: str
     accepted_component_id: str
     draft: dict[str, Any]
+    catalog_match: dict[str, Any] | None = None
     created_at: str
     updated_at: str
 

@@ -9,7 +9,6 @@ from typing import Any, Iterable
 
 from app.services.catalog.field_rules import blocking_import_findings
 from app.services.catalog.normalization import (
-    json_loads as _json_loads,
     sha256_file as _sha256_file,
 )
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
@@ -216,39 +215,6 @@ class CatalogProjectImportAssets:
         if blocking:
             raise ValueError("Resolve blocking import findings before accepting this proposal")
         return selected_by_type
-
-    def revision_matches_import(
-        self,
-        conn: Any,
-        revision: dict[str, Any],
-        metadata: dict[str, Any],
-        selected_assets: dict[str, list[dict[str, Any]]],
-    ) -> bool:
-        metadata_fields = IMPORT_UNCHANGED_METADATA_FIELDS
-        if any(str(revision.get(field) or "") != str(metadata.get(field) or "") for field in metadata_fields):
-            return False
-        if _json_loads(revision.get("extra_fields"), {}) != metadata.get("extra_fields", {}):
-            return False
-        current_assets = {
-            (
-                str(asset["asset_type"]),
-                str(asset["sha256"]),
-                str(asset["target_library"]),
-                str(asset["target_name"]),
-            )
-            for asset in self._revision_kernel.load_assets_for_revision(conn, str(revision["id"]))
-        }
-        incoming_assets = {
-            (
-                str(asset_type),
-                str(candidate.get("sha256") or ""),
-                str(candidate.get("target_library") or "Prism_Imported"),
-                str(candidate.get("target_name") or Path(str(candidate.get("filename") or "asset")).stem),
-            )
-            for asset_type, candidates in selected_assets.items()
-            for candidate in candidates
-        }
-        return incoming_assets.issubset(current_assets)
 
     @staticmethod
     def validate_project_import_asset_paths(

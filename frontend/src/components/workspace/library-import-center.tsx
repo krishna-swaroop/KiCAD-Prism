@@ -24,6 +24,7 @@ import { useImportCustomFields } from "./library-import-custom-fields";
 import { LibraryFolderDiscoveryDialog } from "./library-folder-discovery-dialog";
 import { isAbortError } from "@/lib/jobs";
 import { useImportSessionProposals } from "./library-import-session-proposals";
+import { ProposalCatalogMatch } from "./library-import-catalog-match";
 import {
   completeFolderSnapshot,
   createFolderSnapshot,
@@ -612,7 +613,7 @@ export function LibraryImportCenter({ projects, user, initialSessionId }: Librar
                   <article key={proposal.id} className="border bg-card px-3 py-2">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2"><h3 className="font-mono text-sm font-semibold">{(metadata.references || [proposal.reference]).join(", ")}</h3><Badge variant="outline">{proposal.status}</Badge>{blocking > 0 && <Badge variant="destructive">{blocking} blocking</Badge>}</div>
+                        <div className="flex flex-wrap items-center gap-2"><h3 className="font-mono text-sm font-semibold">{(metadata.references || [proposal.reference]).join(", ")}</h3><Badge variant="outline">{proposal.status}</Badge>{blocking > 0 && <Badge variant="destructive">{blocking} blocking</Badge>}<ProposalCatalogMatch proposal={proposal} /></div>
                         <p className="mt-1 truncate text-sm">{metadata.value || "—"} · {metadata.manufacturer_part_number || "—"}</p>
                         <p className="truncate text-xs text-muted-foreground">{metadata.manufacturer || "—"} · {metadata.footprint || "—"} · {proposal.assets.length} assets · {proposal.provenance.length} usages</p>
                         {proposal.findings.length > 0 && (

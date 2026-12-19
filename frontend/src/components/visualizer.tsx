@@ -454,6 +454,8 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         }
     }, [commit, componentImportPending, globalSelection, projectId]);
 
+    const catalogPresence = useMemo(() => ({ projectId, commit: commit || null }), [commit, projectId]);
+
     const appendCommit = useCallback((url: string) => {
         if (!commit) return url;
         return `${url}${url.includes("?") ? "&" : "?"}commit=${encodeURIComponent(commit)}`;
@@ -1652,6 +1654,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                                 onClear={clearSelectionAndHighlights}
                                 onImportComponent={globalSelection?.kind === "net" ? undefined : handleImportSelectedComponent}
                                 canImportComponent={canImportLibraryComponent}
+                                catalogPresence={catalogPresence}
                                 importingComponent={componentImportPending}
                                 supplyUser={supplyAtHead ? (user ?? null) : null}
                                 labelInstances={labelInstances}

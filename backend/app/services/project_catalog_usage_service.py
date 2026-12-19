@@ -23,6 +23,7 @@ import logging
 from typing import Any, Mapping
 
 from app.services import project_revision
+from app.services.catalog.catalog_presence import component_summaries
 from app.services.catalog.placement_stamp import PlacedSymbol, read_stamp
 from app.services.catalog.project_placements import CatalogProjectPlacements
 
@@ -153,6 +154,11 @@ def report(project_id: str, commit: str = "") -> dict[str, Any]:
     service = _catalog()
     with service.connection() as conn:
         result = CatalogProjectPlacements.report(conn, project_id, resolved)
+        summaries = component_summaries(conn, [item["componentId"] for item in result["items"]])
+        for item in result["items"]:
+            summary = summaries.get(item["componentId"])
+            item["assets"] = summary["assets"] if summary else None
+            item["draftVersion"] = summary["draftVersion"] if summary else None
         latest = CatalogProjectPlacements.scan_row(conn, project_id)
         conn.rollback()
     if not result.get("scan"):
@@ -161,6 +167,43 @@ def report(project_id: str, commit: str = "") -> dict[str, Any]:
         consumer.bundle_read("CATALOG_IMPORT", project_id, resolved, [OCCURRENCES_MEMBER])
     result["latestScannedCommit"] = str(latest["source_revision"]) if latest else ""
     return result
+
+
+def presence(project_id: str, references: list[str], commit: str = "") -> dict[str, Any]:
+    """The catalog match of each named reference at ``commit`` (``HEAD`` by default), resolved now (issue #157).
+
+    Unlike ``report`` this needs no scan: the commit's symbols are read from
+    the design bundle and resolved against the catalog as it is at this
+    moment, so a part released a minute ago shows. Each reference gets its
+    component summary (``catalog_presence.component_summaries``), or ``None``
+    when no catalog component matches it.
+    """
+    location = project_revision.locate_id(project_id)
+    resolved = project_revision.resolve_commit(location, commit or "HEAD")
+    wanted = {reference for reference in references if reference}
+    symbols = [
+        symbol for symbol in read_commit_symbols(location, resolved, project_id=project_id)
+        if wanted.intersection(symbol.references)
+    ]
+    service = _catalog()
+    with service.connection() as conn:
+        rows, _counts = CatalogProjectPlacements.resolve(conn, symbols)
+        summaries = component_summaries(conn, [row["component_id"] for row in rows])
+        conn.rollback()
+    by_reference: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        for reference in row["references"]:
+            by_reference[reference] = row
+    items = []
+    for reference in sorted(wanted):
+        row = by_reference.get(reference)
+        items.append({
+            "reference": reference,
+            "basis": row["basis"] if row else "",
+            "placedRevisionId": row["catalog_revision_id"] if row else "",
+            "component": summaries.get(row["component_id"]) if row else None,
+        })
+    return {"commit": resolved, "items": items}
 
 
 def start_scan(project_id: str, commit: str = "", *, requested_by: str = "", force: bool = False) -> dict[str, Any]:
@@ -197,6 +240,7 @@ __all__ = [
     "JOB_TYPE",
     "OCCURRENCES_MEMBER",
     "placed_symbols_from_occurrences",
+    "presence",
     "project_synced",
     "read_commit_symbols",
     "report",
