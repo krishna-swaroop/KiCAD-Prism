@@ -45,4 +45,22 @@ describe("repository STEP models", () => {
         expect(await screen.findByRole("alert")).toHaveTextContent("could not be converted");
         expect(screen.queryByTestId("model")).toBeNull();
     });
+    it("sorts by path and filters by name or folder once the list is long", async () => {
+        const paths = ["z/last.step", "Design-Outputs/3DModel/board.step", "packages3D/a.stp", "packages3D/b.step", "lib/c.step", "lib/d.step"];
+        api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: paths.map((path) => ({ path, name: path.split("/").pop(), sizeBytes: 1 })) });
+        show();
+        const rows = await screen.findAllByRole("button", { name: /^Preview / });
+        expect(rows[0]).toHaveAccessibleName("Preview Design-Outputs/3DModel/board.step");
+        expect(rows.at(-1)).toHaveAccessibleName("Preview z/last.step");
+        fireEvent.change(screen.getByRole("textbox", { name: "Filter STEP models" }), { target: { value: "PACKAGES3d" } });
+        expect(screen.getAllByRole("button", { name: /^Preview / })).toHaveLength(2);
+        fireEvent.change(screen.getByRole("textbox", { name: "Filter STEP models" }), { target: { value: "nothing" } });
+        expect(screen.getByText("No matches")).toBeTruthy();
+    });
+    it("hides the filter for short lists", async () => {
+        api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [{ path: "a.step", name: "a.step", sizeBytes: 1 }] });
+        show();
+        await screen.findByRole("button", { name: "Preview a.step" });
+        expect(screen.queryByRole("textbox", { name: "Filter STEP models" })).toBeNull();
+    });
 });

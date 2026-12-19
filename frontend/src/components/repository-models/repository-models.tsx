@@ -1,6 +1,8 @@
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, RefreshCw } from "lucide-react";
+import { Box, Eye, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/file-utils";
@@ -36,12 +38,27 @@ function Preview({ projectId, commit, file, onClose }: {
     );
 }
 
+const FILTER_FROM = 6;
+
+function folderOf(path: string) {
+    const slash = path.lastIndexOf("/");
+    return slash < 0 ? "" : path.slice(0, slash);
+}
+
 /** Repository-wide, so core/ exports next to a coil/ KiCad subproject are discoverable. */
 export function RepositoryModels({ projectId, commit }: { projectId: string; commit?: string | null }) {
     const [search, setSearch] = useSearchParams();
+    const [filter, setFilter] = useState("");
     const models = useServerState(["repository-models", projectId, commit ?? "HEAD"], (signal) =>
         fetchJson<Models>(`/api/projects/${projectId}/repository-models${commit ? `?commit=${encodeURIComponent(commit)}` : ""}`, { signal }));
-    const selected = models.data?.items.find((file) => file.path === search.get("model"));
+    const items = useMemo(
+        () => [...(models.data?.items ?? [])].sort((a, b) => a.path.localeCompare(b.path)),
+        [models.data],
+    );
+    const needle = filter.trim().toLowerCase();
+    const shown = needle ? items.filter((file) => file.path.toLowerCase().includes(needle)) : items;
+    const totalSize = items.reduce((sum, file) => sum + file.sizeBytes, 0);
+    const selected = items.find((file) => file.path === search.get("model"));
     const select = (path: string | null) => setSearch((current) => {
         const next = new URLSearchParams(current);
         if (path) next.set("model", path);
@@ -50,25 +67,47 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
     });
     return (
         <section className="space-y-4 lg:col-span-2" aria-label="Repository STEP models">
-            <div className="flex items-center justify-between">
-                <h3 className="text-lg font-semibold">Repository STEP models</h3>
-                <Button size="sm" variant="ghost" aria-label="Refresh STEP models" onClick={() => void models.refresh()}>
-                    <RefreshCw className="h-4 w-4" />
-                </Button>
+            <div className="flex items-center justify-between gap-4">
+                <h3 className="text-lg font-semibold">Repository STEP Models</h3>
+                <div className="flex items-center gap-2">
+                    {items.length >= FILTER_FROM && (
+                        <div className="relative">
+                            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                            <Input value={filter} onChange={(event) => setFilter(event.target.value)}
+                                placeholder="Filter" aria-label="Filter STEP models" className="h-8 w-48 pl-7 text-xs" />
+                        </div>
+                    )}
+                    {models.data && <span className="text-xs text-muted-foreground">{formatBytes(totalSize)} total</span>}
+                </div>
             </div>
-            {models.loading && <p role="status" className="text-sm">Finding STEP files…</p>}
-            {models.error && <p role="alert" className="text-sm text-destructive">{models.error.message}</p>}
-            {models.data && models.data.items.length === 0 && <p className="text-sm text-muted-foreground">No STEP files</p>}
-            <div className="max-h-96 overflow-auto">
-                {models.data?.items.map((file) => (
-                    <div key={file.path} className="flex items-center justify-between gap-3 border-b py-2 text-sm">
-                        <span className="truncate font-mono" title={file.path}>{file.path}</span>
-                        <span className="ml-auto shrink-0 text-muted-foreground">{formatBytes(file.sizeBytes)}</span>
-                        <Button size="sm" variant="ghost" aria-label={`Preview ${file.path}`} onClick={() => select(file.path)}>
-                            <Box className="mr-2 h-4 w-4" />Preview
-                        </Button>
-                    </div>
-                ))}
+            <div className="border rounded-lg p-4 max-h-[600px] overflow-y-auto">
+                {models.loading && <p role="status" className="text-sm text-muted-foreground text-center py-8">Finding STEP files…</p>}
+                {models.error && <p role="alert" className="text-sm text-destructive text-center py-8">{models.error.message}</p>}
+                {models.data && shown.length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-8">{items.length ? "No matches" : "No STEP files"}</p>
+                )}
+                <div className="space-y-1">
+                    {shown.map((file) => {
+                        const folder = folderOf(file.path);
+                        return (
+                            <div key={file.path} className="flex items-center gap-2 p-2 rounded-md hover:bg-muted/50 transition-colors">
+                                <Box className="h-4 w-4 text-primary flex-shrink-0" />
+                                <div className="flex-1 min-w-0 flex items-center justify-between gap-4">
+                                    <div className="min-w-0">
+                                        <p className="text-sm font-medium truncate" title={file.path}>{file.name}</p>
+                                        <p className="text-xs text-muted-foreground truncate">
+                                            {folder && <span className="font-mono">{folder}/ · </span>}{formatBytes(file.sizeBytes)}
+                                        </p>
+                                    </div>
+                                    <Button size="sm" variant="ghost" className="flex-shrink-0" title="Preview"
+                                        aria-label={`Preview ${file.path}`} onClick={() => select(file.path)}>
+                                        <Eye className="h-4 w-4" />
+                                    </Button>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
             </div>
             {selected && models.data && <Preview key={`${models.data.commit}:${selected.path}`} projectId={projectId}
                 commit={models.data.commit} file={selected} onClose={() => select(null)} />}
