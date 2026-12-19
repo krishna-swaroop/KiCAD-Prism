@@ -54,7 +54,7 @@ const IDENTITY_WIDTH = 330;
 const GRID_ROW_HEIGHT = 36;
 const GRID_OVERSCAN = 8;
 const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open", in_progress: "In progress", qa_review: "Awaiting QA", done: "Approved",
+  open: "Open", in_progress: "In progress", qa_review: "QA review", done: "Approved",
   released: "Released", archived: "Archived",
 };
 const AVAILABILITY_LABELS: Record<string, string> = { metadata_only: "Metadata only", files_partial: "Files partial", place_ready: "CAD complete" };
@@ -263,7 +263,7 @@ function BatchReviewDialog({
   const allSelected = valid.length > 0 && selectedIds.length === valid.length;
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="flex max-h-[88vh] max-w-4xl flex-col overflow-hidden">
-      <DialogHeader><DialogTitle>Review metadata changes</DialogTitle><DialogDescription>One metadata revision per component, into Awaiting QA.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Review metadata changes</DialogTitle><DialogDescription>One metadata revision per component, into QA review.</DialogDescription></DialogHeader>
       {!batch ? <div className="space-y-4">
         <div className="border bg-muted/20 p-3 text-sm"><span className="font-medium">{localCount} components</span> have staged spreadsheet changes.</div>
         <label className="space-y-1 text-xs"><span className="font-medium">Required change summary</span><Input value={summary} onChange={(event) => onSummaryChange(event.target.value)} placeholder="Correct sourcing and engineering metadata" /></label>
@@ -564,7 +564,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
       setBatch(completed);
       resetStaged((current) => Object.fromEntries(Object.entries(current).filter(([componentId]) => !appliedComponents.has(componentId))));
       void refreshGrid();
-      toast.success(`${appliedComponents.size} component revisions moved to Awaiting QA`);
+      toast.success(`${appliedComponents.size} component revisions moved to QA review`);
     } catch (error) {
       if (!signal.aborted) toast.error(error instanceof Error ? error.message : "Failed to apply metadata batch");
     } finally {

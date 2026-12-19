@@ -45,8 +45,10 @@ from app.core.config import settings
 from app.core.links import parse_resource_uri
 from app.core.security import AuthenticatedUser, get_current_user
 from app.core.session import SESSION_COOKIE_NAME
+# First: importing ``tools`` registers every tool in its order (tools/list
+# follows it). A tool module imported before it would register its tools first.
+from app.services.mcp import tools as _tools  # noqa: F401
 from app.services.mcp import audit, governance, invoke, registry, tools_compare
-from app.services.mcp import tools as _tools  # noqa: F401 - importing it registers every tool
 
 router = APIRouter()
 

@@ -22,6 +22,7 @@ import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.core import errors  # noqa: E402
 from app.services.catalog import placement_payloads  # noqa: E402
 from app.services.catalog.preview_files import read_preview  # noqa: E402
 from app.services.catalog.asset_imports import CatalogAssetImports  # noqa: E402
@@ -971,6 +972,20 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(len(approvals), 1)
         self.assertEqual(len(transitions_to_done), 1)
         self.assertTrue(self.service.verify_component_audit_chain(component["id"])["valid"])
+
+    def test_the_role_is_checked_against_the_stage_read_under_the_lock(self) -> None:
+        # The route used to check the role on a stage read before the lock. A
+        # designer's "done" request then reached the service after the part went
+        # back to review, and the service approved it.
+        component = self._component("role-" + uuid.uuid4().hex[:8])
+        self.service.set_release_status(component["id"], "in_progress", actor="author@example.com")
+        self.service.set_release_status(component["id"], "qa_review", actor="author@example.com")
+
+        with self.assertRaises(errors.Forbidden):
+            self.service.set_release_status(
+                component["id"], "done", actor="designer@example.com", actor_role="designer"
+            )
+        self.assertEqual(self.service.get_component(component["id"])["workflow_stage"], "qa_review")
 
     def test_assets_release_evidence_and_diff_scope_round_trip(self) -> None:
         self._install_deterministic_preview_renderer()

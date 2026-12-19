@@ -133,6 +133,18 @@ class AssetContentRoutes(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "private, max-age=300")
         self.assertIn("R_Small.kicad_sym", response.headers["content-disposition"])
 
+    def test_a_non_ascii_asset_name_downloads(self) -> None:
+        # Headers are Latin-1: the name used to go in raw, and "Ω" raised a 500.
+        resolved = (self.asset, "application/x-kicad-symbol", "Filtro_Ω.kicad_sym")
+        with patch.object(
+            catalog_admin.catalog_service, "catalog_asset_source", return_value=resolved
+        ):
+            response = catalog_admin.get_catalog_asset_content("asset-1", user=self.user)
+        self.assertEqual(
+            response.headers["content-disposition"],
+            "inline; filename=\"Filtro_?.kicad_sym\"; filename*=UTF-8''Filtro_%CE%A9.kicad_sym",
+        )
+
     def test_admin_route_404s_for_an_unknown_asset(self) -> None:
         with patch.object(
             catalog_admin.catalog_service, "catalog_asset_source", return_value=None

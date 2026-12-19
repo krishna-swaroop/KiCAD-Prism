@@ -134,7 +134,7 @@ it over the page, or select the button at its foot to keep it open there.
 | **Visualizers** | Schematic, PCB, 3D, BOM, Stackup and Assembly Assistant; see [View a design](/KiCAD-Prism/use/viewing-designs/) |
 | **Workflows** | The **Design Outputs**, **Manufacturing Outputs** and **3D Renders** jobs, run from the project's KiCad jobset, with their live log |
 | **Release Studio** | Builds and sign-off of a release; see [Release Studio](/KiCAD-Prism/use/release-studio/) |
-| **Assets Portal** | Files the workflow jobs produced |
+| **Assets Portal** | Files the workflow jobs produced and committed 3D models |
 | **Documentation** | Markdown and other documents from the project's documentation folder |
 
 <video autoplay loop muted playsinline poster="/KiCAD-Prism/media/project-tour-poster.jpg">
@@ -231,3 +231,26 @@ the design data Prism keeps for each revision. See
 **⋯ → Open in KiCad** in the project header opens the project in desktop
 KiCad on your computer. It needs the Prism agent installed on that computer;
 without it, nothing happens.
+
+
+## Preview 3D models
+
+In Assets Portal, **3D Models** lists every `.step`, `.stp` and `.glb` file
+committed anywhere in the project's repository, including mechanical folders
+next to its KiCad subfolder. Each entry shows its folder and size, and the list
+can be filtered by name or folder. Select the eye icon to rotate, zoom and fit
+a model in the existing 3D viewer. STEP and GLB files in **Design Outputs** and
+**Manufacturing Outputs** have the same eye icon. The preview names the exact
+commit it reads. To share that revision, open the commit first, then copy the
+preview's URL.
+
+Keep the original CAD source and commit a STEP export when it changes. Native
+Shapr3D, FreeCAD and SolidWorks files are not converted by this viewer. A
+repository must still contain a KiCad project to be imported; this does not add
+mechanical-only repository import, model editing or mechanical base/head diffs.
+
+STEP input is limited to 32 MiB and conversion to 30 seconds and 64 MiB of
+output. GLB files are shown as committed, up to 64 MiB.
+On Linux the converter and its children also have a 2 GiB address-space limit.
+Invalid or over-limit models show an error instead of opening a blank preview.
+No extra package, service or administrator configuration is required.
