@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from app.core.policy import supply_enabled
 from app.core.roles import SUPPLY_READ_ROLES
 from app.api import remote_provider_models as models
-from app.api._helpers import preview_file_response
+from app.api._helpers import attachment_disposition, preview_file_response
 from app.core.errors import value_errors_as
 from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
 from app.services import provider_auth_service, provider_revisions
@@ -543,7 +543,7 @@ async def download_asset(
         raise HTTPException(status_code=404, detail="Asset not found")
 
     headers = {
-        "Content-Disposition": f'attachment; filename="{asset["name"]}"',
+        "Content-Disposition": attachment_disposition(str(asset["name"])),
         "Content-Length": str(asset["size_bytes"]),
     }
     return Response(
@@ -590,7 +590,7 @@ async def get_asset_content(
         media_type=content_type,
         headers={
             "Cache-Control": "private, max-age=300",
-            "Content-Disposition": f'inline; filename="{filename}"',
+            "Content-Disposition": attachment_disposition(filename, disposition="inline"),
         },
     )
 
