@@ -32,7 +32,7 @@ EVERYTHING = (".github/*", ".python-version", ".node-version", "scripts/ci_chang
 
 OWN: dict[str, tuple[str, ...]] = {
     "backend": ("backend/*", "requirements/*", "requirements.txt", "fixtures/*",
-                "deploy/release/*", "sdk/*", "examples/*"),
+                "deploy/release/*", "sdk/*"),
     "frontend": ("frontend/*", "backend/tests/fixtures/*", "scripts/check-embedded-wasm.mjs",
                  "scripts/build-ecad-viewer.sh"),
     "viewer": ("kicad-prism-viewer/*", "frontend/public/prism-semantic-viewer.js", "frontend/index.html",
@@ -50,7 +50,7 @@ OWN: dict[str, tuple[str, ...]] = {
         "native/Cargo.lock",
         "native/rust-toolchain.toml",
     ),
-    "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example", "loadtest/*"),
+    "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example"),
     "deps": ("*package.json", "*package-lock.json", "requirements/*", "backend/Dockerfile",
              "scripts/verify_dependency_identity.py"),
     # A docker build of the backend image only when its build definition or sim-engines lock changes.

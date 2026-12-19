@@ -63,13 +63,13 @@ Deliveries follow [Standard Webhooks](https://www.standardwebhooks.com/). Each c
 
 The HMAC key is the secret after its `whsec_` prefix, base64-decoded. Check the signature against the raw body bytes, before you parse the JSON, and reject a timestamp that is more than a few minutes old.
 
-The repository's `examples/webhooks/verify_prism_webhook.py` does this with the standard library only. Its `verify(secret, headers, body)` returns the parsed event, or raises `ValueError` when the delivery isn't authentic or is too old.
+The repository's `sdk/examples/webhooks/verify_prism_webhook.py` does this with the standard library only. Its `verify(secret, headers, body)` returns the parsed event, or raises `ValueError` when the delivery isn't authentic or is too old.
 
 ## Example: a receiver
 
 Run the example as a receiver on your machine:
 
-1. Copy `examples/webhooks/verify_prism_webhook.py` from the Prism repository.
+1. Copy `sdk/examples/webhooks/verify_prism_webhook.py` from the Prism repository.
 2. Set the webhook's secret:
 
    ```bash

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Mint a long-lived KiCad-provider access token for remote-panel load tests.
-# Writes credentials to loadtest/.env.loadtest (gitignored).
+# Writes credentials to deploy/loadtest/.env.loadtest (gitignored).
 #
 # Uses provider_auth_service.issue_token inside the running backend container —
 # same token shape KiCad gets after REMOTE_LOGIN (scope remote_symbols.read).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${ROOT}/loadtest/.env.loadtest"
+OUT="${ROOT}/deploy/loadtest/.env.loadtest"
 CONTAINER="${PRISM_BACKEND_CONTAINER:-kicad-prism-backend}"
 TTL_SECONDS="${PRISM_LOADTEST_TOKEN_TTL_SECONDS:-7200}"
 
@@ -16,7 +16,7 @@ if ! docker inspect "$CONTAINER" >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "${ROOT}/loadtest"
+mkdir -p "${ROOT}/deploy/loadtest"
 
 echo "Minting remote_symbols.read access token in ${CONTAINER} (ttl=${TTL_SECONDS}s)..."
 
@@ -66,4 +66,4 @@ fi
 
 COUNT="$(python3 -c 'import json; print(len(json.load(open("/tmp/prism-loadtest-categories.json")).get("categories") or []))')"
 echo "Auth OK — ${COUNT} categories visible."
-echo "Ready. Run: docker compose -f docker-compose.loadtest.yml up --build --abort-on-container-exit"
+echo "Ready. Run: docker compose -f deploy/loadtest/docker-compose.loadtest.yml up --build --abort-on-container-exit"

@@ -286,7 +286,7 @@ Every path the ADR names, where it really is. "ref-only" and "new" entries are w
 |---|---|---|---|
 | §9.1 | prism-projections/src/lib.rs | native/src/rs/prism-projections/src/lib.rs | path is relative to native/src/rs; owner changes to F2 (see sharedFiles) |
 | §9.1 | backend/app/core/config.py | backend/app/core/config.py | Settings also inherits backend/app/core/pipeline_config.py (config.py:36); 1071 of 1,200 lines used |
-| §9.1 | docker-compose.yml and backend/Dockerfile | docker-compose.yml, docker-compose.loadtest.yml, docker-compose.proxy.yml, docker-compose.local-kicad-monkey.yml, deploy/release/compose.yml, backend/Dockerfile, frontend/Dockerfile, .dockerignore | five compose files and three image files |
+| §9.1 | docker-compose.yml and backend/Dockerfile | docker-compose.yml, deploy/loadtest/docker-compose.loadtest.yml, docker-compose.proxy.yml, deploy/docker-compose.local-kicad-monkey.yml, deploy/release/compose.yml, backend/Dockerfile, frontend/Dockerfile, .dockerignore | five compose files and three image files |
 | §9.1 | .github/workflows/* | .github/workflows/dev-quality-gate.yml, docker-publish.yml, build-plugin.yml | plus scripts/ci_changes.py, which decides which jobs a PR runs |
 | §9.3 | native/src/tsp/prism/ | native/src/tsp/prism/ (moved from the staging dir by the W0 move) |  |
 | §9.4 F0 | native/LICENSES.md | native/LICENSES.md, landing after F1 | native/ must not exist before `git subtree add --prefix=native` |
@@ -718,8 +718,8 @@ Every path a WP may edit in its wave, from `ownership.json` `/workPackages`. "AD
 | `CONTRIBUTING.md` | dev | the native check suite |
 | `backend/Dockerfile` | dev | the native/ workspace with cached dependency layers; prism-kicad on PATH |
 | `deploy/release/compose.yml` | dev | the release stack (env forwarding is tested against it) |
-| `docker-compose.loadtest.yml` | dev |  |
-| `docker-compose.local-kicad-monkey.yml` | dev |  |
+| `deploy/loadtest/docker-compose.loadtest.yml` | dev |  |
+| `deploy/docker-compose.local-kicad-monkey.yml` | dev |  |
 | `docker-compose.proxy.yml` | dev |  |
 | `docker-compose.yml` | dev |  |
 | `docs/DEPENDENCIES.md` | dev | the Rust toolchain and image |
@@ -1107,7 +1107,7 @@ System Builder was removed on 2026-10-23 (archive tag `archive/system-builder-v2
 | `backend/app/services/catalog/module_interface.py` | dev | blocked: open question |
 | `backend/app/services/kicad_monkey_design_adapter.py` | dev |  |
 | `backend/design-compare-parser/**` | dev | moved here from C2 |
-| `docker-compose.local-kicad-monkey.yml` | dev |  |
+| `deploy/docker-compose.local-kicad-monkey.yml` | dev |  |
 | `docs/DEPENDENCIES.md` | dev |  |
 | `kicad-prism-viewer/README.md` | dev |  |
 | `kicad-prism-viewer/docs/**` | dev |  |
