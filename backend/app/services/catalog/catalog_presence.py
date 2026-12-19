@@ -101,7 +101,9 @@ def proposal_catalog_match(conn: Any, proposal: dict[str, Any]) -> dict[str, Any
     the proposal's asset types the component's current revision lacks: the
     only ones acceptance links (``project_import_acceptance``).
     """
-    metadata = dict(proposal.get("metadata") or {})
+    draft = dict(proposal.get("draft") or {})
+    # A reviewer's saved edits win, as they will when the proposal is accepted.
+    metadata = {**dict(proposal.get("metadata") or {}), **dict(draft.get("metadata_overrides") or {})}
     identity = ComponentIdentity.for_part(metadata.get("manufacturer"), metadata.get("manufacturer_part_number"))
     holder = find_identity_holder(conn, identity) if identity else None
     if not holder:
@@ -113,6 +115,7 @@ def proposal_catalog_match(conn: Any, proposal: dict[str, Any]) -> dict[str, Any
     head_id = str(holder["current_revision_id"] or "")
     have = asset_types_by_revision(conn, [head_id]).get(head_id, set())
     offered = {str(asset.get("asset_type") or "") for asset in proposal.get("assets") or []}
+    offered.update(str(asset_type) for asset_type in dict(draft.get("asset_links") or {}))
     adds = [asset_type for asset_type in PRESENCE_ASSET_TYPES if asset_type in offered and asset_type not in have]
     return {**summary, "adds": adds}
 

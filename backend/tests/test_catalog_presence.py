@@ -157,6 +157,25 @@ class CatalogPresenceTests(unittest.TestCase):
         self.assertEqual(match["componentId"], str(released["id"]))
         self.assertEqual(match["adds"], ["3dmodel"])
 
+    def test_a_reviewer_supplied_part_number_finds_the_catalog_part(self) -> None:
+        released = self._released_component()
+        proposal = self._proposal()
+        session_id = str(proposal["session_id"])
+        with self.service.connection() as conn:
+            conn.execute(
+                "UPDATE project_component_import_proposals SET metadata_json = %s WHERE id = %s",
+                ('{"manufacturer": "%s", "manufacturer_part_number": ""}' % MANUFACTURER, str(proposal["id"])),
+            )
+            conn.commit()
+        self.assertIsNone(self.service.list_project_import_proposals(session_id)[0]["catalog_match"])
+
+        self.service.save_project_import_drafts(
+            session_id, {str(proposal["id"]): {"metadata_overrides": {"manufacturer_part_number": self.mpn}}},
+        )
+
+        match = self.service.list_project_import_proposals(session_id)[0]["catalog_match"]
+        self.assertEqual(match["componentId"], str(released["id"]))
+
     def test_a_proposal_for_a_new_part_has_no_match(self) -> None:
         self.assertIsNone(self._proposal()["catalog_match"])
 
