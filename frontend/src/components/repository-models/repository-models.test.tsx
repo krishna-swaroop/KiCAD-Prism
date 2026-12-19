@@ -31,7 +31,7 @@ describe("repository STEP models", () => {
     it("shows empty repositories and read failures", async () => {
         api.fetchJson.mockResolvedValue({ commit: "a".repeat(40), items: [] });
         show();
-        expect(await screen.findByText(/No STEP exports/)).toBeTruthy();
+        expect(await screen.findByText(/No STEP files/)).toBeTruthy();
         cleanup(); forgetServerState([]);
         api.fetchJson.mockRejectedValue(new Error("Access denied"));
         show();

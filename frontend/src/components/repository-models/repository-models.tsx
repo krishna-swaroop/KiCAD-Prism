@@ -58,7 +58,7 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
             </div>
             {models.loading && <p role="status" className="text-sm">Finding STEP files…</p>}
             {models.error && <p role="alert" className="text-sm text-destructive">{models.error.message}</p>}
-            {models.data && models.data.items.length === 0 && <p className="text-sm text-muted-foreground">No STEP exports at this revision. Commit .step or .stp files to preview mechanical models.</p>}
+            {models.data && models.data.items.length === 0 && <p className="text-sm text-muted-foreground">No STEP files</p>}
             <div className="max-h-96 overflow-auto">
                 {models.data?.items.map((file) => (
                     <div key={file.path} className="flex items-center justify-between gap-3 border-b py-2 text-sm">

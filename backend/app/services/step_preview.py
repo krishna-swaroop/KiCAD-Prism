@@ -17,7 +17,7 @@ MAX_CONVERSION_MEMORY = 2 * 1024 * 1024 * 1024
 _CONVERT = """
 import sys
 from pathlib import Path
-if sys.platform != "win32":
+if sys.platform.startswith("linux"):  # macOS rejects RLIMIT_AS
     import resource
     memory, output = int(sys.argv[3]), int(sys.argv[4])
     resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
