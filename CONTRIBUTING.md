@@ -61,6 +61,9 @@ before adding or updating a package.
 
 ### Frontend
 
+Screens follow [Interface style](website/src/content/docs/contribute/ui-style.md):
+components, tokens, states and interface text.
+
 ```bash
 cd frontend
 npm ci

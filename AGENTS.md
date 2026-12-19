@@ -2,7 +2,8 @@
 
 Rules no check can enforce. Rules that can be checked live in
 `backend/tests/test_code_rules.py`, `frontend/eslint.config.js` and CI; this file
-does not repeat them. Setup and policy: [CONTRIBUTING.md](CONTRIBUTING.md).
+does not repeat them. Setup and policy: [CONTRIBUTING.md](CONTRIBUTING.md). UI work: read
+[Interface style](website/src/content/docs/contribute/ui-style.md) first.
 
 ## Hard rules
 
