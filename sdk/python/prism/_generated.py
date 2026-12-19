@@ -5490,6 +5490,18 @@ class ReplyCreatedView(TypedDict, total=True):
     reply: CommentReplyView
 
 
+class RepositoryModel(TypedDict, total=True):
+    name: str
+    path: str
+    sizeBytes: int
+
+
+class RepositoryModels(TypedDict, total=False):
+    commit: str
+    items: list[RepositoryModel]
+    outputFolders: dict[str, str]
+
+
 class Representation(TypedDict, total=True):
     display_order: int
     footprint: RepresentationAsset | None
@@ -10402,6 +10414,15 @@ class GeneratedClient:
             query={"limit": limit, "min_duration_ms": min_duration_ms, "status_min": status_min, "route_prefix": route_prefix},
         )
 
+    def list_repository_models(self, project_id: str, *, commit: str | None = None) -> RepositoryModels:
+        """List committed STEP and GLB models in the project's repository"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/repository-models",
+            path_params={"project_id": project_id},
+            query={"commit": commit},
+        )
+
     def list_run_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
         """List Run Children"""
         return self._request(
@@ -10826,6 +10847,15 @@ class GeneratedClient:
             "/api/v1/supply/tracking/projects/{project_id}/preview",
             path_params={"project_id": project_id},
             body=body,
+        )
+
+    def preview_repository_model(self, project_id: str, *, path: str, commit: str) -> Any:
+        """Preview one committed STEP or GLB model"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/repository-models/preview",
+            path_params={"project_id": project_id},
+            query={"path": path, "commit": commit},
         )
 
     def preview_watch(self, *, body: dict[str, Any] | None = None) -> BomWatchPreview:

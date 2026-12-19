@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.services.supply import clock
 from app.api.supply_store import store as _store
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import attachment_disposition, get_project_for_role_or_404
 from app.services import project_service
 from app.api.supply_call import run_supply
 from app.api.supply_models import JobProgress
@@ -121,7 +121,7 @@ async def costing_zip(
     if content is None:
         raise HTTPException(status_code=404, detail="This project's BOM has not been read yet")
     name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (project.name or project_id))[:60]
-    return Response(content=content, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}-costing-{build_quantity}.zip"'})
+    return Response(content=content, media_type="application/zip", headers={"Content-Disposition": attachment_disposition(f"{name}-costing-{build_quantity}.zip")})
 
 
 def _build_of_project(project_id: str, build_id: str) -> None:
@@ -207,7 +207,7 @@ async def release_compliance(
         return Response(
             content=compliance_draft.to_csv(snapshot["compliance"]),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{name}-compliance-draft.csv"'},
+            headers={"Content-Disposition": attachment_disposition(f"{name}-compliance-draft.csv")},
         )
     return {"tag": snapshot["tag"], "created_at": snapshot["created_at"], "draft": snapshot["compliance"]}
 
