@@ -890,7 +890,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="Measure the Supply read models against the seeded data.")
     run.add_argument("--database-url", required=True, help="A database whose name starts with bench_.")
     run.add_argument("--repeats", type=int, default=10)
-    run.add_argument("--out", default="loadtest/results/supply-benchmark.json")
+    run.add_argument("--out", default="deploy/loadtest/results/supply-benchmark.json")
     run.add_argument("--browser-url", default="", help="A running Prism URL with sign-in off.")
     run.add_argument("--chrome", default="", help="Path to a Chrome executable.")
     run.add_argument("--seed", type=int, default=1, help="The seed recorded in the report.")

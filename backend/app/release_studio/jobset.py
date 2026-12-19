@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
 
-# Stable Prism Workflow output ids from assets/Outputs.kicad_jobset.  Keep this
+# Stable Prism Workflow output ids from fixtures/release-studio/Outputs.kicad_jobset.  Keep this
 # public mapping immutable: project_service intentionally aliases this object.
 WORKFLOW_OUTPUT_IDS: Mapping[str, str] = MappingProxyType(
     {

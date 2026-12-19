@@ -199,7 +199,7 @@ CMD ["sh", "-c", "/app/venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --
 FROM prism-runtime AS kicad-monkey-upstream
 
 # Opt-in development target. The named context is supplied only by
-# docker-compose.local-kicad-monkey.yml, so normal deployments do not need a
+# deploy/docker-compose.local-kicad-monkey.yml, so normal deployments do not need a
 # sibling kicad-monkey checkout.
 FROM prism-runtime AS kicad-monkey-local
 # A local development image replaces the published kicad-monkey with a sibling

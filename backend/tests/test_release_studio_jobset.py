@@ -22,7 +22,7 @@ from app.release_studio.jobset import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REFERENCE_JOBSET = REPO_ROOT / "assets" / "Outputs.kicad_jobset"
+REFERENCE_JOBSET = REPO_ROOT / "fixtures" / "release-studio" / "Outputs.kicad_jobset"
 
 
 class ReleaseStudioJobsetTests(unittest.TestCase):

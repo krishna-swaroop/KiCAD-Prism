@@ -470,7 +470,7 @@ the run day, so two commits can be compared.
    PYTHONPATH=$PWD python ../scripts/benchmark_supply.py seed --database-url "postgresql://ci:ci@127.0.0.1:55432/bench_supply_dev" --parts 2000 --projects 5
    ```
 
-3. Run the benchmark. It writes `loadtest/results/supply-benchmark.json` and
+3. Run the benchmark. It writes `deploy/loadtest/results/supply-benchmark.json` and
    prints a Markdown table:
 
    ```bash

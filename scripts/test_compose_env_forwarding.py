@@ -31,7 +31,7 @@ APP_SERVICES = ("backend", "catalog-worker", "prism-worker")
 SOURCE_STACKS = (
     ("docker-compose.yml",),
     ("docker-compose.yml", "docker-compose.proxy.yml"),
-    ("docker-compose.yml", "docker-compose.local-kicad-monkey.yml"),
+    ("docker-compose.yml", "deploy/docker-compose.local-kicad-monkey.yml"),
 )
 _KEY = re.compile(r"^#?\s*([A-Z][A-Z0-9_]*)=")
 

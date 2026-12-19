@@ -47,8 +47,8 @@ docker-compose.override.yml
 /.prism-restore-*
 
 # Remote-panel loadtest secrets + reports
-loadtest/.env.loadtest
-loadtest/results/
+deploy/loadtest/.env.loadtest
+deploy/loadtest/results/
 
 # Python packaging + tooling artifacts
 *.egg-info/

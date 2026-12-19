@@ -107,7 +107,7 @@ To test unreleased `kicad-monkey` work in the image, point the local override
 at a `kicad_monkey` monorepo checkout:
 
 ```bash
-KICAD_TOOLCHAIN_CONTEXT=/absolute/path/to/kicad_monkey docker compose -f docker-compose.yml -f docker-compose.local-kicad-monkey.yml build backend
+KICAD_TOOLCHAIN_CONTEXT=/absolute/path/to/kicad_monkey docker compose -f docker-compose.yml -f deploy/docker-compose.local-kicad-monkey.yml build backend
 ```
 
 The build reinstalls `kicad-monkey` from that checkout and validates the

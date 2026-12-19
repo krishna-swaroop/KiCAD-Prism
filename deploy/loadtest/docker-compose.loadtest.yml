@@ -5,19 +5,19 @@
 #   ./scripts/bootstrap_remote_panel_loadtest_client.sh
 #
 # Run:
-#   docker compose -f docker-compose.loadtest.yml up --build --abort-on-container-exit
+#   docker compose -f deploy/loadtest/docker-compose.loadtest.yml up --build --abort-on-container-exit
 #
 # Override knobs:
-#   PRISM_LOADTEST_USERS=20 PRISM_LOADTEST_DURATION=300 docker compose -f docker-compose.loadtest.yml up --build
+#   PRISM_LOADTEST_USERS=20 PRISM_LOADTEST_DURATION=300 docker compose -f deploy/loadtest/docker-compose.loadtest.yml up --build
 
 services:
   remote-panel-loadtest:
     build:
-      context: .
-      dockerfile: loadtest/Dockerfile
+      context: ../..
+      dockerfile: deploy/loadtest/Dockerfile
     container_name: kicad-prism-remote-panel-loadtest
     env_file:
-      - path: loadtest/.env.loadtest
+      - path: .env.loadtest
         required: true
     environment:
       PRISM_BASE_URL: ${PRISM_BASE_URL:-http://frontend}
@@ -26,7 +26,7 @@ services:
       PRISM_LOADTEST_SCOPE: ${PRISM_LOADTEST_SCOPE:-remote_symbols.read api:read}
       PRISM_LOADTEST_OUTPUT: /results/remote-panel-load.json
     volumes:
-      - ./loadtest/results:/results
+      - ./results:/results
     networks:
       - prism
     restart: "no"

@@ -24,9 +24,8 @@ prism-backup-*
 .claude/
 .agents/
 .github/
-assets/
 docs/
-examples/
+sdk/examples/
 fixtures/
 kicad-prism-viewer/
 sdk/
