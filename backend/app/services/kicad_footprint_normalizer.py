@@ -22,12 +22,16 @@ it set out to fix.
 
 `pcbnew` is loaded in a subprocess. It is a heavyweight native module that
 segfaults rather than raising when misused, and an import worker must not die
-with it.
+with it. The subprocess runs this file as a script in KiCad's Python
+(``kicad_tools.locate_kicad_python``), not in the backend venv: the venv is a
+pinned Python that cannot import ``pcbnew``. As a script, the module needs only
+the standard library and ``pcbnew``.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 import tempfile
@@ -104,14 +108,34 @@ def normalize_footprint(payload: bytes, target_name: str) -> NormalizedFootprint
 
     A footprint already on the front at orientation 0 is returned verbatim
     without spawning KiCad. Anything else is rewritten by KiCad itself, which
-    owns the geometry that a correct flip and un-rotation require.
+    owns the geometry that a correct flip and un-rotation require. The result
+    keeps ``target_name`` and has no item UUIDs, so one board copy always
+    gives the same bytes: the importer reuses a revision by their hash.
     """
     flipped = _looks_back_side(payload)
     rotation = _footprint_rotation_degrees(payload)
     if not flipped and rotation == 0:
         return NormalizedFootprint(payload=payload, changed=False)
 
-    safe_name = "".join(char for char in target_name if char.isalnum() or char in "-_.") or "footprint"
+    # Imported here: the subprocess runs this file as a script, in KiCad's
+    # Python, without the backend packages.
+    from app.services import kicad_tools  # noqa: PLC0415
+
+    def kept(error: str) -> NormalizedFootprint:
+        logger.warning("Footprint normalisation failed for %s: %s", target_name, error)
+        return NormalizedFootprint(
+            payload=payload, changed=False, error=error, flipped=flipped, rotated=rotation != 0
+        )
+
+    # KiCad's Python, not the backend venv's: the venv cannot import pcbnew.
+    # On Windows and macOS it is None when KiCad is not installed; there is no
+    # fall back to the backend Python.
+    python = kicad_tools.locate_kicad_python()
+    if not python:
+        return kept("no KiCad Python with pcbnew (set PRISM_KICAD_PYTHON)")
+
+    # The file name only has to load; the footprint keeps target_name.
+    file_stem = "".join(char for char in target_name if char.isalnum() or char in "-_.") or "footprint"
 
     with tempfile.TemporaryDirectory(prefix="prism-fp-normalize-") as tmp:
         root = Path(tmp)
@@ -119,41 +143,30 @@ def normalize_footprint(payload: bytes, target_name: str) -> NormalizedFootprint
         output = root / "output.pretty"
         source.mkdir()
         output.mkdir()
-        (source / f"{safe_name}.kicad_mod").write_bytes(payload)
+        (source / f"{file_stem}.kicad_mod").write_bytes(payload)
 
         try:
+            # -I: KiCad's Python must not load the backend's PYTHONPATH or
+            # site packages, which are built for another Python.
             completed = subprocess.run(
-                [_python_executable(), "-m", "app.services.kicad_footprint_normalizer",
-                 str(source), str(output), safe_name],
+                [python, "-I", str(Path(__file__).resolve()), str(source), str(output), file_stem, target_name],
                 capture_output=True,
                 text=True,
                 timeout=NORMALIZE_TIMEOUT_SECONDS,
+                env=kicad_tools.isolated_env(root),
             )
         except (subprocess.SubprocessError, OSError) as error:
-            logger.warning("Footprint normalisation could not run: %s", error)
-            return NormalizedFootprint(
-                payload=payload, changed=False, error=str(error), flipped=flipped, rotated=rotation != 0
-            )
+            return kept(str(error))
 
         if completed.returncode != 0:
             detail = (completed.stderr or "").strip().splitlines()
-            message = detail[-1] if detail else f"exit code {completed.returncode}"
-            logger.warning("Footprint normalisation failed for %s: %s", target_name, message)
-            return NormalizedFootprint(
-                payload=payload, changed=False, error=message, flipped=flipped, rotated=rotation != 0
-            )
+            return kept(detail[-1] if detail else f"exit code {completed.returncode}")
 
-        produced = output / f"{safe_name}.kicad_mod"
-        if not produced.is_file():
-            return NormalizedFootprint(
-                payload=payload,
-                changed=False,
-                error="normaliser produced no footprint",
-                flipped=flipped,
-                rotated=rotation != 0,
-            )
+        produced = sorted(output.glob("*.kicad_mod"))
+        if len(produced) != 1:
+            return kept("normaliser produced no footprint")
         return NormalizedFootprint(
-            payload=produced.read_bytes(),
+            payload=_UUID.sub(b"", produced[0].read_bytes()),
             changed=True,
             flipped=flipped,
             rotated=rotation != 0,
@@ -161,17 +174,20 @@ def normalize_footprint(payload: bytes, target_name: str) -> NormalizedFootprint
         )
 
 
-def _python_executable() -> str:
-    """Interpreter that can import `pcbnew`: the backend runs on KiCad's Python."""
-    return sys.executable
+# KiCad gives each item a new UUID when it loads a footprint. A library
+# footprint does not need them; KiCad makes them again on load.
+_UUID = re.compile(rb'\n[ \t]*\(uuid "[^"]*"\)')
 
 
 def _main(argv: list[str]) -> int:
     """Subprocess entry point. Runs inside the KiCad runtime, never in the API process."""
-    if len(argv) != 3:
-        print("usage: kicad_footprint_normalizer <source.pretty> <output.pretty> <name>", file=sys.stderr)
+    if len(argv) != 4:
+        print(
+            "usage: kicad_footprint_normalizer.py <source.pretty> <output.pretty> <file stem> <footprint name>",
+            file=sys.stderr,
+        )
         return 2
-    source_dir, output_dir, name = argv
+    source_dir, output_dir, name, footprint_name = argv
 
     import pcbnew  # noqa: PLC0415 - deliberately loaded only in this subprocess
 
@@ -190,6 +206,8 @@ def _main(argv: list[str]) -> int:
     if footprint.IsFlipped():
         footprint.Flip(footprint.GetPosition(), False)
     footprint.SetOrientationDegrees(0)
+    # KiCad names a loaded footprint after its file; give it back its own name.
+    footprint.SetFPID(pcbnew.LIB_ID("", footprint_name))
 
     plugin = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
     plugin.FootprintSave(output_dir, footprint)
