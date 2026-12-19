@@ -183,7 +183,7 @@ that use the part) and **Audit**.
 ## Review and release
 
 QA reviewers work from **Release Queue**, which lists components that are
-**Awaiting QA** or **Ready to release**. Filter by stage, then open a component.
+**QA review** or **Approved**. Filter by stage, then open a component.
 
 1. Open the component's **Release Review** tab.
 2. Check the evidence: required CAD assets, KLC validation, visual evidence,
