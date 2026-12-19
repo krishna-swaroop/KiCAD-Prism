@@ -62,7 +62,7 @@ describe("CatalogPresenceRow", () => {
     expect(await screen.findByText("100nF 0603")).toBeTruthy();
     expect(screen.getByLabelText("Symbol: in library")).toBeTruthy();
     expect(screen.getByLabelText("Footprint: in library")).toBeTruthy();
-    expect(screen.getByLabelText("3D: missing")).toBeTruthy();
+    expect(screen.getByLabelText("3D model: missing")).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Propose missing" }));
     expect(onPropose).toHaveBeenCalledOnce();
@@ -114,7 +114,7 @@ describe("ProposalCatalogMatch", () => {
 
   it("names the library part and what accepting adds", () => {
     render(<MemoryRouter><ProposalCatalogMatch proposal={proposal({ ...component(), adds: ["3dmodel"] })} /></MemoryRouter>);
-    expect(screen.getByText("Adds 3D")).toBeTruthy();
+    expect(screen.getByText("Adds 3D model")).toBeTruthy();
     expect(screen.getByRole("link").textContent).toBe("100nF 0603 v2");
   });
 

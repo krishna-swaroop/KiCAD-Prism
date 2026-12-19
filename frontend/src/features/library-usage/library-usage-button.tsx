@@ -96,7 +96,7 @@ export function LibraryUsageButton({ projectId, canScan }: { projectId: string; 
           {updates > 0 ? <Badge variant="warning">{updates}</Badge> : null}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[40rem] max-w-[90vw] p-0">
+      <PopoverContent align="end" className="w-[36rem] max-w-[90vw] p-0">
         <div className="flex items-center gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">Library parts</span>
           <span className="truncate" title={report.commit}>{report.commit.slice(0, 8)}</span>
@@ -116,7 +116,7 @@ export function LibraryUsageButton({ projectId, canScan }: { projectId: string; 
                 const badge = STATUS_BADGE[item.status];
                 return (
                   <tr key={`${item.componentId}:${item.revisionId}:${item.basis}`} className="border-b last:border-0">
-                    <td className="w-[32%] truncate px-3 py-1.5" title={[item.name, item.mpn].filter(Boolean).join(" · ") || item.componentId}>
+                    <td className="w-[38%] truncate px-3 py-1.5" title={[item.name, item.mpn].filter(Boolean).join(" · ") || item.componentId}>
                       {item.name || item.componentId}
                     </td>
                     <td className="w-[18%] truncate px-2 py-1.5 text-muted-foreground" title={item.references.join(", ")}>
@@ -126,8 +126,8 @@ export function LibraryUsageButton({ projectId, canScan }: { projectId: string; 
                       {versionLabel(item)}
                       {item.basis === "stamp" ? "" : "*"}
                     </td>
-                    <td className="w-[22%] whitespace-nowrap px-2 py-1.5">
-                      {item.assets ? <AssetTicks assets={item.assets} compact /> : null}
+                    <td className="w-[16%] whitespace-nowrap px-2 py-1.5">
+                      {item.assets ? <AssetTicks assets={item.assets} /> : null}
                     </td>
                     <td className="w-[16%] px-3 py-1.5 text-right">
                       <Badge variant={badge.variant}>{badge.label}</Badge>

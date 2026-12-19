@@ -132,7 +132,7 @@ Symbols and footprints from a project are not approved library assets just
 because a project uses them. Review each one before you accept it.
 
 Each candidate says what accepting does. **New part** creates a component.
-**Adds 3D** (or another asset type) names the library component with the same
+**Adds 3D model** (or another asset type) names the library component with the same
 manufacturer part number: accepting adds only the asset types that component
 lacks, on a new draft revision, and keeps its metadata and its existing symbol
 and footprint. The released revision is served unchanged until the draft is
@@ -143,8 +143,10 @@ candidate offers, so accepting adds nothing.
 
 Select a component in a project's schematic or board viewer. In the
 inspector, **Library & sourcing → Library** shows whether the part is in the
-component library and which of its **Symbol**, **Footprint** and **3D** model
-the released revision has, with the version and any newer draft. Prism matches
+component library. Three icons, the same as the **Schematic**, **PCB** and
+**3D** viewer tabs, show whether the released revision has a symbol, a
+footprint and a 3D model: green when it does, red when it does not. The row
+also shows the released version and any newer draft. Prism matches
 the part by its library stamp, its library symbol name, then its manufacturer
 and manufacturer part number. It reports which files exist, never whether they
 match the project's files.
