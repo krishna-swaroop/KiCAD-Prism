@@ -96,7 +96,7 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
                                     <div className="min-w-0">
                                         <p className="text-sm font-medium truncate" title={file.path}>{file.name}</p>
                                         <p className="text-xs text-muted-foreground truncate">
-                                            {folder && <span className="font-mono">{folder}/ · </span>}{formatBytes(file.sizeBytes)}
+                                            {folder && `${folder}/ · `}{formatBytes(file.sizeBytes)}
                                         </p>
                                     </div>
                                     <Button size="sm" variant="ghost" className="flex-shrink-0" title="Preview"
