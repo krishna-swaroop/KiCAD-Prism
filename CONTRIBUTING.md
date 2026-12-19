@@ -13,6 +13,9 @@ behavior.
   before implementation.
 - If you use a coding agent, start it at [AGENTS.md](AGENTS.md); this contributing
   guide remains the authority for branch, test, and pull-request policy.
+- Use an approved model from
+  [Agents and models](website/src/content/docs/contribute/agent-models.md) and
+  state the model and reasoning level in your pull request.
 - During an announced feature freeze, obtain maintainer approval before starting
   behavior, schema, API, or deployment-contract changes.
 - Never use a public issue for a vulnerability. Read [SECURITY.md](.github/SECURITY.md).
@@ -60,6 +63,9 @@ when working on one side. See [Dependency identity](website/src/content/docs/con
 before adding or updating a package.
 
 ### Frontend
+
+Screens follow [Interface style](website/src/content/docs/contribute/ui-style.md):
+components, tokens, states and interface text.
 
 ```bash
 cd frontend

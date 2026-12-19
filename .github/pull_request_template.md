@@ -21,6 +21,13 @@ Write `None` when there is none.
 
 List exact commands and results:
 
+## Agents
+
+Approved models: website/src/content/docs/contribute/agent-models.md
+
+- Model and reasoning used to write this change (or `None`):
+- UI walkthroughs, for a new screen, dialog, view or large feature (model and link to report):
+
 ## Documentation and release
 
 - [ ] Documentation is updated or not required.
