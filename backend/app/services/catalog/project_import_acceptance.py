@@ -206,16 +206,20 @@ class CatalogProjectImportAcceptance:
         provenance = import_payload["provenance"]
         import_source = import_payload["import_source"]
         change_kind = "folder_import" if import_source == "folder_snapshot" else "project_import"
-        current_revision = None
         if existing:
-            component_row = self._revision_kernel.component_row(conn, component_id)
-            current_revision = self._revision_kernel.revision_row(conn, str(component_row["current_revision_id"]))
-        no_content_change = bool(
-            current_revision
-            and self._import_assets.revision_matches_import(conn, current_revision, metadata, by_type)
-        )
-        if no_content_change and current_revision:
-            revision_id = str(current_revision["id"])
+            self._add_missing_assets(
+                conn,
+                runtime,
+                proposal,
+                component_id=component_id,
+                by_type=by_type,
+                linked_assets=linked_assets,
+                actor=actor,
+                change_kind=change_kind,
+                change_summary=change_summary,
+                source_group=f"{import_source}:{proposal['session_id']}",
+                provenance=provenance,
+            )
         else:
             _, revision_id = self._component_writer.upsert_metadata_row(
                 conn,
@@ -223,7 +227,7 @@ class CatalogProjectImportAcceptance:
                 component_id=component_id,
                 metadata=metadata,
                 now=now,
-                existing_component_id=component_id if existing else None,
+                existing_component_id=None,
                 actor=actor,
                 change_summary=change_summary,
                 finalize_revision=False,
@@ -248,7 +252,7 @@ class CatalogProjectImportAcceptance:
                 runtime,
                 component_id=component_id,
                 revision_id=revision_id,
-                event_type="component.imported" if not existing else "revision.created",
+                event_type="component.imported",
                 actor=actor,
                 details={
                     "change_kind": change_kind,
@@ -266,6 +270,67 @@ class CatalogProjectImportAcceptance:
         )
         self.mark_proposal_accepted(conn, proposal_id, component_id, now=now)
         return component_id
+
+    def _add_missing_assets(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        proposal: dict[str, Any],
+        *,
+        component_id: str,
+        by_type: dict[str, list[dict[str, Any]]],
+        linked_assets: dict[str, dict[str, Any]],
+        actor: str,
+        change_kind: str,
+        change_summary: str,
+        source_group: str,
+        provenance: list[dict[str, Any]],
+    ) -> None:
+        """Accept onto a component the catalog already holds (issue #157).
+
+        Only the asset types the component's current revision lacks are added,
+        on a new draft revision; its metadata and existing assets stay as the
+        catalog has them. A released revision is never changed and keeps being
+        served until the draft is released. When nothing is missing, nothing
+        is written.
+        """
+        _, current = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        have = {
+            str(row["asset_type"])
+            for row in conn.execute(
+                "SELECT DISTINCT asset_type FROM revision_assets WHERE revision_id = %s",
+                (str(current["id"]) if current else "",),
+            ).fetchall()
+        }
+        staged = {asset_type: assets for asset_type, assets in by_type.items() if asset_type not in have and assets}
+        linked = {asset_type: asset for asset_type, asset in linked_assets.items() if asset_type not in have}
+        if not staged and not linked:
+            return
+        revision_id = str(
+            self._revision_kernel.clone_revision(
+                conn, component_id, actor=actor, change_kind=change_kind, change_summary=change_summary
+            )["id"]
+        )
+        self._store_staged_assets(conn, runtime, revision_id=revision_id, by_type=staged, source_group=source_group)
+        for asset_type, existing_asset in linked.items():
+            self._asset_links.link_asset_to_revision(
+                conn, revision_id, existing_asset, required=asset_type in PLACE_REQUIRED_ASSET_TYPES
+            )
+        self._finalizer.finalize_revision(
+            conn,
+            runtime,
+            component_id=component_id,
+            revision_id=revision_id,
+            event_type="revision.created",
+            actor=actor,
+            details={
+                "change_kind": change_kind,
+                "change_summary": change_summary,
+                "proposal_id": str(proposal["id"]),
+                "provenance": provenance,
+                "added_asset_types": sorted({*staged, *linked}),
+            },
+        )
 
     def _store_staged_assets(
         self,

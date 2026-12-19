@@ -100,7 +100,8 @@ place.
 
 In a project in Prism, select the **Library parts** button in the project
 header. It lists the library parts the project's schematics use, which
-revision each one is, and which have a newer release. Prism rescans after
+revision each one is, which of symbol, footprint and 3D model the released
+revision has, and which have a newer release. Prism rescans after
 every sync; designers can select **Scan again**.
 
 Parts placed before Prism started stamping symbols are matched by their

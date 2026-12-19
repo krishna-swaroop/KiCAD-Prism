@@ -15,7 +15,7 @@ Separate Docker container that simulates concurrent KiCad-like users against the
 
 ```bash
 ./scripts/bootstrap_remote_panel_loadtest_client.sh
-docker compose -f docker-compose.loadtest.yml up --build --abort-on-container-exit
+docker compose -f deploy/loadtest/docker-compose.loadtest.yml up --build --abort-on-container-exit
 ```
 
-Report: `loadtest/results/remote-panel-load.json`
+Report: `deploy/loadtest/results/remote-panel-load.json`

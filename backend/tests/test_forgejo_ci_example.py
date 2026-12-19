@@ -12,8 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 class ForgejoCiWorkflowContractTests(unittest.TestCase):
     def test_forgejo_and_github_ci_examples_share_cli_and_artifact_contract(self) -> None:
-        gh_path = REPO_ROOT / "examples" / "ci" / "github-actions" / "prism-design-review.yml"
-        fj_path = REPO_ROOT / "examples" / "ci" / "forgejo" / "prism-design-review.yml"
+        gh_path = REPO_ROOT / "sdk" / "examples" / "ci" / "github-actions" / "prism-design-review.yml"
+        fj_path = REPO_ROOT / "sdk" / "examples" / "ci" / "forgejo" / "prism-design-review.yml"
         gh = yaml.safe_load(gh_path.read_text(encoding="utf-8"))
         fj = yaml.safe_load(fj_path.read_text(encoding="utf-8"))
 

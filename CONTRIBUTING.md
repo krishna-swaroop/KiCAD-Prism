@@ -18,7 +18,7 @@ behavior.
   state the model and reasoning level in your pull request.
 - During an announced feature freeze, obtain maintainer approval before starting
   behavior, schema, API, or deployment-contract changes.
-- Never use a public issue for a vulnerability. Read [SECURITY.md](SECURITY.md).
+- Never use a public issue for a vulnerability. Read [SECURITY.md](.github/SECURITY.md).
 
 ## Branches and pull requests
 

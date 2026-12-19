@@ -690,11 +690,11 @@
           "note": "the release stack (env forwarding is tested against it)"
         },
         {
-          "path": "docker-compose.loadtest.yml",
+          "path": "deploy/loadtest/docker-compose.loadtest.yml",
           "status": "dev"
         },
         {
-          "path": "docker-compose.local-kicad-monkey.yml",
+          "path": "deploy/docker-compose.local-kicad-monkey.yml",
           "status": "dev"
         },
         {
@@ -2149,7 +2149,7 @@
           "note": "moved here from C2"
         },
         {
-          "path": "docker-compose.local-kicad-monkey.yml",
+          "path": "deploy/docker-compose.local-kicad-monkey.yml",
           "status": "dev"
         },
         {
@@ -4183,7 +4183,7 @@
     {
       "adrSection": "§9.1",
       "adrNames": "docker-compose.yml and backend/Dockerfile",
-      "actualPath": "docker-compose.yml, docker-compose.loadtest.yml, docker-compose.proxy.yml, docker-compose.local-kicad-monkey.yml, deploy/release/compose.yml, backend/Dockerfile, frontend/Dockerfile, .dockerignore",
+      "actualPath": "docker-compose.yml, deploy/loadtest/docker-compose.loadtest.yml, docker-compose.proxy.yml, deploy/docker-compose.local-kicad-monkey.yml, deploy/release/compose.yml, backend/Dockerfile, frontend/Dockerfile, .dockerignore",
       "note": "five compose files and three image files"
     },
     {

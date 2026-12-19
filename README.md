@@ -21,7 +21,7 @@ The documentation website covers trying Prism, using it, administering a
 deployment, automating it and contributing. This README is a summary; the
 website is the reference.
 
-![Project workspace](assets/readme/workspace.jpg)
+![Project workspace](.github/readme/workspace.jpg)
 
 *The designs in these screenshots are third-party hardware projects, used to
 show Prism working on real boards. They are not made by Prism. See
@@ -40,12 +40,12 @@ waiting.
 
 | Schematic | PCB | 3D |
 | --- | --- | --- |
-| ![Schematic viewer](assets/readme/schematic.jpg) | ![PCB viewer](assets/readme/pcb.jpg) | ![3D view](assets/readme/3d.jpg) |
+| ![Schematic viewer](.github/readme/schematic.jpg) | ![PCB viewer](.github/readme/pcb.jpg) | ![3D view](.github/readme/3d.jpg) |
 
 Insets open a live view of the other document from any pin or pad, and chain
 from there: below, a PCB inset of U1's CC1 pin leads to a schematic inset of C7.
 
-![Chained schematic and PCB insets](assets/readme/insets.jpg)
+![Chained schematic and PCB insets](.github/readme/insets.jpg)
 
 Select a net to highlight it across the schematic, PCB and 3D views, with its
 routed length, layers, tracks and vias. In 3D, isolate a net to see only its
@@ -53,13 +53,13 @@ copper: tracks, zones, pads and vias.
 
 | Net highlight (PCB) | Net highlight (3D) | Net isolated (3D) |
 | --- | --- | --- |
-| ![CONTROL_VBUS highlighted on the PCB](assets/readme/net-highlight-2d.jpg) | ![+3V3 highlighted in 3D](assets/readme/net-highlight-3d.jpg) | ![+3V3 isolated in 3D](assets/readme/net-isolate-3d.jpg) |
+| ![CONTROL_VBUS highlighted on the PCB](.github/readme/net-highlight-2d.jpg) | ![+3V3 highlighted in 3D](.github/readme/net-highlight-3d.jpg) | ![+3V3 isolated in 3D](.github/readme/net-isolate-3d.jpg) |
 
 Comment on any sheet, part or area. Comments are rich text with pasted snips
 and attachments, anchored to the revision they were written on, and can be
 published to GitHub or GitLab issues.
 
-![Review comments on a schematic](assets/readme/commenting.jpg)
+![Review comments on a schematic](.github/readme/commenting.jpg)
 
 ### Compare revisions
 
@@ -67,7 +67,7 @@ Compare any two revisions. Design Comparison lists what changed in the
 schematic, PCB, BOM, stackup and fabrication outputs, highlights it on the
 sheet, and keeps the review discussion next to it.
 
-![Design comparison](assets/readme/design-comparison.jpg)
+![Design comparison](.github/readme/design-comparison.jpg)
 
 ### Release a board
 
@@ -77,7 +77,7 @@ files, PDF documents and manufacturer packs, shows the Gerbers in the browser,
 records DRC/ERC evidence and designer and QA sign-off, and publishes the
 approved package to GitHub or GitLab Releases.
 
-![Release Studio with the Gerber viewer](assets/readme/release-studio.jpg)
+![Release Studio with the Gerber viewer](.github/readme/release-studio.jpg)
 
 ### Govern components
 
@@ -88,12 +88,12 @@ or from the parts your projects already use. Released parts reach desktop KiCad
 through the Remote Symbol Provider, which places the exact catalog revision with
 its 3D models embedded, or through a generated KiCad database library.
 
-![Library Manager catalog](assets/readme/library-manager.jpg)
+![Library Manager catalog](.github/readme/library-manager.jpg)
 
 In KiCad, the Remote Symbol Provider panel shows a released part's details and
 symbol and footprint previews, and places it.
 
-<img src="assets/readme/remote-symbol-panel.jpg" alt="Remote Symbol Provider panel in KiCad" width="420">
+<img src=".github/readme/remote-symbol-panel.jpg" alt="Remote Symbol Provider panel in KiCad" width="420">
 
 ### Document a design
 
@@ -103,7 +103,7 @@ a board locator and the pinout with the nets each pin reaches, comes from the
 documentation prototypes in [`native/src/rs/prism-docs-lab`](native/src/rs/prism-docs-lab/README.md).
 The prototypes are run by hand and are not part of the product yet.
 
-![Connector interface control sheet](assets/readme/connector-icd.jpg)
+![Connector interface control sheet](.github/readme/connector-icd.jpg)
 
 ### Also included
 
@@ -307,7 +307,7 @@ See [Platform overview](https://krishna-swaroop.github.io/KiCAD-Prism/get-starte
 
 - [Contributing guidelines](CONTRIBUTING.md)
 - [Reporting issues](https://krishna-swaroop.github.io/KiCAD-Prism/contribute/reporting-issues/)
-- [Security policy](SECURITY.md)
+- [Security policy](.github/SECURITY.md)
 
 Changes target protected `dev` through pull requests. The required quality gate
 validates frontend, backend, semantic viewer, the native Rust workspace and its

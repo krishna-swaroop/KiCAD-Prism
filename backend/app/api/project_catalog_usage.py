@@ -13,7 +13,7 @@ import asyncio
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api._helpers import authorized_project
 from app.core.errors import Conflict, NotFound
@@ -21,6 +21,11 @@ from app.core.security import AuthenticatedUser, require_viewer
 from app.services import project_catalog_usage_service, project_revision
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
+
+class PresenceRequest(BaseModel):
+    commit: Optional[str] = None
+    references: list[str] = Field(default_factory=list, max_length=500)
+
 
 class ScanRequest(BaseModel):
     commit: Optional[str] = None
@@ -65,3 +70,22 @@ async def scan_catalog_usage(
     except (project_revision.RevisionNotFound, project_revision.ProjectNotInRepository) as error:
         raise _translate(error) from error
     return {"job_id": str(job.get("job_id") or job.get("id") or ""), "status": str(job.get("status") or "queued")}
+
+
+@router.post("/{project_id}/catalog-presence")
+async def get_catalog_presence(
+    project_id: str,
+    request: PresenceRequest,
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> dict[str, Any]:
+    """Whether each named part is in the catalog, and which of symbol, footprint and 3D model it has (issue #157).
+
+    A read: every role may browse the catalog, so the viewer right suffices.
+    """
+    await asyncio.to_thread(authorized_project, user, project_id, "read")
+    try:
+        return await asyncio.to_thread(
+            project_catalog_usage_service.presence, project_id, request.references, request.commit or "",
+        )
+    except (project_revision.RevisionNotFound, project_revision.ProjectNotInRepository) as error:
+        raise _translate(error) from error

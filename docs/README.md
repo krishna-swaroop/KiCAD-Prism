@@ -106,7 +106,7 @@ testers of unreleased behavior work from `dev`.
   pull requests.
 - [Reporting issues](https://krishna-swaroop.github.io/KiCAD-Prism/contribute/reporting-issues/)
   covers bugs, features, documentation, and security reports.
-- [Security policy](../SECURITY.md) explains private vulnerability reporting.
+- [Security policy](../.github/SECURITY.md) explains private vulnerability reporting.
 
 ## Documentation policy
 

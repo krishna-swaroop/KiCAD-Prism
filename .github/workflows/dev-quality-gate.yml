@@ -244,7 +244,7 @@ jobs:
 
       - name: Run SDK and example tests
         working-directory: .
-        run: python -m pytest sdk/python/tests examples/webhooks -q
+        run: python -m pytest sdk/python/tests sdk/examples/webhooks -q
 
       - name: Run backend tests
         run: python -m pytest -n auto -q -rs --junitxml=results.xml
@@ -637,9 +637,9 @@ jobs:
           set -euo pipefail
           docker compose --env-file .env.example -f docker-compose.yml config --quiet
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.proxy.yml config --quiet
-          touch loadtest/.env.loadtest
-          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.loadtest.yml config --quiet
-          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local-kicad-monkey.yml config --quiet
+          touch deploy/loadtest/.env.loadtest
+          docker compose -f deploy/loadtest/docker-compose.loadtest.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.yml -f deploy/docker-compose.local-kicad-monkey.yml config --quiet
 
       - name: Validate pull-only release Compose configuration
         env:
@@ -828,6 +828,19 @@ jobs:
             --entrypoint /app/venv/bin/python \
             release-studio-live-kicad:ci \
             -m tests.release_studio_live_runner
+
+      - name: Run footprint normaliser live KiCad tests
+        # The normaliser runs pcbnew in KiCad's Python, not in the backend
+        # venv. Run it in the image the way the product launches it;
+        # PRISM_REQUIRE_KICAD_PYTHON turns a missing pcbnew into a failure.
+        run: |
+          docker run --rm \
+            --platform linux/amd64 \
+            --env PRISM_REQUIRE_KICAD_PYTHON=1 \
+            --volume "${GITHUB_WORKSPACE}/backend/tests:/app/tests:ro" \
+            --entrypoint /app/venv/bin/python \
+            release-studio-live-kicad:ci \
+            -m unittest -v tests.test_kicad_footprint_normalizer_kicad
 
   quality-gate:
     name: Quality gate

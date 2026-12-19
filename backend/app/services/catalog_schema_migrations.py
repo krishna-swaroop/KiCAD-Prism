@@ -639,6 +639,18 @@ def _supply_catalogue_failure(conn: Any) -> None:
     add_catalogue_failure_state(getattr(conn, "_connection", conn))
 
 
+def _presence_lookup_indexes(conn: Any) -> None:
+    """Find a released symbol by name, and a revision's release records, without scanning (issue #157).
+
+    The inspector resolves a clicked part by its symbol name; with neither index
+    each click read every released symbol in the catalog.
+    """
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_target_name ON assets(target_name, asset_type)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_component_releases_revision ON component_release_records(revision_id)"
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -663,6 +675,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (20, "supply_catalog_links", _supply_catalog_links),
     (21, "component_parts_reviewed_against", _component_parts_reviewed_against),
     (22, "supply_catalogue_failure", _supply_catalogue_failure),
+    (23, "presence_lookup_indexes", _presence_lookup_indexes),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

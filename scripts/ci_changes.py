@@ -32,7 +32,7 @@ EVERYTHING = (".github/*", ".python-version", ".node-version", "scripts/ci_chang
 
 OWN: dict[str, tuple[str, ...]] = {
     "backend": ("backend/*", "requirements/*", "requirements.txt", "fixtures/*",
-                "deploy/release/*", "sdk/*", "examples/*"),
+                "deploy/release/*", "sdk/*"),
     "frontend": ("frontend/*", "backend/tests/fixtures/*", "scripts/check-embedded-wasm.mjs",
                  "scripts/build-ecad-viewer.sh"),
     "viewer": ("kicad-prism-viewer/*", "frontend/public/prism-semantic-viewer.js", "frontend/index.html",
@@ -50,12 +50,13 @@ OWN: dict[str, tuple[str, ...]] = {
         "native/Cargo.lock",
         "native/rust-toolchain.toml",
     ),
-    "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example", "loadtest/*"),
+    "deploy": ("docker-compose*.yml", "deploy/*", "scripts/*", ".env.example"),
     "deps": ("*package.json", "*package-lock.json", "requirements/*", "backend/Dockerfile",
              "scripts/verify_dependency_identity.py"),
     # A docker build of the backend image only when its build definition or sim-engines lock changes.
     "image": ("backend/Dockerfile", ".dockerignore", "backend/sim-engines.lock.json"),
-    # The live KiCad job on PRs into dev/main: Dockerfile, runtime/sim locks, Release Studio code/fixtures, or its live tests.
+    # The live KiCad job on PRs into dev/main: Dockerfile, runtime/sim locks, Release Studio code/fixtures,
+    # the pcbnew subprocess code, or their live tests.
     "image_live": (
         "backend/Dockerfile",
         ".dockerignore",
@@ -65,6 +66,11 @@ OWN: dict[str, tuple[str, ...]] = {
         "backend/app/release_studio/*",
         "backend/tests/release_studio_live_runner.py",
         "backend/tests/test_release_studio_live_ci.py",
+        # The footprint normaliser runs pcbnew in the KiCad Python that kicad_tools selects; only the image has it.
+        "backend/app/services/kicad_footprint_normalizer.py",
+        "backend/tests/test_kicad_footprint_normalizer_kicad.py",
+        "backend/tests/fixtures/footprint_normalizer/*",
+        "backend/app/services/kicad_tools.py",
     ),
 }
 

@@ -19,7 +19,7 @@ Store the token as a secret or masked variable, never in the workflow file.
 
 ## GitHub Actions
 
-1. Copy `examples/ci/github-actions/prism-design-review.yml` from the Prism repository to `.github/workflows/prism-design-review.yml` in your KiCad repository.
+1. Copy `sdk/examples/ci/github-actions/prism-design-review.yml` from the Prism repository to `.github/workflows/prism-design-review.yml` in your KiCad repository.
 2. In the repository's **Settings → Secrets and variables → Actions**, add the variable `PRISM_URL` with your Prism address, for example `https://prism.example.com`.
 3. Add the variable `PRISM_PROJECT` with the project id.
 4. Add the secret `PRISM_TOKEN` with the token.
@@ -30,7 +30,7 @@ The workflow checks out the repository with `fetch-depth: 0`, because the compar
 
 ## Forgejo Actions
 
-1. Copy `examples/ci/forgejo/prism-design-review.yml` from the Prism repository to `.forgejo/workflows/prism-design-review.yml` in your KiCad repository (or `.github/workflows/prism-design-review.yml` if the repository has no `.forgejo/workflows/` directory).
+1. Copy `sdk/examples/ci/forgejo/prism-design-review.yml` from the Prism repository to `.forgejo/workflows/prism-design-review.yml` in your KiCad repository (or `.github/workflows/prism-design-review.yml` if the repository has no `.forgejo/workflows/` directory).
 2. Make sure your Forgejo Runner maps the `ubuntu-latest` label to an Ubuntu job image, for example `ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04`. The runner's default `docker` label uses a Debian image, where `setup-python` fails.
 3. In the repository's **Settings → Actions → Variables**, add `PRISM_URL` and `PRISM_PROJECT`.
 4. Under **Settings → Actions → Secrets**, add `PRISM_TOKEN` with `api:read` and `design:write`.
@@ -46,7 +46,7 @@ Forgejo differences to keep in mind:
 
 ## GitLab CI
 
-1. Copy `examples/ci/gitlab/prism-design-review.gitlab-ci.yml` from the Prism repository into your KiCad repository, and include it from `.gitlab-ci.yml` or use it as your `.gitlab-ci.yml`.
+1. Copy `sdk/examples/ci/gitlab/prism-design-review.gitlab-ci.yml` from the Prism repository into your KiCad repository, and include it from `.gitlab-ci.yml` or use it as your `.gitlab-ci.yml`.
 2. Under **Settings → CI/CD → Variables**, add `PRISM_URL` and `PRISM_PROJECT`.
 3. Add `PRISM_TOKEN` as a masked variable.
 4. Set `PRISM_SDK_REF` in the file to a Prism release tag or a full commit sha.
