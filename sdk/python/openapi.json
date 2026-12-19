@@ -15902,6 +15902,18 @@
             "title": "Assets",
             "type": "array"
           },
+          "catalog_match": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Match"
+          },
           "component_uid": {
             "title": "Component Uid",
             "type": "string"
@@ -24545,6 +24557,31 @@
           "stock"
         ],
         "title": "PreferredStanding",
+        "type": "object"
+      },
+      "PresenceRequest": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "References",
+            "type": "array"
+          }
+        },
+        "title": "PresenceRequest",
         "type": "object"
       },
       "PresetBody": {
@@ -51978,6 +52015,61 @@
         "summary": "Branches that can be viewed for the project",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/catalog-presence": {
+      "post": {
+        "description": "Whether each named part is in the catalog, and which of symbol, footprint and 3D model it has (issue #157).\n\nA read: every role may browse the catalog, so the viewer right suffices.",
+        "operationId": "get_catalog_presence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Catalog Presence",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Catalog Presence",
+        "tags": [
+          "catalog-usage"
         ]
       }
     },

@@ -2894,9 +2894,10 @@ class ImportFollowUpsRetried(TypedDict, total=True):
     status: str
 
 
-class ImportProposal(TypedDict, total=True):
+class ImportProposal(TypedDict, total=False):
     accepted_component_id: str
     assets: list[dict[str, Any]]
+    catalog_match: dict[str, Any] | None
     component_uid: str
     created_at: str
     dedupe_key: str
@@ -4498,6 +4499,11 @@ class PreferredStanding(TypedDict, total=True):
     connector_name: str
     provider: str
     stock: int
+
+
+class PresenceRequest(TypedDict, total=False):
+    commit: str | None
+    references: list[str]
 
 
 class PresetBody(TypedDict, total=False):
@@ -9116,6 +9122,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/jobs/{job_id}",
             path_params={"job_id": job_id},
+        )
+
+    def get_catalog_presence(self, project_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Get Catalog Presence"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/catalog-presence",
+            path_params={"project_id": project_id},
+            body=body,
         )
 
     def get_catalog_preview(self, preview_id: str) -> Any:
