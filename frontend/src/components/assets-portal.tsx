@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FileItem, TreeNode, formatBytes, buildFileTree, calculateTotalSize } from "@/lib/file-utils";
 import { fetchApi } from "@/lib/api";
 import { FabricationDialog } from "@/components/fabrication-viewer/fabrication-dialog";
+import { RepositoryModels, outputModelPath, useModelSelection, useRepositoryModels } from "@/components/repository-models/repository-models";
 import { holdsLayers, isLayerName, outputsSource, type OutputType } from "@/components/fabrication-viewer/sources";
 
 interface FabricationTarget {
@@ -70,6 +71,7 @@ function TreeNodeComponent({
     onDownload,
     onPreview,
     onViewFabrication,
+    modelPreview,
     level = 0
 }: {
     node: TreeNode;
@@ -78,12 +80,15 @@ function TreeNodeComponent({
     onDownload: (path: string, type: string) => void;
     onPreview: (path: string, type: string) => void;
     onViewFabrication: (folder: string, focusFile?: string) => void;
+    /** Opens the STEP preview for a file, or null when it has none. */
+    modelPreview: (path: string) => (() => void) | null;
     level?: number;
 }) {
     const [expanded, setExpanded] = useState(false);
     const Icon = getFileIcon(node.type, node.isDir);
     const hasChildren = node.children.length > 0;
     const isPdf = node.type.toLowerCase() === 'pdf';
+    const openModel = node.isDir ? null : modelPreview(node.path);
     const isLayer = !node.isDir && isLayerName(node.name);
     const opensAsPackage = node.isDir && holdsLayers(node.children);
 
@@ -158,6 +163,18 @@ function TreeNodeComponent({
                                     <Eye className="h-4 w-4" />
                                 </Button>
                             )}
+                            {openModel && (
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={openModel}
+                                    className="flex-shrink-0"
+                                    title="Preview"
+                                    aria-label={`Preview ${node.name}`}
+                                >
+                                    <Eye className="h-4 w-4" />
+                                </Button>
+                            )}
                             <Button
                                 size="sm"
                                 variant="ghost"
@@ -183,6 +200,7 @@ function TreeNodeComponent({
                             onDownload={onDownload}
                             onPreview={onPreview}
                             onViewFabrication={onViewFabrication}
+                            modelPreview={modelPreview}
                             level={level + 1}
                         />
                     ))}
@@ -197,6 +215,12 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
     const [mfgFiles, setMfgFiles] = useState<FileItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [viewing, setViewing] = useState<FabricationTarget | null>(null);
+    const models = useRepositoryModels(projectId, commit);
+    const selectModel = useModelSelection();
+    const modelPreview = useCallback((type: "design" | "manufacturing") => (path: string) => {
+        const repoPath = outputModelPath(models.data, type, path);
+        return repoPath ? () => selectModel(repoPath) : null;
+    }, [models.data, selectModel]);
 
     const appendCommit = useCallback((url: string) => {
         if (!commit) return url;
@@ -303,6 +327,7 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                                     onDownload={handleDownload}
                                     onPreview={handlePreview}
                                     onViewFabrication={(folder, focusFile) => setViewing({ type: "design", folder, focusFile })}
+                                    modelPreview={modelPreview("design")}
                                 />
                             ))}
                         </div>
@@ -337,12 +362,15 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                                     onDownload={handleDownload}
                                     onPreview={handlePreview}
                                     onViewFabrication={(folder, focusFile) => setViewing({ type: "manufacturing", folder, focusFile })}
+                                    modelPreview={modelPreview("manufacturing")}
                                 />
                             ))}
                         </div>
                     )}
                 </div>
             </div>
+
+            <RepositoryModels projectId={projectId} commit={commit} />
 
             {viewing && (
                 <FabricationDialog
