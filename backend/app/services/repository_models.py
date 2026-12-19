@@ -23,10 +23,24 @@ def revision(project: project_service.Project, ref: str | None) -> tuple[str, st
         raise errors.NotFound("Repository revision not found") from error
 
 
+def output_folders(project: project_service.Project, commit: str) -> dict[str, str]:
+    """Each configured output folder as a repository path, so its STEP files can open here."""
+    _, sub_path = project_outputs.repo_context(project)
+    config = project_outputs.path_config_at(project, commit)
+    folders = {}
+    for output_type in ("design", "manufacturing"):
+        try:
+            folders[output_type] = project_outputs.settings_path_in_repo(
+                sub_path, project_outputs.output_dir_in(config, output_type))
+        except errors.DomainError:
+            continue
+    return folders
+
+
 def list_models(project: project_service.Project, ref: str | None) -> dict:
     root, commit = revision(project, ref)
     files = file_service.get_files_from_commit(root, commit, "")
-    return {"commit": commit, "items": [
+    return {"commit": commit, "outputFolders": output_folders(project, commit), "items": [
         {"path": item.path, "name": item.name, "sizeBytes": item.size}
         for item in files if not item.is_dir and PurePosixPath(item.path).suffix.lower() in STEP_SUFFIXES
     ]}

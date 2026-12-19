@@ -5496,9 +5496,10 @@ class RepositoryModel(TypedDict, total=True):
     sizeBytes: int
 
 
-class RepositoryModels(TypedDict, total=True):
+class RepositoryModels(TypedDict, total=False):
     commit: str
     items: list[RepositoryModel]
+    outputFolders: dict[str, str]
 
 
 class Representation(TypedDict, total=True):

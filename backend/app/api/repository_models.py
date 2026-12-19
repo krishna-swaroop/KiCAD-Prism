@@ -20,6 +20,7 @@ class RepositoryModel(BaseModel):
 
 class RepositoryModels(BaseModel):
     commit: str
+    outputFolders: dict[str, str] = {}
     items: list[RepositoryModel]
 
 

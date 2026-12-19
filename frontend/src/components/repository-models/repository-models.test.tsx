@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { forgetServerState } from "@/lib/server-state";
-import { RepositoryModels } from "./repository-models";
+import { RepositoryModels, outputModelPath } from "./repository-models";
 
 const api = vi.hoisted(() => ({ fetchJson: vi.fn(), fetchApi: vi.fn(), readApiError: vi.fn() }));
 vi.mock("@/lib/api", () => api);
@@ -62,5 +62,19 @@ describe("repository STEP models", () => {
         show();
         await screen.findByRole("button", { name: "Preview a.step" });
         expect(screen.queryByRole("textbox", { name: "Filter STEP models" })).toBeNull();
+    });
+});
+
+describe("outputModelPath", () => {
+    const models = { commit: "a", outputFolders: { design: "sub/Design-Outputs", manufacturing: "" },
+        items: [{ path: "sub/Design-Outputs/3D/board.step", name: "board.step", sizeBytes: 1 }, { path: "case.step", name: "case.step", sizeBytes: 1 }] };
+    it("maps an output path to the listed repository path", () => {
+        expect(outputModelPath(models, "design", "3D/board.step")).toBe("sub/Design-Outputs/3D/board.step");
+        expect(outputModelPath(models, "manufacturing", "case.step")).toBe("case.step");
+    });
+    it("has no preview for unlisted files or unknown folders", () => {
+        expect(outputModelPath(models, "design", "missing.step")).toBeNull();
+        expect(outputModelPath({ ...models, outputFolders: {} }, "design", "3D/board.step")).toBeNull();
+        expect(outputModelPath(undefined, "design", "3D/board.step")).toBeNull();
     });
 });

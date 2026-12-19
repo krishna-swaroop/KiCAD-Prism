@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Eye, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,32 @@ import { useServerState } from "@/lib/server-state";
 import { ModelViewport } from "./model-viewport";
 
 interface ModelFile { path: string; name: string; sizeBytes: number }
-interface Models { commit: string; items: ModelFile[] }
+interface Models { commit: string; outputFolders?: Partial<Record<"design" | "manufacturing", string>>; items: ModelFile[] }
+
+/** Every committed STEP file at one pinned commit; shared by the list and the output trees. */
+export function useRepositoryModels(projectId: string, commit?: string | null) {
+    return useServerState(["repository-models", projectId, commit ?? "HEAD"], (signal) =>
+        fetchJson<Models>(`/api/projects/${projectId}/repository-models${commit ? `?commit=${encodeURIComponent(commit)}` : ""}`, { signal }));
+}
+
+/** The repository path of a STEP file in an output folder, when it can be previewed. */
+export function outputModelPath(models: Models | undefined, type: "design" | "manufacturing", path: string) {
+    const folder = models?.outputFolders?.[type];
+    if (folder === undefined) return null;
+    const repoPath = folder ? `${folder}/${path}` : path;
+    return models?.items.some((file) => file.path === repoPath) ? repoPath : null;
+}
+
+/** Open a repository STEP preview; the list below owns the dialog. */
+export function useModelSelection() {
+    const [, setSearch] = useSearchParams();
+    return useCallback((path: string | null) => setSearch((current) => {
+        const next = new URLSearchParams(current);
+        if (path) next.set("model", path);
+        else next.delete("model");
+        return next;
+    }), [setSearch]);
+}
 
 function Preview({ projectId, commit, file, onClose }: {
     projectId: string; commit: string; file: ModelFile; onClose: () => void;
@@ -47,10 +72,10 @@ function folderOf(path: string) {
 
 /** Repository-wide, so core/ exports next to a coil/ KiCad subproject are discoverable. */
 export function RepositoryModels({ projectId, commit }: { projectId: string; commit?: string | null }) {
-    const [search, setSearch] = useSearchParams();
+    const [search] = useSearchParams();
+    const select = useModelSelection();
     const [filter, setFilter] = useState("");
-    const models = useServerState(["repository-models", projectId, commit ?? "HEAD"], (signal) =>
-        fetchJson<Models>(`/api/projects/${projectId}/repository-models${commit ? `?commit=${encodeURIComponent(commit)}` : ""}`, { signal }));
+    const models = useRepositoryModels(projectId, commit);
     const items = useMemo(
         () => [...(models.data?.items ?? [])].sort((a, b) => a.path.localeCompare(b.path)),
         [models.data],
@@ -59,12 +84,6 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
     const shown = needle ? items.filter((file) => file.path.toLowerCase().includes(needle)) : items;
     const totalSize = items.reduce((sum, file) => sum + file.sizeBytes, 0);
     const selected = items.find((file) => file.path === search.get("model"));
-    const select = (path: string | null) => setSearch((current) => {
-        const next = new URLSearchParams(current);
-        if (path) next.set("model", path);
-        else next.delete("model");
-        return next;
-    });
     return (
         <section className="space-y-4 lg:col-span-2" aria-label="Repository STEP models">
             <div className="flex items-center justify-between gap-4">

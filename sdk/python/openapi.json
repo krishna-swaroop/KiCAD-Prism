@@ -30167,6 +30167,14 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "outputFolders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Outputfolders",
+            "type": "object"
           }
         },
         "required": [

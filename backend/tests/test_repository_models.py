@@ -34,10 +34,16 @@ class RepositoryModelTests(unittest.TestCase):
         patcher = patch.object(models.project_outputs, "repo_context", return_value=(str(self.root), "coil"))
         patcher.start()
         self.addCleanup(patcher.stop)
+        config = SimpleNamespace(designOutputs="Design-Outputs", manufacturingOutputs="")
+        patcher = patch.object(models.project_outputs, "path_config_at", return_value=config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_lists_sibling_exports_case_insensitively_and_pins_revision(self):
         result = models.list_models(self.project, None)
         self.assertEqual(result["commit"], self.commit)
+        # Output trees list paths inside these folders; unset folders are left out.
+        self.assertEqual(result["outputFolders"], {"design": "coil/Design-Outputs"})
         self.assertEqual([x["path"] for x in result["items"]], ["case.STP", "core/part.step"])
         self.assertEqual(result["items"][1]["sizeBytes"], 10)
 
