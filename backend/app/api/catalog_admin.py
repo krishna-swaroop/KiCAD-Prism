@@ -1228,6 +1228,8 @@ def transition_release_status(
         current_stage = _normalize_workflow_stage(
             str(component_before.get("workflow_stage") or component_before.get("release_status") or "")
         )
+        # An early answer only: the stage can change before the lock, so
+        # set_release_status checks the role again against the locked stage.
         if not _can_transition_workflow(user, current_stage, next_stage):
             raise HTTPException(status_code=403, detail="Catalog workflow transition not allowed for this role")
         policy.authorize(user, workflow_policy.transition_action(next_stage), check_role=False)

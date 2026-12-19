@@ -11,6 +11,7 @@ import json
 from typing import Any
 import uuid
 
+from app.core import errors
 from app.services.catalog.conflicts import manifest_conflict, revision_conflict
 from app.services.catalog.component_read_models import (
     VALIDATION_STATUS_FAILED,
@@ -29,7 +30,7 @@ from app.services.catalog.revision_kernel import (
     normalize_workflow_stage,
 )
 from app.services.catalog.runtime import CatalogRuntime
-from app.services.catalog.workflow_policy import WORKFLOW_TRANSITIONS
+from app.services.catalog.workflow_policy import WORKFLOW_TRANSITIONS, can_transition
 
 _RELEASE_BLOCKING_VALIDATION = frozenset(
     {VALIDATION_STATUS_FAILED, VALIDATION_STATUS_SKIPPED, VALIDATION_STATUS_NOT_RUN}
@@ -107,6 +108,13 @@ class CatalogReleaseWorkflow:
         if expected_manifest_hash and str(revision.get("manifest_hash") or "") != expected_manifest_hash:
             raise manifest_conflict()
         current_status = normalize_workflow_stage(str(revision["release_status"]))
+        # Checked here, under the lock: a stage read before it may have changed since.
+        # A request for the stage the part is already in changes nothing, so a
+        # repeated approval stays the no-op it was.
+        if actor_role and release_status != current_status and not can_transition(
+            actor_role, current_status, release_status
+        ):
+            raise errors.Forbidden("Catalog workflow transition not allowed for this role")
         if current_status == "released" and release_status == "open":
             revision = self._open_draft_from_release(conn, runtime, component_id, actor)
             current_status = normalize_workflow_stage(str(revision["release_status"]))
