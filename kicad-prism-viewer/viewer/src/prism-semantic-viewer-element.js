@@ -333,6 +333,9 @@ export class PrismSemanticViewerElement extends HTMLElement {
         onViewStateChange: (detail) => {
           if (!signal.aborted) this.emitViewState(detail);
         },
+        onModelError: (error) => {
+          if (!signal.aborted) this.emitError(error);
+        },
         onEmphasis: (results) => {
           if (!signal.aborted) this.emit("emphasis", { results });
         },
