@@ -44,7 +44,12 @@ def _config_version_key(name: str) -> tuple:
 
 
 def _config_base() -> Path | None:
-    if sys.platform == "win32":
+    # KiCad's own override: it holds the version folders directly, without a
+    # "kicad" level (PATHS::CalculateUserSettingsPath).
+    override = os.environ.get("KICAD_CONFIG_HOME")
+    if override:
+        base = Path(override)
+    elif sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", "")) / "kicad"
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Preferences" / "kicad"

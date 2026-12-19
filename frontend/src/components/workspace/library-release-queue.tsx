@@ -35,8 +35,8 @@ const PAGE_SIZE = 50;
 const QUEUE_FILTERS: QueueFilter[] = ["all", "qa_review", "done"];
 
 const STAGE_LABELS: Record<"qa_review" | "done", string> = {
-  qa_review: "Awaiting QA",
-  done: "Ready to release",
+  qa_review: "QA review",
+  done: "Approved",
 };
 
 const VALIDATION_LABELS = {

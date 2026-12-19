@@ -30132,6 +30132,58 @@
         "title": "ReplyCreatedView",
         "type": "object"
       },
+      "RepositoryModel": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "title": "Sizebytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "sizeBytes"
+        ],
+        "title": "RepositoryModel",
+        "type": "object"
+      },
+      "RepositoryModels": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "outputFolders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Outputfolders",
+            "type": "object"
+          }
+        },
+        "required": [
+          "commit",
+          "items"
+        ],
+        "title": "RepositoryModels",
+        "type": "object"
+      },
       "Representation": {
         "additionalProperties": true,
         "properties": {
@@ -57435,6 +57487,121 @@
         "summary": "Download a rendered PNG",
         "tags": [
           "renders"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/repository-models": {
+      "get": {
+        "operationId": "list_repository_models",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Commit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryModels"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List committed STEP and GLB models in the project's repository",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/repository-models/preview": {
+      "get": {
+        "operationId": "preview_repository_model",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{40}(?:[0-9a-f]{24})?$",
+              "title": "Commit",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "model/gltf-binary": {}
+            },
+            "description": "The model as GLB: a STEP file converted, a GLB file as committed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview one committed STEP or GLB model",
+        "tags": [
+          "projects"
         ]
       }
     },

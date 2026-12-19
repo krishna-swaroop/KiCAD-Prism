@@ -113,3 +113,20 @@ def test_a_version_is_read_from_a_pinned_path_only_when_it_has_one(kicad_home):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_kicads_config_home_override_is_the_config_base(tmp_path, monkeypatch):
+    # KiCad reads KICAD_CONFIG_HOME/<version>; without it the agent wrote to a
+    # KiCad config that KiCad was not using.
+    (tmp_path / "custom" / "10.0").mkdir(parents=True)
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path / "custom"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert remote_library._config_base() == tmp_path / "custom"
+
+
+def test_an_empty_config_home_is_ignored_as_kicad_does(tmp_path, monkeypatch):
+    (tmp_path / "xdg" / "kicad").mkdir(parents=True)
+    monkeypatch.setenv("KICAD_CONFIG_HOME", "")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(remote_library.sys, "platform", "linux")
+    assert remote_library._config_base() == tmp_path / "xdg" / "kicad"
