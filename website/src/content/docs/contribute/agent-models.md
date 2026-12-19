@@ -12,10 +12,26 @@ request or a discussion before you rely on it.
 
 ## Models for writing code
 
-| Pull request | Models |
+For new features, new screens, schema or API changes, and any other
+non-trivial pull request:
+
+| Model | Reasoning |
 | --- | --- |
-| New features, new screens, schema or API changes, and any other non-trivial change | Opus 5.5 at medium reasoning, Neon 4, Astra 6.3, Fable 5.2, Sol 6.2, or a newer version of one of these |
-| Small mechanical changes, such as renames, boilerplate or moving code under existing tests | any model above, or DeepSeek V4.1 Flash |
+| Opus 5.5 | Medium or higher |
+| Neon 4 | High or higher |
+| Astra 6.3 | Medium or higher |
+| Fable 5.2 | Medium or higher |
+| Sol 6.2 | High or higher |
+
+A newer version of a listed model is approved at the same reasoning level or
+higher.
+
+For small mechanical pull requests, such as renames, boilerplate or moving
+code under existing tests, you can also use:
+
+| Model | Reasoning |
+| --- | --- |
+| DeepSeek V4.1 Flash | Max |
 
 ## Models for UI walkthroughs
 
@@ -24,10 +40,12 @@ feature, needs agent walkthroughs (see
 [Walk through it with agents](/KiCAD-Prism/contribute/ui-style/#walk-through-it-with-agents)).
 Run them on at least two of these models:
 
-- Sonnet
-- Terra 6.1
-- Helium
-- Hydrogen
+| Model | Reasoning |
+| --- | --- |
+| Sonnet 5.5 | High |
+| Terra 6.1 | High |
+| Gemini Helium | High |
+| Gemini Hydrogen | High |
 
 ## What to state in the pull request
 
