@@ -14,9 +14,9 @@ Every function takes ``conn`` and only reads.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping, Sequence
 
-from app.services.catalog.component_identity import ComponentIdentity, find_identity_holder
+from app.services.catalog.component_identity import match_part_identities
 
 #: The asset types a presence report names, in display order.
 PRESENCE_ASSET_TYPES = ("symbol", "footprint", "3dmodel")
@@ -94,35 +94,40 @@ def component_summaries(conn: Any, component_ids: Iterable[str]) -> dict[str, di
     return summaries
 
 
-def proposal_catalog_match(conn: Any, proposal: dict[str, Any]) -> dict[str, Any] | None:
-    """The component a project-import proposal would land on, and which asset types it would add.
+def proposal_catalog_matches(conn: Any, proposals: Sequence[Mapping[str, Any]]) -> list[dict[str, Any] | None]:
+    """For each project-import proposal, in order: the component it would land on and the asset types it would add.
 
     ``None`` means accepting creates a new component. Otherwise ``adds`` lists
     the proposal's asset types the component's current revision lacks: the
-    only ones acceptance links (``project_import_acceptance``).
+    only ones acceptance links (``project_import_acceptance``). A session's
+    proposals are matched in a fixed number of queries, however many there are.
     """
-    draft = dict(proposal.get("draft") or {})
-    # A reviewer's saved edits win, as they will when the proposal is accepted.
-    metadata = {**dict(proposal.get("metadata") or {}), **dict(draft.get("metadata_overrides") or {})}
-    identity = ComponentIdentity.for_part(metadata.get("manufacturer"), metadata.get("manufacturer_part_number"))
-    holder = find_identity_holder(conn, identity) if identity else None
-    if not holder:
-        return None
-    component_id = str(holder["id"])
-    summary = component_summaries(conn, [component_id]).get(component_id)
-    if summary is None:
-        return None
-    head_id = str(holder["current_revision_id"] or "")
-    have = asset_types_by_revision(conn, [head_id]).get(head_id, set())
-    offered = {str(asset.get("asset_type") or "") for asset in proposal.get("assets") or []}
-    offered.update(str(asset_type) for asset_type in dict(draft.get("asset_links") or {}))
-    adds = [asset_type for asset_type in PRESENCE_ASSET_TYPES if asset_type in offered and asset_type not in have]
-    return {**summary, "adds": adds}
+    requests = []
+    for proposal in proposals:
+        draft = dict(proposal.get("draft") or {})
+        # A reviewer's saved edits win, as they will when the proposal is accepted.
+        metadata = {**dict(proposal.get("metadata") or {}), **dict(draft.get("metadata_overrides") or {})}
+        requests.append({"manufacturer": metadata.get("manufacturer"), "mpn": metadata.get("manufacturer_part_number")})
+    holders = match_part_identities(conn, requests)
+    summaries = component_summaries(conn, [holder["component_id"] for holder in holders if holder])
+    have = asset_types_by_revision(conn, [holder["revision_id"] for holder in holders if holder])
+    matches: list[dict[str, Any] | None] = []
+    for proposal, holder in zip(proposals, holders):
+        summary = summaries.get(holder["component_id"]) if holder else None
+        if summary is None:
+            matches.append(None)
+            continue
+        offered = {str(asset.get("asset_type") or "") for asset in proposal.get("assets") or []}
+        offered.update(str(asset_type) for asset_type in dict(dict(proposal.get("draft") or {}).get("asset_links") or {}))
+        present = have.get(holder["revision_id"], set())
+        adds = [asset_type for asset_type in PRESENCE_ASSET_TYPES if asset_type in offered and asset_type not in present]
+        matches.append({**summary, "adds": adds})
+    return matches
 
 
 __all__ = [
     "PRESENCE_ASSET_TYPES",
     "asset_types_by_revision",
     "component_summaries",
-    "proposal_catalog_match",
+    "proposal_catalog_matches",
 ]

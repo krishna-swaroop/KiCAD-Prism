@@ -63,17 +63,25 @@ class CatalogProjectPlacements:
     # -- resolution ---------------------------------------------------------
 
     @staticmethod
-    def _released_symbol_names(conn: Any) -> dict[tuple[str, str], set[str]]:
-        """``(remote nickname, symbol name)`` of every ever-released symbol asset -> component ids."""
+    def _released_symbol_names(conn: Any, symbol_names: Iterable[str]) -> dict[tuple[str, str], set[str]]:
+        """``(remote nickname, symbol name)`` of each ever-released symbol asset named ``symbol_names`` -> component ids.
+
+        Only the names asked for are read, so the cost follows the project's
+        symbols rather than the size of the catalog.
+        """
+        wanted = sorted({str(name) for name in symbol_names if name})
+        if not wanted:
+            return {}
         rows = conn.execute(
             """
             SELECT DISTINCT revision.component_id, asset.target_library, asset.target_name
-            FROM component_release_records record
-            JOIN component_revisions revision ON revision.id = record.revision_id
-            JOIN revision_assets link ON link.revision_id = revision.id
-            JOIN assets asset ON asset.id = link.asset_id
-            WHERE asset.asset_type = 'symbol'
-            """
+            FROM assets asset
+            JOIN revision_assets link ON link.asset_id = asset.id
+            JOIN component_revisions revision ON revision.id = link.revision_id
+            JOIN component_release_records record ON record.revision_id = revision.id
+            WHERE asset.asset_type = 'symbol' AND asset.target_name = ANY(%s::text[])
+            """,
+            (wanted,),
         ).fetchall()
         names: dict[tuple[str, str], set[str]] = defaultdict(set)
         for row in rows:
@@ -145,15 +153,16 @@ class CatalogProjectPlacements:
         grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
         counts = {"symbol_count": len(parts), "stamped_count": 0, "inferred_count": 0, "untracked_count": 0}
         unstamped: list[tuple[PlacedSymbol, str]] = []
-        names: dict[tuple[str, str], set[str]] | None = None
+        loose: list[PlacedSymbol] = []
         for symbol in parts:
             if symbol.stamp is not None:
                 counts["stamped_count"] += 1
                 key = (symbol.stamp.component_id, symbol.stamp.revision_id, BASIS_STAMP)
                 grouped[key].extend(symbol.references)
-                continue
-            if names is None:
-                names = CatalogProjectPlacements._released_symbol_names(conn)
+            else:
+                loose.append(symbol)
+        names = CatalogProjectPlacements._released_symbol_names(conn, [symbol.symbol_name for symbol in loose])
+        for symbol in loose:
             component_id = CatalogProjectPlacements._identify(conn, symbol, names)
             if component_id:
                 unstamped.append((symbol, component_id))

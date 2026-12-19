@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services import project_catalog_usage_service  # noqa: E402
 from app.services.catalog.catalog_presence import component_summaries  # noqa: E402
+from app.services.catalog.placement_payloads import remote_library_nickname  # noqa: E402
 from app.services.catalog.placement_stamp import PlacedSymbol  # noqa: E402
 from app.services.component_catalog_service_postgres import ComponentCatalogPostgresService  # noqa: E402
 from support.postgres import CATALOG_URL, requires_scratch_postgres  # noqa: E402
@@ -237,6 +238,29 @@ class CatalogPresenceTests(unittest.TestCase):
         self.assertEqual(by_reference["C2"]["component"]["assets"]["footprint"], True)
         self.assertIsNone(by_reference["R1"]["component"])
         self.assertIsNone(by_reference["C9"]["component"])
+
+    def test_presence_finds_a_part_by_its_remote_symbol_name(self) -> None:
+        released = self._released_component()
+        nickname = remote_library_nickname(self.library)
+        symbols = [
+            PlacedSymbol(schematic="main.kicad_sch", symbol_uuid="u1", lib_id=f"{nickname}:C", references=("C1",)),
+            # The same symbol name in another remote library is another part.
+            PlacedSymbol(
+                schematic="main.kicad_sch", symbol_uuid="u2", lib_id=f"{nickname}_other:C", references=("C2",),
+            ),
+        ]
+        with (
+            patch.object(project_catalog_usage_service.project_revision, "locate_id", return_value=object()),
+            patch.object(project_catalog_usage_service.project_revision, "resolve_commit", return_value="abc123"),
+            patch.object(project_catalog_usage_service, "read_commit_symbols", return_value=symbols),
+            patch.object(project_catalog_usage_service, "_catalog", return_value=self.service),
+        ):
+            result = project_catalog_usage_service.presence("presence-project", ["C1", "C2"])
+
+        by_reference = {item["reference"]: item for item in result["items"]}
+        self.assertEqual(by_reference["C1"]["component"]["componentId"], str(released["id"]))
+        self.assertEqual(by_reference["C1"]["basis"], "identity")
+        self.assertIsNone(by_reference["C2"]["component"])
 
 
 if __name__ == "__main__":

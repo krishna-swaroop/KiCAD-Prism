@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.core.errors import Conflict, NotFound
-from app.services.catalog.catalog_presence import proposal_catalog_match
+from app.services.catalog.catalog_presence import proposal_catalog_matches
 from app.services.catalog.normalization import json_loads
 
 RUNNING_STATUSES = frozenset({"queued", "uploading", "scanning"})
@@ -187,11 +187,12 @@ class CatalogProjectImportSessions:
             (session_id,),
         ).fetchall()
         proposals = [self._proposal_payload(row) for row in rows]
+        # Which component each candidate lands on and what it would add (issue #157).
+        candidates = [proposal for proposal in proposals if proposal.get("status") == "candidate"]
         for proposal in proposals:
-            # Which component a candidate lands on and what it would add (issue #157).
-            proposal["catalog_match"] = (
-                proposal_catalog_match(conn, proposal) if proposal.get("status") == "candidate" else None
-            )
+            proposal["catalog_match"] = None
+        for proposal, match in zip(candidates, proposal_catalog_matches(conn, candidates)):
+            proposal["catalog_match"] = match
         return proposals
 
     def get_proposal(self, conn: Any, proposal_id: str) -> dict[str, Any] | None:
