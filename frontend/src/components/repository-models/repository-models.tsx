@@ -18,12 +18,39 @@ export function useRepositoryModels(projectId: string, commit?: string | null) {
         fetchJson<Models>(`/api/projects/${projectId}/repository-models${commit ? `?commit=${encodeURIComponent(commit)}` : ""}`, { signal }));
 }
 
-/** The repository path of a STEP file in an output folder, when it can be previewed. */
-export function outputModelPath(models: Models | undefined, type: "design" | "manufacturing", path: string) {
+type OutputType = "design" | "manufacturing";
+const isGlb = (path: string) => path.toLowerCase().endsWith(".glb");
+
+/** The repository path of a model in an output folder, when it can be previewed. */
+export function outputModelPath(models: Models | undefined, type: OutputType, path: string) {
     const folder = models?.outputFolders?.[type];
     if (folder === undefined) return null;
     const repoPath = folder ? `${folder}/${path}` : path;
+    // A GLB is shown as committed; a STEP file must be in the listing to convert.
+    if (isGlb(path)) return repoPath;
     return models?.items.some((file) => file.path === repoPath) ? repoPath : null;
+}
+
+interface ModelSource { path: string; name: string; url: string; label: string }
+
+/** Where a selected repository path's GLB comes from: converted STEP, or a GLB output as is. */
+export function modelSource(projectId: string, models: Models | undefined, path: string | null): ModelSource | null {
+    if (!models || !path) return null;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    if (models.items.some((file) => file.path === path)) {
+        const params = new URLSearchParams({ commit: models.commit, path });
+        return { path, name, label: "STEP preview", url: `/api/projects/${projectId}/repository-models/preview?${params}` };
+    }
+    if (!isGlb(path)) return null;
+    for (const type of ["design", "manufacturing"] as const) {
+        const folder = models.outputFolders?.[type];
+        if (folder === undefined) continue;
+        const relative = folder ? (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null) : path;
+        if (!relative) continue;
+        const params = new URLSearchParams({ path: relative, type, inline: "true", commit: models.commit });
+        return { path, name, label: "GLB preview", url: `/api/projects/${projectId}/download?${params}` };
+    }
+    return null;
 }
 
 /** Open a repository STEP preview; the list below owns the dialog. */
@@ -37,26 +64,23 @@ export function useModelSelection() {
     }), [setSearch]);
 }
 
-function Preview({ projectId, commit, file, onClose }: {
-    projectId: string; commit: string; file: ModelFile; onClose: () => void;
-}) {
-    const params = new URLSearchParams({ commit, path: file.path });
-    const model = useServerState(["repository-model", projectId, commit, file.path], async (signal) => {
-        const response = await fetchApi(`/api/projects/${projectId}/repository-models/preview?${params}`, { signal });
-        if (!response.ok) throw new Error(await readApiError(response, "Could not prepare this STEP preview"));
+function Preview({ commit, source, onClose }: { commit: string; source: ModelSource; onClose: () => void }) {
+    const model = useServerState(["repository-model", source.url], async (signal) => {
+        const response = await fetchApi(source.url, { signal });
+        if (!response.ok) throw new Error(await readApiError(response, "Could not prepare this model preview"));
         return response.blob();
     }, { retainMs: 0 });
     return (
         <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
             <DialogContent className="flex h-[85vh] max-w-6xl flex-col gap-0 p-0">
                 <DialogHeader className="shrink-0 border-b px-4 py-3">
-                    <DialogTitle>STEP preview</DialogTitle>
-                    <DialogDescription className="truncate font-mono text-xs">{file.path} · {commit.slice(0, 10)}</DialogDescription>
+                    <DialogTitle>{source.label}</DialogTitle>
+                    <DialogDescription className="truncate font-mono text-xs">{source.path} · {commit.slice(0, 10)}</DialogDescription>
                 </DialogHeader>
                 <div className="min-h-0 flex-1">
                     {model.loading && <p role="status" className="p-4 text-sm">Preparing model…</p>}
                     {model.error && <p role="alert" className="p-4 text-sm text-destructive">{model.error.message}</p>}
-                    {model.data && <ModelViewport blob={model.data} name={file.name} />}
+                    {model.data && <ModelViewport blob={model.data} name={source.name} />}
                 </div>
             </DialogContent>
         </Dialog>
@@ -83,7 +107,7 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
     const needle = filter.trim().toLowerCase();
     const shown = needle ? items.filter((file) => file.path.toLowerCase().includes(needle)) : items;
     const totalSize = items.reduce((sum, file) => sum + file.sizeBytes, 0);
-    const selected = items.find((file) => file.path === search.get("model"));
+    const selected = modelSource(projectId, models.data, search.get("model"));
     return (
         <section className="space-y-4 lg:col-span-2" aria-label="Repository STEP models">
             <div className="flex items-center justify-between gap-4">
@@ -128,8 +152,8 @@ export function RepositoryModels({ projectId, commit }: { projectId: string; com
                     })}
                 </div>
             </div>
-            {selected && models.data && <Preview key={`${models.data.commit}:${selected.path}`} projectId={projectId}
-                commit={models.data.commit} file={selected} onClose={() => select(null)} />}
+            {selected && models.data && <Preview key={selected.url} commit={models.data.commit}
+                source={selected} onClose={() => select(null)} />}
         </section>
     );
 }

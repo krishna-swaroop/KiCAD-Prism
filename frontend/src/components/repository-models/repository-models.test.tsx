@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { forgetServerState } from "@/lib/server-state";
-import { RepositoryModels, outputModelPath } from "./repository-models";
+import { RepositoryModels, modelSource, outputModelPath } from "./repository-models";
 
 const api = vi.hoisted(() => ({ fetchJson: vi.fn(), fetchApi: vi.fn(), readApiError: vi.fn() }));
 vi.mock("@/lib/api", () => api);
@@ -76,5 +76,28 @@ describe("outputModelPath", () => {
         expect(outputModelPath(models, "design", "missing.step")).toBeNull();
         expect(outputModelPath({ ...models, outputFolders: {} }, "design", "3D/board.step")).toBeNull();
         expect(outputModelPath(undefined, "design", "3D/board.step")).toBeNull();
+    });
+});
+
+describe("GLB outputs", () => {
+    const models = { commit: "f".repeat(40), outputFolders: { design: "sub/Design-Outputs" }, items: [] };
+    it("previews a committed GLB in an output folder without conversion", () => {
+        expect(outputModelPath(models, "design", "3D/board.GLB")).toBe("sub/Design-Outputs/3D/board.GLB");
+        const source = modelSource("p1", models, "sub/Design-Outputs/3D/board.GLB");
+        expect(source?.label).toBe("GLB preview");
+        expect(source?.url).toBe(`/api/projects/p1/download?path=3D%2Fboard.GLB&type=design&inline=true&commit=${"f".repeat(40)}`);
+    });
+    it("has no GLB source outside the output folders", () => {
+        expect(outputModelPath(models, "manufacturing", "board.glb")).toBeNull();
+        expect(modelSource("p1", models, "elsewhere/board.glb")).toBeNull();
+        expect(modelSource("p1", models, "sub/Design-Outputs-old/board.glb")).toBeNull();
+    });
+    it("opens a GLB from the URL with the download endpoint", async () => {
+        api.fetchJson.mockResolvedValue(models);
+        api.fetchApi.mockResolvedValue({ ok: true, blob: async () => new Blob(["glTF"]) });
+        show("?section=assets&model=sub%2FDesign-Outputs%2Fboard.glb");
+        expect(await screen.findByTestId("model")).toHaveTextContent("board.glb");
+        expect(screen.getByText("GLB preview")).toBeTruthy();
+        expect(api.fetchApi.mock.calls[0][0]).toContain("/download?path=board.glb&type=design");
     });
 });
