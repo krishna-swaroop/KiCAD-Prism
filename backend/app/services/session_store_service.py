@@ -133,7 +133,6 @@ def create_session(
     expires_at = _now() + lifetime
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             """
             INSERT INTO user_sessions
@@ -157,56 +156,76 @@ def create_session(
     return session_id, _row_to_record(row, session_id)
 
 
-def load_session(session_id: str) -> SessionRecord | None:
-    """Return the live session for this id, or None when it must not authenticate."""
+@dataclass(frozen=True)
+class SessionUpkeep:
+    """The one write a session read may owe: record activity, or record why it ended."""
+
+    digest: str
+    revoke_idle: bool = False
+
+
+def read_session(connection: Any, session_id: str) -> tuple[SessionRecord | None, SessionUpkeep | None]:
+    """The live session for this id (or ``None``), and the write that reading it owes.
+
+    Reads only, so it runs on :meth:`PostgresDatabase.read_connection`. The caller
+    ends its checkout and then passes the upkeep to :func:`record_upkeep`: a
+    session is held no longer than its read, and never waits for a second
+    connection while holding the first.
+    """
     if not session_id:
-        return None
+        return None, None
     initialize_session_store()
+    idle_minutes = _idle_timeout_minutes()
+    digest = session_id_digest(session_id)
+    row = connection.execute(
+        f"""
+        SELECT s.email, s.name, s.picture, s.created_at, s.last_seen_at, s.expires_at,
+               s.user_id,
+               COALESCE(c.must_change_password, FALSE) AS password_change_required,
+               r.role AS explicit_role,
+               ({_live_session_sql("s.")}) AS live,
+               ({_idle_expired_sql("s.")}) AS idle_expired
+        FROM user_sessions s
+        LEFT JOIN user_credentials c ON c.user_id = s.user_id AND s.user_id <> ''
+        LEFT JOIN user_roles r ON r.email = s.email
+        WHERE s.session_digest = %s
+        """,
+        (
+            idle_minutes,
+            idle_minutes,
+            idle_minutes,
+            idle_minutes,
+            digest,
+        ),
+    ).fetchone()
 
+    if row is None:
+        return None, None
+
+    if not row["live"]:
+        return None, SessionUpkeep(digest, revoke_idle=True) if row["idle_expired"] else None
+
+    upkeep = None
+    if (_now() - row["last_seen_at"]).total_seconds() >= _TOUCH_INTERVAL_SECONDS:
+        upkeep = SessionUpkeep(digest)
+    return _row_to_record(row, session_id, role_loaded=True), upkeep
+
+
+def record_upkeep(upkeep: SessionUpkeep | None) -> None:
+    """Write what :func:`read_session` found owing, on a checkout of its own."""
+    if upkeep is None:
+        return
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
-        idle_minutes = _idle_timeout_minutes()
-        digest = session_id_digest(session_id)
-        row = connection.execute(
-            f"""
-            SELECT s.email, s.name, s.picture, s.created_at, s.last_seen_at, s.expires_at,
-                   s.user_id,
-                   COALESCE(c.must_change_password, FALSE) AS password_change_required,
-                   r.role AS explicit_role,
-                   ({_live_session_sql("s.")}) AS live,
-                   ({_idle_expired_sql("s.")}) AS idle_expired
-            FROM user_sessions s
-            LEFT JOIN user_credentials c ON c.user_id = s.user_id AND s.user_id <> ''
-            LEFT JOIN user_roles r ON r.email = s.email
-            WHERE s.session_digest = %s
-            """,
-            (
-                idle_minutes,
-                idle_minutes,
-                idle_minutes,
-                idle_minutes,
-                digest,
-            ),
-        ).fetchone()
-
-        if row is None:
-            return None
-
-        if not row["live"]:
-            if row["idle_expired"]:
-                connection.execute(
-                    """
-                    UPDATE user_sessions
-                    SET revoked_at = NOW(), revoked_reason = 'idle_timeout'
-                    WHERE session_digest = %s AND revoked_at IS NULL
-                    """,
-                    (digest,),
-                )
-                connection.commit()
-            return None
-
-        now = _now()
-        if (now - row["last_seen_at"]).total_seconds() >= _TOUCH_INTERVAL_SECONDS:
+        if upkeep.revoke_idle:
+            connection.execute(
+                """
+                UPDATE user_sessions
+                SET revoked_at = NOW(), revoked_reason = 'idle_timeout'
+                WHERE session_digest = %s AND revoked_at IS NULL
+                """,
+                (upkeep.digest,),
+            )
+        else:
             connection.execute(
                 """
                 UPDATE user_sessions
@@ -214,11 +233,19 @@ def load_session(session_id: str) -> SessionRecord | None:
                 WHERE session_digest = %s
                   AND last_seen_at <= NOW() - make_interval(secs => %s)
                 """,
-                (digest, _TOUCH_INTERVAL_SECONDS),
+                (upkeep.digest, _TOUCH_INTERVAL_SECONDS),
             )
-            connection.commit()
+        connection.commit()
 
-        return _row_to_record(row, session_id, role_loaded=True)
+
+def load_session(session_id: str) -> SessionRecord | None:
+    """Return the live session for this id, or None when it must not authenticate."""
+    if not session_id:
+        return None
+    with database.read_connection() as connection:
+        record, upkeep = read_session(connection, session_id)
+    record_upkeep(upkeep)
+    return record
 
 
 def revoke_session(session_id: str, *, reason: str = "logout") -> bool:
@@ -226,7 +253,6 @@ def revoke_session(session_id: str, *, reason: str = "logout") -> bool:
         return False
     initialize_session_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         cursor = connection.execute(
             """
             UPDATE user_sessions
@@ -251,7 +277,6 @@ def revoke_sessions_for_user_id(
     initialize_session_store()
     keep_digest = session_id_digest(keep_session_id) if keep_session_id else ""
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         cursor = connection.execute(
             """
             UPDATE user_sessions
@@ -269,7 +294,6 @@ def revoke_sessions_for_email(email: str, *, reason: str = "revoked", keep_sessi
     initialize_session_store()
     keep_digest = session_id_digest(keep_session_id) if keep_session_id else ""
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         cursor = connection.execute(
             """
             UPDATE user_sessions
@@ -285,8 +309,7 @@ def revoke_sessions_for_email(email: str, *, reason: str = "revoked", keep_sessi
 def list_sessions(email: str) -> list[dict[str, Any]]:
     initialize_session_store()
     idle_minutes = _idle_timeout_minutes()
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         rows = connection.execute(
             f"""
             SELECT session_digest, created_at, last_seen_at, expires_at, user_agent, client_ip
@@ -315,7 +338,6 @@ def prune_expired_sessions(*, retain_days: int = 30) -> int:
     """Delete rows that can no longer authenticate and are past their audit window."""
     initialize_session_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         cursor = connection.execute(
             """
             DELETE FROM user_sessions

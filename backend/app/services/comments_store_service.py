@@ -73,10 +73,10 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
 
     @contextmanager
     def _connect(self):
-        with database.connection() as conn:
-            # Tracker projections and outbound hooks read workspace tables
-            # (connectors, project destinations) through this connection.
-            conn.execute(f'SET search_path TO "{self.schema}", "{self.workspace_schema}", public')
+        # Tracker projections and outbound hooks read workspace tables
+        # (connectors, project destinations) through this connection. The pool
+        # moves it to this path only when it is not on it already.
+        with database.connection(f'"{self.schema}", "{self.workspace_schema}", public') as conn:
             yield conn
 
     def _bootstrap_project_if_needed(self, conn, project_id: str, project_path: str) -> None:

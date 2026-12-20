@@ -161,7 +161,6 @@ def issue_authorization_code(
         "resource": resource,
     }
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             INSERT INTO ws_mcp_codes (code_hash, grant_payload, expires_at)
@@ -175,7 +174,6 @@ def issue_authorization_code(
 
 def _consume_code(code: str) -> dict[str, Any] | None:
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             """
             UPDATE ws_mcp_codes SET used_at = NOW()
@@ -236,7 +234,6 @@ def _create_grant(
 ) -> str:
     grant_id = GRANT_ID_PREFIX + secrets.token_hex(12)
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             INSERT INTO ws_mcp_grants
@@ -330,7 +327,6 @@ def refresh_access_token(
     if not refresh_token.startswith(REFRESH_TOKEN_PREFIX):
         raise OAuthError("invalid_grant", "Invalid refresh token")
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             """
             SELECT id, client_id, user_email, scopes
@@ -389,7 +385,6 @@ def _grant_is_live(grant_id: str) -> bool:
     """
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             "SELECT revoked_at FROM ws_mcp_grants WHERE id = %s",
             (grant_id,),
@@ -433,7 +428,6 @@ _touch_lock = threading.Lock()
 
 def _touch_store(grant_id: str) -> None:
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             "UPDATE ws_mcp_grants SET last_used_at = NOW() WHERE id = %s",
             (grant_id,),
@@ -470,7 +464,6 @@ def revoke_token(token: str, client_id: str) -> None:
     grant_id = ""
     if token.startswith(REFRESH_TOKEN_PREFIX):
         with database.connection() as connection:
-            connection.execute("SET search_path TO workspace, public")
             row = connection.execute(
                 "SELECT id, client_id FROM ws_mcp_grants WHERE refresh_hash = %s",
                 (hash_token(token),),
@@ -489,7 +482,6 @@ def revoke_token(token: str, client_id: str) -> None:
     if not grant_id:
         return
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             UPDATE ws_mcp_grants SET revoked_at = COALESCE(revoked_at, NOW())
@@ -502,7 +494,6 @@ def revoke_token(token: str, client_id: str) -> None:
 
 def _grant_rows(email: str) -> list[dict[str, Any]]:
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         rows = connection.execute(
             """
             SELECT id, client_id, client_name, user_email, scopes, created_at, last_used_at
@@ -521,7 +512,6 @@ def list_for(email: str) -> list[dict[str, Any]]:
 
 def list_all() -> list[dict[str, Any]]:
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         rows = connection.execute(
             """
             SELECT id, client_id, client_name, user_email, scopes, created_at, last_used_at
@@ -536,7 +526,6 @@ def list_all() -> list[dict[str, Any]]:
 def revoke_grant(grant_id: str, *, by_email: str, is_admin: bool) -> dict[str, Any]:
     """Revoke a grant its owner or an administrator may see."""
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             """
             SELECT id, client_id, client_name, user_email, scopes, created_at,

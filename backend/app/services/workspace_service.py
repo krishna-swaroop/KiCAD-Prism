@@ -159,8 +159,14 @@ class WorkspaceService:
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
+        # The pool hands connections out on the workspace schema.
         with database.connection() as conn:
-            conn.execute("SET search_path TO workspace, public")
+            yield conn
+
+    @contextmanager
+    def _read_connect(self) -> Iterator[Any]:
+        """A checkout for lookups: no transaction, and it refuses a write."""
+        with database.read_connection() as conn:
             yield conn
 
     # ------------------------------------------------------------------
@@ -347,7 +353,7 @@ class WorkspaceService:
         return d
 
     def get_all_projects(self, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
-        with self._connect() as conn:
+        with self._read_connect() as conn:
             rows = conn.execute(
                 """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
                           r.name AS parent_repo, r.import_type,
@@ -368,7 +374,7 @@ class WorkspaceService:
         return projects
 
     def get_project_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
+        with self._read_connect() as conn:
             row = conn.execute(
                 """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
                           r.name AS parent_repo, r.import_type,
@@ -388,21 +394,31 @@ class WorkspaceService:
     ) -> Optional[Dict[str, Any]]:
         """Resolve and authorize a project in one PostgreSQL query."""
 
-        with self._connect() as conn:
-            row = conn.execute(
-                f"""
-                SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
-                       r.name AS parent_repo, r.import_type,
-                       r.origin_url, r.origin_owner,
-                       r.last_synced_at AS repo_last_synced
-                FROM ws_projects p
-                JOIN ws_repositories r ON r.id = p.repo_id
-                LEFT JOIN ws_folders f ON f.id = p.folder_id
-                WHERE p.id = %(project_id)s
-                  AND {folder_visible_sql("f")}
-                """,
-                {"project_id": project_id, **folder_visibility_params(user_role)},
-            ).fetchone()
+        with self._read_connect() as conn:
+            return self.project_for_role_on(conn, project_id, user_role)
+
+    def project_for_role_on(
+        self,
+        conn: Any,
+        project_id: str,
+        user_role: Role,
+    ) -> Optional[Dict[str, Any]]:
+        """:meth:`get_project_for_role` on a connection the caller already holds."""
+
+        row = conn.execute(
+            f"""
+            SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
+                   r.name AS parent_repo, r.import_type,
+                   r.origin_url, r.origin_owner,
+                   r.last_synced_at AS repo_last_synced
+            FROM ws_projects p
+            JOIN ws_repositories r ON r.id = p.repo_id
+            LEFT JOIN ws_folders f ON f.id = p.folder_id
+            WHERE p.id = %(project_id)s
+              AND {folder_visible_sql("f")}
+            """,
+            {"project_id": project_id, **folder_visibility_params(user_role)},
+        ).fetchone()
         return self._project_row_to_dict(row) if row else None
 
     def get_project_counts_by_repo(self) -> Dict[str, int]:

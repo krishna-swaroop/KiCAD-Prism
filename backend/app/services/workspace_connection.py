@@ -11,6 +11,6 @@ from app.services.postgres_database import database
 
 @contextmanager
 def connect() -> Iterator[Any]:
+    # The pool hands connections out on the workspace schema.
     with database.connection() as conn:
-        conn.execute("SET search_path TO workspace, public")
         yield conn

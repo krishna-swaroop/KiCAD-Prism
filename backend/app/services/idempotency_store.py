@@ -64,7 +64,6 @@ def read(caller: str, operation: str, key: str) -> dict[str, Any] | None:
     """The live row for a key, or ``None`` when it is absent or past its hold."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         return connection.execute(
             """
             SELECT request_hash, state, status_code, headers, body
@@ -95,7 +94,6 @@ def complete(
     """Record the winning response on its still-pending claim."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             UPDATE ws_idempotency_keys
@@ -120,7 +118,6 @@ def release(caller: str, operation: str, key: str) -> None:
     """Drop a claim so a retry runs the write again."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             "DELETE FROM ws_idempotency_keys WHERE caller = %s AND operation = %s AND key = %s",
             (caller, operation, key),
@@ -132,7 +129,6 @@ def sweep_expired() -> int:
     """Delete rows past the 24 hour retention window; return how many went."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         deleted = connection.execute(
             "DELETE FROM ws_idempotency_keys WHERE created_at < NOW() - make_interval(secs => %s)",
             (RETENTION_SECONDS,),

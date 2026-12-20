@@ -9,7 +9,7 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from app.core import policy
+from app.core import policy, request_context
 from app.core.config import settings
 from app.core.gzip_config import GZIP_EXCLUDED_CONTENT_TYPES
 from app.core.roles import Role
@@ -29,6 +29,22 @@ VALID_OUTPUT_TYPES = {"design", "manufacturing"}
 # somebody who cannot otherwise see it.
 
 
+def _project_row(project_id: str, role: Role) -> Optional[dict]:
+    """The workspace row ``role`` may see for ``project_id``.
+
+    A session lookup that already read it on its own connection
+    (``security._resolve_session``) hands it over once, so the request does not
+    check out a connection for the same row again.
+    """
+
+    context = request_context.current()
+    if context is not None:
+        row = context.take_project(project_id, role)
+        if row is not request_context.MISSING:
+            return row
+    return workspace.get_project_for_role(project_id, role)
+
+
 def authorized_project(user: AuthenticatedUser, project_id: str, action: policy.Action = "read") -> dict:
     """The full workspace record of a project ``user`` may ``action``.
 
@@ -38,7 +54,7 @@ def authorized_project(user: AuthenticatedUser, project_id: str, action: policy.
     second, role-blind lookup.
     """
     policy.authorize(user, action)
-    row = workspace.get_project_for_role(project_id, user.role)
+    row = _project_row(project_id, user.role)
     if not row:
         raise HTTPException(status_code=404, detail="Project not found")
     return row
@@ -47,7 +63,7 @@ def authorized_project(user: AuthenticatedUser, project_id: str, action: policy.
 def get_project_for_role_or_404(project_id: str, role: Role) -> project_service.Project:
     """Visibility-only lookup as the ``Project`` model, for routes whose
     dependency already authorized the action."""
-    row = workspace.get_project_for_role(project_id, role)
+    row = _project_row(project_id, role)
     if not row:
         raise HTTPException(status_code=404, detail="Project not found")
     return _row_to_project(row)

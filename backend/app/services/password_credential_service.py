@@ -79,7 +79,6 @@ def set_password_for_user_id(
     initialize_credential_store()
     password_hash = _hash_password(password)
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             INSERT INTO user_credentials (user_id, password_hash, must_change_password, updated_by)
@@ -127,7 +126,6 @@ def set_password(
 def _load_credential(user_id: str) -> dict | None:
     initialize_credential_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             """
             SELECT password_hash, must_change_password
@@ -180,7 +178,6 @@ def verify_password(email: str, password: str) -> PasswordVerification:
 def clear_must_change(user_id: str) -> None:
     initialize_credential_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             UPDATE user_credentials
@@ -198,7 +195,6 @@ def delete_credential(email: str) -> bool:
         return False
     initialize_credential_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         result = connection.execute(
             "DELETE FROM user_credentials WHERE user_id = %s",
             (user["user_id"],),
@@ -210,7 +206,6 @@ def delete_credential(email: str) -> bool:
 def list_credentialed_emails() -> list[str]:
     initialize_credential_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         rows = connection.execute(
             """
             SELECT u.email

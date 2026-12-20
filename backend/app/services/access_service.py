@@ -69,8 +69,7 @@ def get_user_by_email(email: str) -> dict[str, str] | None:
         normalized = _normalize_email(email)
     except ValueError:
         return None
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         row = connection.execute(
             "SELECT user_id, email, name, picture FROM users WHERE email = %s",
             (normalized,),
@@ -87,8 +86,7 @@ def get_user_by_email(email: str) -> dict[str, str] | None:
 
 def get_user_by_id(user_id: str) -> dict[str, str] | None:
     initialize_role_store()
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         row = connection.execute(
             "SELECT user_id, email, name, picture FROM users WHERE user_id = %s",
             (user_id,),
@@ -110,7 +108,6 @@ def upsert_user(*, email: str, name: str = "", picture: str = "") -> dict[str, s
     display_name = (name or "").strip() or normalized.split("@")[0]
     picture_value = (picture or "").strip()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         existing = connection.execute(
             "SELECT user_id, name, picture FROM users WHERE email = %s",
             (normalized,),
@@ -149,8 +146,7 @@ def upsert_user(*, email: str, name: str = "", picture: str = "") -> dict[str, s
 
 def _load_explicit_user_role(normalized_email: str) -> Role | None:
     initialize_role_store()
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         row = connection.execute(
             "SELECT role FROM user_roles WHERE email = %s", (normalized_email,)
         ).fetchone()
@@ -187,8 +183,7 @@ def get_user_and_role_by_email(email: str) -> tuple[dict[str, str] | None, Role 
         normalized = _normalize_email(email)
     except ValueError:
         return None, None
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         row = connection.execute(
             """
             SELECT u.user_id, u.email, u.name, u.picture, r.role AS explicit_role
@@ -224,8 +219,7 @@ def ensure_default_viewer_assignment(email: str) -> dict[str, str] | None:
 
 def list_role_assignments() -> list[dict[str, str]]:
     initialize_role_store()
-    with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
+    with database.read_connection() as connection:
         rows = connection.execute("SELECT email, role FROM user_roles ORDER BY email").fetchall()
     assignments = [
         {"email": str(row["email"]), "role": str(row["role"]), "source": "store"}
@@ -247,7 +241,6 @@ def upsert_user_role(email: str, role: Role, updated_by: str) -> dict[str, str]:
     initialize_role_store()
     actor = _normalize_email(updated_by)
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             """
             INSERT INTO user_roles (email, role, updated_at, updated_by, user_id)
@@ -271,7 +264,6 @@ def delete_user_role(email: str, updated_by: str) -> bool:
         raise ValueError("Cannot delete bootstrap admin role assignment")
     initialize_role_store()
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         cursor = connection.execute("DELETE FROM user_roles WHERE email = %s", (normalized_email,))
         connection.commit()
     return cursor.rowcount > 0
