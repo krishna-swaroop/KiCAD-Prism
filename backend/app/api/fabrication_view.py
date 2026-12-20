@@ -43,6 +43,7 @@ from app.services.fabrication_view_service import (
     FabricationPackage,
     RENDER_VERSION,
     nearest_export,
+    render_engine,
 )
 from app.services.placement_service import (
     PlacementError,
@@ -78,8 +79,18 @@ _MAX_FILE_BYTES = 25 * 1024 * 1024
 _MAX_TOTAL_BYTES = 100 * 1024 * 1024
 
 _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
-_SAFE_LAYER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_SAFE_LAYER_ID = re.compile(r"^[a-z0-9._-]+$")
 _T = TypeVar("_T")
+
+
+def _is_safe_layer_id(layer_id: str) -> bool:
+    """Accept every character ``safe_name().lower()`` produces while blocking path traversal."""
+
+    if not layer_id or not _SAFE_LAYER_ID.fullmatch(layer_id):
+        return False
+    if layer_id in (".", "..") or ".." in layer_id:
+        return False
+    return "/" not in layer_id and "\\" not in layer_id and Path(layer_id).name == layer_id
 
 #: Bounds for the persistent on-disk rendered SVG cache under ``.kicad-prism``.
 _SVG_DISK_CACHE_MAX_BUCKETS = 128
@@ -147,18 +158,19 @@ _package_flight = _SingleFlight()
 _build_flight = _SingleFlight()
 
 
-def _svg_cache_root() -> Path:
+def _svg_cache_root(engine: Optional[str] = None) -> Path:
+    resolved_engine = engine or render_engine()
     return (
         Path(settings.KICAD_PROJECTS_ROOT).expanduser()
         / ".kicad-prism"
         / "fabrication-svg-cache"
-        / f"r{RENDER_VERSION}"
+        / f"r{RENDER_VERSION}-{resolved_engine}"
     )
 
 
-def _svg_bucket_dir(namespace: str, identity: str) -> Path:
+def _svg_bucket_dir(namespace: str, identity: str, *, engine: Optional[str] = None) -> Path:
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
-    return _svg_cache_root() / f"{namespace}-{digest}"
+    return _svg_cache_root(engine) / f"{namespace}-{digest}"
 
 
 def _bucket_svg_ids(bucket_dir: Path) -> frozenset[str]:
@@ -273,23 +285,31 @@ def _lookup_ready_svg(bucket_dir: Path, layer_id: str) -> tuple[bool, Optional[P
     if not ready_marker.is_file():
         return False, None
     _touch_ready(ready_marker)
-    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+    if not _is_safe_layer_id(layer_id):
         return True, None
-    candidate = bucket_dir / f"{layer_id}.svg"
+    candidate = (bucket_dir / f"{layer_id}.svg").resolve()
+    try:
+        candidate.relative_to(bucket_dir.resolve())
+    except ValueError:
+        return True, None
     return True, candidate if candidate.is_file() else None
 
 
 def _live_cached_package(
     cached: Optional[FabricationPackage],
+    *,
+    expected_engine: Optional[str] = None,
 ) -> Optional[FabricationPackage]:
     """Validate that a cached disk-backed package's bucket still exists on disk.
 
     If LRU eviction removed ``_svg_dir`` while the package remained in the
-    in-memory cache, treat it as a miss so the caller rebuilds instead of
-    raising ``FileNotFoundError`` (500) on ``.svg()``.
+    in-memory cache, or the active engine changed, treat it as a miss so the
+    caller rebuilds instead of raising ``FileNotFoundError`` (500) on ``.svg()``.
     """
 
     if cached is None:
+        return None
+    if expected_engine is not None and cached._engine != expected_engine:
         return None
     if cached._svg_dir is not None:
         ready_marker = cached._svg_dir / ".ready"
@@ -302,18 +322,21 @@ def _live_cached_package(
 def _build_package_with_disk_cache(
     files_loader: Callable[[], dict[str, bytes]],
     bucket_dir: Path,
+    *,
+    expected_engine: str,
 ) -> FabricationPackage:
     """Build ``FabricationPackage`` and publish ``bucket_dir`` atomically.
 
     A published ``bucket_dir`` (marked by ``.ready``) is strictly immutable:
     subsequent workers with cold in-memory caches read ``view.json`` from disk
     or rebuild metadata read-only without ever overwriting live SVG files.
+    Python-fallback output is never published into the ``native`` namespace.
     """
 
     ready_marker = bucket_dir / ".ready"
     if ready_marker.is_file():
         _touch_ready(ready_marker)
-        from_disk = FabricationPackage.from_disk_cache(bucket_dir)
+        from_disk = FabricationPackage.from_disk_cache(bucket_dir, engine=expected_engine)
         if from_disk is not None:
             return from_disk
         # Re-check `.ready` after `from_disk_cache`: if concurrent eviction removed
@@ -332,6 +355,19 @@ def _build_package_with_disk_cache(
     files = files_loader()
     try:
         package = FabricationPackage.from_files(files, svg_dir=staging)
+        if package._engine != expected_engine:
+            # Never publish Python-fallback SVGs into the native cache namespace.
+            rendered = {
+                path.name.removesuffix(".svg"): path.read_text(encoding="utf-8")
+                for path in staging.glob("*.svg")
+                if path.is_file()
+            } if staging.is_dir() else {}
+            shutil.rmtree(staging, ignore_errors=True)
+            package._svg_dir = None
+            package._rendered_svgs = rendered
+            package._svg_ids = frozenset(rendered)
+            return package
+        staging.mkdir(parents=True, exist_ok=True)
         (staging / "view.json").write_text(
             json.dumps(package.view(), separators=(",", ":")),
             encoding="utf-8",
@@ -395,23 +431,25 @@ def _fabrication_files(build: dict[str, Any]) -> dict[str, bytes]:
 def _fabrication_package(build: dict[str, Any]) -> FabricationPackage:
     # A build is immutable, so its parsed package never goes stale unless evicted on disk.
     build_id = str(build["id"])
-    cached = _live_cached_package(_fabrication_cache.get(build_id))
+    engine = render_engine()
+    cached = _live_cached_package(_fabrication_cache.get(build_id), expected_engine=engine)
     if cached is not None:
         return cached
 
     def load() -> FabricationPackage:
-        again = _live_cached_package(_fabrication_cache.get(build_id))
+        again = _live_cached_package(_fabrication_cache.get(build_id), expected_engine=engine)
         if again is not None:
             return again
-        bucket_dir = _svg_bucket_dir("build", build_id)
+        bucket_dir = _svg_bucket_dir("build", build_id, engine=engine)
         package = _build_package_with_disk_cache(
             lambda: _fabrication_files(build),
             bucket_dir,
+            expected_engine=engine,
         )
         _fabrication_cache.put(build_id, package)
         return package
 
-    return _build_flight.run(build_id, load)
+    return _build_flight.run((engine, build_id), load)
 
 
 def _build_for(project_id: str, build_id: str, user: AuthenticatedUser) -> dict[str, Any]:
@@ -450,8 +488,9 @@ def get_fabrication_layer(
     """One layer drawn as SVG against the package's shared board extent."""
 
     build = _build_for(project_id, build_id, user)
-    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+    if not _is_safe_layer_id(layer_id):
         raise HTTPException(status_code=404, detail="Layer not found")
+    engine = render_engine()
     etag = f'"{build_id}-{layer_id}-r{RENDER_VERSION}"'
     headers = {
         "Cache-Control": "private, max-age=31536000, immutable",
@@ -460,7 +499,7 @@ def get_fabrication_layer(
     }
     if request is not None and etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
-    bucket_dir = _svg_bucket_dir("build", str(build["id"]))
+    bucket_dir = _svg_bucket_dir("build", str(build["id"]), engine=engine)
     ready, disk_svg = _lookup_ready_svg(bucket_dir, layer_id)
     if ready:
         if disk_svg is None:
@@ -641,9 +680,18 @@ def _cacheable(commit: Optional[str]) -> bool:
 
 
 def _commit_bucket_dir(
-    project_id: str, output_type: str, folder: str, commit: str
+    project_id: str,
+    output_type: str,
+    folder: str,
+    commit: str,
+    *,
+    engine: Optional[str] = None,
 ) -> Path:
-    return _svg_bucket_dir("commit", f"{project_id}\0{output_type}\0{folder}\0{commit.lower()}")
+    return _svg_bucket_dir(
+        "commit",
+        f"{project_id}\0{output_type}\0{folder}\0{commit.lower()}",
+        engine=engine,
+    )
 
 
 def _package(
@@ -657,27 +705,32 @@ def _package(
     folder = _clean_folder(folder)
     pinned = bool(commit and _FULL_SHA.fullmatch(commit))
     canonical_commit = commit.lower() if (pinned and commit) else (commit or "")
+    engine = render_engine()
     signature, read = _folder_files(project_id, user, output_type, folder, commit, _LAYERS)
     key = (project_id, output_type, folder, canonical_commit, signature)
     if not _cacheable(commit):
         return FabricationPackage.from_files(read())
-    cached = _live_cached_package(_cache.get(key))
+    cached = _live_cached_package(_cache.get(key), expected_engine=engine)
     if cached is not None:
         return cached
 
     def load() -> FabricationPackage:
-        again = _live_cached_package(_cache.get(key))
+        again = _live_cached_package(_cache.get(key), expected_engine=engine)
         if again is not None:
             return again
         if pinned and canonical_commit:
-            bucket_dir = _commit_bucket_dir(project_id, output_type, folder, canonical_commit)
-            package = _build_package_with_disk_cache(read, bucket_dir)
+            bucket_dir = _commit_bucket_dir(
+                project_id, output_type, folder, canonical_commit, engine=engine
+            )
+            package = _build_package_with_disk_cache(
+                read, bucket_dir, expected_engine=engine
+            )
         else:
             package = FabricationPackage.from_files(read())
         _cache.put(key, package)
         return package
 
-    return _package_flight.run(key, load)
+    return _package_flight.run((engine, key), load)
 
 
 @router.get(
@@ -717,12 +770,13 @@ def get_output_fabrication_layer(
     output_type = require_output_type(type)
     clean_folder = _clean_folder(folder)
     pinned = bool(commit and _FULL_SHA.fullmatch(commit))
-    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+    if not _is_safe_layer_id(layer_id):
         raise HTTPException(status_code=404, detail="Layer not found")
 
     if pinned and commit:
         get_project_for_role_or_404(project_id, user.role)
         canonical_commit = commit.lower()
+        engine = render_engine()
         folder_hash = hashlib.sha256(f"{output_type}\0{clean_folder}".encode("utf-8")).hexdigest()[:12]
         etag = f'"{canonical_commit[:16]}-{folder_hash}-{layer_id}-r{RENDER_VERSION}"'
         headers = {
@@ -732,7 +786,9 @@ def get_output_fabrication_layer(
         }
         if request is not None and etag_matches(request, etag):
             return Response(status_code=304, headers=headers)
-        bucket_dir = _commit_bucket_dir(project_id, output_type, clean_folder, canonical_commit)
+        bucket_dir = _commit_bucket_dir(
+            project_id, output_type, clean_folder, canonical_commit, engine=engine
+        )
         ready, disk_svg = _lookup_ready_svg(bucket_dir, layer_id)
         if ready:
             if disk_svg is None:

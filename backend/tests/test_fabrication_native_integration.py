@@ -475,7 +475,7 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
 
             # Missing layer against ready bucket returns 404 immediately without rebuilding.
             fab_api._fabrication_cache.clear()
-            for bad_id in ("nonexistent", ".ready", ".."):
+            for bad_id in ("nonexistent", ".ready", ".", "..", "a..b", "../x"):
                 with self.assertRaises(HTTPException) as caught:
                     fab_api.get_fabrication_layer("proj-1", build["id"], bad_id, _User(), _make_request())
                 self.assertEqual(caught.exception.status_code, 404)
@@ -497,26 +497,27 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
             self.assertIn(b"<svg", resp.body)
 
     def test_disk_cache_prunes_oldest_buckets_and_stale_tmp_dirs(self) -> None:
-        root = self.projects_root / ".kicad-prism" / "fabrication-svg-cache" / f"r{fab_view.RENDER_VERSION}"
-        root.mkdir(parents=True)
-        stale_tmp = root / ".build-dead.tmp-999-1"
-        stale_tmp.mkdir()
-        old_ts = time.time() - 600.0
-        os.utime(stale_tmp, (old_ts, old_ts))
+        with patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)):
+            root = fab_api._svg_cache_root("native")
+            root.mkdir(parents=True)
+            stale_tmp = root / ".build-dead.tmp-999-1"
+            stale_tmp.mkdir()
+            old_ts = time.time() - 600.0
+            os.utime(stale_tmp, (old_ts, old_ts))
 
-        buckets = []
-        for idx in range(4):
-            b = root / f"build-{idx:032x}"
-            b.mkdir()
-            (b / "f.cu.svg").write_text("<svg/>", encoding="utf-8")
-            ready = b / ".ready"
-            ready.write_bytes(b"ok\n")
-            ts = time.time() - (40 - idx * 10)
-            os.utime(ready, (ts, ts))
-            buckets.append(b)
+            buckets = []
+            for idx in range(4):
+                b = root / f"build-{idx:032x}"
+                b.mkdir()
+                (b / "f.cu.svg").write_text("<svg/>", encoding="utf-8")
+                ready = b / ".ready"
+                ready.write_bytes(b"ok\n")
+                ts = time.time() - (40 - idx * 10)
+                os.utime(ready, (ts, ts))
+                buckets.append(b)
 
-        with patch.object(fab_api, "_SVG_DISK_CACHE_MAX_BUCKETS", 2):
-            fab_api._prune_svg_disk_cache(root, keep=buckets[-1])
+            with patch.object(fab_api, "_SVG_DISK_CACHE_MAX_BUCKETS", 2):
+                fab_api._prune_svg_disk_cache(root, keep=buckets[-1])
 
         self.assertFalse(stale_tmp.exists())
         self.assertFalse(buckets[0].exists())
@@ -646,6 +647,104 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
                 self.assertEqual(caught.exception.status_code, expected_status)
 
         self.assertTrue(all("--limit" in argv and "timeout-ms=120000" in argv for argv in seen_args))
+
+    def test_layer_ids_starting_with_underscore_or_dot_are_served_and_traversal_rejected(self) -> None:
+        from fastapi import HTTPException
+
+        files = {
+            "board-_F_Cu.gtl": gerber(PAD).encode(),
+            "board-(Top).gbr": gerber(PAD).encode(),
+        }
+        build = {"id": "build-leading-punct"}
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", lambda _b: files),
+        ):
+            view = fab_api.get_fabrication_view("proj-1", build["id"], _User())
+            ids = {layer["id"] for layer in view["layers"]}
+            self.assertIn(".f.cu", ids)
+            self.assertIn("_top_", ids)
+
+            for layer_id in (".f.cu", "_top_"):
+                resp = fab_api.get_fabrication_layer(
+                    "proj-1", build["id"], layer_id, _User(), _make_request()
+                )
+                self.assertEqual(resp.status_code, 200)
+
+            for bad_id in (".", "..", "a..b", "../secret", "sub/layer", "sub\\layer"):
+                with self.assertRaises(HTTPException) as caught:
+                    fab_api.get_fabrication_layer(
+                        "proj-1", build["id"], bad_id, _User(), _make_request()
+                    )
+                self.assertEqual(caught.exception.status_code, 404)
+
+    def test_python_fallback_no_bounds_package_publishes_view_without_500(self) -> None:
+        from fastapi import HTTPException
+
+        files = {"board-F_Cu.gtl": b"not a valid gerber at all\n"}
+        build = {"id": "build-no-bounds"}
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(bundle_cli, "locate", return_value=None),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", lambda _b: files),
+        ):
+            view = fab_api.get_fabrication_view("proj-1", build["id"], _User())
+            self.assertEqual(view["renderVersion"], 5)
+            self.assertIsNone(view["bounds"])
+            self.assertEqual(len(view["layers"]), 1)
+
+            bucket_dir = fab_api._svg_bucket_dir("build", build["id"], engine="python")
+            self.assertTrue((bucket_dir / ".ready").is_file())
+            self.assertTrue((bucket_dir / "view.json").is_file())
+
+            with self.assertRaises(HTTPException) as caught:
+                fab_api.get_fabrication_layer("proj-1", build["id"], "f.cu", _User(), _make_request())
+            self.assertEqual(caught.exception.status_code, 404)
+
+    def test_render_version_is_5_and_engine_namespaces_stay_isolated(self) -> None:
+        self.assertEqual(fab_view.RENDER_VERSION, 5)
+        files = package_files()
+        build = {"id": "build-engine-ns"}
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", lambda _b: files),
+        ):
+            # Python mode populates r5-python only.
+            with patch.object(bundle_cli, "locate", return_value=None):
+                resp_py = fab_api.get_fabrication_layer(
+                    "proj-1", build["id"], "f.cu", _User(), _make_request()
+                )
+                self.assertEqual(resp_py.status_code, 200)
+                self.assertIn("-r5", resp_py.headers["ETag"])
+            py_bucket = fab_api._svg_bucket_dir("build", build["id"], engine="python")
+            native_bucket = fab_api._svg_bucket_dir("build", build["id"], engine="native")
+            self.assertTrue((py_bucket / ".ready").is_file())
+            self.assertFalse(native_bucket.exists())
+            self.assertEqual(py_bucket.parent.name, "r5-python")
+            self.assertEqual(native_bucket.parent.name, "r5-native")
+
+            # Transient native CLI error falling back to Python must NEVER publish into r5-native.
+            fab_api._fabrication_cache.clear()
+            transient = bundle_cli.CliFailure("boom", exit_code=1, retryable=True)
+            with (
+                patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
+                patch.object(bundle_cli, "run_plain", side_effect=transient),
+            ):
+                resp_fb = fab_api.get_fabrication_layer(
+                    "proj-1", build["id"], "f.cu", _User(), _make_request()
+                )
+                self.assertEqual(resp_fb.status_code, 200)
+                self.assertIn(b"<svg", resp_fb.body)
+            self.assertFalse(native_bucket.exists())
 
 
 if __name__ == "__main__":

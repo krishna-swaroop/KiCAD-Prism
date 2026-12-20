@@ -15,7 +15,7 @@ pub const REGION_MERGE_MM: f64 = 0.5;
 pub const MAX_REGION_MM: f64 = 8.0;
 
 /// View rendering version. Matches `fabrication_view_service.RENDER_VERSION`.
-pub const RENDER_VERSION: u32 = 4;
+pub const RENDER_VERSION: u32 = 5;
 
 /// Error returned when a Gerber file contains no recognizable Gerber syntax or ops.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -358,6 +358,7 @@ fn compare_and_view_directories_end_to_end() {
     assert!(render_dir.join("F.Cu.compare.svg").is_file());
 
     let view = view_directory(&base_dir, Some(&view_render_dir), &[], 4).unwrap();
+    assert_eq!(view.render_version, 5);
     assert_eq!(view.copper_layers, 1);
     assert_eq!(view.size.as_ref().unwrap().width, 20.0);
     assert_eq!(view.size.as_ref().unwrap().height, 10.0);

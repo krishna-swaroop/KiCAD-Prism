@@ -38,6 +38,15 @@ def _bundle_cli():
         return None
     return bundle_cli
 
+
+def render_engine() -> str:
+    """Active rendering engine namespace: ``"native"`` when ``prism-kicad`` is located, else ``"python"``."""
+
+    bundle_cli = _bundle_cli()
+    if bundle_cli is not None and bundle_cli.locate() is not None:
+        return "native"
+    return "python"
+
 #: Role names the viewer groups and colours by.
 ROLES = ("silk", "paste", "mask", "copper", "outline", "drill", "other")
 
@@ -94,7 +103,8 @@ _MASK_ID = "layer"
 #: holds a year-long cached SVG from an older drawing fetches the new one instead
 #: of stacking stale artwork (an opaque black layer once hid everything under it).
 #: 4: drill maps left out of a package, which changes the extent layers are drawn on.
-RENDER_VERSION = 4
+#: 5: Rust prism-gerber renderer (aperture hole cut-outs, mask compositing, inline min-stroke ladder).
+RENDER_VERSION = 5
 
 #: A drawn line is never thinner than this on screen. A 0.1 mm silkscreen or outline
 #: line is a fraction of a pixel when the whole board is in view, and anti-aliasing
@@ -456,6 +466,7 @@ def _package_from_view_doc(
     *,
     svg_dir: Optional[Path] = None,
     rendered_svgs: Optional[Dict[str, str]] = None,
+    engine: str = "native",
 ) -> "FabricationPackage":
     layer_dicts = doc.get("layers") or []
     infos = [
@@ -503,6 +514,7 @@ def _package_from_view_doc(
             _native_view=doc,
             _svg_dir=svg_dir,
             _svg_ids=svg_ids,
+            _engine=engine,
         )
 
     return FabricationPackage(
@@ -513,6 +525,7 @@ def _package_from_view_doc(
         _native_view=doc,
         _rendered_svgs=rendered_svgs,
         _svg_ids=frozenset(rendered_svgs or ()),
+        _engine=engine,
     )
 
 
@@ -581,9 +594,12 @@ class FabricationPackage:
     _rendered_svgs: Optional[Dict[str, str]] = None
     _svg_dir: Optional[Path] = None
     _svg_ids: frozenset[str] = field(default_factory=frozenset)
+    _engine: str = "python"
 
     @classmethod
-    def from_disk_cache(cls, bucket_dir: Path) -> Optional["FabricationPackage"]:
+    def from_disk_cache(
+        cls, bucket_dir: Path, *, engine: str = "native"
+    ) -> Optional["FabricationPackage"]:
         """Load a published immutable disk cache bucket without re-parsing Gerbers."""
 
         if not (bucket_dir / ".ready").is_file():
@@ -598,7 +614,7 @@ class FabricationPackage:
         if not isinstance(doc, dict) or not isinstance(doc.get("layers"), list):
             return None
         try:
-            return _package_from_view_doc(doc, svg_dir=bucket_dir)
+            return _package_from_view_doc(doc, svg_dir=bucket_dir, engine=engine)
         except (KeyError, TypeError, ValueError):
             return None
 
