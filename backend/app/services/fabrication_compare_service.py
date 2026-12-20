@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -37,7 +38,51 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from app.core import errors
 from app.services.kicad_tools import KicadTool, ToolError, ToolTimeout, kicad_cli
+
+logger = logging.getLogger(__name__)
+_NATIVE_FABRICATION_TIMEOUT_MS = 120_000
+_NATIVE_FABRICATION_TIMEOUT_SECONDS = _NATIVE_FABRICATION_TIMEOUT_MS / 1000.0
+
+
+class FabricationLimitError(errors.DomainError):
+    """The native fabrication engine refused a package due to resource or time limits."""
+
+    status_code = 413
+    code = "fabrication_limit_exceeded"
+    default_detail = "Fabrication package exceeded processing limits"
+
+
+def bounded_native_failure(error: Any) -> Optional[FabricationLimitError]:
+    """Return a bounded domain error when ``prism-kicad`` hit a resource limit or timeout."""
+
+    exit_code = getattr(error, "exit_code", None)
+    payload = getattr(error, "error", None) or {}
+    category = str(payload.get("category") or "")
+    bundle_cli = _bundle_cli()
+    killed_exit = getattr(bundle_cli, "KILLED_EXIT_CODE", -9) if bundle_cli is not None else -9
+    if exit_code == 4 or category == "resource-limit":
+        return FabricationLimitError(
+            "Fabrication package exceeded processing resource limits",
+            status_code=413,
+            code="fabrication_limit_exceeded",
+        )
+    if exit_code in (5, killed_exit) or category == "timeout":
+        return FabricationLimitError(
+            "Fabrication package processing timed out",
+            status_code=504,
+            code="fabrication_timeout",
+        )
+    return None
+
+
+def _bundle_cli():
+    try:
+        from app.services.design_bundle import cli as bundle_cli
+    except ImportError:
+        return None
+    return bundle_cli
 
 # Coordinates are quantised before comparison. KiCad plots at 4.6 format
 # (nanometre resolution); 0.1 µm is two orders of magnitude finer than any
@@ -1431,6 +1476,44 @@ def compare_layers(
     }
 
 
+def _compare_directories_native(
+    base_dir: Path,
+    head_dir: Path,
+    render_dir: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """Run ``prism-kicad fabrication compare`` when the native CLI is available."""
+
+    bundle_cli = _bundle_cli()
+    if bundle_cli is None or bundle_cli.locate() is None:
+        return None
+    if not base_dir.is_dir() or not head_dir.is_dir():
+        return None
+    args = [
+        "fabrication",
+        "compare",
+        "--base",
+        str(base_dir),
+        "--head",
+        str(head_dir),
+        "--limit",
+        f"timeout-ms={_NATIVE_FABRICATION_TIMEOUT_MS}",
+    ]
+    if render_dir is not None:
+        args.extend(["--render-dir", str(render_dir)])
+    outer_timeout = _NATIVE_FABRICATION_TIMEOUT_SECONDS + bundle_cli.OUTER_TIMEOUT_MARGIN_SECONDS
+    try:
+        done = bundle_cli.run_plain(args, timeout_seconds=outer_timeout)
+    except bundle_cli.CliUnavailable:
+        return None
+    except bundle_cli.CliFailure as error:
+        bounded = bounded_native_failure(error)
+        if bounded is not None:
+            raise bounded from error
+        logger.warning("prism-kicad fabrication compare failed, falling back to Python: %s", error)
+        return None
+    return done.document
+
+
 def compare_directories(
     base_dir: Path,
     head_dir: Path,
@@ -1438,6 +1521,9 @@ def compare_directories(
 ) -> Dict[str, Any]:
     """Compare two `kicad-cli pcb export gerbers` output directories."""
 
+    native = _compare_directories_native(base_dir, head_dir, render_dir)
+    if native is not None:
+        return native
     return compare_layers(read_layers(base_dir), read_layers(head_dir), render_dir)
 
 

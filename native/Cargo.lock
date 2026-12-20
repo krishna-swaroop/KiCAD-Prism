@@ -745,6 +745,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-gerber"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "prism-kicad-cli"
 version = "0.16.1"
 dependencies = [
@@ -752,6 +760,7 @@ dependencies = [
  "miniz_oxide",
  "prism-artwork",
  "prism-bundle",
+ "prism-gerber",
  "prism-kicad-contracts",
  "prism-kicad-core",
  "prism-kicad-materialization-pack",
