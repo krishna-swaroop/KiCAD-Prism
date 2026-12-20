@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CommentPanel } from "./comment-panel";
 import type { Comment } from "@/types/comments";
@@ -13,6 +13,13 @@ vi.mock("@/features/rich-comments/rich-composer", () => ({ RichComposer: () => n
 vi.mock("@/features/rich-comments/snip-gallery", () => ({ SnipGallery: () => null }));
 vi.mock("@/features/tracker-integration/reply-tracker-state", () => ({ ReplyTrackerState: () => null }));
 vi.mock("@/features/tracker-integration/tracker-issue-action", () => ({ TrackerIssueAction: () => null }));
+
+// jsdom applies no stylesheet of ours: give the panel's scroller the overflow the app's CSS gives it.
+beforeAll(() => {
+    const style = document.createElement("style");
+    style.textContent = ".overflow-auto { overflow-y: auto; }";
+    document.head.appendChild(style);
+});
 
 function comments(count: number): Comment[] {
     return Array.from({ length: count }, (_, index) => ({
