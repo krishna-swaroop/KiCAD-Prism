@@ -91,7 +91,7 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertTrue(all(part["distance"] == 1 for part in result["parts"]))
         self.assertEqual({net["name"] for net in result["nets"] if net["distance"] == 0}, {"SIG_A", "LOCAL"})
         # U1.5's net has one terminal: a floating pin, not a net of the circuit.
-        self.assertEqual(result["floatingPins"], [{"reference": "U1", "pin": "5", "net": "NC_U1_5"}])
+        self.assertEqual(result["floatingPins"], [{"reference": "U1", "id": None, "pin": "5", "net": "NC_U1_5"}])
         self.assertNotIn("NC_U1_5", {net["name"] for net in result["nets"]})
         sig_a = _net(result, "SIG_A")
         self.assertEqual([(p["reference"], p["pin"], p["pinType"]) for p in sig_a["pins"]],
@@ -315,7 +315,7 @@ class NeighborhoodTests(unittest.TestCase):
         result = nbr.neighborhood(index, "UBIG", depth=1)
         self.assertEqual(result["totals"]["floatingPins"], 60)
         self.assertEqual(len(result["floatingPins"]), nbr.MAX_FLOATING)
-        self.assertEqual(result["floatingPins"][0], {"reference": "UBIG", "pin": "N1", "net": "NC1"})
+        self.assertEqual(result["floatingPins"][0], {"reference": "UBIG", "id": None, "pin": "N1", "net": "NC1"})
         self.assertEqual(result["totals"]["nets"], 6)  # IN1-3 and OUT1-3
         self.assertNotIn("NC1", {net["name"] for net in result["nets"]})
         self.assertTrue(result["truncated"])
@@ -342,7 +342,6 @@ class NeighborhoodTests(unittest.TestCase):
             index["components"].append(record)
             index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": pin, "pinType": "PASSIVE",
                                        "netUid": f"net:{net}", "netName": net})
-        # One more terminal on an unrelated net, so the two parts' pins cannot be told apart by reference.
         result = nbr.neighborhood(index, "U1", depth=1)
         dups = [part for part in result["parts"] if part["reference"] == "R?"]
         self.assertEqual({part["id"] for part in dups}, {"fp-uuid-dup1", "cmp:dup2"})
@@ -354,6 +353,69 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertIn("R?|10k|1|fp-uuid-dup1", text.splitlines())
         self.assertIn("R?|10k|1|cmp:dup2", text.splitlines())
         self.assertIn("C2|val-C2|1|", text.splitlines())  # empty id for a unique reference
+
+    def test_identical_pin_numbers_on_a_shared_net_keep_both_parts_and_what_lies_beyond(self) -> None:
+        """Two ``R?`` both have a pin 1 on SIG_A: both are members; the second one's other net is walked."""
+
+        index = _small_index()
+        index["components"].append({"componentUid": "cmp:zz", "reference": "Z1", "value": "", "footprint": ""})
+        index["nets"].append({"netUid": "net:SIG_Y", "name": "SIG_Y", "netClass": "Default"})
+        for uid, net, pin in (("cmp:dup1", "SIG_A", "1"), ("cmp:dup2", "SIG_A", "1"), ("cmp:dup2", "SIG_Y", "2"), ("cmp:zz", "SIG_Y", "1")):
+            if not any(c["componentUid"] == uid for c in index["components"]):
+                index["components"].append({"componentUid": uid, "reference": "R?", "value": "", "footprint": ""})
+            ref = "Z1" if uid == "cmp:zz" else "R?"
+            index["terminals"].append({"componentUid": uid, "reference": ref, "pin": pin, "pinType": "PASSIVE",
+                                       "netUid": f"net:{net}", "netName": net})
+        result = nbr.neighborhood(index, "U1", depth=2)
+        self.assertEqual([p["reference"] for p in result["parts"]].count("R?"), 2)
+        self.assertIn("Z1", {p["reference"] for p in result["parts"]})  # beyond the second R?
+        sig_a = _net(result, "SIG_A")
+        self.assertEqual(sig_a["pinCount"], 5)  # U1.3, R1.1, Q1.1 and both R?.1
+        self.assertEqual({pin["id"] for pin in sig_a["pins"] if pin["reference"] == "R?"}, {"cmp:dup1", "cmp:dup2"})
+        self.assertEqual(result["totals"]["parts"], len(result["parts"]))
+        text = neighborhood_text.render(result)
+        self.assertIn("R?[cmp:dup1].1", text)
+        self.assertIn("R?[cmp:dup2].1", text)
+
+    def test_the_start_part_of_a_repeated_reference_is_the_one_get_component_returns(self) -> None:
+        index = _small_index()
+        index["components"].append({"componentUid": "cmp:u1b", "reference": "U1", "value": "second", "footprint": "",
+                                    "schematicRefs": [], "pcbRefs": []})
+        index["indexes"] = {"componentByReference": {"U1": len(index["components"]) - 1}}  # later wins
+        wanted = design_index.component(index, "U1")["componentUid"]
+        self.assertEqual(wanted, "cmp:u1b")
+        result = nbr.neighborhood(index, "U1")
+        self.assertEqual(result["start"]["value"], "second")
+        self.assertEqual(result["start"]["id"], "cmp:u1b")
+        # A case variant resolves as get_component resolves it (the index is keyed by the exact reference).
+        self.assertEqual(
+            nbr.neighborhood(index, "u1")["start"]["id"], design_index.component(index, "u1")["componentUid"]
+        )
+        # REF[id] picks one; the other component keeps its own terminals.
+        first = nbr.neighborhood(index, "U1[cmp:u1]")
+        self.assertEqual(first["start"]["id"], "cmp:u1")
+        self.assertEqual(first["start"]["reference"], "U1")
+        self.assertTrue(first["parts"])
+        self.assertEqual(nbr.neighborhood(index, "U1[cmp:u1b]")["parts"], [])
+
+    def test_get_component_takes_the_id_as_ref_form_or_argument(self) -> None:
+        index = _small_index()
+        for uid, footprint in (("cmp:dup1", "fp-uuid-dup1"), ("cmp:dup2", None)):
+            record = {"componentUid": uid, "reference": "R?", "value": "", "footprint": "", "schematicRefs": [], "pcbRefs": []}
+            if footprint:
+                record["pcbRefs"] = [{"footprintUuid": footprint}]
+            index["components"].append(record)
+            index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": uid[-1], "pinType": "PASSIVE",
+                                       "netUid": "net:LOCAL", "netName": "LOCAL"})
+        doc = design_index.indexed(index)
+        for args in (("R?[fp-uuid-dup1]", None), ("R?", "fp-uuid-dup1"), ("R?[cmp:dup1]", None)):
+            found = design_index.component(doc, *args)
+            self.assertEqual(found["componentUid"], "cmp:dup1", args)
+            self.assertEqual([pin["pin"] for pin in found["pins"]], ["1"])  # not the other R?'s pin
+        self.assertEqual(design_index.component(doc, "R?[cmp:dup2]")["componentUid"], "cmp:dup2")
+        self.assertIsNone(design_index.component(doc, "R?[nope]"))
+        self.assertIsNone(design_index.component(doc, "U1", "cmp:dup1"))  # the id must belong to that reference
+        self.assertEqual(design_index.component(doc, "U1")["reference"], "U1")
 
     def test_a_duplicate_reference_does_not_pull_in_the_other_parts_nets(self) -> None:
         index = _small_index()
@@ -420,6 +482,28 @@ def _fan_out(count: int) -> dict:
 
 def _find(nets: list[dict], name: str) -> dict:
     return next(net for net in nets if net["name"] == name)
+
+
+def _sections(text: str) -> dict[str, tuple[int, int, int]]:
+    """``{title: (shown, total, rows printed)}`` for each ``title shown/total`` line of a compact text."""
+
+    import re
+
+    lines = text.splitlines()
+    found: dict[str, tuple[int, int, int]] = {}
+    for position, line in enumerate(lines):
+        match = re.fullmatch(r"(parts|nets|boundary|power|floating) (\d+)/(\d+)", line)
+        if not match:
+            continue
+        rows = 0
+        if int(match[2]):
+            end = next((i for i in range(position + 1, len(lines)) if re.fullmatch(r"[a-z]+ \d+/\d+|more: .*", lines[i])), len(lines))
+            rows = end - position - 2
+            if match[1] == "floating":
+                cells = lines[position + 2].replace(" +", ",+").split(",")
+                rows = len([cell for cell in cells if cell and not cell.startswith("+")])
+        found[match[1]] = (int(match[2]), int(match[3]), rows)
+    return found
 
 
 class _RouteBase(unittest.TestCase):
@@ -614,6 +698,9 @@ class HttpAndMcpTests(_RouteBase):
     def test_an_unknown_reference_is_a_one_line_error(self) -> None:
         raw, missing = self._call({"project_id": "p1", "reference": "U99"})
         self.assertTrue(missing["isError"])
+        from app.api.mcp import compact_error_result
+
+        missing = compact_error_result(missing)
         self.assertEqual(missing["content"][0]["text"].splitlines()[1], "error: component-not-found Component not found")
         self.assertEqual(missing["structuredContent"]["error"]["status"], 404)  # kept for the audit log
 
@@ -675,6 +762,60 @@ class CompactTextTests(unittest.TestCase):
         index["components"][1]["value"] = "a|b"
         text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
         self.assertIn('R1|"a|b"|1', text.splitlines())
+
+    def test_a_cell_with_no_pins_shown_reads_plus_n_without_a_leading_space(self) -> None:
+        result = nbr.neighborhood(_small_index(), "U1", depth=1)
+        text = neighborhood_text.render(result, budget=neighborhood_text.BUDGET)
+        self.assertNotIn(" +", text)
+        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 0, 14), "+14")
+        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 1, 3), "A.1 +2")
+
+    def test_an_empty_floating_section_is_omitted(self) -> None:
+        index = _small_index()
+        index["terminals"] = [t for t in index["terminals"] if t["netName"] != "NC_U1_5"]
+        text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
+        self.assertNotIn("floating", text)
+
+    def test_a_duplicated_reference_prints_as_ref_id_in_pin_and_outside_cells(self) -> None:
+        index = _small_index()
+        # Two R? beyond R1's SIG_B: they are outside at depth 1 and both have a pin 1 there.
+        for uid in ("cmp:dup1", "cmp:dup2"):
+            index["components"].append({"componentUid": uid, "reference": "R?", "value": "", "footprint": ""})
+            index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": "1", "pinType": "PASSIVE",
+                                       "netUid": "net:SIG_B", "netName": "SIG_B"})
+        result = nbr.neighborhood(index, "U1", depth=1)
+        port = next(row for row in result["boundaryPorts"] if row["net"] == "SIG_B")
+        self.assertEqual(port["outsidePartCount"], 3)  # R2 and both R?, counted by component
+        self.assertEqual(port["outsideParts"], ["R2", "R?[cmp:dup1]", "R?[cmp:dup2]"])
+        text = neighborhood_text.render(result)
+        self.assertIn("SIG_B|R2,R?[cmp:dup1],R?[cmp:dup2]", text.splitlines())
+
+    def test_every_section_count_matches_the_rows_printed_at_every_budget(self) -> None:
+        """Long names and hundreds of nets: the ladder cuts rows, and the headers say how many are left."""
+
+        index = _fan_out(300)
+        for net in index["nets"]:
+            net["name"] = net["name"] + "_" + "x" * 150
+        for terminal in index["terminals"]:
+            terminal["netName"] = next(n["name"] for n in index["nets"] if n["netUid"] == terminal["netUid"])
+        result = nbr.neighborhood(index, "UBIG", depth=2)
+        saw_boundary_without_nets = False
+        for budget in (6000, 4000, 2500, 1500, 1000, 600):
+            text = neighborhood_text.render(result, COMMIT, budget=budget)
+            self.assertLessEqual(len(text.encode("utf-8")) + 80, budget, budget)
+            sections = _sections(text)
+            for title, (shown, total, rows) in sections.items():
+                self.assertEqual(shown, rows, f"{title} at {budget}")
+                self.assertLessEqual(shown, total)
+            self.assertEqual(sections["nets"][1], 900)
+            self.assertEqual(sections["parts"][1], 600)
+            self.assertTrue(text.endswith(neighborhood_text._MORE))
+            if sections["nets"][0] == 0 and sections.get("boundary", (0, 0, 0))[0] > 0:
+                saw_boundary_without_nets = True
+        self.assertTrue(saw_boundary_without_nets)  # boundary rows outlast the nets
+        # The split across distances is kept while nets are printed.
+        mid = _sections(neighborhood_text.render(result, COMMIT, budget=2500))
+        self.assertGreater(mid["nets"][0], 0)
 
     def test_the_net_split_boundary_rows_and_start_pins_survive_a_big_part(self) -> None:
         text = neighborhood_text.render(nbr.neighborhood(_fan_out(130), "UBIG", depth=2), COMMIT)

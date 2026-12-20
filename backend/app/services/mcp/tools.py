@@ -67,7 +67,7 @@ def _find_in_design_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dic
 def _component_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return (
         {"project_id": arguments["project_id"], "ref": arguments["reference"]},
-        {"revision": arguments.get("revision")},
+        {"revision": arguments.get("revision"), "id": arguments.get("id")},
     )
 
 
@@ -189,7 +189,12 @@ register(
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U1."},
+                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U1, or REF[id] as results print a duplicated reference."},
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Tells apart parts that share a reference: the id after it in REF[id] (footprint UUID, occurrence id or component id).",
+                },
                 "revision": _REVISION,
             },
             ("project_id", "reference"),
@@ -232,13 +237,14 @@ register(
             "and unconnected pins. A net with a power_in or power_out pin is a power net: listed as "
             "the part's power connections and not walked unless exclude_power_nets is false. A rail "
             "with no power pin on it (GND on a board of passives and connectors) is walked as a "
-            "signal net. Output is capped; truncated says so, and get_net or get_component give "
-            "the detail the caps cut. Results are pinned to the revision named in revision."
+            "signal net. Columns: d = hops from the part, b = 1 when the net reaches parts outside; "
+            "+N = N more cut from a cell or section. get_net or get_component give the detail the "
+            "caps cut. Results are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U3."},
+                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U3, or REF[id] for a duplicated reference."},
                 "depth": {"type": "integer", "enum": [1, 2], "description": "Hops from the part (default 1)."},
                 "exclude_power_nets": {
                     "type": "boolean",
@@ -577,13 +583,7 @@ def _present_neighborhood(arguments: dict[str, Any], result: dict[str, Any]) -> 
 
     structured = result.get("structuredContent")
     if result.get("isError"):
-        # Keep the error object (the audit reads its code); the text is one line.
-        error = structured.get("error") if isinstance(structured, dict) else None
-        if isinstance(error, dict):
-            code = error.get("code") or f"http-{error.get('status')}"
-            detail = error.get("detail") if isinstance(error.get("detail"), str) else ""
-            result["content"] = [{"type": "text", "text": f"{invoke.DATA_PREFIX}\nerror: {code} {detail}".rstrip()}]
-        return result
+        return result  # refusals are shaped by /mcp (a compact tool's errors are one line)
     if not isinstance(structured, dict) or not isinstance(structured.get("neighborhood"), dict):
         return result
     commit = _revision_commit(structured)

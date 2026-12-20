@@ -11032,6 +11032,7 @@
             "type": "integer"
           },
           "outsideParts": {
+            "description": "One entry per component: REF, or REF[id] when the reference is not unique.",
             "items": {
               "type": "string"
             },
@@ -11579,6 +11580,17 @@
       },
       "DesignFloatingPin": {
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
           "net": {
             "title": "Net",
             "type": "string"
@@ -11704,6 +11716,18 @@
       },
       "DesignNeighborPin": {
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is not unique: the part's id, as in the parts rows.",
+            "title": "Id"
+          },
           "pin": {
             "title": "Pin",
             "type": "string"
@@ -55301,6 +55325,24 @@
                 }
               ],
               "title": "Revision"
+            }
+          },
+          {
+            "description": "Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id].",
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id].",
+              "title": "Id"
             }
           }
         ],

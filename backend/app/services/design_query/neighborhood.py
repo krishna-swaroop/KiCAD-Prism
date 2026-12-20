@@ -59,8 +59,8 @@ Notes for readers of the result:
   unannotated ``R?``, a reference collision) stay two parts. Their rows carry
   an ``id`` (footprint UUID, else occurrence id, else component id); a unique
   reference has none. A pin of such a part is still written ``REF.PIN``, which
-  names both. The start part is the first component carrying the requested
-  reference.
+  names both. A duplicated reference written bare starts at the component
+  ``get_component`` returns for it; write ``REF[id]`` to choose one.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ MAX_DEPTH = 2
 #: natural order.
 MAX_PARTS = 40
 #: Nets listed, shared out across distances so a part with many own nets cannot
-#: crowd out the nets of its neighbours (``_share_out``).
+#: crowd out the nets of its neighbours (``share_out``).
 MAX_NETS = 24
 #: Pins listed per net, and per power connection.
 MAX_PINS_PER_NET = 5
@@ -169,7 +169,7 @@ class _Graph:
     def members(self, net: _Net) -> list[dict[str, Any]]:
         found = self._members.get(net.key)
         if found is None:
-            found = design_index.terminals_of_net(self.doc, net.record)
+            found = design_index.terminals_of_net(self.doc, net.record, by_component=True)
             self._members[net.key] = found
         return found
 
@@ -189,9 +189,24 @@ def _ref(terminal: dict[str, Any]) -> str:
     return str(terminal.get("reference") or "")
 
 
-def _pin(terminal: dict[str, Any]) -> dict[str, Any]:
+def _id(graph: _Graph, key: str, reference: str) -> str | None:
+    """The part's id when its reference is shared with another component, else ``None``."""
+
+    if graph.unique(reference):
+        return None
+    return design_index.preferred_id(graph.record(key))
+
+
+def _label(reference: str, part_id: str | None) -> str:
+    """How a cell names a part: ``REF``, or ``REF[id]`` when the reference is not unique."""
+
+    return f"{reference}[{part_id}]" if part_id else reference
+
+
+def _pin(graph: _Graph, terminal: dict[str, Any]) -> dict[str, Any]:
     return {
         "reference": _ref(terminal),
+        "id": _id(graph, graph.key_of(terminal), _ref(terminal)),
         "pin": str(terminal.get("pin") or ""),
         "pinName": str(terminal.get("pinName") or ""),
         "pinType": terminal.get("pinType") or None,
@@ -208,13 +223,9 @@ def _part(graph: _Graph, key: str, reference: str, distance: int, *, start: bool
         "value": str(record.get("value") or ""),
         "footprint": str(record.get("footprint") or ""),
         "distance": distance,
-        "id": None,
+        "id": _id(graph, key, reference),
         "sheet": None,
     }
-    if not graph.unique(reference):
-        pcb = next((ref.get("footprintUuid") for ref in record.get("pcbRefs") or [] if ref.get("footprintUuid")), None)
-        sch = next((ref.get("occurrenceId") for ref in record.get("schematicRefs") or [] if ref.get("occurrenceId")), None)
-        row["id"] = pcb or sch or record.get("componentUid") or None
     if start:
         sheet = next((ref.get("sheetInstancePath") for ref in record.get("schematicRefs") or []), None)
         row["sheet"] = sheet or None
@@ -230,12 +241,14 @@ def neighborhood(
     """The neighbourhood of ``reference`` within ``depth`` hops (``ReferenceNotFound`` if unknown)."""
 
     graph = _Graph(index)
-    record = design_index.component_record(graph.doc, reference)
+    # The lookup ``get_component`` makes: ``REF[id]`` picks a component by id; a bare
+    # reference goes through ``componentByReference`` (the later component wins when
+    # it repeats), else the first case-insensitive match.
+    record = design_index.find_component(graph.doc, reference)
     if record is None:
         raise ReferenceNotFound(reference)
     depth = max(1, min(int(depth), MAX_DEPTH))
     start_ref = str(record.get("reference") or reference)
-    # With a duplicated reference the first component carrying it is the start part.
     start = graph.key_of_record(record)
     names: dict[str, str] = {start: start_ref}
 
@@ -286,7 +299,8 @@ def neighborhood(
         members = graph.members(net)
         if len(members) == 1:
             only = members[0]
-            floating.append({"reference": _ref(only), "pin": str(only.get("pin") or ""), "net": net.name})
+            pin = _pin(graph, only)
+            floating.append({"reference": pin["reference"], "id": pin["id"], "pin": pin["pin"], "net": net.name})
             continue
         # The start part's own pins first, so a pin cut never drops the part asked about.
         inside = sorted(
@@ -306,12 +320,14 @@ def neighborhood(
                 "power": bool(graph.power_pin_types(net)),
                 "boundary": bool(outside),
                 "pinCount": len(inside),
-                "pins": [_pin(m) for m in inside[:MAX_PINS_PER_NET]],
+                "pins": [_pin(graph, m) for m in inside[:MAX_PINS_PER_NET]],
             }
         )
         truncated = truncated or len(inside) > MAX_PINS_PER_NET
         if outside:
-            outside_parts = sorted({_ref(m) for m in outside}, key=design_index.natural_key)
+            # One entry per component (``REF`` or ``REF[id]``), not per reference.
+            owners = {graph.key_of(m): _label(_ref(m), _id(graph, graph.key_of(m), _ref(m))) for m in outside}
+            outside_parts = sorted(owners.values(), key=lambda label: (design_index.natural_key(label), label))
             truncated = truncated or len(outside_parts) > MAX_OUTSIDE_PARTS
             ports.append(
                 {
@@ -340,11 +356,11 @@ def neighborhood(
                 "netClass": net.net_class,
                 "pinTypes": list(graph.power_pin_types(net)),
                 "pinCount": len(ordered),
-                "pins": [_pin(t) for t in ordered[:MAX_POWER_PINS]],
+                "pins": [_pin(graph, t) for t in ordered[:MAX_POWER_PINS]],
             }
         )
 
-    shown = _share_out(rows)
+    shown = share_out(rows)
     listed = {row["name"] for row in shown}
     # Ports of boundary nets that are listed in ``nets`` first, then the rest nearest first,
     # so a ``boundary: true`` row has its port row whenever the port cap allows.
@@ -377,8 +393,8 @@ def neighborhood(
     }
 
 
-def _share_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """At most ``MAX_NETS`` rows with the budget shared across distances.
+def share_out(rows: list[dict[str, Any]], cap: int = MAX_NETS) -> list[dict[str, Any]]:
+    """At most ``cap`` (``MAX_NETS``) rows with the budget shared across distances.
 
     A part with more own nets than the cap would otherwise fill the list with
     distance-0 nets and hide its neighbours'. Distance 0 (the start part's own
@@ -393,8 +409,8 @@ def _share_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for row in rows:
         groups.setdefault(row["distance"], []).append(row)
     quota = dict.fromkeys(groups, 0)
-    quota[0] = min(len(groups.get(0, ())), MAX_NETS // 2)
-    remaining = MAX_NETS - quota[0]
+    quota[0] = min(len(groups.get(0, ())), cap // 2)
+    remaining = cap - quota[0]
     open_groups = sorted(distance for distance in groups if distance > 0)
     while remaining > 0 and open_groups:
         share = max(1, remaining // len(open_groups))

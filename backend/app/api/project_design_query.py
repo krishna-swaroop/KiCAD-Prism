@@ -122,6 +122,7 @@ class DesignNeighborPart(BaseModel):
 
 class DesignNeighborPin(BaseModel):
     reference: str
+    id: Optional[str] = Field(default=None, description="Set only when the reference is not unique: the part's id, as in the parts rows.")
     pin: str
     pinName: str = ""
     pinType: Optional[str] = None
@@ -142,7 +143,7 @@ class DesignBoundaryPort(BaseModel):
     distance: int
     outsidePartCount: int
     outsidePinCount: int
-    outsideParts: List[str] = Field(default_factory=list)
+    outsideParts: List[str] = Field(default_factory=list, description="One entry per component: REF, or REF[id] when the reference is not unique.")
 
 
 class DesignPowerConnection(BaseModel):
@@ -155,6 +156,7 @@ class DesignPowerConnection(BaseModel):
 
 class DesignFloatingPin(BaseModel):
     reference: str
+    id: Optional[str] = None
     pin: str
     net: str
 
@@ -215,6 +217,7 @@ async def get_design_component(
     response: Response,
     ref: str,
     revision: Optional[str] = Query(default=None),
+    id: Optional[str] = Query(default=None, description="Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id]."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """One component's fields, footprint, sheet, assembly state and pins."""
@@ -222,7 +225,7 @@ async def get_design_component(
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
-    found = await asyncio.to_thread(design_index.component, index, ref)
+    found = await asyncio.to_thread(design_index.component, index, ref, id)
     if found is None:
         raise NotFound("Component not found", code="component-not-found")
     response.headers["Cache-Control"] = _cache_control(revision)

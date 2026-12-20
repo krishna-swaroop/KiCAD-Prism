@@ -2060,7 +2060,8 @@ class DesignComponentOut(TypedDict, total=True):
     revision: DesignRevisionOut
 
 
-class DesignFloatingPin(TypedDict, total=True):
+class DesignFloatingPin(TypedDict, total=False):
+    id: str | None
     net: str
     pin: str
     reference: str
@@ -2086,6 +2087,7 @@ class DesignNeighborPart(TypedDict, total=False):
 
 
 class DesignNeighborPin(TypedDict, total=False):
+    id: str | None
     pin: str
     pinName: str
     pinType: str | None
@@ -9367,13 +9369,13 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
-    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None) -> DesignComponentOut:
+    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None, id: str | None = None) -> DesignComponentOut:
         """Get Design Component"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/design/components/{ref}",
             path_params={"project_id": project_id, "ref": ref},
-            query={"revision": revision},
+            query={"revision": revision, "id": id},
         )
 
     def get_design_neighborhood(self, project_id: str, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, revision: str | None = None) -> DesignNeighborhoodOut:
