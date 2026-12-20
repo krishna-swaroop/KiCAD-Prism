@@ -230,7 +230,8 @@ export function WebGpu3dTab({
             setStatus(null);
             setError(nextError instanceof Error ? nextError.message : "Failed to load WebGPU 3D status");
         } finally {
-            setLoading(false);
+            // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally - an aborted read must not clear loading for a newer in-flight status fetch
+            if (!signal?.aborted) setLoading(false);
         }
     }, [statusUrl]);
 

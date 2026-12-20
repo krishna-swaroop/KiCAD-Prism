@@ -468,8 +468,15 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
   const gridTemplate = useMemo(() => `${IDENTITY_WIDTH}px ${visibleFields.map((field) => `${preferences.widths[field.key] || DEFAULT_WIDTH}px`).join(" ")}`, [preferences.widths, visibleFields]);
   const filteredFieldList = useMemo(() => fields.filter((field) => (showArchived || !field.archived) && `${field.label} ${field.key} ${field.description}`.toLocaleLowerCase().includes(fieldQuery.toLocaleLowerCase())), [fieldQuery, fields, showArchived]);
   const groupedFieldList = useMemo(() => (["core", "engineering", "custom"] as const).map((group) => ({ group, items: filteredFieldList.filter((field) => field.group === group) })).filter((section) => section.items.length), [filteredFieldList]);
-  const firstVisibleRow = Math.max(0, Math.floor(Math.max(0, gridViewport.scrollTop - 40) / GRID_ROW_HEIGHT) - GRID_OVERSCAN);
-  const lastVisibleRow = Math.min(items.length, Math.ceil((gridViewport.scrollTop + gridViewport.height) / GRID_ROW_HEIGHT) + GRID_OVERSCAN);
+  const { resetScroll } = gridViewport;
+  useEffect(() => {
+    resetScroll();
+  }, [availability, category, debouncedQuery, page, resetScroll, sortBy, sortDir, validation, workflow]);
+
+  const maxScrollTop = Math.max(0, items.length * GRID_ROW_HEIGHT - gridViewport.height);
+  const effectiveScrollTop = Math.min(gridViewport.scrollTop, maxScrollTop);
+  const firstVisibleRow = Math.max(0, Math.floor(Math.max(0, effectiveScrollTop - 40) / GRID_ROW_HEIGHT) - GRID_OVERSCAN);
+  const lastVisibleRow = Math.min(items.length, Math.ceil((effectiveScrollTop + gridViewport.height) / GRID_ROW_HEIGHT) + GRID_OVERSCAN);
   const visibleRows = items.slice(firstVisibleRow, lastVisibleRow);
 
   const displayValue = (component: CatalogComponent, field: CatalogMetadataField) => staged[component.id]?.patch[field.key] ?? componentFieldValue(component, field);

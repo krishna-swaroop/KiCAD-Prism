@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
     Check,
     ChevronDown,
@@ -485,6 +485,67 @@ function DifferencesFilterPopover({
     );
 }
 
+function useScrollSelectedRowIntoView(
+    paneRef: RefObject<HTMLDivElement>,
+    listRef: RefObject<HTMLDivElement>,
+    displayRows: readonly DisplayRow[],
+    selectedChangeId: string | null,
+    selectedGroupId: string | null,
+): void {
+    useEffect(() => {
+        if (!selectedChangeId && !selectedGroupId) return;
+        let refineFrame = 0;
+        let finalFrame = 0;
+        const findRow = () => {
+            const rows = paneRef.current?.querySelectorAll<HTMLElement>(
+                "[data-change-id], [data-group-id]",
+            );
+            return [...(rows ?? [])].find(
+                (candidate) =>
+                    candidate.dataset.changeId === selectedChangeId
+                    || candidate.dataset.groupId === selectedGroupId,
+            );
+        };
+        const frame = requestAnimationFrame(() => {
+            const row = findRow();
+            if (row) {
+                row.scrollIntoView({ block: "nearest" });
+                return;
+            }
+            // Off-screen row in a virtualized list: jump the scroll container
+            // to the row's estimated offset so `useWindowedRows` mounts it,
+            // then refine alignment with `scrollIntoView`.
+            const targetIndex = displayRows.findIndex(
+                (entry) =>
+                    entry.kind === "group"
+                    && (entry.group.id === selectedGroupId
+                        || entry.group.changes.some((change) => change.id === selectedChangeId)),
+            );
+            const scroller = listRef.current?.parentElement;
+            if (targetIndex < 0 || !scroller || displayRows.length === 0) return;
+            const totalHeight = listRef.current?.scrollHeight || displayRows.length * 36;
+            const avgRowHeight = totalHeight / displayRows.length;
+            scroller.scrollTop = Math.max(0, targetIndex * avgRowHeight - scroller.clientHeight / 2);
+            scroller.dispatchEvent(new Event("scroll"));
+            refineFrame = requestAnimationFrame(() => {
+                const mounted = findRow();
+                if (mounted) {
+                    mounted.scrollIntoView({ block: "nearest" });
+                    return;
+                }
+                finalFrame = requestAnimationFrame(() => {
+                    findRow()?.scrollIntoView({ block: "nearest" });
+                });
+            });
+        });
+        return () => {
+            cancelAnimationFrame(frame);
+            if (refineFrame) cancelAnimationFrame(refineFrame);
+            if (finalFrame) cancelAnimationFrame(finalFrame);
+        };
+    }, [displayRows, listRef, paneRef, selectedChangeId, selectedGroupId]);
+}
+
 /** Exported for tests; the workspace is the only production caller. */
 export const DifferencesPane = memo(function DifferencesPane({
     title,
@@ -585,20 +646,9 @@ export const DifferencesPane = memo(function DifferencesPane({
     }, [navStateRef]);
 
     useEffect(() => {
-        if (!selectedChangeId && !selectedGroupId) return;
-        const frame = requestAnimationFrame(() => {
-            const rows = paneRef.current?.querySelectorAll<HTMLElement>(
-                "[data-change-id], [data-group-id]",
-            );
-            const row = [...(rows ?? [])].find(
-                (candidate) =>
-                    candidate.dataset.changeId === selectedChangeId
-                    || candidate.dataset.groupId === selectedGroupId,
-            );
-            row?.scrollIntoView({ block: "nearest" });
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [selectedChangeId, selectedGroupId, visibleGroups]);
+        onPreviewChange(null);
+        return () => onPreviewChange(null);
+    }, [onPreviewChange, visibleGroups]);
 
     const sections = useMemo(() => {
         const buckets = new Map<QueueSection, ChangeGroup[]>();
@@ -635,6 +685,7 @@ export const DifferencesPane = memo(function DifferencesPane({
     }, [collapsedSections, sections]);
 
     const shown = useWindowedRows(displayRows.length, listRef);
+    useScrollSelectedRowIntoView(paneRef, listRef, displayRows, selectedChangeId, selectedGroupId);
 
     const filtered = visibleGroups.length !== totalGroups;
     const activeFilters = statuses.size < STATUS_META.length
@@ -691,7 +742,10 @@ export const DifferencesPane = memo(function DifferencesPane({
                 </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div
+                className="min-h-0 flex-1 overflow-auto"
+                onMouseLeave={() => onPreviewChange(null)}
+            >
                 {!visibleGroups.length ? (
                     <p className="px-3 py-10 text-center text-xs text-muted-foreground">
                         No differences match these filters.

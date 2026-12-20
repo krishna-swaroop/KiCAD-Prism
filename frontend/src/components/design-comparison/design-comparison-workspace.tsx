@@ -176,6 +176,11 @@ export function DesignComparisonWorkspace({
     const semanticFocusRef = useRef<SemanticFocus | null>(null);
 
     useEffect(() => {
+        previewStore.set(null);
+        return () => previewStore.set(null);
+    }, [activeTab, base, head, previewStore, projectId]);
+
+    useEffect(() => {
         startComparisonDebugSession({ projectId, base, compare: head });
         logComparisonDebug("workspace.mount", {
             base,

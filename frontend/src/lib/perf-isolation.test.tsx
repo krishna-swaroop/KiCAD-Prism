@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DifferencesPane } from "@/components/design-comparison/differences-pane";
 import { createComparisonPreviewStore } from "@/components/design-comparison/comparison-preview-store";
+import { useRevisionSources } from "@/components/design-comparison/revision-sources";
 import type { ChangeGroup } from "@/components/design-comparison/comparison-review-groups";
 import { ASSET_TEXT_CACHE_MAX_ENTRIES, loadAssetText } from "@/lib/ecad-renderer";
 import { EcadViewer, useEcadViewer } from "@/lib/ecad-viewer";
@@ -110,6 +111,47 @@ describe("useEcadViewer selector render isolation", () => {
             element.dispatchEvent(new CustomEvent("ecad-viewer:view-state-change"));
         });
         expect(shellRenders).toBe(shellBaseline);
+
+        viewer.dispose();
+    });
+
+    it("re-evaluates closure selectors immediately when captured props change on an unchanged snapshot", () => {
+        const viewer = new EcadViewer("pcb", { whenDefined: () => Promise.resolve() });
+        const element = fakeEcadViewer({
+            pcb: {
+                layers: [
+                    { name: "F.Cu", visible: true, color: "#c83434", highlighted: false },
+                    { name: "B.Cu", visible: false, color: "#3b82f6", highlighted: false },
+                ],
+                objectOpacity: { tracks: 1, vias: 1, pads: 1, zones: 1 },
+                objectVisibility: {
+                    references: true,
+                    values: true,
+                    footprintText: true,
+                    hiddenText: false,
+                    padNumbers: true,
+                    padNetNames: true,
+                    trackNetNames: true,
+                },
+                highlightTracks: false,
+            },
+        });
+        viewer.attach(element);
+
+        function LayerVisibility({ layerName }: { layerName: string }) {
+            const visible = useEcadViewer(
+                viewer,
+                (state) => state.pcbViewState?.layers.find((layer) => layer.name === layerName)?.visible ?? null,
+            );
+            return <div data-testid="layer-visible">{String(visible)}</div>;
+        }
+
+        const view = render(<LayerVisibility layerName="F.Cu" />);
+        expect(screen.getByTestId("layer-visible")).toHaveTextContent("true");
+
+        // Snapshot has not changed, only the closure selector's captured prop changed.
+        view.rerender(<LayerVisibility layerName="B.Cu" />);
+        expect(screen.getByTestId("layer-visible")).toHaveTextContent("false");
 
         viewer.dispose();
     });
@@ -289,6 +331,164 @@ describe("Design comparison hover & search render isolation", () => {
         fireEvent.click(screen.getByRole("button", { name: "Search changes" }));
         fireEvent.change(screen.getByPlaceholderText(/Search changes/), { target: { value: "R1" } });
         expect(hostRenders).toBe(1);
+    });
+
+    it("clears stale hover previews on filter shrink, container mouseleave, and unmount", () => {
+        const previewStore = createComparisonPreviewStore();
+        const groups: ChangeGroup[] = [
+            {
+                id: "g1",
+                kind: "changed",
+                category: "components",
+                classification: "primary",
+                label: "R1",
+                references: ["R1"],
+                changes: [{
+                    id: "c1",
+                    kind: "changed",
+                    domain: "schematic",
+                    category: "components",
+                    label: "R1",
+                    objectKind: "symbol",
+                    reference: "R1",
+                    classification: "primary",
+                    reasons: [],
+                    fields: {},
+                    details: {},
+                }],
+                unresolvedCount: 0,
+            },
+        ];
+
+        const view = render(
+            <DifferencesPane
+                title="Schematic compare"
+                groups={groups}
+                totalGroups={1}
+                secondaryGroupCount={0}
+                statusCounts={{ added: 0, changed: 1, removed: 0 }}
+                impactCounts={[]}
+                impacts={new Set()}
+                onToggleImpact={vi.fn()}
+                onExport={vi.fn()}
+                statuses={new Set(["added", "changed", "removed"])}
+                onToggleStatus={vi.fn()}
+                showSecondary={false}
+                onShowSecondaryChange={vi.fn()}
+                selectedChangeId={null}
+                selectedGroupId={null}
+                onSelectChange={vi.fn()}
+                onSelectGroup={vi.fn()}
+                onSelectInstance={vi.fn()}
+                onPreviewChange={previewStore.set}
+            />,
+        );
+
+        const rowButton = screen.getByRole("button", { name: /R1/ });
+        fireEvent.mouseEnter(rowButton.parentElement!);
+        expect(previewStore.get()).toEqual({ kind: "group", id: "g1" });
+
+        // Filtering out the hovered row must clear the preview even without mouseleave.
+        fireEvent.click(screen.getByRole("button", { name: "Search changes" }));
+        fireEvent.change(screen.getByPlaceholderText(/Search changes/), { target: { value: "NOMATCH" } });
+        expect(previewStore.get()).toBeNull();
+
+        // Unmounting while hovering must also clear the preview.
+        fireEvent.change(screen.getByPlaceholderText(/Search changes/), { target: { value: "" } });
+        fireEvent.mouseEnter(screen.getByRole("button", { name: /R1/ }).parentElement!);
+        expect(previewStore.get()).toEqual({ kind: "group", id: "g1" });
+        view.unmount();
+        expect(previewStore.get()).toBeNull();
+    });
+
+    it("scrolls off-screen selections into view when DifferencesPane is virtualized (>= 200 rows)", async () => {
+        const groups: ChangeGroup[] = Array.from({ length: 240 }, (_, index) => ({
+            id: `g-${index}`,
+            kind: "changed",
+            category: "components",
+            classification: "primary",
+            label: `R${index}`,
+            references: [`R${index}`],
+            changes: [{
+                id: `c-${index}`,
+                kind: "changed",
+                domain: "schematic",
+                category: "components",
+                label: `R${index}`,
+                objectKind: "symbol",
+                reference: `R${index}`,
+                classification: "primary",
+                reasons: [],
+                fields: {},
+                details: {},
+            }],
+            unresolvedCount: 0,
+        }));
+        const scrollIntoView = vi.fn();
+        HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+        const { container } = render(
+            <DifferencesPane
+                title="Schematic compare"
+                groups={groups}
+                totalGroups={groups.length}
+                secondaryGroupCount={0}
+                statusCounts={{ added: 0, changed: groups.length, removed: 0 }}
+                impactCounts={[]}
+                impacts={new Set()}
+                onToggleImpact={vi.fn()}
+                onExport={vi.fn()}
+                statuses={new Set(["added", "changed", "removed"])}
+                onToggleStatus={vi.fn()}
+                showSecondary={false}
+                onShowSecondaryChange={vi.fn()}
+                selectedChangeId="c-220"
+                selectedGroupId="g-220"
+                onSelectChange={vi.fn()}
+                onSelectGroup={vi.fn()}
+                onSelectInstance={vi.fn()}
+                onPreviewChange={vi.fn()}
+            />,
+        );
+
+        const scroller = container.querySelector(".overflow-auto") as HTMLElement;
+        await waitFor(() => {
+            expect(scroller.scrollTop).toBeGreaterThan(0);
+        });
+    });
+});
+
+describe("revision-sources support-files cache", () => {
+    it("evicts transient non-OK support-files responses so subsequent loads retry", async () => {
+        let supportCalls = 0;
+        const fetchMock = vi.fn(async (input: string | URL | Request) => {
+            const url = String(input);
+            if (url.includes("/viewer/support-files")) {
+                supportCalls += 1;
+                if (supportCalls === 1) {
+                    return new Response("Service Unavailable", { status: 503 });
+                }
+                return new Response(
+                    JSON.stringify({ files: [{ filename: "board.kicad_pro", content: "{}" }] }),
+                    { status: 200, headers: { "Content-Type": "application/json" } },
+                );
+            }
+            return new Response("(kicad_sch)", { status: 200 });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const files = [{ filename: "main.kicad_sch", path: "main.kicad_sch" }];
+        const first = renderHook(() => useRevisionSources("p-retry", "schematic", "sha1", files));
+        await waitFor(() => expect(first.result.current.loading).toBe(false));
+        expect(first.result.current.sources.map((s) => s.filename)).toEqual(["main.kicad_sch"]);
+        expect(supportCalls).toBe(1);
+        first.unmount();
+
+        // A second domain load retries support-files and receives the 200 payload.
+        const second = renderHook(() => useRevisionSources("p-retry", "pcb", "sha1", [{ filename: "board.kicad_pcb", path: "board.kicad_pcb" }]));
+        await waitFor(() => expect(second.result.current.loading).toBe(false));
+        expect(supportCalls).toBe(2);
+        expect(second.result.current.sources.map((s) => s.filename)).toContain("board.kicad_pro");
     });
 });
 

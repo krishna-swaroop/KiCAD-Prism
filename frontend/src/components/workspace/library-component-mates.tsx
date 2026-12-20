@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -45,6 +45,7 @@ export function useComponentMates(componentId: string): { items: MatingPart[] | 
 export function MatesWithPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
   const { items: serverItems } = useComponentMates(componentId);
   const [optimistic, setOptimistic] = useState<{ id: string; items: MatingPart[] } | null>(null);
+  const mutationVersionRef = useRef(0);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MatingPart[]>([]);
   const [busy, setBusy] = useState(false);
@@ -69,10 +70,13 @@ export function MatesWithPanel({ componentId, canMutate }: { componentId: string
 
   const change = async (partner: string, add: boolean) => {
     setBusy(true);
+    const version = ++mutationVersionRef.current;
     try {
       const body = await (add ? addMate(componentId, partner) : removeMate(componentId, partner));
       setOptimistic({ id: componentId, items: body.items });
-      void invalidateServerState(["catalog", "component", componentId, "mates"]);
+      void invalidateServerState(["catalog", "component", componentId, "mates"]).finally(() => {
+        if (mutationVersionRef.current === version) setOptimistic(null);
+      });
       if (add) {
         setQuery("");
         setResults([]);

@@ -2299,4 +2299,98 @@ describe("ComparisonPresentationShell", () => {
         expect(FakeEcadViewer.instances).toHaveLength(1);
         expect(FakeEcadViewer.sessions[0]?.setPresentation).toHaveBeenCalledTimes(1);
     });
+
+    it("recovers cleanly when an in-flight presentation switch is interrupted back to the prior mode or hidden", async () => {
+        const view = render(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="composite"
+            />,
+        );
+        await waitFor(() => {
+            expect(FakeEcadViewer.sessions[0]?.setPresentation).toHaveBeenCalledTimes(1);
+        });
+
+        const session = FakeEcadViewer.sessions[0]!;
+        let resolveInterrupted!: () => void;
+        const makeResult = () => ({
+            presentation: "comparison" as const,
+            preparation: session.preparation,
+            switchMs: 1,
+            parserCount: 0,
+            paintCount: 1,
+        });
+        session.setPresentation.mockImplementationOnce(
+            () => new Promise((resolve) => { resolveInterrupted = () => resolve(makeResult()); }),
+        );
+
+        // Start switching composite -> old-new, leaving it in flight.
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="old-new"
+            />,
+        );
+        await waitFor(() => {
+            expect(session.setPresentation).toHaveBeenCalledTimes(2);
+            expect(screen.getByText("Switching comparison view…")).toBeInTheDocument();
+        });
+
+        // Switch straight back to composite before old-new settles: must not wedge.
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="composite"
+            />,
+        );
+        await waitFor(() => {
+            expect(session.setPresentation).toHaveBeenCalledTimes(3);
+            expect(screen.queryByText("Switching comparison view…")).toBeNull();
+        });
+        resolveInterrupted();
+
+        // Start another in-flight switch, then hide the shell mid-flight and return.
+        session.setPresentation.mockImplementationOnce(
+            () => new Promise((resolve) => { resolveInterrupted = () => resolve(makeResult()); }),
+        );
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="old-new"
+            />,
+        );
+        await waitFor(() => {
+            expect(session.setPresentation).toHaveBeenCalledTimes(4);
+            expect(screen.getByText("Switching comparison view…")).toBeInTheDocument();
+        });
+
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive={false}
+                presentationMode="old-new"
+            />,
+        );
+        await waitFor(() => {
+            expect(screen.queryByText("Switching comparison view…")).toBeNull();
+        });
+        resolveInterrupted();
+
+        // Returning to the tab re-applies the pending mode and settles.
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="old-new"
+            />,
+        );
+        await waitFor(() => {
+            expect(session.setPresentation).toHaveBeenCalledTimes(5);
+            expect(screen.queryByText("Switching comparison view…")).toBeNull();
+        });
+    });
 });

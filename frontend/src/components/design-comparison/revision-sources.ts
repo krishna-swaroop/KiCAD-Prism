@@ -37,14 +37,18 @@ function loadSupportFiles(
     const query = `commit=${encodeURIComponent(commit)}`;
     const pending = fetchApi(`${root}/viewer/support-files?${query}`)
         .then(async (response): Promise<ViewerBlobSource[]> => {
-            if (!response.ok) return [];
+            if (!response.ok) {
+                throw new Error(`Support files request failed (${response.status})`);
+            }
             const payload = (await response.json()) as {
                 files?: ViewerBlobSource[];
             };
             return payload.files ?? [];
         })
         .catch((error: unknown) => {
-            supportFilesCache.delete(cacheKey);
+            if (supportFilesCache.get(cacheKey) === pending) {
+                supportFilesCache.delete(cacheKey);
+            }
             throw error;
         });
     supportFilesCache.set(cacheKey, pending);

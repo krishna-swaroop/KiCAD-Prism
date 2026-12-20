@@ -770,9 +770,12 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
     ]);
 
     useEffect(() => {
+        if (!isActive) {
+            setPresentationSwitching(false);
+            return;
+        }
         if (
-            !isActive
-            || !session
+            !session
             || session.comparisonKey !== comparisonKey
             || sessionPhase !== "ready"
             || !primaryViewer
@@ -785,6 +788,7 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
             return;
         }
         if (lastAppliedPresentationKeyRef.current === presentationKey) {
+            setPresentationSwitching(false);
             return;
         }
         const generation = ++presentationGenerationRef.current;
@@ -793,10 +797,11 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
             presentationMode === "old-new"
                 ? primaryViewer.camera
                 : null;
-        // This ref closes the same-commit gap before the state update below is
-        // visible to the selection effect. Without it, the policy can change the
-        // presentation and the selected diff is painted onto the outgoing
-        // scene, then considered consumed before the new panes are ready.
+        // Clear both the ref and state whenever a switch starts: if a switch is
+        // interrupted (e.g. composite -> old-new -> composite, or hiding the
+        // shell mid-flight), the old key is no longer applied and the next pass
+        // must re-run `setPresentation` instead of wedging on the stale key.
+        lastAppliedPresentationKeyRef.current = null;
         setPresentationReadyKey(null);
         lastSelectionKeyRef.current = null;
         unresolvedSelectionKeyRef.current = null;

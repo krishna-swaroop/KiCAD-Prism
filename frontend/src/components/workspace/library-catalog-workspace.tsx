@@ -327,10 +327,12 @@ export function LibraryCatalogWorkspace({
     return () => controller.abort();
   }, [itemsRef, selectedComponentId, selectedRefreshKey]);
 
+  // The Watched and At risk filters narrow the page that is loaded; the server does not know about supply.
+  const supplyFilter = supplyFilterFrom(searchParams.get("catalogSupply"));
   const { resetScroll } = catalogViewport;
   useEffect(() => {
     resetScroll();
-  }, [availability, category, page, resetScroll, sortDirection, sortKey, urlQuery, validation, workflow]);
+  }, [availability, category, page, resetScroll, sortDirection, sortKey, supplyFilter, urlQuery, validation, workflow]);
 
   const activeFilterCount = [workflow, availability, validation, category].filter((value) => value !== "all").length;
   const isFiltered = Boolean(urlQuery || activeFilterCount);
@@ -342,13 +344,13 @@ export function LibraryCatalogWorkspace({
     [items],
   );
   const { standing: supplyStanding, refresh: refreshSupply } = useCatalogSupply(supplyInput, user?.role);
-  // The Watched and At risk filters narrow the page that is loaded; the server does not know about supply.
-  const supplyFilter = supplyFilterFrom(searchParams.get("catalogSupply"));
   const supplyColumn = canOpenSupply(user?.role);
   const gridTemplate = supplyColumn ? CATALOG_SUPPLY_GRID_TEMPLATE : CATALOG_GRID_TEMPLATE;
   const shownItems = supplyFilter ? items.filter((item) => passesSupplyFilter(supplyFilter, supplyStanding[item.id])) : items;
-  const firstVisibleRow = Math.max(0, Math.floor(catalogViewport.scrollTop / CATALOG_ROW_HEIGHT) - CATALOG_OVERSCAN);
-  const lastVisibleRow = Math.min(shownItems.length, Math.ceil((catalogViewport.scrollTop + catalogViewport.height) / CATALOG_ROW_HEIGHT) + CATALOG_OVERSCAN);
+  const maxScrollTop = Math.max(0, shownItems.length * CATALOG_ROW_HEIGHT - catalogViewport.height);
+  const effectiveScrollTop = Math.min(catalogViewport.scrollTop, maxScrollTop);
+  const firstVisibleRow = Math.max(0, Math.floor(effectiveScrollTop / CATALOG_ROW_HEIGHT) - CATALOG_OVERSCAN);
+  const lastVisibleRow = Math.min(shownItems.length, Math.ceil((effectiveScrollTop + catalogViewport.height) / CATALOG_ROW_HEIGHT) + CATALOG_OVERSCAN);
   const visibleItems = shownItems.slice(firstVisibleRow, lastVisibleRow);
 
   const clearFilters = () => {

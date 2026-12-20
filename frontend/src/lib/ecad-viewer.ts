@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { worldToViewportScreen, type ActiveSchematicPage } from "@/lib/comment-overlays";
 import { syncViewerVariant, type ViewerVariantSync } from "@/lib/ecad-viewer-variant";
@@ -744,35 +744,47 @@ export function useEcadViewer<T = EcadViewerState>(
     selector?: (state: EcadViewerState) => T,
     isEqual: (previous: T, next: T) => boolean = Object.is,
 ): T | EcadViewerState {
-    const cacheRef = useRef<{
-        hasValue: boolean;
-        state: EcadViewerState | null;
-        selected: T;
-    }>({
+    const instRef = useRef<{ hasValue: boolean; value: T }>({
         hasValue: false,
-        state: null,
-        selected: undefined as T,
+        value: undefined as T,
     });
-    const getSnapshot = () => {
-        const state = viewer ? viewer.getSnapshot() : emptyState();
-        if (!selector) return state;
-        const cached = cacheRef.current;
-        if (cached.hasValue && cached.state === state) {
-            return cached.selected;
+    const getSnapshot = useMemo<() => T | EcadViewerState>(() => {
+        if (!selector) {
+            return () => (viewer ? viewer.getSnapshot() : emptyState());
         }
-        const next = selector(state);
-        if (cached.hasValue && isEqual(cached.selected, next)) {
-            cached.state = state;
-            return cached.selected;
-        }
-        cached.hasValue = true;
-        cached.state = state;
-        cached.selected = next;
-        return next;
-    };
-    return useSyncExternalStore(
+        let hasMemo = false;
+        let memoizedSnapshot: EcadViewerState | null = null;
+        let memoizedSelection: T;
+        return (): T => {
+            const nextSnapshot = viewer ? viewer.getSnapshot() : emptyState();
+            if (hasMemo && Object.is(memoizedSnapshot, nextSnapshot)) {
+                return memoizedSelection;
+            }
+            const nextSelection = selector(nextSnapshot);
+            if (instRef.current.hasValue && isEqual(instRef.current.value, nextSelection)) {
+                memoizedSnapshot = nextSnapshot;
+                memoizedSelection = instRef.current.value;
+                hasMemo = true;
+                return memoizedSelection;
+            }
+            memoizedSnapshot = nextSnapshot;
+            memoizedSelection = nextSelection;
+            hasMemo = true;
+            return nextSelection;
+        };
+    }, [viewer, selector, isEqual]);
+
+    const value = useSyncExternalStore(
         viewer?.subscribe ?? subscribeNothing,
         getSnapshot,
         getSnapshot,
     );
+
+    useEffect(() => {
+        if (!selector) return;
+        instRef.current.hasValue = true;
+        instRef.current.value = value as T;
+    }, [selector, value]);
+
+    return value;
 }
