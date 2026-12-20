@@ -142,7 +142,7 @@ async def release_check_for(
     """The supply check of the BOM a release build exported: the run's variant and BOM preset, exactly what ships."""
 
     await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
-    _build_of_project(project_id, build_id)
+    await asyncio.to_thread(_build_of_project, project_id, build_id)
 
     def read() -> dict[str, Any]:
         try:
@@ -163,7 +163,7 @@ async def read_release_bom(
     nothing is tracked: tracking is a separate decision, made on the project's Supply tab."""
 
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
-    _build_of_project(project_id, build_id)
+    await asyncio.to_thread(_build_of_project, project_id, build_id)
 
     def run() -> dict[str, Any]:
 

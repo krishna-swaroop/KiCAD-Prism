@@ -405,9 +405,9 @@ def _hash_args() -> list[str]:
 #
 # Page loads are also a stream of such bursts, and an open project is polled, so
 # a result is reused for a short time after that. It is reused only while the
-# repository's own ``HEAD`` and index files are unchanged (a commit, checkout,
-# fetch-and-merge, sync or ``git add`` rewrites one of them, in this process or
-# in a worker's), and ``forget_worktree_changes`` drops it where this process
+# repository's own ``HEAD``, index, current branch ref and ``packed-refs`` are
+# unchanged (a commit, checkout, fetch-and-merge, sync or ``git add`` rewrites
+# one of them, in this process or in a worker's), and ``forget_worktree_changes`` drops it where this process
 # writes into a checkout. What nothing can signal is an editor saving a file in
 # the working tree: that shows up at most ``WORKTREE_STATUS_TTL_SECONDS`` late,
 # and the answer it feeds (a "working tree differs from HEAD" notice) is advisory.
@@ -433,23 +433,41 @@ def _git_dir(repo: Path) -> Path | None:
     return None
 
 
+def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
+
+
 def _git_stamp(repo: Path) -> _GitStamp | None:
-    """Identity of the files a commit, checkout, merge or ``git add`` rewrites; ``None`` when they cannot be read."""
+    """Identity of the files a commit, checkout, merge, fetch-and-merge or ``git add`` rewrites.
+
+    ``HEAD``, the index, the ref file ``HEAD`` points at (a commit moves a
+    branch's ref, not ``HEAD``) and ``packed-refs`` (a ``git gc`` or a fetch
+    can move a ref there). ``None`` when they cannot be read.
+    """
 
     directory = _git_dir(repo)
     if directory is None:
         return None
-    stamp: list[Any] = []
-    for name in ("HEAD", "index"):
-        try:
-            info = (directory / name).stat()
-        except FileNotFoundError:
-            stamp.append(None)
-        except OSError:
-            return None
-        else:
-            stamp.append((info.st_mtime_ns, info.st_size, info.st_ino))
-    return tuple(stamp)
+    common = directory
+    try:
+        pointer = (directory / "commondir").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    else:  # a linked worktree keeps its refs in the main repository
+        common = Path(pointer) if Path(pointer).is_absolute() else directory / pointer
+    try:
+        head = (directory / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    ref_file = common / head[len("ref:"):].strip() if head.startswith("ref:") else None
+    return (
+        head, _stat_stamp(directory / "HEAD"), _stat_stamp(directory / "index"),
+        _stat_stamp(ref_file) if ref_file else None, _stat_stamp(common / "packed-refs"),
+    )
 
 
 def forget_worktree_changes(repo: Path | None = None) -> None:
@@ -460,6 +478,15 @@ def forget_worktree_changes(repo: Path | None = None) -> None:
             _worktree_changes.clear()
         else:
             _worktree_changes.pop(str(repo), None)
+
+
+def forget_worktree_changes_under(path: str | Path) -> None:
+    """:func:`forget_worktree_changes` for the repository that holds ``path`` (a project folder inside it)."""
+
+    for directory in (Path(path), *Path(path).parents):
+        if (directory / ".git").exists():
+            forget_worktree_changes(directory)
+            return
 
 
 def worktree_changes(repo: Path) -> list[bytes]:

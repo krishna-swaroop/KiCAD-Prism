@@ -18,8 +18,15 @@ files, instead of growing with the client count.
 ``run_small_read`` is for routes whose answer is a listing, a README or a
 project record. They share no memory risk with a 60 MB board, so they must not
 queue behind one: with a single shared limiter four slow large reads made every
-small read wait. Their limiter only keeps file work from taking the whole
-request pool (:func:`fit_to_thread_budget`).
+small read wait.
+
+Both limiters are AnyIO limiters passed to ``run_sync``, which uses them
+*instead of* AnyIO's default limiter. They are therefore separate pools, not
+slices of one budget: a read holds a slot in its own limiter and no slot in the
+general pool or the event loop's executor (``app.core.thread_limits``), so the
+process can run up to the large slots, the small slots and the general pools'
+threads at once. ``fit_to_thread_budget`` only scales the small limiter with
+the general budget; it bounds file work, not database waits.
 
 Git listings and database lookups that are not file reads use the general
 thread pool.
@@ -46,7 +53,7 @@ T = TypeVar("T")
 MAX_CONCURRENT_LARGE_READS = 4
 
 #: Small reads allowed at once before the request thread budget is known
-#: (``fit_to_thread_budget`` replaces it at startup): half the smallest budget.
+#: (``fit_to_thread_budget`` replaces it at startup).
 DEFAULT_CONCURRENT_SMALL_READS = 4
 
 _LARGE_READS = CapacityLimiter(MAX_CONCURRENT_LARGE_READS)
@@ -54,7 +61,7 @@ _SMALL_READS = CapacityLimiter(DEFAULT_CONCURRENT_SMALL_READS)
 
 
 def fit_to_thread_budget(budget: int) -> int:
-    """Let small reads use half the request threads, so file work leaves the rest to everything else."""
+    """Give small reads half the general budget's worth of slots (a separate limiter, not a share of the pool)."""
 
     slots = max(DEFAULT_CONCURRENT_SMALL_READS, budget // 2)
     _SMALL_READS.total_tokens = slots

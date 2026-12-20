@@ -1,24 +1,28 @@
-"""How many request threads the API runs, sized to its database pool.
+"""How many threads the API's blocking work may use.
 
-Almost every route's blocking work runs on a thread: ``asyncio.to_thread`` uses
-the event loop's default executor, and a plain ``def`` route or dependency uses
-AnyIO's default limiter. Left alone the two are sized by unrelated defaults:
-the executor by the host (``min(32, cpu + 4)``, so six threads on a two-core
-container) and AnyIO by a constant 40. Neither knows the connection pool.
+Blocking work in a route runs on one of three independent thread pools:
 
-That mismatch fails both ways. Fewer threads than connections leaves the pool
-idle while requests queue for a thread. Four times as many threads as
-connections (40 against the default pool of 10) lets thirty requests park
-inside ``pool.getconn()``, each holding a thread, until a connection frees up;
-requests that need no connection at all (a Git listing, a file read) then wait
-behind them for a thread.
+* the event loop's default executor, which ``asyncio.to_thread`` uses (project
+  lookups, the auth hop in ``get_current_user``, most route bodies);
+* AnyIO's default limiter, which a plain ``def`` route or dependency uses;
+* the two read limiters in ``app.api._blocking``, which are AnyIO limiters used
+  *instead of* the default one: a large or small read counts against its own
+  limiter only, not against either pool above.
 
-The budget is :data:`THREADS_PER_CONNECTION` threads per pooled connection,
-floored at :data:`MIN_REQUEST_THREADS`. Two to one lets every connection stay
-busy while a thread is out of the pool doing file or Git work, and bounds the
-requests waiting for a connection to the pool's size instead of three times it.
-Both pools get the same budget, so the executor is never smaller than the
-pool; where the host default is already larger it is kept.
+Nothing couples them, so none of these numbers bounds another. In particular
+no pool bounds how many requests wait for a database connection: any thread
+that calls the connection pool waits there until a connection frees up.
+
+What can be sized is the headroom. The executor's stock size is
+``min(32, cpu + 4)``, six threads on a two-core container, below the default
+connection pool of 10: a burst of connection-bound lookups then fills the
+executor and everything else on it (a Git listing, a zip, the auth hop that
+every request makes) queues behind them. So both general pools are given
+:func:`request_thread_budget` threads, ``max(32, pool + 20)``: always the stock
+cap of 32, and at least twenty threads beyond the connection pool so work that
+holds no connection keeps a thread when every connection is taken. AnyIO's
+limiter is never lowered below its stock 40. The executor is never smaller than
+the host default.
 """
 
 from __future__ import annotations
@@ -31,14 +35,14 @@ import anyio.to_thread
 
 from app.core.config import settings
 
-THREADS_PER_CONNECTION = 2
-MIN_REQUEST_THREADS = 8
+MIN_REQUEST_THREADS = 32
+HEADROOM_BEYOND_POOL = 20
 
 
 def request_thread_budget(pool_max_size: int) -> int:
-    """Request threads for a process whose connection pool holds ``pool_max_size``."""
+    """Threads for each general pool of a process whose connection pool holds ``pool_max_size``."""
 
-    return max(MIN_REQUEST_THREADS, THREADS_PER_CONNECTION * pool_max_size)
+    return max(MIN_REQUEST_THREADS, pool_max_size + HEADROOM_BEYOND_POOL)
 
 
 def _asyncio_default_workers() -> int:
@@ -46,15 +50,16 @@ def _asyncio_default_workers() -> int:
 
 
 def configure_request_threads(loop: asyncio.AbstractEventLoop | None = None) -> int:
-    """Size AnyIO's limiter and the loop's default executor. Call from the running loop.
+    """Size AnyIO's default limiter and the loop's default executor. Call from the running loop.
 
-    Returns the budget, which the large- and small-read limiters in
-    ``app.api._blocking`` are carved from.
+    Returns the budget, which :func:`app.api._blocking.fit_to_thread_budget`
+    scales the small-read limiter from.
     """
 
     loop = loop or asyncio.get_running_loop()
     budget = request_thread_budget(settings.PRISM_DATABASE_POOL_MAX_SIZE)
-    anyio.to_thread.current_default_thread_limiter().total_tokens = budget
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    limiter.total_tokens = max(budget, int(limiter.total_tokens))
     loop.set_default_executor(
         ThreadPoolExecutor(max_workers=max(budget, _asyncio_default_workers()), thread_name_prefix="prism-request")
     )

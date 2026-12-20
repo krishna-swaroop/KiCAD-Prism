@@ -23,9 +23,10 @@ from app.sim_studio.service import SimStudioService
 
 
 class ThreadBudgetTests(unittest.TestCase):
-    def test_the_budget_is_two_threads_per_connection_with_a_floor(self) -> None:
-        self.assertEqual(thread_limits.request_thread_budget(10), 20)
-        self.assertEqual(thread_limits.request_thread_budget(25), 50)
+    def test_the_budget_is_the_stock_cap_or_twenty_beyond_the_pool(self) -> None:
+        self.assertEqual(thread_limits.request_thread_budget(10), 32)
+        self.assertEqual(thread_limits.request_thread_budget(12), 32)
+        self.assertEqual(thread_limits.request_thread_budget(40), 60)
         self.assertEqual(thread_limits.request_thread_budget(1), thread_limits.MIN_REQUEST_THREADS)
 
     def test_configuring_sizes_anyio_and_the_loop_executor(self) -> None:
@@ -37,19 +38,26 @@ class ThreadBudgetTests(unittest.TestCase):
             executor = asyncio.get_running_loop()._default_executor  # noqa: SLF001
             return budget, int(limiter), executor._max_workers  # noqa: SLF001
 
-        with mock.patch.object(thread_limits.settings, "PRISM_DATABASE_POOL_MAX_SIZE", 12):
+        with mock.patch.object(thread_limits.settings, "PRISM_DATABASE_POOL_MAX_SIZE", 50):
             budget, limiter, executor_workers = asyncio.run(run())
-        self.assertEqual((budget, limiter), (24, 24))
-        self.assertGreaterEqual(executor_workers, 24)
+        self.assertEqual((budget, limiter, executor_workers), (70, 70, 70))
+
+    def test_anyio_is_never_lowered_below_its_stock_limit(self) -> None:
+        async def run() -> int:
+            thread_limits.configure_request_threads()
+            return int(anyio.to_thread.current_default_thread_limiter().total_tokens)
+
+        with mock.patch.object(thread_limits.settings, "PRISM_DATABASE_POOL_MAX_SIZE", 10):
+            self.assertEqual(asyncio.run(run()), 40)
 
     def test_the_executor_is_never_smaller_than_the_host_default(self) -> None:
-        with mock.patch.object(thread_limits, "_asyncio_default_workers", return_value=32):
+        with mock.patch.object(thread_limits, "_asyncio_default_workers", return_value=48):
             async def run() -> int:
                 thread_limits.configure_request_threads()
                 return asyncio.get_running_loop()._default_executor._max_workers  # noqa: SLF001
 
             with mock.patch.object(thread_limits.settings, "PRISM_DATABASE_POOL_MAX_SIZE", 4):
-                self.assertEqual(asyncio.run(run()), 32)
+                self.assertEqual(asyncio.run(run()), 48)
 
 
 class ReadLimiterTests(unittest.TestCase):
@@ -77,8 +85,9 @@ class ReadLimiterTests(unittest.TestCase):
         # A single shared limiter would have timed out above; the call returning is the assertion.
 
     def test_small_read_slots_follow_the_thread_budget(self) -> None:
-        self.assertEqual(_blocking.fit_to_thread_budget(20), 10)
-        self.assertEqual(_blocking.fit_to_thread_budget(8), _blocking.DEFAULT_CONCURRENT_SMALL_READS)
+        self.addCleanup(setattr, _blocking._SMALL_READS, "total_tokens", _blocking._SMALL_READS.total_tokens)  # noqa: SLF001
+        self.assertEqual(_blocking.fit_to_thread_budget(32), 16)
+        self.assertEqual(_blocking.fit_to_thread_budget(6), _blocking.DEFAULT_CONCURRENT_SMALL_READS)
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -135,6 +144,30 @@ class WorktreeStatusReuseTests(unittest.TestCase):
         self.assertEqual(rk.worktree_changes(self.repo), [])  # an editor save: late by at most the TTL
         rk.forget_worktree_changes(self.repo)
         self.assertEqual(rk.worktree_changes(self.repo), [b"c.kicad_sch"])
+
+    def test_a_branch_ref_that_moves_without_the_index_or_head_changing_drops_the_status(self) -> None:
+        rk.worktree_changes(self.repo)
+        _git(self.repo, "commit", "-q", "--allow-empty", "-m", "empty")  # moves refs/heads/<branch> only
+        rk.worktree_changes(self.repo)
+        self.assertEqual(self.read_count.call_count, 2)
+
+    def test_a_packed_ref_update_drops_the_status(self) -> None:
+        rk.worktree_changes(self.repo)
+        _git(self.repo, "pack-refs", "--all")
+        rk.worktree_changes(self.repo)
+        self.assertEqual(self.read_count.call_count, 2)
+
+    def test_forgetting_under_a_project_folder_drops_only_its_repository(self) -> None:
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        _git(other, "init", "-q")
+        folder = self.repo / "project"
+        folder.mkdir()
+        rk.worktree_changes(self.repo)
+        rk.worktree_changes(other)
+        rk.forget_worktree_changes_under(folder)
+        self.assertNotIn(str(self.repo), rk._worktree_changes)  # noqa: SLF001
+        self.assertIn(str(other), rk._worktree_changes)  # noqa: SLF001
 
     def test_the_remembered_repositories_are_bounded(self) -> None:
         with mock.patch.object(rk, "_WORKTREE_CACHE_MAX_REPOSITORIES", 2), mock.patch.object(rk, "_read_worktree_changes", return_value=[]):
