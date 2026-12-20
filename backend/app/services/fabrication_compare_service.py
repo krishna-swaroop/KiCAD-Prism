@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -38,6 +39,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from app.services.kicad_tools import KicadTool, ToolError, ToolTimeout, kicad_cli
+
+logger = logging.getLogger(__name__)
+_NATIVE_FABRICATION_TIMEOUT_SECONDS = 120.0
+
+
+def _bundle_cli():
+    try:
+        from app.services.design_bundle import cli as bundle_cli
+    except ImportError:
+        return None
+    return bundle_cli
 
 # Coordinates are quantised before comparison. KiCad plots at 4.6 format
 # (nanometre resolution); 0.1 µm is two orders of magnitude finer than any
@@ -1431,6 +1443,31 @@ def compare_layers(
     }
 
 
+def _compare_directories_native(
+    base_dir: Path,
+    head_dir: Path,
+    render_dir: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """Run ``prism-kicad fabrication compare`` when the native CLI is available."""
+
+    bundle_cli = _bundle_cli()
+    if bundle_cli is None or bundle_cli.locate() is None:
+        return None
+    if not base_dir.is_dir() or not head_dir.is_dir():
+        return None
+    args = ["fabrication", "compare", "--base", str(base_dir), "--head", str(head_dir)]
+    if render_dir is not None:
+        args.extend(["--render-dir", str(render_dir)])
+    try:
+        done = bundle_cli.run_plain(args, timeout_seconds=_NATIVE_FABRICATION_TIMEOUT_SECONDS)
+    except bundle_cli.CliUnavailable:
+        return None
+    except bundle_cli.CliFailure as error:
+        logger.warning("prism-kicad fabrication compare failed, falling back to Python: %s", error)
+        return None
+    return done.document
+
+
 def compare_directories(
     base_dir: Path,
     head_dir: Path,
@@ -1438,6 +1475,9 @@ def compare_directories(
 ) -> Dict[str, Any]:
     """Compare two `kicad-cli pcb export gerbers` output directories."""
 
+    native = _compare_directories_native(base_dir, head_dir, render_dir)
+    if native is not None:
+        return native
     return compare_layers(read_layers(base_dir), read_layers(head_dir), render_dir)
 
 

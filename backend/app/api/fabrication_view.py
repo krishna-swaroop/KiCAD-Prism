@@ -8,24 +8,31 @@ commit.  Only where the bytes come from differs.  Mounted at ``/api/projects``.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import posixpath
 import re
-from typing import Any, Callable, Optional
+import shutil
+import threading
+from pathlib import Path
+from typing import Any, Callable, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 
 from app.api import fabrication_view_models as models
 from app.api._helpers import (
     SANDBOXED_CONTENT_HEADERS,
+    accel_file_response,
+    etag_matches,
     get_project_for_role_or_404,
     require_output_type,
     resolve_path_within_root,
 )
 from app.api.release_studio import ARCHIVES
+from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import project_outputs
 from app.services import release_studio_service as release_store
@@ -69,13 +76,129 @@ _MAX_FILE_BYTES = 25 * 1024 * 1024
 _MAX_TOTAL_BYTES = 100 * 1024 * 1024
 
 _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_SAFE_LAYER_ID = re.compile(r"^[a-z0-9._-]+$")
+_T = TypeVar("_T")
 
-#: Parsed packages and placement views. Neither is cheap to build; a handful is
-#: enough, because a viewer asks for one package many times in a row.
-_FABRICATION_CACHE_SIZE = 4
+
+class _SingleFlight:
+    """Coalesce concurrent builds for the same cache key onto one worker thread.
+
+    Opening the fabrication viewer fires 10-16 parallel ``/layers/*.svg`` requests
+    at once; without coalescing, every request parses the whole Gerber package in
+    parallel before the first one populates the cache.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight: dict[Any, _FlightSlot] = {}
+
+    def run(self, key: Any, loader: Callable[[], _T]) -> _T:
+        with self._lock:
+            slot = self._inflight.get(key)
+            if slot is None:
+                slot = _FlightSlot()
+                self._inflight[key] = slot
+                leader = True
+            else:
+                leader = False
+        if not leader:
+            slot.event.wait()
+            if slot.error is not None:
+                raise slot.error
+            return slot.value
+        try:
+            value = loader()
+        except BaseException as exc:
+            slot.error = exc
+            raise
+        else:
+            slot.value = value
+            return value
+        finally:
+            with self._lock:
+                self._inflight.pop(key, None)
+            slot.event.set()
+
+
+class _FlightSlot:
+    __slots__ = ("event", "value", "error")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.value: Any = None
+        self.error: Optional[BaseException] = None
+
+
+#: Parsed packages and placement views. Keep enough active boards/revisions so
+#: multi-tab and multi-user sessions stay warm without reparsing Gerbers.
+_FABRICATION_CACHE_SIZE = 32
 _cache = BoundedCache(_FABRICATION_CACHE_SIZE)
 _fabrication_cache = BoundedCache(_FABRICATION_CACHE_SIZE)
 _placement_cache = BoundedCache(_FABRICATION_CACHE_SIZE)
+_package_flight = _SingleFlight()
+_build_flight = _SingleFlight()
+
+
+def _svg_cache_root() -> Path:
+    return (
+        Path(settings.KICAD_PROJECTS_ROOT).expanduser()
+        / ".kicad-prism"
+        / "fabrication-svg-cache"
+        / f"r{RENDER_VERSION}"
+    )
+
+
+def _svg_bucket_dir(namespace: str, identity: str) -> Path:
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+    return _svg_cache_root() / f"{namespace}-{digest}"
+
+
+def _cached_svg_path(bucket_dir: Path, layer_id: str) -> Optional[Path]:
+    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+        return None
+    if not (bucket_dir / ".ready").is_file():
+        return None
+    candidate = bucket_dir / f"{layer_id}.svg"
+    return candidate if candidate.is_file() else None
+
+
+def _build_package_with_disk_cache(
+    files_loader: Callable[[], dict[str, bytes]],
+    bucket_dir: Path,
+) -> FabricationPackage:
+    """Build ``FabricationPackage`` and populate ``bucket_dir`` atomically."""
+
+    ready_marker = bucket_dir / ".ready"
+    if ready_marker.is_file():
+        # Disk SVGs exist from an earlier process; rebuild the lightweight view metadata
+        # while reusing the existing directory (or refreshing cleanly if needed).
+        return FabricationPackage.from_files(files_loader(), svg_dir=bucket_dir)
+
+    parent = bucket_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = parent / f".{bucket_dir.name}.tmp-{os.getpid()}-{threading.get_ident()}"
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        package = FabricationPackage.from_files(files_loader(), svg_dir=staging)
+        (staging / ".ready").write_bytes(b"ok\n")
+        if bucket_dir.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        else:
+            try:
+                os.replace(staging, bucket_dir)
+            except OSError:
+                # Another worker won the race and moved its staging directory first.
+                shutil.rmtree(staging, ignore_errors=True)
+        package._svg_dir = bucket_dir
+        package._svg_ids = frozenset(
+            path.name.removesuffix(".svg")
+            for path in bucket_dir.glob("*.svg")
+            if path.is_file()
+        )
+        return package
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -121,9 +244,20 @@ def _fabrication_package(build: dict[str, Any]) -> FabricationPackage:
     cached = _fabrication_cache.get(build_id)
     if cached is not None:
         return cached
-    package = FabricationPackage.from_files(_fabrication_files(build))
-    _fabrication_cache.put(build_id, package)
-    return package
+
+    def load() -> FabricationPackage:
+        again = _fabrication_cache.get(build_id)
+        if again is not None:
+            return again
+        bucket_dir = _svg_bucket_dir("build", build_id)
+        package = _build_package_with_disk_cache(
+            lambda: _fabrication_files(build),
+            bucket_dir,
+        )
+        _fabrication_cache.put(build_id, package)
+        return package
+
+    return _build_flight.run(build_id, load)
 
 
 def _build_for(project_id: str, build_id: str, user: AuthenticatedUser) -> dict[str, Any]:
@@ -157,23 +291,34 @@ def get_fabrication_layer(
     build_id: str,
     layer_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """One layer drawn as SVG against the package's shared board extent."""
 
     build = _build_for(project_id, build_id, user)
+    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+        raise HTTPException(status_code=404, detail="Layer not found")
+    etag = f'"{build_id}-{layer_id}-r{RENDER_VERSION}"'
+    headers = {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "ETag": etag,
+        **SANDBOXED_CONTENT_HEADERS,
+    }
+    if request is not None and etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    bucket_dir = _svg_bucket_dir("build", str(build["id"]))
+    disk_svg = _cached_svg_path(bucket_dir, layer_id)
+    if disk_svg is not None:
+        return accel_file_response(request, disk_svg, media_type="image/svg+xml", headers=headers)
+    package = _fabrication_package(build)
+    svg_path = package.svg_file(layer_id)
+    if svg_path is not None:
+        return accel_file_response(request, svg_path, media_type="image/svg+xml", headers=headers)
     try:
-        svg = _fabrication_package(build).svg(layer_id)
+        svg = package.svg(layer_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Layer not found") from exc
-    return Response(
-        content=svg,
-        media_type="image/svg+xml",
-        headers={
-            "Cache-Control": "private, max-age=31536000, immutable",
-            "ETag": f'"{build_id}-{layer_id}-r{RENDER_VERSION}"',
-            **SANDBOXED_CONTENT_HEADERS,
-        },
-    )
+    return Response(content=svg, media_type="image/svg+xml", headers=headers)
 
 
 @router.get(
@@ -339,6 +484,12 @@ def _cacheable(commit: Optional[str]) -> bool:
     return not commit or bool(_FULL_SHA.fullmatch(commit))
 
 
+def _commit_bucket_dir(
+    project_id: str, output_type: str, folder: str, commit: str
+) -> Path:
+    return _svg_bucket_dir("commit", f"{project_id}\0{output_type}\0{folder}\0{commit}")
+
+
 def _package(
     project_id: str,
     user: AuthenticatedUser,
@@ -349,14 +500,27 @@ def _package(
     output_type = require_output_type(output_type)
     folder = _clean_folder(folder)
     signature, read = _folder_files(project_id, user, output_type, folder, commit, _LAYERS)
+    pinned = bool(commit and _FULL_SHA.fullmatch(commit))
     key = (project_id, output_type, folder, commit or "", signature)
-    cached = _cache.get(key) if _cacheable(commit) else None
+    if not _cacheable(commit):
+        return FabricationPackage.from_files(read())
+    cached = _cache.get(key)
     if cached is not None:
         return cached
-    package = FabricationPackage.from_files(read())
-    if _cacheable(commit):
+
+    def load() -> FabricationPackage:
+        again = _cache.get(key)
+        if again is not None:
+            return again
+        if pinned and commit:
+            bucket_dir = _commit_bucket_dir(project_id, output_type, folder, commit)
+            package = _build_package_with_disk_cache(read, bucket_dir)
+        else:
+            package = FabricationPackage.from_files(read())
         _cache.put(key, package)
-    return package
+        return package
+
+    return _package_flight.run(key, load)
 
 
 @router.get(
@@ -389,21 +553,56 @@ def get_output_fabrication_layer(
     folder: str = "",
     commit: Optional[str] = Query(None),
     user: AuthenticatedUser = Depends(require_viewer),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """One layer of that package as SVG, on the package's shared extent."""
 
-    package = _package(project_id, user, type, folder, commit)
+    output_type = require_output_type(type)
+    clean_folder = _clean_folder(folder)
+    pinned = bool(commit and _FULL_SHA.fullmatch(commit))
+    if not _SAFE_LAYER_ID.fullmatch(layer_id):
+        raise HTTPException(status_code=404, detail="Layer not found")
+
+    if pinned and commit:
+        get_project_for_role_or_404(project_id, user.role)
+        folder_hash = hashlib.sha256(f"{output_type}\0{clean_folder}".encode("utf-8")).hexdigest()[:12]
+        etag = f'"{commit[:16]}-{folder_hash}-{layer_id}-r{RENDER_VERSION}"'
+        headers = {
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "ETag": etag,
+            **SANDBOXED_CONTENT_HEADERS,
+        }
+        if request is not None and etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
+        bucket_dir = _commit_bucket_dir(project_id, output_type, clean_folder, commit)
+        disk_svg = _cached_svg_path(bucket_dir, layer_id)
+        if disk_svg is not None:
+            return accel_file_response(
+                request, disk_svg, media_type="image/svg+xml", headers=headers
+            )
+        package = _package(project_id, user, output_type, clean_folder, commit)
+        svg_path = package.svg_file(layer_id)
+        if svg_path is not None:
+            return accel_file_response(
+                request, svg_path, media_type="image/svg+xml", headers=headers
+            )
+        try:
+            svg = package.svg(layer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Layer not found") from exc
+        return Response(content=svg, media_type="image/svg+xml", headers=headers)
+
+    package = _package(project_id, user, output_type, clean_folder, commit)
     try:
         svg = package.svg(layer_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Layer not found") from exc
-    pinned = bool(commit and _FULL_SHA.fullmatch(commit))
     return Response(
         content=svg,
         media_type="image/svg+xml",
         headers={
             # Working-tree files can change, so only a pinned commit is immutable.
-            "Cache-Control": "private, max-age=31536000, immutable" if pinned else "private, no-cache",
+            "Cache-Control": "private, no-cache",
             **SANDBOXED_CONTENT_HEADERS,
         },
     )

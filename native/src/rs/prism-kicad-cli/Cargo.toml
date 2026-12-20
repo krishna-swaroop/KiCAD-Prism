@@ -44,6 +44,7 @@ windows-sys = { workspace = true, features = [
 [dependencies]
 prism-artwork = { path = "../prism-artwork" }
 prism-bundle = { path = "../prism-bundle" }
+prism-gerber = { path = "../prism-gerber" }
 prism-kicad-contracts = { path = "../prism-kicad-contracts" }
 prism-kicad-core = { path = "../prism-kicad-core" }
 prism-kicad-materialization-pack = { path = "../prism-kicad-materialization-pack" }

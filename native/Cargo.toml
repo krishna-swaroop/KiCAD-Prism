@@ -14,6 +14,7 @@ members = [
     "src/rs/prism-artwork",
     "src/rs/prism-docs-lab",
     "src/rs/prism-calc",
+    "src/rs/prism-gerber",
 ]
 # Skip the 14.5k-line documentation prototype lab on default `cargo check`/`test`;
 # target it explicitly with `-p prism-docs-lab`.
@@ -31,6 +32,7 @@ default-members = [
     "src/rs/prism-vendors",
     "src/rs/prism-artwork",
     "src/rs/prism-calc",
+    "src/rs/prism-gerber",
 ]
 # Vendored third-party code (ADR amendment C3 §2 item 4): built as a path
 # dependency, kept out of the workspace's own lints and tests.
