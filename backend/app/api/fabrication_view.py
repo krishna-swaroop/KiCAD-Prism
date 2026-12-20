@@ -356,12 +356,17 @@ def _build_package_with_disk_cache(
     try:
         package = FabricationPackage.from_files(files, svg_dir=staging)
         if package._engine != expected_engine:
-            # Never publish Python-fallback SVGs into the native cache namespace.
-            rendered = {
-                path.name.removesuffix(".svg"): path.read_text(encoding="utf-8")
-                for path in staging.glob("*.svg")
-                if path.is_file()
-            } if staging.is_dir() else {}
+            # Never publish Python-fallback SVGs into the native cache namespace,
+            # and read strictly the layer IDs Python produced (never partial native files).
+            rendered = (
+                {
+                    layer_id: (staging / f"{layer_id}.svg").read_text(encoding="utf-8")
+                    for layer_id in package._svg_ids
+                    if (staging / f"{layer_id}.svg").is_file()
+                }
+                if staging.is_dir()
+                else {}
+            )
             shutil.rmtree(staging, ignore_errors=True)
             package._svg_dir = None
             package._rendered_svgs = rendered
@@ -513,7 +518,12 @@ def get_fabrication_layer(
         svg = package.svg(layer_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Layer not found") from exc
-    return Response(content=svg, media_type="image/svg+xml", headers=headers)
+    response_headers = (
+        headers
+        if package._engine == engine
+        else {"Cache-Control": "private, no-cache", **SANDBOXED_CONTENT_HEADERS}
+    )
+    return Response(content=svg, media_type="image/svg+xml", headers=response_headers)
 
 
 @router.get(
@@ -806,7 +816,12 @@ def get_output_fabrication_layer(
             svg = package.svg(layer_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Layer not found") from exc
-        return Response(content=svg, media_type="image/svg+xml", headers=headers)
+        response_headers = (
+            headers
+            if package._engine == engine
+            else {"Cache-Control": "private, no-cache", **SANDBOXED_CONTENT_HEADERS}
+        )
+        return Response(content=svg, media_type="image/svg+xml", headers=response_headers)
 
     package = _package(project_id, user, output_type, clean_folder, commit)
     try:

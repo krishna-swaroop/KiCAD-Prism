@@ -686,22 +686,40 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
 
         files = {"board-F_Cu.gtl": b"not a valid gerber at all\n"}
         build = {"id": "build-no-bounds"}
+        load_calls = 0
+
+        def load_files(_b):
+            nonlocal load_calls
+            load_calls += 1
+            return files
 
         with (
             patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
             patch.object(bundle_cli, "locate", return_value=None),
             patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
             patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
-            patch.object(fab_api, "_fabrication_files", lambda _b: files),
+            patch.object(fab_api, "_fabrication_files", load_files),
         ):
             view = fab_api.get_fabrication_view("proj-1", build["id"], _User())
             self.assertEqual(view["renderVersion"], 5)
             self.assertIsNone(view["bounds"])
             self.assertEqual(len(view["layers"]), 1)
+            self.assertEqual(load_calls, 1)
 
             bucket_dir = fab_api._svg_bucket_dir("build", build["id"], engine="python")
             self.assertTrue((bucket_dir / ".ready").is_file())
             self.assertTrue((bucket_dir / "view.json").is_file())
+
+            # Cold reload from disk cache succeeds without re-parsing files.
+            fab_api._fabrication_cache.clear()
+            reloaded = fab_view.FabricationPackage.from_disk_cache(bucket_dir, engine="python")
+            self.assertIsNotNone(reloaded)
+            assert reloaded is not None
+            self.assertEqual(reloaded.view(), view)
+            self.assertIsNone(reloaded._bounds)
+            view_again = fab_api.get_fabrication_view("proj-1", build["id"], _User())
+            self.assertEqual(view_again, view)
+            self.assertEqual(load_calls, 1)
 
             with self.assertRaises(HTTPException) as caught:
                 fab_api.get_fabrication_layer("proj-1", build["id"], "f.cu", _User(), _make_request())
@@ -732,18 +750,32 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
             self.assertEqual(py_bucket.parent.name, "r5-python")
             self.assertEqual(native_bucket.parent.name, "r5-native")
 
-            # Transient native CLI error falling back to Python must NEVER publish into r5-native.
+            # Transient native CLI error falling back to Python must NEVER publish into r5-native
+            # and must serve private, no-cache without an immutable ETag (and without partial files).
             fab_api._fabrication_cache.clear()
             transient = bundle_cli.CliFailure("boom", exit_code=1, retryable=True)
+
+            def crash_leaving_partial(args, **_kwargs):
+                if "--render-dir" in args:
+                    rdir = Path(args[args.index("--render-dir") + 1])
+                    (rdir / "stale-partial.svg").write_text("<svg>partial</svg>", encoding="utf-8")
+                raise transient
+
             with (
                 patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
-                patch.object(bundle_cli, "run_plain", side_effect=transient),
+                patch.object(bundle_cli, "run_plain", side_effect=crash_leaving_partial),
             ):
                 resp_fb = fab_api.get_fabrication_layer(
                     "proj-1", build["id"], "f.cu", _User(), _make_request()
                 )
                 self.assertEqual(resp_fb.status_code, 200)
                 self.assertIn(b"<svg", resp_fb.body)
+                self.assertEqual(resp_fb.headers["Cache-Control"], "private, no-cache")
+                self.assertNotIn("ETag", resp_fb.headers)
+                cached_fb = fab_api._fabrication_cache.get(build["id"])
+                self.assertIsNotNone(cached_fb)
+                assert cached_fb is not None
+                self.assertNotIn("stale-partial", cached_fb._svg_ids)
             self.assertFalse(native_bucket.exists())
 
 

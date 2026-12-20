@@ -629,6 +629,10 @@ class FabricationPackage:
         native = _from_files_native(files, svg_dir=svg_dir, render_svgs=render_svgs)
         if native is not None:
             return native
+        if svg_dir is not None and svg_dir.is_dir():
+            # Wipe any partial SVGs a mid-render native crash may have left behind.
+            for leftover in svg_dir.glob("*.svg"):
+                leftover.unlink(missing_ok=True)
         layers = layers_from_files(files)
         if not layers:
             raise FabricationViewError("No Gerber or drill files in this package")
