@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
 from app.sim_studio import model_files, runs
-from app.sim_studio.service import sim_studio
+from app.sim_studio.service import cached_engine_descriptors, sim_studio
 from app.sim_studio.store import ETAG_KIND
 
 T = TypeVar("T")
@@ -63,13 +63,16 @@ def read_catalog(user: AuthenticatedUser = Depends(require_viewer)) -> dict[str,
 
 @router.get("/sim/a0/engines")
 async def list_engines(user: AuthenticatedUser = Depends(require_viewer)) -> list[dict[str, Any]]:
-    return await _run(runs.engine_descriptors)
+    return await _run(lambda: cached_engine_descriptors(runs.engine_descriptors))
 
 
 @router.get(SETUPS)
 async def list_setups(project_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> list[dict[str, Any]]:
-    get_project_for_role_or_404(project_id, user.role)
-    return await _run(lambda: sim_studio.list(project_id))
+    def _load() -> list[dict[str, Any]]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.list(project_id)
+
+    return await _run(_load)
 
 
 @router.post(SETUPS, status_code=201)
@@ -77,9 +80,12 @@ async def draft_setup(
     project_id: str, body: DraftSetupRequest, response: Response,
     user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _draft() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.draft(project, _project_path(project), body, user.email)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        record = await _run(lambda: sim_studio.draft(project, _project_path(project), body, user.email))
+        record = await _run(_draft)
     return _with_etag(record, response, 201)
 
 
@@ -90,17 +96,23 @@ async def infer_power_tree(
 ) -> dict[str, Any]:
     """Rails, sources, converters and loads proposed from the netlist, for the setup canvas."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _infer() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.power_tree(project, commit)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.power_tree(project, commit))
+        return await _run(_infer)
 
 
 @router.get(SETUP + "/layout")
 async def read_layout(
     project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    return await _run(lambda: sim_studio.read_layout(project_id, setup_id))
+    def _read() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.read_layout(project_id, setup_id)
+
+    return await _run(_read)
 
 
 @router.put(SETUP + "/layout")
@@ -108,18 +120,24 @@ async def write_layout(
     project_id: str, setup_id: str, layout: dict[str, Any] = Body(...),
     user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    if len(str(layout)) > 1_000_000:
-        raise errors.Invalid("The layout is too large.", code="sim_layout_too_large")
-    return await _run(lambda: sim_studio.write_layout(project_id, setup_id, layout))
+    def _write() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        if len(str(layout)) > 1_000_000:
+            raise errors.Invalid("The layout is too large.", code="sim_layout_too_large")
+        return sim_studio.write_layout(project_id, setup_id, layout)
+
+    return await _run(_write)
 
 
 @router.get(SETUP)
 async def read_setup(
     project_id: str, setup_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    return _with_etag(await _run(lambda: sim_studio.read(project_id, setup_id)), response)
+    def _read() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.read(project_id, setup_id)
+
+    return _with_etag(await _run(_read), response)
 
 
 @router.put(SETUP)
@@ -127,9 +145,12 @@ async def replace_setup(
     project_id: str, setup_id: str, request: Request, response: Response,
     document: Any = Body(...), user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    expected = _expected(request, setup_id)
-    return _with_etag(await _run(lambda: sim_studio.replace(project_id, setup_id, expected, document)), response)
+    def _replace() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.replace(project_id, setup_id, expected, document)
+
+    return _with_etag(await _run(_replace), response)
 
 
 @router.patch(SETUP)
@@ -139,25 +160,34 @@ async def patch_setup(
 ) -> dict[str, Any]:
     """RFC 6902 JSON Patch on the setup document (``application/json-patch+json`` or JSON)."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    expected = _expected(request, setup_id)
-    return _with_etag(await _run(lambda: sim_studio.patch(project_id, setup_id, expected, operations)), response)
+    def _patch() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.patch(project_id, setup_id, expected, operations)
+
+    return _with_etag(await _run(_patch), response)
 
 
 @router.delete(SETUP, status_code=204)
 async def delete_setup(
     project_id: str, setup_id: str, request: Request, user: AuthenticatedUser = Depends(require_designer),
 ) -> Response:
-    get_project_for_role_or_404(project_id, user.role)
-    expected = _expected(request, setup_id)
-    await _run(lambda: sim_studio.delete(project_id, setup_id, expected))
+    def _delete() -> None:
+        get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        sim_studio.delete(project_id, setup_id, expected)
+
+    await _run(_delete)
     return Response(status_code=204)
 
 
 async def _check(project_id: str, setup_id: str, stage: str, user: AuthenticatedUser) -> dict[str, Any]:
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _run_check() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.check(project, setup_id, stage)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.check(project, setup_id, stage))
+        return await _run(_run_check)
 
 
 @router.post(SETUP + "/validate")
@@ -182,10 +212,13 @@ async def submit_setup(
 ) -> dict[str, Any]:
     """Freeze the current revision (If-Match), preflight it, and queue one analysis."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
-    expected = _expected(request, setup_id)
+    def _submit() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.submit(project, setup_id, expected, body.analysis_id, user.email)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.submit(project, setup_id, expected, body.analysis_id, user.email))
+        return await _run(_submit)
 
 
 @router.post(SETUP + "/pi-ac")
@@ -195,10 +228,13 @@ async def refresh_impedance(
 ) -> dict[str, Any]:
     """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
-    expected = _expected(request, setup_id)
+    def _refresh() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.refresh_impedance(project, setup_id, expected)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        record = await _run(lambda: sim_studio.refresh_impedance(project, setup_id, expected))
+        record = await _run(_refresh)
     return _with_etag(record, response)
 
 
@@ -208,9 +244,12 @@ async def read_impedance_sites(
 ) -> list[dict[str, Any]]:
     """Each impedance check's decoupling sites: the part, its board value and the model the setup gives it."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _sites() -> list[dict[str, Any]]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.pi_sites(project, setup_id)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.pi_sites(project, setup_id))
+        return await _run(_sites)
 
 
 RUNS = "/projects/{project_id}/sim/a0/runs"
@@ -219,14 +258,20 @@ RUN = RUNS + "/{run_id}"
 
 @router.get(RUNS)
 async def list_runs(project_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> list[dict[str, Any]]:
-    get_project_for_role_or_404(project_id, user.role)
-    return await _run(lambda: sim_studio.list_runs(project_id))
+    def _load() -> list[dict[str, Any]]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.list_runs(project_id)
+
+    return await _run(_load)
 
 
 @router.get(RUN)
 async def read_run(project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    return await _run(lambda: sim_studio.read_run(project_id, run_id))
+    def _load() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.read_run(project_id, run_id)
+
+    return await _run(_load)
 
 
 @router.get(RUN + "/children")
@@ -235,8 +280,11 @@ async def list_run_children(
 ) -> list[dict[str, Any]]:
     """A run's field views and what-ifs, newest first."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    return await _run(lambda: sim_studio.list_children(project_id, run_id))
+    def _load() -> list[dict[str, Any]]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.list_children(project_id, run_id)
+
+    return await _run(_load)
 
 
 @router.post(RUN + "/field", status_code=202)
@@ -245,10 +293,14 @@ async def submit_field(
 ) -> dict[str, Any]:
     """Queue the plane voltage of a pi-ac run at one frequency, 1 A into one part."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
     variant = {"field": body.model_dump(mode="json")}
+
+    def _submit() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.submit_child(project, run_id, variant, user.email)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
+        return await _run(_submit)
 
 
 @router.post(RUN + "/what-if", status_code=202)
@@ -257,29 +309,38 @@ async def submit_what_if(
 ) -> dict[str, Any]:
     """Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
     operations = [op.model_dump(mode="json", by_alias=True, exclude_none=True) for op in body.operations]
     variant = {"what_if": operations}
+
+    def _submit() -> dict[str, Any]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.submit_child(project, run_id, variant, user.email)
+
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
-        return await _run(lambda: sim_studio.submit_child(project, run_id, variant, user.email))
+        return await _run(_submit)
 
 
 @router.get(RUN + "/setup")
 async def read_run_setup(project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
     """The setup exactly as the run froze it."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    row = await _run(lambda: sim_studio.run_row(project_id, run_id))
-    return row["setup_document"]
+    def _load() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.run_row(project_id, run_id)["setup_document"]
+
+    return await _run(_load)
 
 
 @router.get(RUN + "/result")
 async def read_result(project_id: str, run_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
-    row = await _run(lambda: sim_studio.run_row(project_id, run_id))
-    if not row.get("result"):
-        raise errors.NotFound("The run has no result yet", code="sim_result_pending")
-    return row["result"]
+    def _load() -> dict[str, Any]:
+        get_project_for_role_or_404(project_id, user.role)
+        row = sim_studio.run_row(project_id, run_id)
+        if not row.get("result"):
+            raise errors.NotFound("The run has no result yet", code="sim_result_pending")
+        return row["result"]
+
+    return await _run(_load)
 
 
 @router.get(
@@ -296,10 +357,13 @@ async def read_result(project_id: str, run_id: str, user: AuthenticatedUser = De
 async def read_result_file(
     project_id: str, run_id: str, path: str, user: AuthenticatedUser = Depends(require_viewer),
 ) -> FileResponse:
-    get_project_for_role_or_404(project_id, user.role)
-    row = await _run(lambda: sim_studio.run_row(project_id, run_id))
+    def _resolve():
+        get_project_for_role_or_404(project_id, user.role)
+        row = sim_studio.run_row(project_id, run_id)
+        return runs.result_file(row, path)
+
     media = "application/json" if path.endswith(".json") else "application/octet-stream"
-    return FileResponse(runs.result_file(row, path), media_type=media)
+    return FileResponse(await _run(_resolve), media_type=media)
 
 
 @router.get(
@@ -313,9 +377,12 @@ async def read_run_materialization(
 ) -> Response:
     """The bundle's analytic pack, so overlays index the geometry the engine solved."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    row = await _run(lambda: sim_studio.run_row(project_id, run_id))
-    data = await _run(lambda: runs.materialization(row))
+    def _load() -> bytes:
+        get_project_for_role_or_404(project_id, user.role)
+        row = sim_studio.run_row(project_id, run_id)
+        return runs.materialization(row)
+
+    data = await _run(_load)
     return Response(content=data, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, max-age=86400, immutable"})
 
@@ -326,7 +393,7 @@ async def upload_model_file(
 ) -> dict[str, Any]:
     """Store a part's Touchstone or SPICE file; a setup then names it and pins the returned hash."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await _run(lambda: get_project_for_role_or_404(project_id, user.role))
     data = await file.read(model_files.MAX_BYTES + 1)
     with errors.caller_errors((ValueError, 400)):
         return await _run(lambda: model_files.save(project_id, file.filename or "", data))
@@ -341,8 +408,11 @@ async def upload_model_file(
 async def read_model_file(
     project_id: str, sha256: str, user: AuthenticatedUser = Depends(require_viewer),
 ) -> FileResponse:
-    get_project_for_role_or_404(project_id, user.role)
-    return FileResponse(await _run(lambda: model_files.path(project_id, sha256)), media_type="text/plain")
+    def _resolve():
+        get_project_for_role_or_404(project_id, user.role)
+        return model_files.path(project_id, sha256)
+
+    return FileResponse(await _run(_resolve), media_type="text/plain")
 
 
 __all__ = ["router"]

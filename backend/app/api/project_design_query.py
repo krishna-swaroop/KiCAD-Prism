@@ -118,7 +118,7 @@ async def search_design(
 ):
     """Find components and nets matching ``q`` at ``revision``."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
     results = await asyncio.to_thread(design_index.find, index, q, set(kind or _DEFAULT_KINDS), limit=limit)
@@ -140,7 +140,7 @@ async def get_design_component(
 ):
     """One component's fields, footprint, sheet, assembly state and pins."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
     found = await asyncio.to_thread(design_index.component, index, ref)
@@ -160,7 +160,7 @@ async def get_design_net(
 ):
     """One net's pins and connected components (net names may contain ``/``)."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
     found = await asyncio.to_thread(design_index.net, index, name)

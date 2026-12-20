@@ -32,6 +32,10 @@ _COLUMNS = (
     "setup_id, project_id, kind, name, source_commit, project_path, document, revision, "
     "created_by, created_at, updated_at"
 )
+_SUMMARY_COLUMNS = (
+    "setup_id, project_id, kind, name, source_commit, project_path, revision, "
+    "created_by, created_at, updated_at"
+)
 
 
 class SetupStore:
@@ -41,7 +45,7 @@ class SetupStore:
     def list(self, project_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM ws_sim_setups WHERE project_id = %s ORDER BY updated_at DESC, setup_id",
+                f"SELECT {_SUMMARY_COLUMNS} FROM ws_sim_setups WHERE project_id = %s ORDER BY updated_at DESC, setup_id",
                 (project_id,),
             ).fetchall()
         return [dict(row) for row in rows]

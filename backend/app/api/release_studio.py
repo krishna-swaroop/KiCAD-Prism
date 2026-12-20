@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.api import release_studio_models as models
 from app.api._helpers import (
     SANDBOXED_CONTENT_HEADERS,
+    accel_file_response,
     attachment_disposition,
     authorized_project,
+    etag_matches,
     get_project_for_role_or_404,
 )
 from app.core.security import (
@@ -29,7 +32,7 @@ from app.core.security import (
     require_project_release_actor,
     require_viewer,
 )
-from app.services import release_studio_service as store
+from app.services import derived_assets, release_studio_service as store
 from app.services.release_studio_publish_service import (
     BuildArchives,
     ReleasePublisher,
@@ -236,9 +239,13 @@ def list_candidates(
 ):
     get_project_for_role_or_404(project_id, user.role)
     candidates = store.list_candidates(project_id, config_key)
+    builds_by_candidate = store.list_builds_for_candidates(
+        [candidate["id"] for candidate in candidates]
+    )
     for candidate in candidates:
-        candidate["builds"] = store.list_builds(candidate["id"])
-        candidate["latest_build"] = candidate["builds"][0] if candidate["builds"] else None
+        builds = builds_by_candidate.get(candidate["id"], [])
+        candidate["builds"] = builds
+        candidate["latest_build"] = builds[0] if builds else None
     return {"candidates": candidates}
 
 
@@ -417,6 +424,9 @@ def list_document_sheets(
     return {"sheets": [by_key[key] for key in sorted(by_key)]}
 
 
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
 @router.get(
     "/{project_id}/release-studio/builds/{build_id}/sheets/{sheet_key}.pdf",
     response_class=Response,
@@ -427,6 +437,7 @@ async def preview_document_sheet(
     project_id: str,
     build_id: str,
     sheet_key: str,
+    request: Request = None,  # type: ignore[assignment]
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """Serve the immutable PDF preview for one composed documentation document."""
@@ -437,6 +448,7 @@ async def preview_document_sheet(
         project_id,
         build_id,
         f"documentation/{sheet_key}.pdf",
+        request=request,
         disposition="inline",
         user=user,
     )
@@ -462,6 +474,7 @@ async def download_member(
     project_id: str,
     build_id: str,
     member_path: str,
+    request: Request = None,  # type: ignore[assignment]
     disposition: str = Query("inline", pattern="^(inline|attachment)$"),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -474,37 +487,67 @@ async def download_member(
     best effort.
     """
 
-    get_project_for_role_or_404(project_id, user.role)
-    build = ARCHIVES.build(project_id, build_id)
-    member = next(
-        (
-            item
-            for item in store.build_members(build_id)
-            if item["path"] == member_path
-        ),
-        None,
-    )
-    # Resolving through the members table is also what keeps a crafted path from
-    # reaching an arbitrary archive entry: only recorded members are addressable.
-    if member is None:
-        raise HTTPException(status_code=404, detail="Member not found in this build")
+    def _resolve() -> tuple[str, Path | bytes | None, str, dict[str, str]]:
+        get_project_for_role_or_404(project_id, user.role)
+        build = ARCHIVES.build(project_id, build_id)
+        member = next(
+            (
+                item
+                for item in store.build_members(build_id)
+                if item["path"] == member_path
+            ),
+            None,
+        )
+        # Resolving through the members table is also what keeps a crafted path from
+        # reaching an arbitrary archive entry: only recorded members are addressable.
+        if member is None:
+            raise HTTPException(status_code=404, detail="Member not found in this build")
 
-    data = ARCHIVES.released_members(build, [member]).get(member_path)
-    if data is None:
-        raise HTTPException(status_code=404, detail="Member is absent from the stored dossier")
-
-    digest = member["released_digest"]
-    filename = member_path.rsplit("/", 1)[-1]
-    return Response(
-        content=data,
-        media_type=member["media_type"] or "application/octet-stream",
-        headers={
+        digest = str(member.get("released_digest") or "").strip().lower()
+        digest_valid = bool(_HEX64_RE.fullmatch(digest))
+        filename = member_path.rsplit("/", 1)[-1]
+        media_type = member["media_type"] or "application/octet-stream"
+        headers = {
             "Content-Disposition": attachment_disposition(filename, disposition=disposition),
             # The bytes are immutable and named by their digest.
             "Cache-Control": "private, max-age=31536000, immutable",
-            "ETag": f'"{digest}"',
             **SANDBOXED_CONTENT_HEADERS,
-        },
+        }
+        if digest_valid:
+            etag = f'"{digest}"'
+            headers["ETag"] = etag
+            if request is not None and etag_matches(request, etag):
+                return "not_modified", None, media_type, headers
+
+            cached_path = derived_assets.release_member_path(project_id, build_id, digest)
+            if cached_path is not None and cached_path.is_file():
+                derived_assets.touch_release_member(cached_path)
+                return "file", cached_path, media_type, headers
+
+        data = ARCHIVES.released_members(build, [member]).get(member_path)
+        if data is None:
+            raise HTTPException(status_code=404, detail="Member is absent from the stored dossier")
+
+        if digest_valid:
+            stored = derived_assets.store_release_member(project_id, build_id, digest, data)
+            if stored is not None:
+                return "file", stored, media_type, headers
+        return "bytes", data, media_type, headers
+
+    kind, payload, media_type, headers = await asyncio.to_thread(_resolve)
+    if kind == "not_modified":
+        return Response(status_code=304, headers=headers)
+    if kind == "file" and isinstance(payload, Path):
+        return accel_file_response(
+            request,
+            payload,
+            media_type=media_type,
+            headers=headers,
+        )
+    return Response(
+        content=payload if isinstance(payload, (bytes, bytearray)) else b"",
+        media_type=media_type,
+        headers=headers,
     )
 
 
@@ -580,17 +623,19 @@ async def approve_build(
     request: ReviewDecisionRequest,
     user: AuthenticatedUser = Depends(require_project_release_actor),
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    return await asyncio.to_thread(
-        PUBLISHER.decide,
-        project_id,
-        build_id,
-        slot=request.slot,
-        decision="approved",
-        note=request.note,
-        actor=user,
-        acknowledged_models=request.acknowledged_models,
-    )
+    def _approve():
+        get_project_for_role_or_404(project_id, user.role)
+        return PUBLISHER.decide(
+            project_id,
+            build_id,
+            slot=request.slot,
+            decision="approved",
+            note=request.note,
+            actor=user,
+            acknowledged_models=request.acknowledged_models,
+        )
+
+    return await asyncio.to_thread(_approve)
 
 
 @router.post(
@@ -604,16 +649,18 @@ async def withdraw_build_approval(
     request: ReviewDecisionRequest,
     user: AuthenticatedUser = Depends(require_project_release_actor),
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    return await asyncio.to_thread(
-        PUBLISHER.decide,
-        project_id,
-        build_id,
-        slot=request.slot,
-        decision="withdrawn",
-        note=request.note,
-        actor=user,
-    )
+    def _withdraw():
+        get_project_for_role_or_404(project_id, user.role)
+        return PUBLISHER.decide(
+            project_id,
+            build_id,
+            slot=request.slot,
+            decision="withdrawn",
+            note=request.note,
+            actor=user,
+        )
+
+    return await asyncio.to_thread(_withdraw)
 
 
 @router.post(

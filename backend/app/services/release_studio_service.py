@@ -480,6 +480,15 @@ def list_builds(candidate_id: str) -> list[dict[str, Any]]:
     candidate and must not disappear merely because a later retry succeeded.
     """
 
+    return list_builds_for_candidates([candidate_id]).get(candidate_id, [])
+
+
+def list_builds_for_candidates(candidate_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+    """Every attempt for a batch of candidates in a single SQL query, newest first."""
+
+    ids = list(dict.fromkeys(str(cid) for cid in candidate_ids if cid))
+    if not ids:
+        return {}
     with connect() as conn:
         rows = conn.execute(
             """
@@ -488,18 +497,18 @@ def list_builds(candidate_id: str) -> list[dict[str, Any]]:
                    COALESCE(p.tag, '') AS published_tag
             FROM ws_release_builds b
             LEFT JOIN ws_release_publish_records p ON p.build_id = b.id
-            WHERE b.candidate_id = %s
-            ORDER BY b.attempt DESC, b.created_at DESC
+            WHERE b.candidate_id = ANY(%s)
+            ORDER BY b.candidate_id, b.attempt DESC, b.created_at DESC
             """,
-            (candidate_id,),
+            (ids,),
         ).fetchall()
-    builds: list[dict[str, Any]] = []
+    grouped: dict[str, list[dict[str, Any]]] = {cid: [] for cid in ids}
     for row in rows:
         item = dict(row)
         item["published"] = bool(item.get("published"))
         item["published_tag"] = str(item.get("published_tag") or "")
-        builds.append(item)
-    return builds
+        grouped.setdefault(str(item["candidate_id"]), []).append(item)
+    return grouped
 
 
 def get_artifact(artifact_id: str) -> dict[str, Any] | None:

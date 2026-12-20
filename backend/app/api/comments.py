@@ -6,6 +6,7 @@ are published via ecad-viewer overlay scenes (never written into KiCad sources).
 """
 
 import asyncio
+import hashlib
 import math
 import os
 import re
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import etag_matches, get_project_for_role_or_404
 from app.api.comments_models import (
     CommentAttachmentUploadView,
     CommentHistoryEntry,
@@ -36,6 +37,7 @@ from app.services.comment_anchor_service import (
     resolve_comparison_anchor,
     resolve_manual_pin,
     resolve_displayed_bindings,
+    validate_displayed_revision,
 )
 from app.services.comment_permissions import ActorIdentity, CommentAction, CommentPermissionError
 from app.services.comments_store_service import (
@@ -336,6 +338,28 @@ async def list_mention_candidates(
     return await asyncio.to_thread(read)
 
 
+def _actor_etag_key(actor: Optional[ActorIdentity], user: AuthenticatedUser) -> str:
+    if actor is not None:
+        return f"{actor.actor_id}:{actor.actor_kind}:{actor.role}:{actor.auth_type}"
+    return f"anon:{user.role}:{getattr(user, 'auth_type', '')}"
+
+
+def _comments_etag(
+    project_id: str,
+    cursor: int,
+    actor_key: str,
+    *,
+    revision: Optional[str] = None,
+    tracker_fingerprint: str = "",
+    comparison: Optional[tuple[str, str, Optional[str]]] = None,
+) -> str:
+    parts = [project_id, str(cursor), actor_key, revision or "", tracker_fingerprint]
+    if comparison is not None:
+        parts.extend([comparison[0], comparison[1], comparison[2] or ""])
+    digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
+    return f'"comments-{cursor}-{digest}"'
+
+
 @router.get(
     "/{project_id}/comments",
     response_model=CommentsListing,
@@ -344,6 +368,8 @@ async def list_mention_candidates(
 )
 async def get_comments(
     project_id: str,
+    request: Request,
+    response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
     revision: Optional[str] = None,
 ):
@@ -352,9 +378,40 @@ async def get_comments(
     """
     def read():
         project = get_project_for_role_or_404(project_id, user.role)
+        displayed = _normalize_commit(revision, "revision") if revision else None
+        actor = _read_actor(user)
+        actor_key = _actor_etag_key(actor, user)
+        if request.headers.get("if-none-match"):
+            state = comments_store.get_etag_state_if_bootstrapped(project.id)
+            if state is not None:
+                cursor, tracker_fp = state
+                candidate_etag = _comments_etag(
+                    project.id,
+                    cursor,
+                    actor_key,
+                    revision=displayed,
+                    tracker_fingerprint=tracker_fp,
+                )
+                if etag_matches(request, candidate_etag):
+                    # Validate displayed revision before returning 304 so
+                    # `If-None-Match: *` can never bypass 422 on unknown commits.
+                    if displayed:
+                        validate_displayed_revision(project, displayed)
+                    return candidate_etag, None
         listing = comments_store.get_comments_file(project.id, project.path)
-        if revision:
-            displayed = _normalize_commit(revision, "revision")
+        tracker_fp = comments_store.get_tracker_policy_fingerprint(project.id)
+        etag = _comments_etag(
+            project.id,
+            int(listing.get("cursor") or 0),
+            actor_key,
+            revision=displayed,
+            tracker_fingerprint=tracker_fp,
+        )
+        if etag_matches(request, etag):
+            if displayed:
+                validate_displayed_revision(project, displayed)
+            return etag, None
+        if displayed:
             bindings = comments_store.get_anchor_bindings(
                 project.id, [comment["id"] for comment in listing["comments"]],
             )
@@ -362,16 +419,20 @@ async def get_comments(
                 project, listing["comments"], displayed, bindings,
                 record_design_keys=lambda keys: comments_store.fill_anchor_design_keys(project.id, keys),
             )
-        actor = _read_actor(user)
         listing["comments"] = [
             with_capabilities(comment, actor) for comment in listing["comments"]
         ]
-        return listing
+        return etag, listing
 
     try:
-        return await asyncio.to_thread(read)
+        etag, listing = await asyncio.to_thread(read)
     except AnchorValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.detail) from exc
+    cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if listing is None:
+        return Response(status_code=304, headers=cache_headers)
+    response.headers.update(cache_headers)
+    return listing
 
 
 @router.get(
@@ -422,6 +483,8 @@ async def get_comparison_comments(
     project_id: str,
     base: str,
     compare: str,
+    request: Request,
+    response: Response,
     domain: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -429,9 +492,20 @@ async def get_comparison_comments(
     domain_norm = _normalize_context(domain) if domain else None
     base_commit = _normalize_commit(base, "base")
     compare_commit = _normalize_commit(compare, "compare")
+    comparison_key = (base_commit, compare_commit, domain_norm)
 
     def read():
         project = get_project_for_role_or_404(project_id, user.role)
+        actor = _read_actor(user)
+        actor_key = _actor_etag_key(actor, user)
+        if request.headers.get("if-none-match"):
+            cursor = comments_store.get_cursor_if_bootstrapped(project.id)
+            if cursor is not None:
+                candidate_etag = _comments_etag(
+                    project.id, cursor, actor_key, comparison=comparison_key
+                )
+                if etag_matches(request, candidate_etag):
+                    return candidate_etag, None
         listing = comments_store.get_comparison_comments(
             project_id=project.id,
             project_path=project.path,
@@ -439,13 +513,25 @@ async def get_comparison_comments(
             compare_commit=compare_commit,
             comparison_domain=domain_norm,
         )
-        actor = _read_actor(user)
+        etag = _comments_etag(
+            project.id,
+            int(listing.get("cursor") or 0),
+            actor_key,
+            comparison=comparison_key,
+        )
+        if etag_matches(request, etag):
+            return etag, None
         listing["comments"] = [
             with_capabilities(comment, actor) for comment in listing["comments"]
         ]
-        return listing
+        return etag, listing
 
-    return await asyncio.to_thread(read)
+    etag, listing = await asyncio.to_thread(read)
+    cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if listing is None:
+        return Response(status_code=304, headers=cache_headers)
+    response.headers.update(cache_headers)
+    return listing
 
 
 @router.get(
@@ -1032,7 +1118,7 @@ async def upload_comment_attachment(
     The result is ``pending``; saving a root or reply whose Markdown contains
     ``attachment:<id>`` claims it. Unclaimed uploads are swept after a day.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     actor = _actor(user)
     comment_permissions.authorize(CommentAction.REPLY, actor)
     # One byte past the cap so an oversized upload is refused without reading it all.
@@ -1085,7 +1171,7 @@ async def get_comment_attachment(
     a download. The sandbox CSP and ``nosniff`` stop a browser from treating
     any stored file as an active document.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     row = await asyncio.to_thread(comments_store.get_attachment, project.id, attachment_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Attachment not found")

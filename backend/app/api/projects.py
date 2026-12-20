@@ -1,11 +1,12 @@
 import asyncio
+import hashlib
 import logging
 import mimetypes
 import os
 import posixpath
+import re
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -13,8 +14,10 @@ from pydantic import BaseModel, Field
 
 from app.api._blocking import run_bounded_io
 from app.api._helpers import (
+    accel_file_response,
     authorized_project,
     commit_file_response,
+    etag_matches,
     get_project_for_role_or_404,
     _row_to_project,
     require_output_type,
@@ -71,10 +74,10 @@ from app.services.git_service import (
     get_branches,
     get_commit_distance,
     get_commit_file_summary,
-    get_commits_list_filtered,
-    get_head_commit,
+    get_commits_page_with_head,
     get_releases,
     get_releases_filtered,
+    resolve_commit_sha,
 )
 from app.services.git_failures import GitAccessError
 from app.services.git_remote_url import RemoteUrlError, parse_remote_url
@@ -85,6 +88,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_viewer)])
 
 ARCHIVE_DIR_NAMES = {"archive", "archived", "old", "backup", "backups", "obsolete"}
+_FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 
 class Monorepo(BaseModel):
@@ -428,7 +432,7 @@ async def sync_project_endpoint(project_id: str, user: AuthenticatedUser = Depen
     Type-1: pulls the project repo.
     Type-2: pulls the parent repo.
     """
-    _ = get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     job_id = await asyncio.to_thread(
         project_import_service.start_sync_job,
         project_id,
@@ -464,7 +468,7 @@ async def trigger_workflow(
         raise HTTPException(status_code=400, detail="Invalid workflow type")
         
     with caller_errors((ValueError, 400), unexpected="Workflow failed to start"):
-        _ = get_project_for_role_or_404(project_id, user.role)
+        await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
         job_id = await asyncio.to_thread(
             project_service.start_workflow_job,
             project_id,
@@ -481,12 +485,13 @@ async def get_project_branches(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """List branch refs that can be viewed without switching the working checkout."""
-    project = get_project_for_role_or_404(project_id, user.role)
-    location = project_outputs.project_location(project)
-    branch_path = location.repo_path(location.anchor) if location.anchor else location.sub_path
-    return await asyncio.to_thread(
-        get_branches, str(location.repo_root), branch_path, import_branch=project.import_branch
-    )
+    def _load_branches():
+        project = get_project_for_role_or_404(project_id, user.role)
+        location = project_outputs.project_location(project)
+        branch_path = location.repo_path(location.anchor) if location.anchor else location.sub_path
+        return get_branches(str(location.repo_root), branch_path, import_branch=project.import_branch)
+
+    return await asyncio.to_thread(_load_branches)
 
 def _resolve_thumbnail_file(project, row: Optional[dict]) -> Optional[Path]:
     """Locate a project's thumbnail, wherever it is kept.
@@ -499,8 +504,9 @@ def _resolve_thumbnail_file(project, row: Optional[dict]) -> Optional[Path]:
         return None
     source = str(row.get("thumbnail_source") or "generated")
     if source in ("generated", "custom"):
-        return derived_assets.find_thumbnail(
+        return derived_assets.resolve_thumbnail_file(
             project.path,
+            str(row["thumbnail_rel"]),
             kind=source,
             anchor=path_config_service.anchor_for_project(project),
         )
@@ -517,15 +523,21 @@ def _resolve_thumbnail_file(project, row: Optional[dict]) -> Optional[Path]:
     responses={200: {"description": "The project's thumbnail image.", "content": {"image/*": {}}}},
     summary="The project's thumbnail image",
 )
-def get_project_thumbnail(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+def get_project_thumbnail(
+    project_id: str,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
     # Use cached thumbnail path from DB, fallback to filesystem detection
     row = authorized_project(user, project_id)
     project = _row_to_project(row)
+    digest = str((row or {}).get("thumbnail_digest") or "")
     abs_path = _resolve_thumbnail_file(project, row)
     if abs_path is not None and abs_path.is_file():
         return _thumbnail_response(
+            request,
             abs_path,
-            digest=str((row or {}).get("thumbnail_digest") or ""),
+            digest=digest,
             media_type=str((row or {}).get("thumbnail_media_type") or ""),
             immutable=False,
         )
@@ -533,7 +545,7 @@ def get_project_thumbnail(project_id: str, user: AuthenticatedUser = Depends(req
     path = project_service.get_project_thumbnail_path(project_id)
     if not path:
         raise HTTPException(status_code=404, detail="Thumbnail not found")
-    return _thumbnail_response(Path(path), immutable=False)
+    return _thumbnail_response(request, Path(path), immutable=False)
 
 
 @router.get(
@@ -544,6 +556,7 @@ def get_project_thumbnail(project_id: str, user: AuthenticatedUser = Depends(req
 async def get_project_thumbnail_version(
     project_id: str,
     thumbnail_digest: str,
+    request: Request,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     row = await asyncio.to_thread(authorized_project, user, project_id)
@@ -554,10 +567,11 @@ async def get_project_thumbnail_version(
         or str(row.get("thumbnail_digest") or "") != thumbnail_digest
     ):
         raise HTTPException(status_code=404, detail="Thumbnail version not found")
-    path = _resolve_thumbnail_file(project, row)
+    path = await asyncio.to_thread(_resolve_thumbnail_file, project, row)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Thumbnail not found")
     return _thumbnail_response(
+        request,
         path,
         digest=thumbnail_digest,
         media_type=str(row.get("thumbnail_media_type") or ""),
@@ -566,16 +580,17 @@ async def get_project_thumbnail_version(
 
 
 def _thumbnail_response(
+    request: Optional[Request],
     path: Path,
     *,
     digest: str = "",
     media_type: str = "",
     immutable: bool,
-) -> FileResponse:
+) -> Response:
     resolved = path.resolve()
     projects_root = Path(settings.KICAD_PROJECTS_ROOT).resolve()
     try:
-        relative = resolved.relative_to(projects_root).as_posix()
+        resolved.relative_to(projects_root)
     except ValueError as error:
         raise HTTPException(status_code=404, detail="Thumbnail not found") from error
     headers = {
@@ -584,13 +599,16 @@ def _thumbnail_response(
             if immutable
             else "private, max-age=300"
         ),
-        "X-Accel-Redirect": f"/_protected_projects/{quote(relative, safe='/')}",
     }
     if digest:
-        headers["ETag"] = f'"{digest}"'
-    return FileResponse(
+        etag = f'"{digest}"'
+        headers["ETag"] = etag
+        if request is not None and etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
+    return accel_file_response(
+        request,
         resolved,
-        media_type=media_type or mimetypes.guess_type(resolved.name)[0],
+        media_type=media_type or mimetypes.guess_type(resolved.name)[0] or "application/octet-stream",
         headers=headers,
     )
 
@@ -608,7 +626,7 @@ async def regenerate_project_thumbnail(project_id: str, user: AuthenticatedUser 
     report progress. Renders already have a job type; use it, and let the
     caller watch the job.
     """
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     job_id = await asyncio.to_thread(
         project_import_service.start_thumbnail_job,
         project_id,
@@ -639,8 +657,11 @@ async def regenerate_project_thumbnails(
 
     # Apply the same role-aware visibility check used by the single-project
     # endpoint before any jobs are enqueued.
-    for project_id in project_ids:
-        get_project_for_role_or_404(project_id, user.role)
+    def _authorize_all():
+        for pid in project_ids:
+            get_project_for_role_or_404(pid, user.role)
+
+    await asyncio.to_thread(_authorize_all)
 
     with value_errors_as(404):
         job_ids = await asyncio.to_thread(
@@ -674,7 +695,7 @@ async def upload_project_thumbnail(
     Stored alongside the render rather than instead of it, so reverting is
     immediate and does not need kicad-cli to run again.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     # Read one byte past the cap so an oversized upload is refused on its size
     # rather than after the whole thing is in memory.
     data = await file.read(derived_assets.MAX_UPLOAD_BYTES + 1)
@@ -713,7 +734,7 @@ async def clear_project_thumbnail(
     user: AuthenticatedUser = Depends(require_designer),
 ):
     """Drop an uploaded thumbnail and go back to the rendered board."""
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     await asyncio.to_thread(
         derived_assets.discard_thumbnail,
         project.path,
@@ -793,7 +814,7 @@ async def delete_project_endpoint(project_id: str, user: AuthenticatedUser = Dep
     Admins always cascade associated workspace and release-studio listings.
     Designers can delete a project that has no signed release records.
     """
-    authorized_project(user, project_id, "design")
+    await asyncio.to_thread(authorized_project, user, project_id, "design")
     force = policy.role_allows(user.role, "admin")
     with caller_errors((ProjectHasSignedReleasesError, 409)):
         deletion = await asyncio.to_thread(project_deletion.delete_project, project_id, force=force)
@@ -904,8 +925,11 @@ async def get_project_readme(
     If commit is provided, fetch from that commit; otherwise use working directory.
     For Type-2 projects, uses parent repo with relative path prefix.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    content = await asyncio.to_thread(_load_project_readme_content, project, commit)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _load_project_readme_content(project, commit)
+
+    content = await asyncio.to_thread(_load)
     if content is None:
         raise HTTPException(status_code=404, detail="README not found")
     return {"content": content}
@@ -926,8 +950,11 @@ async def get_project_asset(
     Serve assets (images, etc.) from project directory.
     Typically used for README image references.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    return await run_bounded_io(_asset_response, project, asset_path, commit, request)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _asset_response(project, asset_path, commit, request)
+
+    return await run_bounded_io(_load)
 
 
 def _asset_response(
@@ -963,9 +990,11 @@ async def get_docs_files(
     """
     List all files in the documentation folder.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _docs_files_response(project, commit)
 
-    return await asyncio.to_thread(_docs_files_response, project, commit)
+    return await asyncio.to_thread(_load)
 
 
 def _docs_files_response(project: project_service.Project, commit: Optional[str]):
@@ -994,8 +1023,11 @@ async def get_doc_file_content(
     If commit is provided, fetch from that commit; otherwise use working directory.
     For Type-2 projects, uses parent repo with relative path prefix.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    return await run_bounded_io(_doc_file_content_response, project, path, commit)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _doc_file_content_response(project, path, commit)
+
+    return await run_bounded_io(_load)
 
 
 def _doc_file_content_response(project: project_service.Project, path: str, commit: Optional[str]):
@@ -1046,29 +1078,27 @@ async def get_project_releases(
     Get paginated Git releases/tags for a project.
     For Type-2 projects, uses parent repo with subproject file tracking.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    
-    repo_path, relative_path = project_outputs.repo_context(project)
-    if relative_path:
-        page = await asyncio.to_thread(
-            get_releases_filtered,
-            repo_path,
-            relative_path,
-            ref,
-            limit,
-            offset,
-            include_total,
-        )
-    else:
-        page = await asyncio.to_thread(
-            get_releases,
+    def _load_releases():
+        project = get_project_for_role_or_404(project_id, user.role)
+        repo_path, relative_path = project_outputs.repo_context(project)
+        if relative_path:
+            return get_releases_filtered(
+                repo_path,
+                relative_path,
+                ref,
+                limit,
+                offset,
+                include_total,
+            )
+        return get_releases(
             project.path,
             ref,
             limit,
             offset,
             include_total,
         )
-    
+
+    page = await asyncio.to_thread(_load_releases)
     if isinstance(page, dict):
         return page
     return {
@@ -1090,21 +1120,19 @@ async def get_project_commit_distance(
     Count how many commits behind HEAD the requested commit is.
     For Type-2 projects, only commits affecting the subproject path are counted.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _load_distance():
+        project = get_project_for_role_or_404(project_id, user.role)
+        repo_path, relative_path = project_outputs.repo_context(project)
+        return get_commit_distance(repo_path, commit, relative_path, ref)
 
-    repo_path, relative_path = project_outputs.repo_context(project)
-    commits_behind = await asyncio.to_thread(
-        get_commit_distance,
-        repo_path,
-        commit,
-        relative_path,
-        ref,
-    )
+    commits_behind = await asyncio.to_thread(_load_distance)
     return {"commits_behind": commits_behind}
 
 @router.get("/{project_id}/commits", response_model=ProjectCommits, summary="Paginated commit history of the project")
 async def get_project_commits(
     project_id: str,
+    request: Request,
+    response: Response,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     ref: Optional[str] = None,
@@ -1116,14 +1144,30 @@ async def get_project_commits(
     For Type-2 projects, shows only commits affecting the subproject.
     ``head`` is the checkout's HEAD, which a filtered or ``ref`` page may not list.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    
-    repo_path, history = await asyncio.to_thread(project_outputs.history_context, project)
-    head = await asyncio.to_thread(get_head_commit, repo_path)
-    page = await asyncio.to_thread(
-        get_commits_list_filtered, repo_path, None, limit, ref, offset, include_total, history
-    )
-    return {**page, "head": head}
+    def _load_commits():
+        project = get_project_for_role_or_404(project_id, user.role)
+        repo_path, history = project_outputs.history_context(project)
+        return get_commits_page_with_head(
+            repo_path,
+            limit=limit,
+            ref=ref,
+            offset=offset,
+            include_total=include_total,
+            history=history,
+            etag_matches_fn=lambda tag: etag_matches(request, tag),
+        )
+
+    etag, page = await asyncio.to_thread(_load_commits)
+    cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if page is None:
+        return Response(status_code=304, headers=cache_headers)
+    response.headers.update(cache_headers)
+    return page
+
+
+def _commit_summary_etag(commit_sha: str, relative_path: Optional[str]) -> str:
+    scope_hash = hashlib.sha256((relative_path or "").encode("utf-8")).hexdigest()[:12]
+    return f'"commit-summary-{commit_sha.lower()}-{scope_hash}"'
 
 
 @router.get(
@@ -1134,6 +1178,8 @@ async def get_project_commits(
 async def get_project_commit_summary(
     project_id: str,
     commit_hash: str,
+    request: Request,
+    response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """
@@ -1141,14 +1187,28 @@ async def get_project_commit_summary(
     explicit first-parent semantics.
     For Type-2 projects, the file list is scoped to the subproject path.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    repo_path, relative_path = project_outputs.repo_context(project)
-    return await asyncio.to_thread(
-        get_commit_file_summary,
-        repo_path,
-        commit_hash,
-        relative_path,
-    )
+    cache_headers = revision_cache_headers(commit_hash)
+
+    def _load_summary():
+        project = get_project_for_role_or_404(project_id, user.role)
+        repo_path, relative_path = project_outputs.repo_context(project)
+        if _FULL_SHA_RE.fullmatch(commit_hash) and request.headers.get("if-none-match"):
+            resolved_sha = resolve_commit_sha(repo_path, commit_hash)
+            etag = _commit_summary_etag(resolved_sha, relative_path)
+            if etag_matches(request, etag):
+                return etag, None
+        summary = get_commit_file_summary(repo_path, commit_hash, relative_path)
+        etag = _commit_summary_etag(str(summary["compare_commit"]), relative_path)
+        if etag_matches(request, etag):
+            return etag, None
+        return etag, summary
+
+    etag, summary = await asyncio.to_thread(_load_summary)
+    headers = {**cache_headers, "ETag": etag}
+    if summary is None:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return summary
 
 
 @router.get(
@@ -1171,8 +1231,11 @@ async def get_project_commit_file(
     application/pdf and the browser opens it inline. History only opens this
     endpoint for PDF, CSV, text, and markdown; CAD files go to the visualizer.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    return await run_bounded_io(_commit_file_response_for_project, project, commit_hash, path)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _commit_file_response_for_project(project, commit_hash, path)
+
+    return await run_bounded_io(_load)
 
 
 def _commit_file_response_for_project(
@@ -1398,21 +1461,18 @@ async def update_project_name(
     """
     Update the display name for a project (stored in Prism, not the checkout).
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    
     display_name = request.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=400, detail="Display name cannot be empty")
 
-    # Get current config
-    config = project_service.path_config_for(project)
+    def _update():
+        project = get_project_for_role_or_404(project_id, user.role)
+        config = project_service.path_config_for(project)
+        config.project_name = display_name
+        project_service.save_path_config_for(project, config)
+        workspace.update_project(project_id, display_name=display_name)
 
-    # Update project name
-    config.project_name = display_name
-    
-    # Stored in Prism; the checkout's .prism.json is never written.
-    project_service.save_path_config_for(project, config)
-    await asyncio.to_thread(workspace.update_project, project_id, display_name=display_name)
+    await asyncio.to_thread(_update)
     
     return {
         "display_name": display_name,
@@ -1446,20 +1506,20 @@ async def update_project_description(
     """
     Update project description in project registry.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
+    def _update() -> str:
+        project = get_project_for_role_or_404(project_id, user.role)
+        next_description = request.description.strip()
+        if not next_description:
+            next_description = f"Project {project.name}"
+        updated = workspace.update_project(project_id, description=next_description)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Project not found")
+        config = project_service.path_config_for(project)
+        config.description = next_description
+        project_service.save_path_config_for(project, config)
+        return next_description
 
-    next_description = request.description.strip()
-    if not next_description:
-        next_description = f"Project {project.name}"
-
-    updated = await asyncio.to_thread(workspace.update_project, project_id, description=next_description)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    # Keep the stored path configuration's description in step.
-    config = project_service.path_config_for(project)
-    config.description = next_description
-    project_service.save_path_config_for(project, config)
+    next_description = await asyncio.to_thread(_update)
 
     return {
         "description": next_description,

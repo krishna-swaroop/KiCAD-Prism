@@ -85,8 +85,11 @@ async def get_project_properties(
     response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
-    payload, headers = await asyncio.to_thread(_build_project_properties, project, user.email)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _build_project_properties(project, user.email)
+
+    payload, headers = await asyncio.to_thread(_load)
     for name, value in headers.items():
         response.headers[name] = value
     return payload
@@ -177,9 +180,12 @@ async def get_project_overview(
     """
     Return project detail and README content in one payload for the overview page.
     """
-    project = get_project_for_role_or_404(project_id, user.role)
-    readme = await run_bounded_io(_load_project_readme_content, project, commit)
-    return {
-        "project": project.model_dump(),
-        "readme": readme,
-    }
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        readme = _load_project_readme_content(project, commit)
+        return {
+            "project": project.model_dump(),
+            "readme": readme,
+        }
+
+    return await run_bounded_io(_load)

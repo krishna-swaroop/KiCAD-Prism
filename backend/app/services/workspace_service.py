@@ -993,17 +993,28 @@ class WorkspaceService:
                 fd["allowed_roles"] = json.loads(raw_roles) if isinstance(raw_roles, str) else raw_roles
                 if not self._is_folder_visible(fd, user_role):
                     raise WorkspaceNotFound("Folder not found")
-            child_folders = conn.execute(
-                "SELECT * FROM ws_folders WHERE parent_id IS NOT DISTINCT FROM %s ORDER BY name",
-                (folder_id,),
-            ).fetchall()
-            projects = conn.execute(
-                """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
-                          r.name AS parent_repo, r.import_type, r.last_synced_at AS repo_last_synced
-                   FROM ws_projects p JOIN ws_repositories r ON r.id=p.repo_id
-                   WHERE p.folder_id IS NOT DISTINCT FROM %s ORDER BY p.name""",
-                (folder_id,),
-            ).fetchall()
+            if folder_id is None:
+                child_folders = conn.execute(
+                    "SELECT * FROM ws_folders WHERE parent_id IS NULL ORDER BY name",
+                ).fetchall()
+                projects = conn.execute(
+                    """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
+                              r.name AS parent_repo, r.import_type, r.last_synced_at AS repo_last_synced
+                       FROM ws_projects p JOIN ws_repositories r ON r.id=p.repo_id
+                       WHERE p.folder_id IS NULL ORDER BY p.name""",
+                ).fetchall()
+            else:
+                child_folders = conn.execute(
+                    "SELECT * FROM ws_folders WHERE parent_id = %s ORDER BY name",
+                    (folder_id,),
+                ).fetchall()
+                projects = conn.execute(
+                    """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
+                              r.name AS parent_repo, r.import_type, r.last_synced_at AS repo_last_synced
+                       FROM ws_projects p JOIN ws_repositories r ON r.id=p.repo_id
+                       WHERE p.folder_id = %s ORDER BY p.name""",
+                    (folder_id,),
+                ).fetchall()
         cf_list = []
         for f in child_folders:
             fd = self._row_to_dict(f)
@@ -1028,6 +1039,13 @@ class WorkspaceService:
     # ------------------------------------------------------------------
     # Bootstrap (single query for workspace view)
     # ------------------------------------------------------------------
+
+    def get_workspace_version(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT version FROM ws_workspace_state WHERE id = 1"
+            ).fetchone()
+        return int(row["version"] or 1) if row else 1
 
     def get_bootstrap_data(self, user_role: Optional[Role] = None) -> Dict[str, Any]:
         role = user_role or "admin"

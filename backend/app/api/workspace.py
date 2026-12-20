@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import project_service
 from app.services.workspace_service import workspace
-from app.api._helpers import _row_to_project
+from app.api._helpers import _row_to_project, etag_matches
 from app.api.folders import FolderNode
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
@@ -32,10 +32,18 @@ async def get_workspace_bootstrap(
     response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
+    if request.headers.get("if-none-match"):
+        current_version = await asyncio.to_thread(workspace.get_workspace_version)
+        current_etag = f'"workspace-{current_version}-{user.role}"'
+        if etag_matches(request, current_etag):
+            return Response(
+                status_code=304,
+                headers={"ETag": current_etag, "Cache-Control": "private, no-cache"},
+            )
     data = await asyncio.to_thread(workspace.get_bootstrap_data, user.role)
     version = int(data.get("version") or 1)
     etag = f'"workspace-{version}-{user.role}"'
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(
             status_code=304,
             headers={"ETag": etag, "Cache-Control": "private, no-cache"},

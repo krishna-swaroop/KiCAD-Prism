@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
-from app.services import project_service
+from app.services import derived_assets, project_service
 from app.services.comments_store_service import comments_store
 from app.services.workspace_service import workspace
 
@@ -51,6 +51,13 @@ def delete_project(project_id: str, *, force: bool) -> Optional[ProjectDeletion]
     except Exception as exc:
         result.warnings.append(
             f"Project was removed from the workspace, but comments could not be deleted: {exc}"
+        )
+
+    try:
+        derived_assets.discard_release_members(project_id)
+    except Exception as exc:
+        result.warnings.append(
+            f"Project was removed from the workspace, but cached release members could not be deleted: {exc}"
         )
 
     if result.repository_deleted and repo_id:

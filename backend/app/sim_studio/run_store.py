@@ -21,6 +21,11 @@ _COLUMNS = (
     "source_commit, project_path, job_id, status, message, bundle_sha256, solved_commit, result, created_by, "
     "created_at, updated_at, parent_run_id, variant"
 )
+_SUMMARY_COLUMNS = (
+    "run_id, project_id, setup_id, setup_revision, setup_sha256, analysis_id, "
+    "source_commit, project_path, job_id, status, message, bundle_sha256, solved_commit, created_by, "
+    "created_at, updated_at, parent_run_id, variant"
+)
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 
@@ -64,7 +69,7 @@ class RunStore:
 
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM ws_sim_runs WHERE project_id = %s AND parent_run_id IS NULL"
+                f"SELECT {_SUMMARY_COLUMNS} FROM ws_sim_runs WHERE project_id = %s AND parent_run_id IS NULL"
                 " ORDER BY created_at DESC LIMIT %s",
                 (project_id, limit),
             ).fetchall()
@@ -73,7 +78,7 @@ class RunStore:
     def children(self, run_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM ws_sim_runs WHERE parent_run_id = %s ORDER BY created_at DESC LIMIT %s",
+                f"SELECT {_SUMMARY_COLUMNS} FROM ws_sim_runs WHERE parent_run_id = %s ORDER BY created_at DESC LIMIT %s",
                 (run_id, limit),
             ).fetchall()
         return [dict(row) for row in rows]

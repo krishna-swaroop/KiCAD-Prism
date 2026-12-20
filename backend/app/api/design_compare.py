@@ -10,11 +10,18 @@ import tempfile
 import threading
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import (
+    _accepts_gzip,
+    _compressible,
+    accel_file_response,
+    etag_matches,
+    get_project_for_role_or_404,
+    gzip_served_path,
+)
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import design_compare_service
@@ -165,16 +172,18 @@ async def start_design_compare(
     request: DesignCompareRequest,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    with caller_errors((ValueError, 400), unexpected="Comparison failed to start"):
-        job_id = await asyncio.to_thread(
-            design_compare_service.start_design_compare_job,
+    def _start() -> str:
+        get_project_for_role_or_404(project_id, user.role)
+        return design_compare_service.start_design_compare_job(
             project_id,
             request.base,
             request.head,
             include_unchanged=request.include_unchanged,
             requested_by=user.email,
         )
+
+    with caller_errors((ValueError, 400), unexpected="Comparison failed to start"):
+        job_id = await asyncio.to_thread(_start)
         return {"job_id": job_id}
 
 
@@ -187,15 +196,19 @@ async def start_design_compare(
 async def design_compare_result(
     project_id: str, job_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    status = await asyncio.to_thread(design_compare_service.get_job_status, job_id)
-    if not status or status.get("project_id") != project_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if status.get("status") != "completed" and not status.get("result_version"):
-        raise HTTPException(status_code=409, detail=f"Job status: {status.get('status')}")
-    result = await asyncio.to_thread(design_compare_service.get_job_result, job_id)
-    if not result:
-        raise HTTPException(status_code=404, detail="Result not found")
+    def _load() -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+        get_project_for_role_or_404(project_id, user.role)
+        status = design_compare_service.get_job_status(job_id)
+        if not status or status.get("project_id") != project_id:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.get("status") != "completed" and not status.get("result_version"):
+            raise HTTPException(status_code=409, detail=f"Job status: {status.get('status')}")
+        result = design_compare_service.get_job_result(job_id)
+        if not result:
+            raise HTTPException(status_code=404, detail="Result not found")
+        return status, result
+
+    _status, result = await asyncio.to_thread(_load)
     # v1: the legacy pipeline; v2: `prism-kicad compare` (ADR amendment C2r §9 step 5).
     if result.get("schema") in ("prism.design_compare_bundle_v1", "prism.design_compare_bundle_v2"):
         sidecars = {
@@ -230,35 +243,50 @@ async def design_compare_sidecar(
     project_id: str,
     job_id: str,
     digest: str,
+    request: Request,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    get_project_for_role_or_404(project_id, user.role)
     if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
         raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-    status = await asyncio.to_thread(design_compare_service.get_job_status, job_id)
-    if (
-        not status
-        or status.get("project_id") != project_id
-        or status.get("status") != "completed"
-    ):
-        raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-    artifact = await asyncio.to_thread(
-        design_compare_service.get_job_sidecar,
-        job_id,
-        digest,
-    )
-    if not artifact:
-        raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-    path = job_artifacts.store.contains(str(artifact.get("object_path") or ""))
-    if path is None or not path.is_file():
-        raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-    return FileResponse(
-        path,
-        media_type=str(artifact.get("media_type") or "application/json"),
-        headers={
-            "ETag": f'"{digest}"',
+
+    def _resolve() -> tuple[Optional[Path], str, dict[str, str]]:
+        get_project_for_role_or_404(project_id, user.role)
+        status = design_compare_service.get_job_status(job_id)
+        if (
+            not status
+            or status.get("project_id") != project_id
+            or status.get("status") != "completed"
+        ):
+            raise HTTPException(status_code=404, detail="Comparison sidecar not found")
+        artifact = design_compare_service.get_job_sidecar(job_id, digest)
+        if not artifact:
+            raise HTTPException(status_code=404, detail="Comparison sidecar not found")
+        path = job_artifacts.store.contains(str(artifact.get("object_path") or ""))
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="Comparison sidecar not found")
+        media_type = str(artifact.get("media_type") or "application/json")
+        compressible = _compressible(media_type)
+        wants_gzip = compressible and "range" not in request.headers and _accepts_gzip(request)
+        etag = f'"{digest}-gzip"' if wants_gzip else f'"{digest}"'
+        headers: dict[str, str] = {
+            "ETag": etag,
             "Cache-Control": "private, max-age=31536000, immutable",
-        },
+        }
+        if compressible:
+            headers["Vary"] = "Accept-Encoding"
+        if etag_matches(request, etag):
+            return None, media_type, headers
+        served = gzip_served_path(request, path, media_type, digest, headers)
+        return served, media_type, headers
+
+    served, media_type, headers = await asyncio.to_thread(_resolve)
+    if served is None:
+        return Response(status_code=304, headers=headers)
+    return accel_file_response(
+        request,
+        served,
+        media_type=media_type,
+        headers=headers,
     )
 
 
@@ -271,9 +299,12 @@ async def design_compare_sidecar(
 async def delete_design_compare(
     project_id: str, job_id: str, user: AuthenticatedUser = Depends(require_viewer)
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    status = await asyncio.to_thread(design_compare_service.get_job_status, job_id)
-    if not status or status.get("project_id") != project_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-    await asyncio.to_thread(design_compare_service.delete_job, job_id)
-    return {"status": "cancel_requested" if status.get("status") in ACTIVE_STATUSES else "retained"}
+    def _delete() -> str:
+        get_project_for_role_or_404(project_id, user.role)
+        status = design_compare_service.get_job_status(job_id)
+        if not status or status.get("project_id") != project_id:
+            raise HTTPException(status_code=404, detail="Job not found")
+        design_compare_service.delete_job(job_id)
+        return "cancel_requested" if status.get("status") in ACTIVE_STATUSES else "retained"
+
+    return {"status": await asyncio.to_thread(_delete)}

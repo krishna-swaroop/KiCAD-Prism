@@ -36,12 +36,53 @@ from typing import Any
 
 from app.services import semantic_index_service
 
-#: Two revisions cover a query and its follow-up, or both sides of a
-#: comparison. A large board's parsed member is tens to hundreds of megabytes
-#: of Python objects, so the bound stays small.
-CACHE_SIZE = 2
+#: Bounded LRU of parsed semantic indexes (by entry count and approximate raw
+#: JSON byte budget) so multi-project/multi-revision queries reuse parsed dicts
+#: without unbounded memory growth.
+CACHE_SIZE = 32
+CACHE_MAX_BYTES = 256 * 1024 * 1024
 
-_CACHE: "OrderedDict[tuple[str, str], dict[str, Any]]" = OrderedDict()
+
+class _IndexedDocument(dict):
+    """A parsed semantic index carrying O(1) terminal lookup tables built once on load."""
+
+    __slots__ = (
+        "_terminals_by_uid",
+        "_terminals_by_ref",
+        "_terminals_by_net_uid",
+        "_terminals_by_net_name",
+    )
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        super().__init__(data)
+        by_uid: dict[str, list[dict[str, Any]]] = {}
+        by_ref: dict[str, list[dict[str, Any]]] = {}
+        by_net_uid: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        by_net_name: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        for idx, terminal in enumerate(data.get("terminals") or []):
+            uid = terminal.get("componentUid")
+            if uid:
+                by_uid.setdefault(uid, []).append(terminal)
+            ref = str(terminal.get("reference") or "").casefold()
+            if ref:
+                by_ref.setdefault(ref, []).append(terminal)
+            net_uid = terminal.get("netUid")
+            if net_uid:
+                by_net_uid.setdefault(net_uid, []).append((idx, terminal))
+            net_name = terminal.get("netName")
+            if net_name:
+                by_net_name.setdefault(net_name, []).append((idx, terminal))
+            sch_net_name = terminal.get("schematicNetName")
+            if sch_net_name and sch_net_name != net_name:
+                by_net_name.setdefault(sch_net_name, []).append((idx, terminal))
+        self._terminals_by_uid = by_uid
+        self._terminals_by_ref = by_ref
+        self._terminals_by_net_uid = by_net_uid
+        self._terminals_by_net_name = by_net_name
+
+
+_CACHE: "OrderedDict[tuple[str, str], tuple[_IndexedDocument, int]]" = OrderedDict()
+_CACHE_BYTES = 0
 _CACHE_LOCK = threading.Lock()
 
 _NATURAL_PART = re.compile(r"(\d+)")
@@ -63,41 +104,60 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
     cached = _cached(key)
     if cached is not None:
         return cached, str(revision_key) or None
-    with Path(path).open("r", encoding="utf-8") as handle:
-        index = json.load(handle)
-    _store(key, index)
+    file_path = Path(path)
+    try:
+        raw_bytes = int(file_path.stat().st_size)
+    except OSError:
+        raw_bytes = 0
+    with file_path.open("r", encoding="utf-8") as handle:
+        index = _IndexedDocument(json.load(handle))
+    _store(key, index, raw_bytes)
     return index, str(revision_key) or None
 
 
 def clear_cache() -> None:
     """Drop every parsed index (tests and operators; the cache is process-local)."""
 
+    global _CACHE_BYTES
     with _CACHE_LOCK:
         _CACHE.clear()
+        _CACHE_BYTES = 0
 
 
 def cache_stats() -> dict[str, int]:
-    """The LRU's entry count and its bound (tests and operators)."""
+    """The LRU's entry count, byte usage, and bounds (tests and operators)."""
 
     with _CACHE_LOCK:
-        return {"entries": len(_CACHE), "maxEntries": CACHE_SIZE}
+        return {
+            "entries": len(_CACHE),
+            "maxEntries": CACHE_SIZE,
+            "bytes": _CACHE_BYTES,
+            "maxBytes": CACHE_MAX_BYTES,
+        }
 
 
 def _cached(key: tuple[str, str]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
-        index = _CACHE.get(key)
-        if index is None:
+        entry = _CACHE.get(key)
+        if entry is None:
             return None
         _CACHE.move_to_end(key)
-        return index
+        return entry[0]
 
 
-def _store(key: tuple[str, str], index: dict[str, Any]) -> None:
+def _store(key: tuple[str, str], index: _IndexedDocument, size_bytes: int = 0) -> None:
+    global _CACHE_BYTES
+    weight = max(1, int(size_bytes))
     with _CACHE_LOCK:
-        _CACHE[key] = index
+        existing = _CACHE.pop(key, None)
+        if existing is not None:
+            _CACHE_BYTES -= existing[1]
+        _CACHE[key] = (index, weight)
+        _CACHE_BYTES += weight
         _CACHE.move_to_end(key)
-        while len(_CACHE) > CACHE_SIZE:
-            _CACHE.popitem(last=False)
+        while len(_CACHE) > CACHE_SIZE or (_CACHE_BYTES > CACHE_MAX_BYTES and len(_CACHE) > 1):
+            _, (_, evicted_bytes) = _CACHE.popitem(last=False)
+            _CACHE_BYTES -= evicted_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -278,20 +338,45 @@ def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[di
     reference = str(component.get("reference") or "")
     folded = reference.casefold()
     pins: list[dict[str, Any]] = []
-    for terminal in _terminals(index):
-        same_component = bool(uid) and terminal.get("componentUid") == uid
-        if not same_component and folded:
-            same_component = str(terminal.get("reference") or "").casefold() == folded
-        if not same_component:
-            continue
-        pins.append(
-            {
-                "pin": str(terminal.get("pin") or ""),
-                "pinName": str(terminal.get("pinName") or ""),
-                "net": terminal.get("netName") or terminal.get("schematicNetName"),
-                "netUid": terminal.get("netUid"),
-            }
-        )
+    if isinstance(index, _IndexedDocument):
+        matched_terminals: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        if uid:
+            for terminal in index._terminals_by_uid.get(uid, ()):
+                tid = id(terminal)
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    matched_terminals.append(terminal)
+        if folded:
+            for terminal in index._terminals_by_ref.get(folded, ()):
+                tid = id(terminal)
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    matched_terminals.append(terminal)
+        for terminal in matched_terminals:
+            pins.append(
+                {
+                    "pin": str(terminal.get("pin") or ""),
+                    "pinName": str(terminal.get("pinName") or ""),
+                    "net": terminal.get("netName") or terminal.get("schematicNetName"),
+                    "netUid": terminal.get("netUid"),
+                }
+            )
+    else:
+        for terminal in _terminals(index):
+            same_component = bool(uid) and terminal.get("componentUid") == uid
+            if not same_component and folded:
+                same_component = str(terminal.get("reference") or "").casefold() == folded
+            if not same_component:
+                continue
+            pins.append(
+                {
+                    "pin": str(terminal.get("pin") or ""),
+                    "pinName": str(terminal.get("pinName") or ""),
+                    "net": terminal.get("netName") or terminal.get("schematicNetName"),
+                    "netUid": terminal.get("netUid"),
+                }
+            )
     pins.sort(key=lambda pin: (natural_key(pin["pin"]), pin["pinName"]))
     return pins
 
@@ -332,26 +417,48 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     names = {net_name, *(str(alias) for alias in (found.get("aliases") or []))}
     pins: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for terminal in _terminals(index):
-        same_net = bool(net_uid) and terminal.get("netUid") == net_uid
-        if not same_net:
-            same_net = (
-                terminal.get("netName") in names or terminal.get("schematicNetName") in names
+    if isinstance(index, _IndexedDocument):
+        candidates: list[tuple[int, dict[str, Any]]] = []
+        if net_uid:
+            candidates.extend(index._terminals_by_net_uid.get(net_uid, ()))
+        for candidate_name in sorted(names):
+            if candidate_name:
+                candidates.extend(index._terminals_by_net_name.get(candidate_name, ()))
+        candidates.sort(key=lambda item: item[0])
+        for _idx, terminal in candidates:
+            reference = str(terminal.get("reference") or "")
+            pin = str(terminal.get("pin") or "")
+            if (reference, pin) in seen:
+                continue
+            seen.add((reference, pin))
+            pins.append(
+                {
+                    "reference": reference,
+                    "pin": pin,
+                    "pinName": str(terminal.get("pinName") or ""),
+                }
             )
-        if not same_net:
-            continue
-        reference = str(terminal.get("reference") or "")
-        pin = str(terminal.get("pin") or "")
-        if (reference, pin) in seen:
-            continue
-        seen.add((reference, pin))
-        pins.append(
-            {
-                "reference": reference,
-                "pin": pin,
-                "pinName": str(terminal.get("pinName") or ""),
-            }
-        )
+    else:
+        for terminal in _terminals(index):
+            same_net = bool(net_uid) and terminal.get("netUid") == net_uid
+            if not same_net:
+                same_net = (
+                    terminal.get("netName") in names or terminal.get("schematicNetName") in names
+                )
+            if not same_net:
+                continue
+            reference = str(terminal.get("reference") or "")
+            pin = str(terminal.get("pin") or "")
+            if (reference, pin) in seen:
+                continue
+            seen.add((reference, pin))
+            pins.append(
+                {
+                    "reference": reference,
+                    "pin": pin,
+                    "pinName": str(terminal.get("pinName") or ""),
+                }
+            )
     pins.sort(key=lambda pin: (natural_key(pin["reference"]), natural_key(pin["pin"])))
     references = sorted({pin["reference"] for pin in pins}, key=natural_key)
     return {

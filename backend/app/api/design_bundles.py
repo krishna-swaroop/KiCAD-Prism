@@ -117,6 +117,22 @@ class RegeneratedBundles(BaseModel):
     jobId: Optional[str]
 
 
+def _stored_bytes_from_rows(bundles: list[dict]) -> Optional[int]:
+    """Sum ``archive_bytes`` from ``ws_design_bundles`` rows when recorded.
+
+    Returns ``None`` when there are no rows or when complete bundles have no
+    recorded ``archive_bytes``, signalling callers to fall back to scanning disk.
+    """
+    if not bundles:
+        return None
+    if not all(isinstance(bundle.get("archive_bytes"), int) for bundle in bundles):
+        return None
+    total = sum(int(bundle["archive_bytes"]) for bundle in bundles)
+    if total == 0 and any(bundle.get("state") == "complete" for bundle in bundles):
+        return None
+    return total
+
+
 @router.get(
     "/{project_id}/design-bundles",
     response_model=DesignBundleStatus,
@@ -128,11 +144,16 @@ async def get_design_bundles(
 ):
     """The project's bundle counts, alias count and stored size."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    def _load():
+        get_project_for_role_or_404(project_id, user.role)
+        bundles = rows.bundles(project_id)
+        aliases = rows.aliases(project_id)
+        stored_bytes = _stored_bytes_from_rows(bundles)
+        if stored_bytes is None:
+            stored_bytes = store.stored_bytes(project_id)
+        return bundles, aliases, stored_bytes
 
-    bundles = await asyncio.to_thread(rows.bundles, project_id)
-    aliases = await asyncio.to_thread(rows.aliases, project_id)
-    stored_bytes = await asyncio.to_thread(store.stored_bytes, project_id)
+    bundles, aliases, stored_bytes = await asyncio.to_thread(_load)
 
     counts = {state: 0 for state in _BUNDLE_STATES}
     for bundle in bundles:
@@ -203,7 +224,7 @@ async def regenerate_design_bundles(
 ):
     """Drop the bundles in scope and queue a rebuild that skips reuse."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     # The service refuses with built-in exceptions written for the caller; the
     # bridge maps each to its status without the route building a body.

@@ -14,6 +14,7 @@ Design:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -41,6 +42,7 @@ from app.services.comments_store_media import CommentsStoreMediaMixin
 from app.services.comments_store_writes import CommentsStoreWritesMixin
 from app.services.postgres_database import database
 from app.services.trackers.projections import attach_tracker_projection, attach_tracker_projections
+from app.services.trackers.promotion import load_policy_row
 
 
 class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
@@ -78,23 +80,28 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
             yield conn
 
     def _bootstrap_project_if_needed(self, conn, project_id: str, project_path: str) -> None:
-        conn.execute(
-            """
-            INSERT INTO project_comment_state(project_id, imported_from_json)
-            VALUES(%s, FALSE)
-            ON CONFLICT (project_id) DO NOTHING
-            """,
-            (project_id,),
-        )
-
         state_row = conn.execute(
             "SELECT imported_from_json FROM project_comment_state WHERE project_id = %s",
             (project_id,),
         ).fetchone()
-
-        imported = bool(state_row["imported_from_json"]) if state_row else False
-        if imported:
+        if state_row and bool(state_row["imported_from_json"]):
             return
+
+        if state_row is None:
+            conn.execute(
+                """
+                INSERT INTO project_comment_state(project_id, imported_from_json)
+                VALUES(%s, FALSE)
+                ON CONFLICT (project_id) DO NOTHING
+                """,
+                (project_id,),
+            )
+            state_row = conn.execute(
+                "SELECT imported_from_json FROM project_comment_state WHERE project_id = %s",
+                (project_id,),
+            ).fetchone()
+            if state_row and bool(state_row["imported_from_json"]):
+                return
 
         existing_count = conn.execute(
             "SELECT COUNT(1) AS count FROM comments WHERE project_id = %s",
@@ -116,6 +123,46 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
             """,
             (_utc_now_iso(), project_id),
         )
+
+    def _tracker_policy_fingerprint(self, conn, project_id: str) -> str:
+        """Fingerprint project tracker policy & connector state so pause/policy changes bust 304."""
+        policy = load_policy_row(conn, project_id, workspace_schema=self.workspace_schema)
+        if not policy:
+            return ""
+        raw = json.dumps(policy, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def get_tracker_policy_fingerprint(self, project_id: str) -> str:
+        """Read-only tracker policy/connector fingerprint for ETag calculation."""
+        self.initialize()
+        with self._connect() as conn:
+            return self._tracker_policy_fingerprint(conn, project_id)
+
+    def get_cursor_if_bootstrapped(self, project_id: str) -> Optional[int]:
+        """Return the project's live-event cursor if already bootstrapped, else None."""
+        self.initialize()
+        with self._connect() as conn:
+            state_row = conn.execute(
+                "SELECT imported_from_json FROM project_comment_state WHERE project_id = %s",
+                (project_id,),
+            ).fetchone()
+            if not state_row or not bool(state_row["imported_from_json"]):
+                return None
+            return comment_live_events.current_cursor(conn, project_id)
+
+    def get_etag_state_if_bootstrapped(self, project_id: str) -> Optional[Tuple[int, str]]:
+        """Return ``(cursor, tracker_policy_fingerprint)`` if bootstrapped, else None."""
+        self.initialize()
+        with self._connect() as conn:
+            state_row = conn.execute(
+                "SELECT imported_from_json FROM project_comment_state WHERE project_id = %s",
+                (project_id,),
+            ).fetchone()
+            if not state_row or not bool(state_row["imported_from_json"]):
+                return None
+            cursor = comment_live_events.current_cursor(conn, project_id)
+            tracker_fp = self._tracker_policy_fingerprint(conn, project_id)
+            return cursor, tracker_fp
 
     def _read_comments_json(self, project_path: str) -> Optional[Dict]:
         comments_path = get_project_comments_json_path(project_path)
@@ -151,20 +198,21 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
             (project_id,),
         ).fetchall()
 
-        reply_rows = conn.execute(
-            f"""
-            SELECT {_REPLY_COLUMNS}
-            FROM comment_replies
-            WHERE project_id = %s AND deleted_at IS NULL
-            ORDER BY timestamp ASC, id ASC
-            """,
-            (project_id,),
-        ).fetchall()
-
+        comment_ids = [row["id"] for row in comment_rows]
         replies_by_comment: Dict[str, List[Dict]] = {}
+        if comment_ids:
+            reply_rows = conn.execute(
+                f"""
+                SELECT {_REPLY_COLUMNS}
+                FROM comment_replies
+                WHERE project_id = %s AND comment_id = ANY(%s) AND deleted_at IS NULL
+                ORDER BY timestamp ASC, id ASC
+                """,
+                (project_id, comment_ids),
+            ).fetchall()
 
-        for row in reply_rows:
-            replies_by_comment.setdefault(row["comment_id"], []).append(_row_to_reply_dict(row))
+            for row in reply_rows:
+                replies_by_comment.setdefault(row["comment_id"], []).append(_row_to_reply_dict(row))
 
         comments: List[Dict] = [
             _row_to_comment_dict(row, replies_by_comment.get(row["id"], []))
