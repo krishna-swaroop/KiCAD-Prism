@@ -454,21 +454,87 @@ def _keep(conn, found: dict[str, dict[str, Any]], seen: tuple[str, int]) -> None
         )
 
 
+#: Above this count of stale-but-cached summaries on a read request, serve
+#: cached summaries immediately (stale-while-revalidate) and refresh asynchronously
+#: so mass invalidations (e.g. ``*`` marks) never block user HTTP requests.
+SYNC_STALE_SUMMARY_THRESHOLD = 25
+
+
+def _schedule_summary_ids_refresh(conn, part_ids: Sequence[str], *, key: str) -> None:
+    ids = list(dict.fromkeys(str(part_id) for part_id in part_ids if part_id))
+    if not ids:
+        return
+
+    def refresh(bg_conn) -> None:
+        for offset in range(0, len(ids), _BATCH):
+            chunk = ids[offset : offset + _BATCH]
+            rows = bg_conn.execute(_ROW_SELECT + "WHERE p.id = ANY(%s)", [chunk]).fetchall()
+            if rows:
+                _cached(bg_conn, rows, allow_stale=False)
+
+    freshness.schedule_background_refresh(conn, key, refresh)
+
+
 def _cached(
-    conn, rows, money: tuple[str, fx.Rates, str] | None = None, offers: dict[str, list[dict]] | None = None, seen: tuple[str, int] | None = None,
+    conn,
+    rows,
+    money: tuple[str, fx.Rates, str] | None = None,
+    offers: dict[str, list[dict]] | None = None,
+    seen: tuple[str, int] | None = None,
+    *,
+    allow_stale: bool = False,
+    prefer_cached_stale: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """The offer summaries of these parts: kept ones as they are, stale or missing ones worked out and kept. A caller that has read
-    the offers passes them with the snapshot it took before (``freshness.seen``)."""
+    the offers passes them with the snapshot it took before (``freshness.seen``).
+
+    When ``allow_stale`` is True and more than ``SYNC_STALE_SUMMARY_THRESHOLD``
+    parts have a previously computed (but now stale) summary, serves the cached
+    rows immediately and schedules a deduplicated background refresh; missing
+    rows are always computed synchronously. When ``prefer_cached_stale`` is True
+    (set by ``list_parts`` after ``_bring_up_to_date`` already scheduled a scope
+    refresh), serves all stale cached rows directly without recomputing small
+    pages or enqueueing a duplicate refresh.
+    """
 
     if offers is None or seen is None:
         offers, seen = None, freshness.seen(conn)
     money = money or _money(conn)
-    fresh = {
-        row["part_id"]: _from_row(row) for row in conn.execute(
-            f"SELECT s.* FROM supply_part_summaries s WHERE s.part_id = ANY(%s) AND {_current_sql(money[2])}", ([r["id"] for r in rows], clock.now()),
-        ).fetchall()
-    }
-    todo = [r for r in rows if r["id"] not in fresh]
+    part_ids = [r["id"] for r in rows]
+    if not part_ids:
+        return {}
+    kept_rows = conn.execute(
+        f"SELECT s.*, ({_current_sql(money[2])}) AS _is_current "
+        f"FROM supply_part_summaries s WHERE s.part_id = ANY(%s)",
+        (clock.now(), part_ids),
+    ).fetchall()
+    fresh: dict[str, dict[str, Any]] = {}
+    stale_cached: dict[str, dict[str, Any]] = {}
+    for row in kept_rows:
+        if row["_is_current"]:
+            fresh[row["part_id"]] = _from_row(row)
+        elif row["version"] == SUMMARY_VERSION and int(row["snap"] or 0) > 0:
+            stale_cached[row["part_id"]] = _from_row(row)
+
+    missing_rows = [r for r in rows if r["id"] not in fresh and r["id"] not in stale_cached]
+    stale_rows = [r for r in rows if r["id"] in stale_cached]
+
+    if prefer_cached_stale and stale_rows:
+        fresh.update(stale_cached)
+        todo = missing_rows
+    elif (
+        allow_stale
+        and len(stale_rows) > SYNC_STALE_SUMMARY_THRESHOLD
+        and freshness.background_refresh_enabled()
+    ):
+        fresh.update(stale_cached)
+        _schedule_summary_ids_refresh(
+            conn, [r["id"] for r in stale_rows], key="summaries:tracked"
+        )
+        todo = missing_rows
+    else:
+        todo = missing_rows + stale_rows
+
     if todo:
         found = _computed(conn, todo, offers if offers is not None else offers_by_part(conn, [r["id"] for r in todo]), money)
         _keep(conn, found, seen)
@@ -479,14 +545,83 @@ def _cached(
 _BATCH = 1000
 
 
-def _bring_up_to_date(conn, where: str, params: list[Any]) -> str:
+def _bring_up_to_date(
+    conn,
+    where: str,
+    params: list[Any],
+    *,
+    allow_stale: bool = False,
+    base_scope: tuple[Scope, str | None] | None = None,
+) -> tuple[str, bool]:
     """Work out and keep the summaries of the parts ``where`` selects that are stale or missing (the worker keeps the tracked ones
-    current, so normally few), so a list can filter, sort and page on the kept columns. Returns the pricing key."""
+    current, so normally few), so a list can filter, sort and page on the kept columns.
+
+    Returns ``(pricing_key, deferred)`` where ``deferred`` is True when a mass
+    stale refresh was handed off to the background refresh pool.
+    """
 
     money = _money(conn)
+    # Missing summaries (or schema-mismatched rows) must always be computed
+    # synchronously so ``JOIN supply_part_summaries`` includes every part.
+    done: list[str] = []
+    while True:
+        seen = freshness.seen(conn)
+        missing_rows = conn.execute(
+            _ROW_SELECT
+            + f"LEFT JOIN supply_part_summaries s ON s.part_id = p.id WHERE {where} "
+            f"AND (s.part_id IS NULL OR s.version <> {SUMMARY_VERSION} OR s.snap <= 0) "
+            f"AND p.id <> ALL(%s) LIMIT {_BATCH}",
+            [*params, done],
+        ).fetchall()
+        if missing_rows:
+            _keep(conn, _computed(conn, missing_rows, offers_by_part(conn, [r["id"] for r in missing_rows]), money), seen)
+            done += [r["id"] for r in missing_rows]
+        if len(missing_rows) < _BATCH:
+            break
+
+    if allow_stale and freshness.background_refresh_enabled():
+        probe_limit = SYNC_STALE_SUMMARY_THRESHOLD + 1
+        seen = freshness.seen(conn)
+        stale_rows = conn.execute(
+            _ROW_SELECT
+            + f"JOIN supply_part_summaries s ON s.part_id = p.id WHERE {where} "
+            f"AND s.version = {SUMMARY_VERSION} AND s.snap > 0 "
+            f"AND NOT ({_current_sql(money[2])}) AND p.id <> ALL(%s) LIMIT {probe_limit}",
+            [*params, clock.now(), done],
+        ).fetchall()
+        if not stale_rows:
+            return money[2], False
+        if len(stale_rows) <= SYNC_STALE_SUMMARY_THRESHOLD:
+            _keep(conn, _computed(conn, stale_rows, offers_by_part(conn, [r["id"] for r in stale_rows]), money), seen)
+            return money[2], False
+        # Mass invalidation: serve existing cached summaries immediately and
+        # refresh the base scope (ignoring per-keystroke search text) once in
+        # the background so typing filters cannot flood the refresh queue.
+        if base_scope is not None:
+            scope_name, scope_role = base_scope
+            bg_where, bg_params = _scope_where(scope_name, "", scope_role)
+            scope_key = (
+                f"summaries:scope:{scope_name}:{scope_role or ''}"
+                if scope_name in ("in_use", "followed")
+                else f"summaries:scope:{scope_name}"
+            )
+        else:
+            bg_where, bg_params = where, list(params)
+            scope_key = "summaries:where:" + hashlib.sha256(
+                json.dumps([bg_where, bg_params], default=str).encode("utf-8")
+            ).hexdigest()[:16]
+        scheduled = freshness.schedule_background_refresh(
+            conn,
+            scope_key,
+            lambda bg_conn, w=bg_where, p=list(bg_params): _bring_up_to_date(
+                bg_conn, w, p, allow_stale=False
+            ),
+        )
+        # Deferred only when a refresh really is pending; a refused one leaves the stale rows unserved.
+        return money[2], bool(scheduled)
+
     # Each part is worked out once per call. One whose row another transaction holds is not kept (``_keep``) and would be
     # selected again on every pass; that transaction is keeping it, so it is left to it rather than worked out in a loop.
-    done: list[str] = []
     while True:
         seen = freshness.seen(conn)
         rows = conn.execute(
@@ -497,11 +632,18 @@ def _bring_up_to_date(conn, where: str, params: list[Any]) -> str:
             _keep(conn, _computed(conn, rows, offers_by_part(conn, [r["id"] for r in rows]), money), seen)
             done += [r["id"] for r in rows]
         if len(rows) < _BATCH:
-            return money[2]
+            return money[2], False
 
 
 def _summaries(
-    conn, rows, offers: dict[str, list[dict]] | None = None, *, role: str | None = None, seen: tuple[str, int] | None = None,
+    conn,
+    rows,
+    offers: dict[str, list[dict]] | None = None,
+    *,
+    role: str | None = None,
+    seen: tuple[str, int] | None = None,
+    allow_stale: bool = False,
+    prefer_cached_stale: bool = False,
 ) -> list[dict[str, Any]]:
     """The list-row summary of each part row: status, stock, price, lifecycle, tier, and how many projects ``role`` may see use it.
 
@@ -509,7 +651,14 @@ def _summaries(
     """
 
     ids = [r["id"] for r in rows]
-    sums = _cached(conn, rows, offers=offers, seen=seen)
+    sums = _cached(
+        conn,
+        rows,
+        offers=offers,
+        seen=seen,
+        allow_stale=allow_stale,
+        prefer_cached_stale=prefer_cached_stale,
+    )
     jlc = facts.jlc_classes(conn, ids)
     used = usage.projects_of_parts(conn, ids, role)
     visible = usage.visible_project_ids(role)
@@ -583,12 +732,14 @@ def _scope_where(scope: Scope, query: str, role: str | None) -> tuple[str, list[
 _KEPT = "JOIN supply_part_summaries s ON s.part_id = p.id "
 
 
-def ranked_parts(conn, *, scope: Scope = "watched", query: str = "", role: str | None = None) -> tuple[list[dict[str, Any]], int]:
+def ranked_parts(
+    conn, *, scope: Scope = "watched", query: str = "", role: str | None = None, allow_stale: bool = False
+) -> tuple[list[dict[str, Any]], int]:
     """Every matching part, the ones that need a look first, then by name, with what counts and groups need: id, mpn, manufacturer,
     status, stock, lifecycle, whether every distributor dropped it, and when it was read. From the kept summaries."""
 
     where, params = _scope_where(scope, query, role)
-    _bring_up_to_date(conn, where, params)
+    _bring_up_to_date(conn, where, params, allow_stale=allow_stale, base_scope=(scope, role))
     rows = conn.execute(
         "SELECT p.id, p.mpn, m.name AS manufacturer, s.status, s.stock, s.lifecycle, s.dropped, s.as_of "
         "FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id LEFT JOIN supply_watches w ON w.part_id = p.id "
@@ -599,12 +750,12 @@ def ranked_parts(conn, *, scope: Scope = "watched", query: str = "", role: str |
     return items, len(items)
 
 
-def tracked_states(conn) -> list[dict[str, Any]]:
+def tracked_states(conn, *, allow_stale: bool = False) -> list[dict[str, Any]]:
     """Every tracked part, uncapped, with what the Dashboard counts: id, status, stock, lifecycle and whether every distributor dropped
     it. Reads the kept summaries and works out only the stale ones (the worker keeps them fresh, so normally none)."""
 
     rows = conn.execute(_ROW_SELECT + "WHERE pt.part_id IS NOT NULL").fetchall()
-    sums = _cached(conn, rows)
+    sums = _cached(conn, rows, allow_stale=allow_stale)
     return [{"id": row["id"], **{key: sums[row["id"]][key] for key in ("status", "stock", "lifecycle", "dropped")}} for row in rows]
 
 
@@ -612,7 +763,13 @@ _EVERY = object()
 
 
 def tracked_project_rows(
-    conn, states: list[dict[str, Any]], kept: dict[str, dict[str, Any]], role: str | None, *, visible: Any = _EVERY,
+    conn,
+    states: list[dict[str, Any]],
+    kept: dict[str, dict[str, Any]],
+    role: str | None,
+    *,
+    visible: Any = _EVERY,
+    allow_stale: bool = False,
 ) -> list[dict[str, Any]]:
     """The Dashboard's row for each tracked project ``role`` may see: its parts' status counts and its kept usual-build rollup.
     ``visible`` is ``usage.visible_project_ids(role)`` when the caller has it already."""
@@ -632,7 +789,7 @@ def tracked_project_rows(
             if project_id in members:
                 members[project_id].append(state)
     groups = [{"project_id": project_id, "tracked": True, "members": mine} for project_id, mine in members.items()]
-    known = _row_facts(conn, groups)
+    known = _row_facts(conn, groups, allow_stale=allow_stale)
     rows = []
     for group in groups:
         statuses: dict[str, int] = {}
@@ -655,14 +812,21 @@ def _projects_of(conn, part_ids: list[str], role: str | None) -> dict[str, set[s
 
 
 def part_groups(
-    conn, *, scope: Scope = "watched", query: str = "", role: str | None = None, only: Filter | str = "", vendor: str = "",
+    conn,
+    *,
+    scope: Scope = "watched",
+    query: str = "",
+    role: str | None = None,
+    only: Filter | str = "",
+    vendor: str = "",
+    allow_stale: bool = True,
 ) -> dict[str, Any]:
     """The parts that match, grouped by the projects that use them: tracked projects first, then by what needs a look.
 
     A part in two projects is in both. Parts no visible project uses are the group ``none``.
     """
 
-    items, _total = ranked_parts(conn, scope=scope, query=query, role=role)
+    items, _total = ranked_parts(conn, scope=scope, query=query, role=role, allow_stale=allow_stale)
     if only:
         items = _only(conn, items, only)
     items = _at_vendor(conn, items, vendor)
@@ -691,7 +855,7 @@ def part_groups(
         key=lambda group: (group["project_id"] == NO_PROJECT, not group["tracked"], group["worst"], group["project_name"].lower()),
     )
     kept = part_insights.of_parts(conn, [item["id"] for item in items])
-    known = _row_facts(conn, ordered)
+    known = _row_facts(conn, ordered, allow_stale=allow_stale)
     for group in ordered:
         del group["worst"]
         group["stats"] = _group_stats(group, kept, known)
@@ -716,7 +880,7 @@ def status_counts(members: list[dict[str, Any]], facts: list[dict[str, Any]]) ->
     }
 
 
-def _row_facts(conn, groups: list[dict[str, Any]]) -> dict[str, Any]:
+def _row_facts(conn, groups: list[dict[str, Any]], *, allow_stale: bool = False) -> dict[str, Any]:
     """What the project rows need beyond their parts, read once for all of them: BOM ages, tracked projects, their kept rollups and cost
     series, and open alerts per part."""
 
@@ -727,7 +891,11 @@ def _row_facts(conn, groups: list[dict[str, Any]]) -> dict[str, Any]:
         "SELECT project_id, updated_at FROM supply_bom_usage_projects WHERE project_id = ANY(%s)", (real,)).fetchall()} if real else {}
     tracked = tracking.tracked_projects(conn, [group["project_id"] for group in groups if group["project_id"] != NO_PROJECT and group["tracked"]])
     variants = {project_id: (project["variants"] or [""])[0] for project_id, project in tracked.items()}
-    rollups = project_supply.usual_rollups(conn, [(project, variants[project_id]) for project_id, project in tracked.items()])
+    rollups = project_supply.usual_rollups(
+        conn,
+        [(project, variants[project_id]) for project_id, project in tracked.items()],
+        allow_stale=allow_stale,
+    )
     costed = [(project_id, variants[project_id]) for project_id, rollup in rollups.items()
               if rollup and rollup["cost_per_board"] is not None and rollup["currency"]]
     members = list({item["id"] for group in groups for item in group["members"]})
@@ -828,8 +996,20 @@ def _order_sql(sort: str) -> str:
 
 
 def list_parts(
-    conn, *, scope: Scope = "watched", query: str = "", limit: int = 100, role: str | None = None, only: Filter | str = "", offset: int = 0,
-    project_id: str = "", vendor: str = "", sort: str = "", part_ids: Sequence[str] | None = None, order_ids: Sequence[str] | None = None,
+    conn,
+    *,
+    scope: Scope = "watched",
+    query: str = "",
+    limit: int = 100,
+    role: str | None = None,
+    only: Filter | str = "",
+    offset: int = 0,
+    project_id: str = "",
+    vendor: str = "",
+    sort: str = "",
+    part_ids: Sequence[str] | None = None,
+    order_ids: Sequence[str] | None = None,
+    allow_stale: bool = True,
 ) -> dict[str, Any]:
     """Parts that need a look first (worst status), then by name. ``only`` keeps one group of them; ``project_id`` the parts of
     one project (``none`` for those in no project). ``sort`` "runout" puts the parts likeliest to be out within 4 weeks first, then
@@ -840,13 +1020,15 @@ def list_parts(
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
     where, params = _scope_where(scope, query, role)
-    _bring_up_to_date(conn, where, params)
+    _, deferred = _bring_up_to_date(
+        conn, where, params, allow_stale=allow_stale, base_scope=(scope, role)
+    )
     conditions = [where]
     if only in _GROUPS:
         conditions.append(_GROUPS[only][0])
     elif only:
         # A finding from the kept insights or a risk group: the parts it names, of those the scope takes in.
-        items, _total = ranked_parts(conn, scope=scope, query=query, role=role)
+        items, _total = ranked_parts(conn, scope=scope, query=query, role=role, allow_stale=allow_stale)
         conditions.append("p.id = ANY(%s)")
         params = [*params, [item["id"] for item in _only(conn, items, only)]]
     if vendor:
@@ -871,7 +1053,7 @@ def list_parts(
         f"LEFT JOIN supply_part_tiers pt ON pt.part_id = p.id {_KEPT}WHERE {where}", params,
     ).fetchone()["n"])
     rows = conn.execute(_ROW_SELECT + f"{joins}WHERE {where} ORDER BY {order} LIMIT %s OFFSET %s", [*params, *order_params, limit, offset]).fetchall()
-    page = _summaries(conn, rows, role=role)
+    page = _summaries(conn, rows, role=role, allow_stale=allow_stale, prefer_cached_stale=deferred)
     kept = part_insights.of_parts(conn, [item["id"] for item in page])
     extras = _row_extras(conn, page, kept, role)
     page = [

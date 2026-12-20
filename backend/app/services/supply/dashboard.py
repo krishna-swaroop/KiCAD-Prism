@@ -126,13 +126,13 @@ def failing_feeds(conn) -> list[dict[str, Any]]:
     return found
 
 
-def build(conn, now: datetime | None = None, role: str | None = None) -> dict[str, Any]:
+def build(conn, now: datetime | None = None, role: str | None = None, *, allow_stale: bool = True) -> dict[str, Any]:
     """Everything the Dashboard page draws."""
 
     now = now or clock.now()
     visible = usage.visible_project_ids(role)
     # Every tracked part, uncapped: the tiles, charts and project rows are counts over all of them, from the kept summaries.
-    items = parts_view.tracked_states(conn)
+    items = parts_view.tracked_states(conn, allow_stale=allow_stale)
     figures = _figures_now(conn, now, items)
     series = _figure_series(conn, now.date())
     all_insights = part_insights.read_all(conn)
@@ -156,7 +156,7 @@ def build(conn, now: datetime | None = None, role: str | None = None) -> dict[st
     return {
         "risk_grid": risk_views.risk_grid(items, kept),
         "deadlines": risk_views.deadlines(conn, tracked_ids, now.date()),
-        "projects": parts_view.tracked_project_rows(conn, items, kept, role, visible=visible),
+        "projects": parts_view.tracked_project_rows(conn, items, kept, role, visible=visible, allow_stale=allow_stale),
         "figures": figures,
         "ending_components": ending_parts.undecided_count(conn, items),
         "forecast": views.dashboard(conn, now.date(), preloaded_insights=all_insights),

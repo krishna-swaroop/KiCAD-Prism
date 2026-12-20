@@ -248,19 +248,10 @@ class JobService:
         result["cache_hit"] = False
         return result
 
-    def claim(
-        self,
-        worker_id: str,
-        *,
-        worker_pool: str,
-        lease_seconds: int = 30,
-        candidate_limit: int = 32,
-    ) -> dict[str, Any] | None:
-        """Claim the first runnable job whose global resources are available."""
+    def run_claim_maintenance(self, worker_pool: str) -> int:
+        """Recover dead attempts and release non-authoritative claims in one transaction."""
 
         self.initialize()
-        if lease_seconds < 10:
-            raise ValueError("lease_seconds must be at least 10")
         with self._connect() as conn:
             conn.execute("SET search_path TO workspace, public")
             ended = job_lease_recovery.recover_dead_attempts(
@@ -268,126 +259,371 @@ class JobService:
             )
             job_claims.release_non_authoritative_claims(conn)
             conn.commit()
-            for ended_id, ended_kind, ended_project, ended_state in ended:
-                self._record_finished(
-                    job_id=ended_id, job_kind=ended_kind, project_id=ended_project, state=ended_state
-                )
-            candidate_ids = conn.execute(
-                """
-                SELECT id
-                FROM ws_jobs
-                WHERE worker_pool = %s
-                  AND (
-                    (status = 'queued' AND available_at <= NOW())
-                    OR (status = 'retry_wait' AND available_at <= NOW())
-                    OR (
-                        status = 'running'
-                        AND lease_expires_at IS NOT NULL
-                        AND lease_expires_at < NOW()
-                    )
-                  )
-                ORDER BY
-                    CASE WHEN status = 'running' THEN 0 ELSE 1 END,
-                    priority ASC, available_at ASC, created_at ASC, id ASC
-                LIMIT %s
-                """,
-                (worker_pool, max(1, min(128, int(candidate_limit)))),
-            ).fetchall()
+        for ended_id, ended_kind, ended_project, ended_state in ended:
+            self._record_finished(
+                job_id=ended_id,
+                job_kind=ended_kind,
+                project_id=ended_project,
+                state=ended_state,
+            )
+        return len(ended)
+
+    def recover_dead_attempts(self, worker_pool: str) -> int:
+        """Finalize expired cancellations and end unleased active attempts for one pool."""
+
+        self.initialize()
+        with self._connect() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            ended = job_lease_recovery.recover_dead_attempts(
+                conn, worker_pool, job_claims.release_claims, self._event
+            )
+            conn.commit()
+        for ended_id, ended_kind, ended_project, ended_state in ended:
+            self._record_finished(
+                job_id=ended_id,
+                job_kind=ended_kind,
+                project_id=ended_project,
+                state=ended_state,
+            )
+        return len(ended)
+
+    def release_non_authoritative_claims(self) -> None:
+        """Release slots and locks whose owning job no longer holds authority."""
+
+        self.initialize()
+        with self._connect() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            job_claims.release_non_authoritative_claims(conn)
             conn.commit()
 
-            for candidate in candidate_ids:
-                job_id = str(candidate["id"])
-                row = conn.execute(
-                    """
-                    SELECT *
-                    FROM ws_jobs
-                    WHERE id = %s
-                      AND worker_pool = %s
-                      AND (
-                        (status = 'queued' AND available_at <= NOW())
-                        OR (status = 'retry_wait' AND available_at <= NOW())
-                        OR (
-                            status = 'running'
-                            AND lease_expires_at IS NOT NULL
-                            AND lease_expires_at < NOW()
-                        )
-                      )
-                    FOR UPDATE SKIP LOCKED
-                    """,
-                    (job_id, worker_pool),
-                ).fetchone()
-                if not row:
-                    conn.commit()
-                    continue
-                resources = job_claims.normalize_resources(
-                    _loads(row["resource_requirements"], {})
-                )
-                locks = job_claims.normalize_locks(_loads(row["lock_requirements"], []))
-                old_status = str(row["status"])
-                reclaim_job_id = job_id if old_status == "running" else None
-                chosen_slots = job_claims.find_slots(
-                    conn,
-                    resources,
-                    reclaim_job_id=reclaim_job_id,
-                )
-                if chosen_slots is None or not job_claims.locks_available(conn, job_id, locks):
-                    conn.commit()
-                    continue
+    @staticmethod
+    def _snapshot_claim_availability(
+        conn: Any,
+    ) -> tuple[dict[str, int], dict[str, set[tuple[str, str]]]]:
+        free_slots = {
+            str(row["resource_name"]): int(row["free_count"])
+            for row in conn.execute(
+                """
+                SELECT resource_name, COUNT(*) AS free_count
+                FROM ws_job_resource_slots
+                WHERE job_id IS NULL
+                GROUP BY resource_name
+                """
+            ).fetchall()
+        }
+        active_locks: dict[str, set[tuple[str, str]]] = {}
+        for row in conn.execute(
+            "SELECT lock_key, mode, job_id FROM ws_job_locks"
+        ).fetchall():
+            active_locks.setdefault(str(row["lock_key"]), set()).add(
+                (str(row["mode"]), str(row["job_id"]))
+            )
+        return free_slots, active_locks
 
-                old_fence = int(row["fence"] or 0)
-                fence = old_fence + 1
-                job_claims.clear_job_claims(conn, job_id)
-                claimed = conn.execute(
-                    """
-                    UPDATE ws_jobs
-                    SET status = 'running',
-                        fence = %s,
-                        lease_owner = %s,
-                        lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
-                        heartbeat_at = NOW(),
-                        started_at = COALESCE(started_at, NOW()),
-                        attempt = attempt + 1,
-                        message = CASE
-                            WHEN status = 'running' THEN 'Reclaimed after lease expiry'
-                            ELSE 'Starting'
-                        END,
-                        updated_at = NOW()
-                    WHERE id = %s AND fence = %s
-                    RETURNING *
-                    """,
-                    (fence, worker_id, lease_seconds, job_id, old_fence),
-                ).fetchone()
-                if not claimed:
-                    conn.commit()
-                    continue
-                job_claims.assign_slots(
-                    conn,
-                    chosen_slots,
-                    job_id=job_id,
-                    fence=fence,
-                    worker_id=worker_id,
-                    lease_seconds=lease_seconds,
+    @staticmethod
+    def _can_potentially_run(
+        job_id: str,
+        resources: Mapping[str, int],
+        locks: Sequence[Mapping[str, str]],
+        free_slots: Mapping[str, int],
+        active_locks: Mapping[str, set[tuple[str, str]]],
+    ) -> bool:
+        for resource_name, needed in resources.items():
+            if free_slots.get(resource_name, 0) < needed:
+                return False
+        for requirement in locks:
+            held = active_locks.get(str(requirement["key"]))
+            if not held:
+                continue
+            mode = str(requirement["mode"])
+            if mode == "read":
+                if any(
+                    held_mode == "write" and holder_id != job_id
+                    for held_mode, holder_id in held
+                ):
+                    return False
+            elif any(holder_id != job_id for _, holder_id in held):
+                return False
+        return True
+
+    def _try_claim_candidate(
+        self,
+        conn: Any,
+        *,
+        job_id: str,
+        worker_id: str,
+        worker_pool: str,
+        lease_seconds: int,
+    ) -> tuple[Mapping[str, Any] | None, bool]:
+        """Attempt an authoritative fenced claim on one candidate job.
+
+        Returns ``(claimed_row, resource_or_lock_contended)``.
+        """
+
+        row = conn.execute(
+            """
+            SELECT *
+            FROM ws_jobs
+            WHERE id = %s
+              AND worker_pool = %s
+              AND (
+                (status = 'queued' AND available_at <= NOW())
+                OR (status = 'retry_wait' AND available_at <= NOW())
+                OR (
+                    status = 'running'
+                    AND lease_expires_at IS NOT NULL
+                    AND lease_expires_at < NOW()
                 )
-                job_claims.assign_locks(
-                    conn,
-                    locks,
-                    job_id=job_id,
-                    fence=fence,
-                    worker_id=worker_id,
-                    lease_seconds=lease_seconds,
+              )
+            FOR UPDATE SKIP LOCKED
+            """,
+            (job_id, worker_pool),
+        ).fetchone()
+        if not row:
+            conn.commit()
+            return None, False
+        resources = job_claims.normalize_resources(
+            _loads(row["resource_requirements"], {})
+        )
+        locks = job_claims.normalize_locks(_loads(row["lock_requirements"], []))
+        old_status = str(row["status"])
+        reclaim_job_id = job_id if old_status == "running" else None
+        chosen_slots = job_claims.find_slots(
+            conn,
+            resources,
+            reclaim_job_id=reclaim_job_id,
+        )
+        if chosen_slots is None or not job_claims.locks_available(conn, job_id, locks):
+            conn.commit()
+            return None, True
+
+        old_fence = int(row["fence"] or 0)
+        fence = old_fence + 1
+        job_claims.clear_job_claims(conn, job_id)
+        claimed = conn.execute(
+            """
+            UPDATE ws_jobs
+            SET status = 'running',
+                fence = %s,
+                lease_owner = %s,
+                lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
+                heartbeat_at = NOW(),
+                started_at = COALESCE(started_at, NOW()),
+                attempt = attempt + 1,
+                message = CASE
+                    WHEN status = 'running' THEN 'Reclaimed after lease expiry'
+                    ELSE 'Starting'
+                END,
+                updated_at = NOW()
+            WHERE id = %s AND fence = %s
+            RETURNING *
+            """,
+            (fence, worker_id, lease_seconds, job_id, old_fence),
+        ).fetchone()
+        if not claimed:
+            conn.commit()
+            return None, False
+        job_claims.assign_slots(
+            conn,
+            chosen_slots,
+            job_id=job_id,
+            fence=fence,
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+        )
+        job_claims.assign_locks(
+            conn,
+            locks,
+            job_id=job_id,
+            fence=fence,
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+        )
+        self._event(
+            conn,
+            job_id,
+            "lease_reclaimed" if old_status == "running" else "claimed",
+            details={
+                "worker_id": worker_id,
+                "fence": fence,
+                "previous_fence": old_fence,
+            },
+        )
+        conn.commit()
+        return claimed, False
+
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        worker_pool: str,
+        lease_seconds: int = 30,
+        candidate_limit: int = 32,
+        run_maintenance: bool = True,
+        max_candidates: int = 10_000,
+    ) -> dict[str, Any] | None:
+        """Claim the first runnable job whose global resources and locks are available.
+
+        Scans across keyset-paginated batches (expired running attempts first,
+        then queued/retry_wait jobs in deterministic priority/FIFO order) so
+        blocked heavy or lock-contended jobs at the head of the queue cannot
+        starve runnable lightweight jobs behind them.
+        """
+
+        self.initialize()
+        if lease_seconds < 10:
+            raise ValueError("lease_seconds must be at least 10")
+        batch_size = max(1, min(128, int(candidate_limit)))
+        scan_cap = max(batch_size, int(max_candidates))
+        with self._connect() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            if run_maintenance:
+                ended = job_lease_recovery.recover_dead_attempts(
+                    conn, worker_pool, job_claims.release_claims, self._event
                 )
-                self._event(
-                    conn,
-                    job_id,
-                    "lease_reclaimed" if old_status == "running" else "claimed",
-                    details={
-                        "worker_id": worker_id,
-                        "fence": fence,
-                        "previous_fence": old_fence,
-                    },
-                )
+                job_claims.release_non_authoritative_claims(conn)
                 conn.commit()
-                return self._decode(claimed)
+                for ended_id, ended_kind, ended_project, ended_state in ended:
+                    self._record_finished(
+                        job_id=ended_id,
+                        job_kind=ended_kind,
+                        project_id=ended_project,
+                        state=ended_state,
+                    )
+
+            # Phase 0: reclaim expired running leases before new queued work.
+            scanned = 0
+            cursor: tuple[Any, Any, Any, str] | None = None
+            while scanned < scan_cap:
+                if cursor is None:
+                    reclaim_rows = conn.execute(
+                        """
+                        SELECT id, priority, available_at, created_at
+                        FROM ws_jobs
+                        WHERE worker_pool = %s
+                          AND status = 'running'
+                          AND lease_expires_at IS NOT NULL
+                          AND lease_expires_at < NOW()
+                        ORDER BY priority ASC, available_at ASC, created_at ASC, id ASC
+                        LIMIT %s
+                        """,
+                        (worker_pool, batch_size),
+                    ).fetchall()
+                else:
+                    reclaim_rows = conn.execute(
+                        """
+                        SELECT id, priority, available_at, created_at
+                        FROM ws_jobs
+                        WHERE worker_pool = %s
+                          AND status = 'running'
+                          AND lease_expires_at IS NOT NULL
+                          AND lease_expires_at < NOW()
+                          AND (priority, available_at, created_at, id) > (%s, %s, %s, %s)
+                        ORDER BY priority ASC, available_at ASC, created_at ASC, id ASC
+                        LIMIT %s
+                        """,
+                        (worker_pool, *cursor, batch_size),
+                    ).fetchall()
+                conn.commit()
+                if not reclaim_rows:
+                    break
+                for candidate in reclaim_rows:
+                    claimed, _ = self._try_claim_candidate(
+                        conn,
+                        job_id=str(candidate["id"]),
+                        worker_id=worker_id,
+                        worker_pool=worker_pool,
+                        lease_seconds=lease_seconds,
+                    )
+                    if claimed is not None:
+                        return self._decode(claimed)
+                scanned += len(reclaim_rows)
+                if len(reclaim_rows) < batch_size:
+                    break
+                last = reclaim_rows[-1]
+                cursor = (
+                    int(last["priority"]),
+                    last["available_at"],
+                    last["created_at"],
+                    str(last["id"]),
+                )
+
+            # Phase 1: scan queued / retry_wait jobs across batches, skipping
+            # candidates blocked by currently unavailable slots or active locks
+            # without acquiring row locks on them.
+            free_slots, active_locks = self._snapshot_claim_availability(conn)
+            conn.commit()
+            scanned = 0
+            cursor = None
+            while scanned < scan_cap:
+                if cursor is None:
+                    queued_rows = conn.execute(
+                        """
+                        SELECT id, priority, available_at, created_at,
+                               resource_requirements, lock_requirements
+                        FROM ws_jobs
+                        WHERE worker_pool = %s
+                          AND status IN ('queued', 'retry_wait')
+                          AND available_at <= NOW()
+                        ORDER BY priority ASC, available_at ASC, created_at ASC, id ASC
+                        LIMIT %s
+                        """,
+                        (worker_pool, batch_size),
+                    ).fetchall()
+                else:
+                    queued_rows = conn.execute(
+                        """
+                        SELECT id, priority, available_at, created_at,
+                               resource_requirements, lock_requirements
+                        FROM ws_jobs
+                        WHERE worker_pool = %s
+                          AND status IN ('queued', 'retry_wait')
+                          AND available_at <= NOW()
+                          AND (priority, available_at, created_at, id) > (%s, %s, %s, %s)
+                        ORDER BY priority ASC, available_at ASC, created_at ASC, id ASC
+                        LIMIT %s
+                        """,
+                        (worker_pool, *cursor, batch_size),
+                    ).fetchall()
+                conn.commit()
+                if not queued_rows:
+                    break
+                for candidate in queued_rows:
+                    job_id = str(candidate["id"])
+                    resources = job_claims.normalize_resources(
+                        _loads(candidate["resource_requirements"], {})
+                    )
+                    locks = job_claims.normalize_locks(
+                        _loads(candidate["lock_requirements"], [])
+                    )
+                    if not self._can_potentially_run(
+                        job_id, resources, locks, free_slots, active_locks
+                    ):
+                        continue
+                    claimed, contended = self._try_claim_candidate(
+                        conn,
+                        job_id=job_id,
+                        worker_id=worker_id,
+                        worker_pool=worker_pool,
+                        lease_seconds=lease_seconds,
+                    )
+                    if claimed is not None:
+                        return self._decode(claimed)
+                    if contended:
+                        free_slots, active_locks = self._snapshot_claim_availability(
+                            conn
+                        )
+                        conn.commit()
+                scanned += len(queued_rows)
+                if len(queued_rows) < batch_size:
+                    break
+                last = queued_rows[-1]
+                cursor = (
+                    int(last["priority"]),
+                    last["available_at"],
+                    last["created_at"],
+                    str(last["id"]),
+                )
         return None
 
     def _authoritative_claim(
@@ -470,6 +706,8 @@ class JobService:
         message: str | None = None,
         percent: float | None = None,
         payload_updates: Mapping[str, Any] | None = None,
+        checkpoint_updates: Mapping[str, Any] | None = None,
+        partial_result_updates: Mapping[str, Any] | None = None,
     ) -> bool:
         fields = ["updated_at = NOW()"]
         params: list[Any] = []
@@ -484,9 +722,51 @@ class JobService:
             normalized_percent = max(0.0, min(100.0, float(percent)))
             fields.append("percent = %s")
             params.append(normalized_percent)
-        if payload_updates:
-            fields.append("payload = payload || %s::jsonb")
-            params.append(_json(dict(payload_updates)))
+        merged_payload = dict(payload_updates) if payload_updates else {}
+        cp_updates = dict(checkpoint_updates) if checkpoint_updates else None
+        pr_updates = dict(partial_result_updates) if partial_result_updates else None
+
+        # If a caller supplies both top-level payload_updates and nested updates
+        # for the same reserved key, fold them together so neither is clobbered.
+        if cp_updates and "_checkpoint" in merged_payload:
+            base_cp = (
+                dict(merged_payload["_checkpoint"])
+                if isinstance(merged_payload["_checkpoint"], Mapping)
+                else {}
+            )
+            base_cp.update(cp_updates)
+            merged_payload["_checkpoint"] = base_cp
+            cp_updates = None
+        if pr_updates and "_partial_result" in merged_payload:
+            base_pr = (
+                dict(merged_payload["_partial_result"])
+                if isinstance(merged_payload["_partial_result"], Mapping)
+                else {}
+            )
+            base_pr.update(pr_updates)
+            merged_payload["_partial_result"] = base_pr
+            pr_updates = None
+
+        payload_expr = "payload"
+        if merged_payload:
+            payload_expr = f"({payload_expr} || %s::jsonb)"
+            params.append(_json(merged_payload))
+        if cp_updates:
+            payload_expr = (
+                f"jsonb_set({payload_expr}, '{{_checkpoint}}', "
+                "(CASE WHEN jsonb_typeof(payload->'_checkpoint') = 'object' "
+                "THEN payload->'_checkpoint' ELSE '{}'::jsonb END) || %s::jsonb, true)"
+            )
+            params.append(_json(cp_updates))
+        if pr_updates:
+            payload_expr = (
+                f"jsonb_set({payload_expr}, '{{_partial_result}}', "
+                "(CASE WHEN jsonb_typeof(payload->'_partial_result') = 'object' "
+                "THEN payload->'_partial_result' ELSE '{}'::jsonb END) || %s::jsonb, true)"
+            )
+            params.append(_json(pr_updates))
+        if payload_expr != "payload":
+            fields.append(f"payload = {payload_expr}")
         params.extend((job_id, fence, worker_id))
         with self._connect() as conn:
             conn.execute("SET search_path TO workspace, public")
@@ -1030,6 +1310,35 @@ class JobService:
             conn.execute("SET search_path TO workspace, public")
             row = conn.execute("SELECT * FROM ws_jobs WHERE id = %s", (job_id,)).fetchone()
         return self._decode(row) if row else None
+
+    def get_supervision_states(
+        self, job_ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Read minimal supervision fields for a batch of jobs in one query."""
+
+        ids = [str(job_id) for job_id in job_ids if job_id]
+        if not ids:
+            return {}
+        self.initialize()
+        with self._connect() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            rows = conn.execute(
+                """
+                SELECT id, status, fence, lease_owner
+                FROM ws_jobs
+                WHERE id = ANY(%s)
+                """,
+                (ids,),
+            ).fetchall()
+        return {
+            str(row["id"]): {
+                "job_id": str(row["id"]),
+                "status": str(row["status"] or ""),
+                "fence": int(row["fence"] or 0),
+                "lease_owner": str(row["lease_owner"] or ""),
+            }
+            for row in rows
+        }
 
     def get_artifact_for_job(
         self,

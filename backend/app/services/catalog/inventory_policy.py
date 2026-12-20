@@ -18,6 +18,8 @@ from typing import Any, Iterable, Mapping
 INVENTORY_SOURCE_PRIORITY: tuple[str, ...] = ("inventree", "csv")
 FETCH_STATUS_OK = "ok"
 FETCH_STATUS_ERROR = "error"
+# A row written when a part is linked, before the background read confirms it. Not a failure.
+FETCH_STATUS_PROVISIONAL = "provisional"
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,8 @@ def _normalize_fetch_status(status: str) -> str:
     stripped = status.strip().casefold()
     if stripped in ("", FETCH_STATUS_OK):
         return FETCH_STATUS_OK
+    if stripped == FETCH_STATUS_PROVISIONAL:
+        return FETCH_STATUS_PROVISIONAL
     return FETCH_STATUS_ERROR
 
 
@@ -138,10 +142,14 @@ def aggregate_source_locations(
     inventory_status = "" if mixed_status else next(iter(nonempty_statuses), "")
 
     fetches = {_normalize_fetch_status(location.fetch_status) for location in locations}
+    # Provisional rows are neither a failure nor a confirmed read: they never set mixed_fetch.
     mixed_fetch = FETCH_STATUS_ERROR in fetches and FETCH_STATUS_OK in fetches
-    fetch_status = (
-        FETCH_STATUS_ERROR if FETCH_STATUS_ERROR in fetches else FETCH_STATUS_OK
-    )
+    if FETCH_STATUS_ERROR in fetches:
+        fetch_status = FETCH_STATUS_ERROR
+    elif FETCH_STATUS_OK not in fetches and FETCH_STATUS_PROVISIONAL in fetches:
+        fetch_status = FETCH_STATUS_PROVISIONAL
+    else:
+        fetch_status = FETCH_STATUS_OK
 
     stamps = [location.fetched_at.strip() for location in locations]
     instants = [_fetch_instant(stamp) for stamp in stamps]
@@ -203,6 +211,7 @@ def csv_export_quantity_fields(
 __all__ = [
     "FETCH_STATUS_ERROR",
     "FETCH_STATUS_OK",
+    "FETCH_STATUS_PROVISIONAL",
     "INVENTORY_SOURCE_PRIORITY",
     "InventoryLocation",
     "InventorySourceAggregate",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 
@@ -27,13 +28,20 @@ from app.services.library_folder_import_service import run_folder_import_session
 from app.services.local_artifact_store import artifact_store
 
 
+VALIDATION_CHECKPOINT_BATCH_SIZE = 10
+VALIDATION_CHECKPOINT_INTERVAL_SECONDS = 0.5
+
+
 def _step(
     context: JobContext,
     *,
     progress: float | None = None,
     message: str | None = None,
     checkpoint: dict[str, Any] | None = None,
+    checkpoint_patch: dict[str, Any] | None = None,
     result: dict[str, Any] | None = None,
+    result_patch: dict[str, Any] | None = None,
+    force: bool = False,
 ) -> None:
     """A catalog progress step: one checkpoint under the ``catalog`` stage."""
 
@@ -42,7 +50,10 @@ def _step(
         message=message or "Processing catalog job",
         percent=progress,
         checkpoint=checkpoint,
+        checkpoint_patch=checkpoint_patch,
         result=result,
+        result_patch=result_patch,
+        force=force,
     )
 
 
@@ -77,6 +88,7 @@ def resolve_validation_worklist(context: JobContext) -> list[str]:
 
 
 def run_validation(context: JobContext) -> dict[str, Any]:
+    worklist_frozen = context.checkpoint.get("component_ids") is not None
     ids = resolve_validation_worklist(context)
     errors: list[dict[str, str]] = list(context.partial_result.get("errors") or [])
     validated = int(context.checkpoint.get("index") or 0)
@@ -88,35 +100,78 @@ def run_validation(context: JobContext) -> dict[str, Any]:
         start_message = f"Validated {validated}/{total} components"
     else:
         start_message = "No components to validate"
-    _step(
-        context,
-        progress=(validated / total) * 100 if total else 100,
-        message=start_message,
-        checkpoint={"index": validated, "component_ids": ids},
-        result={"validated": validated, "total": total, "errors": errors},
-    )
-    for index in range(validated, total):
-        component_id = ids[index]
+
+    # Freeze component_ids into the checkpoint ONCE at job start (never re-serialized
+    # on per-component updates). Subsequent updates patch only scalar progress so
+    # total JSONB traffic is O(N) instead of O(N^2) while keeping crash-resume exact.
+    if worklist_frozen:
         _step(
             context,
-            progress=(index / total) * 100 if total else 100,
-            message=f"Validating {index + 1}/{total} components",
-            checkpoint={"index": index, "component_ids": ids},
-            result={"validated": index, "total": total, "errors": errors},
+            progress=(validated / total) * 100 if total else 100,
+            message=start_message,
+            checkpoint_patch={"index": validated},
+            result_patch={"validated": validated, "total": total},
+            force=True,
         )
+    else:
+        _step(
+            context,
+            progress=(validated / total) * 100 if total else 100,
+            message=start_message,
+            checkpoint={"index": validated, "component_ids": ids},
+            result={"validated": validated, "total": total, "errors": errors},
+            force=True,
+        )
+
+    last_checkpointed = validated
+    last_checkpoint_at = time.monotonic()
+    errors_dirty = False
+    for index in range(validated, total):
+        context.check_cancelled()
+        component_id = ids[index]
+        had_error = False
         try:
             result = catalog_service.validate_component_klc(component_id)
             if total == 1:
                 component_payload = result.get("component")
         except ValueError as exc:
             errors.append({"component_id": component_id, "error": str(exc)})
+            had_error = True
+            errors_dirty = True
         validated = index + 1
+        now = time.monotonic()
+        if (
+            had_error
+            or validated - last_checkpointed >= VALIDATION_CHECKPOINT_BATCH_SIZE
+            or now - last_checkpoint_at >= VALIDATION_CHECKPOINT_INTERVAL_SECONDS
+        ):
+            patch_result: dict[str, Any] = {"validated": validated, "total": total}
+            if errors_dirty:
+                patch_result["errors"] = errors
+            _step(
+                context,
+                progress=(validated / total) * 100 if total else 100,
+                message=f"Validating {validated}/{total} components",
+                checkpoint_patch={"index": validated},
+                result_patch=patch_result,
+                force=had_error,
+            )
+            last_checkpointed = validated
+            last_checkpoint_at = now
+            errors_dirty = False
+
     _step(
         context,
         progress=100,
         message=f"Validated {validated}/{total} components" if total else "No components to validate",
-        checkpoint={"index": validated, "component_ids": ids},
-        result={"validated": validated, "total": total, "errors": errors, "component": component_payload},
+        checkpoint_patch={"index": validated},
+        result_patch={
+            "validated": validated,
+            "total": total,
+            "errors": errors,
+            "component": component_payload,
+        },
+        force=True,
     )
     return {"validated": validated, "total": total, "errors": errors, "component": component_payload}
 
@@ -427,7 +482,7 @@ def run_catalog_job_v3(context: JobContext) -> JobResult:
             retry_after_seconds=5,
         ) from error
     accumulated_result = {**context.partial_result, **dict(result or {})}
-    context.check_cancelled()
+    context.check_cancelled(force=True)
     artifact_key = str(context.job.get("artifact_key") or "")
     if artifact_key:
         artifact = job_artifacts.prepare_json(
