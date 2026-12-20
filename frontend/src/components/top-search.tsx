@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
-import { componentWorkspacePath } from "@/components/command-palette";
+import { componentWorkspacePath } from "@/lib/workspace-paths";
 import { partCommand } from "@/components/command-palette-supply";
 import { usePartSearch } from "@/components/use-part-search";
 import { canOpenLibraryManager, canOpenSupply } from "@/lib/roles";

@@ -28,7 +28,7 @@ import { followNumber } from "@/features/supply/tracking-api";
 import { partCommand, projectSupplyCommand, supplyCommands, supplyPartPath, trackCommand } from "@/components/command-palette-supply";
 import { usePartSearch } from "@/components/use-part-search";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { fetchJson } from "@/lib/api";
+import { useWorkspaceProjects } from "@/hooks/use-workspace-data";
 import { openHelpDialog, type HelpDialog } from "@/lib/help-dialogs";
 import {
   getPaletteCommands,
@@ -38,8 +38,10 @@ import {
 import { canOpenLibraryManager, canOpenSupply } from "@/lib/roles";
 import { shortcutKeys } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { componentWorkspacePath } from "@/lib/workspace-paths";
 import type { User } from "@/types/auth";
-import type { Project } from "@/types/project";
+
+export { componentWorkspacePath };
 
 interface CommandPaletteProps {
   open: boolean;
@@ -47,10 +49,6 @@ interface CommandPaletteProps {
   user: User | null;
   onShowShortcuts: () => void;
   onLogout: () => void;
-}
-
-interface BootstrapResponse {
-  projects: Project[];
 }
 
 const LIBRARY_VIEWS = [
@@ -81,31 +79,13 @@ export const PALETTE_SEARCH_OPTIONS = {
 };
 
 /**
- * Deep link to a component's full workspace.
- *
- * The component workspace is not a route of its own: the workspace shell reads
- * `component` from the query string and renders it in place of the section. So
- * a link from anywhere in the app — including a project page — goes to the
- * workspace root with the component named.
- */
-export function componentWorkspacePath(componentId: string): string {
-  const params = new URLSearchParams({
-    section: "library-manager",
-    libraryView: "catalog",
-    component: componentId,
-    componentTab: "overview",
-  });
-  return `/?${params.toString()}`;
-}
-
-/**
  * ⌘K palette.
  *
  * It offers four kinds of entry: navigation that is always valid, the project
- * list (fetched the first time the palette opens rather than at app start, so
- * it costs nothing for users who never press ⌘K), live component search against
- * the catalog, and whatever the mounted screen has published to the command
- * registry.
+ * list (shared with the workspace bootstrap cache so it costs nothing when the
+ * workspace already loaded, and nothing at all for users who never press ⌘K),
+ * live component search against the catalog, and whatever the mounted screen
+ * has published to the command registry.
  */
 // Rows carry their group heading with them so grouping survives ranked search
 // results, where a group's entries are no longer contiguous by construction.
@@ -122,24 +102,11 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [rawActiveIndex, setActiveIndex] = useState(0);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const projectsLoadedRef = useRef(false);
+  const projects = useWorkspaceProjects(user, open);
   const listRef = useRef<HTMLDivElement>(null);
 
   const screenCommands = useSyncExternalStore(subscribeToPaletteCommands, getPaletteCommands);
   const canSearchCatalog = canOpenLibraryManager(user?.role);
-
-  useEffect(() => {
-    if (!open || projectsLoadedRef.current) return;
-    projectsLoadedRef.current = true;
-    void fetchJson<BootstrapResponse>("/api/workspace/bootstrap", undefined, "Failed to load projects")
-      .then((data) => setProjects(data.projects ?? []))
-      // A palette without the project list is still useful, so a failure here
-      // stays silent rather than throwing a toast at someone who just pressed ⌘K.
-      .catch(() => {
-        projectsLoadedRef.current = false;
-      });
-  }, [open]);
 
   /**
    * Part search runs on the server: the catalog and the supply data are far too big to hold in the browser, and

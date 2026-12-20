@@ -45,7 +45,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible, em
     canMutate: boolean;
     visible: boolean;
 }) {
-    const { bundleUrl, pending, build } = useBoardBundle(projectId, commit);
+    const { bundleUrl, pending, build } = useBoardBundle(projectId, commit, visible);
     const [viewer, setViewer] = useState<PrismSemanticViewerElement | null>(null);
     const ready = useViewerReady(viewer);
     const [shown, setShown] = useState<Shown | null>(null);

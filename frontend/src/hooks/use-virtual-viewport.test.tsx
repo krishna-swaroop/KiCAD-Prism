@@ -28,8 +28,14 @@ function scroll(node: HTMLElement, scrollTop: number) {
   node.dispatchEvent(new Event("scroll", { bubbles: true }));
 }
 
+function flushFrame(): Promise<void> {
+  return act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+}
+
 describe("useVirtualViewport", () => {
-  it("keeps tracking the offset when several scroll events batch into one render", () => {
+  it("keeps tracking the offset when several scroll events batch into one render", async () => {
     render(<Probe />);
     const node = screen.getByTestId("viewport");
 
@@ -45,21 +51,57 @@ describe("useVirtualViewport", () => {
       });
     }).not.toThrow();
 
+    await flushFrame();
     expect(screen.getByTestId("scroll-top")).toHaveTextContent("240");
   });
 
-  it("tracks the offset across separate scroll events", () => {
+  it("tracks the offset across separate scroll events", async () => {
     render(<Probe />);
     const node = screen.getByTestId("viewport");
 
     act(() => scroll(node, 64));
+    await flushFrame();
     expect(screen.getByTestId("scroll-top")).toHaveTextContent("64");
 
     act(() => scroll(node, 512));
+    await flushFrame();
     expect(screen.getByTestId("scroll-top")).toHaveTextContent("512");
   });
 
-  it("returns the container to the top when resetScroll is called", () => {
+  it("coalesces same-frame scrolls and deduplicates sub-row offsets when rowHeight is set", async () => {
+    let renders = 0;
+    function RowQuantizedProbe() {
+      renders += 1;
+      const viewport = useVirtualViewport({ rowHeight: 64 });
+      return (
+        <div ref={viewport.viewportRef} onScroll={viewport.onScroll} data-testid="viewport">
+          <span data-testid="scroll-top">{viewport.scrollTop}</span>
+        </div>
+      );
+    }
+
+    render(<RowQuantizedProbe />);
+    const node = screen.getByTestId("viewport");
+    const baseline = renders;
+
+    // Scrolling within row 0 (0..63) should cause zero React re-renders.
+    act(() => {
+      scroll(node, 10);
+      scroll(node, 32);
+      scroll(node, 60);
+    });
+    await flushFrame();
+    expect(screen.getByTestId("scroll-top")).toHaveTextContent("0");
+    expect(renders).toBe(baseline);
+
+    // Crossing into row 1 triggers a single quantized render.
+    act(() => scroll(node, 80));
+    await flushFrame();
+    expect(screen.getByTestId("scroll-top")).toHaveTextContent("64");
+    expect(renders).toBe(baseline + 1);
+  });
+
+  it("returns the container to the top when resetScroll is called", async () => {
     let reset = () => {};
     function ResetProbe() {
       const viewport = useVirtualViewport();
@@ -75,6 +117,7 @@ describe("useVirtualViewport", () => {
     const node = screen.getByTestId("viewport");
 
     act(() => scroll(node, 800));
+    await flushFrame();
     expect(screen.getByTestId("scroll-top")).toHaveTextContent("800");
 
     act(() => reset());

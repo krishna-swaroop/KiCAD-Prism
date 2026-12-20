@@ -1,42 +1,42 @@
-import { useRef, useState } from "react";
-import type { RichComposerHandle, RichComposerState } from "./rich-composer";
-
-const EMPTY: RichComposerState = { markdown: "", uploading: false };
+import { useCallback, useRef, useState } from "react";
+import type { RichComposerHandle } from "./rich-composer";
 
 /**
- * A thread's reply box: whether it is open, the draft it holds, and the
- * Markdown it opens with. `quote` appends to an open box or opens one seeded
- * with the quote, so every message's "Quote in reply" lands in the same place.
+ * A thread's reply box visibility and quote seed. Draft text stays inside the
+ * composer child component so keystrokes never re-render the surrounding thread
+ * or comment list.
  */
 export function useReplyBox() {
-    const [open, setOpen] = useState(false);
-    const [seed, setSeed] = useState<string | undefined>(undefined);
-    const [draft, setDraft] = useState<RichComposerState>(EMPTY);
+    const [box, setBox] = useState<{ open: boolean; seed: string | undefined }>({
+        open: false,
+        seed: undefined,
+    });
     const ref = useRef<RichComposerHandle>(null);
 
-    const openWith = (markdown?: string) => {
-        setDraft(EMPTY);
-        setSeed(markdown);
-        setOpen(true);
-    };
-    const close = () => {
-        setOpen(false);
-        setSeed(undefined);
-        setDraft(EMPTY);
-    };
+    const openWith = useCallback((markdown?: string) => {
+        setBox({ open: true, seed: markdown });
+    }, []);
+    const close = useCallback(() => {
+        setBox({ open: false, seed: undefined });
+    }, []);
+    const toggle = useCallback(() => {
+        setBox((current) => ({ open: !current.open, seed: undefined }));
+    }, []);
+    const quote = useCallback((markdown: string) => {
+        if (ref.current) {
+            ref.current.insertMarkdown(markdown);
+        } else {
+            setBox({ open: true, seed: markdown });
+        }
+    }, []);
 
     return {
-        open,
-        seed,
-        draft,
-        setDraft,
+        open: box.open,
+        seed: box.seed,
         ref,
         openWith,
         close,
-        toggle: () => (open ? close() : openWith()),
-        quote: (markdown: string) => {
-            if (open && ref.current) ref.current.insertMarkdown(markdown);
-            else openWith(markdown);
-        },
+        toggle,
+        quote,
     };
 }

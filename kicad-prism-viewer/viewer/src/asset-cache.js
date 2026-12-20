@@ -178,7 +178,10 @@ export class AssetCache {
     } else {
       this.stats.bypassed += 1;
     }
-    const response = await fetch(url, { cache: "no-store", signal });
+    // Fall back to the browser's HTTP cache when OPFS is unavailable (e.g.
+    // Safari without createWritable) or on an OPFS miss; immutable bundle URLs
+    // carry content fingerprints and a `?viewer=` key.
+    const response = await fetch(url, { cache: "default", signal });
     if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
     const bytes = await response.arrayBuffer();
     const expected = Number(response.headers.get("content-length") || 0);

@@ -92,11 +92,13 @@ test("prune spares unlisted files inside the grace period and removes older ones
   assert.deepEqual(planUnlisted(files, listed, now, 0).sort(), ["a_fresh", "a_old", "a_undated"]);
 });
 
-test("without OPFS the cache passes through to the network", async () => {
+test("without OPFS the cache passes through to the network with default HTTP caching", async () => {
   const realFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => {
+  let lastInit = null;
+  globalThis.fetch = async (_url, init) => {
     calls += 1;
+    lastInit = init;
     return new Response(JSON.stringify({ schema: "x" }), { status: 200 });
   };
   try {
@@ -104,6 +106,7 @@ test("without OPFS the cache passes through to the network", async () => {
     assert.equal(await cache.ready, null);
     assert.equal(cache.enabled, false);
     assert.deepEqual(await cache.fetchJson(`${ASSET}/bundle.json`), { schema: "x" });
+    assert.equal(lastInit?.cache, "default");
     assert.equal(await cache.peekJson(`${ASSET}/bundle.json`), null);
     assert.equal(calls, 1);
     assert.equal(cache.summary().misses + cache.summary().bypassed, 1);

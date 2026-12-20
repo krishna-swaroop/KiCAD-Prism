@@ -82,7 +82,7 @@ export function ProjectCard({
                 <div className="flex items-center gap-3 p-3">
                     <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden">
                         {thumbnailUrl ? (
-                            <img src={thumbnailUrl} alt={displayName} className="w-full h-full object-cover" />
+                            <img src={thumbnailUrl} alt={displayName} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                         ) : (
                             <Box className="h-6 w-6 opacity-20" />
                         )}
@@ -112,6 +112,8 @@ export function ProjectCard({
                     <img
                         src={thumbnailUrl}
                         alt={displayName}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                 ) : (

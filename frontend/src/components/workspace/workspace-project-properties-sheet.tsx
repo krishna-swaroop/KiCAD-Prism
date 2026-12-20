@@ -401,6 +401,8 @@ export function WorkspaceProjectPropertiesSheet({
                     <img
                       src={activeProject.thumbnail_url}
                       alt={displayName}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (

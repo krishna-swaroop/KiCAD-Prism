@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useState, type RefObject } from "react";
 import {
     CheckCircle,
     ChevronDown,
@@ -25,8 +25,14 @@ import type { EcadCommentAnchorResolution } from "@/types/ecad-viewer";
 import { SnipGallery } from "@/features/rich-comments/snip-gallery";
 import { ThreadMessage } from "@/features/rich-comments/thread-message";
 import { useUnreadThreads } from "@/features/rich-comments/unread";
-import { RichComposer } from "@/features/rich-comments/rich-composer";
+import {
+    RichComposer,
+    type RichComposerHandle,
+    type RichComposerState,
+} from "@/features/rich-comments/rich-composer";
 import { useReplyBox } from "@/features/rich-comments/use-reply-box";
+
+const EMPTY_DRAFT: RichComposerState = { markdown: "", uploading: false };
 
 interface CommentPanelProps {
     projectId: string;
@@ -66,10 +72,10 @@ export function CommentPanel({
     const [filter, setFilter] = useState<"ALL" | "OPEN" | "RESOLVED">("ALL");
     const [view, setView] = useState<"threads" | "snips">("threads");
     const { isUnread, markSeen } = useUnreadThreads(projectId);
-    const openThread = (comment: Comment) => {
+    const openThread = useCallback((comment: Comment) => {
         markSeen(comment);
         onCommentClick(comment);
-    };
+    }, [markSeen, onCommentClick]);
 
     const filteredComments = comments.filter((c) => {
         if (filter === "ALL") return true;
@@ -163,11 +169,11 @@ export function CommentPanel({
                                                 comment={comment}
                                                 highlighted={highlightedId === comment.id}
                                                 unread={isUnread(comment)}
-                                                onSeen={() => markSeen(comment)}
+                                                onSeen={markSeen}
                                                 onResolve={onResolve}
                                                 onReply={onReply}
                                                 onDelete={onDelete}
-                                                onClick={() => openThread(comment)}
+                                                onClick={openThread}
                                                 canModify={canModify}
                                                 anchorStatus={anchorStatuses[comment.id]}
                                                 onReattach={onReattach}
@@ -187,7 +193,7 @@ export function CommentPanel({
     );
 }
 
-function PanelCommentCard({
+const PanelCommentCard = memo(function PanelCommentCard({
     projectId,
     comment,
     highlighted,
@@ -208,11 +214,11 @@ function PanelCommentCard({
     comment: Comment;
     highlighted: boolean;
     unread: boolean;
-    onSeen: () => void;
+    onSeen: (comment: Comment) => void;
     onResolve: (id: string, resolved: boolean) => void;
     onReply: (id: string, content: string) => Promise<void>;
     onDelete: (id: string) => Promise<void>;
-    onClick: () => void;
+    onClick: (comment: Comment) => void;
     canModify: boolean;
     anchorStatus?: EcadCommentAnchorResolution;
     onReattach?: (comment: Comment) => Promise<void>;
@@ -221,10 +227,8 @@ function PanelCommentCard({
     onShareReply?: (commentId: string, replyId: string) => Promise<void>;
 }) {
     const replyBox = useReplyBox();
-    const [isSubmitting, setIsSubmitting] = useState(false);
     const [expanded, setExpanded] = useState(true);
     const [confirmDelete, setConfirmDelete] = useState(false);
-    const canSendReply = Boolean(replyBox.draft.markdown) && !replyBox.draft.uploading && !isSubmitting;
     const isResolved = comment.status === "RESOLVED";
     const anchorIssue = comment.anchorResolution?.state === "unresolved"
         ? ({
@@ -238,23 +242,12 @@ function PanelCommentCard({
     const creationUrl = creationCommit ? new URL(window.location.href) : null;
     creationUrl?.searchParams.set("commit", creationCommit ?? "");
 
-    const handleReply = async () => {
-        if (!canSendReply) return;
-        setIsSubmitting(true);
-        try {
-            await onReply(comment.id, replyBox.draft.markdown);
-            replyBox.close();
-            onSeen();
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
     const canInteract = canModify && comment.permissions?.canReply !== false;
-    const quote = (markdown: string) => {
+    const { quote: quoteInReply } = replyBox;
+    const quote = useCallback((markdown: string) => {
         setExpanded(true);
-        replyBox.quote(markdown);
-    };
+        quoteInReply(markdown);
+    }, [quoteInReply]);
 
     return (
         <div
@@ -265,7 +258,7 @@ function PanelCommentCard({
             <button
                 type="button"
                 className="block w-full cursor-pointer rounded-t-lg p-3 pb-0 text-left hover:bg-muted/50"
-                onClick={onClick}
+                onClick={() => onClick(comment)}
                 aria-label={`Open comment from ${comment.author}`}
             >
                 <div className="mb-2 flex items-start justify-between">
@@ -439,35 +432,15 @@ function PanelCommentCard({
                     )}
 
                     {replyBox.open && canModify && (
-                        <div className="mt-2 flex items-end gap-2 pt-2">
-                            <div className="min-w-0 flex-1 space-y-1 text-xs font-medium">
-                                <span>Reply</span>
-                                {/* Revealing the reply box is a deliberate request to type in it. */}
-                                <RichComposer
-                                    ref={replyBox.ref}
-                                    projectId={projectId}
-                                    ariaLabel="Reply"
-                                    autoFocus
-                                    placeholder="Write a reply..."
-                                    initialMarkdown={replyBox.seed}
-                                    onChange={replyBox.setDraft}
-                                    onSubmit={() => void handleReply()}
-                                    onCancel={replyBox.close}
-                                    disabled={isSubmitting}
-                                    minHeightClassName="min-h-16"
-                                    className="font-normal"
-                                />
-                            </div>
-                            <Button
-                                size="icon"
-                                className="mb-0.5 h-8 w-8"
-                                disabled={!canSendReply}
-                                onClick={() => void handleReply()}
-                                aria-label="Send reply"
-                            >
-                                <Send className="h-4 w-4" />
-                            </Button>
-                        </div>
+                        <PanelReplyComposer
+                            composerRef={replyBox.ref}
+                            projectId={projectId}
+                            comment={comment}
+                            seed={replyBox.seed}
+                            onReply={onReply}
+                            onSeen={onSeen}
+                            onClose={replyBox.close}
+                        />
                     )}
                 </div>
             )}
@@ -483,6 +456,73 @@ function PanelCommentCard({
                     void onDelete(comment.id);
                 }}
             />
+        </div>
+    );
+});
+
+/** Isolated reply composer so keystrokes never re-render the parent thread card. */
+function PanelReplyComposer({
+    composerRef,
+    projectId,
+    comment,
+    seed,
+    onReply,
+    onSeen,
+    onClose,
+}: {
+    composerRef: RefObject<RichComposerHandle>;
+    projectId: string;
+    comment: Comment;
+    seed?: string;
+    onReply: (id: string, content: string) => Promise<void>;
+    onSeen: (comment: Comment) => void;
+    onClose: () => void;
+}) {
+    const [draft, setDraft] = useState<RichComposerState>(EMPTY_DRAFT);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const canSendReply = Boolean(draft.markdown) && !draft.uploading && !isSubmitting;
+
+    const handleReply = async () => {
+        if (!canSendReply) return;
+        setIsSubmitting(true);
+        try {
+            await onReply(comment.id, draft.markdown);
+            onClose();
+            onSeen(comment);
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    return (
+        <div className="mt-2 flex items-end gap-2 pt-2">
+            <div className="min-w-0 flex-1 space-y-1 text-xs font-medium">
+                <span>Reply</span>
+                {/* Revealing the reply box is a deliberate request to type in it. */}
+                <RichComposer
+                    ref={composerRef}
+                    projectId={projectId}
+                    ariaLabel="Reply"
+                    autoFocus
+                    placeholder="Write a reply..."
+                    initialMarkdown={seed}
+                    onChange={setDraft}
+                    onSubmit={() => void handleReply()}
+                    onCancel={onClose}
+                    disabled={isSubmitting}
+                    minHeightClassName="min-h-16"
+                    className="font-normal"
+                />
+            </div>
+            <Button
+                size="icon"
+                className="mb-0.5 h-8 w-8"
+                disabled={!canSendReply}
+                onClick={() => void handleReply()}
+                aria-label="Send reply"
+            >
+                <Send className="h-4 w-4" />
+            </Button>
         </div>
     );
 }
