@@ -38,10 +38,40 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from app.core import errors
 from app.services.kicad_tools import KicadTool, ToolError, ToolTimeout, kicad_cli
 
 logger = logging.getLogger(__name__)
 _NATIVE_FABRICATION_TIMEOUT_SECONDS = 120.0
+
+
+class FabricationLimitError(errors.DomainError):
+    """The native fabrication engine refused a package due to resource or time limits."""
+
+    status_code = 413
+    code = "fabrication_limit_exceeded"
+    default_detail = "Fabrication package exceeded processing limits"
+
+
+def bounded_native_failure(error: Any) -> Optional[FabricationLimitError]:
+    """Return a bounded domain error when ``prism-kicad`` hit a resource limit or timeout."""
+
+    exit_code = getattr(error, "exit_code", None)
+    payload = getattr(error, "error", None) or {}
+    category = str(payload.get("category") or "")
+    if exit_code == 4 or category == "resource-limit":
+        return FabricationLimitError(
+            "Fabrication package exceeded processing resource limits",
+            status_code=413,
+            code="fabrication_limit_exceeded",
+        )
+    if exit_code == 5 or category == "timeout":
+        return FabricationLimitError(
+            "Fabrication package processing timed out",
+            status_code=504,
+            code="fabrication_timeout",
+        )
+    return None
 
 
 def _bundle_cli():
@@ -1463,6 +1493,9 @@ def _compare_directories_native(
     except bundle_cli.CliUnavailable:
         return None
     except bundle_cli.CliFailure as error:
+        bounded = bounded_native_failure(error)
+        if bounded is not None:
+            raise bounded from error
         logger.warning("prism-kicad fabrication compare failed, falling back to Python: %s", error)
         return None
     return done.document

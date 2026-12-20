@@ -6,4 +6,4 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 cargo test --locked -p prism-kicad-core --lib board_materialization
 cargo test --locked -p prism-kicad-core --test board_materialization
-cargo test --locked -p prism-kicad-materialization-pack -p prism-kicad-wasm -p prism-bundle -p prism-projections -p prism-kicad-cli
+cargo test --locked -p prism-kicad-materialization-pack -p prism-kicad-wasm -p prism-bundle -p prism-projections -p prism-gerber -p prism-kicad-cli

@@ -373,3 +373,141 @@ fn compare_and_view_directories_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn huge_step_and_repeat_is_bounded_with_warning() {
+    let huge_sr = parse_gerber(&default_gerber(
+        "%SRX100000Y100000I1.0J1.0*%\nX001000000Y002000000D03*\n%SR*%\n",
+    ))
+    .unwrap();
+    assert_eq!(huge_sr.ops.len(), 1);
+    assert!(
+        huge_sr
+            .warnings
+            .iter()
+            .any(|w| w.contains("step-and-repeat"))
+    );
+
+    let overflow_sr = parse_gerber(&default_gerber(
+        "%SRX4294967295Y2I1.0J1.0*%\nX001000000Y002000000D03*\n%SR*%\n",
+    ))
+    .unwrap();
+    assert_eq!(overflow_sr.ops.len(), 1);
+    assert!(
+        overflow_sr
+            .warnings
+            .iter()
+            .any(|w| w.contains("step-and-repeat"))
+    );
+}
+
+#[test]
+fn huge_macro_variable_index_is_rejected_without_oom() {
+    let doc = gerber_doc(
+        "%AMEvil*\n$999999999=1.0*\n1,1,0.5,0,0*%\n%ADD10Evil,1.0*%\n",
+        "X001000000Y001000000D03*\n",
+    );
+    let layer = parse_gerber(&doc).unwrap();
+    let ap = layer.apertures.values().next().unwrap();
+    assert!(ap.approximate);
+    assert!(!layer.warnings.is_empty());
+}
+
+#[test]
+fn oversized_diff_box_completes_without_grid_dos() {
+    let huge_trace = parse_gerber(&default_gerber(
+        "X0Y0D02*\nX9999999999999Y9999999999999D01*\n",
+    ))
+    .unwrap();
+    let empty = parse_gerber(&default_gerber("")).unwrap();
+    let regions = diff_layer(&empty, &huge_trace);
+    assert_eq!(regions.len(), 1);
+    assert!(regions[0].width > 1_000_000.0);
+}
+
+#[test]
+fn g74_zero_length_arc_in_region_does_not_expand_to_full_circle() {
+    let layer = parse_gerber(&default_gerber(
+        "G74*\nG36*\n\
+         X000000000Y000000000D02*\n\
+         X010000000Y000000000D01*\n\
+         G03X010000000Y000000000I005000000J0D01*\n\
+         G01X010000000Y010000000D01*\n\
+         X000000000Y010000000D01*\n\
+         G37*\n",
+    ))
+    .unwrap();
+    assert_eq!(layer.ops.len(), 1);
+    // Only the 4 distinct rectangle vertices — no 49-vertex 360-degree circle injected.
+    assert_eq!(layer.ops[0].points.len(), 4);
+}
+
+#[test]
+fn non_finite_floats_are_sanitized_in_gerber_and_excellon() {
+    let g = parse_gerber(&gerber_doc(
+        "%ADD10C,NaNXinf*%\n",
+        "%SRX2Y1IinfJNaN*%\nX001000000Y001000000D03*\n%SR*%\n",
+    ))
+    .unwrap();
+    let ap = g.apertures.values().next().unwrap();
+    assert!(ap.params.iter().all(|v| v.is_finite()));
+    assert_eq!(ap.params, vec![0.0, 0.0]);
+
+    let drl = parse_excellon(&excellon_doc("METRIC", "T1C0.300\n", "T1\nX10.0Y-20.0\n"));
+    assert_eq!(drl.ops.len(), 1);
+}
+
+#[test]
+fn excellon_g05_inline_m71_explicit_format_and_body_tool_def() {
+    // 1) G05X10.0Y-20.0 must NOT be misread as G0 rapid move; it drills a hit.
+    // 2) ;FILE_FORMAT=3:4 followed by M71 preserves 3:4 format (X0100000 -> 10.0 mm).
+    // 3) Inline body tool definition T02C0.800 registers & selects tool 2.
+    let drl = parse_excellon(
+        "M48\n\
+         ;FILE_FORMAT=3:4\n\
+         FMAT,2\n\
+         METRIC,TZ\n\
+         T1C0.300\n\
+         %\n\
+         G90\n\
+         M71\n\
+         T1\n\
+         G05X0100000Y-0200000\n\
+         T02C0.800\n\
+         X0150000Y-0250000\n\
+         M30\n",
+    );
+    assert_eq!(drl.ops.len(), 2);
+    assert_eq!(drl.ops[0].kind, OpKind::Flash);
+    assert_eq!(drl.ops[0].points, vec![QPoint::from_mm(10.0, -20.0)]);
+    assert_eq!(drl.ops[1].kind, OpKind::Flash);
+    assert_eq!(drl.ops[1].points, vec![QPoint::from_mm(15.0, -25.0)]);
+    let ap2 = drl.apertures.get(drl.ops[1].aperture.as_ref()).unwrap();
+    assert!((ap2.params[0] - 0.8).abs() < 1e-6);
+}
+
+#[test]
+fn clear_polarity_holed_aperture_does_not_invert_hole_to_dark_and_colours_sanitized() {
+    let layer = parse_gerber(&gerber_doc(
+        "%ADD10C,2.0X1.0*%\n",
+        "%LPD*%\nX005000000Y-005000000D03*\n%LPC*%\nX010000000Y-005000000D03*\n",
+    ))
+    .unwrap();
+    let svg = render_compare_svg(&layer, (0.0, 0.0, 20.0, 20.0), "#3fb950", "#0b0f14");
+    // Dark flash at (5,5) draws dark outer (r=1) + clear hole (r=0.5).
+    assert!(svg.contains("<circle cx=\"5\" cy=\"5\" r=\"1\" fill=\"#3fb950\"/>"));
+    assert!(svg.contains("<circle cx=\"5\" cy=\"5\" r=\"0.5\" fill=\"#0b0f14\"/>"));
+    // Clear flash at (10,5) draws clear outer (r=1) and must NOT invert hole back to dark (#3fb950).
+    assert!(svg.contains("<circle cx=\"10\" cy=\"5\" r=\"1\" fill=\"#0b0f14\"/>"));
+    assert!(!svg.contains("<circle cx=\"10\" cy=\"5\" r=\"0.5\" fill=\"#3fb950\"/>"));
+
+    // Malformed colour strings cannot inject SVG attributes.
+    let safe_svg = render_view_svg(
+        &layer,
+        (0.0, 0.0, 20.0, 20.0),
+        "\" onclick=\"alert(1)",
+        false,
+    );
+    assert!(!safe_svg.contains("onclick"));
+    assert!(safe_svg.contains("#afafaf"));
+}

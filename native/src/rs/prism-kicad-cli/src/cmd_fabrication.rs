@@ -60,10 +60,7 @@ fn require_directory(path: &Path, argument: &'static str) -> Outcome<()> {
     } else {
         Err(Failure::input(
             "input-not-found",
-            format!(
-                "--{argument} is not an existing directory: {}",
-                path.display()
-            ),
+            format!("--{argument} is not an existing directory"),
         )
         .argument(argument))
     }

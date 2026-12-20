@@ -53,6 +53,7 @@ struct ExcellonState {
     scale: f64,
     int_digits: u32,
     dec_digits: u32,
+    has_explicit_format: bool,
     zero_mode: ZeroSuppression,
     tools: HashMap<u32, Arc<str>>,
     empty_tool: Arc<str>,
@@ -72,6 +73,7 @@ impl Default for ExcellonState {
             scale: 1.0,
             int_digits: 3,
             dec_digits: 3,
+            has_explicit_format: false,
             zero_mode: ZeroSuppression::KeepTrailing,
             tools: HashMap::new(),
             current_tool: Arc::clone(&empty),
@@ -97,6 +99,7 @@ impl ExcellonState {
             if let Some((i, d)) = parse_colon_format(rest) {
                 self.int_digits = i;
                 self.dec_digits = d;
+                self.has_explicit_format = true;
             }
         }
     }
@@ -109,15 +112,21 @@ impl ExcellonState {
                 return true;
             }
             "M71" => {
+                let unit_changed = (self.scale - 1.0).abs() > f64::EPSILON;
                 self.scale = 1.0;
-                self.int_digits = 3;
-                self.dec_digits = 3;
+                if !self.has_explicit_format && unit_changed {
+                    self.int_digits = 3;
+                    self.dec_digits = 3;
+                }
                 return true;
             }
             "M72" => {
+                let unit_changed = (self.scale - 25.4).abs() > f64::EPSILON;
                 self.scale = 25.4;
-                self.int_digits = 2;
-                self.dec_digits = 4;
+                if !self.has_explicit_format && unit_changed {
+                    self.int_digits = 2;
+                    self.dec_digits = 4;
+                }
                 return true;
             }
             "G91" => {
@@ -143,8 +152,10 @@ impl ExcellonState {
         if line.starts_with("METRIC") || line.starts_with("INCH") {
             let is_inch = line.starts_with("INCH");
             self.scale = if is_inch { 25.4 } else { 1.0 };
-            self.int_digits = if is_inch { 2 } else { 3 };
-            self.dec_digits = if is_inch { 4 } else { 3 };
+            if !self.has_explicit_format {
+                self.int_digits = if is_inch { 2 } else { 3 };
+                self.dec_digits = if is_inch { 4 } else { 3 };
+            }
             for part in line.split(',').skip(1) {
                 let tok = part.trim();
                 if tok.eq_ignore_ascii_case("LZ") {
@@ -154,6 +165,7 @@ impl ExcellonState {
                 } else if let Some((i, d)) = parse_zero_template(tok) {
                     self.int_digits = i;
                     self.dec_digits = d;
+                    self.has_explicit_format = true;
                 }
             }
             return true;
@@ -161,11 +173,12 @@ impl ExcellonState {
         false
     }
 
-    fn parse_tool_definition(&mut self, line: &str, layer: &mut GerberLayer) {
-        let Some((code, diameter)) = match_tool_def(line) else {
-            return;
-        };
+    fn parse_tool_definition(&mut self, line: &str, layer: &mut GerberLayer) -> Option<Arc<str>> {
+        let (code, diameter) = match_tool_def(line)?;
         let size = diameter * self.scale;
+        if !size.is_finite() {
+            return None;
+        }
         let function = if self.pending_function.is_empty() {
             "Drill".to_owned()
         } else {
@@ -184,10 +197,15 @@ impl ExcellonState {
         };
         let key_arc: Arc<str> = Arc::from(key.as_str());
         layer.apertures.insert(key, aperture);
-        self.tools.insert(code, key_arc);
+        self.tools.insert(code, Arc::clone(&key_arc));
+        Some(key_arc)
     }
 
     fn parse_body_line(&mut self, line: &str, layer: &mut GerberLayer) {
+        if let Some(key_arc) = self.parse_tool_definition(line, layer) {
+            self.current_tool = key_arc;
+            return;
+        }
         if let Some(digits) = line.strip_prefix('T')
             && !digits.is_empty()
             && digits.bytes().all(|b| b.is_ascii_digit())
@@ -199,7 +217,10 @@ impl ExcellonState {
                 .map_or_else(|| Arc::clone(&self.empty_tool), Arc::clone);
             return;
         }
-        let (is_rapid_move, body) = strip_motion_prefix(line);
+        let (is_rapid_move, cleared_routing, body) = strip_motion_prefix(line);
+        if cleared_routing {
+            self.routing = false;
+        }
         let (head, slot) = match body.split_once("G85") {
             Some((h, s)) => (h, Some(s)),
             None => (body, None),
@@ -274,25 +295,21 @@ impl ExcellonState {
     }
 }
 
+fn parse_bounded_u32(text: &str) -> Option<u32> {
+    let mut acc: Option<u32> = None;
+    for b in text.bytes().take_while(u8::is_ascii_digit) {
+        acc = Some(
+            acc.unwrap_or(0)
+                .checked_mul(10)?
+                .checked_add(u32::from(b - b'0'))?,
+        );
+    }
+    acc.map(|v| v.min(9))
+}
+
 fn parse_colon_format(text: &str) -> Option<(u32, u32)> {
     let (left, right) = text.split_once(':')?;
-    let i: u32 = left
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .fold(None, |acc, b| {
-            Some(acc.unwrap_or(0) * 10 + u32::from(b - b'0'))
-        })?;
-    let d: u32 = right
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .fold(None, |acc, b| {
-            Some(acc.unwrap_or(0) * 10 + u32::from(b - b'0'))
-        })?;
-    Some((i, d))
+    Some((parse_bounded_u32(left)?, parse_bounded_u32(right)?))
 }
 
 fn parse_zero_template(tok: &str) -> Option<(u32, u32)> {
@@ -302,7 +319,7 @@ fn parse_zero_template(tok: &str) -> Option<(u32, u32)> {
         && left.bytes().all(|b| b == b'0')
         && right.bytes().all(|b| b == b'0')
     {
-        Some((left.len() as u32, right.len() as u32))
+        Some(((left.len() as u32).min(9), (right.len() as u32).min(9)))
     } else {
         None
     }
@@ -336,7 +353,10 @@ fn match_tool_def(line: &str) -> Option<(u32, f64)> {
         }
         saw_param = true;
         if tag == b'C' && diameter.is_none() {
-            diameter = rest[val_start..pos].parse::<f64>().ok();
+            diameter = rest[val_start..pos]
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite());
         }
     }
     if saw_param {
@@ -346,21 +366,26 @@ fn match_tool_def(line: &str) -> Option<(u32, f64)> {
     }
 }
 
-/// Strip leading `G00`/`G01`/`G0`/`G1`; returns `(is_rapid_move, remainder)`.
-fn strip_motion_prefix(line: &str) -> (bool, &str) {
-    if let Some(rest) = line.strip_prefix("G00") {
-        return (true, rest);
+/// Strip leading `G00`/`G01`/`G05`/`G0`/`G1` (requiring next byte is not an ASCII digit).
+/// Returns `(is_rapid_move, cleared_routing, remainder)`.
+fn strip_motion_prefix(line: &str) -> (bool, bool, &str) {
+    let not_digit = |rest: &str| !rest.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    if let Some(rest) = line.strip_prefix("G00").filter(|r| not_digit(r)) {
+        return (true, false, rest);
     }
-    if let Some(rest) = line.strip_prefix("G01") {
-        return (false, rest);
+    if let Some(rest) = line.strip_prefix("G01").filter(|r| not_digit(r)) {
+        return (false, false, rest);
     }
-    if let Some(rest) = line.strip_prefix("G0") {
-        return (true, rest);
+    if let Some(rest) = line.strip_prefix("G05").filter(|r| not_digit(r)) {
+        return (false, true, rest);
     }
-    if let Some(rest) = line.strip_prefix("G1") {
-        return (false, rest);
+    if let Some(rest) = line.strip_prefix("G0").filter(|r| not_digit(r)) {
+        return (true, false, rest);
     }
-    (false, line)
+    if let Some(rest) = line.strip_prefix("G1").filter(|r| not_digit(r)) {
+        return (false, false, rest);
+    }
+    (false, false, line)
 }
 
 fn read_excellon_token(text: &str, start: usize) -> Option<(&str, usize)> {
@@ -387,7 +412,13 @@ fn excellon_value(
     zero_mode: ZeroSuppression,
 ) -> f64 {
     if token.contains('.') {
-        return token.parse::<f64>().unwrap_or(0.0) * scale;
+        let val = token
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            * scale;
+        return if val.is_finite() { val } else { 0.0 };
     }
     let sign = if token.starts_with('-') { -1.0 } else { 1.0 };
     let digits = token.trim_start_matches(['+', '-']);
@@ -403,5 +434,6 @@ fn excellon_value(
             raw = raw.saturating_mul(10_i64.saturating_pow(missing));
         }
     }
-    sign * (raw as f64) / 10_f64.powi(dec_digits as i32) * scale
+    let val = sign * (raw as f64) / 10_f64.powi(dec_digits as i32) * scale;
+    if val.is_finite() { val } else { 0.0 }
 }

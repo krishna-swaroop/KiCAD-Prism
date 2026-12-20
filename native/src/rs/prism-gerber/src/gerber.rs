@@ -19,6 +19,8 @@ use crate::types::{
 const SCALE_MM: f64 = 1.0;
 const SCALE_IN: f64 = 25.4;
 const ARC_REGION_SEGMENT_RADIANS: f64 = PI / 24.0;
+const MAX_LAYER_OPS: usize = 2_000_000;
+const MAX_MACRO_VAR_INDEX: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Interpolation {
@@ -313,6 +315,10 @@ fn parse_aperture_def(text: &str) -> Option<(u32, &str, Option<&str>)> {
     Some((code, shape.trim(), raw_params))
 }
 
+fn parse_finite_f64(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 fn parse_aperture_params(raw_params: Option<&str>) -> Vec<f64> {
     let Some(raw) = raw_params else {
         return Vec::new();
@@ -323,7 +329,7 @@ fn parse_aperture_params(raw_params: Option<&str>) -> Vec<f64> {
             if t.is_empty() {
                 None
             } else {
-                Some(t.parse::<f64>().unwrap_or(0.0))
+                Some(parse_finite_f64(t).unwrap_or(0.0))
             }
         })
         .collect()
@@ -483,6 +489,10 @@ fn evaluate_macro_primitives(body: &str, args: &[f64]) -> (Vec<MacroPrimitive>, 
         }
         // Local variable definition inside macro body: `$4=$1/2` (RS-274X §4.5.4).
         if let Some((idx, expr)) = parse_macro_var_assign(trimmed) {
+            if idx > MAX_MACRO_VAR_INDEX {
+                approximate = true;
+                continue;
+            }
             if let Some(val) = macro_expr::evaluate(expr, &vars) {
                 if vars.len() < idx {
                     vars.resize(idx, 0.0);
@@ -604,6 +614,7 @@ struct StreamState {
     modal_op: Option<DrawOp>,
     step_repeat: StepRepeat,
     sr_buffer: Vec<GerberOp>,
+    ops_limit_warned: bool,
 }
 
 impl StreamState {
@@ -628,14 +639,27 @@ impl StreamState {
             modal_op: None,
             step_repeat: StepRepeat::default(),
             sr_buffer: Vec::new(),
+            ops_limit_warned: false,
         }
     }
 
     fn emit_op(&mut self, op: GerberOp, layer: &mut GerberLayer) {
         if self.step_repeat.is_active() {
-            self.sr_buffer.push(op);
-        } else {
+            if self.sr_buffer.len() < MAX_LAYER_OPS {
+                self.sr_buffer.push(op);
+            } else if !self.ops_limit_warned {
+                self.ops_limit_warned = true;
+                layer.warnings.push(format!(
+                    "layer exceeded maximum operation limit ({MAX_LAYER_OPS}) and was truncated"
+                ));
+            }
+        } else if layer.ops.len() < MAX_LAYER_OPS {
             layer.ops.push(op);
+        } else if !self.ops_limit_warned {
+            self.ops_limit_warned = true;
+            layer.warnings.push(format!(
+                "layer exceeded maximum operation limit ({MAX_LAYER_OPS}) and was truncated"
+            ));
         }
     }
 
@@ -647,9 +671,22 @@ impl StreamState {
         let buffered = std::mem::take(&mut self.sr_buffer);
         let nx = sr.nx.max(1);
         let ny = sr.ny.max(1);
-        layer
-            .ops
-            .reserve(buffered.len().saturating_mul((nx * ny) as usize));
+        let remaining = MAX_LAYER_OPS.saturating_sub(layer.ops.len());
+        let total = nx
+            .checked_mul(ny)
+            .and_then(|copies| usize::try_from(copies).ok())
+            .and_then(|copies| copies.checked_mul(buffered.len()));
+        if !sr.dx_mm.is_finite() || !sr.dy_mm.is_finite() || total.is_none_or(|t| t > remaining) {
+            layer.warnings.push(format!(
+                "step-and-repeat block exceeded maximum operation limit ({MAX_LAYER_OPS}) and was truncated"
+            ));
+            let take = buffered.len().min(remaining);
+            layer.ops.extend(buffered.into_iter().take(take));
+            return;
+        }
+        if let Some(reserve_count) = total {
+            layer.ops.reserve(reserve_count);
+        }
         for ix in 0..nx {
             let tx = crate::types::quantise_ticks(f64::from(ix) * sr.dx_mm);
             for iy in 0..ny {
@@ -948,6 +985,10 @@ impl StreamState {
                     } else {
                         Sweep::Ccw
                     };
+                    if self.quadrant == QuadrantMode::Single && point == self.cursor {
+                        self.cursor = point;
+                        return;
+                    }
                     let start = (self.cursor.x_mm(), self.cursor.y_mm());
                     let end = (point.x_mm(), point.y_mm());
                     let (ri, rj) = resolve_arc_offset(self.quadrant, start, end, (oi, oj), sweep);
@@ -1089,8 +1130,14 @@ fn parse_step_repeat(rest: &str, scale: f64) -> StepRepeat {
                 match tag {
                     b'X' => sr.nx = slice.parse::<u32>().unwrap_or(1).max(1),
                     b'Y' => sr.ny = slice.parse::<u32>().unwrap_or(1).max(1),
-                    b'I' => sr.dx_mm = slice.parse::<f64>().unwrap_or(0.0) * scale,
-                    b'J' => sr.dy_mm = slice.parse::<f64>().unwrap_or(0.0) * scale,
+                    b'I' => {
+                        let v = parse_finite_f64(slice).unwrap_or(0.0) * scale;
+                        sr.dx_mm = if v.is_finite() { v } else { 0.0 };
+                    }
+                    b'J' => {
+                        let v = parse_finite_f64(slice).unwrap_or(0.0) * scale;
+                        sr.dy_mm = if v.is_finite() { v } else { 0.0 };
+                    }
                     _ => {}
                 }
                 i = end;

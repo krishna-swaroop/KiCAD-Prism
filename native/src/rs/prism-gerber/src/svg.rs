@@ -34,6 +34,15 @@ struct RenderOptions<'a> {
     min_holes: bool,
 }
 
+/// Validate an SVG hex colour string (`#RGB`, `#RRGGBB`, or `#RRGGBBAA`),
+/// falling back to a neutral grey on malformed inputs to prevent XML injection.
+fn sanitize_colour(raw: &str) -> &str {
+    let b = raw.as_bytes();
+    let valid =
+        matches!(b.len(), 4 | 7 | 9) && b[0] == b'#' && b[1..].iter().all(u8::is_ascii_hexdigit);
+    if valid { raw } else { "#afafaf" }
+}
+
 /// Draw one parsed layer as SVG in KiCad board coordinates for Design Comparison.
 #[must_use]
 pub fn render_compare_svg(
@@ -42,6 +51,8 @@ pub fn render_compare_svg(
     colour: &str,
     background: &str,
 ) -> String {
+    let colour = sanitize_colour(colour);
+    let background = sanitize_colour(background);
     let mut out = String::with_capacity(layer.ops.len().saturating_mul(96) + 256);
     write_svg_open(&mut out, bounds);
     write_backdrop_rect(&mut out, bounds, background);
@@ -59,6 +70,7 @@ pub fn render_compare_svg(
 /// Draw one parsed layer as SVG for the Fabrication Viewer in a single streaming pass.
 #[must_use]
 pub fn render_view_svg(layer: &GerberLayer, bounds: Bounds, colour: &str, holes: bool) -> String {
+    let colour = sanitize_colour(colour);
     let needs_mask = layer_uses_clear(layer);
     let mut out = String::with_capacity(layer.ops.len().saturating_mul(112) + 2048);
     write_svg_open(&mut out, bounds);
@@ -249,10 +261,10 @@ fn write_ops(out: &mut String, layer: &GerberLayer, opts: RenderOptions<'_>) {
                     write_flash(
                         out,
                         aperture,
-                        pt.x_mm(),
-                        pt.y_mm(),
+                        (pt.x_mm(), pt.y_mm()),
                         dark,
                         clear,
+                        op.dark,
                         opts.min_holes,
                     );
                 }
@@ -284,12 +296,13 @@ fn write_ops(out: &mut String, layer: &GerberLayer, opts: RenderOptions<'_>) {
 fn write_flash(
     out: &mut String,
     aperture: Option<&Aperture>,
-    x: f64,
-    y: f64,
+    pos: (f64, f64),
     dark: &str,
     clear: &str,
+    op_dark: bool,
     min_holes: bool,
 ) {
+    let (x, y) = pos;
     let Some(aperture) = aperture else {
         return;
     };
@@ -332,7 +345,9 @@ fn write_flash(
             write_macro_elements(out, &aperture.primitives, x, y, dark, clear, min_holes);
         }
     }
-    if let Some(hole_d) = aperture.hole_diameter() {
+    // RS-274X §4.4.6: standard aperture holes are transparent, never additive.
+    // On a clear-polarity (`%LPC*%`) flash, emitting `clear` would invert the hole back to dark copper.
+    if op_dark && let Some(hole_d) = aperture.hole_diameter() {
         write_circle(out, x, -y, hole_d / 2.0, clear, false);
     }
 }

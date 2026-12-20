@@ -295,6 +295,18 @@ fn cluster(mut boxes: Vec<(bool, Bounds)>) -> Vec<DifferenceRegion> {
     let mut seen: HashSet<usize> = HashSet::new();
 
     for (is_added, bx) in boxes {
+        if !bx.0.is_finite() || !bx.1.is_finite() || !bx.2.is_finite() || !bx.3.is_finite() {
+            continue;
+        }
+        // Any box already larger than `max_ext` cannot merge with any other cluster;
+        // emit it directly without scanning or inserting into the spatial grid.
+        if bx.2 - bx.0 > max_ext || bx.3 - bx.1 > max_ext {
+            extents.push([bx.0, bx.1, bx.2, bx.3]);
+            let mut cnt = [0, 0];
+            cnt[usize::from(!is_added)] = 1;
+            counts.push(cnt);
+            continue;
+        }
         let target = find_merge_target(bx, cell, merge, max_ext, &grid, &mut extents, &mut seen);
         let idx = match target {
             Some((idx, grew)) => {

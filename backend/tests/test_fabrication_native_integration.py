@@ -6,7 +6,6 @@ bug fixes, and API disk cache / single-flight / 304 / X-Accel-Redirect paths.
 from __future__ import annotations
 
 import concurrent.futures
-import json
 import os
 import shutil
 import tempfile
@@ -141,8 +140,8 @@ class NativeRustFabricationTests(unittest.TestCase):
         self.assertEqual(rust_result["summary"], py_result["summary"])
         self.assertEqual(rust_result["warnings"], py_result["warnings"])
         self.assertEqual(
-            [l["name"] for l in rust_result["layers"]],
-            [l["name"] for l in py_result["layers"]],
+            [layer["name"] for layer in rust_result["layers"]],
+            [layer["name"] for layer in py_result["layers"]],
         )
         for r_layer, p_layer in zip(rust_result["layers"], py_result["layers"]):
             self.assertEqual(r_layer["status"], p_layer["status"])
@@ -164,12 +163,12 @@ class NativeRustFabricationTests(unittest.TestCase):
         with self._with_native():
             rust_pkg = fab_view.FabricationPackage.from_files(files)
             rust_view = rust_pkg.view()
-            rust_svgs = {l["id"]: rust_pkg.svg(l["id"]) for l in rust_view["layers"]}
+            rust_svgs = {layer["id"]: rust_pkg.svg(layer["id"]) for layer in rust_view["layers"]}
 
         with self._without_native():
             py_pkg = fab_view.FabricationPackage.from_files(files)
             py_view = py_pkg.view()
-            py_svgs = {l["id"]: py_pkg.svg(l["id"]) for l in py_view["layers"]}
+            py_svgs = {layer["id"]: py_pkg.svg(layer["id"]) for layer in py_view["layers"]}
 
         self.assertEqual(rust_view, py_view)
         for layer_id, rust_svg in rust_svgs.items():
@@ -425,6 +424,141 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
             )
             self.assertEqual(resp3.status_code, 304)
             self.assertEqual(git_reads, first_reads)
+
+            # Uppercase commit SHA maps to the same disk cache bucket without re-reading git.
+            resp_upper = fab_api.get_output_fabrication_layer(
+                "proj-1",
+                "f.cu",
+                "manufacturing",
+                "gerbers",
+                commit.upper(),
+                _User(),
+                _make_request({"X-Prism-Accel-Projects": "1"}),
+            )
+            self.assertEqual(resp_upper.status_code, 200)
+            self.assertEqual(git_reads, first_reads)
+
+    def test_ready_bucket_is_immutable_serves_view_json_and_404s_missing_layer_without_rebuild(self) -> None:
+        from fastapi import HTTPException
+
+        files = package_files()
+        build = {"id": "build-immutable-check"}
+        load_calls = 0
+
+        def load_files(_b):
+            nonlocal load_calls
+            load_calls += 1
+            return files
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", load_files),
+        ):
+            view1 = fab_api.get_fabrication_view("proj-1", build["id"], _User())
+            self.assertEqual(load_calls, 1)
+
+            bucket_dir = fab_api._svg_bucket_dir("build", build["id"])
+            self.assertTrue((bucket_dir / "view.json").is_file())
+            self.assertTrue((bucket_dir / ".ready").is_file())
+            svg_stat_before = (bucket_dir / "f.cu.svg").stat()
+
+            # Evict in-memory cache; view must reload from disk view.json with ZERO re-parse or SVG overwrite.
+            fab_api._fabrication_cache.clear()
+            view2 = fab_api.get_fabrication_view("proj-1", build["id"], _User())
+            self.assertEqual(view2, view1)
+            self.assertEqual(load_calls, 1)
+            svg_stat_after = (bucket_dir / "f.cu.svg").stat()
+            self.assertEqual(svg_stat_before.st_ino, svg_stat_after.st_ino)
+            self.assertEqual(svg_stat_before.st_mtime_ns, svg_stat_after.st_mtime_ns)
+
+            # Missing layer against ready bucket returns 404 immediately without rebuilding.
+            fab_api._fabrication_cache.clear()
+            for bad_id in ("nonexistent", ".ready", ".."):
+                with self.assertRaises(HTTPException) as caught:
+                    fab_api.get_fabrication_layer("proj-1", build["id"], bad_id, _User(), _make_request())
+                self.assertEqual(caught.exception.status_code, 404)
+            self.assertEqual(load_calls, 1)
+
+    def test_os_replace_failure_without_winner_falls_back_to_memory(self) -> None:
+        files = package_files()
+        build = {"id": "build-replace-fail"}
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", lambda _b: files),
+            patch.object(fab_api.os, "replace", side_effect=OSError("disk full")),
+        ):
+            resp = fab_api.get_fabrication_layer("proj-1", build["id"], "f.cu", _User(), _make_request())
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn(b"<svg", resp.body)
+
+    def test_disk_cache_prunes_oldest_buckets_and_stale_tmp_dirs(self) -> None:
+        root = self.projects_root / ".kicad-prism" / "fabrication-svg-cache" / f"r{fab_view.RENDER_VERSION}"
+        root.mkdir(parents=True)
+        stale_tmp = root / ".build-dead.tmp-999-1"
+        stale_tmp.mkdir()
+        old_ts = time.time() - 600.0
+        os.utime(stale_tmp, (old_ts, old_ts))
+
+        buckets = []
+        for idx in range(4):
+            b = root / f"build-{idx:032x}"
+            b.mkdir()
+            (b / "f.cu.svg").write_text("<svg/>", encoding="utf-8")
+            ready = b / ".ready"
+            ready.write_bytes(b"ok\n")
+            ts = time.time() - (40 - idx * 10)
+            os.utime(ready, (ts, ts))
+            buckets.append(b)
+
+        with patch.object(fab_api, "_SVG_DISK_CACHE_MAX_BUCKETS", 2):
+            fab_api._prune_svg_disk_cache(root, keep=buckets[-1])
+
+        self.assertFalse(stale_tmp.exists())
+        self.assertFalse(buckets[0].exists())
+        self.assertFalse(buckets[1].exists())
+        self.assertTrue(buckets[2].exists())
+        self.assertTrue(buckets[3].exists())
+
+    def test_resource_limit_and_timeout_do_not_fall_back_to_python(self) -> None:
+        base = self.projects_root / "cmp_base"
+        head = self.projects_root / "cmp_head"
+        base.mkdir()
+        head.mkdir()
+        (base / "board-F_Cu.gtl").write_text(gerber(PAD))
+        (head / "board-F_Cu.gtl").write_text(gerber(PAD_MOVED))
+
+        for exit_code, category, expected_status in (
+            (4, "resource-limit", 413),
+            (5, "timeout", 504),
+        ):
+            failure = bundle_cli.CliFailure(
+                "limit hit",
+                exit_code=exit_code,
+                retryable=False,
+                error={"category": category, "code": "limit-exceeded"},
+            )
+            with (
+                patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
+                patch.object(bundle_cli, "run_plain", side_effect=failure),
+                patch.object(fab_cmp, "compare_layers", side_effect=AssertionError("must not fall back")),
+            ):
+                with self.assertRaises(fab_cmp.FabricationLimitError) as caught:
+                    fab_cmp.compare_directories(base, head)
+                self.assertEqual(caught.exception.status_code, expected_status)
+
+            with (
+                patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
+                patch.object(bundle_cli, "run_plain", side_effect=failure),
+                patch.object(fab_view, "layers_from_files", side_effect=AssertionError("must not fall back")),
+            ):
+                with self.assertRaises(fab_cmp.FabricationLimitError) as caught:
+                    fab_view.FabricationPackage.from_files(package_files())
+                self.assertEqual(caught.exception.status_code, expected_status)
 
 
 if __name__ == "__main__":

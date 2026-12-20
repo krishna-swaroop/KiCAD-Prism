@@ -9,12 +9,14 @@ commit.  Only where the bytes come from differs.  Mounted at ``/api/projects``.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import posixpath
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional, TypeVar
 
@@ -76,8 +78,14 @@ _MAX_FILE_BYTES = 25 * 1024 * 1024
 _MAX_TOTAL_BYTES = 100 * 1024 * 1024
 
 _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
-_SAFE_LAYER_ID = re.compile(r"^[a-z0-9._-]+$")
+_SAFE_LAYER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _T = TypeVar("_T")
+
+#: Bounds for the persistent on-disk rendered SVG cache under ``.kicad-prism``.
+_SVG_DISK_CACHE_MAX_BUCKETS = 128
+_SVG_DISK_CACHE_MAX_BYTES = 512 * 1024 * 1024
+_SVG_STAGING_STALE_SECONDS = 300.0
+_disk_prune_lock = threading.Lock()
 
 
 class _SingleFlight:
@@ -153,48 +161,165 @@ def _svg_bucket_dir(namespace: str, identity: str) -> Path:
     return _svg_cache_root() / f"{namespace}-{digest}"
 
 
-def _cached_svg_path(bucket_dir: Path, layer_id: str) -> Optional[Path]:
+def _bucket_svg_ids(bucket_dir: Path) -> frozenset[str]:
+    return frozenset(
+        path.name.removesuffix(".svg")
+        for path in bucket_dir.glob("*.svg")
+        if path.is_file()
+    )
+
+
+def _touch_ready(ready_marker: Path) -> None:
+    try:
+        os.utime(ready_marker, None)
+    except OSError:
+        pass
+
+
+def _dir_size_bytes(directory: Path) -> int:
+    total = 0
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _evict_directory(target: Path) -> None:
+    evicted = target.parent / f".evict-{target.name}-{os.getpid()}-{threading.get_ident()}"
+    try:
+        os.replace(target, evicted)
+        shutil.rmtree(evicted, ignore_errors=True)
+    except OSError:
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def _prune_svg_disk_cache(root: Path, *, keep: Optional[Path] = None) -> None:
+    """Reap stale ``.tmp-*`` staging directories and enforce LRU bucket/byte bounds."""
+
+    if not _disk_prune_lock.acquire(blocking=False):
+        return
+    try:
+        if not root.is_dir():
+            return
+        now = time.time()
+        buckets: list[tuple[float, int, Path]] = []
+        total_bytes = 0
+        with os.scandir(root) as it:
+            for entry in it:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                entry_path = Path(entry.path)
+                if entry.name.startswith("."):
+                    if ".tmp-" in entry.name or entry.name.startswith(".evict-"):
+                        try:
+                            age = now - entry.stat(follow_symlinks=False).st_mtime
+                            if age >= _SVG_STAGING_STALE_SECONDS:
+                                shutil.rmtree(entry_path, ignore_errors=True)
+                        except OSError:
+                            pass
+                    continue
+                ready = entry_path / ".ready"
+                try:
+                    mtime = ready.stat().st_mtime
+                except OSError:
+                    continue
+                size = _dir_size_bytes(entry_path)
+                total_bytes += size
+                buckets.append((mtime, size, entry_path))
+
+        if len(buckets) <= _SVG_DISK_CACHE_MAX_BUCKETS and total_bytes <= _SVG_DISK_CACHE_MAX_BYTES:
+            return
+
+        buckets.sort(key=lambda item: item[0])
+        remaining_count = len(buckets)
+        for _mtime, size, path in buckets:
+            if (
+                remaining_count <= _SVG_DISK_CACHE_MAX_BUCKETS
+                and total_bytes <= _SVG_DISK_CACHE_MAX_BYTES
+            ):
+                break
+            if keep is not None and path == keep:
+                continue
+            _evict_directory(path)
+            remaining_count -= 1
+            total_bytes = max(0, total_bytes - size)
+    finally:
+        _disk_prune_lock.release()
+
+
+def _lookup_ready_svg(bucket_dir: Path, layer_id: str) -> tuple[bool, Optional[Path]]:
+    """Inspect a published cache bucket.
+
+    Returns ``(bucket_ready, svg_path)``. When ``bucket_ready`` is True and
+    ``svg_path`` is None, the layer definitively does not exist in this package
+    (or failed to parse) and callers can return 404 immediately without rebuild.
+    """
+
+    ready_marker = bucket_dir / ".ready"
+    if not ready_marker.is_file():
+        return False, None
+    _touch_ready(ready_marker)
     if not _SAFE_LAYER_ID.fullmatch(layer_id):
-        return None
-    if not (bucket_dir / ".ready").is_file():
-        return None
+        return True, None
     candidate = bucket_dir / f"{layer_id}.svg"
-    return candidate if candidate.is_file() else None
+    return True, candidate if candidate.is_file() else None
 
 
 def _build_package_with_disk_cache(
     files_loader: Callable[[], dict[str, bytes]],
     bucket_dir: Path,
 ) -> FabricationPackage:
-    """Build ``FabricationPackage`` and populate ``bucket_dir`` atomically."""
+    """Build ``FabricationPackage`` and publish ``bucket_dir`` atomically.
+
+    A published ``bucket_dir`` (marked by ``.ready``) is strictly immutable:
+    subsequent workers with cold in-memory caches read ``view.json`` from disk
+    or rebuild metadata read-only without ever overwriting live SVG files.
+    """
 
     ready_marker = bucket_dir / ".ready"
     if ready_marker.is_file():
-        # Disk SVGs exist from an earlier process; rebuild the lightweight view metadata
-        # while reusing the existing directory (or refreshing cleanly if needed).
-        return FabricationPackage.from_files(files_loader(), svg_dir=bucket_dir)
+        _touch_ready(ready_marker)
+        from_disk = FabricationPackage.from_disk_cache(bucket_dir)
+        if from_disk is not None:
+            return from_disk
+        # Legacy ready bucket without view.json: rebuild metadata read-only without
+        # touching or rewriting any files inside the live bucket_dir.
+        package = FabricationPackage.from_files(files_loader(), svg_dir=None, render_svgs=False)
+        package._svg_dir = bucket_dir
+        package._svg_ids = _bucket_svg_ids(bucket_dir)
+        return package
 
     parent = bucket_dir.parent
     parent.mkdir(parents=True, exist_ok=True)
     staging = parent / f".{bucket_dir.name}.tmp-{os.getpid()}-{threading.get_ident()}"
     shutil.rmtree(staging, ignore_errors=True)
+    files = files_loader()
     try:
-        package = FabricationPackage.from_files(files_loader(), svg_dir=staging)
-        (staging / ".ready").write_bytes(b"ok\n")
-        if bucket_dir.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-        else:
-            try:
-                os.replace(staging, bucket_dir)
-            except OSError:
-                # Another worker won the race and moved its staging directory first.
-                shutil.rmtree(staging, ignore_errors=True)
-        package._svg_dir = bucket_dir
-        package._svg_ids = frozenset(
-            path.name.removesuffix(".svg")
-            for path in bucket_dir.glob("*.svg")
-            if path.is_file()
+        package = FabricationPackage.from_files(files, svg_dir=staging)
+        (staging / "view.json").write_text(
+            json.dumps(package.view(), separators=(",", ":")),
+            encoding="utf-8",
         )
+        (staging / ".ready").write_bytes(b"ok\n")
+        try:
+            os.replace(staging, bucket_dir)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            if not ready_marker.is_file():
+                # No concurrent winner published bucket_dir; fall back to in-memory
+                # package so we never cache a broken _svg_dir pointing at missing files.
+                logger.warning("Failed to publish fabrication SVG cache bucket; serving from memory")
+                return FabricationPackage.from_files(files, svg_dir=None)
+        package._svg_dir = bucket_dir
+        package._svg_ids = _bucket_svg_ids(bucket_dir)
+        _prune_svg_disk_cache(parent, keep=bucket_dir)
         return package
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -307,8 +432,10 @@ def get_fabrication_layer(
     if request is not None and etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
     bucket_dir = _svg_bucket_dir("build", str(build["id"]))
-    disk_svg = _cached_svg_path(bucket_dir, layer_id)
-    if disk_svg is not None:
+    ready, disk_svg = _lookup_ready_svg(bucket_dir, layer_id)
+    if ready:
+        if disk_svg is None:
+            raise HTTPException(status_code=404, detail="Layer not found")
         return accel_file_response(request, disk_svg, media_type="image/svg+xml", headers=headers)
     package = _fabrication_package(build)
     svg_path = package.svg_file(layer_id)
@@ -487,7 +614,7 @@ def _cacheable(commit: Optional[str]) -> bool:
 def _commit_bucket_dir(
     project_id: str, output_type: str, folder: str, commit: str
 ) -> Path:
-    return _svg_bucket_dir("commit", f"{project_id}\0{output_type}\0{folder}\0{commit}")
+    return _svg_bucket_dir("commit", f"{project_id}\0{output_type}\0{folder}\0{commit.lower()}")
 
 
 def _package(
@@ -499,9 +626,10 @@ def _package(
 ) -> FabricationPackage:
     output_type = require_output_type(output_type)
     folder = _clean_folder(folder)
-    signature, read = _folder_files(project_id, user, output_type, folder, commit, _LAYERS)
     pinned = bool(commit and _FULL_SHA.fullmatch(commit))
-    key = (project_id, output_type, folder, commit or "", signature)
+    canonical_commit = commit.lower() if (pinned and commit) else (commit or "")
+    signature, read = _folder_files(project_id, user, output_type, folder, commit, _LAYERS)
+    key = (project_id, output_type, folder, canonical_commit, signature)
     if not _cacheable(commit):
         return FabricationPackage.from_files(read())
     cached = _cache.get(key)
@@ -512,8 +640,8 @@ def _package(
         again = _cache.get(key)
         if again is not None:
             return again
-        if pinned and commit:
-            bucket_dir = _commit_bucket_dir(project_id, output_type, folder, commit)
+        if pinned and canonical_commit:
+            bucket_dir = _commit_bucket_dir(project_id, output_type, folder, canonical_commit)
             package = _build_package_with_disk_cache(read, bucket_dir)
         else:
             package = FabricationPackage.from_files(read())
@@ -565,8 +693,9 @@ def get_output_fabrication_layer(
 
     if pinned and commit:
         get_project_for_role_or_404(project_id, user.role)
+        canonical_commit = commit.lower()
         folder_hash = hashlib.sha256(f"{output_type}\0{clean_folder}".encode("utf-8")).hexdigest()[:12]
-        etag = f'"{commit[:16]}-{folder_hash}-{layer_id}-r{RENDER_VERSION}"'
+        etag = f'"{canonical_commit[:16]}-{folder_hash}-{layer_id}-r{RENDER_VERSION}"'
         headers = {
             "Cache-Control": "private, max-age=31536000, immutable",
             "ETag": etag,
@@ -574,13 +703,15 @@ def get_output_fabrication_layer(
         }
         if request is not None and etag_matches(request, etag):
             return Response(status_code=304, headers=headers)
-        bucket_dir = _commit_bucket_dir(project_id, output_type, clean_folder, commit)
-        disk_svg = _cached_svg_path(bucket_dir, layer_id)
-        if disk_svg is not None:
+        bucket_dir = _commit_bucket_dir(project_id, output_type, clean_folder, canonical_commit)
+        ready, disk_svg = _lookup_ready_svg(bucket_dir, layer_id)
+        if ready:
+            if disk_svg is None:
+                raise HTTPException(status_code=404, detail="Layer not found")
             return accel_file_response(
                 request, disk_svg, media_type="image/svg+xml", headers=headers
             )
-        package = _package(project_id, user, output_type, clean_folder, commit)
+        package = _package(project_id, user, output_type, clean_folder, canonical_commit)
         svg_path = package.svg_file(layer_id)
         if svg_path is not None:
             return accel_file_response(

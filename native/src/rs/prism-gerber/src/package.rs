@@ -350,7 +350,7 @@ where
     if items.is_empty() {
         return Vec::new();
     }
-    let worker_count = threads.max(1).min(items.len());
+    let worker_count = threads.clamp(1, 64).min(items.len());
     if worker_count <= 1 {
         return items.iter().map(&work).collect();
     }
@@ -661,10 +661,12 @@ fn render_compare_pairs(
             let head_path = render_dir.join(format!("{safe}.compare.svg"));
             let base_svg = render_compare_svg(base, b, BASE_COLOUR, RENDER_BACKGROUND);
             let head_svg = render_compare_svg(head, b, COMPARE_COLOUR, RENDER_BACKGROUND);
-            fs::write(&base_path, base_svg.as_bytes())
-                .map_err(|err| format!("failed to write {}: {err}", base_path.display()))?;
-            fs::write(&head_path, head_svg.as_bytes())
-                .map_err(|err| format!("failed to write {}: {err}", head_path.display()))?;
+            fs::write(&base_path, base_svg.as_bytes()).map_err(|err| {
+                format!("failed to write base comparison SVG for layer {name}: {err}")
+            })?;
+            fs::write(&head_path, head_svg.as_bytes()).map_err(|err| {
+                format!("failed to write head comparison SVG for layer {name}: {err}")
+            })?;
             Ok((
                 idx,
                 LayerRenderPaths {
@@ -843,7 +845,7 @@ fn render_view_layers(
         let svg = render_view_svg(parsed, b, &info.colour, holes);
         let target = render_dir.join(format!("{}.svg", info.id));
         fs::write(&target, svg.as_bytes())
-            .map_err(|err| format!("failed to write {}: {err}", target.display()))
+            .map_err(|err| format!("failed to write view SVG for layer {}: {err}", info.id))
     });
     for r in results {
         r?;
