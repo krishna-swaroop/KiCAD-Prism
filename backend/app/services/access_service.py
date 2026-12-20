@@ -157,6 +157,18 @@ def _load_explicit_user_role(normalized_email: str) -> Role | None:
     return normalize_role(row["role"]) if row else None
 
 
+def resolve_user_role_from_explicit(email: str, explicit_role: str | None) -> Role | None:
+    """Resolve the effective role from an already-fetched ``user_roles`` value."""
+    normalized_email = _normalize_email(email)
+    if normalized_email in _bootstrap_admin_set():
+        return "admin"
+    explicit = normalize_role(explicit_role) if explicit_role else None
+    if explicit:
+        return explicit
+    domain = normalized_email.split("@", 1)[-1]
+    return "viewer" if domain in _default_viewer_domain_set() else None
+
+
 def resolve_user_role(email: str) -> Role | None:
     normalized_email = _normalize_email(email)
     if normalized_email in _bootstrap_admin_set():
@@ -194,15 +206,7 @@ def get_user_and_role_by_email(email: str) -> tuple[dict[str, str] | None, Role 
         "name": str(row["name"] or ""),
         "picture": str(row["picture"] or ""),
     }
-    if normalized in _bootstrap_admin_set():
-        role: Role | None = "admin"
-    else:
-        explicit = normalize_role(row["explicit_role"]) if row["explicit_role"] else None
-        if explicit:
-            role = explicit
-        else:
-            domain = normalized.split("@", 1)[-1]
-            role = "viewer" if domain in _default_viewer_domain_set() else None
+    role = resolve_user_role_from_explicit(normalized, row["explicit_role"])
     return user, role
 
 
