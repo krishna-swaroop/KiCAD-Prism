@@ -1,12 +1,15 @@
 """OAuth authorization codes and revoked tokens for the remote provider.
 
-Both tables live in the catalog database. Expired rows are swept on the
-access paths that already touch them; nothing here commits.
+Both tables live in the catalog database. Expired authorization codes are swept
+on consumption, and expired revoked tokens are pruned when new revocations are
+written so hot-path revocation lookups stay strictly read-only. Nothing here
+commits.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from app.services.catalog.normalization import json_loads
@@ -60,7 +63,14 @@ class CatalogProviderTokens:
         return row is not None
 
     @staticmethod
-    def add_revoked_token(conn: Any, jti: str, exp: int) -> None:
+    def prune_expired_revoked_tokens(conn: Any, *, now: int | None = None) -> int:
+        cutoff = int(time.time()) if now is None else now
+        cursor = conn.execute("DELETE FROM oauth_revoked_tokens WHERE exp <= %s", (cutoff,))
+        return int(cursor.rowcount or 0)
+
+    @staticmethod
+    def add_revoked_token(conn: Any, jti: str, exp: int, *, now: int | None = None) -> None:
+        CatalogProviderTokens.prune_expired_revoked_tokens(conn, now=now)
         conn.execute(
             """
             INSERT INTO oauth_revoked_tokens (jti, exp)
@@ -71,8 +81,8 @@ class CatalogProviderTokens:
         )
 
     @staticmethod
-    def is_token_revoked(conn: Any, jti: str, *, now: int) -> bool:
-        conn.execute("DELETE FROM oauth_revoked_tokens WHERE exp <= %s", (now,))
+    def is_token_revoked(conn: Any, jti: str, *, now: int | None = None) -> bool:
+        _ = now
         row = conn.execute("SELECT 1 FROM oauth_revoked_tokens WHERE jti = %s", (jti,)).fetchone()
         return bool(row)
 
