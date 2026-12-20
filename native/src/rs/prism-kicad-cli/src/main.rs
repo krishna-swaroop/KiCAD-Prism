@@ -18,6 +18,7 @@ mod cmd_artwork;
 mod cmd_build;
 mod cmd_bundle;
 mod cmd_compare;
+mod cmd_fabrication;
 mod cmd_revision_key;
 mod cmd_vendor;
 mod git;
@@ -167,9 +168,11 @@ fn dispatch(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
         },
         Command::VendorList | Command::VendorRun => cmd_vendor::run(args, stderr),
         Command::Artwork | Command::StrokeText | Command::DrawingSheet => cmd_artwork::any(args),
-        Command::Version | Command::Help | Command::Compare => {
-            Err(Failure::internal("not a dispatched command"))
-        }
+        Command::Version
+        | Command::Help
+        | Command::Compare
+        | Command::FabricationCompare
+        | Command::FabricationView => Err(Failure::internal("not a dispatched command")),
     }
 }
 
@@ -212,6 +215,12 @@ fn run(argv: &[String], started: Instant) -> u8 {
             Ok(exit) => exit,
             Err(failure) => fail(&failure, &stderr, stage),
         },
+        Command::FabricationCompare | Command::FabricationView => {
+            match cmd_fabrication::run(&args, &stderr) {
+                Ok(exit) => exit,
+                Err(failure) => fail(&failure, &stderr, stage),
+            }
+        }
         _ => match dispatch(&args, &stderr) {
             Ok((document, exit)) => emit(&document, exit, &stderr, stage),
             Err(failure) => fail(&failure, &stderr, stage),

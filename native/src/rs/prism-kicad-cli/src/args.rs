@@ -41,6 +41,10 @@ pub enum Command {
     DrawingSheet,
     /// `artwork`.
     Artwork,
+    /// `fabrication compare`.
+    FabricationCompare,
+    /// `fabrication view`.
+    FabricationView,
 }
 
 /// A `bundle build` stage.
@@ -81,6 +85,8 @@ pub struct Args {
     pub metrics: bool,
     /// `artwork --view`, in code point order.
     pub views: Vec<String>,
+    /// `fabrication view --layer`, in order.
+    pub layers: Vec<String>,
     /// `artwork --paper-scale`: sheet millimetres per board millimetre.
     pub paper_scale: Option<f64>,
     /// `--threads`, validated.
@@ -114,7 +120,7 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 36] = [
+const VALUE_OPTIONS: [&str; 38] = [
     "output",
     "in",
     "stage",
@@ -151,6 +157,8 @@ const VALUE_OPTIONS: [&str; 36] = [
     "request",
     "view",
     "paper-scale",
+    "render-dir",
+    "layer",
 ];
 
 fn allowed(command: Command, option: &str) -> bool {
@@ -208,6 +216,8 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::Artwork => &["in", "config", "view", "output", "variant", "paper-scale"],
         Command::StrokeText => &["request", "metrics"],
         Command::DrawingSheet => &["request"],
+        Command::FabricationCompare => &["base", "head", "render-dir", "output"],
+        Command::FabricationView => &["in", "render-dir", "layer", "output"],
         _ => &[],
     }
 }
@@ -242,11 +252,23 @@ fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
     match word {
         "vendor" => vendor_command(argv.get(1).map(String::as_str)),
         "bundle" => bundle_command(argv.get(1).map(String::as_str)),
+        "fabrication" => fabrication_command(argv.get(1).map(String::as_str)),
         _ => Err(Failure::usage(
             "unknown-command",
-            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet or artwork",
+            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare or fabrication view",
         )
         .argument("command")),
+    }
+}
+
+fn fabrication_command(word: Option<&str>) -> Outcome<(Command, usize)> {
+    match word {
+        Some("compare") => Ok((Command::FabricationCompare, 2)),
+        Some("view") => Ok((Command::FabricationView, 2)),
+        _ => Err(
+            Failure::usage("unknown-command", "fabrication takes compare or view")
+                .argument("command"),
+        ),
     }
 }
 
@@ -296,6 +318,7 @@ struct Raw {
     head_upgraded: Vec<String>,
     model_dirs: Vec<String>,
     views: Vec<String>,
+    layers: Vec<String>,
     include_unchanged: bool,
     worktree: bool,
     quiet: bool,
@@ -313,6 +336,7 @@ fn collect(command: Command, rest: &[String]) -> Outcome<Raw> {
         head_upgraded: Vec::new(),
         model_dirs: Vec::new(),
         views: Vec::new(),
+        layers: Vec::new(),
         include_unchanged: false,
         worktree: false,
         quiet: false,
@@ -350,8 +374,8 @@ impl Raw {
                 let value = rest.get(index + 1).ok_or_else(|| {
                     let failure = usage(format!("--{name} takes a value"));
                     match name {
-                        // `CliArgument` has no `models` value: the message names the option.
-                        "models" => failure,
+                        // `CliArgument` has no entry for these: the message names the option.
+                        "models" | "render-dir" | "layer" => failure,
                         _ => failure.argument(name),
                     }
                 })?;
@@ -407,10 +431,11 @@ impl Raw {
         }
     }
 
-    /// The repeatable options of `artwork`.
+    /// The repeatable options of `artwork` and `fabrication view`.
     fn repeated_views(&mut self, name: &'static str) -> Option<&mut Vec<String>> {
         match name {
             "view" => Some(&mut self.views),
+            "layer" => Some(&mut self.layers),
             _ => None,
         }
     }
@@ -420,7 +445,7 @@ impl Raw {
         if self.options.insert(name, value).is_some() {
             let failure = usage(format!("--{name} is given twice"));
             return Err(match name {
-                "models" => failure,
+                "models" | "render-dir" | "layer" => failure,
                 _ => failure.argument(name),
             });
         }
@@ -711,23 +736,50 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
         Command::Reuse => check_reuse(raw),
         Command::Compare => check_compare(raw),
         Command::VendorList | Command::VendorRun => check_vendor(raw, command),
-        Command::StrokeText | Command::DrawingSheet | Command::Artwork | Command::Version => {
-            check_leaf_command(command, raw)
-        }
+        Command::StrokeText
+        | Command::DrawingSheet
+        | Command::Artwork
+        | Command::Version
+        | Command::FabricationCompare
+        | Command::FabricationView => check_leaf_command(command, raw),
         _ => Ok(()),
     }
 }
 
 /// The commands whose only argument rules are their own: `stroke-text`,
-/// `drawing-sheet` and `version`.
+/// `drawing-sheet`, `artwork`, `version` and `fabrication`.
 fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
     match command {
         Command::StrokeText => check_stroke_text(raw),
         Command::DrawingSheet => check_drawing_sheet(raw),
         Command::Artwork => check_artwork(raw),
         Command::Version => check_version(raw),
+        Command::FabricationCompare => check_fabrication_compare(raw),
+        Command::FabricationView => check_fabrication_view(raw),
         _ => Ok(()),
     }
+}
+
+fn check_fabrication_compare(raw: &Raw) -> Outcome<()> {
+    if !raw.positional.is_empty() {
+        return Err(usage("fabrication compare takes no positional argument").argument("command"));
+    }
+    for option in ["base", "head"] {
+        if !raw.options.contains_key(option) {
+            return Err(usage(format!("fabrication compare takes --{option}")).argument(option));
+        }
+    }
+    Ok(())
+}
+
+fn check_fabrication_view(raw: &Raw) -> Outcome<()> {
+    if !raw.positional.is_empty() {
+        return Err(usage("fabrication view takes no positional argument").argument("command"));
+    }
+    if !raw.options.contains_key("in") {
+        return Err(usage("fabrication view takes --in").argument("in"));
+    }
+    Ok(())
 }
 
 /// `stroke-text` takes exactly one of `--request` and `--metrics`
@@ -814,6 +866,7 @@ pub fn parse(argv: &[String]) -> Outcome<Args> {
         quiet: raw.quiet,
         metrics: raw.metrics,
         views: raw.views,
+        layers: raw.layers,
         paper_scale,
         threads,
         stage,
@@ -862,6 +915,7 @@ fn help_args() -> Args {
         quiet: false,
         metrics: false,
         views: Vec::new(),
+        layers: Vec::new(),
         paper_scale: None,
         threads: 4,
         stage: None,

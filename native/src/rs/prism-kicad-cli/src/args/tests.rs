@@ -183,3 +183,27 @@ fn checks_upgrade_records() {
     let upgraded = args("bundle build p --stage parse -o a --upgraded a/x.kicad_sch=20230121 --upgraded b.kicad_pcb=20221018").unwrap();
     assert_eq!(upgraded.upgraded.get("a/x.kicad_sch"), Some(&20_230_121));
 }
+
+#[test]
+fn parses_fabrication_commands() {
+    let cmp = args("fabrication compare --base a --head b --render-dir r -o out.json").unwrap();
+    assert_eq!(cmp.command, Command::FabricationCompare);
+    assert_eq!(cmp.option("base"), Some("a"));
+    assert_eq!(cmp.option("head"), Some("b"));
+    assert_eq!(cmp.option("render-dir"), Some("r"));
+    assert_eq!(cmp.option("output"), Some("out.json"));
+
+    let view =
+        args("fabrication view --in pkg --render-dir svgs --layer f.cu --layer b.cu").unwrap();
+    assert_eq!(view.command, Command::FabricationView);
+    assert_eq!(view.option("in"), Some("pkg"));
+    assert_eq!(view.option("render-dir"), Some("svgs"));
+    assert_eq!(view.layers, vec!["f.cu", "b.cu"]);
+
+    let code = |line: &str| args(line).unwrap_err().finding.code;
+    assert_eq!(code("fabrication"), "unknown-command");
+    assert_eq!(code("fabrication compare --base a"), "usage");
+    assert_eq!(code("fabrication compare --base a --head b extra"), "usage");
+    assert_eq!(code("fabrication view"), "usage");
+    assert_eq!(code("fabrication view --in pkg extra"), "usage");
+}

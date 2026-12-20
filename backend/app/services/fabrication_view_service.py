@@ -12,6 +12,8 @@ Studio build, committed outputs) is the caller's business.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
 import tempfile
@@ -23,6 +25,27 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.core import errors
 from app.services import fabrication_compare_service as fab
+
+logger = logging.getLogger(__name__)
+_NATIVE_VIEW_TIMEOUT_MS = 120_000
+_NATIVE_VIEW_TIMEOUT_SECONDS = _NATIVE_VIEW_TIMEOUT_MS / 1000.0
+
+
+def _bundle_cli():
+    try:
+        from app.services.design_bundle import cli as bundle_cli
+    except ImportError:
+        return None
+    return bundle_cli
+
+
+def render_engine() -> str:
+    """Active rendering engine namespace: ``"native"`` when ``prism-kicad`` is located, else ``"python"``."""
+
+    bundle_cli = _bundle_cli()
+    if bundle_cli is not None and bundle_cli.locate() is not None:
+        return "native"
+    return "python"
 
 #: Role names the viewer groups and colours by.
 ROLES = ("silk", "paste", "mask", "copper", "outline", "drill", "other")
@@ -80,7 +103,8 @@ _MASK_ID = "layer"
 #: holds a year-long cached SVG from an older drawing fetches the new one instead
 #: of stacking stale artwork (an opaque black layer once hid everything under it).
 #: 4: drill maps left out of a package, which changes the extent layers are drawn on.
-RENDER_VERSION = 4
+#: 5: Rust prism-gerber renderer (aperture hole cut-outs, mask compositing, inline min-stroke ladder).
+RENDER_VERSION = 5
 
 #: A drawn line is never thinner than this on screen. A 0.1 mm silkscreen or outline
 #: line is a fraction of a pixel when the whole board is in view, and anti-aliasing
@@ -381,6 +405,20 @@ def nearest_export(paths: Sequence[str]) -> List[str]:
     return kept
 
 
+def _write_flat_package(root: Path, files: Mapping[str, bytes]) -> int:
+    """Write deduplicated non-drill-map package files flat under ``root``."""
+
+    written: set[str] = set()
+    for name in sorted(files, key=lambda item: (item.count("/"), item)):
+        data = files[name]
+        filename = Path(name).name
+        if filename in written or is_drill_map(filename, data):
+            continue
+        written.add(filename)
+        (root / filename).write_bytes(data)
+    return len(written)
+
+
 def layers_from_files(files: Mapping[str, bytes]) -> List[fab.FabricationLayer]:
     """Discover layers in an in-memory file set, by the same rules as a directory.
 
@@ -392,15 +430,154 @@ def layers_from_files(files: Mapping[str, bytes]) -> List[fab.FabricationLayer]:
 
     with tempfile.TemporaryDirectory(prefix="prism-fab-view-") as scratch:
         root = Path(scratch)
-        written: set[str] = set()
-        for name in sorted(files, key=lambda item: (item.count("/"), item)):
-            data = files[name]
-            filename = Path(name).name
-            if filename in written or is_drill_map(filename, data):
-                continue
-            written.add(filename)
-            (root / filename).write_bytes(data)
+        _write_flat_package(root, files)
         return fab.read_layers(root)
+
+
+def _from_files_native(
+    files: Mapping[str, bytes],
+    *,
+    svg_dir: Optional[Path] = None,
+    render_svgs: bool = True,
+) -> Optional["FabricationPackage"]:
+    """Build a ``FabricationPackage`` via ``prism-kicad fabrication view`` when installed."""
+
+    bundle_cli = _bundle_cli()
+    if bundle_cli is None or bundle_cli.locate() is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="prism-fab-view-in-") as scratch_in:
+        in_root = Path(scratch_in)
+        if _write_flat_package(in_root, files) == 0:
+            raise FabricationViewError("No Gerber or drill files in this package")
+
+        if not render_svgs and svg_dir is None:
+            return _run_native_view(in_root, None, persist_dir=False)
+
+        if svg_dir is not None:
+            svg_dir.mkdir(parents=True, exist_ok=True)
+            return _run_native_view(in_root, svg_dir, persist_dir=True)
+
+        with tempfile.TemporaryDirectory(prefix="prism-fab-view-svg-") as scratch_svg:
+            return _run_native_view(in_root, Path(scratch_svg), persist_dir=False)
+
+
+def _package_from_view_doc(
+    doc: Dict[str, Any],
+    *,
+    svg_dir: Optional[Path] = None,
+    rendered_svgs: Optional[Dict[str, str]] = None,
+    engine: str = "native",
+) -> "FabricationPackage":
+    layer_dicts = doc.get("layers") or []
+    infos = [
+        LayerInfo(
+            id=str(item["id"]),
+            name=str(item["name"]),
+            function=str(item["function"]),
+            role=str(item["role"]),
+            side=str(item["side"]),
+            colour=str(item["colour"]),
+            filename=str(item["file"]),
+            kind=str(item["kind"]),
+        )
+        for item in layer_dicts
+    ]
+    stubs = [
+        fab.FabricationLayer(
+            function=info.function,
+            name=info.name,
+            filename=info.filename,
+            text="",
+            kind=info.kind,
+        )
+        for info in infos
+    ]
+    raw_bounds = doc.get("bounds")
+    bounds = (
+        tuple(float(v) for v in raw_bounds)
+        if isinstance(raw_bounds, list) and len(raw_bounds) == 4
+        else None
+    )
+    warnings = {str(item["id"]): list(item.get("warnings") or []) for item in layer_dicts}
+
+    if svg_dir is not None:
+        svg_ids = frozenset(
+            path.name.removesuffix(".svg")
+            for path in svg_dir.glob("*.svg")
+            if path.is_file()
+        )
+        return FabricationPackage(
+            layers=stubs,
+            infos=infos,
+            _warnings=warnings,
+            _bounds=bounds,
+            _native_view=doc,
+            _svg_dir=svg_dir,
+            _svg_ids=svg_ids,
+            _engine=engine,
+        )
+
+    return FabricationPackage(
+        layers=stubs,
+        infos=infos,
+        _warnings=warnings,
+        _bounds=bounds,
+        _native_view=doc,
+        _rendered_svgs=rendered_svgs,
+        _svg_ids=frozenset(rendered_svgs or ()),
+        _engine=engine,
+    )
+
+
+def _run_native_view(
+    in_root: Path,
+    render_root: Optional[Path],
+    *,
+    persist_dir: bool,
+) -> Optional["FabricationPackage"]:
+    bundle_cli = _bundle_cli()
+    if bundle_cli is None:
+        return None
+    args = [
+        "fabrication",
+        "view",
+        "--in",
+        str(in_root),
+        "--limit",
+        f"timeout-ms={_NATIVE_VIEW_TIMEOUT_MS}",
+    ]
+    if render_root is not None:
+        args.extend(["--render-dir", str(render_root)])
+    outer_timeout = _NATIVE_VIEW_TIMEOUT_SECONDS + bundle_cli.OUTER_TIMEOUT_MARGIN_SECONDS
+    try:
+        done = bundle_cli.run_plain(args, timeout_seconds=outer_timeout)
+    except bundle_cli.CliUnavailable:
+        return None
+    except bundle_cli.CliFailure as error:
+        if error.code == "no-fabrication-layers":
+            raise FabricationViewError("No Gerber or drill files in this package") from error
+        bounded = fab.bounded_native_failure(error)
+        if bounded is not None:
+            raise bounded from error
+        logger.warning("prism-kicad fabrication view failed, falling back to Python: %s", error)
+        return None
+
+    doc = done.document
+    if not isinstance(doc, dict):
+        return None
+
+    if render_root is None:
+        return _package_from_view_doc(doc)
+
+    if persist_dir:
+        return _package_from_view_doc(doc, svg_dir=render_root)
+
+    rendered = {
+        path.name.removesuffix(".svg"): path.read_text(encoding="utf-8")
+        for path in render_root.glob("*.svg")
+        if path.is_file()
+    }
+    return _package_from_view_doc(doc, rendered_svgs=rendered)
 
 
 @dataclass
@@ -413,14 +590,65 @@ class FabricationPackage:
     _warnings: Dict[str, List[str]] = field(default_factory=dict)
     _bounds: Optional[Tuple[float, float, float, float]] = None
     _outline: Optional[Dict[str, Any]] = None
+    _native_view: Optional[Dict[str, Any]] = None
+    _rendered_svgs: Optional[Dict[str, str]] = None
+    _svg_dir: Optional[Path] = None
+    _svg_ids: frozenset[str] = field(default_factory=frozenset)
+    _engine: str = "python"
 
     @classmethod
-    def from_files(cls, files: Mapping[str, bytes]) -> "FabricationPackage":
+    def from_disk_cache(
+        cls, bucket_dir: Path, *, engine: str = "native"
+    ) -> Optional["FabricationPackage"]:
+        """Load a published immutable disk cache bucket without re-parsing Gerbers."""
+
+        if not (bucket_dir / ".ready").is_file():
+            return None
+        view_path = bucket_dir / "view.json"
+        if not view_path.is_file():
+            return None
+        try:
+            doc = json.loads(view_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(doc, dict) or not isinstance(doc.get("layers"), list):
+            return None
+        try:
+            return _package_from_view_doc(doc, svg_dir=bucket_dir, engine=engine)
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    @classmethod
+    def from_files(
+        cls,
+        files: Mapping[str, bytes],
+        *,
+        svg_dir: Optional[Path] = None,
+        render_svgs: bool = True,
+    ) -> "FabricationPackage":
+        native = _from_files_native(files, svg_dir=svg_dir, render_svgs=render_svgs)
+        if native is not None:
+            return native
+        if svg_dir is not None and svg_dir.is_dir():
+            # Wipe any partial SVGs a mid-render native crash may have left behind.
+            for leftover in svg_dir.glob("*.svg"):
+                leftover.unlink(missing_ok=True)
         layers = layers_from_files(files)
         if not layers:
             raise FabricationViewError("No Gerber or drill files in this package")
         package = cls(layers=layers)
         package._load()
+        if svg_dir is not None and package._bounds is not None:
+            svg_dir.mkdir(parents=True, exist_ok=True)
+            written: set[str] = set()
+            for info in package.infos:
+                if info.id not in package._parsed:
+                    continue
+                content = package._render_python_svg(info.id)
+                (svg_dir / f"{info.id}.svg").write_text(content, encoding="utf-8")
+                written.add(info.id)
+            package._svg_dir = svg_dir
+            package._svg_ids = frozenset(written)
         return package
 
     def _load(self) -> None:
@@ -484,7 +712,22 @@ class FabricationPackage:
             max(box[3] for box in boxes),
         )
 
+    def svg_file(self, layer_id: str) -> Optional[Path]:
+        if self._svg_dir is None or layer_id not in self._svg_ids:
+            return None
+        candidate = self._svg_dir / f"{layer_id}.svg"
+        return candidate if candidate.is_file() else None
+
     def svg(self, layer_id: str) -> str:
+        if self._rendered_svgs is not None:
+            return self._rendered_svgs[layer_id]
+        if self._svg_dir is not None:
+            if layer_id not in self._svg_ids:
+                raise KeyError(layer_id)
+            return (self._svg_dir / f"{layer_id}.svg").read_text(encoding="utf-8")
+        return self._render_python_svg(layer_id)
+
+    def _render_python_svg(self, layer_id: str) -> str:
         parsed = self._parsed.get(layer_id)
         info = next((item for item in self.infos if item.id == layer_id), None)
         if parsed is None or info is None or self._bounds is None:
@@ -549,6 +792,8 @@ class FabricationPackage:
         return rows
 
     def view(self) -> Dict[str, Any]:
+        if self._native_view is not None:
+            return self._native_view
         outline_bounds = self._outline["bounds"] if self._outline else None
         board = outline_bounds or (list(self._bounds) if self._bounds else None)
         tools = self.drill_tools()
