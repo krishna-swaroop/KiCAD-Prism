@@ -361,6 +361,7 @@ class SingleCheckoutSessionAndOpsBatchPostgresTests(unittest.TestCase):
 
         checkouts = 0
         orig_connection = database.connection
+        orig_read = database.read_connection
 
         from contextlib import contextmanager
 
@@ -371,7 +372,16 @@ class SingleCheckoutSessionAndOpsBatchPostgresTests(unittest.TestCase):
             with orig_connection() as conn:
                 yield conn
 
+        @contextmanager
+        def counting_read_connection():
+            nonlocal checkouts
+            checkouts += 1
+            with orig_read() as conn:
+                yield conn
+
         with patch.object(database, "connection", counting_connection), patch.object(
+            database, "read_connection", counting_read_connection
+        ), patch.object(
             access_service,
             "_load_explicit_user_role",
             side_effect=AssertionError("second role query must not execute"),

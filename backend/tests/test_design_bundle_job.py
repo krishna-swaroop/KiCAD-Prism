@@ -39,6 +39,7 @@ class _Workspace:
         self.enterContext(mock.patch.object(rows, "default_connect", self.scratch.connection))
         self.enterContext(mock.patch.object(event_log, "connect", self.scratch.connection))
         self.enterContext(mock.patch.object(workspace, "_connect", self.scratch.connection))
+        self.enterContext(mock.patch.object(workspace, "_read_connect", self.scratch.connection))
         self.enterContext(mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.tmp / "projects")))
         self.enterContext(mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_ROOT", ""))
         self.queue = InMemoryJobService()

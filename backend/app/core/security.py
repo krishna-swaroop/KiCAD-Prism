@@ -1,10 +1,11 @@
 import asyncio
+from typing import Any
 
 from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 from pydantic import BaseModel
 
-from app.core import internal_caller, policy
+from app.core import internal_caller, policy, request_context
 from app.core.config import settings
 from app.core.roles import Role, normalize_role
 from app.core.session import SESSION_COOKIE_NAME, decode_session_token
@@ -18,6 +19,8 @@ from app.services import (
     service_client_service,
     session_store_service,
 )
+from app.services.postgres_database import database
+from app.services.workspace_service import workspace
 
 
 #: Where the resolved caller is left in the request's ASGI state. The token-activity
@@ -111,7 +114,12 @@ async def get_current_user_allowing_password_change(request: HTTPConnection) -> 
     token = request.cookies.get(SESSION_COOKIE_NAME)
     payload = decode_session_token(token or "")
     if payload:
-        return _remember(request, await asyncio.to_thread(_resolve_session_user, payload["sid"]))
+        context = request_context.current()
+        project_id = _project_to_read_ahead(request) if context is not None else None
+        user, row = await asyncio.to_thread(_resolve_session, payload["sid"], project_id)
+        if context is not None and project_id is not None:
+            context.prefetch_project(project_id, user.role, row)
+        return _remember(request, user)
 
     scheme, _, bearer_token = authorization.partition(" ")
     if scheme.casefold() == "bearer" and bearer_token.strip():
@@ -129,11 +137,50 @@ def _remember(request: HTTPConnection, user: AuthenticatedUser) -> Authenticated
     return user
 
 
-def _resolve_session_user(session_id: str) -> AuthenticatedUser:
+def _project_to_read_ahead(request: HTTPConnection) -> str | None:
+    """The project a safe request is about, whose row its session lookup can fetch too.
+
+    A ``GET`` or ``HEAD`` under ``/projects/{project_id}`` will look that project
+    up as soon as the caller is known. Reading it on the connection that just
+    read the session takes one checkout where there were two.
+    """
+
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict) or scope.get("type") != "http" or scope.get("method") not in ("GET", "HEAD"):
+        return None
+    project_id = (scope.get("path_params") or {}).get("project_id")
+    return project_id if isinstance(project_id, str) and project_id else None
+
+
+def _resolve_session(session_id: str, project_id: str | None = None) -> tuple[AuthenticatedUser, Any]:
+    """The session's caller and, when asked, the workspace row they may see for ``project_id``.
+
+    With a ``project_id`` one read checkout does both, and the visibility rule
+    is the one a later ``get_project_for_role`` applies, for the role this very
+    lookup resolved. The row is :data:`request_context.MISSING` otherwise.
+    """
+
     # The cookie only proves authenticity. The session store decides whether this
     # session is still live, so logout and administrative revocation take effect
     # immediately instead of at token expiry.
-    session = session_store_service.load_session(session_id)
+    if project_id is None:
+        return _session_user(session_store_service.load_session(session_id)), request_context.MISSING
+    upkeep = None
+    try:
+        with database.read_connection() as connection:
+            session, upkeep = session_store_service.read_session(connection, session_id)
+            user = _session_user(session)
+            row = workspace.project_for_role_on(connection, project_id, user.role)
+    finally:
+        session_store_service.record_upkeep(upkeep)
+    return user, row
+
+
+def _resolve_session_user(session_id: str) -> AuthenticatedUser:
+    return _resolve_session(session_id)[0]
+
+
+def _session_user(session: session_store_service.SessionRecord | None) -> AuthenticatedUser:
     if not session:
         raise HTTPException(status_code=401, detail="Session expired or revoked")
 

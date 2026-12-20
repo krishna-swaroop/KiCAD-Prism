@@ -52,7 +52,6 @@ def enforce(bucket: str, *, limit: int, window_seconds: int) -> None:
     try:
         initialize_rate_limit_store()
         with database.connection() as connection:
-            connection.execute("SET search_path TO workspace, public")
             connection.execute(
                 "DELETE FROM auth_rate_limit WHERE occurred_at < NOW() - make_interval(secs => %s)",
                 (window_seconds,),
@@ -97,7 +96,6 @@ def clear(bucket: str) -> None:
     try:
         initialize_rate_limit_store()
         with database.connection() as connection:
-            connection.execute("SET search_path TO workspace, public")
             connection.execute("DELETE FROM auth_rate_limit WHERE bucket = %s", (bucket,))
             connection.commit()
     except Exception:

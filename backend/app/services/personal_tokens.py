@@ -89,7 +89,6 @@ def create(
     token = _new_token()
     token_id = "pat_" + secrets.token_hex(8)
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             f"""
             INSERT INTO ws_personal_access_tokens
@@ -115,7 +114,6 @@ def list_for(email: str) -> list[dict[str, Any]]:
     """The caller's own tokens, newest first."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         rows = connection.execute(
             f"""
             SELECT {_COLUMNS} FROM ws_personal_access_tokens
@@ -130,7 +128,6 @@ def list_all() -> list[dict[str, Any]]:
     """Every person's tokens, for an administrator."""
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         rows = connection.execute(
             f"""
             SELECT {_COLUMNS} FROM ws_personal_access_tokens
@@ -148,7 +145,6 @@ def revoke(token_id: str, *, by_email: str, is_admin: bool) -> dict[str, Any]:
     """
 
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             f"SELECT {_COLUMNS} FROM ws_personal_access_tokens WHERE id = %s",
             (token_id,),
@@ -176,7 +172,6 @@ def validate(token: str) -> dict[str, Any] | None:
     if not token.startswith(TOKEN_PREFIX):
         return None
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         row = connection.execute(
             f"""
             SELECT {_COLUMNS} FROM ws_personal_access_tokens
@@ -202,7 +197,6 @@ def _now() -> int:
 
 def _touch_store(token_id: str) -> None:
     with database.connection() as connection:
-        connection.execute("SET search_path TO workspace, public")
         connection.execute(
             "UPDATE ws_personal_access_tokens SET last_used_at = NOW() WHERE id = %s",
             (token_id,),

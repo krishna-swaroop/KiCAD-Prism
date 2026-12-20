@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import re
 import threading
 import time
 import weakref
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
+
+import psycopg
 
 from app.core.config import settings
 from app.core import request_context
@@ -66,8 +69,127 @@ def connection_kwargs(conninfo: str) -> dict[str, Any]:
     return kwargs
 
 
+#: The schema path a pooled connection starts with and is handed out on. Almost
+#: every store reads the ``workspace`` tables, so it is set once, when the
+#: connection is opened, instead of once per checkout.
+DEFAULT_SEARCH_PATH = "workspace, public"
+#: What a connection's recorded path is after something this module did not see
+#: moved it, or after a rollback may have undone the last change.
+_UNKNOWN_PATH = None
+
+# A statement that can move the schema path. ``SHOW search_path`` and
+# ``current_setting('search_path')`` only read it.
+_MOVES_PATH = re.compile(r"\b(set|set_config|alter|reset)\b", re.IGNORECASE)
+_LEADING_KEYWORD = re.compile(r"\s*(\w+)")
+_READS = frozenset({"select", "with", "show", "values", "table", "explain"})
+_WRITES = re.compile(
+    r"\b(insert|update|delete|merge|truncate|create|alter|drop|grant|revoke|copy|call|do"
+    r"|lock|vacuum|analyze|reindex|listen|notify|set|reset|discard|nextval|setval)\b"
+    r"|\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b",
+    re.IGNORECASE,
+)
+
+
+class ReadOnlyCheckoutError(RuntimeError):
+    """A statement that could write was sent on a read-only checkout."""
+
+
+def _query_text(query: Any) -> str:
+    return query if isinstance(query, str) else query.decode("utf-8", "replace") if isinstance(query, bytes) else repr(query)
+
+
+def _moves_path(text: str) -> bool:
+    return "search_path" in text.lower() and _MOVES_PATH.search(text) is not None
+
+
+def _assert_reads_only(text: str) -> None:
+    """Refuse anything but a single reading statement.
+
+    A tripwire for the lookups that use :meth:`PostgresDatabase.read_connection`,
+    which has no transaction around it for the server to hold read-only: it fails
+    the test that adds a write to one, instead of committing it unnoticed. The
+    statements are fixed code in this repository, so it checks the shape of the
+    SQL, not whatever a caller might smuggle in through a function.
+    """
+
+    keyword = _LEADING_KEYWORD.match(text)
+    body = re.sub(r"'(?:[^']|'')*'", "''", text)
+    if keyword is None or keyword.group(1).lower() not in _READS or ";" in body.strip().rstrip(";") or _WRITES.search(body):
+        raise ReadOnlyCheckoutError(f"read-only checkout refused: {' '.join(text.split())[:120]}")
+
+
+class _Cursor(psycopg.Cursor):
+    """Notes statements that move the schema path, and refuses writes on a read-only checkout."""
+
+    def execute(self, query: Any, params: Any = None, **kwargs: Any) -> Any:
+        connection = self.connection
+        text = _query_text(query)
+        if getattr(connection, "read_only_checkout", False):
+            _assert_reads_only(text)
+        if _moves_path(text):
+            connection.note_search_path(text)
+        return super().execute(query, params, **kwargs)
+
+    def executemany(self, query: Any, params_seq: Any, **kwargs: Any) -> None:
+        if getattr(self.connection, "read_only_checkout", False):
+            _assert_reads_only(_query_text(query))
+        if _moves_path(_query_text(query)):
+            self.connection.note_search_path("")
+        return super().executemany(query, params_seq, **kwargs)
+
+
+class _Connection(psycopg.Connection):
+    """A pooled connection that knows which schema path it is on.
+
+    ``search_path`` is what the server has for this session, as far as this
+    process can tell: :data:`DEFAULT_SEARCH_PATH` for a connection fresh from
+    the pool (it is set in the connection options), whatever a checkout asked
+    for since, or ``None`` when it cannot say.
+    """
+
+    search_path: str | None = DEFAULT_SEARCH_PATH
+    read_only_checkout = False
+
+    def note_search_path(self, text: str) -> None:
+        # The statement every store used to send first is the default path.
+        if " ".join(text.lower().split()) == f"set search_path to {DEFAULT_SEARCH_PATH}":
+            self.search_path = DEFAULT_SEARCH_PATH
+        else:
+            self.search_path = _UNKNOWN_PATH
+
+
+def pool_connection_kwargs(conninfo: str) -> dict[str, Any]:
+    """:func:`connection_kwargs` plus the default schema path, as a connection option,
+    and the cursor that tracks it.
+
+    The option is part of the connection's startup, so it costs no round trip,
+    and ``RESET search_path`` or ``DISCARD ALL`` return to it. Options the DSN
+    already carries are kept; ours comes last, so it wins over a ``search_path``
+    among them.
+    """
+
+    kwargs = connection_kwargs(conninfo)
+    ours = f"-c search_path={DEFAULT_SEARCH_PATH.replace(' ', '')}"
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+
+        supplied = str(conninfo_to_dict(conninfo).get("options") or "").strip()
+    except Exception:
+        supplied = ""
+    kwargs["options"] = f"{supplied} {ours}".strip()
+    kwargs["cursor_factory"] = _Cursor
+    return kwargs
+
+
 class PostgresDatabase:
-    """Process-local PostgreSQL pool shared by Prism state services."""
+    """Process-local PostgreSQL pool shared by Prism state services.
+
+    Every connection opens on :data:`DEFAULT_SEARCH_PATH`, so a store working in
+    the ``workspace`` schema sends no ``SET search_path`` of its own. A store
+    that needs another path asks for it with ``connection(search_path=...)``:
+    the connection is moved once, and the next checkout, whichever store it is
+    for, moves it back only if it needs to.
+    """
 
     def __init__(self) -> None:
         self._pool: Any | None = None
@@ -121,7 +243,8 @@ class PostgresDatabase:
                     conninfo=dsn,
                     min_size=settings.PRISM_DATABASE_POOL_MIN_SIZE,
                     max_size=settings.PRISM_DATABASE_POOL_MAX_SIZE,
-                    kwargs=connection_kwargs(dsn),
+                    connection_class=_Connection,
+                    kwargs=pool_connection_kwargs(dsn),
                     # Ping only connections that have been idle longer than
                     # _CHECK_IDLE_THRESHOLD_SECONDS (or look closed/broken).
                     # Active checkouts avoid a synchronous round-trip per call
@@ -137,20 +260,86 @@ class PostgresDatabase:
                 self._pool = pool
         return self._pool
 
+    def _count_checkout(self, started: float) -> None:
+        waited = time.perf_counter() - started
+        with self._metrics_lock:
+            self._wait_count += 1
+            self._wait_total_seconds += waited
+            self._wait_max_seconds = max(self._wait_max_seconds, waited)
+
+    @staticmethod
+    def _move_to(connection: Any, search_path: str) -> None:
+        """Put ``connection`` on ``search_path`` unless it is already there.
+
+        Sent in autocommit mode, so it is one statement and opens no transaction
+        for the caller's first statement to wait behind.
+        """
+
+        if getattr(connection, "search_path", _UNKNOWN_PATH) == search_path:
+            return
+        connection.autocommit = True
+        try:
+            connection.execute(f"SET search_path TO {search_path}")
+        except BaseException:
+            connection.search_path = _UNKNOWN_PATH
+            raise
+        finally:
+            connection.autocommit = False
+        connection.search_path = search_path
+
     @contextmanager
-    def connection(self) -> Iterator[Any]:
+    def connection(self, search_path: str = DEFAULT_SEARCH_PATH) -> Iterator[Any]:
+        """A pooled connection in a transaction that commits when the block ends.
+
+        On ``search_path`` (the ``workspace`` schema unless told otherwise), which
+        costs nothing for the stores that use the default.
+        """
+
         started = time.perf_counter()
         with self.pool().connection() as connection:
-            waited = time.perf_counter() - started
-            with self._metrics_lock:
-                self._wait_count += 1
-                self._wait_total_seconds += waited
-                self._wait_max_seconds = max(self._wait_max_seconds, waited)
+            self._count_checkout(started)
             try:
+                self._move_to(connection, search_path)
                 yield connection
+            except BaseException:
+                # The pool rolls the transaction back, and the last SET with it.
+                connection.search_path = _UNKNOWN_PATH
+                raise
             finally:
                 # Waiting for and holding the connection, charged to the request (D24).
                 request_context.add_db_time(time.perf_counter() - started)
+
+    @contextmanager
+    def read_connection(self, search_path: str = DEFAULT_SEARCH_PATH) -> Iterator[Any]:
+        """A pooled connection for lookups: each statement runs on its own and nothing is committed.
+
+        A lookup in a transaction pays for ``BEGIN`` and ``COMMIT`` as well as
+        its query, and the commit is only there to end a transaction that
+        changed nothing. Here every statement is one round trip and the
+        connection is never idle in a transaction. It refuses statements that
+        could write (:class:`ReadOnlyCheckoutError`), so a lookup that needs a
+        write takes :meth:`connection` instead.
+        """
+
+        started = time.perf_counter()
+        with self.pool().connection() as connection:
+            self._count_checkout(started)
+            try:
+                self._move_to(connection, search_path)
+                connection.autocommit = True
+                connection.read_only_checkout = True
+                yield connection
+            except BaseException:
+                connection.search_path = _UNKNOWN_PATH
+                raise
+            finally:
+                request_context.add_db_time(time.perf_counter() - started)
+                connection.read_only_checkout = False
+                try:
+                    connection.autocommit = False
+                except psycopg.Error:
+                    # A broken connection: the pool discards it.
+                    pass
 
     def metrics_snapshot(self) -> dict[str, Any]:
         pool = self.pool()

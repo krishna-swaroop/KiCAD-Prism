@@ -15,9 +15,14 @@ import threading
 import uuid
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from typing import Any
 
 HEADER = "x-request-id"
 _VALID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+#: :meth:`RequestContext.take_project` when nothing was read ahead for that project and role.
+MISSING: Any = object()
 
 
 @dataclass
@@ -25,10 +30,26 @@ class RequestContext:
     request_id: str
     db_seconds: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _projects: dict[tuple[str, str], Any] = field(default_factory=dict, repr=False)
 
     def add_db_time(self, seconds: float) -> None:
         with self._lock:
             self.db_seconds += seconds
+
+    def prefetch_project(self, project_id: str, role: str, row: Any) -> None:
+        """Keep the workspace row ``role`` sees for ``project_id`` (``None``: none), read with the caller's session."""
+        with self._lock:
+            self._projects[(project_id, role)] = row
+
+    def take_project(self, project_id: str, role: str) -> Any:
+        """The row kept by :meth:`prefetch_project`, once, or :data:`MISSING`.
+
+        Taken, not looked at: it answers the first lookup of the request, which
+        is the one the read-ahead stood in for. A lookup after the handler has
+        changed anything reads the database.
+        """
+        with self._lock:
+            return self._projects.pop((project_id, role), MISSING)
 
 
 _current: ContextVar[RequestContext | None] = ContextVar("prism_request", default=None)
@@ -65,4 +86,4 @@ def add_db_time(seconds: float) -> None:
         context.add_db_time(seconds)
 
 
-__all__ = ["HEADER", "RequestContext", "accepted_id", "add_db_time", "begin", "current", "end", "request_id"]
+__all__ = ["HEADER", "MISSING", "RequestContext", "accepted_id", "add_db_time", "begin", "current", "end", "request_id"]
