@@ -13,7 +13,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from app.core.config import settings
 from app.core.errors import NotFound
@@ -77,6 +77,67 @@ class CatalogPlacement:
         if len([asset for asset in assets if str(asset["id"]) in selected_ids]) != 2:
             raise ValueError("Selected representation references unavailable assets")
         return dict(row), assets
+
+    def placement_assets_batch(
+        self,
+        conn: Any,
+        revision_ids: Sequence[str],
+    ) -> dict[str, tuple[dict[str, Any], list[dict[str, Any]]]]:
+        """Batch-load default ``(representation_row, assets)`` for many revisions in 2 SQL queries."""
+        unique_ids = list(dict.fromkeys(str(rid) for rid in revision_ids if rid))
+        if not unique_ids:
+            return {}
+
+        rep_rows = conn.execute(
+            """
+            SELECT DISTINCT ON (revision_id) *
+            FROM revision_representations
+            WHERE revision_id = ANY(%s) AND is_default = 1
+            ORDER BY revision_id, display_order, id
+            """,
+            (unique_ids,),
+        ).fetchall()
+        reps_by_revision = {str(row["revision_id"]): dict(row) for row in rep_rows}
+
+        asset_rows = conn.execute(
+            """
+            SELECT ra.revision_id AS _batch_revision_id, a.*, ra.required
+            FROM revision_assets ra
+            JOIN assets a ON a.id = ra.asset_id
+            WHERE ra.revision_id = ANY(%s)
+            ORDER BY ra.revision_id, CASE a.asset_type
+                WHEN 'symbol' THEN 1
+                WHEN 'footprint' THEN 2
+                WHEN '3dmodel' THEN 3
+                WHEN 'spice' THEN 4
+                ELSE 99
+            END, a.target_library, a.target_name, a.sha256
+            """,
+            (unique_ids,),
+        ).fetchall()
+        assets_by_revision: dict[str, list[dict[str, Any]]] = {rid: [] for rid in unique_ids}
+        for raw_row in asset_rows:
+            row = dict(raw_row)
+            rev_id = str(row.pop("_batch_revision_id"))
+            assets_by_revision.setdefault(rev_id, []).append(row)
+
+        result: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+        for rev_id in unique_ids:
+            rep = reps_by_revision.get(rev_id)
+            if not rep:
+                raise ValueError("Representation was not found on this revision")
+            if not rep["symbol_asset_id"] or not rep["footprint_asset_id"]:
+                raise ValueError("Selected representation is incomplete")
+            selected_ids = {str(rep["symbol_asset_id"]), str(rep["footprint_asset_id"])}
+            assets = [
+                asset
+                for asset in assets_by_revision.get(rev_id, [])
+                if str(asset["asset_type"]) in AUXILIARY_ASSET_TYPES or str(asset["id"]) in selected_ids
+            ]
+            if len([asset for asset in assets if str(asset["id"]) in selected_ids]) != 2:
+                raise ValueError("Selected representation references unavailable assets")
+            result[rev_id] = (rep, assets)
+        return result
 
     def _placement_payloads(
         self, assets: list[dict[str, Any]], component: dict[str, Any]

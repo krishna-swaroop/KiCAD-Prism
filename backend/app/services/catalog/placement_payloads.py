@@ -17,19 +17,25 @@ from collections import Counter, OrderedDict
 import logging
 from pathlib import Path
 import re
+import tempfile
 import threading
 from typing import Any, Callable
 
 from app.core.config import settings
-from app.services.catalog import mass_unit
+from app.services.catalog import embedded_model_copies, mass_unit
 from app.services.catalog.asset_files import content_type_for_asset
 from app.services.catalog.kicad_embedded_files import (
     EMBED_MAX_RAW_MODEL_BYTES,
+    NATIVE_MIN_BYTES,
     add_embedded_files,
     compress_model,
     embedded_file_form,
+    embedded_file_form_len,
     embedded_model_name,
+    native_single_timeout_ms,
+    run_materialize_batch,
 )
+from app.services.design_bundle import cli as design_bundle_cli
 from app.services.catalog.metadata_descriptors import (
     SYMBOL_METADATA_FIELD_ORDER,
     SYMBOL_METADATA_LABEL_TO_KEY,
@@ -46,6 +52,9 @@ _MODEL_INDENT_RE = re.compile(r'^([ \t]*)\(model\s+"', re.MULTILINE)
 logger = logging.getLogger(__name__)
 
 Compress = Callable[[bytes], bytes]
+
+_ORIG_COMPRESS_MODEL = compress_model
+_ORIG_COPIES_COMPRESS_MODEL = embedded_model_copies.compress_model
 
 
 def embed_max_compressed_bytes() -> int:
@@ -154,6 +163,30 @@ def extract_top_level_symbol_properties(header: str) -> tuple[str, list[tuple[st
         property_blocks.append((name, "".join(block_lines)))
 
     return "".join(prefix_parts), property_blocks, trailing, first_indent or "    "
+
+
+def symbol_rewrite_spec(
+    footprint_ref: str | None,
+    component: dict[str, Any] | None = None,
+    *,
+    stamp: bool = False,
+) -> dict[str, Any]:
+    """Return the structured symbol rewrite specification shared by Python and Rust."""
+    metadata_fields = symbol_metadata_fields(component, stamp=stamp)
+    field_order = symbol_metadata_field_order()
+    ordered_metadata: list[list[str]] = [
+        [name, metadata_fields[name]] for name in field_order if name in metadata_fields
+    ]
+    for name in sorted(set(metadata_fields) - set(field_order)):
+        ordered_metadata.append([name, metadata_fields[name]])
+    stamp_fields = [[name, value] for name, value in placement_stamp_fields(component).items()] if stamp else []
+    return {
+        "footprint_ref": footprint_ref,
+        "metadata_fields": ordered_metadata,
+        "strip_reserved_stamps": bool(stamp),
+        "drop_grams_field": bool(component is not None and mass_unit.in_milligrams()),
+        "stamp_fields": stamp_fields,
+    }
 
 
 def rewrite_symbol_payload(
@@ -380,10 +413,8 @@ class _ModelPathBuilder:
                 return external_path
             self._compressed_raw_bytes += len(data)
             compressed = self._compress(data)
-            form_bytes = len(
-                embedded_file_form(
-                    embedded_name, data, compressed, self._indent + self._unit, self._unit, checksum="0" * 32
-                ).encode("utf-8")
+            form_bytes = embedded_file_form_len(
+                embedded_name, len(compressed), self._indent + self._unit, self._unit
             )
         # An embedded model is not shipped, so embed only when the footprint
         # grows by no more than the raw file it replaces: a placement that fits
@@ -443,8 +474,114 @@ def clear_embedded_footprint_cache() -> None:
         _embedded_footprint_cache.clear()
 
 
+def _native_copies_root(compress: Compress | None) -> tuple[bool, str | None]:
+    """Return ``(eligible_for_native, compressed_copies_root)`` for ``compress``."""
+    if compress_model is not _ORIG_COMPRESS_MODEL:
+        return False, None
+    if compress is None:
+        return True, None
+    owner = getattr(compress, "__self__", None)
+    if (
+        isinstance(owner, embedded_model_copies.CompressedModelCopies)
+        and getattr(compress, "__name__", None) == "compress"
+        and embedded_model_copies.compress_model is _ORIG_COPIES_COMPRESS_MODEL
+    ):
+        return True, str(owner.root)
+    return False, None
+
+
+def _remote_external_dir() -> str:
+    prefix = sanitize_name(settings.REMOTE_PROVIDER_LIBRARY_PREFIX, "remote").lower()
+    destination = settings.REMOTE_PROVIDER_DESTINATION_DIR.rstrip("/")
+    if destination in {"/RemoteLibrary", "$/RemoteLibrary"}:
+        destination = "${KIPRJMOD}/RemoteLibrary"
+    return f"{destination}/{prefix}_3d"
+
+
+def _embed_footprint_native(
+    asset: dict[str, Any],
+    payload: bytes,
+    models: list[dict[str, Any]],
+    copies_root: str | None,
+) -> tuple[bytes, list[dict[str, Any]], bool] | None:
+    """Embed a footprint's 3D models via ``prism-kicad placement materialize-batch``."""
+    external_dir = _remote_external_dir()
+    model_entries = []
+    models_by_id: dict[str, dict[str, Any]] = {}
+    for index, model in enumerate(models):
+        model_id = str(model.get("id") or f"m-{index}")
+        canonical_path = str(model.get("canonical_path") or "")
+        model_name = Path(canonical_path or str(model.get("name") or "model.step")).name
+        models_by_id[model_id] = model
+        model_entries.append(
+            {
+                "id": model_id,
+                "canonical_path": canonical_path,
+                "name": model_name,
+                "external_path": f"{external_dir}/{model_name}",
+            }
+        )
+    with tempfile.TemporaryDirectory(prefix="prism-fp-embed-") as tmp_dir:
+        root = Path(tmp_dir)
+        src_path = root / "input.kicad_mod"
+        dest_path = root / "output.kicad_mod"
+        src_path.write_bytes(payload)
+        manifest = {
+            "footprints": [
+                {
+                    "id": str(asset.get("id") or "fp"),
+                    "source_path": str(src_path),
+                    "dest_path": str(dest_path),
+                    "models": model_entries,
+                    "embed_models": True,
+                    "max_raw_model_bytes": EMBED_MAX_RAW_MODEL_BYTES,
+                    "max_compressed_bytes": embed_max_compressed_bytes(),
+                    "compressed_copies_root": copies_root,
+                    "fallback_on_embed_error": True,
+                }
+            ]
+        }
+        timeout_ms = native_single_timeout_ms(len(payload) + _total_existing_model_bytes(models))
+        result = run_materialize_batch(manifest, timeout_ms=timeout_ms, threads=1)
+        if result is None:
+            return None
+        if not dest_path.is_file():
+            raise design_bundle_cli.CliFailure(
+                "prism-kicad placement materialize-batch exited 0 without writing footprint output",
+                exit_code=0,
+                retryable=True,
+            )
+        fp_result = result["footprints"][0]
+        if fp_result.get("fallback_to_external"):
+            logger.warning(
+                "Footprint %s could not embed its 3D models; keeping them external", asset.get("id")
+            )
+            return dest_path.read_bytes(), [], False
+        embedded = [
+            models_by_id[model_id]
+            for model_id in fp_result.get("embedded_model_ids", [])
+            if model_id in models_by_id
+        ]
+        return dest_path.read_bytes(), embedded, bool(fp_result.get("complete", True))
+
+
+def _total_existing_model_bytes(models: list[dict[str, Any]]) -> int:
+    total = 0
+    for model in models:
+        try:
+            total += Path(str(model["canonical_path"])).stat().st_size
+        except (OSError, KeyError):
+            continue
+    return total
+
+
 def _embed_footprint(
-    asset: dict[str, Any], payload: bytes, models: list[dict[str, Any]], compress: Compress | None = None
+    asset: dict[str, Any],
+    payload: bytes,
+    models: list[dict[str, Any]],
+    compress: Compress | None = None,
+    *,
+    _force_native: bool | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Embed the footprint's models, reusing a recent identical result.
 
@@ -452,23 +589,35 @@ def _embed_footprint(
     paths instead of failing the whole placement.
     """
     key = _embedded_footprint_key(asset, models)
-    if key is not None:
+    if key is not None and _force_native is None:
         with _embedded_footprint_cache_lock:
             cached = _embedded_footprint_cache.get(key)
             if cached is not None:
                 _embedded_footprint_cache.move_to_end(key)
         if cached is not None:
             return cached[0], [models[index] for index in cached[1]]
-    try:
-        rewritten, embedded, complete = _rewrite_footprint(
-            payload, models, _read_canonical_bytes, compress=compress
-        )
-    except ValueError:
-        logger.warning(
-            "Footprint %s could not embed its 3D models; keeping them external", asset.get("id"), exc_info=True
-        )
-        return _rewrite_footprint(payload, models, None)[:2]
-    if key is not None and complete:
+
+    native_outcome: tuple[bytes, list[dict[str, Any]], bool] | None = None
+    if _force_native is not False and models and bool(design_bundle_cli.locate()):
+        eligible, copies_root = _native_copies_root(compress)
+        if _force_native is True or (eligible and _total_existing_model_bytes(models) >= NATIVE_MIN_BYTES):
+            native_outcome = _embed_footprint_native(asset, payload, models, copies_root)
+            if native_outcome is None and _force_native is True:
+                raise design_bundle_cli.CliUnavailable("prism-kicad placement materialize-batch is unavailable")
+
+    if native_outcome is not None:
+        rewritten, embedded, complete = native_outcome
+    else:
+        try:
+            rewritten, embedded, complete = _rewrite_footprint(
+                payload, models, _read_canonical_bytes, compress=compress
+            )
+        except ValueError:
+            logger.warning(
+                "Footprint %s could not embed its 3D models; keeping them external", asset.get("id"), exc_info=True
+            )
+            return _rewrite_footprint(payload, models, None)[:2]
+    if key is not None and complete and _force_native is None:
         indexes = tuple(next(i for i, model in enumerate(models) if model is chosen) for chosen in embedded)
         with _embedded_footprint_cache_lock:
             _embedded_footprint_cache[key] = (rewritten, indexes)
@@ -546,4 +695,5 @@ __all__ = [
     "rewrite_symbol_payload",
     "symbol_metadata_fields",
     "symbol_property_block",
+    "symbol_rewrite_spec",
 ]

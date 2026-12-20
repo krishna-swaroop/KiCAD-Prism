@@ -1199,14 +1199,36 @@ class ComponentCatalogDomainService:
 
     def export_kicad_dbl_bundle(self) -> dict[str, Any]:
         self.initialize()
-        released = self.list_components(
-            page=1, page_size=10000, released_only=True, include_inactive=False
-        )["items"]
-        components = [
-            component
-            for component in released
-            if component["place_enabled"] and component.get("kind", "part") == "part"
-        ]
         metadata_fields = self.list_metadata_fields()
         with self._connect() as conn:
+            # Pin one REPEATABLE READ snapshot across every page, asset batch,
+            # and released-model read so concurrent edits or deactivations
+            # cannot shift OFFSET boundaries or drop components mid-export.
+            if hasattr(conn, "execute"):
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            page = 1
+            page_size = 1000
+            components: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            while True:
+                plan = self._component_queries.prepare_list_components(
+                    page=page,
+                    page_size=page_size,
+                    released_only=True,
+                    include_inactive=False,
+                )
+                batch = self._component_queries.execute_list_components(conn, plan)
+                items = batch["items"]
+                if not items:
+                    break
+                for component in items:
+                    component_id = str(component["id"])
+                    if component_id in seen_ids:
+                        continue
+                    seen_ids.add(component_id)
+                    if component["place_enabled"] and component.get("kind", "part") == "part":
+                        components.append(component)
+                if page >= int(batch.get("pages") or 1) or len(items) < page_size:
+                    break
+                page += 1
             return self._dbl_export.export_bundle(conn, self._runtime_for_compat(), components, metadata_fields)
