@@ -71,10 +71,13 @@ _refresh_futures: set[Future[None]] = set()
 _background_refresh_enabled = True
 
 # The marks each kind of kept answer reads: a rollup is made from its parts' summaries, so their marks make it stale too. An
-# ``outlook`` mark (an insight's outlook band moved) is read by what the status feeds, not by the insights that wrote it.
+# ``outlook`` mark (an insight's outlook band moved) is read by what the status feeds, not by the insights that wrote it. A
+# ``catalog`` mark is a catalog write (a component, its parts, its stock) scoped to the projects and parts it can change
+# (``schema.scoped_marks``): its keys are project ids and part ids, but unlike a ``rollup`` mark on a project id it is not a change
+# to the project itself, so a rollup it makes stale is still served while it is worked out again.
 READS: dict[str, tuple[str, ...]] = {
     "summary": ("summary", "outlook"),
-    "rollup": ("rollup", "summary", "outlook"),
+    "rollup": ("rollup", "catalog", "summary", "outlook"),
     "insight": ("insight", "summary"),
     # A kept part forecast is made from the part's readings, its read rate and its price quantity: what its summary is made from.
     "forecast": ("summary",),
@@ -84,6 +87,8 @@ READS: dict[str, tuple[str, ...]] = {
 SEEN_SQL = "SELECT pg_current_snapshot()::text AS seen, pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS snap"
 # The keeping transaction, for ``own``: assigned now, so a change it makes after keeping marks the answer stale.
 OWN_SQL = "pg_current_xact_id()::text::bigint"
+# The oldest transaction still running: a mark older than it can no longer be missed by an answer worked out meanwhile (``trim``).
+RUNNING_SQL = "pg_snapshot_xmin(pg_current_snapshot())::text::bigint"
 
 
 def background_refresh_enabled() -> bool:
@@ -305,11 +310,12 @@ def seen(conn) -> tuple[str, int]:
     return str(row["seen"]), int(row["snap"])
 
 
-def stale_sql(kind: str, keys: str, kept: str, *, include_wildcard: bool = True) -> str:
+def stale_sql(kind: str, keys: str, kept: str, *, include_wildcard: bool = True, kinds: Sequence[str] | None = None) -> str:
     """SQL for "a mark makes this kept answer stale". ``keys`` is an SQL array of its keys (``*`` is added when
-    ``include_wildcard`` is True), ``kept`` the alias of its row, with ``seen``, ``snap`` and ``own``."""
+    ``include_wildcard`` is True), ``kept`` the alias of its row, with ``seen``, ``snap`` and ``own``. ``kinds`` narrows the marks
+    read to some of the kind's own (``READS``)."""
 
-    kinds = ", ".join(f"'{name}'" for name in READS[kind])
+    kinds = ", ".join(f"'{name}'" for name in (READS[kind] if kinds is None else kinds))
     key_match = f"({keys} || '{{*}}'::text[])" if include_wildcard else keys
     return (
         f"EXISTS (SELECT 1 FROM supply_dirty d WHERE d.kind IN ({kinds}) AND d.key = ANY({key_match}) "
@@ -357,13 +363,15 @@ def mark_sql(conn, kind: str, keys_query: str, params: Sequence[object] = ()) ->
     )
 
 
-# Kept answers and the keys each depends on, as SQL over ``supply_dirty d``: a mark is still needed while one of them was worked
-# out before it (``snap <= xid``) and depends on its key.
+# Kept answers and the keys each depends on, as ``(key, snap)`` rows: a mark is still needed while one of them was worked out before
+# it (``snap <= xid``) and depends on its key, or on every key (``*``, whose row carries the oldest ``snap`` of its kind). Worked out
+# once per pass and joined to the marks, not looked up once per mark (a correlated lookup scans every kept answer for every mark).
 _HOLDERS = {
-    "summary": "SELECT 1 FROM supply_part_summaries s WHERE s.snap <= d.xid AND d.key IN (s.part_id, '*')",
-    "insight": "SELECT 1 FROM supply_part_insights i WHERE i.snap <= d.xid AND d.key IN (i.part_id, '*')",
-    "forecast": "SELECT 1 FROM supply_part_forecasts f WHERE f.snap <= d.xid AND d.key IN (f.part_id, '*')",
-    "rollup": "SELECT 1 FROM supply_project_rollups r WHERE r.snap <= d.xid AND (d.key IN (r.project_id, '*') OR d.key = ANY(r.part_ids))",
+    "summary": "SELECT part_id, snap FROM supply_part_summaries UNION ALL SELECT '*', min(snap) FROM supply_part_summaries",
+    "insight": "SELECT part_id, snap FROM supply_part_insights UNION ALL SELECT '*', min(snap) FROM supply_part_insights",
+    "forecast": "SELECT part_id, snap FROM supply_part_forecasts UNION ALL SELECT '*', min(snap) FROM supply_part_forecasts",
+    "rollup": "SELECT project_id, snap FROM supply_project_rollups UNION ALL SELECT unnest(part_ids), snap FROM supply_project_rollups "
+              "UNION ALL SELECT '*', min(snap) FROM supply_project_rollups",
 }
 
 
@@ -371,10 +379,14 @@ def trim(conn) -> int:
     """Remove the marks no kept answer can still depend on: older than every transaction still running, and newer than none
     of the kept answers that read them. Returns how many."""
 
-    running = "pg_snapshot_xmin(pg_current_snapshot())::text::bigint"
+    running = RUNNING_SQL
     removed = 0
     for kind in sorted({name for reads in READS.values() for name in reads}):
         readers = [reader for reader, reads in READS.items() if kind in reads]
-        held = " OR ".join(f"EXISTS ({_HOLDERS[reader]})" for reader in readers)
-        removed += conn.execute(f"DELETE FROM supply_dirty d WHERE d.kind = %s AND d.xid < {running} AND NOT ({held})", (kind,)).rowcount or 0
+        held = " UNION ALL ".join(_HOLDERS[reader] for reader in readers)
+        removed += conn.execute(
+            f"WITH held(key, snap) AS ({held}) DELETE FROM supply_dirty d WHERE d.kind = %s AND d.xid < {running} "
+            "AND NOT EXISTS (SELECT 1 FROM held h WHERE h.key = d.key AND h.snap <= d.xid)",
+            (kind,),
+        ).rowcount or 0
     return removed

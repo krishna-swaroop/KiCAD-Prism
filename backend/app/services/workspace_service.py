@@ -704,6 +704,7 @@ class WorkspaceService:
 
     def search_projects(self, query: str, limit: int = 100, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
         like = f"%{query}%"
+        # One branch per column so each can use its trigram index (``m149``); an OR across the join cannot.
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
@@ -712,7 +713,11 @@ class WorkspaceService:
                    FROM ws_projects p
                    JOIN ws_repositories r ON r.id = p.repo_id
                    LEFT JOIN ws_folders f ON f.id = p.folder_id
-                   WHERE p.name ILIKE %s OR p.description ILIKE %s OR r.name ILIKE %s
+                   WHERE p.id IN (
+                       SELECT id FROM ws_projects WHERE name ILIKE %s
+                       UNION SELECT id FROM ws_projects WHERE description ILIKE %s
+                       UNION SELECT project.id FROM ws_repositories repo JOIN ws_projects project ON project.repo_id = repo.id WHERE repo.name ILIKE %s
+                   )
                    ORDER BY p.name LIMIT %s""",
                 (like, like, like, limit),
             ).fetchall()

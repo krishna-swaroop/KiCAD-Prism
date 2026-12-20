@@ -78,6 +78,7 @@ class PostgresPerfIndexesTests(unittest.TestCase):
         )
         applied = scoped.migrate(lambda: connect(url=APPLICATION_URL))
         self.assertIn(148, applied)
+        self.assertIn(149, applied)
         # Idempotent re-run applies nothing.
         self.assertEqual(scoped.migrate(lambda: connect(url=APPLICATION_URL)), [])
 
@@ -98,8 +99,10 @@ class PostgresPerfIndexesTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(indexes.keys()), expected - indexes.keys())
         self.assertNotIn("idx_ws_jobs_completed_at", indexes)
-        self.assertNotIn("idx_ws_projects_name_trgm", indexes)
-        self.assertNotIn("idx_ws_projects_description_trgm", indexes)
+        # m149: the project search's own trigram indexes (pg_trgm is available on the test server).
+        self.assertIn("idx_ws_projects_name_trgm", indexes)
+        self.assertIn("idx_ws_projects_description_trgm", indexes)
+        self.assertIn("gin_trgm_ops", indexes["idx_ws_projects_name_trgm"])
         self.assertIn("WHERE", indexes["idx_ws_jobs_active_claim"])
         self.assertIn("COALESCE", indexes["idx_ws_jobs_terminal_finished_at"])
         self.assertIn("WHERE", indexes["idx_ws_jobs_terminal_finished_at"])
@@ -302,13 +305,7 @@ class CatalogProjectionTriggerTests(unittest.TestCase):
             self.assertNotIn("idx_revisions_search_lower", indexes)
             self.assertNotIn("idx_component_heads_search_lower", indexes)
             self.assertNotIn("idx_remote_component_heads_search_lower", indexes)
-            # Unusable GIN indexes were not created.
-            self.assertNotIn("idx_supply_project_rollups_part_ids", indexes)
-            self.assertNotIn("idx_supply_parts_mpn_trgm", indexes)
-            self.assertNotIn("idx_supply_parts_match_key_trgm", indexes)
-            self.assertNotIn("idx_supply_manufacturers_name_trgm", indexes)
-            self.assertNotIn("idx_supply_part_numbers_mpn_trgm", indexes)
-            self.assertNotIn("idx_supply_listings_sku_trgm", indexes)
+            # Only indexes a query of ours uses: none on inventory_unmatched.
             self.assertNotIn("idx_inventory_unmatched_mpn_trgm", indexes)
 
             # Catalog + supply + kept trigram indexes exist.
@@ -326,6 +323,16 @@ class CatalogProjectionTriggerTests(unittest.TestCase):
                 "idx_supply_call_counts_day",
                 "idx_revisions_created_by_trgm",
                 "idx_remote_heads_name_trgm",
+                # The supply search's trigram indexes (``supply.part_search``, one branch per column), the compact part-number scan,
+                # and the lookup the scoped catalog marks make by Prism ID.
+                "idx_supply_parts_mpn_trgm",
+                "idx_supply_parts_match_key_trgm",
+                "idx_supply_manufacturers_name_trgm",
+                "idx_supply_part_numbers_mpn_trgm",
+                "idx_supply_part_numbers_match_key_trgm",
+                "idx_supply_listings_sku_trgm",
+                "idx_components_compact_mpn",
+                "idx_supply_bom_usage_prism_id",
             }
             self.assertTrue(expected.issubset(indexes.keys()), expected - indexes.keys())
 

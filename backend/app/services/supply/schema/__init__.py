@@ -12,7 +12,7 @@ nothing.
 
 from __future__ import annotations
 
-from app.services.supply.schema import derived, market, parts, sources, work
+from app.services.supply.schema import derived, market, parts, scoped_marks, sources, work
 
 # In order: a table refers only to tables made before it.
 _AREAS = (sources, parts, market, work, derived)
@@ -35,6 +35,14 @@ def create_catalog_links(conn) -> None:
     their parts and local stock."""
 
     for statement in (*work.CATALOG_LINKS, *derived.CATALOG_TRIGGERS):
+        conn.execute(statement, prepare=False)
+
+
+def add_scoped_catalog_marks(conn) -> None:
+    """Catalog ledger step ``supply_scoped_catalog_marks``: the rollups' change marks on catalog tables narrowed to the projects and
+    parts a write can reach (:mod:`scoped_marks`), replacing step 20's mark-everything triggers on them. Needs the catalog tables."""
+
+    for statement in (*scoped_marks.FUNCTIONS, *scoped_marks.TRIGGERS):
         conn.execute(statement, prepare=False)
 
 
