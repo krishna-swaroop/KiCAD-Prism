@@ -224,6 +224,36 @@ fn a_bad_bundle_exits_three() {
 }
 
 #[test]
+fn review_out_writes_precomputed_review_sidecar_document() {
+    let archive = parse_bundle("compare-review-out");
+    let out = archive.with_file_name("result.json");
+    let review_out = archive.with_file_name("review.json");
+    let finished = run(&[
+        "compare",
+        "--base",
+        s(&archive),
+        "--base-revision-key",
+        ZERO_KEY,
+        "--head",
+        s(&archive),
+        "--head-revision-key",
+        ZERO_KEY,
+        "-o",
+        s(&out),
+        "--review-out",
+        s(&review_out),
+        "--quiet",
+    ]);
+    assert_eq!(finished.code, 0, "{}", finished.document);
+    let result: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    prism_bundle::schema::validate("prism.design_compare.result.a1", &result).unwrap();
+    let review: Value = serde_json::from_slice(&std::fs::read(&review_out).unwrap()).unwrap();
+    assert_eq!(review["schema"], "prism.design_compare_review_v1");
+    assert_eq!(review["sch"], serde_json::json!([]));
+    assert_eq!(review["pcb"], serde_json::json!([]));
+}
+
+#[test]
 fn usage_errors_exit_two() {
     for args in [
         vec!["compare"],

@@ -20,7 +20,7 @@ use crate::output::{Diagnostic, Severity, Stderr};
 use crate::version;
 use prism_bundle::finding::Finding;
 use prism_bundle::limits::compare::result::{self, Options, Output, Revision, RevisionIdentity};
-use prism_bundle::limits::compare::{CompareError, anchor_directory, entries};
+use prism_bundle::limits::compare::{CompareError, anchor_directory, entries, review_groups};
 use prism_bundle::manifest::{Manifest, Status};
 use prism_bundle::reader::BundleReader;
 use prism_bundle::stages::Document;
@@ -98,6 +98,13 @@ pub fn run(args: &Args, stderr: &Stderr) -> Outcome<u8> {
         Path::new(args.option("output").unwrap_or_default()),
         &output.result,
     )?;
+    if let Some(review_path) = args.option("review-out") {
+        let result_value = serde_json::to_value(&output.result).map_err(|error| {
+            Failure::internal(format!("the compare result does not serialize: {error}"))
+        })?;
+        let review = review_groups::build_review_document(&result_value);
+        write_json_for(Path::new(review_path), &review, "--review-out", None)?;
+    }
     emit_result(&output, &base_key, &head_key, stderr)
 }
 
@@ -411,31 +418,45 @@ fn validate(schema_id: &str, document: &Value) -> Outcome<()> {
     })
 }
 
-fn output_failed(message: impl Into<String>) -> Failure {
-    Failure::output("output-write-failed", message).argument("output")
+fn output_failed(message: impl Into<String>, argument: Option<&'static str>) -> Failure {
+    let failure = Failure::output("output-write-failed", message);
+    match argument {
+        Some(arg) => failure.argument(arg),
+        None => failure,
+    }
 }
 
 /// Write `document` to `-o` atomically: a hidden exclusive temp file in the
 /// same directory, fsynced, then renamed (cli-spec.md §5.2.5, without the
 /// self-verify). The document is streamed, compact, with one trailing LF.
 fn write_json(path: &Path, document: &impl serde::Serialize) -> Outcome<()> {
+    write_json_for(path, document, "-o", Some("output"))
+}
+
+fn write_json_for(
+    path: &Path,
+    document: &impl serde::Serialize,
+    flag: &str,
+    argument: Option<&'static str>,
+) -> Outcome<()> {
+    let fail = |message: String| output_failed(message, argument);
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| output_failed("-o does not name a file"))?;
+        .ok_or_else(|| fail(format!("{flag} does not name a file")))?;
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
     if !dir.is_dir() {
-        return Err(output_failed("-o's directory does not exist"));
+        return Err(fail(format!("{flag}'s directory does not exist")));
     }
     let temp = dir.join(format!(".{name}.prism-kicad-{}.tmp", std::process::id()));
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)
-        .map_err(|error| output_failed(format!("the temp file could not be created: {error}")))?;
+        .map_err(|error| fail(format!("the temp file could not be created: {error}")))?;
     temp::register(temp.clone());
     let mut writer = BufWriter::new(file);
     let written = serde_json::to_writer(&mut writer, document)
@@ -445,13 +466,11 @@ fn write_json(path: &Path, document: &impl serde::Serialize) -> Outcome<()> {
         .and_then(|file| file.sync_all());
     if let Err(error) = written {
         cleanup(&temp);
-        return Err(output_failed(format!(
-            "the result could not be written: {error}"
-        )));
+        return Err(fail(format!("the result could not be written: {error}")));
     }
     if let Err(error) = std::fs::rename(&temp, path) {
         cleanup(&temp);
-        return Err(output_failed(format!(
+        return Err(fail(format!(
             "the result could not be renamed into place: {error}"
         )));
     }

@@ -56,8 +56,10 @@ MEMBERS = (
 )
 RESULT_SCHEMA = "prism.design_compare.result.a1"
 MANIFEST_SCHEMA = "prism.design_compare_bundle_v2"
+REVIEW_SIDECAR_SCHEMA = "prism.design_compare_review_v1"
 #: The result's tabs, each served as its own sidecar under the same name.
 TABS = ("files", "schematic", "pcb", "bom", "stackup", "routeMetrics", "projectDiff")
+REVIEW_SIDECAR_NAMES = (("sch", "reviewSch"), ("pcb", "reviewPcb"))
 _DOMAINS = ("schematic", "bom", "pcb", "stackup")
 
 
@@ -238,6 +240,7 @@ class Outcome:
     modes: Dict[str, str]
     compare_run: Optional[cli.CliRun] = None
     logs: List[str] = field(default_factory=list)
+    review: Optional[Dict[str, Any]] = None
 
 
 class Publisher:
@@ -262,9 +265,15 @@ class Publisher:
             raise RuntimeError("Fenced partial comparison publication was rejected")
 
     def prepare_complete(
-        self, result: Dict[str, Any], modes: Mapping[str, str], *, base: str, head: str
+        self,
+        result: Dict[str, Any],
+        modes: Mapping[str, str],
+        *,
+        base: str,
+        head: str,
+        review: Optional[Mapping[str, Any]] = None,
     ) -> tuple[Any, tuple[Any, ...]]:
-        """The v2 manifest and its sidecars: one per tab, fabrication, and the layer renders."""
+        """The v2 manifest and its sidecars: one per tab, fabrication, review queues, and the layer renders."""
 
         from app.services.design_compare_service import _prepare_render_sidecars
 
@@ -286,6 +295,20 @@ class Publisher:
             )
             sidecars.append(prepared)
             manifest_sidecars[name] = _manifest_entry(prepared)
+        if (
+            isinstance(review, Mapping)
+            and isinstance(review.get("sch"), list)
+            and isinstance(review.get("pcb"), list)
+        ):
+            for domain_key, sidecar_name in REVIEW_SIDECAR_NAMES:
+                prepared = job_artifacts.prepare_json(
+                    self.context, review[domain_key], kind="design_compare_sidecar",
+                    artifact_key=f"{self.artifact_key}:sidecar:{sidecar_name}",
+                    schema_version=REVIEW_SIDECAR_SCHEMA,
+                    generator_version=self.generator_digest, readiness="sidecar",
+                )
+                sidecars.append(prepared)
+                manifest_sidecars[sidecar_name] = _manifest_entry(prepared)
         manifest = {
             "schema": MANIFEST_SCHEMA,
             "resultSchema": RESULT_SCHEMA,
@@ -340,7 +363,15 @@ def run_comparison(
         plots = _start_fabrication(plotting, stages, sides, work, logs, benchmark)
         heartbeat("Comparing revisions…", 30)
         output = work / "result.json"
-        args = [*sides["base"].compare_args(), *sides["head"].compare_args(), "-o", str(output)]
+        review_output = work / "review.json"
+        args = [
+            *sides["base"].compare_args(),
+            *sides["head"].compare_args(),
+            "-o",
+            str(output),
+            "--review-out",
+            str(review_output),
+        ]
         if inputs.include_unchanged:
             args.append("--include-unchanged")
         try:
@@ -351,6 +382,7 @@ def run_comparison(
         result = json.loads(output.read_text(encoding="utf-8"))
         if result.get("schema") != RESULT_SCHEMA:
             raise PermanentJobError(f"prism-kicad compare wrote {result.get('schema')!r}", code="result-schema")
+        review = _read_precomputed_review(review_output)
         result["readiness"] = _readiness("building")
         publisher.publish_partial(result, _details(result, inputs, modes, version=1))
 
@@ -370,7 +402,32 @@ def run_comparison(
     complete = {**result, "readiness": _readiness(state)}
     if fabrication is not None:
         complete["fabrication"] = fabrication
-    return Outcome(complete, modes, run, plotted)
+    return Outcome(complete, modes, run, plotted, review=review)
+
+
+def _read_precomputed_review(path: Path) -> Optional[Dict[str, Any]]:
+    """Read the optional precomputed review-groups document written by ``prism-kicad compare``."""
+
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("Ignoring unreadable precomputed review file %s", path, exc_info=True)
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema") != REVIEW_SIDECAR_SCHEMA
+        or not isinstance(payload.get("sch"), list)
+        or not isinstance(payload.get("pcb"), list)
+    ):
+        logger.warning(
+            "Ignoring invalid precomputed review payload in %s (schema=%r)",
+            path,
+            payload.get("schema") if isinstance(payload, dict) else type(payload).__name__,
+        )
+        return None
+    return payload
 
 
 def _start_fabrication(
@@ -460,7 +517,9 @@ def run_job(context: JobContext, *, base: str, head: str) -> JobResult:
         bomChanges=len((outcome.result.get("bom") or {}).get("changes") or []),
     )
     benchmark.write(benchmark_path)
-    complete, sidecars = publisher.prepare_complete(outcome.result, outcome.modes, base=base, head=head)
+    complete, sidecars = publisher.prepare_complete(
+        outcome.result, outcome.modes, base=base, head=head, review=outcome.review
+    )
     from app.services.design_compare_service import _prune_revision_cache
 
     _prune_revision_cache()

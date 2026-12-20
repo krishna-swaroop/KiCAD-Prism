@@ -1,0 +1,314 @@
+"""Design Comparison review queue route, sidecar serving, ETag/304, and fixture parity."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.api import design_compare_review as api
+from app.core.security import require_viewer
+from app.services.design_query.review_groups import review_groups
+
+FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "review-groups"
+
+
+class _User:
+    def __init__(self, role: str = "viewer") -> None:
+        self.email = "viewer@example.com"
+        self.name = "Viewer"
+        self.role = role
+
+
+def _make_client() -> TestClient:
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api/projects")
+    app.dependency_overrides[require_viewer] = _User
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _write_sidecar(root: Path, name: str, payload: object) -> tuple[str, Path]:
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    path = root / f"{name}-{digest[:12]}.json"
+    path.write_bytes(raw)
+    return digest, path
+
+
+class _FakeStore:
+    def __init__(self, paths: dict[str, Path]) -> None:
+        self._paths = paths
+
+    def contains(self, object_path: str) -> Path | None:
+        return self._paths.get(object_path)
+
+
+# --------------------------------------------------------------- fixture parity
+
+
+def test_python_review_groups_matches_shared_fixture() -> None:
+    input_doc = json.loads((FIXTURE_DIR / "input.json").read_text(encoding="utf-8"))
+    expected = json.loads((FIXTURE_DIR / "expected.json").read_text(encoding="utf-8"))
+    assert review_groups(input_doc, "sch") == expected["sch"]
+    assert review_groups(input_doc, "pcb") == expected["pcb"]
+
+
+# --------------------------------------------------------- precomputed sidecars
+
+
+def test_precomputed_sidecar_serves_200_and_304_without_legacy_computation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sch_groups = [
+        {
+            "id": "schematic:components:part>1k~>10k~",
+            "kind": "changed",
+            "title": "1k → 10k",
+            "summary": "Value: 1k → 10k",
+            "impact": "assembly",
+            "section": "components",
+            "changeIds": ["c-1", "c-2"],
+            "references": ["R2", "R10"],
+        }
+    ]
+    digest, sidecar_path = _write_sidecar(tmp_path, "reviewSch", sch_groups)
+    manifest = {
+        "schema": api.V2_MANIFEST_SCHEMA,
+        "sidecars": {
+            "reviewSch": {"digest": digest, "sizeBytes": sidecar_path.stat().st_size, "mediaType": "application/json"},
+        },
+    }
+    store = _FakeStore({"obj/reviewSch": sidecar_path})
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: manifest)
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_sidecar",
+        lambda jid, d: {"object_path": "obj/reviewSch"} if d == digest else None,
+    )
+    monkeypatch.setattr(api.job_artifacts, "store", store)
+    # Must never fall back to Python review_groups when precomputed sidecar is valid.
+    monkeypatch.setattr(
+        api,
+        "review_groups",
+        mock.Mock(side_effect=AssertionError("legacy review_groups must not run on fast path")),
+    )
+
+    client = _make_client()
+    first = client.get("/api/projects/p1/design-compare/job-1/review", params={"domain": "sch"})
+    assert first.status_code == 200
+    assert first.headers["etag"] == f'"{digest}"'
+    assert first.headers["cache-control"] == "private, max-age=300"
+    assert first.json() == {"jobId": "job-1", "domain": "sch", "groups": sch_groups}
+
+    # On conditional 304, even reading the JSON file is skipped.
+    monkeypatch.setattr(api, "_read_json", mock.Mock(side_effect=AssertionError("304 should not read sidecar")))
+    second = client.get(
+        "/api/projects/p1/design-compare/job-1/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": f'"{digest}"'},
+    )
+    assert second.status_code == 304
+    assert second.headers["etag"] == f'"{digest}"'
+    assert second.headers["cache-control"] == "private, max-age=300"
+    assert second.content == b""
+
+
+def test_corrupt_precomputed_sidecar_falls_back_to_legacy_computation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad_path = tmp_path / "corrupt.json"
+    bad_path.write_text("{not-json", encoding="utf-8")
+    bad_digest = hashlib.sha256(b"{not-json").hexdigest()
+
+    sch_digest, sch_path = _write_sidecar(
+        tmp_path,
+        "schematic",
+        {
+            "changes": [
+                {
+                    "id": "sch-1",
+                    "domain": "schematic",
+                    "kind": "changed",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "R2",
+                    "fields": {"Value": {"old": "1k", "new": "2k"}},
+                }
+            ]
+        },
+    )
+    pcb_digest, pcb_path = _write_sidecar(tmp_path, "pcb", {"changes": []})
+    bom_digest, bom_path = _write_sidecar(tmp_path, "bom", {"changes": []})
+
+    manifest = {
+        "schema": api.V2_MANIFEST_SCHEMA,
+        "sidecars": {
+            "reviewSch": {"digest": bad_digest},
+            "schematic": {"digest": sch_digest},
+            "pcb": {"digest": pcb_digest},
+            "bom": {"digest": bom_digest},
+        },
+    }
+    paths = {
+        bad_digest: bad_path,
+        sch_digest: sch_path,
+        pcb_digest: pcb_path,
+        bom_digest: bom_path,
+    }
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: manifest)
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_sidecar",
+        lambda jid, d: {"object_path": d} if d in paths else None,
+    )
+    monkeypatch.setattr(api.job_artifacts, "store", _FakeStore(paths))
+
+    client = _make_client()
+    resp = client.get("/api/projects/p1/design-compare/job-corrupt/review", params={"domain": "sch"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["groups"]) == 1
+    assert body["groups"][0]["references"] == ["R2"]
+    assert resp.headers["etag"] != f'"{bad_digest}"'
+
+
+# -------------------------------------------------------------- legacy fallback
+
+
+def test_inline_legacy_result_computes_with_references_and_etag_304(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inline_result = {
+        "schema": api.RESULT_SCHEMA,
+        "schematic": {
+            "changes": [
+                {
+                    "id": "sch-r10",
+                    "domain": "schematic",
+                    "kind": "changed",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "R10",
+                    "fields": {"Value": {"old": "10k", "new": "4.7k"}},
+                },
+                {
+                    "id": "sch-r2",
+                    "domain": "schematic",
+                    "kind": "changed",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "R2",
+                    "fields": {"Value": {"old": "10k", "new": "4.7k"}},
+                },
+            ]
+        },
+        "pcb": {"changes": []},
+        "bom": {"changes": []},
+    }
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: inline_result)
+
+    client = _make_client()
+    first = client.get("/api/projects/p1/design-compare/job-legacy/review", params={"domain": "sch"})
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+    assert etag.startswith('"') and etag.endswith('"')
+    assert first.headers["cache-control"] == "private, max-age=300"
+    body = first.json()
+    assert len(body["groups"]) == 1
+    assert body["groups"][0]["references"] == ["R2", "R10"]
+
+    second = client.get(
+        "/api/projects/p1/design-compare/job-legacy/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": etag},
+    )
+    assert second.status_code == 304
+    assert second.headers["etag"] == etag
+
+
+# -------------------------------------------- auth & readiness before ETag/304
+
+
+def test_if_none_match_wildcard_never_bypasses_auth_404_or_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _make_client()
+
+    # 1. Hidden/missing project -> 404 even with If-None-Match: *
+    def deny_project(pid: str, role: str) -> None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    monkeypatch.setattr(api, "get_project_for_role_or_404", deny_project)
+    resp = client.get(
+        "/api/projects/secret/design-compare/job-1/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": "*"},
+    )
+    assert resp.status_code == 404
+
+    # 2. Wrong project / unknown job -> 404 even with If-None-Match: *
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "other-project", "status": "completed"},
+    )
+    resp = client.get(
+        "/api/projects/p1/design-compare/job-1/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": "*"},
+    )
+    assert resp.status_code == 404
+
+    # 3. Job still running -> 409 comparison-not-ready even with If-None-Match: *
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "running"},
+    )
+    resp = client.get(
+        "/api/projects/p1/design-compare/job-1/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": "*"},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "comparison-not-ready"
+
+    # 4. Completed job without readable result -> 409 comparison-not-ready even with If-None-Match: *
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: None)
+    resp = client.get(
+        "/api/projects/p1/design-compare/job-1/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": "*"},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "comparison-not-ready"

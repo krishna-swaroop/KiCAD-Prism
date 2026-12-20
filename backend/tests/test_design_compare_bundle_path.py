@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from app.core.config import settings
 from app.services import design_compare_bundle_path as bundle_path
 from app.services import design_compare_service, fabrication_compare_service
 from app.services.design_bundle import cli
@@ -218,6 +217,60 @@ def test_the_v2_manifest_has_one_sidecar_per_tab(monkeypatch: pytest.MonkeyPatch
     assert len(sidecars) == len(manifest["sidecars"])
     assert all(entry["generator_version"] == "g" * 64 for entry in prepared)
     assert prepared[-1]["artifact_key"] == "key"
+
+
+def test_precomputed_review_sidecars_are_captured_and_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review_doc = {
+        "schema": bundle_path.REVIEW_SIDECAR_SCHEMA,
+        "sch": [{"id": "schematic:components:r1", "kind": "changed", "title": "R1", "summary": "", "impact": "electrical", "section": "components", "changeIds": ["c1"], "references": ["R1"]}],
+        "pcb": [],
+    }
+
+    class ReviewFakeStages(FakeStages):
+        def compare(self, args, *, source_tree, cancel):  # type: ignore[override]
+            run_res = super().compare(args, source_tree=source_tree, cancel=cancel)
+            review_path = Path(args[args.index("--review-out") + 1])
+            review_path.write_text(json.dumps(review_doc), encoding="utf-8")
+            return run_res
+
+    stages = ReviewFakeStages(
+        {
+            "base": bundle_side("base", BASE, tmp_path / "a.prism"),
+            "head": bundle_side("head", HEAD, tmp_path / "b.prism"),
+        }
+    )
+    outcome, publisher = run(stages, tmp_path)
+    (args, _), = stages.calls
+    assert "--review-out" in args
+    assert outcome.review == review_doc
+    # Partial DesignCompareResultA1 stays untouched (contract-valid).
+    (partial, _), = publisher.partials
+    assert "review" not in partial
+
+    prepared: list[dict[str, Any]] = []
+
+    def prepare_json(context, payload, **kwargs):  # type: ignore[no-untyped-def]
+        prepared.append({"payload": payload, **kwargs})
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        return SimpleNamespace(digest=digest, size_bytes=1, media_type="application/json")
+
+    monkeypatch.setattr(bundle_path.job_artifacts, "prepare_json", prepare_json)
+    pub = bundle_path.Publisher(SimpleNamespace(), "key", "g" * 64)
+    _, sidecars = pub.prepare_complete(
+        outcome.result, outcome.modes, base=BASE, head=HEAD, review=outcome.review
+    )
+    manifest = prepared[-1]["payload"]
+    assert set(manifest["sidecars"]) == {"core", *bundle_path.TABS, "fabrication", "reviewSch", "reviewPcb"}
+    assert len(sidecars) == len(manifest["sidecars"])
+    review_entries = {
+        entry["artifact_key"].rsplit(":", 1)[-1]: entry
+        for entry in prepared
+        if entry.get("schema_version") == bundle_path.REVIEW_SIDECAR_SCHEMA
+    }
+    assert review_entries["reviewSch"]["payload"] == review_doc["sch"]
+    assert review_entries["reviewPcb"]["payload"] == review_doc["pcb"]
 
 
 # ---------------------------------------------------------- enqueue, settle

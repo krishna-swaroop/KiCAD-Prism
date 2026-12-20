@@ -24,7 +24,7 @@ usage:
               [--base-source-root <dir>] [--base-config <effective.json>]
               [--base-upgraded <path>=<version>]...) --base-revision-key <hex>
               (--head <head.prism> | --head-src … as for the base) --head-revision-key <hex>
-              [--include-unchanged] -o <result.json> [COMMON]
+              [--include-unchanged] [--review-out <review.json>] -o <result.json> [COMMON]
   prism-kicad vendor list [COMMON]
   prism-kicad vendor run <vendor-id> --in <bundle.prism> --config <cfg.json>
               -o <dir> [--variant <name>] [COMMON]

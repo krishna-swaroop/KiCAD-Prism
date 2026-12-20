@@ -29,6 +29,7 @@ mod json;
 mod numbers;
 mod output;
 pub mod result;
+pub mod review_groups;
 
 pub use entry::{Entries, anchor_directory, entries};
 

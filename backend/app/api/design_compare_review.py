@@ -2,27 +2,28 @@
 
 The Design Comparison workspace groups parser events into the review rows a
 person accepts. An agent reading the same comparison must see those same rows,
-so this route serves the server's port of that grouping
-(`app/services/design_query/review_groups.py`) over ``fixtures/review-groups/``.
+so this route serves the precomputed Rust review sidecars (``reviewSch`` /
+``reviewPcb``) when published by ``prism-kicad compare --review-out``, falling
+back to the server's Python port (`app/services/design_query/review_groups.py`)
+for historical jobs and inline results.
 
-The result is read the way ``GET /{project_id}/design-compare/{job_id}`` reads
-it: the job's published result, which is either the inline
-``prism.design_compare.result.a1`` document or a manifest whose sidecars carry
-its schematic, board and BOM tabs. Grouping runs in a worker thread; it walks
-every change in the comparison.
+Auth and job-readiness validation run strictly before any conditional ETag/304
+short-circuit. Sidecar reads and fallback grouping run off the event loop via
+``asyncio.to_thread``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from app.api._helpers import get_project_for_role_or_404
+from app.api._helpers import etag_matches, get_project_for_role_or_404
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import design_compare_service
 from app.services.design_query.index import natural_key
@@ -35,8 +36,10 @@ RESULT_SCHEMA = "prism.design_compare.result.a1"
 V2_MANIFEST_SCHEMA = "prism.design_compare_bundle_v2"
 V1_MANIFEST_SCHEMA = "prism.design_compare_bundle_v1"
 
-#: The manifest tabs the review queue reads. Other tabs are not its evidence.
+#: The manifest tabs the legacy review queue reads. Other tabs are not its evidence.
 REVIEW_SIDECARS = ("schematic", "pcb", "bom")
+REVIEW_PRECOMPUTED_SIDECAR = {"sch": "reviewSch", "pcb": "reviewPcb"}
+REVIEW_CACHE_CONTROL = "private, max-age=300"
 
 
 class ReviewGroupOut(BaseModel):
@@ -86,8 +89,8 @@ def _read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def _read_sidecar(job_id: str, metadata: dict[str, Any]) -> Optional[Any]:
-    """One manifest sidecar, resolved through the job's artifact registry."""
+def _resolve_sidecar_path(job_id: str, metadata: dict[str, Any]) -> Optional[tuple[str, Path]]:
+    """Verify a manifest sidecar exists in the job's artifact registry and on disk."""
 
     digest = str(metadata.get("digest") or "")
     if not digest:
@@ -98,19 +101,20 @@ def _read_sidecar(job_id: str, metadata: dict[str, Any]) -> Optional[Any]:
     path = job_artifacts.store.contains(str(artifact.get("object_path") or ""))
     if path is None or not path.is_file():
         return None
+    return digest, path
+
+
+def _read_sidecar(job_id: str, metadata: dict[str, Any]) -> Optional[Any]:
+    """One manifest sidecar, resolved through the job's artifact registry."""
+
+    resolved = _resolve_sidecar_path(job_id, metadata)
+    if resolved is None:
+        return None
+    _digest, path = resolved
     return _read_json(path)
 
 
-def load_comparison_result(job_id: str) -> Optional[dict[str, Any]]:
-    """The review document for a job, inline or assembled from its manifest.
-
-    ``None`` means the job's published result is not readable yet. The route
-    answers that as ``comparison-not-ready``; it is not an unknown job.
-    """
-
-    result = design_compare_service.get_job_result(job_id)
-    if not result:
-        return None
+def _assemble_comparison_result(job_id: str, result: dict[str, Any]) -> Optional[dict[str, Any]]:
     schema = result.get("schema")
     if schema == RESULT_SCHEMA:
         return result
@@ -129,6 +133,29 @@ def load_comparison_result(job_id: str) -> Optional[dict[str, Any]]:
     return assembled
 
 
+def load_comparison_result(job_id: str) -> Optional[dict[str, Any]]:
+    """The review document for a job, inline or assembled from its manifest.
+
+    ``None`` means the job's published result is not readable yet. The route
+    answers that as ``comparison-not-ready``; it is not an unknown job.
+    """
+
+    result = design_compare_service.get_job_result(job_id)
+    if not result:
+        return None
+    return _assemble_comparison_result(job_id, result)
+
+
+def _payload_etag(job_id: str, domain: str, groups: list[dict[str, Any]]) -> str:
+    encoded = json.dumps(
+        {"jobId": job_id, "domain": domain, "groups": groups},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return f'"{hashlib.sha256(encoded).hexdigest()}"'
+
+
 @router.get(
     "/{project_id}/design-compare/{job_id}/review",
     response_model=ComparisonReviewOut,
@@ -136,20 +163,54 @@ def load_comparison_result(job_id: str) -> Optional[dict[str, Any]]:
 async def get_comparison_review(
     project_id: str,
     job_id: str,
+    request: Request,
+    response: Response,
     domain: Literal["sch", "pcb"] = Query(...),
     user: AuthenticatedUser = Depends(require_viewer),
-) -> ComparisonReviewOut:
+) -> ComparisonReviewOut | Response:
     """The review groups for one domain of a finished comparison."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    status = await asyncio.to_thread(design_compare_service.get_job_status, job_id)
-    if not status or status.get("project_id") != project_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if status.get("status") != "completed":
-        raise HTTPException(status_code=409, detail="comparison-not-ready")
-    result = await asyncio.to_thread(load_comparison_result, job_id)
-    if not result:
-        raise HTTPException(status_code=409, detail="comparison-not-ready")
-    groups = await asyncio.to_thread(review_groups, result, domain)
-    groups = with_references(groups, result, domain)
+    def _resolve() -> tuple[Optional[list[dict[str, Any]]], str]:
+        # Auth and readiness checks strictly precede ETag / 304 short-circuiting.
+        get_project_for_role_or_404(project_id, user.role)
+        status = design_compare_service.get_job_status(job_id)
+        if not status or status.get("project_id") != project_id:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.get("status") != "completed":
+            raise HTTPException(status_code=409, detail="comparison-not-ready")
+
+        published = design_compare_service.get_job_result(job_id)
+        if not published:
+            raise HTTPException(status_code=409, detail="comparison-not-ready")
+
+        if published.get("schema") in (V2_MANIFEST_SCHEMA, V1_MANIFEST_SCHEMA):
+            metadata = (published.get("sidecars") or {}).get(REVIEW_PRECOMPUTED_SIDECAR[domain])
+            if isinstance(metadata, dict):
+                resolved = _resolve_sidecar_path(job_id, metadata)
+                if resolved is not None:
+                    digest, path = resolved
+                    etag = f'"{digest}"'
+                    if etag_matches(request, etag):
+                        return None, etag
+                    try:
+                        payload = _read_json(path)
+                    except (OSError, ValueError):
+                        payload = None
+                    if isinstance(payload, list):
+                        return payload, etag
+
+        result = _assemble_comparison_result(job_id, published)
+        if not result:
+            raise HTTPException(status_code=409, detail="comparison-not-ready")
+        groups = with_references(review_groups(result, domain), result, domain)
+        etag = _payload_etag(job_id, domain, groups)
+        if etag_matches(request, etag):
+            return None, etag
+        return groups, etag
+
+    groups, etag = await asyncio.to_thread(_resolve)
+    headers = {"ETag": etag, "Cache-Control": REVIEW_CACHE_CONTROL}
+    if groups is None:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
     return ComparisonReviewOut(jobId=job_id, domain=domain, groups=groups)
