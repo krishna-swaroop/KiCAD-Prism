@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -497,7 +498,7 @@ def prune_release_members(
             st = candidate.lstat()
         except OSError:
             continue
-        if not candidate.is_file():
+        if not stat.S_ISREG(st.st_mode):
             continue
         total += st.st_size
         if now - st.st_mtime >= min_age_seconds:
@@ -515,20 +516,24 @@ def prune_release_members(
         except OSError:
             continue
     # Clean empty build/project subdirectories best-effort.
-    for project_dir in list(root.iterdir()):
+    try:
+        project_dirs = list(root.iterdir())
+    except OSError:
+        project_dirs = []
+    for project_dir in project_dirs:
         if not project_dir.is_dir():
             continue
-        for build_dir in list(project_dir.iterdir()):
+        try:
+            build_dirs = list(project_dir.iterdir())
+        except OSError:
+            build_dirs = []
+        for build_dir in build_dirs:
             if build_dir.is_dir():
                 try:
-                    next(build_dir.iterdir())
-                except StopIteration:
                     build_dir.rmdir()
                 except OSError:
                     pass
         try:
-            next(project_dir.iterdir())
-        except StopIteration:
             project_dir.rmdir()
         except OSError:
             pass

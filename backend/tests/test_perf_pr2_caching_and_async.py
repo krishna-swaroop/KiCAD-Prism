@@ -413,14 +413,6 @@ class BomDesignQueryAndCommentsTests(unittest.TestCase):
 
         # Exit code 128 (missing/unfetched object) must NOT be cached
         err_128 = GitCommandError(["git", "merge-base"], 128)
-        calls = {"n": 0}
-
-        def repo_flaky():
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise err_128
-            return SimpleNamespace(git=SimpleNamespace(merge_base=lambda *a: ""))
-
         fake_repo_fail = SimpleNamespace(git=SimpleNamespace(merge_base=MagicMock(side_effect=err_128)))
         self.assertFalse(comment_anchor_service._cached_is_ancestor("/repo", sha_a, sha_b, lambda: fake_repo_fail))
         # Second call retries and succeeds because exit 128 was not cached
