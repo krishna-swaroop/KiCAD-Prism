@@ -162,7 +162,7 @@ class EncoderTests(unittest.TestCase):
         text = FIXTURE_BOARD.read_text(encoding="utf-8")
         decoded = decode_embedded_files(text)
         self.assertEqual(len(decoded), 2)
-        for name, data, checksum in _FILE_RE.findall(text):
+        for name, _data, checksum in _FILE_RE.findall(text):
             self.assertEqual(kicad_mmh3_128(decoded[name]["data"]), checksum, name)
             self.assertEqual(decoded[name]["type"], "model")
 
@@ -231,10 +231,19 @@ class FootprintEmbeddingTests(unittest.TestCase):
                 footprint = {"id": "fp", "asset_type": "footprint", "canonical_path": str(Path(tmp) / "Review.kicad_mod")}
                 assets.append(footprint)
 
-                def shipment(embed: bool) -> int:
-                    placed = materialize_asset(footprint, assets, {}, embed_models=embed)
+                def shipment(
+                    embed: bool,
+                    fp: dict = footprint,
+                    all_assets: list[dict] = assets,
+                    model_map: dict[str, bytes] = models,
+                ) -> int:
+                    placed = materialize_asset(fp, all_assets, {}, embed_models=embed)
                     embedded = set(placed.get("embedded_model_ids", []))
-                    shipped = [len(models[a["id"]]) for a in assets if a["asset_type"] == "3dmodel" and a["id"] not in embedded]
+                    shipped = [
+                        len(model_map[a["id"]])
+                        for a in all_assets
+                        if a["asset_type"] == "3dmodel" and a["id"] not in embedded
+                    ]
                     return placed["size_bytes"] + sum(shipped)
 
                 placed = materialize_asset(footprint, assets, {}, embed_models=True)

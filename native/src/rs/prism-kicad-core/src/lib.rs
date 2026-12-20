@@ -16,6 +16,7 @@ pub mod board_plotter_ir;
 pub mod compiled_schematic_graph;
 pub mod design_json;
 pub mod document_metadata;
+pub mod embedded_files;
 mod embedded_resource;
 mod fake_style;
 pub mod font_outline;

@@ -317,5 +317,108 @@ class DblPartNumberTests(unittest.TestCase):
         self.assertEqual(len(set(keys.values())), 3)
 
 
+class PlacementAssetsBatchAndPaginationTests(unittest.TestCase):
+    def test_placement_assets_batch_runs_two_queries_for_many_revisions(self) -> None:
+        from app.services.catalog.placement import CatalogPlacement
+
+        revisions = [f"rev-{i}" for i in range(50)]
+        rep_rows = [
+            {"id": f"rep-{i}", "revision_id": f"rev-{i}", "symbol_asset_id": f"sym-{i}", "footprint_asset_id": f"fp-{i}", "is_default": 1}
+            for i in range(50)
+        ]
+        asset_rows = []
+        for i in range(50):
+            asset_rows.append({"_batch_revision_id": f"rev-{i}", "id": f"sym-{i}", "asset_type": "symbol", "required": 1})
+            asset_rows.append({"_batch_revision_id": f"rev-{i}", "id": f"fp-{i}", "asset_type": "footprint", "required": 1})
+            asset_rows.append({"_batch_revision_id": f"rev-{i}", "id": f"m-{i}", "asset_type": "3dmodel", "required": 0})
+            asset_rows.append({"_batch_revision_id": f"rev-{i}", "id": f"alt-sym-{i}", "asset_type": "symbol", "required": 0})
+
+        queries: list[str] = []
+
+        class _BatchConn:
+            def execute(self, sql: str, params: tuple = ()) -> _Result:
+                queries.append(sql)
+                if "revision_representations" in sql:
+                    return _Result(rep_rows)
+                if "revision_assets" in sql:
+                    return _Result(asset_rows)
+                raise AssertionError(f"Unexpected SQL: {sql}")
+
+        placement = CatalogPlacement(revision_kernel=None, read_models=None)  # type: ignore[arg-type]
+        batched = placement.placement_assets_batch(_BatchConn(), revisions)
+        self.assertEqual(len(queries), 2)
+        self.assertEqual(len(batched), 50)
+        for i in range(50):
+            rep, assets = batched[f"rev-{i}"]
+            self.assertEqual(rep["id"], f"rep-{i}")
+            self.assertEqual([a["id"] for a in assets], [f"sym-{i}", f"fp-{i}", f"m-{i}"])
+            self.assertNotIn("_batch_revision_id", assets[0])
+
+    def test_placement_assets_batch_validates_missing_representation(self) -> None:
+        from app.services.catalog.placement import CatalogPlacement
+
+        class _EmptyConn:
+            def execute(self, sql: str, params: tuple = ()) -> _Result:
+                return _Result([])
+
+        placement = CatalogPlacement(revision_kernel=None, read_models=None)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "Representation was not found"):
+            placement.placement_assets_batch(_EmptyConn(), ["rev-missing"])
+
+    def test_export_kicad_dbl_bundle_paginates_past_first_page(self) -> None:
+        from app.services.component_catalog_domain import ComponentCatalogDomainService
+
+        pages_requested: list[tuple[int, int]] = []
+        captured: dict = {}
+
+        class _FakeService:
+            export_kicad_dbl_bundle = ComponentCatalogDomainService.export_kicad_dbl_bundle
+
+            def initialize(self) -> None:
+                pass
+
+            def list_components(self, *, page: int = 1, page_size: int = 50, **kwargs):
+                pages_requested.append((page, page_size))
+                if page == 1:
+                    items = [
+                        {"id": f"c-{i}", "place_enabled": True, "kind": "part"}
+                        for i in range(page_size)
+                    ]
+                    return {"items": items, "total": page_size + 5, "page": 1, "page_size": page_size, "pages": 2}
+                items = [
+                    {"id": f"c-{page_size + i}", "place_enabled": True, "kind": "part"}
+                    for i in range(4)
+                ] + [{"id": "mod-1", "place_enabled": True, "kind": "module"}]
+                return {"items": items, "total": page_size + 5, "page": 2, "page_size": page_size, "pages": 2}
+
+            def list_metadata_fields(self) -> list[dict]:
+                return []
+
+            def _runtime_for_compat(self):
+                return SimpleNamespace(export_root=Path("/tmp/unused"))
+
+            def _connect(self):
+                class _Ctx:
+                    def __enter__(self):
+                        return object()
+
+                    def __exit__(self, *args):
+                        return False
+
+                return _Ctx()
+
+            class _dbl_export:
+                @staticmethod
+                def export_bundle(conn, runtime, components, metadata_fields):
+                    captured["count"] = len(components)
+                    captured["ids"] = [c["id"] for c in components]
+                    return {"component_count": len(components)}
+
+        result = _FakeService().export_kicad_dbl_bundle()
+        self.assertEqual(len(pages_requested), 2)
+        self.assertEqual(result["component_count"], 1004)
+        self.assertNotIn("mod-1", captured["ids"])
+
+
 if __name__ == "__main__":
     unittest.main()

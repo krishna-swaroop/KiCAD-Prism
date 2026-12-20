@@ -23,12 +23,18 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from pathlib import PurePath
+import json
+import os
+from pathlib import Path, PurePath
 import re
 import struct
-from typing import Any
+import tempfile
+from typing import Any, Sequence
 
 import zstandard
+
+from app.services.design_bundle import cli as design_bundle_cli
+from app.services.process_tree import KILLED_EXIT_CODE
 
 # Compressed model bytes one footprint may embed, by default. The setting
 # REMOTE_PROVIDER_EMBED_MAX_COMPRESSED_BYTES (issue #698, D2) is the live
@@ -52,6 +58,16 @@ EMBED_MAX_RAW_MODEL_BYTES = 64 * 1024 * 1024
 ZSTD_LEVEL = 15
 MURMUR3_SEED = 0xABBA2345
 BASE64_LINE_LENGTH = 76
+
+# Minimum payload size before single-shot operations delegate to `prism-kicad`
+# (avoids subprocess overhead on small payloads).
+NATIVE_MIN_BYTES = 64 * 1024
+NATIVE_SINGLE_TIMEOUT_MS = 30_000
+NATIVE_BATCH_TIMEOUT_MS = 120_000
+
+# Exit 4 (resource-limit), exit 5 (timeout), and KILLED_EXIT_CODE must NEVER
+# fall back to uncapped Python execution.
+_NON_FALLBACK_EXIT_CODES = frozenset({4, 5, KILLED_EXIT_CODE})
 
 _MASK64 = (1 << 64) - 1
 _UNSAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -82,16 +98,8 @@ def _fmix64(value: int) -> int:
     return value ^ (value >> 33)
 
 
-def kicad_mmh3_128(data: bytes) -> str:
-    """Return KiCad's embedded-file checksum for ``data``.
-
-    A literal port of ``MMH3_HASH(0xABBA2345).add(data).digest()`` from KiCad
-    10.0.4 ``libs/kimath/include/mmh3_hash.h``, which differs from standard
-    MurmurHash3_x64_128 at the tail: ``addData`` pads a non-empty tail with
-    1-4 zero bytes (always at least one), counts the padding in the length,
-    and ``hashTail`` mixes only ``len & 15`` bytes, so a tail padded to 16
-    bytes is dropped.
-    """
+def _kicad_mmh3_128_py(data: bytes) -> str:
+    """Pure-Python implementation of KiCad 10.0.4's embedded-file checksum."""
     c1, c2 = 0x87C37B91114253D5, 0x4CF5AD432745937F
     h1 = h2 = MURMUR3_SEED
     body_length = len(data) - len(data) % 16
@@ -126,33 +134,221 @@ def kicad_mmh3_128(data: bytes) -> str:
     return f"{h1:016X}{h2:016X}"
 
 
+def _run_native_placement(
+    args: Sequence[str],
+    *,
+    timeout_ms: int,
+    threads: int | None = None,
+) -> dict[str, Any] | None:
+    """Invoke ``prism-kicad placement ...`` with an explicit timeout limit.
+
+    Returns ``None`` when the binary is absent (or predates ``placement``).
+    Never falls back on exit 4 (``resource-limit``), exit 5 (``timeout``), or
+    ``KILLED_EXIT_CODE``.
+    """
+    if not design_bundle_cli.locate():
+        return None
+    full_args = list(args)
+    if threads is not None:
+        full_args.extend(["--threads", str(max(1, min(64, int(threads))))])
+    full_args.extend(["--limit", f"timeout-ms={int(timeout_ms)}"])
+    outer_timeout = (int(timeout_ms) / 1000.0) + design_bundle_cli.OUTER_TIMEOUT_MARGIN_SECONDS
+    try:
+        completed = design_bundle_cli.run_plain(full_args, timeout_seconds=outer_timeout)
+    except design_bundle_cli.CliUnavailable:
+        return None
+    except design_bundle_cli.CliFailure as exc:
+        if exc.exit_code in _NON_FALLBACK_EXIT_CODES:
+            raise
+        if exc.exit_code == 2 and exc.code == "unknown-command":
+            return None
+        raise
+    return completed.document
+
+
+def kicad_mmh3_128_file(path: Path, *, timeout_ms: int = NATIVE_SINGLE_TIMEOUT_MS) -> str:
+    """Return KiCad's embedded-file checksum for the file at ``path``."""
+    doc = _run_native_placement(["placement", "hash-mmh3", "--in", str(path)], timeout_ms=timeout_ms)
+    if doc is not None:
+        return str(doc["checksum"])
+    size = path.stat().st_size
+    if size > DECODE_MAX_RAW_BYTES:
+        raise ValueError("File exceeds maximum embedded decode size")
+    return _kicad_mmh3_128_py(path.read_bytes())
+
+
+def kicad_mmh3_128(data: bytes, *, _force_native: bool | None = None) -> str:
+    """Return KiCad's embedded-file checksum for ``data``.
+
+    A literal port of ``MMH3_HASH(0xABBA2345).add(data).digest()`` from KiCad
+    10.0.4 ``libs/kimath/include/mmh3_hash.h``, which differs from standard
+    MurmurHash3_x64_128 at the tail: ``addData`` pads a non-empty tail with
+    1-4 zero bytes (always at least one), counts the padding in the length,
+    and ``hashTail`` mixes only ``len & 15`` bytes, so a tail padded to 16
+    bytes is dropped.
+
+    Payloads of at least ``NATIVE_MIN_BYTES`` delegate to ``prism-kicad`` when
+    available; pass ``_force_native=True``/``False`` in tests to verify parity.
+    """
+    if _force_native is False:
+        return _kicad_mmh3_128_py(data)
+    use_native = _force_native is True or (len(data) >= NATIVE_MIN_BYTES and bool(design_bundle_cli.locate()))
+    if use_native:
+        with tempfile.TemporaryDirectory(prefix="prism-mmh3-") as tmp_dir:
+            payload_path = Path(tmp_dir) / "input.bin"
+            payload_path.write_bytes(data)
+            doc = _run_native_placement(
+                ["placement", "hash-mmh3", "--in", str(payload_path)],
+                timeout_ms=NATIVE_SINGLE_TIMEOUT_MS,
+            )
+        if doc is not None:
+            return str(doc["checksum"])
+        if _force_native is True:
+            raise design_bundle_cli.CliUnavailable("prism-kicad placement hash-mmh3 is unavailable")
+    return _kicad_mmh3_128_py(data)
+
+
+_ORIGINAL_KICAD_MMH3_128 = kicad_mmh3_128
+
+
 def compress_model(data: bytes) -> bytes:
     """Compress ``data`` the way KiCad's ``ZSTD_compress`` call does."""
     compressor = zstandard.ZstdCompressor(level=ZSTD_LEVEL, write_content_size=True, write_checksum=False)
     return compressor.compress(data)
 
 
-def embedded_file_form(
-    name: str, data: bytes, compressed: bytes, indent: str, unit: str, *, checksum: str | None = None
-) -> str:
-    """Return one ``(file ...)`` form laid out as KiCad writes it.
+def embedded_file_form_len(name: str, compressed_len: int, indent: str, unit: str) -> int:
+    """Return the exact UTF-8 byte length of ``embedded_file_form`` in O(1)."""
+    indent_bytes = len(indent.encode("utf-8"))
+    unit_bytes = len(unit.encode("utf-8"))
+    child_bytes = indent_bytes + unit_bytes
+    name_bytes = len(name.encode("utf-8"))
+    encoded_len = ((compressed_len + 2) // 3) * 4 if compressed_len > 0 else 0
+    line_count = (encoded_len + BASE64_LINE_LENGTH - 1) // BASE64_LINE_LENGTH if encoded_len > 0 else 0
+    data_lines_len = (
+        encoded_len + (line_count - 1) * (1 + child_bytes + unit_bytes) if line_count > 1 else encoded_len
+    )
+    return (
+        indent_bytes + 6
+        + child_bytes + 10 + name_bytes
+        + child_bytes + 13
+        + child_bytes + 9 + data_lines_len
+        + child_bytes + 2
+        + child_bytes + 46
+        + indent_bytes + 2
+    )
 
-    ``checksum`` overrides KiCad's checksum of ``data``; it is always 32 hex
-    digits, so a placeholder gives the form's exact size without hashing.
-    """
+
+def _embedded_file_form_py(
+    name: str,
+    data: bytes,
+    compressed: bytes,
+    indent: str,
+    unit: str,
+    *,
+    checksum: str | None = None,
+    force_py_hash: bool = False,
+) -> str:
     encoded = base64.b64encode(compressed).decode("ascii")
     lines = [encoded[start : start + BASE64_LINE_LENGTH] for start in range(0, len(encoded), BASE64_LINE_LENGTH)]
     child = indent + unit
     data_lines = f"\n{child}{unit}".join(lines)
+    if checksum is not None:
+        resolved_checksum = checksum
+    elif force_py_hash and kicad_mmh3_128 is _ORIGINAL_KICAD_MMH3_128:
+        resolved_checksum = _kicad_mmh3_128_py(data)
+    else:
+        resolved_checksum = kicad_mmh3_128(data)
     return (
         f"{indent}(file\n"
         f'{child}(name "{name}")\n'
         f"{child}(type model)\n"
         f"{child}(data |{data_lines}|\n"
         f"{child})\n"
-        f'{child}(checksum "{checksum if checksum is not None else kicad_mmh3_128(data)}")\n'
+        f'{child}(checksum "{resolved_checksum}")\n'
         f"{indent})\n"
     )
+
+
+def embedded_file_form(
+    name: str,
+    data: bytes,
+    compressed: bytes,
+    indent: str,
+    unit: str,
+    *,
+    checksum: str | None = None,
+    _force_native: bool | None = None,
+) -> str:
+    """Return one ``(file ...)`` form laid out as KiCad writes it.
+
+    ``checksum`` overrides KiCad's checksum of ``data``; it is always 32 hex
+    digits, so a placeholder gives the form's exact size without hashing.
+    """
+    if _force_native is False:
+        return _embedded_file_form_py(name, data, compressed, indent, unit, checksum=checksum, force_py_hash=True)
+    should_use_native = _force_native is True or (
+        kicad_mmh3_128 is _ORIGINAL_KICAD_MMH3_128
+        and bool(design_bundle_cli.locate())
+        and ((checksum is None and len(data) >= NATIVE_MIN_BYTES) or len(compressed) >= NATIVE_MIN_BYTES)
+    )
+    if should_use_native:
+        with tempfile.TemporaryDirectory(prefix="prism-embed-") as tmp_dir:
+            root = Path(tmp_dir)
+            model_path = root / "model.bin"
+            compressed_path = root / "model.zst"
+            form_path = root / "form.txt"
+            request_path = root / "request.json"
+            model_path.write_bytes(data)
+            compressed_path.write_bytes(compressed)
+            request_path.write_text(
+                json.dumps(
+                    {
+                        "model_path": str(model_path),
+                        "compressed_path": str(compressed_path),
+                        "embedded_name": name,
+                        "indent": indent,
+                        "unit": unit,
+                        "checksum": checksum,
+                        "max_raw_bytes": max(len(data), EMBED_MAX_RAW_MODEL_BYTES),
+                        "max_compressed_bytes": max(len(compressed), DEFAULT_EMBED_MAX_COMPRESSED_BYTES),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            doc = _run_native_placement(
+                ["placement", "embed-model", "--request", str(request_path), "-o", str(form_path)],
+                timeout_ms=NATIVE_SINGLE_TIMEOUT_MS,
+            )
+            if doc is not None and form_path.is_file():
+                return form_path.read_text(encoding="utf-8")
+        if _force_native is True:
+            raise design_bundle_cli.CliUnavailable("prism-kicad placement embed-model is unavailable")
+    return _embedded_file_form_py(name, data, compressed, indent, unit, checksum=checksum)
+
+
+def run_materialize_batch(
+    manifest: dict[str, Any],
+    *,
+    timeout_ms: int = NATIVE_BATCH_TIMEOUT_MS,
+    threads: int | None = None,
+) -> dict[str, Any] | None:
+    """Execute a ``placement materialize-batch`` manifest in ``prism-kicad``.
+
+    Returns ``None`` when ``prism-kicad`` is unavailable; re-raises on exit 4
+    (``resource-limit``), exit 5 (``timeout``), or ``KILLED_EXIT_CODE``.
+    """
+    if not design_bundle_cli.locate():
+        return None
+    effective_threads = threads if threads is not None else min(8, max(1, os.cpu_count() or 4))
+    with tempfile.TemporaryDirectory(prefix="prism-batch-") as tmp_dir:
+        request_path = Path(tmp_dir) / "manifest.json"
+        request_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return _run_native_placement(
+            ["placement", "materialize-batch", "--request", str(request_path)],
+            timeout_ms=timeout_ms,
+            threads=effective_threads,
+        )
 
 
 def _sexpr_lists(text: str, start: int = 0):
@@ -272,15 +468,22 @@ def add_embedded_files(text: str, forms: list[str], indent: str, unit: str) -> s
 
 
 __all__ = [
+    "DECODE_MAX_RAW_BYTES",
     "DEFAULT_EMBED_MAX_COMPRESSED_BYTES",
     "EMBED_MAX_RAW_MODEL_BYTES",
+    "NATIVE_BATCH_TIMEOUT_MS",
+    "NATIVE_MIN_BYTES",
+    "NATIVE_SINGLE_TIMEOUT_MS",
     "ZSTD_LEVEL",
     "add_embedded_files",
     "compress_model",
     "decode_embedded_files",
     "decompress_model",
     "embedded_file_form",
+    "embedded_file_form_len",
     "embedded_model_name",
     "kicad_mmh3_128",
+    "kicad_mmh3_128_file",
     "original_model_name",
+    "run_materialize_batch",
 ]

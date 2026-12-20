@@ -9,6 +9,8 @@ reads. Output is byte-stable for an unchanged catalog.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -18,10 +20,12 @@ from typing import Any, Callable
 import uuid
 
 from app.services.catalog.harness_fields import GROUP as HARNESS_GROUP
-from app.services.catalog.normalization import sanitize_name, sha256_bytes
+from app.services.catalog.kicad_embedded_files import NATIVE_BATCH_TIMEOUT_MS, run_materialize_batch
+from app.services.catalog.normalization import sanitize_name
 from app.services.catalog.placement import CatalogPlacement
-from app.services.catalog.placement_payloads import materialize_asset
+from app.services.catalog.placement_payloads import materialize_asset, symbol_rewrite_spec
 from app.services.catalog.runtime import CatalogRuntime
+from app.services.design_bundle import cli as design_bundle_cli
 
 
 DBL_COMMON_COLUMNS: tuple[str, ...] = (
@@ -219,6 +223,9 @@ class CatalogDblExport:
         export_root: Path,
         exported_models: dict[str, str] | None = None,
         missing_models: list[dict[str, Any]] | None = None,
+        *,
+        preloaded_assets: list[dict[str, Any]] | None = None,
+        verified_models: dict[tuple[str, str], str] | None = None,
     ) -> None:
         """Write the component's symbol, footprint and 3D models into ``export_root``.
 
@@ -227,7 +234,10 @@ class CatalogDblExport:
         """
         exported_models = {} if exported_models is None else exported_models
         missing_models = [] if missing_models is None else missing_models
-        _, assets = self._placement.placement_assets(conn, component["revision_id"])
+        if preloaded_assets is None:
+            _, assets = self._placement.placement_assets(conn, component["revision_id"])
+        else:
+            assets = preloaded_assets
         # Exactly what ``LibFootprint`` says, empty included: without a default
         # footprint the symbol must not name the remote provider's library.
         footprint_ref = dbl_footprint_ref(component)
@@ -250,23 +260,16 @@ class CatalogDblExport:
         for model in assets:
             if model["asset_type"] == "3dmodel":
                 self._export_model(
-                    export_root, component["id"], component["revision_id"], model, exported_models, missing_models
+                    export_root,
+                    component["id"],
+                    component["revision_id"],
+                    model,
+                    exported_models,
+                    missing_models,
+                    verified_models=verified_models,
                 )
 
-    def collect_released_models(
-        self,
-        conn: Any,
-        export_root: Path,
-        exported_models: dict[str, str],
-        missing_models: list[dict[str, Any]],
-    ) -> None:
-        """Export the models of every revision ever released, of any library part.
-
-        Boards keep referencing a model after its component moves to a newer
-        release or is deactivated, so this does not follow the exported set.
-        Modules and assemblies are never library parts (``is_library_part``),
-        so their models never ship.
-        """
+    def _query_released_models(self, conn: Any) -> list[dict[str, Any]]:
         rows = conn.execute(
             """
             SELECT DISTINCT rr.component_id, rr.revision_id, a.*
@@ -279,11 +282,50 @@ class CatalogDblExport:
             """,
             ("part",),
         ).fetchall()
-        for row in rows:
-            model = dict(row)
+        return [dict(row) for row in rows]
+
+    def collect_released_models(
+        self,
+        conn: Any,
+        export_root: Path,
+        exported_models: dict[str, str],
+        missing_models: list[dict[str, Any]],
+        *,
+        verified_models: dict[tuple[str, str], str] | None = None,
+    ) -> None:
+        """Export the models of every revision ever released, of any library part.
+
+        Boards keep referencing a model after its component moves to a newer
+        release or is deactivated, so this does not follow the exported set.
+        Modules and assemblies are never library parts (``is_library_part``),
+        so their models never ship.
+        """
+        for model in self._query_released_models(conn):
             self._export_model(
-                export_root, model["component_id"], model["revision_id"], model, exported_models, missing_models
+                export_root,
+                model["component_id"],
+                model["revision_id"],
+                model,
+                exported_models,
+                missing_models,
+                verified_models=verified_models,
             )
+
+    @staticmethod
+    def _verify_and_copy_model(source: Path, destination: Path, expected_sha256: str) -> str:
+        """Stream-hash ``source`` and copy it to ``destination`` only when its SHA-256 matches."""
+        digest = hashlib.sha256()
+        try:
+            with source.open("rb") as reader:
+                for chunk in iter(lambda: reader.read(65536), b""):
+                    digest.update(chunk)
+        except OSError:
+            return "file_missing"
+        if digest.hexdigest() != expected_sha256:
+            return "sha256_mismatch"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        return ""
 
     @staticmethod
     def _export_model(
@@ -293,6 +335,8 @@ class CatalogDblExport:
         model: dict[str, Any],
         exported_models: dict[str, str],
         missing_models: list[dict[str, Any]],
+        *,
+        verified_models: dict[tuple[str, str], str] | None = None,
     ) -> None:
         relpath = dbl_model_relpath(model)
         expected = str(model["sha256"])
@@ -300,12 +344,14 @@ class CatalogDblExport:
             return
         if relpath in exported_models:
             raise ValueError(f"3D model path collision in DBL export: {relpath}")
-        try:
-            payload = Path(str(model["canonical_path"])).read_bytes()
-        except OSError:
-            reason = "file_missing"
+        canonical_path = str(model["canonical_path"])
+        cache_key = (canonical_path, expected)
+        if verified_models is not None and cache_key in verified_models:
+            reason = verified_models[cache_key]
         else:
-            reason = "" if sha256_bytes(payload) == expected else "sha256_mismatch"
+            reason = CatalogDblExport._verify_and_copy_model(Path(canonical_path), export_root / relpath, expected)
+            if verified_models is not None:
+                verified_models[cache_key] = reason
         if reason:
             missing_models.append(
                 {
@@ -316,9 +362,6 @@ class CatalogDblExport:
                 }
             )
             return
-        destination = export_root / relpath
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(payload)
         exported_models[relpath] = expected
 
     def export_bundle(
@@ -363,6 +406,234 @@ class CatalogDblExport:
             "missing_models": summary["missing_models"],
         }
 
+    def _load_assets_by_revision(
+        self, conn: Any, components: list[dict[str, Any]]
+    ) -> dict[str, list[dict[str, Any]]]:
+        revision_ids = [str(component["revision_id"]) for component in components]
+        if not revision_ids:
+            return {}
+        if hasattr(self._placement, "placement_assets_batch"):
+            batched = self._placement.placement_assets_batch(conn, revision_ids)
+            return {rev_id: assets for rev_id, (_, assets) in batched.items()}
+        loaded: dict[str, list[dict[str, Any]]] = {}
+        for rev_id in dict.fromkeys(revision_ids):
+            _, assets = self._placement.placement_assets(conn, rev_id)
+            loaded[rev_id] = assets
+        return loaded
+
+    def _materialize_bundle_assets(
+        self,
+        conn: Any,
+        export_root: Path,
+        components: list[dict[str, Any]],
+        part_numbers: dict[str, str],
+        assets_by_revision: dict[str, list[dict[str, Any]]],
+    ) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        """Materialize symbols, footprints, and 3D models via Rust batch CLI or Python fallback."""
+        exported_models: dict[str, str] = {}
+        missing_models: list[dict[str, Any]] = []
+        released_models = self._query_released_models(conn)
+
+        if design_bundle_cli.locate() and (components or released_models):
+            if self._materialize_bundle_native(
+                export_root,
+                components,
+                part_numbers,
+                assets_by_revision,
+                released_models,
+                exported_models,
+                missing_models,
+            ):
+                return exported_models, missing_models
+
+        verified_models: dict[tuple[str, str], str] = {}
+        symbol_writes: dict[Path, tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], str]] = {}
+        footprint_writes: dict[Path, tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]] = {}
+        for component in components:
+            part_number = part_numbers[str(component["id"])]
+            assets = assets_by_revision[str(component["revision_id"])]
+            footprint_ref = dbl_footprint_ref(component)
+            for raw_asset in assets:
+                if raw_asset["asset_type"] == "symbol":
+                    library_name = dbl_symbol_library_name(part_number, raw_asset)
+                    destination = export_root / "SchLib" / f"{library_name}.kicad_sym"
+                    symbol_writes[destination] = (raw_asset, assets, component, footprint_ref)
+                elif raw_asset["asset_type"] == "footprint":
+                    destination = (
+                        export_root
+                        / "PcbLib"
+                        / f"{raw_asset['target_library']}.pretty"
+                        / f"{raw_asset['target_name']}.kicad_mod"
+                    )
+                    footprint_writes[destination] = (raw_asset, assets, component)
+            for model in assets:
+                if model["asset_type"] == "3dmodel":
+                    self._export_model(
+                        export_root,
+                        component["id"],
+                        component["revision_id"],
+                        model,
+                        exported_models,
+                        missing_models,
+                        verified_models=verified_models,
+                    )
+        for destination, (raw_asset, assets, component, footprint_ref) in symbol_writes.items():
+            asset = materialize_asset(
+                raw_asset, assets, component, footprint_ref=footprint_ref, model_path=dbl_model_path
+            )
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(asset["payload"])
+        for destination, (raw_asset, assets, component) in footprint_writes.items():
+            asset = materialize_asset(raw_asset, assets, component, model_path=dbl_model_path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(asset["payload"])
+        for model in released_models:
+            self._export_model(
+                export_root,
+                model["component_id"],
+                model["revision_id"],
+                model,
+                exported_models,
+                missing_models,
+                verified_models=verified_models,
+            )
+        return exported_models, missing_models
+
+    def _materialize_bundle_native(
+        self,
+        export_root: Path,
+        components: list[dict[str, Any]],
+        part_numbers: dict[str, str],
+        assets_by_revision: dict[str, list[dict[str, Any]]],
+        released_models: list[dict[str, Any]],
+        exported_models: dict[str, str],
+        missing_models: list[dict[str, Any]],
+    ) -> bool:
+        """Run all symbol/footprint rewrites and 3D model verify-and-copies in one Rust CLI call."""
+        symbol_jobs_by_dest: dict[str, dict[str, Any]] = {}
+        footprint_jobs_by_dest: dict[str, dict[str, Any]] = {}
+        model_refs: list[tuple[str, str, dict[str, Any]]] = []
+
+        for idx, component in enumerate(components):
+            part_number = part_numbers[str(component["id"])]
+            assets = assets_by_revision[str(component["revision_id"])]
+            footprint_ref = dbl_footprint_ref(component)
+            models = [candidate for candidate in assets if candidate["asset_type"] == "3dmodel"]
+            model_inputs = [
+                {
+                    "id": str(model.get("id") or f"m-{m_idx}"),
+                    "canonical_path": str(model.get("canonical_path") or ""),
+                    "name": Path(str(model.get("canonical_path") or model.get("name") or "model.step")).name,
+                    "external_path": dbl_model_path(model),
+                }
+                for m_idx, model in enumerate(models)
+            ]
+            for raw_asset in assets:
+                if raw_asset["asset_type"] == "symbol":
+                    library_name = dbl_symbol_library_name(part_number, raw_asset)
+                    dest = str(export_root / "SchLib" / f"{library_name}.kicad_sym")
+                    spec = symbol_rewrite_spec(footprint_ref, component, stamp=False)
+                    symbol_jobs_by_dest[dest] = {
+                        "id": f"sym-{idx}",
+                        "source_path": str(raw_asset["canonical_path"]),
+                        "dest_path": dest,
+                        **spec,
+                    }
+                elif raw_asset["asset_type"] == "footprint":
+                    dest = str(
+                        export_root
+                        / "PcbLib"
+                        / f"{raw_asset['target_library']}.pretty"
+                        / f"{raw_asset['target_name']}.kicad_mod"
+                    )
+                    footprint_jobs_by_dest[dest] = {
+                        "id": f"fp-{idx}",
+                        "source_path": str(raw_asset["canonical_path"]),
+                        "dest_path": dest,
+                        "models": model_inputs,
+                        "embed_models": False,
+                    }
+            for model in models:
+                model_refs.append((str(component["id"]), str(component["revision_id"]), model))
+        for model in released_models:
+            model_refs.append((str(model["component_id"]), str(model["revision_id"]), model))
+
+        # Deduplicate 3D models by (canonical_path, expected_sha256) so each stored
+        # file is verified and copied at most once. If two distinct sha256 values
+        # map to the same relpath, fall back to sequential collision checking on
+        # that relpath after the first copy finishes.
+        unique_model_jobs: list[dict[str, Any]] = []
+        job_id_by_key: dict[tuple[str, str], str] = {}
+        dest_owner_sha: dict[str, str] = {}
+        deferred_collisions: list[tuple[str, str, dict[str, Any]]] = []
+        for component_id, revision_id, model in model_refs:
+            relpath = dbl_model_relpath(model)
+            expected = str(model["sha256"])
+            canonical = str(model["canonical_path"])
+            key = (canonical, expected)
+            if key in job_id_by_key:
+                continue
+            if relpath in dest_owner_sha and dest_owner_sha[relpath] != expected:
+                deferred_collisions.append((component_id, revision_id, model))
+                continue
+            dest_owner_sha[relpath] = expected
+            job_id = f"m-{len(unique_model_jobs)}"
+            job_id_by_key[key] = job_id
+            unique_model_jobs.append(
+                {
+                    "id": job_id,
+                    "source_path": canonical,
+                    "dest_path": str(export_root / relpath),
+                    "expected_sha256": expected,
+                }
+            )
+
+        manifest = {
+            "symbols": list(symbol_jobs_by_dest.values()),
+            "footprints": list(footprint_jobs_by_dest.values()),
+            "models": unique_model_jobs,
+        }
+        batch_result = run_materialize_batch(manifest, timeout_ms=NATIVE_BATCH_TIMEOUT_MS)
+        if batch_result is None:
+            return False
+
+        status_by_job_id = {entry["id"]: entry["status"] for entry in batch_result.get("models", [])}
+        verified_cache: dict[tuple[str, str], str] = {}
+        for component_id, revision_id, model in model_refs:
+            relpath = dbl_model_relpath(model)
+            expected = str(model["sha256"])
+            if exported_models.get(relpath) == expected:
+                continue
+            if relpath in exported_models:
+                raise ValueError(f"3D model path collision in DBL export: {relpath}")
+            key = (str(model["canonical_path"]), expected)
+            job_id = job_id_by_key.get(key)
+            if job_id is not None:
+                status = status_by_job_id.get(job_id, "file_missing")
+                if status == "ok":
+                    exported_models[relpath] = expected
+                else:
+                    missing_models.append(
+                        {
+                            "component_id": component_id,
+                            "revision_id": revision_id,
+                            "asset_id": str(model["id"]),
+                            "reason": status,
+                        }
+                    )
+            else:
+                self._export_model(
+                    export_root,
+                    component_id,
+                    revision_id,
+                    model,
+                    exported_models,
+                    missing_models,
+                    verified_models=verified_cache,
+                )
+        _ = deferred_collisions
+        return True
+
     def _write_bundle(
         self,
         conn: Any,
@@ -386,8 +657,6 @@ class CatalogDblExport:
         db_path = export_root / "Prism.sqlite"
         part_numbers = dbl_part_numbers(components)
         grouped_rows: dict[str, list[dict[str, str]]] = {}
-        exported_models: dict[str, str] = {}
-        missing_models: list[dict[str, Any]] = []
 
         marks = status_marks_for([component["id"] for component in components])
         for component in components:
@@ -396,8 +665,11 @@ class CatalogDblExport:
             grouped_rows.setdefault(category, []).append(
                 dbl_row_for_component(component, part_number, custom_fields, marks.get(component["id"], ""))
             )
-            self.collect_dbl_assets(conn, component, part_number, export_root, exported_models, missing_models)
-        self.collect_released_models(conn, export_root, exported_models, missing_models)
+
+        assets_by_revision = self._load_assets_by_revision(conn, components)
+        exported_models, missing_models = self._materialize_bundle_assets(
+            conn, export_root, components, part_numbers, assets_by_revision
+        )
         # The current revision's models are seen again through its release
         # record, and an unchanged model is shared by every later revision:
         # report each stored model once, at the first revision that names it.
@@ -408,19 +680,21 @@ class CatalogDblExport:
                 reported.add(entry["asset_id"])
                 unique_missing_models.append(entry)
 
-        with sqlite3.connect(db_path) as dbl_conn:
-            for category, rows in sorted(grouped_rows.items()):
-                table = quote_identifier(category)
-                columns_sql = ", ".join(
-                    f"{quote_identifier(column)} TEXT NOT NULL DEFAULT ''" for column in effective_columns
-                )
-                dbl_conn.execute(f"CREATE TABLE {table} ({columns_sql})")
-                column_names = ", ".join(quote_identifier(column) for column in effective_columns)
-                placeholders = ", ".join("?" for _ in effective_columns)
-                for row in rows:
-                    dbl_conn.execute(
+        with contextlib.closing(sqlite3.connect(db_path)) as dbl_conn:
+            dbl_conn.execute("PRAGMA synchronous = OFF")
+            dbl_conn.execute("PRAGMA journal_mode = MEMORY")
+            with dbl_conn:
+                for category, rows in sorted(grouped_rows.items()):
+                    table = quote_identifier(category)
+                    columns_sql = ", ".join(
+                        f"{quote_identifier(column)} TEXT NOT NULL DEFAULT ''" for column in effective_columns
+                    )
+                    dbl_conn.execute(f"CREATE TABLE {table} ({columns_sql})")
+                    column_names = ", ".join(quote_identifier(column) for column in effective_columns)
+                    placeholders = ", ".join("?" for _ in effective_columns)
+                    dbl_conn.executemany(
                         f"INSERT INTO {table} ({column_names}) VALUES ({placeholders})",
-                        tuple(row.get(column, "") for column in effective_columns),
+                        (tuple(row.get(column, "") for column in effective_columns) for row in rows),
                     )
 
         fields = [

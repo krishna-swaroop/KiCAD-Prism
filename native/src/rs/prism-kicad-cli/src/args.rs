@@ -45,6 +45,12 @@ pub enum Command {
     FabricationCompare,
     /// `fabrication view`.
     FabricationView,
+    /// `placement hash-mmh3`.
+    PlacementHashMmh3,
+    /// `placement embed-model`.
+    PlacementEmbedModel,
+    /// `placement materialize-batch`.
+    PlacementMaterializeBatch,
 }
 
 /// A `bundle build` stage.
@@ -218,6 +224,9 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::DrawingSheet => &["request"],
         Command::FabricationCompare => &["base", "head", "render-dir", "output"],
         Command::FabricationView => &["in", "render-dir", "layer", "output"],
+        Command::PlacementHashMmh3 => &["in"],
+        Command::PlacementEmbedModel => &["request", "output"],
+        Command::PlacementMaterializeBatch => &["request"],
         _ => &[],
     }
 }
@@ -253,9 +262,23 @@ fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
         "vendor" => vendor_command(argv.get(1).map(String::as_str)),
         "bundle" => bundle_command(argv.get(1).map(String::as_str)),
         "fabrication" => fabrication_command(argv.get(1).map(String::as_str)),
+        "placement" => placement_command(argv.get(1).map(String::as_str)),
         _ => Err(Failure::usage(
             "unknown-command",
-            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare or fabrication view",
+            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare, fabrication view or placement",
+        )
+        .argument("command")),
+    }
+}
+
+fn placement_command(word: Option<&str>) -> Outcome<(Command, usize)> {
+    match word {
+        Some("hash-mmh3") => Ok((Command::PlacementHashMmh3, 2)),
+        Some("embed-model") => Ok((Command::PlacementEmbedModel, 2)),
+        Some("materialize-batch") => Ok((Command::PlacementMaterializeBatch, 2)),
+        _ => Err(Failure::usage(
+            "unknown-command",
+            "placement takes hash-mmh3, embed-model or materialize-batch",
         )
         .argument("command")),
     }
@@ -741,7 +764,10 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
         | Command::Artwork
         | Command::Version
         | Command::FabricationCompare
-        | Command::FabricationView => check_leaf_command(command, raw),
+        | Command::FabricationView
+        | Command::PlacementHashMmh3
+        | Command::PlacementEmbedModel
+        | Command::PlacementMaterializeBatch => check_leaf_command(command, raw),
         _ => Ok(()),
     }
 }
@@ -756,6 +782,10 @@ fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
         Command::Version => check_version(raw),
         Command::FabricationCompare => check_fabrication_compare(raw),
         Command::FabricationView => check_fabrication_view(raw),
+        Command::PlacementHashMmh3 => check_placement_hash(raw),
+        Command::PlacementEmbedModel | Command::PlacementMaterializeBatch => {
+            check_placement_request(command, raw)
+        }
         _ => Ok(()),
     }
 }
@@ -780,6 +810,33 @@ fn check_fabrication_view(raw: &Raw) -> Outcome<()> {
         return Err(usage("fabrication view takes --in").argument("in"));
     }
     Ok(())
+}
+
+fn check_placement_hash(raw: &Raw) -> Outcome<()> {
+    if !raw.positional.is_empty() {
+        return Err(usage("placement hash-mmh3 takes no positional argument").argument("command"));
+    }
+    if raw.options.contains_key("in") {
+        Ok(())
+    } else {
+        Err(usage("placement hash-mmh3 takes --in").argument("in"))
+    }
+}
+
+fn check_placement_request(command: Command, raw: &Raw) -> Outcome<()> {
+    let name = if command == Command::PlacementEmbedModel {
+        "placement embed-model"
+    } else {
+        "placement materialize-batch"
+    };
+    if !raw.positional.is_empty() {
+        return Err(usage(format!("{name} takes no positional argument")).argument("command"));
+    }
+    if raw.options.contains_key("request") {
+        Ok(())
+    } else {
+        Err(usage(format!("{name} takes --request")).argument("request"))
+    }
 }
 
 /// `stroke-text` takes exactly one of `--request` and `--metrics`
