@@ -583,10 +583,14 @@ async def download_asset(
 
     headers = {
         "Content-Disposition": attachment_disposition(str(asset["name"])),
-        "Content-Length": str(asset["size_bytes"]),
         "ETag": etag,
         "Cache-Control": cache_control,
     }
+    cached_path = asset.get("payload_path")
+    if cached_path:
+        # A rewritten library file is kept on disk by its inputs: streamed, not read here.
+        return accel_file_response(request, Path(str(cached_path)), media_type=asset["content_type"], headers=headers)
+    headers["Content-Length"] = str(asset["size_bytes"])
     return Response(
         content=asset["payload"],
         media_type=asset["content_type"],

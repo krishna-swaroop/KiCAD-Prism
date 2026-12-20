@@ -32,9 +32,10 @@ function computeRange(top: number, height: number, count: number, per: number): 
  * Which of `count` table rows are near the visible part of the table's scrolling container, so a long table renders only
  * those and a spacer for the rest. `table` is the table element; rows carry `data-row` so their heights are measured on
  * layout changes, and a spacer of the average measured height stands in for each row not rendered. Under `WINDOW_FROM`
- * rows every row is rendered.
+ * rows every row is rendered. `pinned` is a row index that stays rendered wherever the viewport is, for a row that must
+ * mount to scroll itself into view.
  */
-export function useWindowedRows(count: number, table: RefObject<HTMLElement | null>): RowWindow {
+export function useWindowedRows(count: number, table: RefObject<HTMLElement | null>, pinned = -1): RowWindow {
   const windowed = count >= WINDOW_FROM;
   const rowPx = useRef(FALLBACK_ROW_PX);
   const containerRef = useRef<HTMLElement | null>(null);
@@ -94,7 +95,11 @@ export function useWindowedRows(count: number, table: RefObject<HTMLElement | nu
 
   if (!windowed) return { start: 0, end: count, before: 0, after: 0 };
   const per = rowPx.current;
-  const start = Math.min(range.start, count);
-  const end = Math.min(range.end, count);
+  let start = Math.min(range.start, count);
+  let end = Math.min(range.end, count);
+  if (pinned >= 0 && pinned < count) {
+    start = Math.min(start, pinned);
+    end = Math.max(end, pinned + 1);
+  }
   return { start, end, before: start * per, after: (count - end) * per };
 }

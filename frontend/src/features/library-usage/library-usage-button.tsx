@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Library, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
@@ -10,6 +10,7 @@ import { DesignDataFailedError, DesignDataPendingError } from "@/lib/api";
 import { throwIfJobFailed, watchPrismJob } from "@/lib/jobs";
 import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 
 import { AssetTicks } from "./asset-ticks";
 import {
@@ -19,6 +20,7 @@ import {
   scanLibraryUsage,
   sortPlacements,
   versionLabel,
+  type LibraryPlacement,
   type PlacementStatus,
 } from "./library-usage-api";
 
@@ -110,35 +112,53 @@ export function LibraryUsageButton({ projectId, canScan }: { projectId: string; 
           ) : null}
         </div>
         <div className="max-h-80 overflow-y-auto">
-          <table className="w-full table-fixed text-xs">
-            <tbody>
-              {sortPlacements(report.items).map((item) => {
-                const badge = STATUS_BADGE[item.status];
-                return (
-                  <tr key={`${item.componentId}:${item.revisionId}:${item.basis}`} className="border-b last:border-0">
-                    <td className="w-[38%] truncate px-3 py-1.5" title={[item.name, item.mpn].filter(Boolean).join(" · ") || item.componentId}>
-                      {item.name || item.componentId}
-                    </td>
-                    <td className="w-[18%] truncate px-2 py-1.5 text-muted-foreground" title={item.references.join(", ")}>
-                      {referencesLabel(item.references)}
-                    </td>
-                    <td className="w-[12%] whitespace-nowrap px-2 py-1.5 tabular-nums" title={item.basis}>
-                      {versionLabel(item)}
-                      {item.basis === "stamp" ? "" : "*"}
-                    </td>
-                    <td className="w-[16%] whitespace-nowrap px-2 py-1.5">
-                      {item.assets ? <AssetTicks assets={item.assets} /> : null}
-                    </td>
-                    <td className="w-[16%] px-3 py-1.5 text-right">
-                      <Badge variant={badge.variant}>{badge.label}</Badge>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <PlacementRows items={sortPlacements(report.items)} />
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function PlacementRows({ items }: { items: LibraryPlacement[] }) {
+  const tableRef = useRef<HTMLTableElement>(null);
+  const shown = useWindowedRows(items.length, tableRef);
+  return (
+    <table ref={tableRef} className="w-full table-fixed text-xs">
+      <tbody>
+        {shown.before > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={5} style={{ height: shown.before }} />
+          </tr>
+        ) : null}
+        {items.slice(shown.start, shown.end).map((item) => {
+          const badge = STATUS_BADGE[item.status];
+          return (
+            <tr key={`${item.componentId}:${item.revisionId}:${item.basis}`} data-row className="border-b last:border-0">
+              <td className="w-[38%] truncate px-3 py-1.5" title={[item.name, item.mpn].filter(Boolean).join(" · ") || item.componentId}>
+                {item.name || item.componentId}
+              </td>
+              <td className="w-[18%] truncate px-2 py-1.5 text-muted-foreground" title={item.references.join(", ")}>
+                {referencesLabel(item.references)}
+              </td>
+              <td className="w-[12%] whitespace-nowrap px-2 py-1.5 tabular-nums" title={item.basis}>
+                {versionLabel(item)}
+                {item.basis === "stamp" ? "" : "*"}
+              </td>
+              <td className="w-[16%] whitespace-nowrap px-2 py-1.5">
+                {item.assets ? <AssetTicks assets={item.assets} /> : null}
+              </td>
+              <td className="w-[16%] px-3 py-1.5 text-right">
+                <Badge variant={badge.variant}>{badge.label}</Badge>
+              </td>
+            </tr>
+          );
+        })}
+        {shown.after > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={5} style={{ height: shown.after }} />
+          </tr>
+        ) : null}
+      </tbody>
+    </table>
   );
 }

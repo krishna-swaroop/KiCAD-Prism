@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
     CheckCircle,
     ChevronDown,
@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import type { EcadCommentAnchorResolution } from "@/types/ecad-viewer";
 import { SnipGallery } from "@/features/rich-comments/snip-gallery";
 import { ThreadMessage } from "@/features/rich-comments/thread-message";
@@ -31,6 +32,22 @@ import {
     type RichComposerState,
 } from "@/features/rich-comments/rich-composer";
 import { useReplyBox } from "@/features/rich-comments/use-reply-box";
+
+type PanelRow =
+    | { kind: "heading"; context: "SCH" | "PCB"; first: boolean }
+    | { kind: "thread"; comment: Comment };
+
+/**
+ * What a thread card keeps while the panel is open. A long list unmounts the
+ * cards that scroll out of view, so the panel holds this and a card that comes
+ * back restores it: its reply box, the draft in it, and whether replies show.
+ */
+interface ThreadUi {
+    replyOpen: boolean;
+    draft: string;
+    expanded: boolean;
+}
+type ThreadUiStore = Map<string, ThreadUi>;
 
 const EMPTY_DRAFT: RichComposerState = { markdown: "", uploading: false };
 
@@ -71,16 +88,29 @@ export function CommentPanel({
 }: CommentPanelProps) {
     const [filter, setFilter] = useState<"ALL" | "OPEN" | "RESOLVED">("ALL");
     const [view, setView] = useState<"threads" | "snips">("threads");
+    const [threadUi] = useState<ThreadUiStore>(() => new Map());
     const { isUnread, markSeen } = useUnreadThreads(projectId);
     const openThread = useCallback((comment: Comment) => {
         markSeen(comment);
         onCommentClick(comment);
     }, [markSeen, onCommentClick]);
 
-    const filteredComments = comments.filter((c) => {
-        if (filter === "ALL") return true;
-        return c.status === filter;
-    });
+    const filteredComments = useMemo(
+        () => comments.filter((c) => filter === "ALL" || c.status === filter),
+        [comments, filter],
+    );
+    // Context headings and their threads as one flat list, so a long panel
+    // renders only the rows near the viewport.
+    const rows = useMemo(() => {
+        const flat: PanelRow[] = [];
+        for (const context of ["SCH", "PCB"] as const) {
+            const group = filteredComments.filter((c) => c.context === context);
+            if (!group.length) continue;
+            flat.push({ kind: "heading", context, first: flat.length === 0 });
+            for (const comment of group) flat.push({ kind: "thread", comment });
+        }
+        return flat;
+    }, [filteredComments]);
 
     return (
         <div
@@ -153,39 +183,29 @@ export function CommentPanel({
                             No comments found.
                         </div>
                     ) : (
-                        (["SCH", "PCB"] as const).map((context) => {
-                            const group = filteredComments.filter((c) => c.context === context);
-                            if (!group.length) return null;
-                            return (
-                                <div key={context} className="space-y-3">
-                                    <div className="rounded bg-muted/30 px-1 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                        {context === "SCH" ? "Schematic" : "PCB Layout"}
-                                    </div>
-                                    <div className="space-y-3">
-                                        {group.map((comment) => (
-                                            <PanelCommentCard
-                                                key={comment.id}
-                                                projectId={projectId}
-                                                comment={comment}
-                                                highlighted={highlightedId === comment.id}
-                                                unread={isUnread(comment)}
-                                                onSeen={markSeen}
-                                                onResolve={onResolve}
-                                                onReply={onReply}
-                                                onDelete={onDelete}
-                                                onClick={openThread}
-                                                canModify={canModify}
-                                                anchorStatus={anchorStatuses[comment.id]}
-                                                onReattach={onReattach}
-                                                onPromote={onPromote}
-                                                onRetrySync={onRetrySync}
-                                                onShareReply={onShareReply}
-                                            />
-                                        ))}
-                                    </div>
-                                </div>
-                            );
-                        })
+                        <WindowedThreadRows
+                            rows={rows}
+                            renderThread={(comment) => (
+                                <PanelCommentCard
+                                    projectId={projectId}
+                                    threadUi={threadUi}
+                                    comment={comment}
+                                    highlighted={highlightedId === comment.id}
+                                    unread={isUnread(comment)}
+                                    onSeen={markSeen}
+                                    onResolve={onResolve}
+                                    onReply={onReply}
+                                    onDelete={onDelete}
+                                    onClick={openThread}
+                                    canModify={canModify}
+                                    anchorStatus={anchorStatuses[comment.id]}
+                                    onReattach={onReattach}
+                                    onPromote={onPromote}
+                                    onRetrySync={onRetrySync}
+                                    onShareReply={onShareReply}
+                                />
+                            )}
+                        />
                     )}
                 </div>
             </ScrollArea>
@@ -193,8 +213,52 @@ export function CommentPanel({
     );
 }
 
+/** The panel's headings and threads, rendering only those near the viewport once the list is long. */
+function WindowedThreadRows({
+    rows,
+    renderThread,
+}: {
+    rows: PanelRow[];
+    renderThread: (comment: Comment) => ReactNode;
+}) {
+    const listRef = useRef<HTMLDivElement>(null);
+    const shown = useWindowedRows(rows.length, listRef);
+    return (
+        <div ref={listRef}>
+            {shown.before > 0 ? (
+                <div aria-hidden="true" style={{ height: shown.before }} />
+            ) : null}
+            {rows.slice(shown.start, shown.end).map((row, offset) => {
+                if (row.kind === "heading") {
+                    return (
+                        <div
+                            key={`heading:${row.context}`}
+                            data-row
+                            className={cn("pb-3", !row.first && "pt-3")}
+                        >
+                            <div className="rounded bg-muted/30 px-1 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                                {row.context === "SCH" ? "Schematic" : "PCB Layout"}
+                            </div>
+                        </div>
+                    );
+                }
+                const last = shown.start + offset === rows.length - 1;
+                return (
+                    <div key={row.comment.id} data-row className={last ? undefined : "pb-3"}>
+                        {renderThread(row.comment)}
+                    </div>
+                );
+            })}
+            {shown.after > 0 ? (
+                <div aria-hidden="true" style={{ height: shown.after }} />
+            ) : null}
+        </div>
+    );
+}
+
 const PanelCommentCard = memo(function PanelCommentCard({
     projectId,
+    threadUi,
     comment,
     highlighted,
     unread,
@@ -211,6 +275,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
     onShareReply,
 }: {
     projectId: string;
+    threadUi: ThreadUiStore;
     comment: Comment;
     highlighted: boolean;
     unread: boolean;
@@ -226,8 +291,31 @@ const PanelCommentCard = memo(function PanelCommentCard({
     onRetrySync?: (commentId: string) => Promise<void>;
     onShareReply?: (commentId: string, replyId: string) => Promise<void>;
 }) {
-    const replyBox = useReplyBox();
-    const [expanded, setExpanded] = useState(true);
+    const saved = threadUi.get(comment.id);
+    const replyBox = useReplyBox(saved?.replyOpen ?? false);
+    const [expanded, setExpanded] = useState(saved?.expanded ?? true);
+    // A reply box brought back by remounting must not take focus from where the reader is.
+    const [restoredBox, setRestoredBox] = useState(Boolean(saved?.replyOpen));
+    const commentId = comment.id;
+    const replyOpen = replyBox.open;
+    useEffect(() => {
+        const current = threadUi.get(commentId);
+        threadUi.set(commentId, {
+            // A closed box keeps no draft: it was sent or cancelled.
+            draft: replyOpen ? current?.draft ?? "" : "",
+            replyOpen,
+            expanded,
+        });
+    }, [threadUi, commentId, replyOpen, expanded]);
+    const setDraft = useCallback((markdown: string) => {
+        const current = threadUi.get(commentId);
+        threadUi.set(commentId, { replyOpen: true, expanded: true, ...current, draft: markdown });
+    }, [threadUi, commentId]);
+    const { toggle: toggleBox } = replyBox;
+    const toggleReply = useCallback(() => {
+        setRestoredBox(false);
+        toggleBox();
+    }, [toggleBox]);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const isResolved = comment.status === "RESOLVED";
     const anchorIssue = comment.anchorResolution?.state === "unresolved"
@@ -245,6 +333,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
     const canInteract = canModify && comment.permissions?.canReply !== false;
     const { quote: quoteInReply } = replyBox;
     const quote = useCallback((markdown: string) => {
+        setRestoredBox(false);
         setExpanded(true);
         quoteInReply(markdown);
     }, [quoteInReply]);
@@ -335,7 +424,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
                                 variant="ghost"
                                 size="sm"
                                 className="h-6 px-2 text-xs"
-                                onClick={replyBox.toggle}
+                                onClick={toggleReply}
                             >
                                 <ReplyIcon className="mr-1 h-3 w-3" />
                                 Reply
@@ -437,6 +526,9 @@ const PanelCommentCard = memo(function PanelCommentCard({
                             projectId={projectId}
                             comment={comment}
                             seed={replyBox.seed}
+                            restoredDraft={saved?.draft}
+                            autoFocus={!restoredBox}
+                            onDraftChange={setDraft}
                             onReply={onReply}
                             onSeen={onSeen}
                             onClose={replyBox.close}
@@ -466,6 +558,9 @@ function PanelReplyComposer({
     projectId,
     comment,
     seed,
+    restoredDraft,
+    autoFocus,
+    onDraftChange,
     onReply,
     onSeen,
     onClose,
@@ -474,6 +569,10 @@ function PanelReplyComposer({
     projectId: string;
     comment: Comment;
     seed?: string;
+    /** The draft a card unmounted with; the composer opens on it instead of the seed. */
+    restoredDraft?: string;
+    autoFocus: boolean;
+    onDraftChange: (markdown: string) => void;
     onReply: (id: string, content: string) => Promise<void>;
     onSeen: (comment: Comment) => void;
     onClose: () => void;
@@ -503,10 +602,13 @@ function PanelReplyComposer({
                     ref={composerRef}
                     projectId={projectId}
                     ariaLabel="Reply"
-                    autoFocus
+                    autoFocus={autoFocus}
                     placeholder="Write a reply..."
-                    initialMarkdown={seed}
-                    onChange={setDraft}
+                    initialMarkdown={restoredDraft || seed}
+                    onChange={(state) => {
+                        setDraft(state);
+                        onDraftChange(state.markdown);
+                    }}
                     onSubmit={() => void handleReply()}
                     onCancel={onClose}
                     disabled={isSubmitting}

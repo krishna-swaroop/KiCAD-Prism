@@ -21,6 +21,7 @@ from app.services.catalog.asset_types import AUXILIARY_ASSET_TYPES
 from app.services.catalog.component_read_models import CatalogComponentReadModels
 from app.services.catalog.metadata_descriptors import SYMBOL_METADATA_LABEL_TO_KEY
 from app.services.catalog.normalization import json_loads
+from app.services.catalog.placement_cache import materialize_placement_asset
 from app.services.catalog.placement_payloads import materialize_asset
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.signed_urls import CatalogAssetUrlSigner
@@ -144,9 +145,9 @@ class CatalogPlacement:
     ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         """Materialize assets in order, leaving out models the footprint embeds."""
         materialized = {
-            str(asset["id"]): materialize_asset(
-                asset, assets, component, stamp=True, embed_models=settings.REMOTE_PROVIDER_EMBED_3D_MODELS,
-                compress=self._compress,
+            str(asset["id"]): materialize_placement_asset(
+                asset, assets, component, embed_models=settings.REMOTE_PROVIDER_EMBED_3D_MODELS,
+                compress=self._compress, materialize=materialize_asset,
             )
             for asset in assets
             if asset["asset_type"] != "3dmodel"
@@ -336,9 +337,9 @@ class CatalogPlacement:
                     **{key: str(revision.get(key) or "") for key in SYMBOL_METADATA_LABEL_TO_KEY.values()},
                     "extra_fields": json_loads(revision.get("extra_fields"), {}),
                 }
-        return materialize_asset(
-            asset, assets_for_revision, component, stamp=True, embed_models=settings.REMOTE_PROVIDER_EMBED_3D_MODELS,
-            compress=self._compress,
+        return materialize_placement_asset(
+            asset, assets_for_revision, component, embed_models=settings.REMOTE_PROVIDER_EMBED_3D_MODELS,
+            compress=self._compress, materialize=materialize_asset,
         )
 
 

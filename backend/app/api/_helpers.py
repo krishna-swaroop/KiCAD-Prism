@@ -234,6 +234,9 @@ def _accepts_gzip(request: Request) -> bool:
     return False
 
 
+accepts_gzip = _accepts_gzip
+
+
 def _compressible(media_type: str) -> bool:
     if media_type.startswith(("image/", "video/", "audio/")):
         return False
