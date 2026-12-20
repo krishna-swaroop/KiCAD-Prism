@@ -135,9 +135,9 @@ class AnalyzeRequest(TypedDict, total=False):
 class AnchoredCommentRequest(TypedDict, total=False):
     """A comment for one design element, named instead of clicked.
 
-Exactly one of ``component``, ``net`` or ``sheet`` is required; the route
-answers 400 ``invalid-anchor`` otherwise, so the refusal carries the typed
-error the MCP tool surfaces rather than a validation array."""
+    Exactly one of ``component``, ``net`` or ``sheet`` is required; the route
+    answers 400 ``invalid-anchor`` otherwise, so the refusal carries the typed
+    error the MCP tool surfaces rather than a validation array."""
     commentClass: str | None
     commit: str | None
     component: str | None
@@ -415,11 +415,16 @@ class BomLineOut(TypedDict, total=True):
     references: list[str]
 
 
-class BomOut(TypedDict, total=True):
+class _BomOutRequired(TypedDict, total=True):
     columns: list[str]
     commit: str | None
     designKey: str
     lines: list[BomLineOut]
+
+
+class BomOut(_BomOutRequired, total=False):
+    nextCursor: str | None
+    totalLines: int | None
 
 
 class BomRead(TypedDict, total=False):
@@ -785,8 +790,8 @@ class CatalogCategory(TypedDict, total=True):
 class CatalogComponent(TypedDict, total=False):
     """A full component payload, or the lightweight summary the queue returns.
 
-Fields the summary does not carry are optional; ``response_model_exclude_unset``
-keeps an absent field out of the response instead of emitting ``null``."""
+    Fields the summary does not carry are optional; ``response_model_exclude_unset``
+    keeps an absent field out of the response instead of emitting ``null``."""
     assets: list[ComponentAsset]
     availability_state: str
     category: str
@@ -891,8 +896,8 @@ class CatalogHealth(TypedDict, total=True):
 class CatalogJob(TypedDict, total=True):
     """A ``ws_jobs`` row after the catalog adapter and result spread.
 
-The adapter spreads a completed job's ``result`` at the top level, so this
-model accepts keys it does not name."""
+    The adapter spreads a completed job's ``result`` at the top level, so this
+    model accepts keys it does not name."""
     artifact_key: str | None
     attempt: int
     attempts: int
@@ -1263,11 +1268,19 @@ class CommentView(TypedDict, total=False):
     updatedAt: str
 
 
-class CommentsListing(TypedDict, total=True):
-    """A snapshot listing (canvas or one comparison pair)."""
+class _CommentsListingRequired(TypedDict, total=True):
     comments: list[CommentView]
     cursor: int
     meta: CommentsMetaView
+
+
+class CommentsListing(_CommentsListingRequired, total=False):
+    """A snapshot listing (canvas or one comparison pair).
+
+    ``cursor`` is the change-feed position the listing is current to, an integer
+    for the change feed; ``nextCursor`` is the page token for the next page of
+    ``comments`` (send it back as the ``cursor`` query), so the two are unrelated."""
+    nextCursor: str | None
 
 
 class CommentsMetaView(TypedDict, total=True):
@@ -1970,6 +1983,14 @@ class DesignAssemblyOut(TypedDict, total=False):
     excludeFromSim: bool | None
 
 
+class DesignBoundaryPort(TypedDict, total=False):
+    distance: int
+    net: str
+    outsidePartCount: int
+    outsideParts: list[str]
+    outsidePinCount: int
+
+
 class DesignBundleStatus(TypedDict, total=True):
     """The bundle counts, alias count, stored size and the incomplete list."""
     aliases: int
@@ -2003,8 +2024,8 @@ class DesignCompareRequest(TypedDict, total=False):
 class DesignCompareResult(TypedDict, total=False):
     """A comparison result: the finished v2 manifest, or the partial tab document.
 
-The tabs themselves are ``prism-kicad``'s documents and are passed through
-untouched, so they stay ``dict`` and every key the models miss is allowed."""
+    The tabs themselves are ``prism-kicad``'s documents and are passed through
+    untouched, so they stay ``dict`` and every key the models miss is allowed."""
     base: str | dict[str, Any] | None
     bom: dict[str, Any] | None
     counts: dict[str, Any] | None
@@ -2052,6 +2073,72 @@ class DesignComponentOut(TypedDict, total=True):
     revision: DesignRevisionOut
 
 
+class DesignComponentsOut(TypedDict, total=False):
+    components: list[DesignComponent]
+    missing: list[str]
+    revision: DesignRevisionOut
+
+
+class DesignFloatingPin(TypedDict, total=False):
+    id: str | None
+    net: str
+    pin: str
+    reference: str
+
+
+class DesignNeighborNet(TypedDict, total=False):
+    boundary: bool
+    distance: int
+    name: str
+    netClass: str
+    pinCount: int
+    pins: list[DesignNeighborPin]
+    power: bool
+
+
+class DesignNeighborPart(TypedDict, total=False):
+    distance: int
+    footprint: str
+    id: str | None
+    reference: str
+    sheet: str | None
+    value: str
+
+
+class DesignNeighborPin(TypedDict, total=False):
+    id: str | None
+    pin: str
+    pinName: str
+    pinType: str | None
+    reference: str
+
+
+class DesignNeighborTotals(TypedDict, total=True):
+    boundaryNets: int
+    floatingPins: int
+    nets: int
+    parts: int
+    powerNets: int
+
+
+class DesignNeighborhood(TypedDict, total=True):
+    boundaryPorts: list[DesignBoundaryPort]
+    depth: int
+    excludePowerNets: bool
+    floatingPins: list[DesignFloatingPin]
+    nets: list[DesignNeighborNet]
+    parts: list[DesignNeighborPart]
+    powerConnections: list[DesignPowerConnection]
+    start: DesignNeighborPart
+    totals: DesignNeighborTotals
+    truncated: bool
+
+
+class DesignNeighborhoodOut(TypedDict, total=True):
+    neighborhood: DesignNeighborhood
+    revision: DesignRevisionOut
+
+
 class DesignNet(TypedDict, total=False):
     aliases: list[str]
     components: list[str]
@@ -2072,11 +2159,25 @@ class DesignNetPin(TypedDict, total=False):
     reference: str
 
 
+class DesignNetsOut(TypedDict, total=False):
+    missing: list[str]
+    nets: list[DesignNet]
+    revision: DesignRevisionOut
+
+
 class DesignPinOut(TypedDict, total=False):
     net: str | None
     netUid: str | None
     pin: str
     pinName: str
+
+
+class DesignPowerConnection(TypedDict, total=False):
+    net: str
+    netClass: str
+    pinCount: int
+    pinTypes: list[str]
+    pins: list[DesignNeighborPin]
 
 
 class DesignRevisionOut(TypedDict, total=False):
@@ -2603,10 +2704,10 @@ class FolderRecord(TypedDict, total=True):
 class FolderSnapshot(TypedDict, total=True):
     """A ``catalog_import_snapshots`` row as ``create_snapshot`` returns it.
 
-``created_at`` and ``completed_at`` arrive as ``datetime`` values from
-PostgreSQL. The route's JSON has always carried their ISO spelling
-(``+00:00``, not Pydantic's ``Z``), so the model states the wire type and
-converts the raw value instead of re-serializing it."""
+    ``created_at`` and ``completed_at`` arrive as ``datetime`` values from
+    PostgreSQL. The route's JSON has always carried their ISO spelling
+    (``+00:00``, not Pydantic's ``Z``), so the model states the wire type and
+    converts the raw value instead of re-serializing it."""
     completed_at: str | None
     created_at: str
     created_by: str
@@ -3409,9 +3510,9 @@ class LibraryUpdate(TypedDict, total=False):
 class LibraryView(TypedDict, total=False):
     """A library as the console shows it.
 
-``ready`` is whether it serves a version now (the disk decides); ``state`` is
-the last fetch's report. ``servedCommit`` is what is bound, ``remoteCommit``
-what the last check saw the ref at."""
+    ``ready`` is whether it serves a version now (the disk decides); ``state`` is
+    the last fetch's report. ``servedCommit`` is what is bound, ``remoteCommit``
+    what the last check saw the ref at."""
     checkIntervalSeconds: int
     createdAt: str | None
     error: str | None
@@ -7005,7 +7106,7 @@ class SupplyWatchSummary(TypedDict, total=True):
 
 class SupplyWorkItem(TypedDict, total=True):
     """An engineering decision about a component or a part: what is proposed, who owns it, the evidence, the projects it
-touches (as the caller may see them), QA's disposition and when to look again."""
+    touches (as the caller may see them), QA's disposition and when to look again."""
     action: str
     created_at: str
     created_by: str
@@ -9185,13 +9286,13 @@ class GeneratedClient:
             query={"revision": revision},
         )
 
-    def get_comments(self, project_id: str, *, revision: str | None = None) -> CommentsListing:
+    def get_comments(self, project_id: str, *, revision: str | None = None, status: str | None = None, limit: int | None = None, cursor: str | None = None) -> CommentsListing:
         """List a project's comment threads"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/comments",
             path_params={"project_id": project_id},
-            query={"revision": revision},
+            query={"revision": revision, "status": status, "limit": limit, "cursor": cursor},
         )
 
     def get_comparison_comments(self, project_id: str, *, base: str, compare: str, domain: str | None = None) -> CommentsListing:
@@ -9293,13 +9394,31 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
-    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None) -> DesignComponentOut:
+    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None, id: str | None = None) -> DesignComponentOut:
         """Get Design Component"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/design/components/{ref}",
             path_params={"project_id": project_id, "ref": ref},
-            query={"revision": revision},
+            query={"revision": revision, "id": id},
+        )
+
+    def get_design_components(self, project_id: str, *, references: list[str], revision: str | None = None) -> DesignComponentsOut:
+        """Get Design Components"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/components",
+            path_params={"project_id": project_id},
+            query={"references": references, "revision": revision},
+        )
+
+    def get_design_neighborhood(self, project_id: str, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, revision: str | None = None) -> DesignNeighborhoodOut:
+        """Get Design Neighborhood"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood",
+            path_params={"project_id": project_id, "ref": ref},
+            query={"depth": depth, "exclude_power_nets": exclude_power_nets, "revision": revision},
         )
 
     def get_design_net(self, project_id: str, name: str, *, revision: str | None = None) -> DesignNetOut:
@@ -9309,6 +9428,15 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/nets/{name}",
             path_params={"project_id": project_id, "name": name},
             query={"revision": revision},
+        )
+
+    def get_design_nets(self, project_id: str, *, names: list[str], revision: str | None = None) -> DesignNetsOut:
+        """Get Design Nets"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/nets",
+            path_params={"project_id": project_id},
+            query={"names": names, "revision": revision},
         )
 
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:
@@ -9590,13 +9718,13 @@ class GeneratedClient:
             query={"commit": commit},
         )
 
-    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all') -> BomOut:
+    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all', limit: int | None = None, cursor: str | None = None) -> BomOut:
         """Get Project Bom"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/bom",
             path_params={"project_id": project_id},
-            query={"commit": commit, "assembly": assembly},
+            query={"commit": commit, "assembly": assembly, "limit": limit, "cursor": cursor},
         )
 
     def get_project_branches(self, project_id: str) -> ProjectBranches:

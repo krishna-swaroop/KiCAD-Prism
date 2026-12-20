@@ -409,6 +409,53 @@ class McpGovernanceTests(unittest.TestCase):
         self.assertEqual((second["outcome"], second["code"]), ("error", "not_found"))
         self.assertEqual((third["outcome"], third["code"]), ("refused", "tool-disabled"))
 
+    def test_a_compact_result_is_audited_with_the_commit_it_names(self) -> None:
+        """``get_neighborhood`` has no ``structuredContent``; the audit row still names the resolved commit."""
+
+        import json
+        import tempfile
+
+        from app.api import project_design_query
+        from app.services import semantic_index_bundle
+        from app.services.design_query import index as design_index
+
+        project = self._project()
+        index = {
+            "components": [{"componentUid": "cmp:u1", "reference": "U1", "value": "", "footprint": ""}],
+            "nets": [],
+            "terminals": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "semantic-index.json"
+            path.write_text(json.dumps(index), encoding="utf-8")
+            artifact = semantic_index_bundle.ArtifactFile(path, "k" * 64, "g" * 64)
+            design_index.clear_cache()
+            self.addCleanup(design_index.clear_cache)
+            with patch.object(design_index.semantic_index_service, "artifact_file", return_value=artifact), patch.object(
+                project_design_query.design_revision, "resolve", return_value=COMMIT
+            ):
+                result = self.tool("get_neighborhood", {"project_id": project, "reference": "U1"})
+        self.assertFalse(result["isError"], result)
+        self.assertNotIn("structuredContent", result)
+        self.assertTrue(result["content"][0]["text"].splitlines()[1].startswith("start: U1"))
+        [row] = self.audit_rows(user_email=self.viewer_email)
+        self.assertEqual((row["tool"], row["outcome"]), ("get_neighborhood", "ok"))
+        self.assertEqual(row["revision"], COMMIT)  # no revision argument was given
+
+    def test_a_refused_compact_tool_reads_error_code_detail(self) -> None:
+        project = self._project()
+        self.set_policy(disabled=["get_neighborhood", "get_net"])
+        refused = self.tool("get_neighborhood", {"project_id": project, "reference": "U1"})
+        self.assertTrue(refused["isError"])
+        self.assertEqual(
+            refused["content"][0]["text"].splitlines()[1].split(" ")[:2], ["error:", "tool-disabled"]
+        )
+        # Other tools keep their own error text.
+        other = self.tool("get_net", {"project_id": project, "net": "GND"})
+        self.assertTrue(other["content"][0]["text"].splitlines()[1].startswith("tool-disabled:"))
+        [first, second] = self.audit_rows(user_email=self.viewer_email)
+        self.assertEqual((first["outcome"], first["code"]), ("refused", "tool-disabled"))
+
     def test_the_audited_revision_comes_from_the_result_then_the_argument(self) -> None:
         self.assertEqual(audit.result_revision({"revision": {"commit": COMMIT}}, {}), COMMIT)
         self.assertEqual(audit.result_revision({"commit": COMMIT}, {}), COMMIT)

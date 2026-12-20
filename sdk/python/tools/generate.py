@@ -91,7 +91,10 @@ def _type_for(schema: Any, annotations: dict[str, str]) -> str:
 
 def _docstring(text: str, indent: str) -> list[str]:
     cleaned = str(text).replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
-    return [f'{indent}"""{cleaned}"""']
+    lines = [f"{indent}{line}" if line else "" for line in cleaned.split("\n")]
+    lines[0] = f'{indent}"""{lines[0][len(indent):]}'
+    lines[-1] += '"""'
+    return lines
 
 
 def _typed_dict_name(schemas: dict[str, Any]) -> dict[str, str]:
@@ -138,6 +141,12 @@ def _annotations(schemas: dict[str, Any], names: dict[str, str]) -> dict[str, st
     return annotations
 
 
+#: Classes whose required fields stay required when a later field is optional. Every
+#: other class with an optional field is ``total=False`` as it always was; a class
+#: goes here when it gains an optional field beside fields a caller relies on.
+_KEEP_REQUIRED = frozenset({"BomOut", "CommentsListing"})
+
+
 def _typed_dicts(
     schemas: dict[str, Any], names: dict[str, str], annotations: dict[str, str]
 ) -> list[str]:
@@ -146,17 +155,27 @@ def _typed_dicts(
         schema = schemas[schema_name]
         properties = schema["properties"]
         required = set(schema.get("required") or [])
-        total = "total=True" if required.issuperset(properties) else "total=False"
-        lines.append("")
-        lines.append("")
-        lines.append(f"class {class_name}(TypedDict, {total}):")
+        optional = [name for name in properties if name not in required]
+        if optional and required.intersection(properties) and class_name in _KEEP_REQUIRED:
+            # Some fields are required and some are not (a field with a default): split the
+            # class so the required ones stay required, without ``NotRequired`` (3.11+).
+            base = f"_{class_name}Required"
+            lines.extend(["", "", f"class {base}(TypedDict, total=True):"])
+            for field_name in sorted(required.intersection(properties)):
+                lines.append(f"    {_identifier(field_name)}: {_type_for(properties[field_name], annotations)}")
+            lines.extend(["", "", f"class {class_name}({base}, total=False):"])
+            fields = sorted(optional)
+        else:
+            total = "total=True" if not optional else "total=False"
+            lines.extend(["", "", f"class {class_name}(TypedDict, {total}):"])
+            fields = sorted(properties)
         description = schema.get("description")
         if description:
             lines.extend(_docstring(description, "    "))
-        for field_name in sorted(properties):
+        for field_name in fields:
             annotation = _type_for(properties[field_name], annotations)
             lines.append(f"    {_identifier(field_name)}: {annotation}")
-        if not properties:
+        if not fields:
             lines.append("    pass")
     return lines
 
