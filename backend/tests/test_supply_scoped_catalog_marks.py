@@ -286,7 +286,10 @@ class ScopedCatalogMarkTests(unittest.TestCase):
         self.assertGreater(len(self._marks()), 0)
         # A rollup worked out after the write has seen it: nothing depends on the marks any more.
         self._keep_all()
-        # Another transaction of the test run may still be open and hold the oldest-running mark back: take it as past these marks.
+        # Another worker's open transaction can hold the kept rollups' snapshot (and the oldest-running mark) behind these marks:
+        # place both past them, so the test does not depend on what else is running.
+        self.conn.execute("UPDATE supply_project_rollups SET snap = 9223372036854775806")
+        self.conn.commit()
         with mock.patch.object(freshness, "RUNNING_SQL", "9223372036854775807"):
             removed = freshness.trim(self.conn)
         self.conn.commit()
