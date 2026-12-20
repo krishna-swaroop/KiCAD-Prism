@@ -1,7 +1,10 @@
 use super::text::{
     casefold, coordinate, js_f64, locale_compare, natural_key_cmp, position_text, values_equivalent,
 };
-use super::{Domain, REVIEW_SIDECAR_SCHEMA, build_review_document, review_groups, with_references};
+use super::{
+    Domain, REVIEW_GROUPS_VERSION, REVIEW_SIDECAR_SCHEMA, build_review_document, review_groups,
+    with_references,
+};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::path::PathBuf;
@@ -244,4 +247,22 @@ fn with_references_handles_numeric_change_ids() {
     assert_eq!(doc.sch.len(), 1);
     assert_eq!(doc.sch[0].change_ids, vec!["42"]);
     assert_eq!(doc.sch[0].references, vec!["U5"]);
+}
+
+#[test]
+fn groups_version_matches_the_shared_fixture_and_is_in_the_sidecar() {
+    let pinned = std::fs::read_to_string(fixture_dir().join("groups-version.txt"))
+        .expect("read groups-version.txt");
+    assert_eq!(
+        pinned
+            .trim()
+            .parse::<u32>()
+            .expect("groups-version.txt is a number"),
+        REVIEW_GROUPS_VERSION,
+        "REVIEW_GROUPS_VERSION, groups-version.txt and the Python constant move together"
+    );
+    let document = build_review_document(&json!({}));
+    assert_eq!(document.groups_version, REVIEW_GROUPS_VERSION);
+    let value = serde_json::to_value(&document).expect("serialize");
+    assert_eq!(value["groupsVersion"], json!(REVIEW_GROUPS_VERSION));
 }

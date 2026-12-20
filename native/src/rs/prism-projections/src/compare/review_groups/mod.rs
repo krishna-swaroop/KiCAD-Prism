@@ -26,6 +26,13 @@ use text::{natural_sort_key, non_empty_str, text as value_text};
 /// Schema identifier for the precomputed review sidecar document.
 pub const REVIEW_SIDECAR_SCHEMA: &str = "prism.design_compare_review_v1";
 
+/// Version of the grouping algorithm. A sidecar freezes the grouping at
+/// compare time, so every change to the grouping result must bump this here,
+/// in `REVIEW_GROUPS_VERSION` of `backend/app/services/design_query/review_groups.py`
+/// and in `fixtures/review-groups/groups-version.txt`. The backend serves a
+/// precomputed sidecar only when its recorded version equals its own.
+pub const REVIEW_GROUPS_VERSION: u32 = 1;
+
 /// Review domain (`"sch"` or `"pcb"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -91,6 +98,9 @@ pub struct ReviewGroupWithRefs {
 pub struct ReviewSidecarDocument {
     /// Schema identifier (`prism.design_compare_review_v1`).
     pub schema: String,
+    /// Grouping algorithm version the sidecar was computed with.
+    #[serde(rename = "groupsVersion")]
+    pub groups_version: u32,
     /// Precomputed schematic review groups (with `references`).
     pub sch: Vec<ReviewGroupWithRefs>,
     /// Precomputed PCB review groups (with `references`).
@@ -216,6 +226,7 @@ pub fn build_review_document(result: &Value) -> ReviewSidecarDocument {
     let pcb_raw = compute_domain_groups(&schematic_changes, &pcb_changes, bom, Domain::Pcb);
     ReviewSidecarDocument {
         schema: REVIEW_SIDECAR_SCHEMA.to_owned(),
+        groups_version: REVIEW_GROUPS_VERSION,
         sch: attach_references(sch_raw, &schematic_changes),
         pcb: attach_references(pcb_raw, &pcb_changes),
     }

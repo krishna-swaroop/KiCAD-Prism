@@ -37,6 +37,7 @@ from app.services import project_revision
 from app.services.design_bundle import cli, consumer, jobs as bundle_jobs, kicad_steps
 from app.services.design_compare_artifacts import _diff_fabrication, _manifest_entry
 from app.services.design_compare_benchmark import DesignCompareBenchmark
+from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION
 from app.services.job_artifact_service import job_artifacts
 from app.services.job_runtime import JobContext, JobResult, PermanentJobError, RetryableJobError, job_state_root
 from app.services.job_service import jobs as v3_jobs
@@ -308,7 +309,10 @@ class Publisher:
                     generator_version=self.generator_digest, readiness="sidecar",
                 )
                 sidecars.append(prepared)
-                manifest_sidecars[sidecar_name] = _manifest_entry(prepared)
+                manifest_sidecars[sidecar_name] = {
+                    **_manifest_entry(prepared),
+                    "groupsVersion": REVIEW_GROUPS_VERSION,
+                }
         manifest = {
             "schema": MANIFEST_SCHEMA,
             "resultSchema": RESULT_SCHEMA,
@@ -425,6 +429,15 @@ def _read_precomputed_review(path: Path) -> Optional[Dict[str, Any]]:
             "Ignoring invalid precomputed review payload in %s (schema=%r)",
             path,
             payload.get("schema") if isinstance(payload, dict) else type(payload).__name__,
+        )
+        return None
+    version = payload.get("groupsVersion")
+    if type(version) is not int or version != REVIEW_GROUPS_VERSION:
+        logger.warning(
+            "Ignoring precomputed review in %s: grouping version %r, this server groups with %d",
+            path,
+            version,
+            REVIEW_GROUPS_VERSION,
         )
         return None
     from pydantic import TypeAdapter, ValidationError

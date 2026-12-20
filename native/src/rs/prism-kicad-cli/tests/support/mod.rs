@@ -185,6 +185,18 @@ pub fn run_in(cwd: Option<&Path>, args: &[&str]) -> Run {
     finish(output)
 }
 
+/// Run `prism-kicad args` from the repository root with one extra environment variable.
+pub fn run_env(args: &[&str], name: &str, value: &str) -> Run {
+    let output = Command::new(binary())
+        .args(args)
+        .env(name, value)
+        .current_dir(repo())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    finish(output)
+}
+
 /// Run `prism-kicad args` from the repository root.
 pub fn run(args: &[&str]) -> Run {
     run_in(None, args)

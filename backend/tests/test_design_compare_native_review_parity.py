@@ -11,7 +11,7 @@ import pytest
 
 from app.api.design_compare_review import RESULT_SCHEMA, with_references
 from app.services.design_compare_bundle_path import REVIEW_SIDECAR_SCHEMA
-from app.services.design_query.review_groups import review_groups
+from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION, review_groups
 
 BASE_KEY = "1" * 64
 HEAD_KEY = "2" * 64
@@ -123,6 +123,7 @@ def test_native_compare_review_out_matches_python_review_groups_and_references(t
 
     assert result["schema"] == RESULT_SCHEMA
     assert review["schema"] == REVIEW_SIDECAR_SCHEMA
+    assert review["groupsVersion"] == REVIEW_GROUPS_VERSION
 
     expected_sch = with_references(review_groups(result, "sch"), result, "sch")
     expected_pcb = with_references(review_groups(result, "pcb"), result, "pcb")

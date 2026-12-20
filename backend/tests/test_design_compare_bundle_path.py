@@ -224,6 +224,7 @@ def test_precomputed_review_sidecars_are_captured_and_published(
 ) -> None:
     review_doc = {
         "schema": bundle_path.REVIEW_SIDECAR_SCHEMA,
+        "groupsVersion": bundle_path.REVIEW_GROUPS_VERSION,
         "sch": [{"id": "schematic:components:r1", "kind": "changed", "title": "R1", "summary": "", "impact": "electrical", "section": "components", "changeIds": ["c1"], "references": ["R1"]}],
         "pcb": [],
     }
@@ -271,13 +272,24 @@ def test_precomputed_review_sidecars_are_captured_and_published(
     }
     assert review_entries["reviewSch"]["payload"] == review_doc["sch"]
     assert review_entries["reviewPcb"]["payload"] == review_doc["pcb"]
+    for name in ("reviewSch", "reviewPcb"):
+        assert manifest["sidecars"][name]["groupsVersion"] == bundle_path.REVIEW_GROUPS_VERSION
 
 
 @pytest.mark.parametrize(
     "bad_review",
     [
-        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "sch": [123], "pcb": []},
-        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "sch": [], "pcb": [{"id": "missing-fields"}]},
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "groupsVersion": bundle_path.REVIEW_GROUPS_VERSION, "sch": [123], "pcb": []},
+        {
+            "schema": bundle_path.REVIEW_SIDECAR_SCHEMA,
+            "groupsVersion": bundle_path.REVIEW_GROUPS_VERSION,
+            "sch": [],
+            "pcb": [{"id": "missing-fields"}],
+        },
+        # Another grouping version, or none (a CLI from before the version), is rejected.
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "sch": [], "pcb": []},
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "groupsVersion": 0, "sch": [], "pcb": []},
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "groupsVersion": True, "sch": [], "pcb": []},
     ],
 )
 def test_schema_invalid_precomputed_review_is_rejected_before_publishing(

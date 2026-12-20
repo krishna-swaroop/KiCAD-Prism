@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.api import design_compare_review as api
 from app.core.security import require_viewer
-from app.services.design_query.review_groups import review_groups
+from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION, review_groups
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "review-groups"
 
@@ -81,7 +81,12 @@ def test_precomputed_sidecar_serves_200_and_304_without_legacy_computation(
     manifest = {
         "schema": api.V2_MANIFEST_SCHEMA,
         "sidecars": {
-            "reviewSch": {"digest": digest, "sizeBytes": sidecar_path.stat().st_size, "mediaType": "application/json"},
+            "reviewSch": {
+                "digest": digest,
+                "sizeBytes": sidecar_path.stat().st_size,
+                "mediaType": "application/json",
+                "groupsVersion": api.REVIEW_GROUPS_VERSION,
+            },
         },
     }
     store = _FakeStore({"obj/reviewSch": sidecar_path})
@@ -124,6 +129,119 @@ def test_precomputed_sidecar_serves_200_and_304_without_legacy_computation(
     assert second.content == b""
 
 
+_STALE_SIDECAR_GROUPS = [
+    {
+        "id": "schematic:components:stale",
+        "kind": "changed",
+        "title": "from an older grouping",
+        "summary": "",
+        "impact": "assembly",
+        "section": "components",
+        "changeIds": ["gone"],
+        "references": [],
+    }
+]
+
+
+def _serve_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, review_metadata: dict[str, object] | None
+) -> tuple[str, dict[str, object]]:
+    """A job whose reviewSch sidecar is stale-able, plus real tabs for the Python port."""
+
+    review_digest, review_path = _write_sidecar(tmp_path, "reviewSch", _STALE_SIDECAR_GROUPS)
+    sch_digest, sch_path = _write_sidecar(
+        tmp_path,
+        "schematic",
+        {
+            "changes": [
+                {
+                    "id": "sch-1",
+                    "domain": "schematic",
+                    "kind": "changed",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "R7",
+                    "fields": {"Value": {"old": "1k", "new": "4.7k"}},
+                }
+            ]
+        },
+    )
+    pcb_digest, pcb_path = _write_sidecar(tmp_path, "pcb", {"changes": []})
+    bom_digest, bom_path = _write_sidecar(tmp_path, "bom", {"changes": []})
+    sidecars: dict[str, object] = {
+        "schematic": {"digest": sch_digest},
+        "pcb": {"digest": pcb_digest},
+        "bom": {"digest": bom_digest},
+    }
+    if review_metadata is not None:
+        sidecars["reviewSch"] = {"digest": review_digest, **review_metadata}
+    manifest = {"schema": api.V2_MANIFEST_SCHEMA, "sidecars": sidecars}
+    paths = {review_digest: review_path, sch_digest: sch_path, pcb_digest: pcb_path, bom_digest: bom_path}
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: manifest)
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_sidecar",
+        lambda jid, d: {"object_path": d} if d in paths else None,
+    )
+    monkeypatch.setattr(api.job_artifacts, "store", _FakeStore(paths))
+    return review_digest, paths
+
+
+@pytest.mark.parametrize(
+    "review_metadata",
+    [
+        pytest.param({}, id="absent"),
+        pytest.param({"groupsVersion": api.REVIEW_GROUPS_VERSION - 1}, id="older"),
+        pytest.param({"groupsVersion": api.REVIEW_GROUPS_VERSION + 1}, id="newer"),
+        pytest.param({"groupsVersion": str(api.REVIEW_GROUPS_VERSION)}, id="string"),
+        pytest.param({"groupsVersion": True}, id="bool"),
+    ],
+)
+def test_sidecar_from_another_grouping_version_is_ignored(
+    review_metadata: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review_digest, _paths = _serve_job(monkeypatch, tmp_path, review_metadata)
+    client = _make_client()
+    for headers in ({}, {"If-None-Match": f'"{review_digest}"'}):
+        resp = client.get(
+            "/api/projects/p1/design-compare/job-stale/review", params={"domain": "sch"}, headers=headers
+        )
+        assert resp.status_code == 200
+        groups = resp.json()["groups"]
+        assert [group["references"] for group in groups] == [["R7"]]
+        assert resp.headers["etag"] != f'"{review_digest}"'
+
+
+def test_sidecar_of_the_current_grouping_version_is_served_with_its_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review_digest, _paths = _serve_job(monkeypatch, tmp_path, {"groupsVersion": api.REVIEW_GROUPS_VERSION})
+    client = _make_client()
+    first = client.get("/api/projects/p1/design-compare/job-fresh/review", params={"domain": "sch"})
+    assert first.status_code == 200
+    assert first.headers["etag"] == f'"{review_digest}"'
+    assert first.json()["groups"] == _STALE_SIDECAR_GROUPS
+    second = client.get(
+        "/api/projects/p1/design-compare/job-fresh/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": f'"{review_digest}"'},
+    )
+    assert second.status_code == 304
+
+
+def test_grouping_version_is_pinned_to_the_shared_fixture() -> None:
+    """The Rust constant is pinned to the same file in its own test."""
+
+    pinned = int((FIXTURE_DIR / "groups-version.txt").read_text(encoding="utf-8").strip())
+    assert pinned == REVIEW_GROUPS_VERSION
+
+
 def test_corrupt_precomputed_sidecar_falls_back_to_legacy_computation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -154,7 +272,7 @@ def test_corrupt_precomputed_sidecar_falls_back_to_legacy_computation(
     manifest = {
         "schema": api.V2_MANIFEST_SCHEMA,
         "sidecars": {
-            "reviewSch": {"digest": bad_digest},
+            "reviewSch": {"digest": bad_digest, "groupsVersion": api.REVIEW_GROUPS_VERSION},
             "schematic": {"digest": sch_digest},
             "pcb": {"digest": pcb_digest},
             "bom": {"digest": bom_digest},
@@ -237,7 +355,7 @@ def test_schema_invalid_precomputed_sidecar_falls_back_without_500(
     manifest = {
         "schema": api.V2_MANIFEST_SCHEMA,
         "sidecars": {
-            "reviewSch": {"digest": bad_digest},
+            "reviewSch": {"digest": bad_digest, "groupsVersion": api.REVIEW_GROUPS_VERSION},
             "schematic": {"digest": sch_digest},
             "pcb": {"digest": pcb_digest},
             "bom": {"digest": bom_digest},

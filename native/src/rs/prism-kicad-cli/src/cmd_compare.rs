@@ -104,13 +104,60 @@ pub fn run(args: &Args, stderr: &Stderr) -> Outcome<u8> {
     let output = result::build(revision(base)?, revision(head)?, options).map_err(engine)?;
     write_json(output_path, &output.result)?;
     if let Some(path) = review_path {
-        let result_value = serde_json::to_value(&output.result).map_err(|error| {
-            Failure::internal(format!("the compare result does not serialize: {error}"))
-        })?;
-        let review = review_groups::build_review_document(&result_value);
-        write_json_for(path, &review, "--review-out", None)?;
+        write_review_sidecar(path, &output.result, stderr);
     }
     emit_result(&output, &base_key, &head_key, stderr)
+}
+
+/// The precomputed review queue is an optimisation of the backend's own
+/// grouping, so nothing in it may fail the comparison: a panic or error while
+/// building, serializing or writing it skips `--review-out` with a warning and
+/// leaves `-o` and the exit code alone. The target's directory was validated
+/// before `-o` was written.
+fn write_review_sidecar(path: &Path, result: &impl serde::Serialize, stderr: &Stderr) {
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+        let value = serde_json::to_value(result)
+            .map_err(|error| format!("the compare result does not serialize: {error}"))?;
+        #[cfg(debug_assertions)]
+        force_review_failure()?;
+        let review = review_groups::build_review_document(&value);
+        write_json_for(path, &review, "--review-out", None)
+            .map_err(|failure| failure.finding.message)
+    }));
+    let reason = match built {
+        Ok(Ok(())) => return,
+        Ok(Err(message)) => message,
+        Err(payload) => payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .map_or_else(
+                || "a panic".to_owned(),
+                |detail| format!("panicked: {detail}"),
+            ),
+    };
+    stderr.emit(&Diagnostic {
+        severity: Severity::Warning,
+        code: "review-out-skipped",
+        message: &format!(
+            "--review-out was skipped, the review queue could not be built: {reason}"
+        ),
+        stage: None,
+        argument: None,
+        location: None,
+        limit: None,
+    });
+}
+
+/// Debug builds only (the integration tests): `PRISM_KICAD_TEST_REVIEW_FAILURE`
+/// set to `error` or `panic` makes the review step fail that way.
+#[cfg(debug_assertions)]
+fn force_review_failure() -> Result<(), String> {
+    match std::env::var("PRISM_KICAD_TEST_REVIEW_FAILURE").as_deref() {
+        Ok("error") => Err("forced review failure".to_owned()),
+        Ok("panic") => panic!("forced review panic"),
+        _ => Ok(()),
+    }
 }
 
 fn engine(error: CompareError) -> Failure {

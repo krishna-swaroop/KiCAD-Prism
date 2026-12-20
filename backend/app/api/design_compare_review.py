@@ -5,7 +5,8 @@ person accepts. An agent reading the same comparison must see those same rows,
 so this route serves the precomputed Rust review sidecars (``reviewSch`` /
 ``reviewPcb``) when published by ``prism-kicad compare --review-out``, falling
 back to the server's Python port (`app/services/design_query/review_groups.py`)
-for historical jobs and inline results.
+for historical jobs, inline results and sidecars whose recorded
+``groupsVersion`` is not the port's ``REVIEW_GROUPS_VERSION``.
 
 Auth and job-readiness validation run strictly before any conditional ETag/304
 short-circuit. Sidecar reads and fallback grouping run off the event loop via
@@ -27,7 +28,7 @@ from app.api._helpers import etag_matches, get_project_for_role_or_404
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import design_compare_service
 from app.services.design_query.index import natural_key
-from app.services.design_query.review_groups import review_groups
+from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION, review_groups
 from app.services.job_artifact_service import job_artifacts
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
@@ -83,6 +84,11 @@ def with_references(groups: list[dict[str, Any]], result: dict[str, Any], domain
         }
         for group in groups
     ]
+
+
+def _is_current_grouping(metadata: dict[str, Any]) -> bool:
+    version = metadata.get("groupsVersion")
+    return type(version) is int and version == REVIEW_GROUPS_VERSION
 
 
 def _read_json(path: Path) -> Any:
@@ -188,7 +194,10 @@ async def get_comparison_review(
 
         if published.get("schema") in (V2_MANIFEST_SCHEMA, V1_MANIFEST_SCHEMA):
             metadata = (published.get("sidecars") or {}).get(REVIEW_PRECOMPUTED_SIDECAR[domain])
-            if isinstance(metadata, dict):
+            # A sidecar freezes the grouping it was computed with: serve it only
+            # when that is the grouping this server runs, else fall back so
+            # fixes to the Python port reach jobs compared before them.
+            if isinstance(metadata, dict) and _is_current_grouping(metadata):
                 resolved = _resolve_sidecar_path(job_id, metadata)
                 if resolved is not None:
                     digest, path = resolved
