@@ -656,6 +656,26 @@ class PrismWorker:
             reason,
         )
 
+    def _check_inline_stuck_deadline(self, running: RunningJob, now: float) -> None:
+        """Mark the worker unhealthy once an inline job outlives the hard deadline."""
+
+        if (
+            not running.inline
+            or running.termination_started is None
+            or now - running.termination_started < self.inline_stuck_deadline_seconds
+        ):
+            return
+        if not self.unhealthy:
+            logger.error(
+                "Inline job=%s fence=%s exceeded hard termination deadline "
+                "(%.1fs); marking worker unhealthy and stopping",
+                running.job_id,
+                running.fence,
+                self.inline_stuck_deadline_seconds,
+            )
+        self.unhealthy = True
+        self.stopping = True
+
     def supervise(self) -> None:
         self.flush_pending_releases()
         if not self.running:
@@ -771,6 +791,9 @@ class PrismWorker:
                         >= settings.PRISM_JOB_CANCEL_GRACE_SECONDS
                     ):
                         self.begin_termination(running, "finalized_child_stuck")
+                    # The row is final, so there is nothing to heartbeat; an inline
+                    # thread that never returns must still reach the hard deadline.
+                    self._check_inline_stuck_deadline(running, now)
                     continue
                 if (
                     current is None
@@ -789,21 +812,10 @@ class PrismWorker:
                 if not running.inline:
                     self._signal_group(running.process, FORCE)
                     continue
-                if (
-                    now - running.termination_started
-                    >= self.inline_stuck_deadline_seconds
-                ):
-                    if not self.unhealthy:
-                        logger.error(
-                            "Inline job=%s fence=%s exceeded hard termination deadline "
-                            "(%.1fs); marking worker unhealthy and stopping",
-                            running.job_id,
-                            running.fence,
-                            self.inline_stuck_deadline_seconds,
-                        )
-                    self.unhealthy = True
-                    self.stopping = True
-                    continue
+                # Past the deadline the worker goes unhealthy and exits, but the
+                # stuck job keeps its lease heartbeat (below) until the process is
+                # gone, so another worker cannot reclaim it during a long grace.
+                self._check_inline_stuck_deadline(running, now)
                 if running.termination_reason == "lease_lost":
                     continue
                 # While an inline job is still unwinding under our valid lease,

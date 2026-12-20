@@ -48,7 +48,8 @@ def local_stock(conn, component_id: str) -> dict[str, Any]:
         items.append({
             "key": f"{row['source']}/{row['location_key']}", "source": row["source_name"] or row["source"], "source_id": row["source_id"], "location": row["location_path"],
             "quantity": quantity, "allocated": allocated, "status": status or "available", "external": bool(row["external"]),
-            "batch": row["batch"], "uom": row["uom"], "stale": row["fetch_status"] != "ok", "fetched_at": row["fetched_at"],
+            "batch": row["batch"], "uom": row["uom"], "stale": row["fetch_status"] not in ("ok", "provisional"), "provisional": row["fetch_status"] == "provisional",
+            "fetched_at": row["fetched_at"],
             "updated_at": row["source_updated_at"],
         })
     mixed = len(units) > 1

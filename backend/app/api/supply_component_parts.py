@@ -120,6 +120,7 @@ class LocalStockRow(BaseModel):
     batch: str
     uom: str
     stale: bool
+    provisional: bool
     fetched_at: str
     updated_at: str
 

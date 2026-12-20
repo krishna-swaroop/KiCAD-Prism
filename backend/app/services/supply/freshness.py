@@ -215,10 +215,13 @@ def _run_background_refresh(
                 current_work = _refresh_pending.pop(token, None)
                 if current_work is None:
                     _refresh_in_flight.discard(token)
-    finally:
+    except BaseException:
+        # Only an exceptional exit still owns the token: a normal one released it under the lock
+        # above, and a new submit may have registered it since.
         with _refresh_lock:
             _refresh_pending.pop(token, None)
             _refresh_in_flight.discard(token)
+        raise
 
 
 def schedule_background_refresh(

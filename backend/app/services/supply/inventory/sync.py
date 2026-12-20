@@ -485,10 +485,13 @@ def _run_background_sync(
                 current = _reconcile_pending.pop(token, None)
                 if current is None:
                     _reconcile_in_flight.discard(token)
-    finally:
+    except BaseException:
+        # Only an exceptional exit still owns the token: a normal one released it under the lock
+        # above, and a new submit may have registered it since.
         with _reconcile_lock:
             _reconcile_pending.pop(token, None)
             _reconcile_in_flight.discard(token)
+        raise
 
 
 def schedule_background_sync(

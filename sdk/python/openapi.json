@@ -19758,6 +19758,10 @@
             "title": "Location",
             "type": "string"
           },
+          "provisional": {
+            "title": "Provisional",
+            "type": "boolean"
+          },
           "quantity": {
             "title": "Quantity",
             "type": "number"
@@ -19799,6 +19803,7 @@
           "batch",
           "uom",
           "stale",
+          "provisional",
           "fetched_at",
           "updated_at"
         ],

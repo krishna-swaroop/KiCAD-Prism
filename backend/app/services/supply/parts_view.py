@@ -610,14 +610,15 @@ def _bring_up_to_date(
             scope_key = "summaries:where:" + hashlib.sha256(
                 json.dumps([bg_where, bg_params], default=str).encode("utf-8")
             ).hexdigest()[:16]
-        freshness.schedule_background_refresh(
+        scheduled = freshness.schedule_background_refresh(
             conn,
             scope_key,
             lambda bg_conn, w=bg_where, p=list(bg_params): _bring_up_to_date(
                 bg_conn, w, p, allow_stale=False
             ),
         )
-        return money[2], True
+        # Deferred only when a refresh really is pending; a refused one leaves the stale rows unserved.
+        return money[2], bool(scheduled)
 
     # Each part is worked out once per call. One whose row another transaction holds is not kept (``_keep``) and would be
     # selected again on every pass; that transaction is keeping it, so it is left to it rather than worked out in a loop.
@@ -1019,7 +1020,7 @@ def list_parts(
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
     where, params = _scope_where(scope, query, role)
-    _pricing_key, deferred = _bring_up_to_date(
+    _, deferred = _bring_up_to_date(
         conn, where, params, allow_stale=allow_stale, base_scope=(scope, role)
     )
     conditions = [where]

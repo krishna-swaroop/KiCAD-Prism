@@ -152,14 +152,62 @@ class WorkerSupervisionAndMaintenanceTests(unittest.TestCase):
         self.assertFalse(worker.unhealthy)
         self.assertFalse(worker.stopping)
 
-        # Past hard stuck-thread deadline (+65s): worker marks itself unhealthy and stops!
+        # Past hard stuck-thread deadline (+65s): worker marks itself unhealthy and stops,
+        # and the stuck job keeps its lease heartbeat until the process exits.
         with (
             mock.patch.object(prism_worker.time, "monotonic", return_value=165.0),
             mock.patch.object(prism_worker.jobs, "get_supervision_states", return_value=state),
             mock.patch.object(prism_worker.jobs, "heartbeat", return_value=True) as hb2,
         ):
             worker.supervise()
-        hb2.assert_not_called()
+        hb2.assert_called_once()
+        self.assertEqual(running.last_heartbeat, 165.0)
+        self.assertTrue(worker.unhealthy)
+        self.assertTrue(worker.stopping)
+
+    def test_finalized_inline_job_whose_thread_never_returns_still_reaches_the_hard_deadline(self) -> None:
+        from concurrent.futures import Future
+
+        worker = prism_worker.PrismWorker()
+        worker.inline_stuck_deadline_seconds = 60.0
+        running = prism_worker.RunningJob(
+            job_id="job-finalized-stuck",
+            fence=7,
+            attempt=1,
+            process=None,
+            log_handle=mock.Mock(),
+            last_heartbeat=100.0,
+            future=Future(),
+            cancel_event=threading.Event(),
+            shutdown_event=threading.Event(),
+            inline=True,
+        )
+        worker.running[running.job_id] = running
+        state = {
+            running.job_id: {
+                "job_id": running.job_id,
+                "status": "completed",
+                "fence": 7,
+                "lease_owner": worker.worker_id,
+            }
+        }
+
+        def supervise_at(now: float) -> None:
+            with (
+                mock.patch.object(prism_worker.time, "monotonic", return_value=now),
+                mock.patch.object(prism_worker.jobs, "get_supervision_states", return_value=state),
+                mock.patch.object(prism_worker.jobs, "heartbeat", return_value=True) as hb,
+            ):
+                worker.supervise()
+            hb.assert_not_called()
+
+        supervise_at(100.0)
+        self.assertEqual(running.finalized_observed, 100.0)
+        grace = float(prism_worker.settings.PRISM_JOB_CANCEL_GRACE_SECONDS)
+        supervise_at(100.0 + grace + 1.0)
+        self.assertEqual(running.termination_reason, "finalized_child_stuck")
+        self.assertFalse(worker.unhealthy)
+        supervise_at(100.0 + grace + 1.0 + 61.0)
         self.assertTrue(worker.unhealthy)
         self.assertTrue(worker.stopping)
 
@@ -840,6 +888,127 @@ class SupplyAsyncFreshnessAndOverviewReuseTests(unittest.TestCase):
             self.assertFalse(scheduled)
             self.assertFalse(any(tok[2] == "unwedge-test" for tok in freshness._refresh_in_flight))
 
+    def test_mass_invalidation_is_deferred_only_when_a_refresh_is_actually_scheduled(self) -> None:
+        from app.services.supply import freshness, parts_view
+
+        with self.store.connection() as conn:
+            for i in range(32):
+                self._add_part(conn, f"DEFER-{i:03d}", stock=1000)
+            parts_view.tracked_states(conn, allow_stale=False)
+            conn.commit()
+        with self.store.connection() as conn:
+            conn.execute("UPDATE supply_offers SET stock = 123")
+            freshness.mark(conn, "summary", ["*"])
+            conn.commit()
+
+        where, params = parts_view._scope_where("watched", "", None)
+        with self.store.connection() as conn:
+            with mock.patch.object(freshness, "schedule_background_refresh", return_value=False):
+                _, refused = parts_view._bring_up_to_date(
+                    conn, where, params, allow_stale=True, base_scope=("watched", None)
+                )
+            with mock.patch.object(freshness, "schedule_background_refresh", return_value=True):
+                _, accepted = parts_view._bring_up_to_date(
+                    conn, where, params, allow_stale=True, base_scope=("watched", None)
+                )
+        self.assertFalse(refused)
+        self.assertTrue(accepted)
+
+
+class BackgroundTokenOwnershipTests(unittest.TestCase):
+    """A normal exit released its token under the lock; a later submit's token must survive the cleanup."""
+
+    class _Lock:
+        """A lock that registers a fresh submit of the same token right after the first release."""
+
+        def __init__(self, on_first_release: Any) -> None:
+            self._inner = threading.RLock()
+            self._on_first_release = on_first_release
+            self._released = False
+
+        def __enter__(self) -> "BackgroundTokenOwnershipTests._Lock":
+            self._inner.acquire()
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            self._inner.release()
+            if not self._released:
+                self._released = True
+                self._on_first_release()
+
+    class _Stop(BaseException):
+        pass
+
+    def test_refresh_normal_exit_keeps_a_token_a_new_submit_registered(self) -> None:
+        from contextlib import nullcontext
+
+        from app.services.supply import freshness
+
+        token = ("db", "schema", "own-refresh")
+        sentinel = lambda _c: None  # noqa: E731
+        lock = self._Lock(lambda: (freshness._refresh_in_flight.add(token), freshness._refresh_pending.__setitem__(token, sentinel)))
+        try:
+            with (
+                mock.patch.object(freshness, "_refresh_lock", lock),
+                mock.patch.object(freshness, "_open_refresh_connection", return_value=nullcontext(mock.Mock())),
+            ):
+                freshness._run_background_refresh(token, "schema", None, lambda _c: None)
+            self.assertIn(token, freshness._refresh_in_flight)
+            self.assertIs(freshness._refresh_pending.get(token), sentinel)
+        finally:
+            freshness._refresh_in_flight.discard(token)
+            freshness._refresh_pending.pop(token, None)
+
+    def test_refresh_exceptional_exit_releases_the_token(self) -> None:
+        from contextlib import nullcontext
+
+        from app.services.supply import freshness
+
+        token = ("db", "schema", "crashing-refresh")
+        freshness._refresh_in_flight.add(token)
+
+        def work(_c: Any) -> None:
+            raise self._Stop()
+
+        try:
+            with mock.patch.object(freshness, "_open_refresh_connection", return_value=nullcontext(mock.Mock())):
+                with self.assertRaises(self._Stop):
+                    freshness._run_background_refresh(token, "schema", None, work)
+            self.assertNotIn(token, freshness._refresh_in_flight)
+        finally:
+            freshness._refresh_in_flight.discard(token)
+
+    def test_inventory_sync_normal_exit_keeps_a_token_a_new_submit_registered(self) -> None:
+        from app.services.supply.inventory import sync
+
+        token = ("schema", "src-own")
+        entry = (mock.Mock(), mock.Mock())
+        lock = self._Lock(lambda: (sync._reconcile_in_flight.add(token), sync._reconcile_pending.__setitem__(token, entry)))
+        try:
+            with (
+                mock.patch.object(sync, "_reconcile_lock", lock),
+                mock.patch.object(sync, "sync"),
+            ):
+                sync._run_background_sync(token, "src-own", mock.Mock(), mock.Mock())
+            self.assertIn(token, sync._reconcile_in_flight)
+            self.assertIs(sync._reconcile_pending.get(token), entry)
+        finally:
+            sync._reconcile_in_flight.discard(token)
+            sync._reconcile_pending.pop(token, None)
+
+    def test_inventory_sync_exceptional_exit_releases_the_token(self) -> None:
+        from app.services.supply.inventory import sync
+
+        token = ("schema", "src-crash")
+        sync._reconcile_in_flight.add(token)
+        try:
+            with mock.patch.object(sync, "sync", side_effect=self._Stop()):
+                with self.assertRaises(self._Stop):
+                    sync._run_background_sync(token, "src-crash", mock.Mock(), mock.Mock())
+            self.assertNotIn(token, sync._reconcile_in_flight)
+        finally:
+            sync._reconcile_in_flight.discard(token)
+
 
 @unittest.skipUnless(POSTGRES_URL, "PRISM_DATABASE_URL is required for inventory link tests")
 class NonBlockingInventoryLinkTests(unittest.TestCase):
@@ -937,12 +1106,16 @@ class NonBlockingInventoryLinkTests(unittest.TestCase):
         self.assertEqual(len(unmatched_rows), 1)
         self.assertEqual(unmatched_rows[0]["linked_component_id"], comp_id)
         self.assertEqual((counts["waiting"], counts["linked"]), (0, 1))
-        # Uniform uom inherited: no mixed_units, available totals 25 + 75 = 100, provisional row flagged stale=True.
+        # Uniform uom inherited: no mixed_units, available totals 25 + 75 = 100; the provisional row is pending, not stale.
         self.assertFalse(stock_view["mixed_units"])
         self.assertEqual(stock_view["uom"], "pcs")
         self.assertEqual(stock_view["available"], 100.0)
         provisional_item = next(r for r in stock_view["rows"] if r["key"].endswith("/linked:42"))
-        self.assertTrue(provisional_item["stale"])
+        self.assertTrue(provisional_item["provisional"])
+        self.assertFalse(provisional_item["stale"])
+        confirmed = [r for r in stock_view["rows"] if not r["key"].endswith("/linked:42")]
+        self.assertTrue(confirmed)
+        self.assertFalse(any(r["provisional"] or r["stale"] for r in confirmed))
 
     def test_link_disabled_or_push_source_writes_no_synthetic_stock(self) -> None:
         from app.api import supply_inventory
