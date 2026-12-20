@@ -9,8 +9,20 @@ from app.services.catalog.postgres_runtime import PostgresCatalogRuntime
 
 logger = logging.getLogger(__name__)
 
-POSTGRES_SEARCH_VERSION = "catalog-search-v4"
+POSTGRES_SEARCH_VERSION = "catalog-search-v5"
 POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v6"
+
+# The supply tables ``/search/parts`` matches a typed fragment against (``supply.part_search.supply_hits``), one trigram index per
+# searched column: the query has one branch per column, so each branch can use its index. (On a few hundred makers the planner
+# scans ``supply_manufacturers`` instead; from a few thousand it uses the index.)
+SUPPLY_TRIGRAM_INDEXES: tuple[tuple[str, str, str], ...] = (
+    ("supply_parts", "mpn", "idx_supply_parts_mpn_trgm"),
+    ("supply_parts", "match_key", "idx_supply_parts_match_key_trgm"),
+    ("supply_manufacturers", "name", "idx_supply_manufacturers_name_trgm"),
+    ("supply_part_numbers", "mpn", "idx_supply_part_numbers_mpn_trgm"),
+    ("supply_part_numbers", "match_key", "idx_supply_part_numbers_match_key_trgm"),
+    ("supply_listings", "sku", "idx_supply_listings_sku_trgm"),
+)
 
 
 def _trgm_opclass(conn) -> str:
@@ -96,6 +108,11 @@ def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
             conn.execute("ANALYZE assets")
             conn.execute("ANALYZE component_revisions")
             conn.execute("ANALYZE remote_component_heads")
+            for table, column, name in SUPPLY_TRIGRAM_INDEXES:
+                present = conn.execute("SELECT to_regclass(%s) AS relation", (table,)).fetchone()
+                if present and present["relation"]:
+                    conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {table} USING GIN ({column} {opclass})")
+                    conn.execute(f"ANALYZE {table}")
             conn.execute(
                 """
                     INSERT INTO catalog_meta (key, value) VALUES (%s, %s)
@@ -440,6 +457,7 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
 __all__ = [
     "POSTGRES_INTEGRITY_GUARDS_VERSION",
     "POSTGRES_SEARCH_VERSION",
+    "SUPPLY_TRIGRAM_INDEXES",
     "ensure_postgres_integrity_guards",
     "ensure_postgres_search_indexes",
 ]

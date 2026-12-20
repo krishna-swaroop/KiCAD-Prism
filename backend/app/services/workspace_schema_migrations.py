@@ -68,6 +68,7 @@ from app.services.workspace_migrations import m145_project_import_branch
 from app.services.workspace_migrations import m146_sim_run_variants
 from app.services.workspace_migrations import m147_bom_presets
 from app.services.workspace_migrations import m148_perf_indexes
+from app.services.workspace_migrations import m149_project_search_trigram
 
 
 Migration = Callable[[Any], None]
@@ -132,6 +133,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (146, "sim_run_variants", m146_sim_run_variants.migrate),
     (147, "bom_presets", m147_bom_presets.migrate),
     (148, "perf_indexes", m148_perf_indexes.migrate),
+    (149, "project_search_trigram", m149_project_search_trigram.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

@@ -154,7 +154,14 @@ def match_part_identities(
 
 # Characters a compact part number leaves out: white space, underscores and the hyphen-like dashes
 # (hyphen, non-breaking hyphen, figure dash, en dash, em dash, minus sign), by code point.
-_COMPACT_IGNORED = "[[:space:]_" + "".join(map(chr, (0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2212))) + "-]+"
+COMPACT_IGNORED = "[[:space:]_" + "".join(map(chr, (0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2212))) + "-]+"
+
+
+def compact_number_sql(column: str) -> str:
+    """SQL for a part number in its compact form (``COMPACT_IGNORED`` taken out, upper case). The text is the one expression of
+    ``idx_components_compact_mpn``: a query must spell it the same way to use that index."""
+
+    return f"upper(regexp_replace({column}, '{COMPACT_IGNORED}', '', 'g'))"
 
 
 def active_components_by_compact_number(conn: Any, numbers: Sequence[str]) -> list[dict[str, str]]:
@@ -164,15 +171,16 @@ def active_components_by_compact_number(conn: Any, numbers: Sequence[str]) -> li
     wanted = sorted({str(item) for item in numbers if item})
     if not wanted:
         return []
+    # Literals, not parameters, so the planner can match ``idx_components_compact_mpn`` (a partial expression index).
     rows = conn.execute(
-        """
+        f"""
         SELECT component.id, revision.name, revision.manufacturer, revision.mpn, revision.release_status
         FROM components component
         JOIN component_revisions revision ON revision.id = component.current_revision_id
-        WHERE component.identity_kind = %s AND component.is_active = 1
-          AND upper(regexp_replace(component.normalized_part_number, %s, '', 'g')) = ANY(%s)
+        WHERE component.identity_kind = '{IDENTITY_KIND_MPN}' AND component.is_active = 1
+          AND {compact_number_sql("component.normalized_part_number")} = ANY(%s)
         """,
-        (IDENTITY_KIND_MPN, _COMPACT_IGNORED, wanted),
+        (wanted,),
     ).fetchall()
     return [
         {
@@ -186,4 +194,4 @@ def active_components_by_compact_number(conn: Any, numbers: Sequence[str]) -> li
     ]
 
 
-__all__ = ["ComponentIdentity", "active_components_by_compact_number", "find_identity_holder", "match_part_identities"]
+__all__ = ["COMPACT_IGNORED", "ComponentIdentity", "active_components_by_compact_number", "compact_number_sql", "find_identity_holder", "match_part_identities"]

@@ -725,6 +725,35 @@ def _perf_indexes(conn: Any) -> None:
             conn.execute(ddl)
 
 
+def _supply_scoped_catalog_marks(conn: Any) -> None:
+    """Catalog writes mark the rollups they can change, not all of them (``supply.schema.scoped_marks``), with the indexes the
+    marks and the library's part-number scan read from.
+
+    * ``supply_bom_usage(prism_id)``: the marks find the projects whose BOM lines place a component.
+    * ``components`` expression index on the compact part number: the library lookup by part number
+      (``component_identity.active_components_by_compact_number``) scanned every active component.
+
+    Guarded by ``to_regclass`` like step 24, so a schema without supply or the catalog tables is left alone.
+    """
+    from app.services.catalog.component_identity import IDENTITY_KIND_MPN, compact_number_sql
+    from app.services.supply.schema import add_scoped_catalog_marks
+
+    def present(table: str) -> bool:
+        row = conn.execute("SELECT to_regclass(%s) AS relation", (table,)).fetchone()
+        return bool(row and row["relation"])
+
+    if present("supply_bom_usage"):
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_supply_bom_usage_prism_id ON supply_bom_usage(prism_id)")
+    if present("components"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_components_compact_mpn "
+            f"ON components ({compact_number_sql('normalized_part_number')}) "
+            f"WHERE identity_kind = '{IDENTITY_KIND_MPN}' AND is_active = 1"
+        )
+    if all(present(table) for table in ("supply_dirty", "supply_bom_usage", "components", "component_parts", "inventory_levels")):
+        add_scoped_catalog_marks(getattr(conn, "_connection", conn))
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -751,6 +780,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (22, "supply_catalogue_failure", _supply_catalogue_failure),
     (23, "presence_lookup_indexes", _presence_lookup_indexes),
     (24, "perf_indexes", _perf_indexes),
+    (25, "supply_scoped_catalog_marks", _supply_scoped_catalog_marks),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.
