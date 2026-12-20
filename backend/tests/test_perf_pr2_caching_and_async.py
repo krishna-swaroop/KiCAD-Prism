@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +26,6 @@ from app.api import (
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import (
-    comment_anchor_service,
     derived_assets,
     design_compare_service,
     git_service,

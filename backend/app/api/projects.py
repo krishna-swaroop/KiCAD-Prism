@@ -74,9 +74,7 @@ from app.services.git_service import (
     get_branches,
     get_commit_distance,
     get_commit_file_summary,
-    get_commits_list_filtered,
     get_commits_page_with_head,
-    get_head_commit,
     get_releases,
     get_releases_filtered,
 )
