@@ -1,17 +1,72 @@
+from collections import OrderedDict
 import logging
 import hashlib
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import threading
 from fastapi import HTTPException
 from git import Repo
 from git.exc import BadName, GitCommandError
-from typing import Dict, Any
+from typing import Callable, Dict, Any
 import datetime
 
 from app.services.git_read_cache_service import git_read_cache
-from app.services.project_history_scope import ProjectHistory, history_scope
+from app.services.project_history_scope import HistoryScope, ProjectHistory, history_scope
 
 logger = logging.getLogger(__name__)
+
+_BRANCHES_CACHE_MAX = 256
+_BRANCHES_CACHE: "OrderedDict[tuple[str, str, str, str], dict[str, Any]]" = OrderedDict()
+_BRANCHES_CACHE_LOCK = threading.Lock()
+
+
+def _project_history_key(history: ProjectHistory) -> dict[str, Any]:
+    directory = history.relative_path.strip("/")
+    if directory == ".":
+        directory = ""
+    return {
+        "relative_path": directory,
+        "anchor": history.anchor or "",
+        "nested": list(history.nested),
+    }
+
+
+def _cached_history_scope(
+    repo: Repo,
+    repo_key: str,
+    resolved_ref_sha: str,
+    effective_history: ProjectHistory,
+) -> HistoryScope:
+    history_params = _project_history_key(effective_history)
+    cached_scope = git_read_cache.unwrap(
+        git_read_cache.get(
+            "history_scope",
+            repo_key,
+            resolved_ref_sha,
+            history_params,
+        )
+    )
+    if (
+        isinstance(cached_scope, dict)
+        and isinstance(cached_scope.get("pathspecs"), list)
+        and isinstance(cached_scope.get("before"), list)
+    ):
+        return HistoryScope(
+            tuple(str(item) for item in cached_scope["pathspecs"]),
+            tuple(str(item) for item in cached_scope["before"]),
+        )
+    scope = history_scope(repo, resolved_ref_sha, effective_history)
+    git_read_cache.put(
+        "history_scope",
+        repo_key,
+        resolved_ref_sha,
+        history_params,
+        {
+            "pathspecs": list(scope.pathspecs),
+            "before": list(scope.before),
+        },
+    )
+    return scope
 
 
 def _open_repo(repo_path: str) -> Repo:
@@ -47,7 +102,9 @@ def _commit_has_path(commit, relative_path: str | None) -> bool:
 
 def _resolve_commit(repo: Repo, ref: str | None):
     try:
-        return repo.commit(ref or "HEAD")
+        if not ref or ref == "HEAD":
+            return repo.head.commit
+        return repo.commit(ref)
     except BadName as error:
         # A branch name that exists on the remote but has no local branch here. This
         # repository is Prism's own clone and nothing ever checks branches out in it,
@@ -72,17 +129,18 @@ def _get_commits(
     offset: int = 0,
     include_total: bool = True,
     history: ProjectHistory | None = None,
+    *,
+    repo: Repo | None = None,
+    resolved_ref_sha: str | None = None,
 ):
-    repo = _open_repo(repo_path)
-    resolved_ref_sha = _resolve_commit(repo, ref).hexsha
+    repo = repo if repo is not None else _open_repo(repo_path)
+    resolved_ref_sha = resolved_ref_sha or _resolve_commit(repo, ref).hexsha
     normalized_limit = max(1, int(limit))
     normalized_offset = max(0, int(offset))
-    try:
-        scope = history_scope(repo, resolved_ref_sha, history or ProjectHistory(relative_path or ""))
-    except GitCommandError as error:
-        raise HTTPException(status_code=500, detail=f"Git error: {str(error)}") from error
+    effective_history = history or ProjectHistory(relative_path or "")
+    repo_key = os.path.realpath(repo_path)
     cache_parameters = {
-        "scope": scope.key(),
+        "project_history": _project_history_key(effective_history),
         "limit": normalized_limit,
         "offset": normalized_offset,
         "include_total": bool(include_total),
@@ -90,13 +148,18 @@ def _get_commits(
     cached = git_read_cache.unwrap(
         git_read_cache.get(
             "commits",
-            os.path.realpath(repo_path),
+            repo_key,
             resolved_ref_sha,
             cache_parameters,
         )
     )
     if isinstance(cached, dict):
         return cached
+
+    try:
+        scope = _cached_history_scope(repo, repo_key, resolved_ref_sha, effective_history)
+    except GitCommandError as error:
+        raise HTTPException(status_code=500, detail=f"Git error: {str(error)}") from error
 
     iter_kwargs = {
         "max_count": normalized_limit + (0 if include_total else 1),
@@ -146,12 +209,60 @@ def _get_commits(
     }
     git_read_cache.put(
         "commits",
-        os.path.realpath(repo_path),
+        repo_key,
         resolved_ref_sha,
         cache_parameters,
         result,
     )
     return result
+
+
+def get_commits_page_with_head(
+    repo_path: str,
+    *,
+    limit: int = 50,
+    ref: str | None = None,
+    offset: int = 0,
+    include_total: bool = True,
+    history: ProjectHistory | None = None,
+    etag_matches_fn: Callable[[str], bool] | None = None,
+) -> tuple[str, dict[str, Any] | None]:
+    """Resolve HEAD and ``ref`` on one ``Repo`` handle, compute an ETag, and return commits.
+
+    When ``etag_matches_fn(etag)`` is true, returns ``(etag, None)`` without
+    hitting ``ws_git_read_cache`` or running git history queries.
+    """
+    repo = _open_repo(repo_path)
+    try:
+        head = repo.head.commit.hexsha
+    except (ValueError, GitCommandError):
+        head = None
+    resolved_ref_sha = head if (not ref and head) else _resolve_commit(repo, ref).hexsha
+    effective_history = history or ProjectHistory("")
+    normalized_limit = max(1, int(limit))
+    normalized_offset = max(0, int(offset))
+    etag_material = hashlib.sha256(
+        (
+            f"{os.path.realpath(repo_path)}|{resolved_ref_sha}|{head or ''}|"
+            f"{effective_history.relative_path.strip('/')}|{effective_history.anchor or ''}|"
+            f"{','.join(effective_history.nested)}|{normalized_limit}|{normalized_offset}|{int(bool(include_total))}"
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    etag = f'"commits-{etag_material}"'
+    if etag_matches_fn is not None and etag_matches_fn(etag):
+        return etag, None
+    page = _get_commits(
+        repo_path,
+        normalized_limit,
+        None,
+        ref,
+        normalized_offset,
+        include_total,
+        effective_history,
+        repo=repo,
+        resolved_ref_sha=resolved_ref_sha,
+    )
+    return etag, {**page, "head": head}
 
 
 def _kicad_change_flags(
@@ -456,6 +567,16 @@ def remote_default_ref(repo: Repo) -> str | None:
     (``git remote set-head origin --auto``) so a changed default is followed.
     """
 
+    loose_head = Path(repo.git_dir) / "refs" / "remotes" / "origin" / "HEAD"
+    try:
+        if loose_head.is_file():
+            content = loose_head.read_text(encoding="utf-8").strip()
+            prefix = "ref: refs/remotes/"
+            if content.startswith(prefix):
+                target = content[len(prefix):].strip()
+                return target if target.startswith("origin/") and target != "origin/HEAD" else None
+    except OSError:
+        pass
     try:
         target = repo.git.symbolic_ref("--quiet", "--short", "refs/remotes/origin/HEAD").strip()
     except GitCommandError:
@@ -472,13 +593,56 @@ def get_branches(
     For Type-2 projects, branches that do not contain the subproject path are omitted.
     """
     repo = _open_repo(repo_path)
-    branches: list[dict[str, Any]] = []
-    seen_refs: set[str] = set()
+    repo_key = os.path.realpath(repo_path)
 
     try:
         active_branch = repo.active_branch.name if not repo.head.is_detached else None
     except (TypeError, ValueError):
         active_branch = None
+
+    origin = next((remote for remote in repo.remotes if remote.name == "origin"), None)
+    remotes = [origin] if origin else repo.remotes
+    remote_branches = []
+    for remote in remotes:
+        for remote_ref in remote.refs:
+            if remote_ref.remote_head == "HEAD":
+                continue
+            remote_branches.append(remote_ref)
+
+    tracked_ref = None
+    if remote_branches and active_branch:
+        tracking = repo.active_branch.tracking_branch()
+        tracked_ref = tracking.name if tracking else None
+
+    remote_default = remote_default_ref(repo)
+
+    # Build a refs-fingerprint before checking `_commit_has_path` or serializing commits.
+    if remote_branches:
+        ref_entries = sorted((ref.name, ref.commit.hexsha) for ref in remote_branches)
+    else:
+        ref_entries = sorted((branch.name, branch.commit.hexsha) for branch in repo.heads)
+    fingerprint_material = "\n".join(
+        [
+            f"active:{active_branch or ''}",
+            f"tracked:{tracked_ref or ''}",
+            f"default:{remote_default or ''}",
+            *(f"{name}:{sha}" for name, sha in ref_entries),
+        ]
+    )
+    refs_fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
+    cache_key = (repo_key, relative_path or "", import_branch or "", refs_fingerprint)
+    with _BRANCHES_CACHE_LOCK:
+        cached = _BRANCHES_CACHE.get(cache_key)
+        if cached is not None:
+            _BRANCHES_CACHE.move_to_end(cache_key)
+            return {
+                "branches": [dict(item) for item in cached["branches"]],
+                "current_branch": cached["current_branch"],
+                "default_ref": cached["default_ref"],
+            }
+
+    branches: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
 
     def add_branch(*, name: str, ref: str, source: str, is_current: bool = False) -> None:
         if ref in seen_refs:
@@ -502,20 +666,7 @@ def get_branches(
             }
         )
 
-    origin = next((remote for remote in repo.remotes if remote.name == "origin"), None)
-    remotes = [origin] if origin else repo.remotes
-    remote_branches = []
-    for remote in remotes:
-        for remote_ref in remote.refs:
-            if remote_ref.remote_head == "HEAD":
-                continue
-            remote_branches.append(remote_ref)
-
     if remote_branches:
-        tracked_ref = None
-        if active_branch:
-            tracking = repo.active_branch.tracking_branch()
-            tracked_ref = tracking.name if tracking else None
         for remote_ref in remote_branches:
             add_branch(
                 name=remote_ref.remote_head,
@@ -547,18 +698,27 @@ def get_branches(
     # moved after import (``main`` -> ``release``) opens on the new one. The
     # branch picked at import is next: a monorepo board that exists only on a
     # feature branch is filtered out of the default and lands there.
-    remote_default = remote_default_ref(repo)
     by_ref = {item["ref"]: item for item in branches}
     default_branch = (
         (by_ref.get(remote_default) if remote_default else None)
         or (by_ref.get(f"origin/{import_branch}") if import_branch else None)
         or next((item for item in branches if item["is_current"]), branches[0] if branches else None)
     )
-    return {
+    result = {
         "branches": branches,
         "current_branch": active_branch,
         "default_ref": default_branch["ref"] if default_branch else None,
     }
+    with _BRANCHES_CACHE_LOCK:
+        _BRANCHES_CACHE[cache_key] = {
+            "branches": [dict(item) for item in branches],
+            "current_branch": active_branch,
+            "default_ref": result["default_ref"],
+        }
+        _BRANCHES_CACHE.move_to_end(cache_key)
+        while len(_BRANCHES_CACHE) > _BRANCHES_CACHE_MAX:
+            _BRANCHES_CACHE.popitem(last=False)
+    return result
 
 _EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -622,6 +782,20 @@ def get_commit_file_summary(
     try:
         repo = _open_repo(repo_path)
         commit = repo.commit(commit_hash)
+        commit_sha = commit.hexsha
+        repo_key = os.path.realpath(repo_path)
+        cache_parameters = {"relative_path": relative_path or ""}
+        cached = git_read_cache.unwrap(
+            git_read_cache.get(
+                "commit_file_summary",
+                repo_key,
+                commit_sha,
+                cache_parameters,
+            )
+        )
+        if isinstance(cached, dict):
+            return cached
+
         parent = commit.parents[0] if commit.parents else None
         base_sha = parent.hexsha if parent else _EMPTY_TREE_SHA
 
@@ -630,7 +804,7 @@ def get_commit_file_summary(
             if parent
             else repo.tree(_EMPTY_TREE_SHA).diff(commit)
         )
-        line_stats = _diff_line_stats_map(repo, base_sha, commit.hexsha)
+        line_stats = _diff_line_stats_map(repo, base_sha, commit_sha)
 
         result = []
         for d in diffs:
@@ -663,13 +837,21 @@ def get_commit_file_summary(
             result.append(entry)
 
         result.sort(key=lambda x: x["path"])
-        return {
+        summary = {
             "files": result,
             "base_commit": parent.hexsha if parent else None,
-            "compare_commit": commit.hexsha,
+            "compare_commit": commit_sha,
             "parent_count": len(commit.parents),
             "comparison_basis": "first-parent" if parent else "root",
         }
+        git_read_cache.put(
+            "commit_file_summary",
+            repo_key,
+            commit_sha,
+            cache_parameters,
+            summary,
+        )
+        return summary
     except HTTPException:
         raise
     except Exception as error:

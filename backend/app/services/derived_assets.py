@@ -103,14 +103,14 @@ def _adopt_legacy_store(project_path: str | Path, anchor: Optional[str]) -> None
     if not anchor:
         return
     resolved = Path(project_path).resolve()
-    if _has_sibling_project(resolved, anchor):
-        return
     root = derived_root() / "thumbnails"
     anchored = root / _project_key(resolved, anchor)
     if anchored.exists():
         return
     legacy = root / _legacy_key(resolved)
     if not legacy.is_dir():
+        return
+    if _has_sibling_project(resolved, anchor):
         return
     try:
         anchored.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +170,28 @@ def store_thumbnail(
         if stale != target:
             stale.unlink(missing_ok=True)
     return target, digest, target.stat().st_size
+
+
+def resolve_thumbnail_file(
+    project_path: str | Path,
+    filename: str,
+    *,
+    kind: str = "generated",
+    anchor: Optional[str] = None,
+) -> Optional[Path]:
+    """Resolve a known thumbnail filename directly without directory globs.
+
+    Falls back to ``find_thumbnail`` when the direct file is missing (for
+    example, if a legacy store still needs adoption or the filename was
+    rewritten).
+    """
+    prefix = _prefix(kind)
+    candidate_name = Path(filename).name
+    if candidate_name == filename and candidate_name.startswith(f"{prefix}.") and candidate_name.endswith(".webp"):
+        direct = derived_root() / "thumbnails" / _project_key(project_path, anchor) / candidate_name
+        if direct.is_file():
+            return direct
+    return find_thumbnail(project_path, kind=kind, anchor=anchor)
 
 
 def find_thumbnail(

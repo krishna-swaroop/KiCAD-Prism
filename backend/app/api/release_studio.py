@@ -8,21 +8,27 @@ serves Git tags and must keep doing so.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import re
+import tempfile
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.api import release_studio_models as models
 from app.api._helpers import (
     SANDBOXED_CONTENT_HEADERS,
+    accel_file_response,
     attachment_disposition,
     authorized_project,
+    etag_matches,
     get_project_for_role_or_404,
 )
+from app.core.config import settings
 from app.core.security import (
     AuthenticatedUser,
     require_designer,
@@ -236,9 +242,13 @@ def list_candidates(
 ):
     get_project_for_role_or_404(project_id, user.role)
     candidates = store.list_candidates(project_id, config_key)
+    builds_by_candidate = store.list_builds_for_candidates(
+        [candidate["id"] for candidate in candidates]
+    )
     for candidate in candidates:
-        candidate["builds"] = store.list_builds(candidate["id"])
-        candidate["latest_build"] = candidate["builds"][0] if candidate["builds"] else None
+        builds = builds_by_candidate.get(candidate["id"], [])
+        candidate["builds"] = builds
+        candidate["latest_build"] = builds[0] if builds else None
     return {"candidates": candidates}
 
 
@@ -417,6 +427,54 @@ def list_document_sheets(
     return {"sheets": [by_key[key] for key in sorted(by_key)]}
 
 
+_SAFE_CACHE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _member_cache_path(build_id: str, released_digest: str) -> Path:
+    safe_build = (
+        build_id
+        if _SAFE_CACHE_SEGMENT_RE.fullmatch(build_id) and build_id not in (".", "..")
+        else hashlib.sha256(build_id.encode("utf-8")).hexdigest()[:32]
+    )
+    safe_digest = (
+        released_digest
+        if _SAFE_CACHE_SEGMENT_RE.fullmatch(released_digest) and released_digest not in (".", "..")
+        else hashlib.sha256(released_digest.encode("utf-8")).hexdigest()
+    )
+    return (
+        Path(settings.KICAD_PROJECTS_ROOT)
+        / ".kicad-prism"
+        / "derived"
+        / "release_members"
+        / safe_build
+        / f"{safe_digest}.bin"
+    )
+
+
+def _store_verified_member(target: Path, data: bytes) -> Path | None:
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+        try:
+            tmp_path.chmod(0o644)
+            tmp_path.replace(target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return target
+    except OSError:
+        logger.warning("Could not cache verified release member at %s", target, exc_info=True)
+        return None
+
+
 @router.get(
     "/{project_id}/release-studio/builds/{build_id}/sheets/{sheet_key}.pdf",
     response_class=Response,
@@ -427,6 +485,7 @@ async def preview_document_sheet(
     project_id: str,
     build_id: str,
     sheet_key: str,
+    request: Request = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """Serve the immutable PDF preview for one composed documentation document."""
@@ -437,6 +496,7 @@ async def preview_document_sheet(
         project_id,
         build_id,
         f"documentation/{sheet_key}.pdf",
+        request=request,
         disposition="inline",
         user=user,
     )
@@ -462,6 +522,7 @@ async def download_member(
     project_id: str,
     build_id: str,
     member_path: str,
+    request: Request = None,
     disposition: str = Query("inline", pattern="^(inline|attachment)$"),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -474,37 +535,63 @@ async def download_member(
     best effort.
     """
 
-    get_project_for_role_or_404(project_id, user.role)
-    build = ARCHIVES.build(project_id, build_id)
-    member = next(
-        (
-            item
-            for item in store.build_members(build_id)
-            if item["path"] == member_path
-        ),
-        None,
-    )
-    # Resolving through the members table is also what keeps a crafted path from
-    # reaching an arbitrary archive entry: only recorded members are addressable.
-    if member is None:
-        raise HTTPException(status_code=404, detail="Member not found in this build")
+    def _resolve() -> tuple[str, Path | bytes | None, str, dict[str, str]]:
+        get_project_for_role_or_404(project_id, user.role)
+        build = ARCHIVES.build(project_id, build_id)
+        member = next(
+            (
+                item
+                for item in store.build_members(build_id)
+                if item["path"] == member_path
+            ),
+            None,
+        )
+        # Resolving through the members table is also what keeps a crafted path from
+        # reaching an arbitrary archive entry: only recorded members are addressable.
+        if member is None:
+            raise HTTPException(status_code=404, detail="Member not found in this build")
 
-    data = ARCHIVES.released_members(build, [member]).get(member_path)
-    if data is None:
-        raise HTTPException(status_code=404, detail="Member is absent from the stored dossier")
-
-    digest = member["released_digest"]
-    filename = member_path.rsplit("/", 1)[-1]
-    return Response(
-        content=data,
-        media_type=member["media_type"] or "application/octet-stream",
-        headers={
+        digest = str(member["released_digest"])
+        etag = f'"{digest}"'
+        filename = member_path.rsplit("/", 1)[-1]
+        media_type = member["media_type"] or "application/octet-stream"
+        headers = {
             "Content-Disposition": attachment_disposition(filename, disposition=disposition),
             # The bytes are immutable and named by their digest.
             "Cache-Control": "private, max-age=31536000, immutable",
-            "ETag": f'"{digest}"',
+            "ETag": etag,
             **SANDBOXED_CONTENT_HEADERS,
-        },
+        }
+        if request is not None and etag_matches(request, etag):
+            return "not_modified", None, media_type, headers
+
+        cached_path = _member_cache_path(build_id, digest)
+        if cached_path.is_file():
+            return "file", cached_path, media_type, headers
+
+        data = ARCHIVES.released_members(build, [member]).get(member_path)
+        if data is None:
+            raise HTTPException(status_code=404, detail="Member is absent from the stored dossier")
+
+        stored = _store_verified_member(cached_path, data)
+        if stored is not None:
+            return "file", stored, media_type, headers
+        return "bytes", data, media_type, headers
+
+    kind, payload, media_type, headers = await asyncio.to_thread(_resolve)
+    if kind == "not_modified":
+        return Response(status_code=304, headers=headers)
+    if kind == "file" and isinstance(payload, Path):
+        return accel_file_response(
+            request,
+            payload,
+            media_type=media_type,
+            headers=headers,
+        )
+    return Response(
+        content=payload if isinstance(payload, (bytes, bytearray)) else b"",
+        media_type=media_type,
+        headers=headers,
     )
 
 
@@ -580,17 +667,19 @@ async def approve_build(
     request: ReviewDecisionRequest,
     user: AuthenticatedUser = Depends(require_project_release_actor),
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    return await asyncio.to_thread(
-        PUBLISHER.decide,
-        project_id,
-        build_id,
-        slot=request.slot,
-        decision="approved",
-        note=request.note,
-        actor=user,
-        acknowledged_models=request.acknowledged_models,
-    )
+    def _approve():
+        get_project_for_role_or_404(project_id, user.role)
+        return PUBLISHER.decide(
+            project_id,
+            build_id,
+            slot=request.slot,
+            decision="approved",
+            note=request.note,
+            actor=user,
+            acknowledged_models=request.acknowledged_models,
+        )
+
+    return await asyncio.to_thread(_approve)
 
 
 @router.post(
@@ -604,16 +693,18 @@ async def withdraw_build_approval(
     request: ReviewDecisionRequest,
     user: AuthenticatedUser = Depends(require_project_release_actor),
 ):
-    get_project_for_role_or_404(project_id, user.role)
-    return await asyncio.to_thread(
-        PUBLISHER.decide,
-        project_id,
-        build_id,
-        slot=request.slot,
-        decision="withdrawn",
-        note=request.note,
-        actor=user,
-    )
+    def _withdraw():
+        get_project_for_role_or_404(project_id, user.role)
+        return PUBLISHER.decide(
+            project_id,
+            build_id,
+            slot=request.slot,
+            decision="withdrawn",
+            note=request.note,
+            actor=user,
+        )
+
+    return await asyncio.to_thread(_withdraw)
 
 
 @router.post(

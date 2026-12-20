@@ -8,8 +8,11 @@ comments store; this is only the check-and-shape step (contract C1 / D6).
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+import os
 from pathlib import Path, PurePosixPath
+import threading
 from typing import Any, Callable, Optional
 
 from git import Repo
@@ -30,6 +33,73 @@ ANCHOR_UNPINNED = "unpinned"
 SOURCE_CLIENT = "client"
 SOURCE_MANUAL = "manual"
 NOT_PROMOTABLE_UNPINNED = "unpinned_anchor"
+
+_ANCESTRY_CACHE_MAX = 8192
+_ANCESTRY_CACHE: "OrderedDict[tuple[str, str, str], bool]" = OrderedDict()
+_ANCESTRY_LOCK = threading.Lock()
+
+_BLOBS_CACHE_MAX = 2048
+_BLOBS_CACHE: "OrderedDict[tuple[str, str, str], dict[str, str]]" = OrderedDict()
+_BLOBS_LOCK = threading.Lock()
+
+
+def clear_anchor_caches() -> None:
+    """Clear cross-request immutable git ancestry and blob caches."""
+    with _ANCESTRY_LOCK:
+        _ANCESTRY_CACHE.clear()
+    with _BLOBS_LOCK:
+        _BLOBS_CACHE.clear()
+
+
+def _cached_is_ancestor(
+    repo_key: str,
+    older: str,
+    newer: str,
+    repo_getter: Callable[[], Repo],
+) -> bool:
+    key = (repo_key, older, newer)
+    with _ANCESTRY_LOCK:
+        cached = _ANCESTRY_CACHE.get(key)
+        if cached is not None:
+            _ANCESTRY_CACHE.move_to_end(key)
+            return cached
+    try:
+        repo_getter().git.merge_base("--is-ancestor", older, newer)
+        result = True
+    except GitCommandError:
+        result = False
+    with _ANCESTRY_LOCK:
+        _ANCESTRY_CACHE[key] = result
+        _ANCESTRY_CACHE.move_to_end(key)
+        while len(_ANCESTRY_CACHE) > _ANCESTRY_CACHE_MAX:
+            _ANCESTRY_CACHE.popitem(last=False)
+    return result
+
+
+def _cached_blobs_at(
+    repo_root: Path,
+    repo_key: str,
+    commit: str,
+    project_dir: str,
+) -> dict[str, str]:
+    key = (repo_key, commit, project_dir)
+    with _BLOBS_LOCK:
+        cached = _BLOBS_CACHE.get(key)
+        if cached is not None:
+            _BLOBS_CACHE.move_to_end(key)
+            return cached
+    try:
+        result = dict(
+            semantic_index_service._source_entries_in_commit(repo_root, commit, project_dir)
+        )
+    except ValueError:
+        result = {}
+    with _BLOBS_LOCK:
+        _BLOBS_CACHE[key] = result
+        _BLOBS_CACHE.move_to_end(key)
+        while len(_BLOBS_CACHE) > _BLOBS_CACHE_MAX:
+            _BLOBS_CACHE.popitem(last=False)
+    return result
 
 
 class AnchorValidationError(errors.Invalid):
@@ -303,17 +373,20 @@ def resolve_displayed_bindings(
         raise AnchorValidationError("revision is required", code="invalid_commit")
     _identity(project, sha)
     repo_root, project_dir = _project_dir_in_repo(project)
-    repo = Repo(repo_root)
+    repo_key = os.path.realpath(str(repo_root))
+    repo_holder: list[Repo] = []
+
+    def _get_repo() -> Repo:
+        if not repo_holder:
+            repo_holder.append(Repo(repo_root))
+        return repo_holder[0]
+
     ancestry: dict[tuple[str, str], bool] = {}
 
     def is_ancestor(older: str, newer: str) -> bool:
         key = (older, newer)
         if key not in ancestry:
-            try:
-                repo.git.merge_base("--is-ancestor", older, newer)
-                ancestry[key] = True
-            except GitCommandError:
-                ancestry[key] = False
+            ancestry[key] = _cached_is_ancestor(repo_key, older, newer, _get_repo)
         return ancestry[key]
 
     stored = {
@@ -336,12 +409,7 @@ def resolve_displayed_bindings(
 
     def blobs_at(commit: str) -> dict[str, str]:
         if commit not in blobs:
-            try:
-                blobs[commit] = dict(
-                    semantic_index_service._source_entries_in_commit(repo_root, commit, project_dir)
-                )
-            except ValueError:
-                blobs[commit] = {}
+            blobs[commit] = _cached_blobs_at(repo_root, repo_key, commit, project_dir)
         return blobs[commit]
 
     def drawn_on_present_for(context: str) -> Callable[[dict, str], bool]:

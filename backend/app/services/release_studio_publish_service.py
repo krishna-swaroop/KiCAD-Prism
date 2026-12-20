@@ -26,6 +26,9 @@ import io
 import json
 import logging
 import tarfile
+import threading
+import time
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
@@ -303,6 +306,9 @@ class BuildArchives:
 class ReleasePublisher:
     """Approve -> package -> forge -> record for one project's builds."""
 
+    _RELEASES_CACHE_TTL_SECONDS = 30.0
+    _RELEASES_CACHE_MAX = 128
+
     def __init__(
         self,
         *,
@@ -315,6 +321,8 @@ class ReleasePublisher:
         self.archives = archives or BuildArchives(records)
         self._forges = forges
         self._configuration = configuration
+        self._releases_lock = threading.Lock()
+        self._releases_cache: "OrderedDict[str, tuple[float, list[dict[str, Any]]]]" = OrderedDict()
 
     @property
     def records(self) -> ReleaseRecords:
@@ -534,6 +542,7 @@ class ReleasePublisher:
             raise
         if after is not None:
             after(tag, commit_sha)
+        self._invalidate_releases_cache(str(project.get("repo_url") or ""))
         return {"release": released, "filename": filename, "publish": record}
 
     # -- internals ------------------------------------------------------
@@ -569,6 +578,30 @@ class ReleasePublisher:
         rows = self.records.model_inputs(str(candidate["id"])) if candidate.get("id") else []
         return model_inputs.unpinned_models(candidate, rows)
 
+    def _invalidate_releases_cache(self, repo_url: str) -> None:
+        with self._releases_lock:
+            self._releases_cache.pop(repo_url, None)
+
+    def _cached_forge_releases(self, repo_url: str) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._releases_lock:
+            entry = self._releases_cache.get(repo_url)
+            if entry is not None and (now - entry[0]) < self._RELEASES_CACHE_TTL_SECONDS:
+                self._releases_cache.move_to_end(repo_url)
+                return list(entry[1])
+        try:
+            releases = list(
+                (self._forges or forge_publish.forge_for)(repo_url or None).releases(limit=30)
+            )
+        except forge_publish.ForgePublishError:
+            return []
+        with self._releases_lock:
+            self._releases_cache[repo_url] = (time.monotonic(), releases)
+            self._releases_cache.move_to_end(repo_url)
+            while len(self._releases_cache) > self._RELEASES_CACHE_MAX:
+                self._releases_cache.popitem(last=False)
+        return list(releases)
+
     def _live_release(
         self, repo_url: str, tag: str, published: Mapping[str, Any] | None
     ) -> dict[str, str] | None:
@@ -576,10 +609,7 @@ class ReleasePublisher:
 
         if not tag:
             return None
-        try:
-            releases = (self._forges or forge_publish.forge_for)(repo_url or None).releases(limit=30)
-        except forge_publish.ForgePublishError:
-            releases = []
+        releases = self._cached_forge_releases(repo_url)
         live = next((row for row in releases if row.get("tag") == tag), None)
         if live is None:
             return None

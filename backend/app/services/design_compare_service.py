@@ -195,7 +195,20 @@ def _plot_fabrication(board: Path, output: Path, staging: Path, label: str, logs
     # Marker last inside staging, then promote atomically so a crash mid-plot
     # never leaves a directory that the next run would treat as complete.
     (staging / _FABRICATION_COMPLETE_MARKER).write_text("1", encoding="utf-8")
-    staging.replace(output)
+    try:
+        staging.replace(output)
+    except OSError:
+        # Another worker may have promoted the same immutable plot concurrently.
+        if (output / _FABRICATION_COMPLETE_MARKER).is_file():
+            shutil.rmtree(staging, ignore_errors=True)
+            logs.append(f"Reused concurrently plotted fabrication output for {label}")
+            return {
+                "present": True,
+                "dir": str(output),
+                "warnings": [] if drilled else [f"drill program unavailable: {drill_message}"],
+            }
+        shutil.rmtree(output, ignore_errors=True)
+        staging.replace(output)
     logs.append(f"Plotted fabrication output for {label}")
     return {
         "present": True,
@@ -256,6 +269,18 @@ def _resolve_revision(repo_path: Path, revision: str) -> str:
     return resolved
 
 
+def _is_full_sha(revision: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-fA-F]{40}", (revision or "").strip()))
+
+
+def _resolve_compare_ref(row: Dict[str, Any], revision: str) -> str:
+    text = (revision or "").strip()
+    if _is_full_sha(text):
+        return text.lower()
+    location = project_revision.locate(row)
+    return _resolve_revision(location.repo_root, text)
+
+
 def start_design_compare_job(
     project_id: str,
     base: str,
@@ -267,13 +292,15 @@ def start_design_compare_job(
     row = workspace.get_project_by_id(project_id)
     if not row:
         raise ValueError(f"Project '{project_id}' not found")
+    resolved_base = _resolve_compare_ref(row, base)
+    resolved_head = _resolve_compare_ref(row, head)
     # The engine digest as well as the generator: a compare fix that changes
     # no bundle member must not serve the comparisons cached before it.
     identity: Dict[str, Any] = {
         "project": project_id,
         "projectFileRel": str(row.get("project_file_rel") or ""),
-        "base": base,
-        "head": head,
+        "base": resolved_base,
+        "head": resolved_head,
         "includeUnchanged": include_unchanged,
         "pipeline": design_compare_bundle_path.PIPELINE,
         "generator": design_bundle_cli.generator().digest,
@@ -284,8 +311,8 @@ def start_design_compare_job(
     ).hexdigest()
     payload: Dict[str, Any] = {
         "project_id": project_id,
-        "base": base,
-        "head": head,
+        "base": resolved_base,
+        "head": resolved_head,
         "include_unchanged": include_unchanged,
         "artifact_key": artifact_key,
         "project_file_rel": str(row.get("project_file_rel") or ""),
