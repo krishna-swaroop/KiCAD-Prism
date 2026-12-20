@@ -20,7 +20,7 @@ use crate::output::{Diagnostic, Severity, Stderr};
 use crate::version;
 use prism_bundle::finding::Finding;
 use prism_bundle::limits::compare::result::{self, Options, Output, Revision, RevisionIdentity};
-use prism_bundle::limits::compare::{CompareError, anchor_directory, entries};
+use prism_bundle::limits::compare::{CompareError, anchor_directory, entries, review_groups};
 use prism_bundle::manifest::{Manifest, Status};
 use prism_bundle::reader::BundleReader;
 use prism_bundle::stages::Document;
@@ -93,12 +93,71 @@ pub fn run(args: &Args, stderr: &Stderr) -> Outcome<u8> {
         include_unchanged: args.include_unchanged,
     };
     let (base_key, head_key) = (base.identity.clone(), head.identity.clone());
+    let output_path = Path::new(args.option("output").unwrap_or_default());
+    let review_path = args.option("review-out").map(Path::new);
+    // Validate both output targets before writing either file so a bad
+    // `--review-out` parent directory leaves `-o` untouched (exit 6).
+    validate_output_target(output_path, "-o", Some("output"))?;
+    if let Some(path) = review_path {
+        validate_output_target(path, "--review-out", None)?;
+    }
     let output = result::build(revision(base)?, revision(head)?, options).map_err(engine)?;
-    write_json(
-        Path::new(args.option("output").unwrap_or_default()),
-        &output.result,
-    )?;
+    write_json(output_path, &output.result)?;
+    if let Some(path) = review_path {
+        write_review_sidecar(path, &output.result, stderr);
+    }
     emit_result(&output, &base_key, &head_key, stderr)
+}
+
+/// The precomputed review queue is an optimisation of the backend's own
+/// grouping, so nothing in it may fail the comparison: a panic or error while
+/// building, serializing or writing it skips `--review-out` with a warning and
+/// leaves `-o` and the exit code alone. The target's directory was validated
+/// before `-o` was written.
+fn write_review_sidecar(path: &Path, result: &impl serde::Serialize, stderr: &Stderr) {
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+        let value = serde_json::to_value(result)
+            .map_err(|error| format!("the compare result does not serialize: {error}"))?;
+        #[cfg(debug_assertions)]
+        force_review_failure()?;
+        let review = review_groups::build_review_document(&value);
+        write_json_for(path, &review, "--review-out", None)
+            .map_err(|failure| failure.finding.message)
+    }));
+    let reason = match built {
+        Ok(Ok(())) => return,
+        Ok(Err(message)) => message,
+        Err(payload) => payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .map_or_else(
+                || "a panic".to_owned(),
+                |detail| format!("panicked: {detail}"),
+            ),
+    };
+    stderr.emit(&Diagnostic {
+        severity: Severity::Warning,
+        code: "review-out-skipped",
+        message: &format!(
+            "--review-out was skipped, the review queue could not be built: {reason}"
+        ),
+        stage: None,
+        argument: None,
+        location: None,
+        limit: None,
+    });
+}
+
+/// Debug builds only (the integration tests): `PRISM_KICAD_TEST_REVIEW_FAILURE`
+/// set to `error` or `panic` makes the review step fail that way.
+#[cfg(debug_assertions)]
+fn force_review_failure() -> Result<(), String> {
+    match std::env::var("PRISM_KICAD_TEST_REVIEW_FAILURE").as_deref() {
+        Ok("error") => Err("forced review failure".to_owned()),
+        Ok("panic") => panic!("forced review panic"),
+        _ => Ok(()),
+    }
 }
 
 fn engine(error: CompareError) -> Failure {
@@ -411,31 +470,55 @@ fn validate(schema_id: &str, document: &Value) -> Outcome<()> {
     })
 }
 
-fn output_failed(message: impl Into<String>) -> Failure {
-    Failure::output("output-write-failed", message).argument("output")
+fn output_failed(message: impl Into<String>, argument: Option<&'static str>) -> Failure {
+    let failure = Failure::output("output-write-failed", message);
+    match argument {
+        Some(arg) => failure.argument(arg),
+        None => failure,
+    }
 }
 
 /// Write `document` to `-o` atomically: a hidden exclusive temp file in the
 /// same directory, fsynced, then renamed (cli-spec.md §5.2.5, without the
 /// self-verify). The document is streamed, compact, with one trailing LF.
 fn write_json(path: &Path, document: &impl serde::Serialize) -> Outcome<()> {
+    write_json_for(path, document, "-o", Some("output"))
+}
+
+fn validate_output_target<'a>(
+    path: &'a Path,
+    flag: &str,
+    argument: Option<&'static str>,
+) -> Outcome<(&'a str, PathBuf)> {
+    let fail = |message: String| output_failed(message, argument);
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| output_failed("-o does not name a file"))?;
+        .ok_or_else(|| fail(format!("{flag} does not name a file")))?;
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
     if !dir.is_dir() {
-        return Err(output_failed("-o's directory does not exist"));
+        return Err(fail(format!("{flag}'s directory does not exist")));
     }
+    Ok((name, dir))
+}
+
+fn write_json_for(
+    path: &Path,
+    document: &impl serde::Serialize,
+    flag: &str,
+    argument: Option<&'static str>,
+) -> Outcome<()> {
+    let fail = |message: String| output_failed(message, argument);
+    let (name, dir) = validate_output_target(path, flag, argument)?;
     let temp = dir.join(format!(".{name}.prism-kicad-{}.tmp", std::process::id()));
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)
-        .map_err(|error| output_failed(format!("the temp file could not be created: {error}")))?;
+        .map_err(|error| fail(format!("the temp file could not be created: {error}")))?;
     temp::register(temp.clone());
     let mut writer = BufWriter::new(file);
     let written = serde_json::to_writer(&mut writer, document)
@@ -445,13 +528,11 @@ fn write_json(path: &Path, document: &impl serde::Serialize) -> Outcome<()> {
         .and_then(|file| file.sync_all());
     if let Err(error) = written {
         cleanup(&temp);
-        return Err(output_failed(format!(
-            "the result could not be written: {error}"
-        )));
+        return Err(fail(format!("the result could not be written: {error}")));
     }
     if let Err(error) = std::fs::rename(&temp, path) {
         cleanup(&temp);
-        return Err(output_failed(format!(
+        return Err(fail(format!(
             "the result could not be renamed into place: {error}"
         )));
     }

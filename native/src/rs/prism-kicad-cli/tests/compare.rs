@@ -8,7 +8,7 @@ use prism_bundle::zip::ZipWriter;
 use prism_bundle::{BundleReader, Limits, Work};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use support::{run, s, scratch};
+use support::{run, run_env, s, scratch};
 
 const SHEET: &str = "(kicad_sch (version 20260306) (generator \"eeschema\") (uuid \"6c5f0000-0000-4000-8000-000000000001\") (paper \"A4\") (lib_symbols))\n";
 
@@ -224,6 +224,81 @@ fn a_bad_bundle_exits_three() {
 }
 
 #[test]
+fn review_out_writes_precomputed_review_sidecar_document() {
+    let archive = parse_bundle("compare-review-out");
+    let out = archive.with_file_name("result.json");
+    let review_out = archive.with_file_name("review.json");
+    let finished = run(&[
+        "compare",
+        "--base",
+        s(&archive),
+        "--base-revision-key",
+        ZERO_KEY,
+        "--head",
+        s(&archive),
+        "--head-revision-key",
+        ZERO_KEY,
+        "-o",
+        s(&out),
+        "--review-out",
+        s(&review_out),
+        "--quiet",
+    ]);
+    assert_eq!(finished.code, 0, "{}", finished.document);
+    let result: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    prism_bundle::schema::validate("prism.design_compare.result.a1", &result).unwrap();
+    let review: Value = serde_json::from_slice(&std::fs::read(&review_out).unwrap()).unwrap();
+    assert_eq!(review["schema"], "prism.design_compare_review_v1");
+    assert_eq!(review["groupsVersion"], 1);
+    assert_eq!(review["sch"], serde_json::json!([]));
+    assert_eq!(review["pcb"], serde_json::json!([]));
+}
+
+#[test]
+fn review_out_missing_parent_dir_exits_six_without_touching_output() {
+    let archive = parse_bundle("compare-review-out-missing-dir");
+    let dir = archive.parent().unwrap();
+    let out = dir.join("result.json");
+    let missing_review = dir.join("no-such-dir").join("review.json");
+    let failed = run(&[
+        "compare",
+        "--base",
+        s(&archive),
+        "--base-revision-key",
+        ZERO_KEY,
+        "--head",
+        s(&archive),
+        "--head-revision-key",
+        ZERO_KEY,
+        "-o",
+        s(&out),
+        "--review-out",
+        s(&missing_review),
+        "--quiet",
+    ]);
+    assert_eq!(
+        (failed.code, failed.code_field()),
+        (6, "output-write-failed")
+    );
+    assert!(
+        !out.exists(),
+        "-o must remain untouched when --review-out fails"
+    );
+    assert!(!missing_review.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(".tmp"))
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+}
+
+#[test]
 fn usage_errors_exit_two() {
     for args in [
         vec!["compare"],
@@ -294,5 +369,61 @@ fn usage_errors_exit_two() {
         let failed = run(&args);
         assert_eq!(failed.code, 2, "{args:?}");
         assert_eq!(failed.document["category"], "usage");
+    }
+}
+
+/// A review failure (an error or a panic) skips only `--review-out`: `-o` is
+/// written, no review file or temp is left, a warning is reported, exit 0.
+/// The failure hook exists in debug builds only.
+#[test]
+fn review_failure_skips_review_out_and_keeps_the_comparison() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    for mode in ["error", "panic"] {
+        let archive = parse_bundle(&format!("compare-review-fails-{mode}"));
+        let dir = archive.parent().unwrap();
+        let out = dir.join("result.json");
+        let review_out = dir.join("review.json");
+        let finished = run_env(
+            &[
+                "compare",
+                "--base",
+                s(&archive),
+                "--base-revision-key",
+                ZERO_KEY,
+                "--head",
+                s(&archive),
+                "--head-revision-key",
+                ZERO_KEY,
+                "-o",
+                s(&out),
+                "--review-out",
+                s(&review_out),
+            ],
+            "PRISM_KICAD_TEST_REVIEW_FAILURE",
+            mode,
+        );
+        assert_eq!(finished.code, 0, "{mode}: {}", finished.document);
+        let result: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        prism_bundle::schema::validate("prism.design_compare.result.a1", &result).unwrap();
+        assert!(!review_out.exists(), "{mode}: no review file");
+        let warning = finished
+            .diagnostics
+            .iter()
+            .find(|line| line["code"] == "review-out-skipped")
+            .unwrap_or_else(|| panic!("{mode}: a warning, got {:?}", finished.diagnostics));
+        assert_eq!(warning["severity"], "warning");
+        let leftovers: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(".tmp"))
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "{mode}: no temp files: {leftovers:?}");
     }
 }

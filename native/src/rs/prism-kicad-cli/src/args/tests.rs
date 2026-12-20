@@ -22,10 +22,11 @@ fn parses_the_synopsis() {
     assert_eq!(args("version").unwrap().command, Command::Version);
     let key = "0".repeat(64);
     let compare = args(&format!(
-            "compare --base a.prism --head b.prism --base-revision-key {key} --head-revision-key {key} -o d.json"
+            "compare --base a.prism --head b.prism --base-revision-key {key} --head-revision-key {key} --review-out r.json -o d.json"
         ))
         .unwrap();
     assert_eq!(compare.command, Command::Compare);
+    assert_eq!(compare.option("review-out"), Some("r.json"));
     assert_eq!(work_of(compare.command, compare.stage), Work::Compare);
     // A source-tree side runs the parse stage, so it gets that stage's limits.
     let source = args(&format!(
@@ -149,6 +150,19 @@ fn rejects_bad_compare_grammar() {
         )),
         "usage"
     );
+    assert_eq!(
+        code(&format!(
+            "compare --base a --head b --base-revision-key {key} --head-revision-key {key} -o d --review-out"
+        )),
+        "usage"
+    );
+    assert_eq!(
+        code(&format!(
+            "compare --base a --head b --base-revision-key {key} --head-revision-key {key} -o d --review-out r1 --review-out r2"
+        )),
+        "usage"
+    );
+    assert_eq!(code("bundle verify b --review-out r.json"), "usage");
 }
 
 #[test]
