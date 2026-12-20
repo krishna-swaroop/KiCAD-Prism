@@ -192,6 +192,17 @@ class ScopedCatalogMarkTests(unittest.TestCase):
         # pc is only a part some rollup could list; proj_part lists pa, not pc, and has no line naming cmp_z.
         self.assertEqual(self._stale(), set())
 
+    def test_changing_the_part_of_a_component_part_row_marks_the_projects_of_the_old_and_the_new_part(self) -> None:
+        self._write("UPDATE component_parts SET part_id = 'pd' WHERE component_id = 'cmp_a' AND part_id = 'pa'")
+        # proj_part lists the old part (pa), proj_other the new one (pd); the first two place cmp_a itself.
+        self.assertEqual(self._stale(), {"proj_prism", "proj_number", "proj_part", "proj_other"})
+
+    def test_moving_a_component_part_row_to_another_component_marks_both_components_projects(self) -> None:
+        self._write("INSERT INTO component_parts (component_id, part_id, role, created_by) VALUES ('cmp_z', 'pd', 'alternate', 'seed')")
+        self._keep_all()
+        self._write("UPDATE component_parts SET component_id = 'cmp_a' WHERE component_id = 'cmp_z' AND part_id = 'pd'")
+        self.assertEqual(self._stale(), {"proj_prism", "proj_number", "proj_part", "proj_other"})
+
     def test_a_part_a_rollup_lists_that_gains_a_component_is_marked(self) -> None:
         self._write("INSERT INTO component_parts (component_id, part_id, role, created_by) VALUES ('cmp_z', 'pd', 'alternate', 'seed')")
         self.assertEqual(self._stale(), {"proj_other"})
@@ -214,6 +225,13 @@ class ScopedCatalogMarkTests(unittest.TestCase):
         self._keep_all()
         self._write("UPDATE inventory_levels SET fetched_at = 'y', updated_at = 'y', fetch_status = 'stale' WHERE component_id = 'cmp_a'")
         self.assertEqual(self._stale(), set())
+
+    def test_moving_a_stock_row_to_another_component_marks_the_projects_of_both(self) -> None:
+        self._write("INSERT INTO component_parts (component_id, part_id, role, created_by) VALUES ('cmp_z', 'pd', 'alternate', 'seed')")
+        self._keep_all()
+        self._write("UPDATE inventory_levels SET component_id = 'cmp_a' WHERE component_id = 'cmp_z'")
+        # The row now counts for cmp_a (its projects) and no longer for cmp_z (proj_other lists a part of cmp_z).
+        self.assertEqual(self._stale(), {"proj_prism", "proj_number", "proj_part", "proj_other"})
 
     def test_stock_of_a_component_no_project_uses_marks_nothing(self) -> None:
         self._write("UPDATE inventory_levels SET quantity = 6 WHERE component_id = 'cmp_z'")

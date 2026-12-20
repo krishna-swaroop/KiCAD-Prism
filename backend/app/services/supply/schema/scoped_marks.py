@@ -65,8 +65,14 @@ FUNCTIONS: tuple[str, ...] = (
             ELSIF TG_OP = 'DELETE' THEN
                 SELECT COALESCE(array_agg(id), '{}'), COALESCE(array_agg(__OLD__), '{}') INTO ids, numbers FROM old_rows;
             ELSE
-                SELECT COALESCE(array_agg(n.id), '{}'), COALESCE(array_agg(__NEW_N__) || array_agg(__OLD_O__), '{}') INTO ids, numbers
-                FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE (to_jsonb(o) - 'updated_at') IS DISTINCT FROM (to_jsonb(n) - 'updated_at');
+                -- Full join: a row whose id changed has no partner on one side, and both of its ids are affected.
+                SELECT COALESCE(array_agg(x.id), '{}'), COALESCE(array_agg(x.num), '{}') INTO ids, numbers FROM (
+                    SELECT o.id AS id, __OLD_O__ AS num FROM old_rows o FULL JOIN new_rows n ON n.id = o.id
+                    WHERE o.id IS NULL OR n.id IS NULL OR (to_jsonb(o) - 'updated_at') IS DISTINCT FROM (to_jsonb(n) - 'updated_at')
+                    UNION ALL
+                    SELECT n.id, __NEW_N__ FROM old_rows o FULL JOIN new_rows n ON n.id = o.id
+                    WHERE o.id IS NULL OR n.id IS NULL OR (to_jsonb(o) - 'updated_at') IS DISTINCT FROM (to_jsonb(n) - 'updated_at')
+                ) x;
             END IF;
         ELSIF TG_TABLE_NAME = 'component_parts' THEN
             IF TG_OP = 'INSERT' THEN
@@ -74,9 +80,14 @@ FUNCTIONS: tuple[str, ...] = (
             ELSIF TG_OP = 'DELETE' THEN
                 SELECT COALESCE(array_agg(component_id), '{}'), COALESCE(array_agg(part_id), '{}') INTO ids, part_ids FROM old_rows;
             ELSE
-                SELECT COALESCE(array_agg(n.component_id) || array_agg(o.component_id), '{}'), COALESCE(array_agg(n.part_id) || array_agg(o.part_id), '{}')
-                INTO ids, part_ids FROM old_rows o JOIN new_rows n ON (n.component_id, n.part_id) = (o.component_id, o.part_id)
-                WHERE (o.role, o.approval) IS DISTINCT FROM (n.role, n.approval);
+                -- Full join on the key: a changed component_id or part_id leaves rows without a partner, and both sides are affected.
+                SELECT COALESCE(array_agg(x.cid), '{}'), COALESCE(array_agg(x.pid), '{}') INTO ids, part_ids FROM (
+                    SELECT o.component_id AS cid, o.part_id AS pid FROM old_rows o FULL JOIN new_rows n ON (n.component_id, n.part_id) = (o.component_id, o.part_id)
+                    WHERE o.component_id IS NULL OR n.component_id IS NULL OR (o.role, o.approval) IS DISTINCT FROM (n.role, n.approval)
+                    UNION ALL
+                    SELECT n.component_id, n.part_id FROM old_rows o FULL JOIN new_rows n ON (n.component_id, n.part_id) = (o.component_id, o.part_id)
+                    WHERE o.component_id IS NULL OR n.component_id IS NULL OR (o.role, o.approval) IS DISTINCT FROM (n.role, n.approval)
+                ) x;
             END IF;
         ELSE
             -- A stock row's fetch time and bookkeeping change on every read; what a rollup reads is the quantity and where it counts.
@@ -89,10 +100,16 @@ FUNCTIONS: tuple[str, ...] = (
                 SELECT COALESCE(array_agg(component_id), '{}'), count(*) INTO ids, written FROM old_rows;
                 everything := written > 0 AND NOT EXISTS (SELECT 1 FROM inventory_levels);
             ELSE
-                SELECT COALESCE(array_agg(n.component_id) || array_agg(o.component_id), '{}') INTO ids
-                FROM old_rows o JOIN new_rows n ON (n.source, n.component_id, n.location_key) = (o.source, o.component_id, o.location_key)
-                WHERE (o.quantity, o.allocated, o.uom, o.inventory_status, o.external, o.source_id)
-                      IS DISTINCT FROM (n.quantity, n.allocated, n.uom, n.inventory_status, n.external, n.source_id);
+                -- Full join on the key: moving a stock row to another component (or source/location) affects both components.
+                SELECT COALESCE(array_agg(x.cid), '{}') INTO ids FROM (
+                    SELECT o.component_id AS cid FROM old_rows o FULL JOIN new_rows n ON (n.source, n.component_id, n.location_key) = (o.source, o.component_id, o.location_key)
+                    WHERE o.component_id IS NULL OR n.component_id IS NULL OR (o.quantity, o.allocated, o.uom, o.inventory_status, o.external, o.source_id)
+                          IS DISTINCT FROM (n.quantity, n.allocated, n.uom, n.inventory_status, n.external, n.source_id)
+                    UNION ALL
+                    SELECT n.component_id FROM old_rows o FULL JOIN new_rows n ON (n.source, n.component_id, n.location_key) = (o.source, o.component_id, o.location_key)
+                    WHERE o.component_id IS NULL OR n.component_id IS NULL OR (o.quantity, o.allocated, o.uom, o.inventory_status, o.external, o.source_id)
+                          IS DISTINCT FROM (n.quantity, n.allocated, n.uom, n.inventory_status, n.external, n.source_id)
+                ) x;
             END IF;
         END IF;
         IF everything THEN
