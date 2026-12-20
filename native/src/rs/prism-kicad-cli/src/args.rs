@@ -126,8 +126,9 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 38] = [
+const VALUE_OPTIONS: [&str; 39] = [
     "output",
+    "review-out",
     "in",
     "stage",
     "source-root",
@@ -198,6 +199,7 @@ fn specific(command: Command) -> &'static [&'static str] {
             "base",
             "head",
             "output",
+            "review-out",
             "base-src",
             "head-src",
             "base-source-root",
@@ -398,7 +400,7 @@ impl Raw {
                     let failure = usage(format!("--{name} takes a value"));
                     match name {
                         // `CliArgument` has no entry for these: the message names the option.
-                        "models" | "render-dir" | "layer" => failure,
+                        "models" | "render-dir" | "layer" | "review-out" => failure,
                         _ => failure.argument(name),
                     }
                 })?;
@@ -468,7 +470,7 @@ impl Raw {
         if self.options.insert(name, value).is_some() {
             let failure = usage(format!("--{name} is given twice"));
             return Err(match name {
-                "models" | "render-dir" | "layer" => failure,
+                "models" | "render-dir" | "layer" | "review-out" => failure,
                 _ => failure.argument(name),
             });
         }

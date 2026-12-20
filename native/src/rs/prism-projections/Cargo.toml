@@ -21,6 +21,7 @@ serde.workspace = true
 libm.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+unicode-casefold.workspace = true
 
 [dev-dependencies]
 regex.workspace = true
