@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import gzip
 import hashlib
 import io
 from itertools import chain
@@ -12,7 +13,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api import catalog_admin_models as models
-from app.api._helpers import accel_file_response, attachment_disposition, etag_matches, preview_file_response
+from app.api._helpers import _accepts_gzip, accel_file_response, attachment_disposition, etag_matches
 from app.services.catalog.preview_files import stored_file
 from app.core.errors import caller_errors, value_errors_as
 from app.core.config import settings
@@ -967,21 +968,30 @@ def get_catalog_preview(
     stored = stored_file(path)
     if stored is None:
         raise HTTPException(status_code=404, detail="Preview not found")
-    etag = f'"preview-{preview_id}"'
-    headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": etag}
-    if etag_matches(request, etag):
-        return Response(status_code=304, headers=headers)
     file, packed = stored
     if not packed:
+        etag = f'"preview-{preview_id}"'
+        headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": etag}
+        if etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
         return accel_file_response(request, file, media_type=content_type, headers=headers)
-    if "gzip" in request.headers.get("accept-encoding", "").lower():
+    wants_gzip = _accepts_gzip(request)
+    etag = f'"preview-{preview_id}-gzip"' if wants_gzip else f'"preview-{preview_id}"'
+    headers = {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "ETag": etag,
+        "Vary": "Accept-Encoding",
+    }
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    if wants_gzip:
         return accel_file_response(
             request,
             file,
             media_type=content_type,
-            headers={**headers, "Vary": "Accept-Encoding", "Content-Encoding": "gzip"},
+            headers={**headers, "Content-Encoding": "gzip"},
         )
-    return preview_file_response(request, path, content_type, headers)
+    return Response(gzip.decompress(file.read_bytes()), media_type=content_type, headers=headers)
 
 
 @router.get("/assets/{asset_id}/content", response_class=FileResponse, summary="Read a catalog asset file",

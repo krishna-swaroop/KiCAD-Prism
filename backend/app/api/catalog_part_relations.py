@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import threading
 from pathlib import Path
@@ -101,12 +102,19 @@ def _write_cached_preview(cache_key: str, svg: str) -> None:
         return
     with _MODEL_PREVIEW_CACHE_LOCK:
         try:
-            entries = sorted(
-                (entry for entry in cache_dir.iterdir() if entry.is_file() and entry.suffix == ".svg"),
-                key=lambda entry: entry.stat().st_mtime,
-            )
-            excess = len(entries) - _MODEL_PREVIEW_CACHE_MAX_ENTRIES
-            for stale in entries[: max(0, excess)]:
+            dated: list[tuple[float, Path]] = []
+            for entry in cache_dir.iterdir():
+                if entry.suffix != ".svg":
+                    continue
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    dated.append((st.st_mtime, entry))
+            dated.sort(key=lambda item: item[0])
+            excess = len(dated) - _MODEL_PREVIEW_CACHE_MAX_ENTRIES
+            for _mtime, stale in dated[: max(0, excess)]:
                 stale.unlink(missing_ok=True)
         except OSError:
             pass

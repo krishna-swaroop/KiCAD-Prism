@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import logging
@@ -13,7 +14,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from app.core.policy import supply_enabled
 from app.core.roles import SUPPLY_READ_ROLES
 from app.api import remote_provider_models as models
-from app.api._helpers import accel_file_response, attachment_disposition, etag_matches, preview_file_response
+from app.api._helpers import (
+    _accepts_gzip,
+    accel_file_response,
+    attachment_disposition,
+    etag_matches,
+)
 from app.services.catalog.preview_files import stored_file
 from app.core.errors import value_errors_as
 from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
@@ -132,7 +138,7 @@ def _supply_version(user: AuthenticatedUser) -> str:
         from app.services.supply.store import supply_store
 
         with supply_store.connection() as conn:
-            return panel_payload.data_version(conn)
+            return panel_payload.data_version(conn, schema=supply_store.schema)
     except Exception:  # noqa: BLE001 - supply data is optional; browsing the catalog must not depend on it
         logger.warning("Supply data version unavailable for the panel", exc_info=True)
         return ""
@@ -176,6 +182,19 @@ def _projection_etag(version: str, **parameters: object) -> str:
         ).encode("utf-8")
     ).hexdigest()[:16]
     return f'"remote-{version}-{suffix}"'
+
+
+def _payload_etag(payload: object) -> str:
+    """Exact content-hash ETag for a validated component detail response."""
+    digest = hashlib.sha256(
+        json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f'"component-{digest}"'
 
 
 @router.get("/.well-known/kicad-remote-provider", include_in_schema=False)
@@ -434,34 +453,26 @@ async def get_component(
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     """The released component; ``revision`` selects one of its ``released_revisions`` (0.4.0)."""
-    origin = _provider_origin(request)
-    etag: str | None = None
-    if hasattr(request, "headers") or response is not None:
-        version = await asyncio.to_thread(catalog_service.remote_projection_version)
-        supply_version = await asyncio.to_thread(_supply_version, user)
-        etag = _projection_etag(
-            version,
-            supply=supply_version,
-            endpoint="component",
-            component_id=component_id,
-            representation=representation,
-            revision=revision,
-            supply_visible=_supply_visible(user),
-            origin=origin,
-        )
-        if hasattr(request, "headers") and etag_matches(request, etag):
-            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
     component = await asyncio.to_thread(provider_revisions.released_component, component_id, revision)
     if not component:
         raise HTTPException(status_code=404, detail="Component not found")
     released = await asyncio.to_thread(provider_revisions.released_revisions, component_id)
+    origin = _provider_origin(request)
     with value_errors_as(400):
         payload = _component_payload(component, origin, representation, revision)
     await asyncio.to_thread(_attach_supply, [payload], user, origin, full=True)
-    if response is not None and etag is not None:
-        response.headers["ETag"] = etag
-        response.headers["Cache-Control"] = "private, no-cache"
-    return {**payload, "released_revisions": released}
+    body = {**payload, "released_revisions": released}
+    if hasattr(request, "headers") or response is not None:
+        # Compute an exact content-hash ETag after validation and supply enrichment so
+        # manual refreshes, restrictions, insights, role filtering, and 404/400 checks
+        # are never masked by a coarse pre-fetch ETag.
+        etag = _payload_etag(body)
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if hasattr(request, "headers") and etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
+        if response is not None:
+            response.headers.update(headers)
+    return body
 
 
 @router.post("/api/remote-provider/supply/parts/{part_id}/refresh")
@@ -471,14 +482,16 @@ async def refresh_supply_part(part_id: str, user: AuthenticatedUser = Depends(re
 
     def run() -> dict:
         from app.api import supply_connectors
-        from app.services.supply import parts, refresh
+        from app.services.supply import panel_payload, parts, refresh
 
         try:
-            return refresh.read_now(supply_connectors.service, part_id, user.email)
+            result = refresh.read_now(supply_connectors.service, part_id, user.email)
         except refresh.TooSoon as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except parts.PartNotFound as exc:
             raise HTTPException(status_code=404, detail="Part not found") from exc
+        panel_payload.forget_data_version()
+        return result
 
     return await asyncio.to_thread(run)
 
@@ -648,21 +661,31 @@ async def download_preview(
     if preview.status != "ready" or not preview.file_path:
         raise HTTPException(status_code=404, detail="Preview is not available")
     path = Path(preview.file_path)
-    stored = stored_file(path)
+    stored = await asyncio.to_thread(stored_file, path)
     if stored is None:
         raise HTTPException(status_code=404, detail="Preview not found")
-    etag = f'"preview-{preview_id}"'
-    headers = {"Cache-Control": "public, max-age=3600, immutable", "ETag": etag}
-    if etag_matches(request, etag):
-        return Response(status_code=304, headers=headers)
     file, packed = stored
     if not packed:
+        etag = f'"preview-{preview_id}"'
+        headers = {"Cache-Control": "public, max-age=3600, immutable", "ETag": etag}
+        if etag_matches(request, etag):
+            return Response(status_code=304, headers=headers)
         return accel_file_response(request, file, media_type=preview.content_type, headers=headers)
-    if "gzip" in request.headers.get("accept-encoding", "").lower():
+    wants_gzip = _accepts_gzip(request)
+    etag = f'"preview-{preview_id}-gzip"' if wants_gzip else f'"preview-{preview_id}"'
+    headers = {
+        "Cache-Control": "public, max-age=3600, immutable",
+        "ETag": etag,
+        "Vary": "Accept-Encoding",
+    }
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    if wants_gzip:
         return accel_file_response(
             request,
             file,
             media_type=preview.content_type,
-            headers={**headers, "Vary": "Accept-Encoding", "Content-Encoding": "gzip"},
+            headers={**headers, "Content-Encoding": "gzip"},
         )
-    return preview_file_response(request, path, preview.content_type, headers)
+    content = await asyncio.to_thread(lambda: gzip.decompress(file.read_bytes()))
+    return Response(content=content, media_type=preview.content_type, headers=headers)

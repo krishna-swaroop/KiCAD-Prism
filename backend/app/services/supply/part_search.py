@@ -193,7 +193,7 @@ def _with_claimed(
                     "name": str(holder.get("name") or holder.get("manufacturer_part_number") or ""),
                     "manufacturer": str(holder.get("manufacturer") or ""),
                     "mpn": str(holder.get("manufacturer_part_number") or ""),
-                    "workflow_stage": "",
+                    "workflow_stage": str(holder.get("workflow_stage") or holder.get("release_status") or ""),
                 }
                 if cid not in existing_ids:
                     found.append(candidate)
@@ -215,10 +215,10 @@ def _with_claimed(
                         item = by_id[str(cid)]
                         found.append({
                             "id": str(item["id"]),
-                            "name": str(item.get("mpn") or ""),
+                            "name": str(item.get("name") or item.get("mpn") or ""),
                             "manufacturer": str(item.get("manufacturer") or ""),
                             "mpn": str(item.get("mpn") or ""),
-                            "workflow_stage": "",
+                            "workflow_stage": str(item.get("workflow_stage") or item.get("release_status") or ""),
                         })
                         existing_ids.add(str(cid))
                         known.add(str(item.get("manufacturer") or ""), match_key(str(item.get("mpn") or "")), str(cid))

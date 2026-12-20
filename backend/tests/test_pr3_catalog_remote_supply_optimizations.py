@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import io
 import tempfile
@@ -16,17 +17,18 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi import UploadFile  # noqa: E402
+from fastapi import HTTPException, UploadFile  # noqa: E402
 from fastapi.responses import Response  # noqa: E402
 from starlette.datastructures import Headers  # noqa: E402
 
 from app.api import catalog_admin, catalog_part_relations, remote_provider as rp  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.core.errors import BadRequest  # noqa: E402
 from app.core.security import AuthenticatedUser  # noqa: E402
 from app.services.catalog import embedded_model_copies, placement, placement_payloads  # noqa: E402
 from app.services.catalog.embedded_model_copies import CompressedModelCopies  # noqa: E402
 from app.services.catalog.remote_heads import CatalogRemoteHeads  # noqa: E402
-from app.services.supply import bom_lookup, dashboard, panel_payload, part_search  # noqa: E402
+from app.services.supply import bom_lookup, dashboard, insights, panel_payload, part_search, parts_view  # noqa: E402
 from app.services.supply.forecast import views as forecast_views  # noqa: E402
 
 
@@ -150,6 +152,43 @@ class CatalogRouteCachingAndAsyncTests(unittest.TestCase):
                 self.assertEqual(accel.status_code, 200)
                 self.assertEqual(accel.headers["x-accel-redirect"], "/_protected_projects/previews/p1.svg")
 
+    def test_gzipped_preview_uses_distinct_etags_vary_and_respects_q_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            svg = root / "previews" / "p2.svg"
+            svg.parent.mkdir(parents=True)
+            (root / "previews" / "p2.svg.gz").write_bytes(gzip.compress(b"<svg>packed</svg>"))
+            preview_obj = SimpleNamespace(status="ready", file_path=str(svg), content_type="image/svg+xml")
+            with (
+                patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)),
+                patch.object(catalog_admin.catalog_service, "catalog_preview_path", return_value=(svg, "image/svg+xml")),
+                patch.object(rp.catalog_service, "get_preview", return_value=preview_obj),
+            ):
+                for call in (
+                    lambda req: catalog_admin.get_catalog_preview("p2", req, user=self.user),
+                    lambda req: asyncio.run(rp.download_preview("p2", req, user=self.user)),
+                ):
+                    gz_resp = call(_req({"accept-encoding": "gzip"}))
+                    self.assertEqual(gz_resp.headers["etag"], '"preview-p2-gzip"')
+                    self.assertEqual(gz_resp.headers["vary"], "Accept-Encoding")
+                    self.assertEqual(gz_resp.headers["content-encoding"], "gzip")
+
+                    id_resp = call(_req({"accept-encoding": "gzip;q=0"}))
+                    self.assertEqual(id_resp.headers["etag"], '"preview-p2"')
+                    self.assertEqual(id_resp.headers["vary"], "Accept-Encoding")
+                    self.assertNotIn("content-encoding", id_resp.headers)
+                    self.assertEqual(id_resp.body, b"<svg>packed</svg>")
+
+                    # 304 carries Vary and only matches the representation's own ETag.
+                    not_mod_gz = call(_req({"accept-encoding": "gzip", "if-none-match": '"preview-p2-gzip"'}))
+                    self.assertEqual(not_mod_gz.status_code, 304)
+                    self.assertEqual(not_mod_gz.headers["vary"], "Accept-Encoding")
+                    self.assertEqual(not_mod_gz.headers["etag"], '"preview-p2-gzip"')
+
+                    mismatch = call(_req({"accept-encoding": "identity", "if-none-match": '"preview-p2-gzip"'}))
+                    self.assertEqual(mismatch.status_code, 200)
+                    self.assertEqual(mismatch.headers["etag"], '"preview-p2"')
+
     def test_model_glb_etag_304_and_accel_redirect(self) -> None:
         key = "a" * 64
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,20 +270,23 @@ class RemoteProviderCachingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.user = AuthenticatedUser(email="designer@example.com", name="Designer", role="designer")
 
-    def test_get_component_sets_etag_and_answers_304(self) -> None:
+    def test_get_component_sets_etag_and_answers_304_without_masking_refresh_or_errors(self) -> None:
         component = {
             "id": "c1", "slug": "c1", "name": "R", "manufacturer": "", "mpn": "", "description": "",
             "package_name": "", "category": "", "datasheet_url": "", "summary": "", "version": "1.0.0",
             "library_name": "L", "symbol_name": "R", "representations": [], "assets": [], "previews": [],
             "availability_state": "place_ready", "missing_assets": [], "place_enabled": True, "revision_id": "r1",
         }
+        stock_state = {"stock": 10}
+
+        def _attach(payloads, _user, _origin, *, full=False):
+            payloads[0]["supply"] = {"sources": [], "summary": {"stock": stock_state["stock"]}}
+
         with (
             patch.object(rp, "_provider_origin", return_value="https://prism.example"),
-            patch.object(rp.catalog_service, "remote_projection_version", return_value="42"),
-            patch.object(rp, "_supply_version", return_value="99"),
-            patch.object(rp.provider_revisions, "released_component", return_value=component) as fetch_comp,
+            patch.object(rp.provider_revisions, "released_component", return_value=component),
             patch.object(rp.provider_revisions, "released_revisions", return_value=[]),
-            patch.object(rp, "_attach_supply"),
+            patch.object(rp, "_attach_supply", side_effect=_attach),
         ):
             resp = Response()
             payload = asyncio.run(rp.get_component("c1", _req(), response=resp, representation="", revision="", user=self.user))
@@ -252,11 +294,66 @@ class RemoteProviderCachingTests(unittest.TestCase):
             etag = resp.headers["etag"]
             self.assertEqual(resp.headers["cache-control"], "private, no-cache")
 
+            # Identical payload matches exact ETag -> 304.
             not_mod = asyncio.run(
                 rp.get_component("c1", _req({"if-none-match": etag}), response=Response(), representation="", revision="", user=self.user)
             )
             self.assertEqual(not_mod.status_code, 304)
-            self.assertEqual(fetch_comp.call_count, 1)
+
+            # After a manual supply refresh changes stock, the old ETag must NOT return 304.
+            stock_state["stock"] = 25
+            resp_after = Response()
+            refreshed = asyncio.run(
+                rp.get_component("c1", _req({"if-none-match": etag}), response=resp_after, representation="", revision="", user=self.user)
+            )
+            self.assertIsInstance(refreshed, dict)
+            self.assertEqual(refreshed["supply"]["summary"]["stock"], 25)
+            self.assertNotEqual(resp_after.headers["etag"], etag)
+
+            # If-None-Match: * must never mask 400 on an unknown representation.
+            with self.assertRaises(BadRequest) as bad_rep:
+                asyncio.run(
+                    rp.get_component("c1", _req({"if-none-match": "*"}), response=Response(), representation="missing-rep", revision="", user=self.user)
+                )
+            self.assertEqual(bad_rep.exception.status_code, 400)
+
+        # If-None-Match: * must never mask 404 on an unknown component.
+        with (
+            patch.object(rp, "_provider_origin", return_value="https://prism.example"),
+            patch.object(rp.provider_revisions, "released_component", return_value=None),
+        ):
+            with self.assertRaises(HTTPException) as not_found:
+                asyncio.run(
+                    rp.get_component("nope", _req({"if-none-match": "*"}), response=Response(), representation="", revision="", user=self.user)
+                )
+            self.assertEqual(not_found.exception.status_code, 404)
+
+    def test_refresh_supply_part_invalidates_data_version_cache(self) -> None:
+        panel_payload.forget_data_version()
+        self.addCleanup(panel_payload.forget_data_version)
+
+        class _Conn:
+            info = SimpleNamespace(dsn="dbname=refresh_invalidation")
+            schema = "catalog"
+
+            def __init__(self):
+                self.calls = 0
+
+            def execute(self, sql, params=()):
+                self.calls += 1
+                return SimpleNamespace(fetchone=lambda: {"newest": datetime(2026, 1, 1, self.calls, 0, tzinfo=timezone.utc)})
+
+        conn = _Conn()
+        first = panel_payload.data_version(conn)
+        self.assertEqual(panel_payload.data_version(conn), first)
+        self.assertEqual(conn.calls, 1)
+
+        with patch("app.services.supply.refresh.read_now", return_value={"ok": True}):
+            res = asyncio.run(rp.refresh_supply_part("p1", user=self.user))
+        self.assertEqual(res, {"ok": True})
+        second = panel_payload.data_version(conn)
+        self.assertNotEqual(second, first)
+        self.assertEqual(conn.calls, 2)
 
     def test_download_asset_sets_etag_cache_control_and_answers_304(self) -> None:
         asset = {
@@ -284,25 +381,36 @@ class RemoteProviderCachingTests(unittest.TestCase):
 
 
 class SupplyOptimizationUnitTests(unittest.TestCase):
-    def test_panel_data_version_caches_for_30s(self) -> None:
+    def test_panel_data_version_caches_for_30s_and_isolates_schemas(self) -> None:
         panel_payload.forget_data_version()
         self.addCleanup(panel_payload.forget_data_version)
-        calls = [0]
 
-        class _Conn:
-            info = SimpleNamespace(dsn="dbname=unit_panel_cache")
+        class _PgLikeConn:
+            pgconn = object()
+
+            def __init__(self, dsn: str, search_path: str, ts: datetime):
+                self.info = SimpleNamespace(dsn=dsn)
+                self._search_path = search_path
+                self._ts = ts
+                self.offer_queries = 0
 
             def execute(self, sql, params=()):
-                calls[0] += 1
-                return SimpleNamespace(fetchone=lambda: {"newest": datetime(2026, 1, 1, 0, 10, tzinfo=timezone.utc)})
+                if sql.strip().upper() == "SHOW SEARCH_PATH":
+                    return SimpleNamespace(fetchone=lambda: {"search_path": self._search_path})
+                self.offer_queries += 1
+                return SimpleNamespace(fetchone=lambda: {"newest": self._ts})
 
-        conn = _Conn()
-        v1 = panel_payload.data_version(conn)
-        v2 = panel_payload.data_version(conn)
-        self.assertEqual(v1, v2)
-        self.assertEqual(calls[0], 1)
+        conn_a = _PgLikeConn("dbname=shared", '"schema_a", public', datetime(2026, 1, 1, 0, 10, tzinfo=timezone.utc))
+        conn_b = _PgLikeConn("dbname=shared", '"schema_b", public', datetime(2026, 1, 1, 1, 10, tzinfo=timezone.utc))
+        va1 = panel_payload.data_version(conn_a)
+        va2 = panel_payload.data_version(conn_a)
+        vb1 = panel_payload.data_version(conn_b)
+        self.assertEqual(va1, va2)
+        self.assertNotEqual(va1, vb1)
+        self.assertEqual(conn_a.offer_queries, 1)
+        self.assertEqual(conn_b.offer_queries, 1)
 
-    def test_panel_detail_uses_precomputed_insights_without_part_detail(self) -> None:
+    def test_panel_detail_uses_fresh_insights_with_full_contract_and_falls_back_when_stale(self) -> None:
         stored_insight = {
             "confidence": "high",
             "trend": "falling",
@@ -318,6 +426,9 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
             "volatility": 0.1,
             "sources_change": 0,
             "concentration": 0.5,
+            "anomalies": 2,
+            "stock": 100,
+            "spark": [120, 110, 100],
             "lead_gap_days": None,
             "lead_time_trend": None,
             "outlook_band": "no_signs",
@@ -328,10 +439,11 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
             "unit_price": "0.10", "price_quantity": 1, "currency": "USD",
             "fetched_at": "2026-01-01T00:00:00+00:00", "tracking": {"tier": 1},
         }
+        expected_insight_keys = set(insights.analyse([]).keys()) | {"lead_gap_days", "lead_time_trend"}
         with (
             patch.object(panel_payload, "_resolve", return_value={"c1": "p1"}),
             patch.object(panel_payload.parts_view, "summaries_with_offers", return_value=([item], {"p1": []})),
-            patch.object(panel_payload.part_insights, "of_parts", return_value={"p1": stored_insight}),
+            patch.object(panel_payload, "_fresh_insight", return_value=stored_insight),
             patch.object(panel_payload.parts_view, "part_detail") as full_detail,
             patch.object(panel_payload.assessment, "assess_summaries", return_value={"p1": {"health": 95, "status": "ok", "findings": []}}),
             patch.object(panel_payload.price_quantity, "of_parts", return_value={"p1": 1}),
@@ -342,8 +454,30 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
         full_detail.assert_not_called()
         panel_line.assert_called_once()
         self.assertEqual(res["outlook"], "No signs of an end")
+        self.assertEqual(set(res["insight"].keys()), expected_insight_keys)
+        self.assertEqual(res["insight"]["anomalies"], [])
+        self.assertEqual(res["insight"]["inputs"]["current"], 100)
         self.assertEqual(res["insight"]["days_to_zero"], 20)
         self.assertIn("Could run out in about 20 days at the recent rate.", res["risks"])
+
+        # When _fresh_insight returns None (stale or absent), detail falls back to live part_detail.
+        live_insight = insights.analyse([]) | {"lead_gap_days": None, "lead_time_trend": None}
+        with (
+            patch.object(panel_payload, "_resolve", return_value={"c1": "p1"}),
+            patch.object(panel_payload.parts_view, "summaries_with_offers", return_value=([item], {"p1": []})),
+            patch.object(panel_payload, "_fresh_insight", return_value=None),
+            patch.object(
+                panel_payload.parts_view,
+                "part_detail",
+                return_value={"insight": live_insight, "outlook": {"label": "Ending"}},
+            ) as full_detail,
+            patch.object(panel_payload.assessment, "assess_summaries", return_value={"p1": {"health": 80, "status": "warning", "findings": []}}),
+            patch.object(panel_payload.price_quantity, "of_parts", return_value={"p1": 1}),
+            patch.object(panel_payload.views, "panel_line", return_value=None),
+        ):
+            fallback = panel_payload.detail(object(), {"id": "c1", "manufacturer": "Acme", "mpn": "R1"}, None, "https://prism.local")
+        full_detail.assert_called_once()
+        self.assertEqual(fallback["outlook"], "Ending")
 
     def test_bom_clusters_matches_connected_components(self) -> None:
         draws = {
@@ -420,6 +554,50 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
         batch_supply.assert_called_once()
         find_part.assert_not_called()
         self.assertEqual(len(res), 2)
+
+    def test_with_claimed_fallback_preserves_workflow_stage_and_name(self) -> None:
+        hits = [
+            {"part_id": "p1", "manufacturer": "Acme", "mpn": "LM358"},
+            {"part_id": "p2", "manufacturer": "Texas Instruments", "mpn": "NE-555"},
+        ]
+        exact_matches = [
+            {
+                "component_id": "c1",
+                "name": "OpAmp LM358",
+                "manufacturer": "Acme",
+                "manufacturer_part_number": "LM358",
+                "workflow_stage": "released",
+                "is_active": True,
+            },
+            None,
+        ]
+        compact_matches = [
+            {
+                "id": "c2",
+                "name": "Timer NE555",
+                "manufacturer": "Texas Instruments",
+                "mpn": "NE555",
+                "workflow_stage": "done",
+            }
+        ]
+        with (
+            patch("app.services.component_catalog_service.catalog_service.match_component_identities", return_value=exact_matches),
+            patch("app.services.component_catalog_service.catalog_service.components_by_compact_number", return_value=compact_matches),
+        ):
+            claimed = part_search._with_claimed([], hits, conn=None)
+        by_id = {c["id"]: c for c in claimed}
+        self.assertEqual(by_id["c1"]["name"], "OpAmp LM358")
+        self.assertEqual(by_id["c1"]["workflow_stage"], "released")
+        self.assertEqual(by_id["c2"]["name"], "Timer NE555")
+        self.assertEqual(by_id["c2"]["workflow_stage"], "done")
+
+    def test_needs_last_in_stock_respects_quote_holds(self) -> None:
+        # Stock covers MOQ (10 >= 1) even though it is below wanted quantity (100): Quote.holds is True -> no last_in_stock needed.
+        holding = [{"stock": 10, "moq": 1, "order_multiple": 1, "price_breaks": [[1, "0.50"]], "currency": "USD", "lead_time_days": None}]
+        self.assertFalse(parts_view._needs_last_in_stock(holding, 100))
+        # Zero stock and no lead time -> falls through to LISTED -> needs last_in_stock.
+        out = [{"stock": 0, "moq": 1, "order_multiple": 1, "price_breaks": [[1, "0.50"]], "currency": "USD", "lead_time_days": None}]
+        self.assertTrue(parts_view._needs_last_in_stock(out, 100))
 
 
 if __name__ == "__main__":

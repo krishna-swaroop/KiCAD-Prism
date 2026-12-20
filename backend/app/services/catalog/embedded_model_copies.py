@@ -8,10 +8,13 @@ compresses a model once, keeps the result under the catalog store at
 raw model) and reuses it from then on. The copy is part of the component store
 and travels with its backups.
 
-A copy is used only when it decompresses to the raw model's sha256; a damaged
-or truncated copy is replaced by a fresh compression and logged. Copies are
-written atomically and never edited, so concurrent placements at worst write
-the same copy twice.
+A copy's integrity is verified against an atomically written ``.zst.sha256``
+sidecar digest of the compressed bytes so repeated reads avoid decompressing
+the model; legacy copies without a sidecar fall back to decompressing and
+verifying against the raw model's sha256 once, then backfill the sidecar. A
+damaged or truncated copy is replaced by a fresh compression and logged. Copies
+are written atomically and never edited, so concurrent placements at worst
+write the same copy twice.
 """
 
 from __future__ import annotations

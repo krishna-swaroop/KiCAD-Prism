@@ -313,6 +313,7 @@ def _last_in_stock_for_parts(
 def _needs_last_in_stock(non_marketplace: Sequence[Mapping[str, Any]], quantity: int) -> bool:
     """True when ``headline_price.headline`` may fall through to ``last_seen`` (no orderable or backorder offer)."""
 
+    _ = quantity
     if not non_marketplace:
         return False
     has_priced = False
@@ -320,8 +321,8 @@ def _needs_last_in_stock(non_marketplace: Sequence[Mapping[str, Any]], quantity:
         if not offer.get("price_breaks") or not offer.get("currency"):
             continue
         has_priced = True
-        order_qty = pricing.order_quantity(quantity, offer.get("moq"), offer.get("order_multiple"))
-        if int(offer.get("stock") or 0) >= order_qty or offer.get("lead_time_days"):
+        min_order = max(int(offer.get("moq") or 1), 1)
+        if int(offer.get("stock") or 0) >= min_order or offer.get("lead_time_days"):
             return False
     return has_priced
 

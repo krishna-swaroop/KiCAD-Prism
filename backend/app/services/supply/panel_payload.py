@@ -16,7 +16,7 @@ import time
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlencode
 
-from app.services.supply import bom_lookup, clock, insights, outlook, part_insights, parts_view, price_quantity, pricing
+from app.services.supply import bom_lookup, clock, freshness, insights, outlook, part_insights, parts_view, price_quantity, pricing
 from app.services.supply.assessment import service as assessment
 from app.services.supply.bom_lookup import BomLine
 from app.services.supply.forecast import views
@@ -26,24 +26,37 @@ _SEVERITY_ORDER = {"fatal": 0, "error": 1, "warning": 2, "ok": 3}
 
 _DATA_VERSION_TTL_SECONDS = 30.0
 _data_version_lock = threading.Lock()
-_data_version_cache: dict[str, tuple[float, str]] = {}
+_data_version_cache: dict[tuple[str, str], tuple[float, str]] = {}
 
 
 def forget_data_version() -> None:
-    """Clear the cached ``data_version`` value (for tests)."""
+    """Clear the cached ``data_version`` value (after manual refresh or in tests)."""
     with _data_version_lock:
         _data_version_cache.clear()
 
 
-def _conn_cache_key(conn) -> str:
+def _conn_cache_key(conn, schema: str | None = None) -> tuple[str, str]:
     info = getattr(conn, "info", None)
-    return str(getattr(info, "dsn", "") or "")
+    dsn = str(getattr(info, "dsn", "") or "")
+    if schema is not None:
+        return (dsn, schema)
+    if hasattr(conn, "schema"):
+        return (dsn, str(conn.schema or ""))
+    # Real Postgres connections sharing one DSN can point at different search_path
+    # schemas (e.g. disposable scratch schemas in tests). Reading the session GUC
+    # keeps schemas isolated without scanning supply_offers.
+    if hasattr(conn, "pgconn"):
+        row = conn.execute("SHOW search_path").fetchone()
+        if row is not None:
+            resolved = next(iter(row.values())) if isinstance(row, Mapping) else row[0]
+            return (dsn, str(resolved or ""))
+    return (dsn, "")
 
 
-def data_version(conn) -> str:
+def data_version(conn, *, schema: str | None = None) -> str:
     """Changes when supply data does, to a granularity the panel's caches can live with."""
 
-    cache_key = _conn_cache_key(conn)
+    cache_key = _conn_cache_key(conn, schema)
     now = time.monotonic()
     with _data_version_lock:
         cached = _data_version_cache.get(cache_key)
@@ -146,24 +159,59 @@ def _risks(assessed: Mapping[str, Any], insight: Mapping[str, Any]) -> list[str]
     return lines[:MAX_RISKS]
 
 
-def _insight_from_stored(stored: Mapping[str, Any]) -> dict[str, Any]:
-    """Shape a precomputed ``supply_part_insights`` row into the panel insight dict."""
+def _fresh_insight(conn, part_id: str, now: datetime) -> dict[str, Any] | None:
+    """The precomputed ``supply_part_insights`` payload when present and fresh, else None."""
 
+    row = conn.execute(
+        f"""
+        SELECT i.data
+        FROM supply_part_insights i
+        WHERE i.part_id = %s
+          AND i.computed_at >= %s
+          AND NOT {freshness.stale_sql("insight", "ARRAY[i.part_id]", "i")}
+        """,
+        (part_id, now - part_insights.RENEW_AFTER),
+    ).fetchone()
+    if row is None or row["data"] is None:
+        return None
+    return dict(row["data"])
+
+
+def _insight_from_stored(stored: Mapping[str, Any]) -> dict[str, Any]:
+    """Shape a precomputed ``supply_part_insights`` row to match ``insights.analyse()`` + lead fields."""
+
+    raw_anomalies = stored.get("anomalies")
+    raw_inputs = stored.get("inputs")
     return {
         "confidence": stored.get("confidence", insights.NONE),
         "trend": stored.get("trend"),
         "decrease_per_day": stored.get("decrease_per_day"),
         "days_to_zero": stored.get("days_to_zero"),
-        "days_to_zero_recent": stored.get("days_to_zero_recent"),
+        "days_to_threshold": stored.get("days_to_threshold"),
         "pace": stored.get("pace"),
+        "recent_decrease_per_day": stored.get("recent_decrease_per_day"),
+        "days_to_zero_recent": stored.get("days_to_zero_recent"),
         "beyond_year": bool(stored.get("beyond_year")),
         "restocks": stored.get("restocks", 0),
         "restock_interval_days": stored.get("restock_interval_days"),
         "restock_expected_in_days": stored.get("restock_expected_in_days"),
         "zero_share": stored.get("zero_share"),
+        "restock_latency_days": stored.get("restock_latency_days"),
         "volatility": stored.get("volatility"),
         "sources_change": stored.get("sources_change"),
         "concentration": stored.get("concentration"),
+        "anomalies": list(raw_anomalies) if isinstance(raw_anomalies, list) else [],
+        "seasonality": stored.get("seasonality"),
+        "inputs": (
+            dict(raw_inputs)
+            if isinstance(raw_inputs, Mapping)
+            else {
+                "points": len(stored.get("spark") or ()),
+                "span_days": 0,
+                "points_in_run": 0,
+                "current": stored.get("stock"),
+            }
+        ),
         "lead_gap_days": stored.get("lead_gap_days"),
         "lead_time_trend": stored.get("lead_time_trend"),
     }
@@ -181,7 +229,7 @@ def detail(conn, component: Mapping[str, Any], role: str | None, origin: str, no
     if not items:
         return None
     here = offers.get(part_id, [])
-    stored = part_insights.of_parts(conn, [part_id]).get(part_id)
+    stored = _fresh_insight(conn, part_id, now)
     if stored is not None:
         insight = _insight_from_stored(stored)
         outlook_label = outlook.LABELS.get(str(stored.get("outlook_band") or "unknown"), outlook.LABELS["unknown"])
