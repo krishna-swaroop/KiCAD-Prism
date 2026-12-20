@@ -35,6 +35,7 @@ from urllib.parse import quote, unquote, urlencode
 
 from jsonschema import Draft202012Validator
 
+from app.core import internal_caller
 from app.services.mcp.registry import IDEMPOTENCY_KEY, Tool
 
 logger = logging.getLogger(__name__)
@@ -256,6 +257,10 @@ async def _call_route(
         return {"type": "http.request", "body": payload, "more_body": False}
 
     messages: list[dict[str, Any]] = []
+    state: dict[str, Any] = {}
+    # The caller ``/mcp`` authenticated is trusted for this call, so the route
+    # does not resolve the same bearer a second time (``app.core.internal_caller``).
+    internal_caller.stamp(state, authorization)
 
     async def send(message: dict[str, Any]) -> None:
         messages.append(message)
@@ -273,7 +278,7 @@ async def _call_route(
         "headers": headers,
         "client": ("mcp", 0),
         "server": ("mcp", 443),
-        "state": {},
+        "state": state,
     }
     await app(scope, receive, send)
 

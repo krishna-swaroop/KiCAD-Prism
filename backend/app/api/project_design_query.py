@@ -106,6 +106,26 @@ class DesignNetOut(BaseModel):
     net: DesignNet
 
 
+class DesignComponentsOut(BaseModel):
+    revision: DesignRevisionOut
+    #: The components found, in the order asked.
+    components: List[DesignComponent]
+    #: The references asked for that the revision has no component for.
+    missing: List[str] = Field(default_factory=list)
+
+
+class DesignNetsOut(BaseModel):
+    revision: DesignRevisionOut
+    #: The nets found, in the order asked.
+    nets: List[DesignNet]
+    #: The names asked for that the revision has no net for.
+    missing: List[str] = Field(default_factory=list)
+
+
+#: One batch is at most this many lookups, so a request line and an answer stay small.
+MAX_BATCH = 100
+
+
 @router.get("/{project_id}/design/search", response_model=DesignSearchOut)
 async def search_design(
     project_id: str,
@@ -130,6 +150,29 @@ async def search_design(
     }
 
 
+@router.get("/{project_id}/design/components", response_model=DesignComponentsOut)
+async def get_design_components(
+    project_id: str,
+    response: Response,
+    references: List[str] = Query(..., min_length=1, max_length=MAX_BATCH),
+    revision: Optional[str] = Query(default=None),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Several components at once: the same answer as one lookup each, from one index read."""
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    commit = await _resolve(project, revision)
+    index, design_key = await asyncio.to_thread(design_index.load, project, commit)
+    asked = list(dict.fromkeys(references))
+    found = await asyncio.to_thread(lambda: [(ref, design_index.component(index, ref)) for ref in asked])
+    response.headers["Cache-Control"] = _cache_control(revision)
+    return {
+        "revision": _revision(commit, design_key),
+        "components": [item for _, item in found if item is not None],
+        "missing": [ref for ref, item in found if item is None],
+    }
+
+
 @router.get("/{project_id}/design/components/{ref}", response_model=DesignComponentOut)
 async def get_design_component(
     project_id: str,
@@ -148,6 +191,29 @@ async def get_design_component(
         raise NotFound("Component not found", code="component-not-found")
     response.headers["Cache-Control"] = _cache_control(revision)
     return {"revision": _revision(commit, design_key), "component": found}
+
+
+@router.get("/{project_id}/design/nets", response_model=DesignNetsOut)
+async def get_design_nets(
+    project_id: str,
+    response: Response,
+    names: List[str] = Query(..., min_length=1, max_length=MAX_BATCH),
+    revision: Optional[str] = Query(default=None),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Several nets at once: the same answer as one lookup each, from one index read."""
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    commit = await _resolve(project, revision)
+    index, design_key = await asyncio.to_thread(design_index.load, project, commit)
+    asked = list(dict.fromkeys(names))
+    found = await asyncio.to_thread(lambda: [(name, design_index.net(index, name)) for name in asked])
+    response.headers["Cache-Control"] = _cache_control(revision)
+    return {
+        "revision": _revision(commit, design_key),
+        "nets": [item for _, item in found if item is not None],
+        "missing": [name for name, item in found if item is None],
+    }
 
 
 @router.get("/{project_id}/design/nets/{name:path}", response_model=DesignNetOut)

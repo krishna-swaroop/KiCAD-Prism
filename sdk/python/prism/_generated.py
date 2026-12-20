@@ -415,11 +415,13 @@ class BomLineOut(TypedDict, total=True):
     references: list[str]
 
 
-class BomOut(TypedDict, total=True):
+class BomOut(TypedDict, total=False):
     columns: list[str]
     commit: str | None
     designKey: str
     lines: list[BomLineOut]
+    nextCursor: str | None
+    totalLines: int | None
 
 
 class BomRead(TypedDict, total=False):
@@ -1263,11 +1265,12 @@ class CommentView(TypedDict, total=False):
     updatedAt: str
 
 
-class CommentsListing(TypedDict, total=True):
+class CommentsListing(TypedDict, total=False):
     """A snapshot listing (canvas or one comparison pair)."""
     comments: list[CommentView]
     cursor: int
     meta: CommentsMetaView
+    nextCursor: str | None
 
 
 class CommentsMetaView(TypedDict, total=True):
@@ -2052,6 +2055,12 @@ class DesignComponentOut(TypedDict, total=True):
     revision: DesignRevisionOut
 
 
+class DesignComponentsOut(TypedDict, total=False):
+    components: list[DesignComponent]
+    missing: list[str]
+    revision: DesignRevisionOut
+
+
 class DesignNet(TypedDict, total=False):
     aliases: list[str]
     components: list[str]
@@ -2070,6 +2079,12 @@ class DesignNetPin(TypedDict, total=False):
     pin: str
     pinName: str
     reference: str
+
+
+class DesignNetsOut(TypedDict, total=False):
+    missing: list[str]
+    nets: list[DesignNet]
+    revision: DesignRevisionOut
 
 
 class DesignPinOut(TypedDict, total=False):
@@ -9185,13 +9200,13 @@ class GeneratedClient:
             query={"revision": revision},
         )
 
-    def get_comments(self, project_id: str, *, revision: str | None = None) -> CommentsListing:
+    def get_comments(self, project_id: str, *, revision: str | None = None, status: str | None = None, limit: int | None = None, cursor: str | None = None) -> CommentsListing:
         """List a project's comment threads"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/comments",
             path_params={"project_id": project_id},
-            query={"revision": revision},
+            query={"revision": revision, "status": status, "limit": limit, "cursor": cursor},
         )
 
     def get_comparison_comments(self, project_id: str, *, base: str, compare: str, domain: str | None = None) -> CommentsListing:
@@ -9302,6 +9317,15 @@ class GeneratedClient:
             query={"revision": revision},
         )
 
+    def get_design_components(self, project_id: str, *, references: list[str], revision: str | None = None) -> DesignComponentsOut:
+        """Get Design Components"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/components",
+            path_params={"project_id": project_id},
+            query={"references": references, "revision": revision},
+        )
+
     def get_design_net(self, project_id: str, name: str, *, revision: str | None = None) -> DesignNetOut:
         """Get Design Net"""
         return self._request(
@@ -9309,6 +9333,15 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/nets/{name}",
             path_params={"project_id": project_id, "name": name},
             query={"revision": revision},
+        )
+
+    def get_design_nets(self, project_id: str, *, names: list[str], revision: str | None = None) -> DesignNetsOut:
+        """Get Design Nets"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/nets",
+            path_params={"project_id": project_id},
+            query={"names": names, "revision": revision},
         )
 
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:
@@ -9590,13 +9623,13 @@ class GeneratedClient:
             query={"commit": commit},
         )
 
-    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all') -> BomOut:
+    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all', limit: int | None = None, cursor: str | None = None) -> BomOut:
         """Get Project Bom"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/bom",
             path_params={"project_id": project_id},
-            query={"commit": commit, "assembly": assembly},
+            query={"commit": commit, "assembly": assembly, "limit": limit, "cursor": cursor},
         )
 
     def get_project_branches(self, project_id: str) -> ProjectBranches:

@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core import policy
 from app.core.errors import Invalid
 from app.services.mcp import invoke, registry
 from app.services.workspace_connection import connect
@@ -157,14 +158,43 @@ def tools_for_ui() -> list[dict[str, str]]:
     return [{"name": tool.name, "title": tool.title} for tool in registry.tools()]
 
 
-def visible_definitions(app: Any, value: McpGovernance) -> list[dict[str, Any]]:
-    """The ``tools/list`` entries the policy still offers."""
+def callable_by(tool: registry.Tool, caller: Any) -> bool:
+    """Whether listing ``tool`` to ``caller`` is useful: it can call it, or consent could let it.
+
+    A read tool, or a write the caller's grants and role already allow, is
+    listed. So is a write an MCP client lacks only the scope for: that client
+    learns it must ask for the scope by calling the tool and getting the 403
+    challenge (ADR D14), and it can only call a tool it was listed. Everything
+    else can never succeed for this caller, whatever it consents to, so it is
+    left out: a role the action refuses, a person-only action, and a token
+    (a personal access token, an agent) that cannot be asked for more.
+    """
+
+    action = tool.action
+    if action is None:
+        return True
+    if caller.role not in policy.RULES[action].roles:
+        return False
+    if policy.refusal(caller, action) is None:
+        return True
+    return policy.scope_challenge(caller, action) is not None
+
+
+def visible_definitions(
+    app: Any, value: McpGovernance, caller: Any | None = None
+) -> list[dict[str, Any]]:
+    """The ``tools/list`` entries the policy still offers, and ``caller`` can use.
+
+    ``caller`` is the authenticated client; without it nothing is left out for
+    want of a grant. A hidden tool stays callable exactly as before: listing is
+    a courtesy, and ``tools/call`` still decides.
+    """
 
     disabled = set(value.disabled_tools)
     return [
         registry.tool_definition(tool, app)
         for tool in registry.tools()
-        if tool.name not in disabled
+        if tool.name not in disabled and (caller is None or callable_by(tool, caller))
     ]
 
 
@@ -226,6 +256,7 @@ def filter_search_projects(value: McpGovernance, result: dict[str, Any]) -> None
 
 __all__ = [
     "McpGovernance",
+    "callable_by",
     "current",
     "filter_search_projects",
     "invalidate",

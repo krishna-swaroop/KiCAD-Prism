@@ -66,6 +66,8 @@ TOOL_ORDER = [
     "find_in_design",
     "get_component",
     "get_net",
+    "get_components",
+    "get_nets",
     "get_bom",
     "get_comparison_review",
     "get_job",
@@ -341,7 +343,17 @@ class McpServerTests(unittest.TestCase):
         second = self.mcp({"jsonrpc": "2.0", "id": 6, "method": "tools/list"}, headers=self.headers)
         self.assertEqual(first["result"], second["result"])
 
-        listed = first["result"]["tools"]
+        # A personal access token cannot be asked for more, so a write its scopes
+        # lack is not listed (test_mcp_efficiency covers the listing rules).
+        self.assertEqual(
+            [tool["name"] for tool in first["result"]["tools"]],
+            [name for name in TOOL_ORDER if registry.tool_named(name).action is None],
+        )
+        email = f"{unique('mcp')}@example.test"
+        access_service.upsert_user(email=email, name="writer")
+        access_service.upsert_user_role(email, "admin", updated_by=email)
+        _, writer = personal_tokens.create(email, "mcp tests", ["api:write"], 30)
+        listed = self.mcp({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}, token=writer)["result"]["tools"]
         self.assertEqual([tool["name"] for tool in listed], TOOL_ORDER)
         for tool in listed:
             with self.subTest(tool=tool["name"]):

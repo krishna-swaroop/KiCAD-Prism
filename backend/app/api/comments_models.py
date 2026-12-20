@@ -188,7 +188,10 @@ class CommentsListing(_CommentModel):
 
     meta: CommentsMetaView
     comments: List[CommentView]
+    #: The change-feed position this listing is current to (not a page cursor).
     cursor: int
+    #: With ``limit``: send it back as ``cursor`` for the next page; absent on the last one.
+    nextCursor: Optional[str] = None
 
 
 class CommentThreadView(_CommentModel):

@@ -284,8 +284,49 @@ def output_schema(route_schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+#: JSON Schema keywords whose value is one subschema, a list of them, or a map
+#: from a name to one. ``slim_schema`` follows these and nothing else, so a
+#: property that is *named* ``title`` or a ``default`` value that has a ``title``
+#: key is never mistaken for an annotation.
+_SUBSCHEMA = frozenset({"items", "additionalProperties", "contains", "not", "if", "then", "else", "propertyNames"})
+_SUBSCHEMA_LIST = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
+_SUBSCHEMA_MAP = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+#: Annotations: they describe a value and never decide whether one is valid.
+_ANNOTATIONS = frozenset({"title", "description", "examples"})
+
+
+def slim_schema(node: Any) -> Any:
+    """``node`` without ``title``, ``description`` and ``examples`` anywhere in it.
+
+    A JSON Schema validates the same without them, so a client's check of
+    ``structuredContent`` is unchanged. They are most of an ``outputSchema``'s
+    text on the wire (every pydantic field carries a ``title``), and the model
+    reads the tool's own description, not its result's.
+    """
+
+    if isinstance(node, list):
+        return [slim_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    slim: dict[str, Any] = {}
+    for key, value in node.items():
+        if key in _ANNOTATIONS and not isinstance(value, dict):
+            continue
+        if key in _SUBSCHEMA_MAP and isinstance(value, dict):
+            slim[key] = {name: slim_schema(child) for name, child in value.items()}
+        elif key in _SUBSCHEMA or key in _SUBSCHEMA_LIST:
+            slim[key] = slim_schema(value)
+        else:
+            slim[key] = value
+    return slim
+
+
 def tool_definition(tool: Tool, app: Any | None = None) -> dict[str, Any]:
-    """The MCP ``tools/list`` entry for ``tool``."""
+    """The MCP ``tools/list`` entry for ``tool``.
+
+    ``inputSchema`` is exact: a model fills it in. ``outputSchema`` is slimmed
+    (``slim_schema``): it is only ever validated against.
+    """
 
     definition: dict[str, Any] = {
         "name": tool.name,
@@ -298,7 +339,7 @@ def tool_definition(tool: Tool, app: Any | None = None) -> dict[str, Any]:
     if output_schema is None and app is not None:
         output_schema = response_schema(app, tool.route)
     if output_schema is not None:
-        definition["outputSchema"] = output_schema
+        definition["outputSchema"] = slim_schema(output_schema)
     return definition
 
 
@@ -316,6 +357,7 @@ __all__ = [
     "presenter",
     "register",
     "response_schema",
+    "slim_schema",
     "tool_definition",
     "tool_definitions",
     "tool_named",

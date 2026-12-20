@@ -60,6 +60,8 @@ A client signed in with OAuth starts with read access (`api:read`) only. The fir
 
 A client using a personal access token isn't asked. A write its token can't make fails with the code `insufficient-scope`, naming the scope it lacks.
 
+The tool list shows what a client can use. A write the client's role or token can never make isn't listed, and a client signed in with OAuth still sees the writes it can ask consent for, so it can ask.
+
 ## Read tools
 
 These tools change nothing in Prism.
@@ -73,11 +75,13 @@ These tools change nothing in Prism.
 | `find_in_design` | components and nets at a revision matching a reference, value, field or name |
 | `get_component` | one component at a revision: value, footprint, sheet, assembly state, fields, and pins with their nets |
 | `get_net` | one net at a revision: pins, connected components, class and aliases |
-| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only |
+| `get_components` | up to 100 components at a revision in one call, each as `get_component` returns it, plus the references with no component |
+| `get_nets` | up to 100 nets at a revision in one call, each as `get_net` returns it, plus the names with no net |
+| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only, 50 lines to a page (`limit`, then `cursor` from `nextCursor`) |
 | `get_comparison_review` | the review groups of a finished comparison for the schematic or the PCB |
 | `get_job` | a job's status, stage and message |
-| `list_comments` | a project's comment threads, optionally only open or resolved ones |
-| `search_catalog` | catalog components matching a part number, manufacturer or description |
+| `list_comments` | a project's comment threads, optionally only open or resolved ones, 20 to a page (`limit`, then `cursor` from `nextCursor`) |
+| `search_catalog` | catalog components matching a part number, manufacturer or description, 10 to a page (`limit`, `page`) |
 | `get_catalog_component` | one catalog component with its assets, workflow stage and release state |
 | `list_catalog_fields` | the catalog's metadata fields, including custom ones |
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |
