@@ -651,6 +651,85 @@ def _presence_lookup_indexes(conn: Any) -> None:
     )
 
 
+def _perf_indexes(conn: Any) -> None:
+    """Catalog and supply lookup indexes, and drop unbounded search_document B-trees.
+
+    Supply indexes live here rather than in frozen steps 17/20 and guard each
+    table with ``to_regclass`` so catalog-only test schemas without supply
+    tables migrate cleanly.
+    """
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_asset_validation_runs_rev_asset "
+        "ON asset_validation_runs(revision_id, asset_id, finished_at DESC, created_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_components_current_rev "
+        "ON components(current_revision_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_components_released_rev "
+        "ON components(released_revision_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_oauth_revoked_tokens_exp "
+        "ON oauth_revoked_tokens(exp)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_tokens_expires "
+        "ON agent_tokens(expires_at)"
+    )
+    # Drop hazardous B-tree indexes on unbounded search_document text (which
+    # fail with 8191-byte row limits on large documents and cannot serve
+    # leading-wildcard searches; pg_trgm GIN indexes serve search instead).
+    conn.execute("DROP INDEX IF EXISTS idx_revisions_search")
+    conn.execute("DROP INDEX IF EXISTS idx_revisions_search_lower")
+    conn.execute("DROP INDEX IF EXISTS idx_component_heads_search_lower")
+    conn.execute("DROP INDEX IF EXISTS idx_remote_component_heads_search_lower")
+
+    # Supply indexes guarded by table existence via to_regclass.
+    supply_indexes = (
+        (
+            "supply_offers",
+            "CREATE INDEX IF NOT EXISTS idx_supply_offers_fetched_at "
+            "ON supply_offers(fetched_at)",
+        ),
+        (
+            "supply_dirty",
+            "CREATE INDEX IF NOT EXISTS idx_supply_dirty_kind_xid "
+            "ON supply_dirty(kind, xid)",
+        ),
+        (
+            "supply_project_rollups",
+            "CREATE INDEX IF NOT EXISTS idx_supply_project_rollups_part_ids "
+            "ON supply_project_rollups USING GIN (part_ids)",
+        ),
+        (
+            "supply_part_tiers",
+            "CREATE INDEX IF NOT EXISTS idx_supply_part_tiers_reasons "
+            "ON supply_part_tiers USING GIN (reasons)",
+        ),
+        (
+            "supply_part_insights",
+            "CREATE INDEX IF NOT EXISTS idx_supply_part_insights_outlook_band "
+            "ON supply_part_insights((data->>'outlook_band'))",
+        ),
+        (
+            "supply_samples_daily",
+            "CREATE INDEX IF NOT EXISTS idx_supply_samples_daily_day "
+            "ON supply_samples_daily(day)",
+        ),
+        (
+            "supply_call_counts",
+            "CREATE INDEX IF NOT EXISTS idx_supply_call_counts_day "
+            "ON supply_call_counts(day)",
+        ),
+    )
+    for table, ddl in supply_indexes:
+        present = conn.execute("SELECT to_regclass(%s) AS relation", (table,)).fetchone()
+        if present and present["relation"]:
+            conn.execute(ddl)
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -676,6 +755,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (21, "component_parts_reviewed_against", _component_parts_reviewed_against),
     (22, "supply_catalogue_failure", _supply_catalogue_failure),
     (23, "presence_lookup_indexes", _presence_lookup_indexes),
+    (24, "perf_indexes", _perf_indexes),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

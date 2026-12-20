@@ -19,14 +19,20 @@ from app.services import comment_live_events, comment_social
 from app.services.comments_store_schema import create_base_tables
 from app.services.schema_ledger import Ledger, Step
 from app.services.trackers import attachment_links
-from app.services.trackers.inbox_store import apply_schema as apply_inbox_schema
+from app.services.trackers.inbox_store import (
+    apply_perf_indexes as apply_inbox_perf_indexes,
+    apply_schema as apply_inbox_schema,
+)
 from app.services.trackers.migrations import (
     cascade_comments_tracker_fks,
     migrate_comments_tracked_links,
     migrate_tracked_threads_container_path,
     migrate_tracked_threads_external_number,
 )
-from app.services.trackers.op_store import apply_schema as apply_op_schema
+from app.services.trackers.op_store import (
+    apply_perf_indexes as apply_op_perf_indexes,
+    apply_schema as apply_op_schema,
+)
 from app.services.trackers.projection_events import apply_schema as apply_tracker_projection_events
 
 
@@ -262,6 +268,28 @@ def _m101_remote_hint_issue_number(conn) -> None:
     conn.execute("ALTER TABLE remote_hints ADD COLUMN IF NOT EXISTS external_number TEXT")
 
 
+def _m102_perf_indexes(conn) -> None:
+    """Partial edit-lookup index, FK lookup indexes, and active tracker queue indexes."""
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_comment_revisions_edits
+            ON comment_revisions(project_id, target_id, created_at DESC)
+            WHERE change_kind = 'edit' AND content IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_comment_replies_comment_id
+            ON comment_replies(comment_id);
+        CREATE INDEX IF NOT EXISTS idx_comment_attachments_comment_id
+            ON comment_attachments(comment_id);
+        CREATE INDEX IF NOT EXISTS idx_comment_attachments_reply_id
+            ON comment_attachments(reply_id);
+        CREATE INDEX IF NOT EXISTS idx_comment_anchor_bindings_comment_id
+            ON comment_anchor_bindings(comment_id);
+        """,
+        prepare=False,
+    )
+    apply_op_perf_indexes(conn)
+    apply_inbox_perf_indexes(conn)
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (0, "base_tables", create_base_tables),
     (1, "identity_revisions_tombstones", _m001_identity_revisions_tombstones),
@@ -283,6 +311,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (16, "actor_columns", _m016_actor_columns),
     (100, "anchor_design_key", _m100_anchor_design_key),
     (101, "remote_hint_issue_number", _m101_remote_hint_issue_number),
+    (102, "perf_indexes", _m102_perf_indexes),
 ]
 
 

@@ -22,6 +22,19 @@ class StaleHintFence(RuntimeError):
     """Caller fence no longer owns the hint or checkpoint."""
 
 
+def apply_perf_indexes(conn: Any) -> None:
+    """Create partial active pending index on ``remote_hints``."""
+
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS remote_hints_pending_active
+            ON remote_hints(received_at, id)
+            WHERE state = 'pending';
+        """,
+        prepare=False,
+    )
+
+
 def apply_schema(conn: Any) -> None:
     """Create inbox and checkpoint tables if missing. Restart-safe."""
 
@@ -75,6 +88,7 @@ def apply_schema(conn: Any) -> None:
         """,
         prepare=False,
     )
+    apply_perf_indexes(conn)
 
 
 class InboxStore:

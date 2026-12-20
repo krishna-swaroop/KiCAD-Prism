@@ -9,8 +9,24 @@ from app.services.catalog.postgres_runtime import PostgresCatalogRuntime
 
 logger = logging.getLogger(__name__)
 
-POSTGRES_SEARCH_VERSION = "catalog-search-v3"
+POSTGRES_SEARCH_VERSION = "catalog-search-v4"
 POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v6"
+
+
+def _trgm_opclass(conn) -> str:
+    """Resolve the schema-qualified ``gin_trgm_ops`` operator class name."""
+    row = conn.execute(
+        """
+        SELECT n.nspname
+        FROM pg_extension e
+        JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'pg_trgm'
+        """
+    ).fetchone()
+    if not row or not row["nspname"]:
+        return "gin_trgm_ops"
+    schema = str(row["nspname"]).replace('"', '""')
+    return f'"{schema}".gin_trgm_ops'
 
 
 def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
@@ -30,45 +46,101 @@ def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
             conn.commit()
             return
         try:
-            conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+            opclass = _trgm_opclass(conn)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_revisions_search_trgm "
-                "ON component_revisions USING GIN (lower(search_document) gin_trgm_ops)"
+                f"ON component_revisions USING GIN (lower(search_document) {opclass})"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_revisions_mpn_trgm "
-                "ON component_revisions USING GIN (lower(mpn) gin_trgm_ops)"
+                f"ON component_revisions USING GIN (lower(mpn) {opclass})"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_revisions_created_by_trgm "
+                f"ON component_revisions USING GIN (lower(created_by) {opclass})"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_remote_heads_search_trgm "
                 "ON remote_component_heads USING GIN "
-                "(lower(search_document) gin_trgm_ops)"
+                f"(lower(search_document) {opclass})"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_remote_heads_mpn_trgm "
-                "ON remote_component_heads USING GIN (lower(mpn) gin_trgm_ops)"
+                f"ON remote_component_heads USING GIN (lower(mpn) {opclass})"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_remote_heads_name_trgm "
+                f"ON remote_component_heads USING GIN (lower(name) {opclass})"
             )
             # The asset link picker searches with leading wildcards, which no
             # btree index can serve, so without these it sequentially scans
             # every asset on each keystroke.
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_assets_name_trgm "
-                "ON assets USING GIN (lower(name) gin_trgm_ops)"
+                f"ON assets USING GIN (lower(name) {opclass})"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_assets_target_name_trgm "
-                "ON assets USING GIN (lower(target_name) gin_trgm_ops)"
+                f"ON assets USING GIN (lower(target_name) {opclass})"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_assets_target_library_trgm "
-                "ON assets USING GIN (lower(target_library) gin_trgm_ops)"
+                f"ON assets USING GIN (lower(target_library) {opclass})"
             )
+            # Supply and inventory tables search with ILIKE / LIKE on the raw
+            # columns; pg_trgm matches ILIKE natively on raw columns (wrapping
+            # in lower() would cause the planner to skip the index for ILIKE).
+            optional_trgm_indexes = (
+                (
+                    "supply_parts",
+                    "CREATE INDEX IF NOT EXISTS idx_supply_parts_mpn_trgm "
+                    f"ON supply_parts USING GIN (mpn {opclass})",
+                ),
+                (
+                    "supply_parts",
+                    "CREATE INDEX IF NOT EXISTS idx_supply_parts_match_key_trgm "
+                    f"ON supply_parts USING GIN (match_key {opclass})",
+                ),
+                (
+                    "supply_manufacturers",
+                    "CREATE INDEX IF NOT EXISTS idx_supply_manufacturers_name_trgm "
+                    f"ON supply_manufacturers USING GIN (name {opclass})",
+                ),
+                (
+                    "supply_part_numbers",
+                    "CREATE INDEX IF NOT EXISTS idx_supply_part_numbers_mpn_trgm "
+                    f"ON supply_part_numbers USING GIN (mpn {opclass})",
+                ),
+                (
+                    "supply_listings",
+                    "CREATE INDEX IF NOT EXISTS idx_supply_listings_sku_trgm "
+                    f"ON supply_listings USING GIN (sku {opclass})",
+                ),
+                (
+                    "inventory_unmatched",
+                    "CREATE INDEX IF NOT EXISTS idx_inventory_unmatched_mpn_trgm "
+                    f"ON inventory_unmatched USING GIN (mpn {opclass})",
+                ),
+            )
+            analyzed_optional: set[str] = set()
+            for table, ddl in optional_trgm_indexes:
+                present = conn.execute(
+                    "SELECT to_regclass(%s) AS relation", (table,)
+                ).fetchone()
+                if present and present["relation"]:
+                    conn.execute(ddl)
+                    analyzed_optional.add(table)
             # A new index is invisible to the planner until the table has
             # statistics that justify it: measured on ~17k assets, the search
             # kept seq scanning until this ran, then dropped from 27ms to
             # under 1ms. Waiting for autovacuum would leave every deploy slow
             # for as long as that takes to come around.
             conn.execute("ANALYZE assets")
+            conn.execute("ANALYZE component_revisions")
+            conn.execute("ANALYZE remote_component_heads")
+            for table in sorted(analyzed_optional):
+                conn.execute(f"ANALYZE {table}")
             conn.execute(
                 """
                     INSERT INTO catalog_meta (key, value) VALUES (%s, %s)
@@ -83,17 +155,24 @@ def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
                 exc,
             )
             conn.rollback()
+            # Rolling back the aborted transaction also reverts the session's
+            # uncommitted SET search_path from PostgresCatalogRuntime.connect().
+            conn.execute("SET search_path TO catalog, public")
             conn.execute(
                 "SELECT pg_advisory_xact_lock(hashtext(%s))",
                 ("prism-component-catalog-search",),
             ).fetchone()
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_revisions_search_lower "
-                "ON component_revisions(lower(search_document))"
-            )
-            conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_revisions_mpn_lower "
                 "ON component_revisions(lower(mpn))"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_revisions_created_by_lower "
+                "ON component_revisions(lower(created_by))"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_remote_heads_name_lower "
+                "ON remote_component_heads(lower(name))"
             )
             conn.execute(
                 """

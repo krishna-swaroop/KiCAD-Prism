@@ -9,8 +9,8 @@ from __future__ import annotations
 from app.services.catalog.postgres_runtime import CatalogPostgresConnection
 
 
-POSTGRES_HEAD_PROJECTION_VERSION = "catalog-component-heads-v6"
-POSTGRES_REMOTE_HEAD_PROJECTION_VERSION = "catalog-remote-heads-v5"
+POSTGRES_HEAD_PROJECTION_VERSION = "catalog-component-heads-v7"
+POSTGRES_REMOTE_HEAD_PROJECTION_VERSION = "catalog-remote-heads-v6"
 
 
 def ensure_component_heads_projection(conn: CatalogPostgresConnection) -> None:
@@ -90,10 +90,7 @@ def ensure_component_heads_projection(conn: CatalogPostgresConnection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_component_heads_category "
         "ON component_heads(category, updated_at DESC)"
     )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_component_heads_search_lower "
-        "ON component_heads(lower(search_document))"
-    )
+    conn.execute("DROP INDEX IF EXISTS idx_component_heads_search_lower")
     conn.execute(
         """
             CREATE OR REPLACE FUNCTION prism_refresh_component_head(target_component_id TEXT)
@@ -101,8 +98,9 @@ def ensure_component_heads_projection(conn: CatalogPostgresConnection) -> None:
             LANGUAGE plpgsql
             SET search_path = catalog, public
             AS $$
+            DECLARE
+                upserted_rows INTEGER := 0;
             BEGIN
-                DELETE FROM component_heads WHERE component_id = target_component_id;
                 INSERT INTO component_heads (
                     component_id, revision_id, slug, source, is_active, identity_kind, stock_known,
                     stock_quantity, stock_uom,
@@ -171,7 +169,66 @@ def ensure_component_heads_projection(conn: CatalogPostgresConnection) -> None:
                     FROM inventory_levels loc
                     WHERE loc.component_id = component.id
                 ) inventory_all ON true
-                WHERE component.id = target_component_id AND component.current_revision_id <> '';
+                WHERE component.id = target_component_id AND component.current_revision_id <> ''
+                ON CONFLICT (component_id) DO UPDATE SET
+                    revision_id = EXCLUDED.revision_id,
+                    slug = EXCLUDED.slug,
+                    source = EXCLUDED.source,
+                    is_active = EXCLUDED.is_active,
+                    identity_kind = EXCLUDED.identity_kind,
+                    stock_known = EXCLUDED.stock_known,
+                    stock_quantity = EXCLUDED.stock_quantity,
+                    stock_uom = EXCLUDED.stock_uom,
+                    inventory_status = EXCLUDED.inventory_status,
+                    version = EXCLUDED.version,
+                    workflow_stage = EXCLUDED.workflow_stage,
+                    name = EXCLUDED.name,
+                    value = EXCLUDED.value,
+                    description = EXCLUDED.description,
+                    datasheet_url = EXCLUDED.datasheet_url,
+                    manufacturer = EXCLUDED.manufacturer,
+                    mpn = EXCLUDED.mpn,
+                    category = EXCLUDED.category,
+                    package_name = EXCLUDED.package_name,
+                    vendor = EXCLUDED.vendor,
+                    vendor_part_number = EXCLUDED.vendor_part_number,
+                    mass_g = EXCLUDED.mass_g,
+                    rqjc_c_w = EXCLUDED.rqjc_c_w,
+                    rqjc_top_c_w = EXCLUDED.rqjc_top_c_w,
+                    temp_max_c = EXCLUDED.temp_max_c,
+                    temp_min_c = EXCLUDED.temp_min_c,
+                    power_dissipation_w = EXCLUDED.power_dissipation_w,
+                    rate = EXCLUDED.rate,
+                    sap_code = EXCLUDED.sap_code,
+                    summary = EXCLUDED.summary,
+                    extra_fields = EXCLUDED.extra_fields,
+                    search_document = EXCLUDED.search_document,
+                    created_by = EXCLUDED.created_by,
+                    revision_created_at = EXCLUDED.revision_created_at,
+                    updated_at = EXCLUDED.updated_at,
+                    has_symbol = EXCLUDED.has_symbol,
+                    has_footprint = EXCLUDED.has_footprint,
+                    symbol_library = EXCLUDED.symbol_library,
+                    symbol_name = EXCLUDED.symbol_name,
+                    footprint_library = EXCLUDED.footprint_library,
+                    footprint_name = EXCLUDED.footprint_name,
+                    default_representation_id = EXCLUDED.default_representation_id,
+                    representation_count = EXCLUDED.representation_count,
+                    symbol_variant_count = EXCLUDED.symbol_variant_count,
+                    footprint_variant_count = EXCLUDED.footprint_variant_count,
+                    inventory_sources = EXCLUDED.inventory_sources
+                WHERE component_heads IS DISTINCT FROM EXCLUDED;
+                GET DIAGNOSTICS upserted_rows = ROW_COUNT;
+                IF upserted_rows = 0 AND NOT EXISTS (
+                    SELECT 1
+                    FROM components component
+                    JOIN component_revisions revision
+                      ON revision.id = component.current_revision_id
+                    WHERE component.id = target_component_id
+                      AND component.current_revision_id <> ''
+                ) THEN
+                    DELETE FROM component_heads WHERE component_id = target_component_id;
+                END IF;
             END;
             $$
             """
@@ -308,9 +365,9 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
         "CREATE INDEX IF NOT EXISTS idx_remote_component_heads_category "
         "ON remote_component_heads(category, updated_at DESC)"
     )
+    conn.execute("DROP INDEX IF EXISTS idx_remote_component_heads_search_lower")
     conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_remote_component_heads_search_lower "
-        "ON remote_component_heads(lower(search_document))"
+        "CREATE SEQUENCE IF NOT EXISTS catalog.remote_component_heads_version_seq"
     )
     conn.execute(
         """
@@ -321,9 +378,10 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
             LANGUAGE plpgsql
             SET search_path = catalog, public
             AS $$
+            DECLARE
+                upserted_rows INTEGER := 0;
+                deleted_rows INTEGER := 0;
             BEGIN
-                DELETE FROM remote_component_heads
-                WHERE component_id = target_component_id;
                 INSERT INTO remote_component_heads (
                     component_id, revision_id, slug, source, is_active, identity_kind, stock_known,
                     stock_quantity, stock_uom, inventory_status, version,
@@ -423,13 +481,63 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
                 WHERE component.id = target_component_id
                   AND component.is_active = 1
                   AND component.released_revision_id <> ''
-                  AND revision.release_status = 'released';
-                INSERT INTO catalog_meta(key, value)
-                VALUES (
-                    'remote_component_heads_version',
-                    EXTRACT(EPOCH FROM clock_timestamp())::text
-                )
-                ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value;
+                  AND revision.release_status = 'released'
+                ON CONFLICT (component_id) DO UPDATE SET
+                    revision_id = EXCLUDED.revision_id,
+                    slug = EXCLUDED.slug,
+                    source = EXCLUDED.source,
+                    is_active = EXCLUDED.is_active,
+                    identity_kind = EXCLUDED.identity_kind,
+                    stock_known = EXCLUDED.stock_known,
+                    stock_quantity = EXCLUDED.stock_quantity,
+                    stock_uom = EXCLUDED.stock_uom,
+                    inventory_status = EXCLUDED.inventory_status,
+                    version = EXCLUDED.version,
+                    name = EXCLUDED.name,
+                    description = EXCLUDED.description,
+                    datasheet_url = EXCLUDED.datasheet_url,
+                    manufacturer = EXCLUDED.manufacturer,
+                    mpn = EXCLUDED.mpn,
+                    category = EXCLUDED.category,
+                    package_name = EXCLUDED.package_name,
+                    summary = EXCLUDED.summary,
+                    extra_fields = EXCLUDED.extra_fields,
+                    search_document = EXCLUDED.search_document,
+                    updated_at = EXCLUDED.updated_at,
+                    has_symbol = EXCLUDED.has_symbol,
+                    has_footprint = EXCLUDED.has_footprint,
+                    symbol_library = EXCLUDED.symbol_library,
+                    symbol_name = EXCLUDED.symbol_name,
+                    symbol_preview_id = EXCLUDED.symbol_preview_id,
+                    footprint_preview_id = EXCLUDED.footprint_preview_id,
+                    footprint_library = EXCLUDED.footprint_library,
+                    footprint_name = EXCLUDED.footprint_name,
+                    default_representation_id = EXCLUDED.default_representation_id,
+                    representation_count = EXCLUDED.representation_count,
+                    symbol_variant_count = EXCLUDED.symbol_variant_count,
+                    footprint_variant_count = EXCLUDED.footprint_variant_count,
+                    inventory_sources = EXCLUDED.inventory_sources
+                WHERE remote_component_heads IS DISTINCT FROM EXCLUDED;
+                GET DIAGNOSTICS upserted_rows = ROW_COUNT;
+                IF upserted_rows > 0 THEN
+                    PERFORM nextval('catalog.remote_component_heads_version_seq');
+                ELSIF NOT EXISTS (
+                    SELECT 1
+                    FROM components component
+                    JOIN component_revisions revision
+                      ON revision.id = component.released_revision_id
+                    WHERE component.id = target_component_id
+                      AND component.is_active = 1
+                      AND component.released_revision_id <> ''
+                      AND revision.release_status = 'released'
+                ) THEN
+                    DELETE FROM remote_component_heads
+                    WHERE component_id = target_component_id;
+                    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
+                    IF deleted_rows > 0 THEN
+                        PERFORM nextval('catalog.remote_component_heads_version_seq');
+                    END IF;
+                END IF;
             END;
             $$
             """
@@ -513,6 +621,20 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
         )
     conn.execute(
         "SELECT catalog.prism_refresh_remote_component_head(id) FROM components"
+    )
+    # Ensure an upgraded catalog that already held unchanged remote heads
+    # advances the lock-free version sequence once so readers observe a
+    # non-zero sequence version immediately.
+    conn.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM remote_component_heads LIMIT 1)
+               AND pg_sequence_last_value(to_regclass('catalog.remote_component_heads_version_seq')) IS NULL THEN
+                PERFORM nextval('catalog.remote_component_heads_version_seq');
+            END IF;
+        END $$
+        """
     )
     conn.execute(
         """
