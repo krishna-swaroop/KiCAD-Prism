@@ -94,7 +94,7 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertNotIn("NC_U1_5", {net["name"] for net in result["nets"]})
         sig_a = _net(result, "SIG_A")
         self.assertEqual([(p["reference"], p["pin"], p["pinType"]) for p in sig_a["pins"]],
-                         [("Q1", "1", "PASSIVE"), ("R1", "1", "PASSIVE"), ("U1", "3", "OUTPUT")])
+                         [("U1", "3", "OUTPUT"), ("Q1", "1", "PASSIVE"), ("R1", "1", "PASSIVE")])  # the start part first
         self.assertEqual(sig_a["pinCount"], 3)
         self.assertFalse(result["truncated"])
         self.assertEqual(
@@ -260,6 +260,49 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertEqual(one["boundaryPorts"][0]["distance"], 1)
         # Boundary nets are not cut by their rank among all nets: ports come from every net.
         self.assertEqual([port["net"] for port in one["boundaryPorts"]][:3], ["OUT1", "OUT2", "OUT3"])
+
+    def test_the_net_budget_has_a_floor_for_the_start_parts_own_nets(self) -> None:
+        index = _fan_out(130)
+        for depth, split in ((1, {0: 12, 1: 12}), (2, {0: 12, 1: 6, 2: 6})):
+            nets = nbr.neighborhood(index, "UBIG", depth=depth)["nets"]
+            counts = {distance: sum(1 for net in nets if net["distance"] == distance) for distance in split}
+            self.assertEqual(counts, split)
+            self.assertEqual(len(nets), nbr.MAX_NETS)
+        # Under the cap nothing is cut.
+        small = nbr.neighborhood(_fan_out(5), "UBIG", depth=1)
+        self.assertEqual(len(small["nets"]), 10)
+        self.assertFalse(small["truncated"] and len(small["nets"]) < 10)
+
+    def test_a_listed_boundary_net_has_its_port_row(self) -> None:
+        index = _fan_out(130)
+        for depth in (1, 2):
+            result = nbr.neighborhood(index, "UBIG", depth=depth)
+            port_nets = {port["net"] for port in result["boundaryPorts"]}
+            listed = [net["name"] for net in result["nets"] if net["boundary"]]
+            self.assertTrue(listed)
+            self.assertTrue(set(listed) <= port_nets, f"depth {depth}")
+            self.assertEqual(len(result["boundaryPorts"]), nbr.MAX_PORTS)
+        # Listed boundary nets come first even when other boundary nets are nearer or sort earlier.
+        index = _fan_out(30)
+        listed_first = nbr.neighborhood(index, "UBIG", depth=1)
+        names = [port["net"] for port in listed_first["boundaryPorts"]]
+        shown = {net["name"] for net in listed_first["nets"] if net["boundary"]}
+        self.assertEqual(set(names[: len(shown)]), shown)
+
+    def test_the_start_parts_pins_are_never_cut_from_a_crowded_net(self) -> None:
+        components = [{"componentUid": "cmp:u1", "reference": "U1", "value": "", "footprint": ""}]
+        terminals = [{"componentUid": "cmp:u1", "reference": "U1", "pin": "7", "pinType": "OUTPUT",
+                      "netUid": "net:BUS", "netName": "BUS"}]
+        for number in range(1, 9):  # C1..C8 sort before U1
+            components.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "value": "", "footprint": ""})
+            terminals.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "pin": "1",
+                              "pinType": "PASSIVE", "netUid": "net:BUS", "netName": "BUS"})
+        index = {"components": components, "nets": [{"netUid": "net:BUS", "name": "BUS", "netClass": ""}], "terminals": terminals}
+        bus = _net(nbr.neighborhood(index, "U1", depth=1), "BUS")
+        self.assertEqual(bus["pinCount"], 9)
+        self.assertEqual(len(bus["pins"]), nbr.MAX_PINS_PER_NET)
+        self.assertEqual(bus["pins"][0]["reference"], "U1")
+        self.assertEqual([pin["reference"] for pin in bus["pins"][1:]], ["C1", "C2", "C3", "C4"])
 
     def test_single_pin_nets_are_floating_pins_and_do_not_use_the_net_cap(self) -> None:
         index = _fan_out(3)
@@ -531,6 +574,26 @@ class LargePartTests(_RouteBase):
             self.assertLess(len(invoke.text_block(payload).encode("utf-8")), invoke.MAX_TEXT_BYTES)
         two = self._get("IC1", depth=2)[0]["neighborhood"]
         self.assertIn(2, {net["distance"] for net in two["nets"]})
+
+
+class EveryGoldenTests(unittest.TestCase):
+    def test_no_part_of_any_committed_bundle_exceeds_the_mcp_text_threshold(self) -> None:
+        """Every part of every golden, depth 2, power nets excluded or walked: the text stays under 20 kB."""
+
+        from app.services.mcp import invoke
+
+        paths = sorted((REPO / "native" / "parity" / "goldens").glob("*/semantic-index.json"))
+        self.assertGreater(len(paths), 20)
+        revision = {"commit": COMMIT, "designKey": REVISION_KEY}
+        worst = 0
+        for path in paths:
+            index = json.loads(path.read_text(encoding="utf-8"))
+            for component in index["components"]:
+                for exclude in (True, False):
+                    result = nbr.neighborhood(index, component["reference"], 2, exclude)
+                    payload = api.DesignNeighborhoodOut(revision=revision, neighborhood=result).model_dump()
+                    worst = max(worst, len(invoke.text_block(payload).encode("utf-8")))
+        self.assertLess(worst, invoke.MAX_TEXT_BYTES)
 
 
 if __name__ == "__main__":

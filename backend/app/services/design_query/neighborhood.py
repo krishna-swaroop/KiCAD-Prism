@@ -76,7 +76,7 @@ MAX_DEPTH = 2
 #: natural order.
 MAX_PARTS = 40
 #: Nets listed, shared out across distances so a part with many own nets cannot
-#: crowd out the nets of its neighbours (boundary nets first within a distance).
+#: crowd out the nets of its neighbours (``_share_out``).
 MAX_NETS = 24
 #: Pins listed per net, and per power connection.
 MAX_PINS_PER_NET = 5
@@ -244,9 +244,14 @@ def neighborhood(
             only = members[0]
             floating.append({"reference": _ref(only), "pin": str(only.get("pin") or ""), "net": net.name})
             continue
+        # The start part's own pins first, so a pin cut never drops the part asked about.
         inside = sorted(
             (m for m in members if _ref(m) in distance),
-            key=lambda m: (design_index.natural_key(_ref(m)), design_index.natural_key(str(m.get("pin") or ""))),
+            key=lambda m: (
+                _ref(m) != start,
+                design_index.natural_key(_ref(m)),
+                design_index.natural_key(str(m.get("pin") or "")),
+            ),
         )
         outside = [m for m in members if _ref(m) not in distance]
         rows.append(
@@ -296,6 +301,10 @@ def neighborhood(
         )
 
     shown = _share_out(rows)
+    listed = {row["name"] for row in shown}
+    # Ports of boundary nets that are listed in ``nets`` first, then the rest nearest first,
+    # so a ``boundary: true`` row has its port row whenever the port cap allows.
+    ports.sort(key=lambda port: port["net"] not in listed)
     truncated = (
         truncated
         or len(part_rows) > MAX_PARTS
@@ -328,18 +337,21 @@ def _share_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """At most ``MAX_NETS`` rows with the budget shared across distances.
 
     A part with more own nets than the cap would otherwise fill the list with
-    distance-0 nets and hide its neighbours'. Each distance gets an equal share
-    (what a short distance does not use goes to the others); inside a distance
-    boundary nets come first, then natural order. The result is ordered by
-    distance, boundary first, then name.
+    distance-0 nets and hide its neighbours'. Distance 0 (the start part's own
+    nets) gets a floor of half the cap (or all it has); the other distances
+    share the rest equally, and what they do not use goes back to distance 0.
+    So depth 1 splits 12/12 and depth 2 splits 12/6/6 when every distance has
+    enough nets. Inside a distance boundary nets come first, then natural order;
+    the result is ordered by distance.
     """
 
     groups: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
         groups.setdefault(row["distance"], []).append(row)
     quota = dict.fromkeys(groups, 0)
-    remaining = MAX_NETS
-    open_groups = sorted(groups)
+    quota[0] = min(len(groups.get(0, ())), MAX_NETS // 2)
+    remaining = MAX_NETS - quota[0]
+    open_groups = sorted(distance for distance in groups if distance > 0)
     while remaining > 0 and open_groups:
         share = max(1, remaining // len(open_groups))
         for distance in list(open_groups):
@@ -350,6 +362,8 @@ def _share_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 open_groups.remove(distance)
             if remaining == 0:
                 break
+    if 0 in groups:
+        quota[0] += min(remaining, len(groups[0]) - quota[0])
     shown: list[dict[str, Any]] = []
     for distance in sorted(groups):
         ordered = sorted(groups[distance], key=lambda row: (not row["boundary"], design_index.natural_key(row["name"])))

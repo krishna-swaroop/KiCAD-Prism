@@ -230,8 +230,8 @@ register(
             "and unconnected pins. A net with a power_in or power_out pin is a power net: listed as "
             "the part's power connections and not walked unless exclude_power_nets is false. A rail "
             "with no power pin on it (GND on a board of passives and connectors) is walked as a "
-            "signal net. Output is capped; truncated says so. Results are pinned to the revision "
-            "named in revision."
+            "signal net. Output is capped; truncated says so, and get_net or get_component give "
+            "the detail the caps cut. Results are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
