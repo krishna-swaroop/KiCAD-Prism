@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
+from app.api import _blocking as blocking
+from app.core import thread_limits
 from app.core.errors import install_error_handlers
 from app.core.gzip_config import (
     GZIP_COMPRESS_LEVEL,
@@ -266,6 +268,8 @@ kicad_libraries.verify_mount_root_or_exit("KiCAD Prism")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    thread_budget = thread_limits.configure_request_threads(asyncio.get_running_loop())
+    blocking.fit_to_thread_budget(thread_budget)
     announce_auth_posture()
     announce_configuration_warnings()
     configure_git()

@@ -7,7 +7,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from app.api._blocking import run_bounded_io
+from app.api._blocking import run_small_read
 from app.api._helpers import get_project_for_role_or_404
 from app.api.projects import _load_project_readme_content
 from app.api.projects_models import ProjectOverview
@@ -188,4 +188,4 @@ async def get_project_overview(
             "readme": readme,
         }
 
-    return await run_bounded_io(_load)
+    return await run_small_read(_load)

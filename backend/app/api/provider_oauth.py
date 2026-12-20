@@ -73,7 +73,8 @@ async def authorize(
         login_url = f"{_base_url(request).rstrip('/')}/?next={quote(next_url, safe='')}"
         return RedirectResponse(login_url, status_code=302)
 
-    code = provider_auth_service.issue_authorization_code(
+    code = await asyncio.to_thread(
+        provider_auth_service.issue_authorization_code,
         user=user,  # type: ignore[arg-type]
         client_id=client_id,
         redirect_uri=redirect_uri,
@@ -139,7 +140,7 @@ def token(
 
 
 @router.post("/oauth/revoke", include_in_schema=False)
-async def revoke(token: str = Form(...), client_id: str = Form(...)):
+def revoke(token: str = Form(...), client_id: str = Form(...)):
     _require_provider_auth()
     if client_id != provider_auth_service.provider_client_id():
         raise HTTPException(status_code=400, detail="Unknown client_id")
@@ -158,7 +159,9 @@ async def session_bootstrap(request: Request):
     if not next_url.startswith(f"{base_url}/"):
         raise HTTPException(status_code=400, detail="next_url must stay on the provider origin")
 
-    nonce_url = provider_auth_service.build_bootstrap_nonce_url(base_url, access_token, next_url)
+    nonce_url = await asyncio.to_thread(
+        provider_auth_service.build_bootstrap_nonce_url, base_url, access_token, next_url
+    )
     return JSONResponse({"nonce_url": nonce_url})
 
 

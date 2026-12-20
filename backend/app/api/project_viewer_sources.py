@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
-from app.api._blocking import run_bounded_io
+from app.api._blocking import run_large_read
 from app.api._helpers import (
     COMMIT_FILE_STREAM_BYTES,
     commit_file_response,
@@ -174,7 +174,7 @@ async def get_project_schematic(
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return await run_bounded_io(_schematic_response, project_id, commit, user, request)
+    return await run_large_read(_schematic_response, project_id, commit, user, request)
 
 
 def _schematic_response(
@@ -201,7 +201,7 @@ async def get_project_subsheets(
     include: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return await run_bounded_io(_subsheets_response, project_id, commit, include, user, request)
+    return await run_large_read(_subsheets_response, project_id, commit, include, user, request)
 
 
 def _subsheets_response(
@@ -248,7 +248,7 @@ async def get_project_viewer_support_files(
     here rather than with each document. The host loads them together with the
     document: the viewer does not repaint a sheet when they arrive afterwards.
     """
-    return await run_bounded_io(_support_files_response, project_id, commit, user, request)
+    return await run_large_read(_support_files_response, project_id, commit, user, request)
 
 
 def _support_files_response(
@@ -279,7 +279,7 @@ async def get_project_pcb(
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return await run_bounded_io(_pcb_response, project_id, commit, user, request)
+    return await run_large_read(_pcb_response, project_id, commit, user, request)
 
 
 def _pcb_response(project_id: str, commit: Optional[str], user: AuthenticatedUser, request: Request):
@@ -314,7 +314,7 @@ async def get_project_3d_model(
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return await run_bounded_io(_3d_model_response, project_id, commit, user)
+    return await run_large_read(_3d_model_response, project_id, commit, user)
 
 
 def _3d_model_response(project_id: str, commit: Optional[str], user: AuthenticatedUser):

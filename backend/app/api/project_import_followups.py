@@ -55,7 +55,7 @@ async def retry_project_import_follow_ups(
     The project lookup intentionally happens before dispatch so a hidden or
     missing project cannot reach the scheduler.
     """
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     outcomes = await asyncio.to_thread(
         project_import_followups.retry_import_follow_ups,
         project_id,

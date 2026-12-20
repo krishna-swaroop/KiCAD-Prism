@@ -157,3 +157,51 @@ class BoundaryRules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EventLoopRules(unittest.TestCase):
+    # A project lookup is a database query (and the row-to-project mapping stats
+    # the checkout). Called straight from an ``async def`` route it runs on the
+    # event loop and stalls every other request in the process for the length of
+    # a pool checkout. Offload it: ``await asyncio.to_thread(lookup, ...)``, or
+    # make the route a plain ``def``. Call sites inside a nested function or a
+    # lambda are fine: that is how a worker thread receives them.
+    LOOKUPS = frozenset({"get_project_for_role_or_404", "authorized_project", "get_project_for_role"})
+    KNOWN: frozenset[tuple[str, str]] = frozenset()
+
+    @classmethod
+    def _direct_lookups(cls, tree: ast.AST) -> list[tuple[str, int]]:
+        found: list[tuple[str, int]] = []
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.AsyncFunctionDef):
+                continue
+            stack: list[ast.AST] = list(fn.body)
+            while stack:
+                node = stack.pop()
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    continue
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                    if name in cls.LOOKUPS:
+                        found.append((fn.name, node.lineno))
+                stack.extend(ast.iter_child_nodes(node))
+        return found
+
+    def test_async_routes_do_not_look_up_projects_on_the_event_loop(self) -> None:
+        found = {
+            (_rel(path), f"{name}:{line}")
+            for path in _py(APP / "api")
+            for name, line in self._direct_lookups(_tree(path))
+        }
+        self.assertEqual(found, set(self.KNOWN), "offload with asyncio.to_thread or make the route a plain def")
+
+    def test_the_rule_sees_a_direct_lookup_and_ignores_an_offloaded_one(self) -> None:
+        bad = ast.parse("async def route(p, u):\n    get_project_for_role_or_404(p, u.role)\n")
+        ok = ast.parse(
+            "async def route(p, u):\n"
+            "    await asyncio.to_thread(get_project_for_role_or_404, p, u.role)\n"
+            "    def inner():\n        return get_project_for_role_or_404(p, u.role)\n"
+        )
+        self.assertEqual(self._direct_lookups(bad), [("route", 2)])
+        self.assertEqual(self._direct_lookups(ok), [])

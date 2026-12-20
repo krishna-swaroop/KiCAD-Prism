@@ -97,7 +97,7 @@ async def get_project_tracker(
     project_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     try:
         payload = await _run_service(lambda: service.get_settings(project_id))
     except ProjectTrackerNotFound:
@@ -113,7 +113,7 @@ async def update_project_tracker(
     body: UpdateProjectTrackerRequest,
     admin: AuthenticatedUser = Depends(require_admin),
 ) -> dict[str, Any]:
-    project = get_project_for_role_or_404(project_id, admin.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, admin.role)
     try:
         payload = await _run_service(
             lambda: service.update_settings(
@@ -138,7 +138,7 @@ async def acknowledge_project_tracker(
     body: AcknowledgeRequest,
     admin: AuthenticatedUser = Depends(require_admin),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, admin.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, admin.role)
     try:
         return await _run_service(
             lambda: service.acknowledge(

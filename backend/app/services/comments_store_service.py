@@ -416,6 +416,10 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
                 finally:
                     if os.path.exists(tmp_path):
                         os.unlink(tmp_path)
+                # The export wrote into the checkout: its remembered `git status` is stale.
+                from app.services.design_bundle import revision_key
+
+                revision_key.forget_worktree_changes()
 
                 conn.execute(
                     """

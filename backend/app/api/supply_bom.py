@@ -8,6 +8,7 @@ reported, not created.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from functools import partial
 from typing import Any
@@ -131,7 +132,7 @@ async def lookup(body: LookupRequest, user: AuthenticatedUser = Depends(require_
     """Stock, price and status of the BOM's lines for a build, with the build and spares it was priced for."""
 
     if body.project_id:
-        get_project_for_role_or_404(body.project_id, user.role)
+        await asyncio.to_thread(get_project_for_role_or_404, body.project_id, user.role)
     spares = body.attrition_percent if "attrition_percent" in body.model_fields_set else project_supply.DEFAULT
 
     def read() -> dict[str, Any]:
