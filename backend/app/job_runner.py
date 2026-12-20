@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import threading
+from contextlib import contextmanager
+from typing import IO, Iterator
 
 from app.services import kicad_libraries
 from app.services.job_handlers import get_job_handler, load_builtin_job_handlers, settle_job_end
@@ -20,21 +23,125 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 logger = logging.getLogger("prism-job-runner")
+logger.setLevel(logging.INFO)
+
+_init_lock = threading.Lock()
+_initialized_in_process = False
 
 
-def execute(job_id: str, fence: int, worker_id: str) -> int:
+class _ThreadLogRouter(logging.Handler):
+    """Routes logging records emitted by an in-process job thread to its attempt log."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.NOTSET)
+        self._lock = threading.Lock()
+        self._handles: dict[int, IO[bytes]] = {}
+        self.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+        )
+
+    def bind(self, thread_id: int, handle: IO[bytes]) -> None:
+        with self._lock:
+            self._handles[thread_id] = handle
+
+    def unbind(self, thread_id: int) -> None:
+        with self._lock:
+            self._handles.pop(thread_id, None)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        with self._lock:
+            handle = self._handles.get(record.thread)
+        if handle is None:
+            return
+        try:
+            line = (self.format(record) + "\n").encode("utf-8", errors="replace")
+            handle.write(line)
+        except Exception:
+            # Never fail a running job because log capture closed during shutdown.
+            return
+
+
+_thread_log_router: _ThreadLogRouter | None = None
+_thread_log_router_lock = threading.Lock()
+
+
+@contextmanager
+def _capture_thread_logs(log_handle: IO[bytes] | None) -> Iterator[None]:
+    if log_handle is None:
+        yield
+        return
+    global _thread_log_router
+    with _thread_log_router_lock:
+        if _thread_log_router is None:
+            _thread_log_router = _ThreadLogRouter()
+            logging.getLogger().addHandler(_thread_log_router)
+        router = _thread_log_router
+    tid = threading.get_ident()
+    router.bind(tid, log_handle)
     try:
-        return _execute(job_id, fence, worker_id)
+        yield
     finally:
-        # Whatever ended the attempt, let the kind settle its own rows.
-        settle_job_end(job_id, jobs)
+        router.unbind(tid)
 
 
-def _execute(job_id: str, fence: int, worker_id: str) -> int:
-    load_builtin_job_handlers()
-    from app.services.trackers.composition import initialize_tracker_composition
+def reset_in_process_init() -> None:
+    """Reset the one-time in-process runner init flag (for test isolation)."""
 
-    initialize_tracker_composition()
+    global _initialized_in_process
+    with _init_lock:
+        _initialized_in_process = False
+
+
+def _ensure_runner_initialized(*, in_process: bool) -> None:
+    global _initialized_in_process
+    if in_process and _initialized_in_process:
+        return
+    with _init_lock:
+        if in_process and _initialized_in_process:
+            return
+        load_builtin_job_handlers()
+        from app.services.trackers.composition import initialize_tracker_composition
+
+        initialize_tracker_composition()
+        if in_process:
+            _initialized_in_process = True
+
+
+def execute(
+    job_id: str,
+    fence: int,
+    worker_id: str,
+    *,
+    in_process: bool = False,
+    cancel_event: threading.Event | None = None,
+    shutdown_event: threading.Event | None = None,
+    log_handle: IO[bytes] | None = None,
+) -> int:
+    with _capture_thread_logs(log_handle):
+        try:
+            return _execute(
+                job_id,
+                fence,
+                worker_id,
+                in_process=in_process,
+                cancel_event=cancel_event,
+                shutdown_event=shutdown_event,
+            )
+        finally:
+            # Whatever ended the attempt, let the kind settle its own rows.
+            settle_job_end(job_id, jobs)
+
+
+def _execute(
+    job_id: str,
+    fence: int,
+    worker_id: str,
+    *,
+    in_process: bool = False,
+    cancel_event: threading.Event | None = None,
+    shutdown_event: threading.Event | None = None,
+) -> int:
+    _ensure_runner_initialized(in_process=in_process)
     job = jobs.get(job_id)
     if (
         job is None
@@ -55,15 +162,23 @@ def _execute(job_id: str, fence: int, worker_id: str) -> int:
         )
         return 4
 
-    context = JobContext(job, worker_id=worker_id)
+    context_kwargs: dict[str, object] = {"worker_id": worker_id}
+    if cancel_event is not None:
+        context_kwargs["cancel_event"] = cancel_event
+    if shutdown_event is not None:
+        context_kwargs["shutdown_event"] = shutdown_event
+    context = JobContext(job, **context_kwargs)
     try:
-        # One answer to "which KiCad path variable points where" for the whole job: a library that
-        # publishes while it runs changes the next job, never what this one keyed or recorded.
-        try:
-            kicad_libraries.pin(strict=True)
-        except kicad_libraries.LibrariesUnreadable as error:
-            raise RetryableJobError(str(error), code="kicad_libraries_unreadable", retry_after_seconds=15) from error
-        context.check_cancelled()
+        # Subprocess jobs pin KiCad path variables for the whole process; lightweight
+        # non-CAD in-process jobs skip process-global pinning to remain thread-safe.
+        if not in_process:
+            try:
+                kicad_libraries.pin(strict=True)
+            except kicad_libraries.LibrariesUnreadable as error:
+                raise RetryableJobError(
+                    str(error), code="kicad_libraries_unreadable", retry_after_seconds=15
+                ) from error
+        context.check_cancelled(force=True)
         result = handler(context)
         context.flush_progress()
         if result.artifact is not None:

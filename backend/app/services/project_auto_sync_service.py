@@ -9,12 +9,19 @@ minutes whether or not anything had changed.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import logging
 import os
 import subprocess
 from datetime import datetime, timezone
 
 from app.services.project_import_service import start_sync_job
 from app.services.workspace_service import workspace
+
+logger = logging.getLogger(__name__)
+
+MAX_LS_REMOTE_WORKERS = 8
+MAX_QUEUED_PER_PASS = 8
 
 
 def _synced_at(value: object) -> datetime | None:
@@ -120,10 +127,26 @@ def _remote_default_unchanged(path: str) -> bool:
     return local.returncode == 0 and local.stdout.strip() == expected
 
 
+def _check_remote_unchanged(path: str) -> bool:
+    try:
+        return remote_unchanged(path)
+    except Exception:
+        logger.exception("Failed checking remote state for %s", path)
+        return False
+
+
 def enqueue_due_fetches(
-    last_attempts: dict[str, datetime], *, interval_seconds: int, now: datetime
+    last_attempts: dict[str, datetime],
+    *,
+    interval_seconds: int,
+    now: datetime,
+    max_workers: int = MAX_LS_REMOTE_WORKERS,
 ) -> int:
-    """Use repository sync timestamps and in-process retry throttling."""
+    """Use repository sync timestamps and in-process retry throttling.
+
+    Checks due repositories' remotes concurrently with a bounded thread pool so
+    a slow or unreachable remote does not serialize every other project's check.
+    """
     if interval_seconds <= 0:
         return 0
 
@@ -133,19 +156,66 @@ def enqueue_due_fetches(
         if repo_id and repo_id not in projects_by_repo:
             projects_by_repo[repo_id] = project
 
-    queued = 0
+    due: list[tuple[str, dict]] = []
     for repo_id, project in projects_by_repo.items():
         last_success = _synced_at(project.get("repo_last_synced"))
         last_attempt = last_attempts.get(repo_id)
         newest = max((stamp for stamp in (last_success, last_attempt) if stamp), default=None)
         if newest and (now - newest).total_seconds() < interval_seconds:
             continue
-        last_attempts[repo_id] = now
-        if remote_unchanged(_repository_path(project)):
-            workspace.update_repository_synced(repo_id)
-            continue
-        start_sync_job(str(project["id"]), requested_by="system:auto-sync", fetch_only=True)
-        queued += 1
-        if queued >= 8:
-            break
+        due.append((repo_id, project))
+
+    if not due:
+        return 0
+
+    worker_count = max(1, min(int(max_workers), len(due)))
+    queued = 0
+    # Process in bounded waves of ``worker_count`` so we stop once MAX_QUEUED_PER_PASS
+    # fetches are queued without marking unvisited repositories as attempted.
+    if worker_count == 1:
+        for repo_id, project in due:
+            last_attempts[repo_id] = now
+            if _check_remote_unchanged(_repository_path(project)):
+                try:
+                    workspace.update_repository_synced(repo_id)
+                except Exception:
+                    logger.exception("Could not update sync timestamp for repo %s", repo_id)
+                continue
+            try:
+                start_sync_job(str(project["id"]), requested_by="system:auto-sync", fetch_only=True)
+                queued += 1
+            except Exception:
+                logger.exception("Could not queue fetch job for project %s", project.get("id"))
+            if queued >= MAX_QUEUED_PER_PASS:
+                break
+        return queued
+
+    with ThreadPoolExecutor(
+        max_workers=worker_count, thread_name_prefix="auto-sync-ls-remote"
+    ) as executor:
+        for offset in range(0, len(due), worker_count):
+            wave = due[offset : offset + worker_count]
+            futures = [
+                (repo_id, project, executor.submit(_check_remote_unchanged, _repository_path(project)))
+                for repo_id, project in wave
+            ]
+            for repo_id, project, future in futures:
+                unchanged = future.result()
+                if unchanged:
+                    last_attempts[repo_id] = now
+                    try:
+                        workspace.update_repository_synced(repo_id)
+                    except Exception:
+                        logger.exception("Could not update sync timestamp for repo %s", repo_id)
+                    continue
+                if queued >= MAX_QUEUED_PER_PASS:
+                    continue
+                last_attempts[repo_id] = now
+                try:
+                    start_sync_job(str(project["id"]), requested_by="system:auto-sync", fetch_only=True)
+                    queued += 1
+                except Exception:
+                    logger.exception("Could not queue fetch job for project %s", project.get("id"))
+            if queued >= MAX_QUEUED_PER_PASS:
+                break
     return queued

@@ -10,7 +10,7 @@ import json
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Sequence, cast
+from typing import Any, Mapping, Sequence, cast
 
 from app.services.supply import attention, bom_comments, clock, bom_lookup, cost_history, freshness, tracking, usage
 from app.services.supply import settings as supply_settings
@@ -58,10 +58,10 @@ def bom_line(row: dict[str, Any]) -> bom_lookup.BomLine:
     )
 
 
-def _parts(
+def _parts_with_ids(
     conn, rows: list[dict[str, Any]], build_quantity: int, notes: dict[str, int], attrition_percent: float | None = 0,
-) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-    """The BOM lines as the page and the MCP tool read them, the rollup for the build, and the cost curve."""
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[str]]:
+    """The BOM lines as the page and the MCP tool read them, the rollup, the cost curve, and referenced part ids."""
 
     lines = [bom_line(row) for row in rows]
     # What is read does not depend on the build size: it is read once, and priced for the chosen size and for the curve.
@@ -92,7 +92,17 @@ def _parts(
             "stores": entry.get("stores"),
         })
     parts.sort(key=lambda part: (_WORST_FIRST.get(part["status"] or "unknown", 3), part["mpn"]))
-    return parts, result["rollup"], curve
+    rollup_part_ids = [*loaded.per_board, *(other for others in loaded.alternates.values() for other in others)]
+    return parts, result["rollup"], curve, rollup_part_ids
+
+
+def _parts(
+    conn, rows: list[dict[str, Any]], build_quantity: int, notes: dict[str, int], attrition_percent: float | None = 0,
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    """The BOM lines as the page and the MCP tool read them, the rollup for the build, and the cost curve."""
+
+    parts, rollup, curve, _part_ids = _parts_with_ids(conn, rows, build_quantity, notes, attrition_percent)
+    return parts, rollup, curve
 
 
 def _unit_in_total(buy: dict[str, Any]) -> str | None:
@@ -208,6 +218,43 @@ def usual_attrition(conn, tracked: dict[str, Any] | None) -> float | None:
 ROLLUP_MAX_AGE = timedelta(hours=1)
 
 
+def _kept_rollup_entries(
+    conn, wanted: Sequence[tuple[str, str]]
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Cached rollup rows for ``wanted`` with freshness and direct-invalidation flags.
+
+    ``fresh`` is True when no mark or age limit invalidated the row.
+    ``direct_stale`` is True only when a direct project-specific mark (such as
+    changing the project's usual build, spares, or BOM) invalidated it, as
+    opposed to a broadcast ``*`` mark (e.g., catalog edit) or part update.
+    """
+
+    if not wanted:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT r.project_id, r.variant, r.data,
+               (r.computed_at > %s AND NOT {stale}) AS fresh,
+               ({direct_stale}) AS direct_stale
+        FROM supply_project_rollups r
+        JOIN unnest(%s::text[], %s::text[]) AS w(project_id, variant)
+          ON r.project_id = w.project_id AND r.variant = w.variant
+        WHERE (jsonb_typeof(r.data->'rollup') IS DISTINCT FROM 'object' OR r.data->'rollup' ? 'unchecked')
+        """
+        .replace("{stale}", freshness.stale_sql("rollup", "(ARRAY[r.project_id] || r.part_ids)", "r"))
+        .replace("{direct_stale}", freshness.stale_sql("rollup", "ARRAY[r.project_id]", "r", include_wildcard=False)),
+        (clock.now() - ROLLUP_MAX_AGE, [project_id for project_id, _ in wanted], [variant for _, variant in wanted]),
+    ).fetchall()
+    return {
+        (row["project_id"], row["variant"]): {
+            "data": row["data"],
+            "fresh": bool(row["fresh"]),
+            "direct_stale": bool(row["direct_stale"]),
+        }
+        for row in rows
+    }
+
+
 def _kept_rollup(conn, project_id: str, variant: str) -> tuple[bool, dict[str, Any] | None]:
     """(found, rollup) for a kept rollup no mark has made stale since it was worked out."""
 
@@ -218,21 +265,20 @@ def _kept_rollup(conn, project_id: str, variant: str) -> tuple[bool, dict[str, A
 def _kept_rollups(conn, wanted: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any] | None]:
     """The kept rollups no mark has made stale since they were worked out, by (project, variant); stale or missing ones are left out."""
 
-    rows = conn.execute(
-        """
-        SELECT r.project_id, r.variant, r.data FROM supply_project_rollups r
-        JOIN unnest(%s::text[], %s::text[]) AS w(project_id, variant) ON r.project_id = w.project_id AND r.variant = w.variant
-        WHERE r.computed_at > %s
-          AND NOT {stale}
-          -- One kept before rollups counted unchecked lines is worked out again.
-          AND (jsonb_typeof(r.data->'rollup') IS DISTINCT FROM 'object' OR r.data->'rollup' ? 'unchecked')
-        """.replace("{stale}", freshness.stale_sql("rollup", "(ARRAY[r.project_id] || r.part_ids)", "r")),
-        ([project_id for project_id, _ in wanted], [variant for _, variant in wanted], clock.now() - ROLLUP_MAX_AGE),
-    ).fetchall()
-    return {(row["project_id"], row["variant"]): row["data"].get("rollup") for row in rows}
+    entries = _kept_rollup_entries(conn, wanted)
+    return {key: entry["data"].get("rollup") for key, entry in entries.items() if entry["fresh"]}
 
 
-def _keep_rollup(conn, project_id: str, variant: str, seen: str, rollup: dict[str, Any] | None, part_ids: list[str]) -> None:
+def _keep_rollup(
+    conn,
+    project_id: str,
+    variant: str,
+    seen: str,
+    rollup: dict[str, Any] | None,
+    part_ids: list[str],
+    *,
+    overview_data: dict[str, Any] | None = None,
+) -> None:
     # Keeping it is a favour to the next reader: never wait for a row another transaction holds.
     if conn.execute(
         "SELECT 1 FROM supply_project_rollups WHERE project_id = %s AND variant = %s FOR UPDATE SKIP LOCKED", (project_id, variant)
@@ -240,6 +286,9 @@ def _keep_rollup(conn, project_id: str, variant: str, seen: str, rollup: dict[st
         "SELECT 1 FROM supply_project_rollups WHERE project_id = %s AND variant = %s", (project_id, variant)
     ).fetchone():
         return
+    payload: dict[str, Any] = {"rollup": rollup}
+    if overview_data is not None:
+        payload["overview"] = overview_data
     conn.execute(
         """
         INSERT INTO supply_project_rollups (project_id, variant, data, part_ids, seen, snap, own, computed_at)
@@ -247,23 +296,52 @@ def _keep_rollup(conn, project_id: str, variant: str, seen: str, rollup: dict[st
         ON CONFLICT (project_id, variant) DO UPDATE SET data = EXCLUDED.data, part_ids = EXCLUDED.part_ids, seen = EXCLUDED.seen,
             snap = EXCLUDED.snap, own = EXCLUDED.own, computed_at = EXCLUDED.computed_at
         """.replace("{own}", freshness.OWN_SQL),
-        (project_id, variant, json.dumps({"rollup": rollup}), sorted(set(part_ids)), seen, seen, clock.now()),
+        (project_id, variant, json.dumps(payload, default=str), sorted(set(part_ids)), seen, seen, clock.now()),
     )
 
 
-def usual_rollup(conn, project: dict[str, Any], variant: str) -> dict[str, Any] | None:
+def _schedule_rollup_refresh(
+    conn,
+    project_id: str,
+    variant: str,
+    *,
+    include_overview: bool = False,
+) -> None:
+    def refresh(bg_conn) -> None:
+        tracked = tracking.tracked_project(bg_conn, project_id)
+        if tracked is None:
+            return
+        if include_overview:
+            overview(bg_conn, project_id, variant, allow_stale=False)
+        else:
+            usual_rollup(bg_conn, tracked, variant, allow_stale=False)
+
+    freshness.schedule_background_refresh(conn, f"rollup:{project_id}:{variant}", refresh)
+
+
+def usual_rollup(
+    conn, project: dict[str, Any], variant: str, *, allow_stale: bool = False
+) -> dict[str, Any] | None:
     """A tracked project's rollup at its usual build and spares, as its page shows it when nothing else is asked for. None without a BOM.
 
     Kept per project and design: worked out again only after something it is made from changed (``schema.derived.SOURCES``, ``freshness``).
+    When ``allow_stale`` is True and a previously computed row exists without a direct project-level invalidation, serves the cached
+    rollup immediately (stale-while-revalidate) and triggers a deduplicated background refresh.
     """
 
     project_id = project["project_id"]
-    found, rollup = _kept_rollup(conn, project_id, variant)
-    if found:
-        return rollup
+    entry = _kept_rollup_entries(conn, [(project_id, variant)]).get((project_id, variant))
+    if entry is not None:
+        if entry["fresh"]:
+            return entry["data"].get("rollup")
+        if allow_stale and not entry["direct_stale"] and freshness.background_refresh_enabled():
+            had_overview = isinstance(entry["data"].get("overview"), dict)
+            _schedule_rollup_refresh(conn, project_id, variant, include_overview=had_overview)
+            return entry["data"].get("rollup")
     seen = freshness.seen(conn)[0]
     rows = usage.project_rows(conn, project_id, variant)
     part_ids: list[str] = []
+    rollup: dict[str, Any] | None = None
     if rows:
         loaded = bom_lookup.load(conn, [bom_line(row) for row in rows], **bom_lookup.library_readers(conn))
         # As it comes back from being kept (numbers as JSON gives them), so a kept and a fresh rollup read the same.
@@ -273,14 +351,26 @@ def usual_rollup(conn, project: dict[str, Any], variant: str) -> dict[str, Any] 
     return rollup
 
 
-def usual_rollups(conn, wanted: Sequence[tuple[dict[str, Any], str]]) -> dict[str, dict[str, Any] | None]:
+def usual_rollups(
+    conn, wanted: Sequence[tuple[dict[str, Any], str]], *, allow_stale: bool = False
+) -> dict[str, dict[str, Any] | None]:
     """``usual_rollup`` for several tracked projects, by project id: the kept ones in one read, only stale ones worked out."""
 
-    kept = _kept_rollups(conn, [(project["project_id"], variant) for project, variant in wanted])
-    return {
-        project["project_id"]: kept[(project["project_id"], variant)] if (project["project_id"], variant) in kept else usual_rollup(conn, project, variant)
-        for project, variant in wanted
-    }
+    entries = _kept_rollup_entries(conn, [(project["project_id"], variant) for project, variant in wanted])
+    result: dict[str, dict[str, Any] | None] = {}
+    swr_enabled = allow_stale and freshness.background_refresh_enabled()
+    for project, variant in wanted:
+        project_id = project["project_id"]
+        entry = entries.get((project_id, variant))
+        if entry is not None and entry["fresh"]:
+            result[project_id] = entry["data"].get("rollup")
+        elif entry is not None and swr_enabled and not entry["direct_stale"]:
+            result[project_id] = entry["data"].get("rollup")
+            had_overview = isinstance(entry["data"].get("overview"), dict)
+            _schedule_rollup_refresh(conn, project_id, variant, include_overview=had_overview)
+        else:
+            result[project_id] = usual_rollup(conn, project, variant, allow_stale=False)
+    return result
 
 
 def refresh_rollups(conn) -> int:
@@ -327,12 +417,39 @@ def project_lines(
     return _parts(conn, rows, build_quantity, _notes_by_line(bom_comments.for_project(conn, project_id)), attrition_percent)[0]
 
 
-def overview(conn, project_id: str, variant: str = "", build_quantity: int | None = None, attrition_percent: float | None | str = DEFAULT) -> dict[str, Any]:
+def _overlay_live_part_fields(
+    conn, cached_parts: Sequence[dict[str, Any]], notes_by_line: Mapping[str, int]
+) -> list[dict[str, Any]]:
+    part_ids = sorted({part["part_id"] for part in cached_parts if part.get("part_id")})
+    alerts = attention.open_counts(conn, clock.now(), attention.PART, part_ids) if part_ids else {}
+    return [
+        {**part, "notes": notes_by_line.get(part["key"], 0), "alerts": alerts.get(part.get("part_id"), 0)}
+        for part in cached_parts
+    ]
+
+
+def overview(
+    conn,
+    project_id: str,
+    variant: str = "",
+    build_quantity: int | None = None,
+    attrition_percent: float | None | str = DEFAULT,
+    *,
+    allow_stale: bool = True,
+) -> dict[str, Any]:
     """``build_quantity`` None is the tracked project's usual build, else 100; ``attrition_percent`` ``DEFAULT`` is the project's own
     spares when it is tracked and has them, else the workspace's."""
 
     tracked, build_quantity, attrition_percent = build_of(conn, project_id, build_quantity, attrition_percent)
     usual = int(tracked["build_quantity"]) if tracked else None
+    is_usual = (
+        tracked is not None
+        and build_quantity == usual
+        and attrition_percent == usual_attrition(conn, tracked)
+    )
+    # Capture the freshness snapshot BEFORE reading BOM rows so any concurrent
+    # BOM write that commits while we read invalidates the cached overview.
+    seen = freshness.seen(conn)[0] if is_usual else ""
     rows = usage.project_rows(conn, project_id, variant)
     notes = bom_comments.for_project(conn, project_id)
     notes_by_line = _notes_by_line(notes)
@@ -343,13 +460,66 @@ def overview(conn, project_id: str, variant: str = "", build_quantity: int | Non
             "available": False, "has_usage": has_usage, "variants": usage.project_variants(conn, project_id), "variant": variant,
             "releases": [], "notes": notes,
         }
-    parts, rollup, curve = _parts(conn, rows, build_quantity, notes_by_line, attrition_percent)
+
+    parts: list[dict[str, Any]] | None = None
+    rollup: dict[str, Any] | None = None
+    curve: list[dict[str, Any]] | None = None
+    money: dict[str, Any] | None = None
+
+    if is_usual:
+        entry = _kept_rollup_entries(conn, [(project_id, variant)]).get((project_id, variant))
+        cached_overview = (entry["data"].get("overview") if entry is not None else None)
+        matches_params = (
+            isinstance(cached_overview, dict)
+            and cached_overview.get("build_quantity") == build_quantity
+            and cached_overview.get("attrition_percent") == attrition_percent
+            and isinstance(cached_overview.get("parts"), list)
+            and isinstance(cached_overview.get("cost_curve"), list)
+            and isinstance(entry["data"].get("rollup"), dict)
+        )
+        if entry is not None and matches_params:
+            if entry["fresh"]:
+                parts = _overlay_live_part_fields(conn, cached_overview["parts"], notes_by_line)
+                rollup = entry["data"]["rollup"]
+                curve = cached_overview["cost_curve"]
+                money = cached_overview.get("money")
+            elif allow_stale and not entry["direct_stale"] and freshness.background_refresh_enabled():
+                parts = _overlay_live_part_fields(conn, cached_overview["parts"], notes_by_line)
+                rollup = entry["data"]["rollup"]
+                curve = cached_overview["cost_curve"]
+                money = cached_overview.get("money")
+                _schedule_rollup_refresh(conn, project_id, variant, include_overview=True)
+
+    if parts is None or rollup is None or curve is None:
+        parts, rollup, curve, rollup_part_ids = _parts_with_ids(
+            conn, rows, build_quantity, notes_by_line, attrition_percent
+        )
+        money = _where_the_money_goes(parts, bool(rollup.get("converted")))
+        if is_usual:
+            normalized_rollup = json.loads(json.dumps(rollup, default=str))
+            overview_cache = {
+                "build_quantity": build_quantity,
+                "attrition_percent": attrition_percent,
+                "parts": parts,
+                "cost_curve": curve,
+                "money": money,
+            }
+            _keep_rollup(
+                conn,
+                project_id,
+                variant,
+                seen,
+                normalized_rollup,
+                rollup_part_ids,
+                overview_data=overview_cache,
+            )
+
     history, left_out = _cost_history(conn, project_id, variant)
     status_now = {part["part_id"]: part["status"] for part in parts if part["part_id"]}
     return {
         "available": True, "has_usage": has_usage, "variant": variant, "build_quantity": build_quantity, "usual_build": usual, "attrition_percent": attrition_percent, "usual_spares": (tracked or {}).get("spares"),
         "variants": usage.project_variants(conn, project_id), "rollup": rollup,
-        "parts": parts, "cost_curve": curve, "money": _where_the_money_goes(parts, bool(rollup.get("converted"))), "cost_history": history, "cost_history_left_out": left_out, "releases": _releases(conn, project_id, status_now, build_quantity), "notes": notes,
+        "parts": parts, "cost_curve": curve, "money": money, "cost_history": history, "cost_history_left_out": left_out, "releases": _releases(conn, project_id, status_now, build_quantity), "notes": notes,
     }
 
 
