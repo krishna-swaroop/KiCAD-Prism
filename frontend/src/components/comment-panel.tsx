@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
     CheckCircle,
     ChevronDown,
@@ -36,6 +36,18 @@ import { useReplyBox } from "@/features/rich-comments/use-reply-box";
 type PanelRow =
     | { kind: "heading"; context: "SCH" | "PCB"; first: boolean }
     | { kind: "thread"; comment: Comment };
+
+/**
+ * What a thread card keeps while the panel is open. A long list unmounts the
+ * cards that scroll out of view, so the panel holds this and a card that comes
+ * back restores it: its reply box, the draft in it, and whether replies show.
+ */
+interface ThreadUi {
+    replyOpen: boolean;
+    draft: string;
+    expanded: boolean;
+}
+type ThreadUiStore = Map<string, ThreadUi>;
 
 const EMPTY_DRAFT: RichComposerState = { markdown: "", uploading: false };
 
@@ -76,6 +88,7 @@ export function CommentPanel({
 }: CommentPanelProps) {
     const [filter, setFilter] = useState<"ALL" | "OPEN" | "RESOLVED">("ALL");
     const [view, setView] = useState<"threads" | "snips">("threads");
+    const [threadUi] = useState<ThreadUiStore>(() => new Map());
     const { isUnread, markSeen } = useUnreadThreads(projectId);
     const openThread = useCallback((comment: Comment) => {
         markSeen(comment);
@@ -175,6 +188,7 @@ export function CommentPanel({
                             renderThread={(comment) => (
                                 <PanelCommentCard
                                     projectId={projectId}
+                                    threadUi={threadUi}
                                     comment={comment}
                                     highlighted={highlightedId === comment.id}
                                     unread={isUnread(comment)}
@@ -244,6 +258,7 @@ function WindowedThreadRows({
 
 const PanelCommentCard = memo(function PanelCommentCard({
     projectId,
+    threadUi,
     comment,
     highlighted,
     unread,
@@ -260,6 +275,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
     onShareReply,
 }: {
     projectId: string;
+    threadUi: ThreadUiStore;
     comment: Comment;
     highlighted: boolean;
     unread: boolean;
@@ -275,8 +291,31 @@ const PanelCommentCard = memo(function PanelCommentCard({
     onRetrySync?: (commentId: string) => Promise<void>;
     onShareReply?: (commentId: string, replyId: string) => Promise<void>;
 }) {
-    const replyBox = useReplyBox();
-    const [expanded, setExpanded] = useState(true);
+    const saved = threadUi.get(comment.id);
+    const replyBox = useReplyBox(saved?.replyOpen ?? false);
+    const [expanded, setExpanded] = useState(saved?.expanded ?? true);
+    // A reply box brought back by remounting must not take focus from where the reader is.
+    const [restoredBox, setRestoredBox] = useState(Boolean(saved?.replyOpen));
+    const commentId = comment.id;
+    const replyOpen = replyBox.open;
+    useEffect(() => {
+        const current = threadUi.get(commentId);
+        threadUi.set(commentId, {
+            // A closed box keeps no draft: it was sent or cancelled.
+            draft: replyOpen ? current?.draft ?? "" : "",
+            replyOpen,
+            expanded,
+        });
+    }, [threadUi, commentId, replyOpen, expanded]);
+    const setDraft = useCallback((markdown: string) => {
+        const current = threadUi.get(commentId);
+        threadUi.set(commentId, { replyOpen: true, expanded: true, ...current, draft: markdown });
+    }, [threadUi, commentId]);
+    const { toggle: toggleBox } = replyBox;
+    const toggleReply = useCallback(() => {
+        setRestoredBox(false);
+        toggleBox();
+    }, [toggleBox]);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const isResolved = comment.status === "RESOLVED";
     const anchorIssue = comment.anchorResolution?.state === "unresolved"
@@ -294,6 +333,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
     const canInteract = canModify && comment.permissions?.canReply !== false;
     const { quote: quoteInReply } = replyBox;
     const quote = useCallback((markdown: string) => {
+        setRestoredBox(false);
         setExpanded(true);
         quoteInReply(markdown);
     }, [quoteInReply]);
@@ -384,7 +424,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
                                 variant="ghost"
                                 size="sm"
                                 className="h-6 px-2 text-xs"
-                                onClick={replyBox.toggle}
+                                onClick={toggleReply}
                             >
                                 <ReplyIcon className="mr-1 h-3 w-3" />
                                 Reply
@@ -486,6 +526,9 @@ const PanelCommentCard = memo(function PanelCommentCard({
                             projectId={projectId}
                             comment={comment}
                             seed={replyBox.seed}
+                            restoredDraft={saved?.draft}
+                            autoFocus={!restoredBox}
+                            onDraftChange={setDraft}
                             onReply={onReply}
                             onSeen={onSeen}
                             onClose={replyBox.close}
@@ -515,6 +558,9 @@ function PanelReplyComposer({
     projectId,
     comment,
     seed,
+    restoredDraft,
+    autoFocus,
+    onDraftChange,
     onReply,
     onSeen,
     onClose,
@@ -523,6 +569,10 @@ function PanelReplyComposer({
     projectId: string;
     comment: Comment;
     seed?: string;
+    /** The draft a card unmounted with; the composer opens on it instead of the seed. */
+    restoredDraft?: string;
+    autoFocus: boolean;
+    onDraftChange: (markdown: string) => void;
     onReply: (id: string, content: string) => Promise<void>;
     onSeen: (comment: Comment) => void;
     onClose: () => void;
@@ -552,10 +602,13 @@ function PanelReplyComposer({
                     ref={composerRef}
                     projectId={projectId}
                     ariaLabel="Reply"
-                    autoFocus
+                    autoFocus={autoFocus}
                     placeholder="Write a reply..."
-                    initialMarkdown={seed}
-                    onChange={setDraft}
+                    initialMarkdown={restoredDraft || seed}
+                    onChange={(state) => {
+                        setDraft(state);
+                        onDraftChange(state.markdown);
+                    }}
                     onSubmit={() => void handleReply()}
                     onCancel={onClose}
                     disabled={isSubmitting}

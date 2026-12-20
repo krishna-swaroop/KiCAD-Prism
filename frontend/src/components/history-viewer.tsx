@@ -208,6 +208,7 @@ function LocalHeadMarker() {
 interface CommitItemProps {
     commit: Commit;
     projectId: string;
+    commitUi: CommitUiStore;
     onViewCommit: (hash: string) => void;
     onOpenVisualizer: (hash: string, tab?: string) => void;
     isBase: boolean;
@@ -246,9 +247,17 @@ function OpenInKiCadButton({ projectId, commit }: { projectId: string; commit: C
     );
 }
 
+/**
+ * What a commit row keeps while the list is open. A long page unmounts the rows
+ * that scroll out of view, so the viewer holds this and a row that comes back
+ * restores it: whether it is expanded and the file summary it loaded.
+ */
+type CommitUiStore = Map<string, { expanded: boolean; summary: CommitSummary | null }>;
+
 function CommitItem({
     commit,
     projectId,
+    commitUi,
     onViewCommit,
     onOpenVisualizer,
     isBase,
@@ -269,8 +278,9 @@ function CommitItem({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     const [copied, setCopied] = useState(false);
-    const [expanded, setExpanded] = useState(false);
-    const [summary, setSummary] = useState<CommitSummary | null>(null);
+    const saved = commitUi.get(commit.full_hash);
+    const [expanded, setExpanded] = useState(saved?.expanded ?? false);
+    const [summary, setSummary] = useState<CommitSummary | null>(saved?.summary ?? null);
     const [summaryLoading, setSummaryLoading] = useState(false);
     const [summaryError, setSummaryError] = useState<string | null>(null);
     const summaryAbortRef = useRef<AbortController | null>(null);
@@ -312,6 +322,11 @@ function CommitItem({
         }
     }, [projectId, commit.full_hash, summary, summaryLoading]);
 
+    const commitHash = commit.full_hash;
+    useEffect(() => {
+        commitUi.set(commitHash, { expanded, summary });
+    }, [commitUi, commitHash, expanded, summary]);
+
     const handleExpand = () => {
         const next = !expanded;
         setExpanded(next);
@@ -320,10 +335,14 @@ function CommitItem({
 
     useEffect(() => {
         mountedRef.current = true;
+        // A row restored expanded without its summary (it left before the read finished) reads it again.
+        if (expanded && !summary) void loadSummary();
         return () => {
             mountedRef.current = false;
             summaryAbortRef.current?.abort();
         };
+        // Once, on mount.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     return (
@@ -569,6 +588,7 @@ export function HistoryViewer({
     const [commitsPageSize, setCommitsPageSize] = useState(DEFAULT_COMMITS_PAGE_SIZE);
     const [releasesPage, setReleasesPage] = useState(0);
     const commitListRef = useRef<HTMLDivElement | null>(null);
+    const [commitUi] = useState<CommitUiStore>(() => new Map());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [branchTipSha, setBranchTipSha] = useState<string | null>(null);
@@ -990,6 +1010,7 @@ export function HistoryViewer({
                                 <CommitItem
                                     commit={commit}
                                     projectId={projectId}
+                                    commitUi={commitUi}
                                     onViewCommit={handleViewCommitLocal}
                                     onOpenVisualizer={onOpenVisualizer}
                                     isBase={baseRevision?.sha === commit.full_hash}
