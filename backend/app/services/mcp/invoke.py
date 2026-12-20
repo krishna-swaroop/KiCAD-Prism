@@ -130,9 +130,11 @@ _KEEP_BYTES = 2_000
 def _cut(structured: dict[str, Any], total: int) -> dict[str, Any]:
     """``structured`` cut to ``MAX_TEXT_BYTES``: its small fields, and as many leading list items as fit.
 
-    ``nextCursor``, ``total`` and the like are small top-level fields, so they
-    stay and the model can still page. ``shown`` says how many items of each
-    list the text holds; the rest are in ``structuredContent``.
+    ``total`` and the like are small top-level fields, so they stay. ``shown``
+    says how many items of each list the text holds; the rest are in
+    ``structuredContent``. A ``nextCursor`` starts after the whole page, so once
+    items are cut it would skip them: it is withheld, and ``retry`` names the
+    ``limit`` that fits instead, the only way forward from the text.
     """
 
     cut: dict[str, Any] = {
@@ -172,6 +174,11 @@ def _cut(structured: dict[str, Any], total: int) -> dict[str, Any]:
             cut[key].append(item)
         room -= used
         shown[key]["shown"] = len(cut[key])
+    short = [entry["shown"] for entry in shown.values() if entry["shown"] < entry["total"]]
+    if short and "nextCursor" in kept:
+        del kept["nextCursor"]
+        cut["retry"] = f"limit={max(1, min(short))}"
+        cut["note"] += " Its nextCursor is withheld because it would skip the cut items; use retry."
     return cut
 
 

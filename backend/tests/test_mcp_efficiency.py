@@ -682,7 +682,6 @@ class TextBlockTests(unittest.TestCase):
         self.assertLessEqual(len(block.encode("utf-8")), invoke.MAX_TEXT_BYTES)
         body = json.loads(block.split("\n", 1)[1])
         self.assertTrue(body["truncated"])
-        self.assertEqual(body["fields"]["nextCursor"], "opaque-cursor")
         self.assertEqual(body["fields"]["totalLines"], 77)
         self.assertEqual(body["fields"]["total"], 180)
         shown = body["shown"]["comments"]
@@ -690,6 +689,25 @@ class TextBlockTests(unittest.TestCase):
         self.assertEqual(shown["shown"], len(body["comments"]))
         self.assertTrue(0 < shown["shown"] < 60)
         self.assertEqual(body["comments"], page["comments"][: shown["shown"]])
+
+    def test_a_cut_page_withholds_its_cursor_and_says_which_limit_fits(self) -> None:
+        body = json.loads(invoke.text_block(self._page(60)).split("\n", 1)[1])
+        self.assertNotIn("nextCursor", body["fields"])
+        self.assertNotIn("nextCursor", body)
+        self.assertEqual(body["retry"], f"limit={body['shown']['comments']['shown']}")
+        self.assertIn("withheld", body["note"])
+
+    def test_a_page_that_fits_keeps_its_cursor_and_has_no_retry(self) -> None:
+        body = json.loads(invoke.text_block(self._page(5)).split("\n", 1)[1])
+        self.assertEqual(body["nextCursor"], "opaque-cursor")
+        self.assertNotIn("retry", body)
+
+    def test_a_cut_without_a_cursor_adds_no_retry(self) -> None:
+        page = self._page(60)
+        del page["nextCursor"]
+        body = json.loads(invoke.text_block(page).split("\n", 1)[1])
+        self.assertTrue(body["truncated"])
+        self.assertNotIn("retry", body)
 
     def test_a_big_field_is_named_not_shown(self) -> None:
         page = {**self._page(2), "blob": {"data": "y" * 30_000}}
@@ -704,7 +722,8 @@ class TextBlockTests(unittest.TestCase):
         self.assertLessEqual(len(invoke.text_block(page).encode("utf-8")), invoke.MAX_TEXT_BYTES)
         self.assertEqual(body["shown"]["a"], {"shown": 0, "total": 2})
         self.assertEqual(body["shown"]["b"], {"shown": 1, "total": 1})
-        self.assertEqual(body["fields"]["nextCursor"], "n")
+        self.assertNotIn("nextCursor", body["fields"])
+        self.assertEqual(body["retry"], "limit=1")
 
 
 class ListedDefinitionTests(unittest.TestCase):
