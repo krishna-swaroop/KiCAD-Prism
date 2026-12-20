@@ -22,6 +22,7 @@ from app.core.errors import NotFound
 from app.services import semantic_index_bundle
 from app.services.design_query import index as design_index
 from app.services.design_query import neighborhood as nbr
+from app.services.design_query import neighborhood_text
 
 REPO = Path(__file__).resolve().parents[2]
 REAL_BUNDLE = REPO / "native" / "parity" / "goldens" / "rs-usb-pd" / "semantic-index.json"
@@ -330,22 +331,53 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertEqual(gnd["pinCount"], 11)
         self.assertEqual(len(gnd["pins"]), nbr.MAX_POWER_PINS)
 
-    def test_unannotated_duplicate_references_are_one_part(self) -> None:
-        """Parts are keyed by reference, so two ``R?`` symbols merge into one part with both their nets."""
+    def test_duplicate_references_stay_separate_parts_with_an_id(self) -> None:
+        """Two ``R?`` are two parts, told apart by footprint UUID, else component id; unique refs have none."""
 
         index = _small_index()
-        for uid, net in (("cmp:q1", "SIG_A"), ("cmp:q2", "SIG_X")):
+        for uid, footprint, net, pin in (("cmp:dup1", "fp-uuid-dup1", "LOCAL", "5"), ("cmp:dup2", None, "SIG_A", "5")):
+            record = {"componentUid": uid, "reference": "R?", "value": "10k", "footprint": "", "schematicRefs": [], "pcbRefs": []}
+            if footprint:
+                record["pcbRefs"] = [{"footprintUuid": footprint}]
+            index["components"].append(record)
+            index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": pin, "pinType": "PASSIVE",
+                                       "netUid": f"net:{net}", "netName": net})
+        # One more terminal on an unrelated net, so the two parts' pins cannot be told apart by reference.
+        result = nbr.neighborhood(index, "U1", depth=1)
+        dups = [part for part in result["parts"] if part["reference"] == "R?"]
+        self.assertEqual({part["id"] for part in dups}, {"fp-uuid-dup1", "cmp:dup2"})
+        self.assertEqual(len(dups), 2)
+        self.assertTrue(all(part["id"] is None for part in result["parts"] if part["reference"] != "R?"))
+        self.assertIsNone(result["start"]["id"])
+        text = neighborhood_text.render(result, COMMIT)
+        self.assertIn("ref|value|d|id", text.splitlines())
+        self.assertIn("R?|10k|1|fp-uuid-dup1", text.splitlines())
+        self.assertIn("R?|10k|1|cmp:dup2", text.splitlines())
+        self.assertIn("C2|val-C2|1|", text.splitlines())  # empty id for a unique reference
+
+    def test_a_duplicate_reference_does_not_pull_in_the_other_parts_nets(self) -> None:
+        index = _small_index()
+        for uid, net in (("cmp:dup1", "SIG_A"), ("cmp:dup2", "SIG_Z")):
             index["components"].append({"componentUid": uid, "reference": "R?", "value": "", "footprint": ""})
-            if net == "SIG_X":
-                index["nets"].append({"netUid": "net:SIG_X", "name": "SIG_X", "netClass": "Default"})
+            if net == "SIG_Z":
+                index["nets"].append({"netUid": "net:SIG_Z", "name": "SIG_Z", "netClass": "Default"})
             index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": "1", "pinType": "PASSIVE",
                                        "netUid": f"net:{net}", "netName": net})
-        index["terminals"].append({"componentUid": "cmp:r3", "reference": "R3", "pin": "3", "pinType": "PASSIVE",
-                                   "netUid": "net:SIG_X", "netName": "SIG_X"})
         result = nbr.neighborhood(index, "U1", depth=2)
-        self.assertEqual([part["reference"] for part in result["parts"]].count("R?"), 1)
-        self.assertIn("R3", {part["reference"] for part in result["parts"]})  # reached through the merged R?'s SIG_X
-        self.assertEqual({row["reference"] for row in _net(result, "SIG_X")["pins"]}, {"R?", "R3"})
+        # q2 touches only SIG_Z, which nothing in the neighbourhood reaches.
+        self.assertEqual([p["reference"] for p in result["parts"]].count("R?"), 1)
+        self.assertNotIn("SIG_Z", {net["name"] for net in result["nets"]})
+
+    def test_the_start_part_names_its_sheet_and_no_per_net_geometry_ids_are_emitted(self) -> None:
+        index = _small_index()
+        index["components"][0]["schematicRefs"] = [{"sheetInstancePath": "/Power/ADC1/", "page": "x.kicad_sch"}]
+        index["nets"][0]["schematicRefs"] = [{"wireUuids": ["w1"], "labelUuids": ["l1"], "junctionUuids": ["j1"]}]
+        result = nbr.neighborhood(index, "U1")
+        self.assertEqual(result["start"]["sheet"], "/Power/ADC1/")
+        text = neighborhood_text.render(result, COMMIT)
+        self.assertIn("sheet: /Power/ADC1/", text.splitlines())
+        for geometry in ("w1", "l1", "j1", "wireUuids"):
+            self.assertNotIn(geometry, text)
 
     def test_an_absorbed_alias_name_resolves_to_the_same_net(self) -> None:
         """A terminal carrying an alias name (no uid) joins the net that absorbed it."""
@@ -495,7 +527,10 @@ def _http_app(path: Path):
 
     from app.core import security
 
+    from app.core.errors import install_error_handlers
+
     app = FastAPI()
+    install_error_handlers(app)
     app.include_router(api.router, prefix="/api/v1/projects")
     user = SimpleNamespace(role="viewer", email="viewer@example.com", name="Viewer")
     app.dependency_overrides[security.require_viewer] = lambda: user
@@ -527,33 +562,60 @@ class HttpAndMcpTests(_RouteBase):
                           "powerConnections", "totals", "truncated"})
         self.assertEqual(body["neighborhood"]["powerConnections"], [])
 
-    def test_the_mcp_tool_round_trips_exclude_power_nets_false(self) -> None:
+    def _call(self, arguments: dict) -> dict:
+        """The tool as ``/mcp`` runs it: the route call, then the tool's presenter."""
+
         from app.services.mcp import invoke, registry
         from app.services.mcp import tools as _tools  # noqa: F401 - registers the tools
 
         tool = registry.tool_named("get_neighborhood")
-        self.assertTrue(tool.annotations["readOnlyHint"])
-        walked = asyncio.run(
-            invoke.call_tool(
-                self.app, tool,
-                {"project_id": "p1", "reference": "U1", "depth": 1, "exclude_power_nets": False},
-                authorization="Bearer unused",
-            )
-        )
-        self.assertFalse(walked.get("isError"), walked)
-        hood = walked["structuredContent"]["neighborhood"]
+        raw = asyncio.run(invoke.call_tool(self.app, tool, arguments, authorization="Bearer unused"))
+        return raw, registry.present(tool, arguments, dict(raw))
+
+    def test_the_mcp_tool_round_trips_exclude_power_nets_false(self) -> None:
+        raw, walked = self._call({"project_id": "p1", "reference": "U1", "depth": 1, "exclude_power_nets": False})
+        hood = raw["structuredContent"]["neighborhood"]  # what the route answered, before the presenter
         self.assertFalse(hood["excludePowerNets"])
         self.assertEqual(hood["powerConnections"], [])
         self.assertIn("VIN", {net["name"] for net in hood["nets"]})
-        default = asyncio.run(
-            invoke.call_tool(self.app, tool, {"project_id": "p1", "reference": "U1"}, authorization="Bearer unused")
-        )
-        self.assertEqual({row["net"] for row in default["structuredContent"]["neighborhood"]["powerConnections"]},
-                         {"GND", "VIN"})
-        missing = asyncio.run(
-            invoke.call_tool(self.app, tool, {"project_id": "p1", "reference": "U99"}, authorization="Bearer unused")
-        )
+        self.assertIn("power_nets: walked", walked["content"][0]["text"])
+        self.assertIn("name|d|b|p|pins", walked["content"][0]["text"])
+        _raw, default = self._call({"project_id": "p1", "reference": "U1"})
+        text = default["content"][0]["text"]
+        self.assertIn("power 2/2", text)
+        self.assertNotIn("power_nets: walked", text)
+        self.assertNotIn("|p|", text)
+
+    def test_the_result_is_one_compact_text_block_without_structured_content(self) -> None:
+        from app.services.mcp import invoke
+
+        _raw, result = self._call({"project_id": "p1", "reference": "U1", "depth": 2})
+        self.assertNotIn("structuredContent", result)
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["_meta"], {"source": "prism", "untrusted": True})
+        (block,) = result["content"]
+        self.assertEqual(block["type"], "text")
+        lines = block["text"].splitlines()
+        self.assertEqual(lines[0], invoke.DATA_PREFIX)
+        self.assertEqual(lines[1], "start: U1 val-U1")
+        self.assertNotIn("{", block["text"])
+        self.assertIn("rev: " + COMMIT, lines)
+
+    def test_a_compact_tool_advertises_no_output_schema_and_others_keep_theirs(self) -> None:
+        from app.main import app
+        from app.services.mcp import registry
+
+        compact = registry.tool_definition(registry.tool_named("get_neighborhood"), app)
+        self.assertNotIn("outputSchema", compact)
+        self.assertTrue(compact["annotations"]["readOnlyHint"])
+        self.assertIn("outputSchema", registry.tool_definition(registry.tool_named("get_net"), app))
+        self.assertFalse(registry.tool_named("get_net").compact)
+
+    def test_an_unknown_reference_is_a_one_line_error(self) -> None:
+        raw, missing = self._call({"project_id": "p1", "reference": "U99"})
         self.assertTrue(missing["isError"])
+        self.assertEqual(missing["content"][0]["text"].splitlines()[1], "error: component-not-found Component not found")
+        self.assertEqual(missing["structuredContent"]["error"]["status"], 404)  # kept for the audit log
 
 
 class LargePartTests(_RouteBase):
@@ -562,8 +624,6 @@ class LargePartTests(_RouteBase):
     path = REPO / "native" / "parity" / "goldens" / "rs-cynthion" / "semantic-index.json"
 
     def test_boundary_ports_survive_at_both_depths_and_the_text_stays_small(self) -> None:
-        from app.services.mcp import invoke
-
         for depth in (1, 2):
             payload, _response = self._get("IC1", depth=depth)
             result = payload["neighborhood"]
@@ -571,29 +631,92 @@ class LargePartTests(_RouteBase):
             self.assertTrue(result["truncated"])
             self.assertGreater(result["totals"]["boundaryNets"], 0)
             self.assertTrue({net["distance"] for net in result["nets"]} >= {0, 1}, f"depth {depth}")
-            self.assertLess(len(invoke.text_block(payload).encode("utf-8")), invoke.MAX_TEXT_BYTES)
+            text = neighborhood_text.render(result, COMMIT)
+            self.assertLess(len(text.encode("utf-8")), neighborhood_text.BUDGET)
+            self.assertIn("\nboundary ", text)
         two = self._get("IC1", depth=2)[0]["neighborhood"]
         self.assertIn(2, {net["distance"] for net in two["nets"]})
 
 
-class EveryGoldenTests(unittest.TestCase):
-    def test_no_part_of_any_committed_bundle_exceeds_the_mcp_text_threshold(self) -> None:
-        """Every part of every golden, depth 2, power nets excluded or walked: the text stays under 20 kB."""
+class CompactTextTests(unittest.TestCase):
+    def test_the_rows_follow_the_conventions(self) -> None:
+        text = neighborhood_text.render(nbr.neighborhood(_small_index(), "U1", depth=1), COMMIT)
+        self.assertEqual(
+            text.splitlines()[:5],
+            ["start: U1 val-U1", "footprint: fp-U1", f"rev: {COMMIT}", "parts 3/3", "ref|value|d"],
+        )
+        self.assertIn("C2|val-C2|1", text.splitlines())
+        # The start part's pin first, REF.PIN, booleans as 1/0, a boundary net flagged 1.
+        self.assertIn("SIG_A|0|0|U1.3,Q1.1,R1.1", text.splitlines())
+        self.assertIn("SIG_B|1|1|R1.2", text.splitlines())
+        self.assertIn("boundary 2/2", text)
+        self.assertIn("SIG_B|R2", text.splitlines())
+        self.assertIn("power 2/2", text)
+        self.assertIn("GND|U1.2", text.splitlines())
+        self.assertIn("floating 1/1\npins\nU1.5", text)
+        self.assertNotIn("more:", text)  # nothing was cut
+
+    def test_a_cut_cell_ends_with_plus_n_and_one_more_line_says_where_to_look(self) -> None:
+        components = [{"componentUid": "cmp:u1", "reference": "U1", "value": "", "footprint": ""}]
+        terminals = [{"componentUid": "cmp:u1", "reference": "U1", "pin": "7", "pinType": "OUTPUT",
+                      "netUid": "net:BUS", "netName": "BUS"}]
+        for number in range(1, 9):
+            components.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "value": "", "footprint": ""})
+            terminals.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "pin": "1",
+                              "pinType": "PASSIVE", "netUid": "net:BUS", "netName": "BUS"})
+        index = {"components": components, "nets": [{"netUid": "net:BUS", "name": "BUS", "netClass": ""}], "terminals": terminals}
+        text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
+        self.assertIn("BUS|0|0|U1.7,C1.1,C2.1,C3.1,C4.1 +4", text.splitlines())
+        self.assertEqual(text.splitlines()[-1], "more: get_net(name) / get_component(ref)")
+        self.assertEqual(text.count("more:"), 1)
+
+    def test_a_value_with_a_pipe_is_quoted(self) -> None:
+        index = _small_index()
+        index["components"][1]["value"] = "a|b"
+        text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
+        self.assertIn('R1|"a|b"|1', text.splitlines())
+
+    def test_the_net_split_boundary_rows_and_start_pins_survive_a_big_part(self) -> None:
+        text = neighborhood_text.render(nbr.neighborhood(_fan_out(130), "UBIG", depth=2), COMMIT)
+        lines = text.splitlines()
+        rows = lines[lines.index("nets 24/390") + 2 :]
+        nets = [row.split("|") for row in rows[: 24]]
+        counts = {distance: sum(1 for net in nets if net[1] == distance) for distance in ("0", "1", "2")}
+        self.assertEqual(counts, {"0": 12, "1": 6, "2": 6})
+        self.assertTrue(all(net[3].startswith("UBIG.") for net in nets if net[1] == "0"))
+        self.assertIn("boundary 16/130", lines)
+        self.assertTrue(all(net[2] == "1" for net in nets if net[1] == "2"))
+
+    def test_the_budget_is_enforced_whatever_the_answer(self) -> None:
+        result = nbr.neighborhood(_fan_out(130), "UBIG", depth=2)
+        full = neighborhood_text.render(result, COMMIT)
+        self.assertGreater(len(full.encode("utf-8")) + 80, 900)
+        for budget in (500, 700, 900, 6000):
+            text = neighborhood_text.render(result, COMMIT, budget=budget)
+            self.assertLessEqual(len(text.encode("utf-8")) + 80, budget, budget)
+            self.assertTrue(text.startswith("start: UBIG"))
+            self.assertTrue(text.endswith(neighborhood_text._MORE))
+        self.assertGreater(len(full), len(neighborhood_text.render(result, COMMIT, budget=500)))
+
+    def test_the_worst_case_over_every_golden_stays_inside_the_budget(self) -> None:
+        """Every part of every committed bundle, depth 1 and 2, power nets excluded and walked."""
 
         from app.services.mcp import invoke
 
         paths = sorted((REPO / "native" / "parity" / "goldens").glob("*/semantic-index.json"))
         self.assertGreater(len(paths), 20)
-        revision = {"commit": COMMIT, "designKey": REVISION_KEY}
-        worst = 0
+        sizes: list[int] = []
         for path in paths:
             index = json.loads(path.read_text(encoding="utf-8"))
             for component in index["components"]:
-                for exclude in (True, False):
-                    result = nbr.neighborhood(index, component["reference"], 2, exclude)
-                    payload = api.DesignNeighborhoodOut(revision=revision, neighborhood=result).model_dump()
-                    worst = max(worst, len(invoke.text_block(payload).encode("utf-8")))
-        self.assertLess(worst, invoke.MAX_TEXT_BYTES)
+                for depth in (1, 2):
+                    for exclude in (True, False):
+                        result = nbr.neighborhood(index, component["reference"], depth, exclude)
+                        text = f"{invoke.DATA_PREFIX}\n{neighborhood_text.render(result, COMMIT)}"
+                        sizes.append(len(text.encode("utf-8")))
+        sizes.sort()
+        self.assertLessEqual(sizes[-1], neighborhood_text.BUDGET)
+        self.assertLess(sizes[len(sizes) // 2], 2000)  # typical parts: 1-2 kB
 
 
 if __name__ == "__main__":

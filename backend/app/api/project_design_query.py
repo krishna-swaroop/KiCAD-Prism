@@ -113,6 +113,11 @@ class DesignNeighborPart(BaseModel):
     value: str = ""
     footprint: str = ""
     distance: int = Field(description="Hops from the start part (0 is the start part).")
+    id: Optional[str] = Field(
+        default=None,
+        description="Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
+    )
+    sheet: Optional[str] = Field(default=None, description="The start part's sheet instance path (names form); not set on other parts.")
 
 
 class DesignNeighborPin(BaseModel):

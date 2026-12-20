@@ -2079,7 +2079,9 @@ class DesignNeighborNet(TypedDict, total=False):
 class DesignNeighborPart(TypedDict, total=False):
     distance: int
     footprint: str
+    id: str | None
     reference: str
+    sheet: str | None
     value: str
 
 

@@ -119,6 +119,10 @@ class Tool:
     action: str | None = None
     #: Result shaping after invocation (filters, citation links); see ``presenter``.
     present: Presenter | None = None
+    #: A compact tool answers with one text block: its ``present`` hook drops
+    #: ``structuredContent`` and ``tools/list`` advertises no ``outputSchema``.
+    #: Opt-in per tool (the MCP token-diet conventions); the default is unchanged.
+    compact: bool = False
 
     @property
     def group(self) -> str:
@@ -295,6 +299,8 @@ def tool_definition(tool: Tool, app: Any | None = None) -> dict[str, Any]:
         "annotations": dict(tool.annotations),
     }
     output_schema = tool.output_schema
+    if tool.compact:
+        return definition
     if output_schema is None and app is not None:
         output_schema = response_schema(app, tool.route)
     if output_schema is not None:

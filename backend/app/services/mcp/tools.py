@@ -22,6 +22,8 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.links import resource_uri, view_url
+from app.services.design_query import neighborhood_text
+from app.services.mcp import invoke
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, Tool, presenter, register
 from app.services.mcp.schema import object_schema as _object
 
@@ -247,6 +249,7 @@ register(
             ("project_id", "reference"),
         ),
         route=("get", "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood"),
+        compact=True,
         args=lambda arguments: (
             {"project_id": arguments["project_id"], "ref": arguments["reference"]},
             {
@@ -566,6 +569,30 @@ def _present_search(arguments: dict[str, Any], result: dict[str, Any]) -> dict[s
     if found and commit:
         _cite_search_hits(found[0], found[1], commit)
     return result
+
+
+@presenter("get_neighborhood")
+def _present_neighborhood(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """One compact text block and no ``structuredContent`` (``neighborhood_text``)."""
+
+    structured = result.get("structuredContent")
+    if result.get("isError"):
+        # Keep the error object (the audit reads its code); the text is one line.
+        error = structured.get("error") if isinstance(structured, dict) else None
+        if isinstance(error, dict):
+            code = error.get("code") or f"http-{error.get('status')}"
+            detail = error.get("detail") if isinstance(error.get("detail"), str) else ""
+            result["content"] = [{"type": "text", "text": f"{invoke.DATA_PREFIX}\nerror: {code} {detail}".rstrip()}]
+        return result
+    if not isinstance(structured, dict) or not isinstance(structured.get("neighborhood"), dict):
+        return result
+    commit = _revision_commit(structured)
+    text = neighborhood_text.render(structured["neighborhood"], commit)
+    return {
+        "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
+        "isError": False,
+        "_meta": result.get("_meta") or dict(invoke.UNTRUSTED_META),
+    }
 
 
 @presenter("get_bom")

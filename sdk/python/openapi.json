@@ -11661,9 +11661,33 @@
             "title": "Footprint",
             "type": "string"
           },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
+            "title": "Id"
+          },
           "reference": {
             "title": "Reference",
             "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start part's sheet instance path (names form); not set on other parts.",
+            "title": "Sheet"
           },
           "value": {
             "default": "",

@@ -510,12 +510,21 @@ def net_record(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     return _net(index, name)
 
 
-def terminals_of_component(index: _IndexedDocument, uid: str | None, reference: str) -> list[dict[str, Any]]:
-    """The raw terminals of one part: by ``componentUid``, then by reference, once each."""
+def terminals_of_component(
+    index: _IndexedDocument, uid: str | None, reference: str, *, match_reference: bool = True
+) -> list[dict[str, Any]]:
+    """The raw terminals of one part: by ``componentUid``, then by reference, once each.
+
+    ``match_reference=False`` is for a reference that more than one component
+    carries: the terminals of the other components must not join this one.
+    """
 
     found: list[dict[str, Any]] = []
     seen: set[int] = set()
-    sources = ((index._terminals_by_uid.get(uid, ()) if uid else ()), index._terminals_by_ref.get(reference.casefold(), ()))
+    sources = (
+        (index._terminals_by_uid.get(uid, ()) if uid else ()),
+        (index._terminals_by_ref.get(reference.casefold(), ()) if match_reference or not uid else ()),
+    )
     for source in sources:
         for terminal in source:
             if id(terminal) not in seen:

@@ -55,8 +55,12 @@ Notes for readers of the result:
   (``power: true``).
 * A pin row, or an ``outsideParts`` entry, may name a part that truncation cut
   from ``parts``.
-* Parts are identified by reference, so unannotated duplicates (``R?``) are one
-  part: their pins and nets merge.
+* Parts are identified by component, so two parts that share a reference (an
+  unannotated ``R?``, a reference collision) stay two parts. Their rows carry
+  an ``id`` (footprint UUID, else occurrence id, else component id); a unique
+  reference has none. A pin of such a part is still written ``REF.PIN``, which
+  names both. The start part is the first component carrying the requested
+  reference.
 """
 
 from __future__ import annotations
@@ -115,19 +119,41 @@ class _Graph:
         self._records_by_uid = {
             str(net["netUid"]): net for net in (self.doc.get("nets") or []) if net.get("netUid")
         }
-        self._components = {
-            str(component.get("reference") or "").casefold(): component
-            for component in (self.doc.get("components") or [])
-        }
+        self._by_ref: dict[str, list[dict[str, Any]]] = {}
+        self._by_uid: dict[str, dict[str, Any]] = {}
+        for component in self.doc.get("components") or []:
+            self._by_ref.setdefault(str(component.get("reference") or "").casefold(), []).append(component)
+            if component.get("componentUid"):
+                self._by_uid[str(component["componentUid"])] = component
         self._members: dict[str, list[dict[str, Any]]] = {}
         self._power: dict[str, tuple[str, ...]] = {}
 
-    def component(self, reference: str) -> dict[str, Any] | None:
-        return self._components.get(reference.casefold())
+    def key_of(self, terminal: dict[str, Any]) -> str:
+        """A part's identity: its ``componentUid``, or the reference when the terminal has no component."""
 
-    def part_terminals(self, reference: str) -> list[dict[str, Any]]:
-        record = self.component(reference) or {}
-        return design_index.terminals_of_component(self.doc, record.get("componentUid"), reference)
+        uid = terminal.get("componentUid")
+        if uid and str(uid) in self._by_uid:
+            return str(uid)
+        return "ref:" + _ref(terminal).casefold()
+
+    def key_of_record(self, record: dict[str, Any]) -> str:
+        uid = record.get("componentUid")
+        return str(uid) if uid else "ref:" + str(record.get("reference") or "").casefold()
+
+    def record(self, key: str) -> dict[str, Any]:
+        if key in self._by_uid:
+            return self._by_uid[key]
+        found = self._by_ref.get(key.removeprefix("ref:"))
+        return found[0] if found else {}
+
+    def unique(self, reference: str) -> bool:
+        return len(self._by_ref.get(reference.casefold(), ())) <= 1
+
+    def part_terminals(self, key: str, reference: str) -> list[dict[str, Any]]:
+        uid = key if key in self._by_uid else None
+        return design_index.terminals_of_component(
+            self.doc, uid, reference, match_reference=self.unique(reference)
+        )
 
     def net_of(self, terminal: dict[str, Any]) -> _Net | None:
         uid = terminal.get("netUid")
@@ -172,14 +198,27 @@ def _pin(terminal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _part(graph: _Graph, reference: str, distance: int) -> dict[str, Any]:
-    record = graph.component(reference) or {}
-    return {
+def _part(graph: _Graph, key: str, reference: str, distance: int, *, start: bool = False) -> dict[str, Any]:
+    """A part row. ``id`` is set only when the reference is not unique in the revision:
+    the footprint UUID (PCB), else the occurrence id (schematic), else the component id."""
+
+    record = graph.record(key)
+    row: dict[str, Any] = {
         "reference": reference,
         "value": str(record.get("value") or ""),
         "footprint": str(record.get("footprint") or ""),
         "distance": distance,
+        "id": None,
+        "sheet": None,
     }
+    if not graph.unique(reference):
+        pcb = next((ref.get("footprintUuid") for ref in record.get("pcbRefs") or [] if ref.get("footprintUuid")), None)
+        sch = next((ref.get("occurrenceId") for ref in record.get("schematicRefs") or [] if ref.get("occurrenceId")), None)
+        row["id"] = pcb or sch or record.get("componentUid") or None
+    if start:
+        sheet = next((ref.get("sheetInstancePath") for ref in record.get("schematicRefs") or []), None)
+        row["sheet"] = sheet or None
+    return row
 
 
 def neighborhood(
@@ -195,24 +234,29 @@ def neighborhood(
     if record is None:
         raise ReferenceNotFound(reference)
     depth = max(1, min(int(depth), MAX_DEPTH))
-    start = str(record.get("reference") or reference)
+    start_ref = str(record.get("reference") or reference)
+    # With a duplicated reference the first component carrying it is the start part.
+    start = graph.key_of_record(record)
+    names: dict[str, str] = {start: start_ref}
 
-    # Parts: breadth-first over non-power nets. A part at ``depth`` hops is inside
-    # but not expanded.
+    # Parts: breadth-first over non-power nets, identified by component (two
+    # unannotated ``R?`` are two parts). A part at ``depth`` hops is inside but
+    # not expanded.
     distance: dict[str, int] = {start: 0}
     frontier = [start]
     for hop in range(1, depth + 1):
         reached: list[str] = []
         for part in frontier:
-            for terminal in graph.part_terminals(part):
+            for terminal in graph.part_terminals(part, names[part]):
                 net = graph.net_of(terminal)
                 if net is None or (exclude_power_nets and graph.power_pin_types(net)):
                     continue
                 for member in graph.members(net):
-                    member_ref = _ref(member)
-                    if member_ref and member_ref not in distance:
-                        distance[member_ref] = hop
-                        reached.append(member_ref)
+                    key = graph.key_of(member)
+                    if _ref(member) and key not in distance:
+                        distance[key] = hop
+                        names[key] = _ref(member)
+                        reached.append(key)
         frontier = reached
 
     # Nets: every non-power net any inside part touches, tagged with the distance of
@@ -221,7 +265,7 @@ def neighborhood(
     nets: dict[str, _Net] = {}
     power_connections: dict[str, tuple[_Net, list[dict[str, Any]]]] = {}
     for part, hops in sorted(distance.items(), key=lambda item: item[1]):
-        for terminal in graph.part_terminals(part):
+        for terminal in graph.part_terminals(part, names[part]):
             net = graph.net_of(terminal)
             if net is None:
                 continue
@@ -246,14 +290,14 @@ def neighborhood(
             continue
         # The start part's own pins first, so a pin cut never drops the part asked about.
         inside = sorted(
-            (m for m in members if _ref(m) in distance),
+            (m for m in members if graph.key_of(m) in distance),
             key=lambda m: (
-                _ref(m) != start,
+                graph.key_of(m) != start,
                 design_index.natural_key(_ref(m)),
                 design_index.natural_key(str(m.get("pin") or "")),
             ),
         )
-        outside = [m for m in members if _ref(m) not in distance]
+        outside = [m for m in members if graph.key_of(m) not in distance]
         rows.append(
             {
                 "name": net.name,
@@ -280,10 +324,10 @@ def neighborhood(
             )
 
     part_rows = [
-        _part(graph, ref, hops)
-        for ref, hops in sorted(
-            ((r, d) for r, d in distance.items() if r != start),
-            key=lambda item: (item[1], design_index.natural_key(item[0])),
+        _part(graph, key, names[key], hops)
+        for key, hops in sorted(
+            ((k, d) for k, d in distance.items() if k != start),
+            key=lambda item: (item[1], design_index.natural_key(names[item[0]]), item[0]),
         )
     ]
     power_rows = []
@@ -314,7 +358,7 @@ def neighborhood(
         or len(power_rows) > MAX_POWER_NETS
     )
     return {
-        "start": _part(graph, start, 0),
+        "start": _part(graph, start, start_ref, 0, start=True),
         "depth": depth,
         "excludePowerNets": exclude_power_nets,
         "parts": part_rows[:MAX_PARTS],
