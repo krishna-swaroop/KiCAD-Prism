@@ -71,7 +71,8 @@ const pcbPresets = [
  * the I key and this toggle always agree.
  */
 function useInsetMode(viewer: EcadViewer | null) {
-    const { insetMode: on, insetsAvailable: available } = useEcadViewer(viewer);
+    const on = useEcadViewer(viewer, (state) => state.insetMode);
+    const available = useEcadViewer(viewer, (state) => state.insetsAvailable);
     const toggle = useCallback(() => viewer?.setInsetMode(!on), [on, viewer]);
     return { on, toggle, available };
 }
@@ -100,7 +101,10 @@ export function EcadViewerControls({
     onVisibleWidthChange,
 }: EcadViewerControlsProps) {
     const [section, setSection] = useState<"layers" | "objects">("layers");
-    const { pcbViewState } = useEcadViewer(viewer);
+    const pcbViewState = useEcadViewer(
+        context === "PCB" ? viewer : null,
+        (state) => state.pcbViewState,
+    );
     const pcbState = context === "PCB" ? pcbViewState : null;
 
     return (
@@ -622,7 +626,7 @@ type SchematicNavigatorPage = EcadSchematicPageState & {
 
 /** The tree over a viewer's own pages: a click switches the element's page. */
 function ViewerPageTree({ viewer }: { viewer: EcadViewer | null }) {
-    const { schematicPages } = useEcadViewer(viewer);
+    const schematicPages = useEcadViewer(viewer, (state) => state.schematicPages);
     return (
         <SchematicPageTree
             pages={schematicPages}

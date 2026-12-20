@@ -44,6 +44,21 @@ class StaleFence(RuntimeError):
     """Caller fence no longer owns the operation."""
 
 
+def apply_perf_indexes(conn: Any) -> None:
+    """Create partial active claim and per-thread state indexes on ``sync_ops``."""
+
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS sync_ops_claim_active
+            ON sync_ops(next_attempt_at, created_at, local_revision, id)
+            WHERE state IN ('pending', 'sent', 'recovering', 'quarantine');
+        CREATE INDEX IF NOT EXISTS sync_ops_thread_state
+            ON sync_ops(tracked_thread_id, state);
+        """,
+        prepare=False,
+    )
+
+
 def apply_schema(conn: Any) -> None:
     """Create ``sync_ops`` if missing. Restart-safe; no migration-number claim."""
 
@@ -83,6 +98,7 @@ def apply_schema(conn: Any) -> None:
         "ALTER TABLE sync_ops ADD COLUMN IF NOT EXISTS actor_role TEXT",
         prepare=False,
     )
+    apply_perf_indexes(conn)
 
 
 def sanitize_error(
@@ -209,7 +225,7 @@ class OpStore:
             """
             SELECT o.*
             FROM sync_ops o
-            WHERE o.state = ANY(%s)
+            WHERE o.state IN ('pending', 'sent', 'recovering', 'quarantine')
               AND o.next_attempt_at <= NOW()
               AND (o.claimed_by IS NULL OR o.lease_expires_at IS NULL
                    OR o.lease_expires_at < NOW())
@@ -224,7 +240,7 @@ class OpStore:
               AND NOT EXISTS (
                 SELECT 1 FROM sync_ops earlier
                 WHERE earlier.tracked_thread_id = o.tracked_thread_id
-                  AND earlier.state = ANY(%s)
+                  AND earlier.state IN ('pending', 'sent', 'recovering', 'quarantine')
                   AND (earlier.created_at, earlier.local_revision, earlier.id)
                       < (o.created_at, o.local_revision, o.id)
               )
@@ -241,7 +257,6 @@ class OpStore:
             LIMIT 1
             FOR UPDATE OF o SKIP LOCKED
             """,
-            (list(LIVE_STATES), list(LIVE_STATES)),
         ).fetchone()
         if not row:
             return None

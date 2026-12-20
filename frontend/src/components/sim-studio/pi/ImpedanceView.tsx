@@ -72,7 +72,7 @@ export function ImpedanceView(props: PiViewProps) {
     const [curves, setCurves] = useState<Curves>({ parts: true, nominal: true, bare: false, target: true });
     const [frequency, setFrequency] = useState<number | null>(null);
     const parent = row?.result ? runs.find((run) => run.run_id === shownRunId(row, runs)) ?? null : null;
-    const { fields, field } = useFieldRuns(projectId, parent);
+    const { fields, field } = useFieldRuns(projectId, parent, visible);
     const target = setup.targets?.find((item) => item.id === load?.target) ?? null;
 
     if (!rows.length) {

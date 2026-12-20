@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from app.services.supply import catalog_read, parts, parts_view
+from app.services.supply import catalog_read, component_parts, parts, parts_view
 from app.services.supply.identity import alias_key, match_key
+from app.services.supply.makers import same_maker
 
 RELEASED = ("released", "done")
 MIN_QUERY = 2
@@ -134,21 +135,150 @@ def _supply_info(conn, part_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
     return found
 
 
-def _with_claimed(components: list[dict[str, Any]], hits: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The components, plus the component of any supply hit the first search did not return (asked for by its number alone)."""
+def _with_claimed(
+    components: list[dict[str, Any]],
+    hits: Sequence[Mapping[str, Any]],
+    *,
+    conn=None,
+) -> list[dict[str, Any]]:
+    """The components, plus the component of any supply hit the first search did not return (batched)."""
 
     found = list(components)
     known = catalog_read.component_ids_by_part(iter(found))
-    for hit in hits:
-        wanted = (alias_key(hit["manufacturer"]), match_key(hit["mpn"]))
-        if known.get(wanted) is not None:
-            continue
-        for candidate in catalog_read.search(hit["mpn"], 5):
-            if catalog_read.component_ids_by_part(iter([candidate])).get(wanted) is not None:
-                found.append(candidate)
-                known = catalog_read.component_ids_by_part(iter(found))
-                break
+    missing_hits = [
+        hit for hit in hits
+        if known.get((alias_key(hit["manufacturer"]), match_key(hit["mpn"]))) is None
+    ]
+    if not missing_hits:
+        return found
+
+    existing_ids = {str(component["id"]) for component in found}
+    still_missing: list[Mapping[str, Any]] = []
+
+    # Fast path: single batched join over component_parts when catalog tables live in the same DB.
+    if conn is not None and component_parts.library_present(conn):
+        holders = component_parts.components_holding(conn, [hit["part_id"] for hit in missing_hits])
+        for hit in missing_hits:
+            wanted = (alias_key(hit["manufacturer"]), match_key(hit["mpn"]))
+            matched = None
+            for candidate in holders.get(hit["part_id"], []):
+                if catalog_read.component_ids_by_part(iter([candidate])).get(wanted) is not None:
+                    matched = candidate
+                    break
+            if matched is not None:
+                cid = str(matched["id"])
+                if cid not in existing_ids:
+                    found.append(matched)
+                    existing_ids.add(cid)
+                known.add(str(matched.get("manufacturer") or ""), match_key(str(matched.get("mpn") or "")), cid)
+            else:
+                still_missing.append(hit)
+    else:
+        still_missing = list(missing_hits)
+
+    # Fallback: single batched identity lookup through the catalog service (covers schemas
+    # without synced component_parts rows or calls without a connection).
+    if still_missing:
+        from app.services.component_catalog_service import catalog_service
+
+        exact_matches = catalog_service.match_component_identities(
+            [{"manufacturer": hit["manufacturer"], "mpn": hit["mpn"]} for hit in still_missing]
+        )
+        unresolved: list[Mapping[str, Any]] = []
+        for hit, holder in zip(still_missing, exact_matches):
+            if holder is not None and holder.get("is_active"):
+                cid = str(holder["component_id"])
+                candidate = {
+                    "id": cid,
+                    "name": str(holder.get("name") or holder.get("manufacturer_part_number") or ""),
+                    "manufacturer": str(holder.get("manufacturer") or ""),
+                    "mpn": str(holder.get("manufacturer_part_number") or ""),
+                    "workflow_stage": str(holder.get("workflow_stage") or holder.get("release_status") or ""),
+                }
+                if cid not in existing_ids:
+                    found.append(candidate)
+                    existing_ids.add(cid)
+                known.add(candidate["manufacturer"], match_key(candidate["mpn"]), cid)
+            else:
+                unresolved.append(hit)
+
+        if unresolved:
+            compact_keys = sorted({match_key(hit["mpn"]) for hit in unresolved if match_key(hit["mpn"])})
+            if compact_keys:
+                by_number = catalog_service.components_by_compact_number(compact_keys)
+                by_id = {str(item["id"]): item for item in by_number}
+                compact_index = catalog_read.component_ids_by_part(iter(by_number))
+                for hit in unresolved:
+                    wanted = (alias_key(hit["manufacturer"]), match_key(hit["mpn"]))
+                    cid = compact_index.get(wanted)
+                    if cid is not None and str(cid) not in existing_ids:
+                        item = by_id[str(cid)]
+                        found.append({
+                            "id": str(item["id"]),
+                            "name": str(item.get("name") or item.get("mpn") or ""),
+                            "manufacturer": str(item.get("manufacturer") or ""),
+                            "mpn": str(item.get("mpn") or ""),
+                            "workflow_stage": str(item.get("workflow_stage") or item.get("release_status") or ""),
+                        })
+                        existing_ids.add(str(cid))
+                        known.add(str(item.get("manufacturer") or ""), match_key(str(item.get("mpn") or "")), str(cid))
     return found
+
+
+def _batch_supply_of(conn, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str | None]:
+    """Resolve many ``(manufacturer, mpn)`` pairs to supply part ids in one batched lookup.
+
+    Matches ``parts.find_part`` semantics (exact manufacturer, confirmed alias, part spelling,
+    or ``same_maker``) without per-component queries.
+    """
+
+    unique_pairs = list(dict.fromkeys((maker, mpn) for maker, mpn in pairs if maker and mpn))
+    if not unique_pairs:
+        return {}
+    keys = sorted({match_key(mpn) for _, mpn in unique_pairs if match_key(mpn)})
+    if not keys:
+        return {pair: None for pair in unique_pairs}
+    rows = conn.execute(
+        "SELECT p.id, p.manufacturer_id, p.match_key, m.name "
+        "FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id "
+        "WHERE p.match_key = ANY(%s)",
+        (keys,),
+    ).fetchall()
+    if not rows:
+        return {pair: None for pair in unique_pairs}
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    candidate_ids: list[str] = []
+    for row in rows:
+        by_key.setdefault(row["match_key"], []).append(dict(row))
+        candidate_ids.append(row["id"])
+    known = parts._known_keys(conn)  # noqa: SLF001
+    spellings: dict[str, set[str]] = {}
+    for row in conn.execute(
+        "SELECT part_id, alias_key FROM supply_part_spellings WHERE part_id = ANY(%s)", (candidate_ids,)
+    ).fetchall():
+        spellings.setdefault(row["part_id"], set()).add(row["alias_key"])
+
+    resolved: dict[tuple[str, str], str | None] = {}
+    for maker, mpn in unique_pairs:
+        key, name_key = match_key(mpn), alias_key(maker)
+        candidates = by_key.get(key, [])
+        if not candidates:
+            resolved[(maker, mpn)] = None
+            continue
+        if not name_key:
+            resolved[(maker, mpn)] = candidates[0]["id"] if len(candidates) == 1 else None
+            continue
+        matched_id: str | None = None
+        for row in candidates:
+            if (
+                known.get(name_key) == row["manufacturer_id"]
+                or name_key in spellings.get(row["id"], ())
+                or same_maker(maker, row["name"], known.get)
+            ):
+                matched_id = row["id"]
+                break
+        resolved[(maker, mpn)] = matched_id
+    return resolved
 
 
 def search(conn, query: str, limit: int = 8, *, library: bool = True, supply: bool = True) -> list[dict[str, Any]]:
@@ -160,17 +290,24 @@ def search(conn, query: str, limit: int = 8, *, library: bool = True, supply: bo
         return []
     components = catalog_read.search(text, limit) if library else []
     hits = supply_hits(conn, text, limit) if supply else []
-
-    def supply_of(maker: str, mpn: str) -> str | None:
-        found = parts.find_part(conn, maker, mpn) if supply and maker and mpn else None
-        return found.id if found else None
-
-    components = _with_claimed(components, hits) if library else []
+    components = _with_claimed(components, hits, conn=conn) if library else []
     known = catalog_read.component_ids_by_part(iter(components))
 
     def component_of(maker: str, mpn: str) -> str | None:
         found = known.get((alias_key(maker), match_key(mpn)))
         return str(found) if found else None
+
+    supply_cache = (
+        _batch_supply_of(
+            conn,
+            ((str(c.get("manufacturer") or ""), str(c.get("mpn") or "")) for c in components),
+        )
+        if supply
+        else {}
+    )
+
+    def supply_of(maker: str, mpn: str) -> str | None:
+        return supply_cache.get((maker, mpn)) if supply and maker and mpn else None
 
     part_ids = {supply_of(str(c.get("manufacturer") or ""), str(c.get("mpn") or "")) for c in components} | {h["part_id"] for h in hits}
     part_ids.discard(None)

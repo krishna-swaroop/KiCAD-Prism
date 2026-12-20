@@ -46,12 +46,22 @@ function socketUrl(projectId: string, cursor: number): string {
     return url.toString();
 }
 
+interface LiveCommentsOptions {
+    /** Suspend live connection & fallback polling when the host surface is hidden. */
+    active?: boolean;
+}
+
 /**
  * HTTP remains authoritative. The socket carries only invalidations, and its
  * cursor is advanced only after a successful snapshot read. A reconnect can
  * therefore replay changes missed during a failed read or a disconnected tab.
  */
-export function useLiveComments(projectId: string, scope: CommentScope): LiveCommentsResult {
+export function useLiveComments(
+    projectId: string,
+    scope: CommentScope,
+    options?: LiveCommentsOptions,
+): LiveCommentsResult {
+    const active = options?.active ?? true;
     const base = scope.kind === "comparison" ? scope.base : "";
     const compare = scope.kind === "comparison" ? scope.compare : "";
     const revision = scope.kind === "canvas" ? scope.revision ?? "" : "";
@@ -85,6 +95,10 @@ export function useLiveComments(projectId: string, scope: CommentScope): LiveCom
     // torn down in the returned cleanup; timer assignment is inside helpers.
     // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
     useEffect(() => {
+        if (!active) {
+            refreshRef.current = () => undefined;
+            return;
+        }
         const currentScope: CommentScope = scope.kind === "canvas"
             ? { kind: "canvas" }
             : { kind: "comparison", base, compare };
@@ -259,7 +273,10 @@ export function useLiveComments(projectId: string, scope: CommentScope): LiveCom
 
         const startFallbackPoll = () => {
             if (pollTimer || disposed) return;
-            pollTimer = setInterval(scheduleRefresh, FALLBACK_POLL_MS);
+            pollTimer = setInterval(() => {
+                if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+                scheduleRefresh();
+            }, FALLBACK_POLL_MS);
         };
         const stopFallbackPoll = () => {
             if (pollTimer) clearInterval(pollTimer);
@@ -292,12 +309,15 @@ export function useLiveComments(projectId: string, scope: CommentScope): LiveCom
             }
             socket.onopen = () => {
                 if (disposed) return;
+                const needsReconcile = disconnected || !hasSnapshot;
                 retryCount = 0;
                 disconnected = false;
                 stopFallbackPoll();
                 updateStatus("live");
-                // Reconcile any edits between the last snapshot and socket open.
-                scheduleRefresh();
+                // Reconcile edits missed during a disconnect or failed initial
+                // snapshot. On the initial open immediately following a fresh
+                // snapshot, the socket already resumes from `after=<cursor>`.
+                if (needsReconcile) scheduleRefresh();
             };
             socket.onmessage = (message) => {
                 let event: CommentChangeEvent | { type: "resync" };
@@ -362,7 +382,7 @@ export function useLiveComments(projectId: string, scope: CommentScope): LiveCom
             if (pollTimer) clearInterval(pollTimer);
             pollTimer = null;
         };
-    }, [projectId, key, scope.kind, base, compare, revision]);
+    }, [active, projectId, key, scope.kind, base, compare, revision]);
 
     const current = state.key === key ? state : {
         key, comments: [], status: "loading" as const, error: null, hasLoaded: false,

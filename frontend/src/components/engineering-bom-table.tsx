@@ -92,7 +92,12 @@ const SUPPLY_COLUMN_WIDTHS: Record<string, number> = {
     "Lead time": 80,
 };
 
-const parseBomQuery = (query: string): { terms: BomSearchTerm[]; lockLastReference: boolean } => {
+interface ParsedBomQuery {
+    terms: BomSearchTerm[];
+    lockLastReference: boolean;
+}
+
+const parseBomQuery = (query: string): ParsedBomQuery => {
     const terms: BomSearchTerm[] = [];
     const tokenPattern = /[^\s:"]+:"[^"]*"|"[^"]*"|\S+/g;
     for (const match of query.matchAll(tokenPattern)) {
@@ -127,8 +132,8 @@ const searchableField = (group: BomLine, field: string): string => {
         .toLocaleLowerCase();
 };
 
-const groupMatchesQuery = (group: BomLine, query: string): boolean => {
-    const { terms, lockLastReference } = parseBomQuery(query);
+const groupMatchesParsedQuery = (group: BomLine, parsed: ParsedBomQuery): boolean => {
+    const { terms, lockLastReference } = parsed;
     if (!terms.length) return true;
     const references = group.references.map((reference) => reference.toLocaleLowerCase());
     const haystack = [...references, ...Object.values(group.fields)].join(" ").toLocaleLowerCase();
@@ -287,7 +292,9 @@ export function EngineeringBomTable({
 
     const visibleGroups = useMemo(() => {
         if (!query.trim()) return lines;
-        return lines.filter((group) => groupMatchesQuery(group, query));
+        const parsed = parseBomQuery(query);
+        if (!parsed.terms.length) return lines;
+        return lines.filter((group) => groupMatchesParsedQuery(group, parsed));
     }, [lines, query]);
     // A large board's BOM renders the rows near the view, with a spacer for the rest.
     const tableRef = useRef<HTMLTableElement>(null);

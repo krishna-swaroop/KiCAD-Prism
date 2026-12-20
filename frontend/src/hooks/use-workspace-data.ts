@@ -46,6 +46,31 @@ export function workspaceSessionKey(user: Pick<User, "email" | "role"> | null | 
 
 const WORKSPACE_KEY = ["workspace", "bootstrap"] as const;
 
+/** Shared server-state key for a session's workspace bootstrap payload. */
+export function workspaceBootstrapKey(sessionKey: string) {
+  return [...WORKSPACE_KEY, sessionKey] as const;
+}
+
+/**
+ * Read the workspace bootstrap projects from the shared server-state cache.
+ * When `enabled` is false (e.g. closed command palette), reads nothing; when
+ * opened, it reuses the active or retained workspace bootstrap without firing
+ * an extra request when the workspace is already mounted.
+ */
+export function useWorkspaceProjects(user: Pick<User, "email" | "role"> | null | undefined, enabled: boolean): Project[] {
+  const sessionKey = workspaceSessionKey(user);
+  const key = useMemo(
+    () => (enabled ? workspaceBootstrapKey(sessionKey) : null),
+    [enabled, sessionKey],
+  );
+  const read = useServerState<WorkspaceBootstrapResponse>(
+    key,
+    (signal) => fetchJson<WorkspaceBootstrapResponse>("/api/workspace/bootstrap", { signal }, "Failed to load projects"),
+    { retainMs: Infinity },
+  );
+  return read.data?.projects ?? EMPTY_PROJECTS;
+}
+
 /**
  * Drop the kept bootstrap of every session, e.g. on sign-out. A load already
  * in flight cannot bring it back.

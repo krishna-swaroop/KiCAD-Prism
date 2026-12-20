@@ -125,7 +125,7 @@ def match_part_identities(
             SELECT component.id, component.is_active,
                    component.normalized_manufacturer, component.normalized_part_number,
                    revision.id AS revision_id, revision.version, revision.name,
-                   revision.manufacturer, revision.mpn
+                   revision.manufacturer, revision.mpn, revision.release_status
             FROM components component
             JOIN component_revisions revision ON revision.id = component.current_revision_id
             WHERE component.identity_kind = %s
@@ -146,6 +146,7 @@ def match_part_identities(
                 "name": str(row["name"] or row["mpn"] or ""),
                 "manufacturer": str(row["manufacturer"] or ""),
                 "manufacturer_part_number": str(row["mpn"] or ""),
+                "workflow_stage": str(row["release_status"] or ""),
                 "is_active": bool(row["is_active"]),
             }
     return [None if key is None else found.get((key.manufacturer, key.part_number)) for key in keys]
@@ -165,7 +166,7 @@ def active_components_by_compact_number(conn: Any, numbers: Sequence[str]) -> li
         return []
     rows = conn.execute(
         """
-        SELECT component.id, revision.manufacturer, revision.mpn
+        SELECT component.id, revision.name, revision.manufacturer, revision.mpn, revision.release_status
         FROM components component
         JOIN component_revisions revision ON revision.id = component.current_revision_id
         WHERE component.identity_kind = %s AND component.is_active = 1
@@ -173,7 +174,16 @@ def active_components_by_compact_number(conn: Any, numbers: Sequence[str]) -> li
         """,
         (IDENTITY_KIND_MPN, _COMPACT_IGNORED, wanted),
     ).fetchall()
-    return [{"id": str(row["id"]), "manufacturer": str(row["manufacturer"] or ""), "mpn": str(row["mpn"] or "")} for row in rows]
+    return [
+        {
+            "id": str(row["id"]),
+            "name": str(row["name"] or ""),
+            "manufacturer": str(row["manufacturer"] or ""),
+            "mpn": str(row["mpn"] or ""),
+            "workflow_stage": str(row["release_status"] or ""),
+        }
+        for row in rows
+    ]
 
 
 __all__ = ["ComponentIdentity", "active_components_by_compact_number", "find_identity_holder", "match_part_identities"]

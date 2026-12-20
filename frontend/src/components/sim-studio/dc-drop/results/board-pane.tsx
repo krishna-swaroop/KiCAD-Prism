@@ -62,7 +62,7 @@ type Props = {
  * copper, under one docked toolbar of the view's controls.
  */
 export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling, onProfiling, onProfile, viewer, attachViewer, pack, overlay, visible = true }: Props) {
-    const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit);
+    const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit, visible);
 
     const live = overlay.phase === "ready";
     const [host, setHost] = useState<HTMLDivElement | null>(null);

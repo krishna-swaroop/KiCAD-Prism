@@ -131,7 +131,10 @@ def _resolve_session_user(session_id: str) -> AuthenticatedUser:
     if not session:
         raise HTTPException(status_code=401, detail="Session expired or revoked")
 
-    role = _resolve_allowed_user_role(session.email)
+    if session.role_loaded:
+        role = access_service.resolve_user_role_from_explicit(session.email, session.explicit_role)
+    else:
+        role = _resolve_allowed_user_role(session.email)
     if not role:
         raise HTTPException(status_code=403, detail="Access denied. No role assignment found for your account.")
 
@@ -179,10 +182,14 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
             raise HTTPException(status_code=401, detail="Invalid bearer token")
         return _resolve_pat_user(row)
 
-    provider_error: HTTPException | None = None
     if token.startswith("v1."):
-        try:
-            payload = agent_auth_service.validate_agent_token(token)
+        # Verify the HMAC signature and expiry once, then dispatch directly on
+        # the signed ``type`` claim so each token hits only its own validator.
+        verified = provider_auth_service.decode_verified_payload(token)
+        token_type = verified.get("type")
+
+        if token_type == "agent":
+            payload = agent_auth_service.validate_agent_token(token, verified_payload=verified)
             # Best-effort, throttled: keep the registry's "last used" column honest
             # without a DB write on every request. Never fails the request.
             agent_auth_service.touch_agent_token(payload)
@@ -201,14 +208,9 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
                 token_id=str(payload.get("jti") or ""),
                 scopes=str(payload.get("scope") or "").split(),
             )
-        except HTTPException as exc:
-            if exc.status_code >= 500:
-                raise
-            # Not an agent token (or an invalid one); fall through to the other
-            # bearer kinds, which use the same v1. envelope.
 
-        try:
-            payload = mcp_auth_service.validate_access_token(token)
+        if token_type == "mcp":
+            payload = mcp_auth_service.validate_access_token(token, verified_payload=verified)
             # MCP tokens carry scopes, not identity: re-read the owner and their
             # role now, so a role change or removed account takes effect at once.
             current, role = _resolve_allowed_user_and_role(str(payload["email"]))
@@ -225,13 +227,9 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
                 scopes=str(payload.get("scope") or "").split(),
                 user_id=str(current.get("user_id") or ""),
             )
-        except HTTPException as exc:
-            if exc.status_code >= 500:
-                raise
-            # Not an MCP token (or one no longer valid); try the provider next.
 
-        try:
-            payload = provider_auth_service.validate_access_token(token)
+        if token_type == "access":
+            payload = provider_auth_service.validate_access_token(token, verified_payload=verified)
             scopes = str(payload.get("scope") or "").split()
             # Provider tokens carry scopes, not identity: re-read the owner and
             # their role now, so a role change or removed account takes effect at once.
@@ -248,24 +246,17 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
                 token_id=str(payload.get("jti") or ""),
                 scopes=scopes,
             )
-        except HTTPException as exc:
-            if exc.status_code >= 500:
-                raise
-            provider_error = exc
 
-        try:
+        if token_type == "service_access":
             payload = service_client_service.validate_service_access_token(token)
             return AuthenticatedUser(**payload)
-        except HTTPException as exc:
-            if exc.status_code >= 500:
-                raise
-    else:
-        external_payload = auth_service.validate_external_api_jwt(token)
-        if external_payload:
-            return AuthenticatedUser(**external_payload)
 
-    if provider_error:
-        raise provider_error
+        raise HTTPException(status_code=401, detail="Invalid bearer token")
+
+    external_payload = auth_service.validate_external_api_jwt(token)
+    if external_payload:
+        return AuthenticatedUser(**external_payload)
+
     raise HTTPException(status_code=401, detail="Invalid bearer token")
 
 

@@ -42,6 +42,10 @@ class SessionRecord:
     # The account's local password must be changed before anything else; read
     # live from user_credentials so an administrator's reset applies at once.
     password_change_required: bool = False
+    # Populated by load_session() via LEFT JOIN user_roles so session + role
+    # resolve in a single DB checkout. False for synthetic records in unit tests.
+    role_loaded: bool = False
+    explicit_role: str | None = None
 
 
 def _now() -> datetime:
@@ -95,7 +99,8 @@ def initialize_session_store() -> None:
         _initialized = True
 
 
-def _row_to_record(row: dict[str, Any], session_id: str) -> SessionRecord:
+def _row_to_record(row: dict[str, Any], session_id: str, *, role_loaded: bool = False) -> SessionRecord:
+    raw_role = row.get("explicit_role") if role_loaded else None
     return SessionRecord(
         session_id=session_id,
         email=str(row["email"]),
@@ -106,6 +111,8 @@ def _row_to_record(row: dict[str, Any], session_id: str) -> SessionRecord:
         last_seen_at=row["last_seen_at"],
         user_id=str(row["user_id"] or ""),
         password_change_required=bool(row.get("password_change_required")),
+        role_loaded=role_loaded,
+        explicit_role=str(raw_role) if raw_role else None,
     )
 
 
@@ -159,15 +166,18 @@ def load_session(session_id: str) -> SessionRecord | None:
     with database.connection() as connection:
         connection.execute("SET search_path TO workspace, public")
         idle_minutes = _idle_timeout_minutes()
+        digest = session_id_digest(session_id)
         row = connection.execute(
             f"""
             SELECT s.email, s.name, s.picture, s.created_at, s.last_seen_at, s.expires_at,
                    s.user_id,
                    COALESCE(c.must_change_password, FALSE) AS password_change_required,
+                   r.role AS explicit_role,
                    ({_live_session_sql("s.")}) AS live,
                    ({_idle_expired_sql("s.")}) AS idle_expired
             FROM user_sessions s
             LEFT JOIN user_credentials c ON c.user_id = s.user_id AND s.user_id <> ''
+            LEFT JOIN user_roles r ON r.email = s.email
             WHERE s.session_digest = %s
             """,
             (
@@ -175,7 +185,7 @@ def load_session(session_id: str) -> SessionRecord | None:
                 idle_minutes,
                 idle_minutes,
                 idle_minutes,
-                session_id_digest(session_id),
+                digest,
             ),
         ).fetchone()
 
@@ -190,7 +200,7 @@ def load_session(session_id: str) -> SessionRecord | None:
                     SET revoked_at = NOW(), revoked_reason = 'idle_timeout'
                     WHERE session_digest = %s AND revoked_at IS NULL
                     """,
-                    (session_id_digest(session_id),),
+                    (digest,),
                 )
                 connection.commit()
             return None
@@ -198,12 +208,17 @@ def load_session(session_id: str) -> SessionRecord | None:
         now = _now()
         if (now - row["last_seen_at"]).total_seconds() >= _TOUCH_INTERVAL_SECONDS:
             connection.execute(
-                "UPDATE user_sessions SET last_seen_at = NOW() WHERE session_digest = %s",
-                (session_id_digest(session_id),),
+                """
+                UPDATE user_sessions
+                SET last_seen_at = NOW()
+                WHERE session_digest = %s
+                  AND last_seen_at <= NOW() - make_interval(secs => %s)
+                """,
+                (digest, _TOUCH_INTERVAL_SECONDS),
             )
             connection.commit()
 
-        return _row_to_record(row, session_id)
+        return _row_to_record(row, session_id, role_loaded=True)
 
 
 def revoke_session(session_id: str, *, reason: str = "logout") -> bool:

@@ -50,6 +50,7 @@ export function SnipGallery({
                             src={attachmentUrl(projectId, attachment.id)}
                             alt={attachment.filename}
                             loading="lazy"
+                            decoding="async"
                             className="aspect-[4/3] w-full bg-background object-contain"
                         />
                         <span className="block truncate px-1.5 py-1 text-[10px] text-muted-foreground">

@@ -85,10 +85,25 @@ def _catalog_artifacts(conn: Any) -> None:
     )
 
 
+def _perf_indexes(conn: Any) -> None:
+    """Retention sweep and owner-lookup indexes for catalog artifacts."""
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_catalog_artifacts_state_created "
+        "ON catalog_artifacts(storage_state, created_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_catalog_artifact_refs_owner "
+        "ON catalog_artifact_references(owner_type, owner_id)"
+    )
+
+
 ARTIFACT_LEDGER = Ledger(
     name="artifacts",
     schema="operations",
     table="artifact_schema_migrations",
-    steps=(Step(1, "catalog_artifacts", _catalog_artifacts),),
+    steps=(
+        Step(1, "catalog_artifacts", _catalog_artifacts),
+        Step(2, "perf_indexes", _perf_indexes),
+    ),
     lock="prism-artifacts-schema",
 )

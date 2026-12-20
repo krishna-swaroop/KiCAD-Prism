@@ -1,4 +1,5 @@
 import {
+    memo,
     useEffect,
     useMemo,
     useState,
@@ -60,30 +61,45 @@ export function useVisitedProjectSections(
     return visited;
 }
 
-export function ProjectSectionPanel({
-    active,
-    fill = false,
-    className,
-    children,
-}: {
+interface ProjectSectionPanelProps {
     active: boolean;
     fill?: boolean;
     className?: string;
     children: ReactNode;
-}) {
-    return (
-        <section
-            hidden={!active}
-            aria-hidden={!active || undefined}
-            className={cn(
-                // Positioned, so a screen-reader-only label inside stays in the panel instead of stretching the page behind it.
-                "relative h-full min-h-0 min-w-0",
-                fill ? "flex flex-col overflow-hidden" : "overflow-auto p-6",
-                !active && "hidden",
-                className,
-            )}
-        >
-            {children}
-        </section>
-    );
 }
+
+/**
+ * Retained section wrapper. Hidden panels skip re-renders while they remain
+ * inactive so periodic parent updates (e.g. branch polling) do not re-render
+ * every background tab; transitions into or out of `active` always render so
+ * children can suspend/resume work and pick up fresh props.
+ */
+export const ProjectSectionPanel = memo(
+    function ProjectSectionPanel({
+        active,
+        fill = false,
+        className,
+        children,
+    }: ProjectSectionPanelProps) {
+        return (
+            <section
+                hidden={!active}
+                aria-hidden={!active || undefined}
+                className={cn(
+                    // Positioned, so a screen-reader-only label inside stays in the panel instead of stretching the page behind it.
+                    "relative h-full min-h-0 min-w-0",
+                    fill ? "flex flex-col overflow-hidden" : "overflow-auto p-6",
+                    !active && "hidden",
+                    className,
+                )}
+            >
+                {children}
+            </section>
+        );
+    },
+    (previous, next) =>
+        !previous.active
+        && !next.active
+        && previous.fill === next.fill
+        && previous.className === next.className,
+);

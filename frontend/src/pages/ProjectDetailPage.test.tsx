@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchJson } from "@/lib/api";
@@ -157,18 +157,73 @@ describe("ProjectDetailPage branch polling", () => {
         expect(await screen.findByText("studio at b2")).toBeInTheDocument();
     });
 
-    it("stays up while it reads the overview again for the branch head, so open sections are not loaded twice", async () => {
+    it("fetches overview once on initial open and stays up while reading a newer branch head", async () => {
         let release: () => void = () => undefined;
         const base = vi.mocked(fetchJson).getMockImplementation();
         vi.mocked(fetchJson).mockImplementation(async (input, ...rest) => {
-            if (String(input).includes("/overview?commit=")) await new Promise<void>((resolve) => { release = resolve; });
+            if (String(input).includes("/overview?commit=b2")) await new Promise<void>((resolve) => { release = resolve; });
             return base!(input, ...rest);
         });
         renderPage();
         await screen.findAllByText("Board");
-        await waitFor(() => expect(vi.mocked(fetchJson).mock.calls.some(([url]) => String(url).includes("/overview?commit=a1"))).toBe(true));
+        const initialOverviewCalls = vi.mocked(fetchJson).mock.calls.filter(([url]) => String(url).includes("/overview"));
+        expect(initialOverviewCalls).toHaveLength(1);
+        expect(String(initialOverviewCalls[0]?.[0])).toContain("/overview?commit=a1");
+
+        BRANCHES = { branches: [{ ...MAIN, hash: "b2", commit: "b2" }] };
+        await invalidateServerState(["project", "p1", "branches"]);
+        await waitFor(() => expect(vi.mocked(fetchJson).mock.calls.some(([url]) => String(url).includes("/overview?commit=b2"))).toBe(true));
         expect(screen.queryByText("Loading...")).toBeNull();
         expect(screen.getAllByText("Board").length).toBeGreaterThan(0);
         release();
+    });
+
+    it("shows Loading instead of the previous project while switching projects before branches settle", async () => {
+        let releaseP2Branches: () => void = () => undefined;
+        vi.mocked(fetchJson).mockImplementation(async (input) => {
+            const url = String(input);
+            if (url === "/api/projects/p1/branches") return BRANCHES;
+            if (url === "/api/projects/p2/branches") {
+                await new Promise<void>((resolve) => { releaseP2Branches = resolve; });
+                return BRANCHES;
+            }
+            if (url.includes("/projects/p1/overview")) {
+                return {
+                    project: { id: "p1", name: "Board One", description: "", path: "", last_modified: "" },
+                    readme: null,
+                };
+            }
+            if (url.includes("/projects/p2/overview")) {
+                return {
+                    project: { id: "p2", name: "Board Two", description: "", path: "", last_modified: "" },
+                    readme: null,
+                };
+            }
+            throw new Error(`unrouted ${url}`);
+        });
+
+        let nav!: (to: string) => void;
+        function NavProbe() {
+            const navigate = useNavigate();
+            nav = navigate;
+            return null;
+        }
+
+        render(
+            <MemoryRouter initialEntries={["/project/p1"]}>
+                <NavProbe />
+                <Routes>
+                    <Route path="/project/:projectId" element={<ProjectDetailPage user={null} />} />
+                </Routes>
+            </MemoryRouter>,
+        );
+        expect(await screen.findByRole("heading", { name: "Board One" })).toBeInTheDocument();
+
+        act(() => nav("/project/p2"));
+        expect(await screen.findByText("Loading...")).toBeInTheDocument();
+        expect(screen.queryByRole("heading", { name: "Board One" })).toBeNull();
+
+        releaseP2Branches();
+        expect(await screen.findByRole("heading", { name: "Board Two" })).toBeInTheDocument();
     });
 });

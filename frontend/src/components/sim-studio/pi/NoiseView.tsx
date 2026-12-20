@@ -19,7 +19,7 @@ export function NoiseView(props: PiViewProps) {
     const parent: SimRun | null = row?.run?.status === "succeeded"
         ? row.run
         : runs.find((run) => run.analysis_id === row?.analysis.id && !run.parent_run_id && run.status === "succeeded") ?? null;
-    const { fields, field } = useFieldRuns(projectId, parent);
+    const { fields, field } = useFieldRuns(projectId, parent, visible);
     const result = row?.result ?? null;
     const shown = fields[0] ?? null;
     const shownField = shown?.variant && "field" in shown.variant ? shown.variant.field : null;

@@ -145,40 +145,43 @@ async def live_comments(websocket: WebSocket, project_id: str, after: int = 0) -
     await websocket.accept()
     cursor = after
     next_access_check = time.monotonic() + _ACCESS_RECHECK_SECONDS
+    should_read = True
     try:
         while True:
-            # A notification can be lost or coalesced. The broker checks the
-            # durable cursor once per project and worker and wakes subscribers.
-            replayed = 0
-            while True:
-                try:
-                    batch = await asyncio.to_thread(_read_batch, project_id, cursor)
-                except ValueError:
-                    broker.record_replay_failure()
-                    await websocket.send_json({"type": "resync"})
-                    return
-                for change in batch["changes"]:
-                    if change["cursor"] != cursor + 1:
-                        broker.record_replay_failure()
-                        await websocket.send_json({"type": "resync"})
-                        return
-                    await _send_change(websocket, change)
-                    cursor = change["cursor"]
-                    replayed += 1
-                if not batch["hasMore"]:
-                    cursor = max(cursor, batch["cursor"])
-                    break
-                if replayed >= _MAX_SOCKET_REPLAY:
-                    broker.record_replay_failure()
-                    await websocket.send_json({"type": "resync"})
-                    return
-
             now = time.monotonic()
             if now >= next_access_check:
                 if not await _check_socket_access(websocket, project_id):
                     await websocket.close(code=1008)
                     return
                 next_access_check = now + _ACCESS_RECHECK_SECONDS
+
+            if should_read:
+                # Replay durable events on connect and whenever the broker wakes us
+                # (NOTIFY, reconnect resync, or disconnected fallback poll).
+                replayed = 0
+                while True:
+                    try:
+                        batch = await asyncio.to_thread(_read_batch, project_id, cursor)
+                    except ValueError:
+                        broker.record_replay_failure()
+                        await websocket.send_json({"type": "resync"})
+                        return
+                    for change in batch["changes"]:
+                        if change["cursor"] != cursor + 1:
+                            broker.record_replay_failure()
+                            await websocket.send_json({"type": "resync"})
+                            return
+                        await _send_change(websocket, change)
+                        cursor = change["cursor"]
+                        replayed += 1
+                    if not batch["hasMore"]:
+                        cursor = max(cursor, batch["cursor"])
+                        break
+                    if replayed >= _MAX_SOCKET_REPLAY:
+                        broker.record_replay_failure()
+                        await websocket.send_json({"type": "resync"})
+                        return
+                should_read = False
 
             wake = asyncio.create_task(queue.get())
             incoming = asyncio.create_task(websocket.receive())
@@ -194,6 +197,10 @@ async def live_comments(websocket: WebSocket, project_id: str, after: int = 0) -
                     # This is a read-only socket, not a mutation channel.
                     await websocket.close(code=1003)
                     return
+                if wake in done:
+                    while not queue.empty():
+                        queue.get_nowait()
+                    should_read = True
             finally:
                 for task in (wake, incoming):
                     if not task.done():

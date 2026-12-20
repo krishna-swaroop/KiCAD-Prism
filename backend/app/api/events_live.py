@@ -153,11 +153,15 @@ async def _subscribe(
     frame: dict[str, Any],
     user: AuthenticatedUser,
     cursor: int,
+    queue: asyncio.Queue[None],
 ) -> tuple[int, list[str] | None]:
     """Apply one subscribe frame; return its cursor and the topics to read next."""
     if frame.get("type") != "subscribe":
         raise BadSubscribe("expected a subscribe frame")
     topics, forbidden = await _visible_topics(frame.get("topics"), user)
+    # Register topics before reading so notifications committed concurrently
+    # with the replay land in the queue instead of being missed.
+    broker.set_topics(queue, topics)
     for topic in forbidden:
         await _send_error(websocket, "topic-forbidden", topic=topic)
     cursor, _delivered = await _deliver(
@@ -173,7 +177,8 @@ async def live_events(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
 
-    queue = broker.subscribe()
+    # Stay silent until the first subscribe frame declares the client's topics.
+    queue = broker.subscribe(topics=())
     await websocket.accept()
     topics: list[str] | None = None
     raw_topics: Any = None
@@ -196,6 +201,7 @@ async def live_events(websocket: WebSocket) -> None:
         if raw_topics is not None:
             previous = set(topics or [])
             topics, forbidden = await _visible_topics(raw_topics, user)
+            broker.set_topics(queue, topics)
             for topic in forbidden:
                 if topic in previous:
                     await _send_error(websocket, "topic-forbidden", topic=topic)
@@ -235,7 +241,7 @@ async def live_events(websocket: WebSocket) -> None:
                     if not await refresh_access():
                         await websocket.close(code=1008)
                         return
-                    cursor, topics = await _subscribe(websocket, frame, user, cursor)
+                    cursor, topics = await _subscribe(websocket, frame, user, cursor, queue)
                     raw_topics = frame.get("topics")
                     subscribed = True
                 except (BadSubscribe, json.JSONDecodeError):

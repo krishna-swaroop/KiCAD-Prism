@@ -46,6 +46,7 @@ type Props = {
     canMutate: boolean;
     userRole?: UserRole;
     defaultCommit?: string;
+    active?: boolean;
 };
 
 const FULL_SHA = /^[a-f0-9]{40}$/i;
@@ -94,6 +95,7 @@ export function ReleaseStudioPanel({
     canMutate,
     userRole,
     defaultCommit = "HEAD",
+    active = true,
 // react-doctor-disable-next-line prefer-useReducer - the states belong to separate concerns: build lifecycle, detail cache, upload fields
 }: Props) {
     // The open run is URL state, written through the router so a reload, a
@@ -172,15 +174,20 @@ export function ReleaseStudioPanel({
     const canSignOff = userRole ? ["admin", "designer", "qa"].includes(userRole) : canMutate;
     const identityComplete = Boolean(identity.tag.trim() && identity.document_name.trim() && identity.date.trim());
 
-    const refreshDetail = useCallback(async (buildId: string) => {
+    const refreshDetail = useCallback(async (buildId: string, signal?: AbortSignal) => {
         const request = ++detailRequestRef.current;
         try {
-            const value = await api.getBuild(projectId, buildId);
-            if (request === detailRequestRef.current && selectedBuildIdRef.current === buildId) {
+            const value = signal
+                ? await api.getBuild(projectId, buildId, signal)
+                : await api.getBuild(projectId, buildId);
+            if (!signal?.aborted && request === detailRequestRef.current && selectedBuildIdRef.current === buildId) {
                 setDetail(value);
             }
             return value;
         } catch (cause) {
+            if (signal?.aborted || (cause instanceof DOMException && cause.name === "AbortError")) {
+                return null;
+            }
             // A selection change invalidates this request. Never surface an
             // old response/error over the newly selected run.
             if (request === detailRequestRef.current && selectedBuildIdRef.current === buildId) {
@@ -292,12 +299,13 @@ export function ReleaseStudioPanel({
         });
     }, [refreshDetail, selectedBuildId]);
 
-    // While publishing, re-read the selected build's detail (publish state).
-    const pollPublishDetail = useCallback(async () => {
-        if (selectedBuildId) await refreshDetail(selectedBuildId);
+    // While publishing and visible/active, re-read the selected build's detail (publish state).
+    const pollPublishDetail = useCallback(async (signal: AbortSignal) => {
+        if (selectedBuildId) await refreshDetail(selectedBuildId, signal);
     }, [refreshDetail, selectedBuildId]);
-    usePoll(stage === "publish" && Boolean(selectedBuildId), pollPublishDetail, {
+    usePoll(active && stage === "publish" && Boolean(selectedBuildId), pollPublishDetail, {
         intervalMs: 3000,
+        whileVisible: true,
         onError: ignorePollError,
     });
 

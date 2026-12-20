@@ -6,10 +6,27 @@ services:
     platform: linux/amd64
     container_name: kicad-prism-postgres
     restart: unless-stopped
-    shm_size: 256mb
+    shm_size: 1g
     # Loaded so the ops get_slow_queries diagnostic can read query timings
     # (ADR §11, D25). Removing it only makes that tool report available=false.
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=top"]
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=top
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - max_connections=200
+      - -c
+      - idle_in_transaction_session_timeout=60000
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-kicad_prism}
       POSTGRES_USER: ${POSTGRES_USER:-kicad_prism}
