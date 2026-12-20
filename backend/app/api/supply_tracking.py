@@ -7,6 +7,7 @@ a preview does exactly what the change would and rolls it back, so the figures s
 
 from __future__ import annotations
 
+import asyncio
 from functools import partial
 from typing import Any, Callable
 
@@ -62,7 +63,7 @@ def _track(project_id: str, body: ProjectIn, actor: str) -> Callable[[Any], Any]
 async def project_open(project_id: str, user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
     """What the project waits on a person for."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -75,7 +76,7 @@ async def project_open(project_id: str, user: AuthenticatedUser = Depends(requir
 async def project_progress(project_id: str, user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
     """How far the first searches of the project's parts have got, per distributor."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -88,7 +89,7 @@ async def project_progress(project_id: str, user: AuthenticatedUser = Depends(re
 async def choose_line(project_id: str, body: LineChoiceIn, user: AuthenticatedUser = Depends(require_supply_tracker)) -> None:
     """Say which of several parts a BOM line's maker spelling names."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> None:
         with _store().connection() as conn:
@@ -99,7 +100,7 @@ async def choose_line(project_id: str, body: LineChoiceIn, user: AuthenticatedUs
 
 @router.get("/projects/{project_id}", response_model=ProjectTrackingState)
 async def project_state(project_id: str, user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         # The BOM is read from the schematic; a board on its own has no parts to read.
@@ -122,7 +123,7 @@ async def read_project_bom(project_id: str, user: AuthenticatedUser = Depends(re
     """Read the project's BOM now, as a job's progress: ``running`` while its newest revision has no index yet (one is
     queued and read later), else ``done`` with ``changed`` when the parts differ."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> dict[str, Any]:
         found = project_bom._workspace_projects([project_id])  # noqa: SLF001 - the same lookup the poll job uses
@@ -145,7 +146,7 @@ async def read_project_bom(project_id: str, user: AuthenticatedUser = Depends(re
 async def keep_usual_build(project_id: str, body: BuildIn, user: AuthenticatedUser = Depends(require_supply_tracker)) -> dict[str, Any]:
     """Keep a build size as the tracked project's usual build."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -156,7 +157,7 @@ async def keep_usual_build(project_id: str, body: BuildIn, user: AuthenticatedUs
 
 @router.post("/projects/{project_id}/preview", response_model=ProjectTrackingPreview, response_model_exclude_unset=True)
 async def preview_project(project_id: str, body: ProjectIn, user: AuthenticatedUser = Depends(require_supply_tracker)) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -168,7 +169,7 @@ async def preview_project(project_id: str, body: ProjectIn, user: AuthenticatedU
 
 @router.put("/projects/{project_id}", response_model=ProjectTrackingPreview, response_model_exclude_unset=True)
 async def track_project(project_id: str, body: ProjectIn, user: AuthenticatedUser = Depends(require_supply_tracker)) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -180,7 +181,7 @@ async def track_project(project_id: str, body: ProjectIn, user: AuthenticatedUse
 
 @router.delete("/projects/{project_id}", status_code=204)
 async def untrack_project(project_id: str, user: AuthenticatedUser = Depends(require_supply_tracker)) -> None:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def run() -> None:
         with _store().connection() as conn:

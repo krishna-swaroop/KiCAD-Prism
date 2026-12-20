@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app.api._blocking import run_bounded_io
+from app.api._blocking import run_large_read
 from app.api._helpers import (
     accel_file_response,
     authorized_project,
@@ -877,7 +877,7 @@ async def download_file(
         inline: If True, serve as inline content (view in browser)
     """
     output_type = require_output_type(type)
-    return await run_bounded_io(_download_file_response, project_id, path, output_type, inline, commit, user)
+    return await run_large_read(_download_file_response, project_id, path, output_type, inline, commit, user)
 
 
 def _download_file_response(
@@ -954,7 +954,7 @@ async def get_project_asset(
         project = get_project_for_role_or_404(project_id, user.role)
         return _asset_response(project, asset_path, commit, request)
 
-    return await run_bounded_io(_load)
+    return await run_large_read(_load)
 
 
 def _asset_response(
@@ -1027,7 +1027,7 @@ async def get_doc_file_content(
         project = get_project_for_role_or_404(project_id, user.role)
         return _doc_file_content_response(project, path, commit)
 
-    return await run_bounded_io(_load)
+    return await run_large_read(_load)
 
 
 def _doc_file_content_response(project: project_service.Project, path: str, commit: Optional[str]):
@@ -1235,7 +1235,7 @@ async def get_project_commit_file(
         project = get_project_for_role_or_404(project_id, user.role)
         return _commit_file_response_for_project(project, commit_hash, path)
 
-    return await run_bounded_io(_load)
+    return await run_large_read(_load)
 
 
 def _commit_file_response_for_project(
@@ -1308,7 +1308,7 @@ async def get_project_ibom(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
-    return await run_bounded_io(_ibom_response, project, commit, request)
+    return await run_large_read(_ibom_response, project, commit, request)
 
 
 def _ibom_response(project: project_service.Project, commit: Optional[str], request: Request):

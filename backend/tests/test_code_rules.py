@@ -155,5 +155,91 @@ class BoundaryRules(unittest.TestCase):
         self.assertLessEqual(found, allowed)
 
 
+class EventLoopRules(unittest.TestCase):
+    """A synchronous database lookup called straight from an ``async def`` route runs on the event loop.
+
+    It stalls every other request in the process for the length of a pool
+    checkout. Offload it (``await asyncio.to_thread(lookup, ...)``) or make the
+    route a plain ``def``. What this checks, in ``backend/app/api``: a call, in
+    the body of an ``async def`` itself, to one of :attr:`LOOKUPS`, whether
+    called by its own name, as an attribute (``module.lookup(...)``), or through
+    an import alias (``import m as x`` then ``x.lookup(...)``, or
+    ``from m import lookup as other`` then ``other(...)``). Call sites inside a
+    nested function or a lambda pass: that is how a worker thread receives them,
+    and the helpers a route offloads as a whole. What it does not follow: a
+    lookup reached through another function of the route module, a callable
+    stored in a variable or an attribute, and any blocking call not listed here.
+    """
+
+    LOOKUPS = frozenset({
+        "get_project_for_role_or_404", "authorized_project", "get_project_for_role",
+        "get_project_by_id", "get_all_projects", "get_build",
+    })
+    KNOWN: frozenset[tuple[str, str]] = frozenset()
+
+    @classmethod
+    def _aliases(cls, tree: ast.AST) -> set[str]:
+        """Local names that stand for a lookup: its own name, and any ``from m import lookup as other``."""
+
+        names = set(cls.LOOKUPS)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                names.update(alias.asname for alias in node.names if alias.asname and alias.name in cls.LOOKUPS)
+        return names
+
+    @classmethod
+    def _direct_lookups(cls, tree: ast.AST) -> list[tuple[str, int]]:
+        names = cls._aliases(tree)
+        found: list[tuple[str, int]] = []
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.AsyncFunctionDef):
+                continue
+            stack: list[ast.AST] = list(fn.body)
+            while stack:
+                node = stack.pop()
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    continue
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                    if called in names:
+                        found.append((fn.name, node.lineno))
+                stack.extend(ast.iter_child_nodes(node))
+        return found
+
+    def test_async_routes_do_not_look_up_projects_on_the_event_loop(self) -> None:
+        found = {
+            (_rel(path), f"{name}:{line}")
+            for path in _py(APP / "api")
+            for name, line in self._direct_lookups(_tree(path))
+        }
+        self.assertEqual(found, set(self.KNOWN), "offload with asyncio.to_thread or make the route a plain def")
+
+    def test_the_rule_sees_direct_attribute_and_aliased_calls_and_ignores_offloaded_ones(self) -> None:
+        def seen(source: str) -> list[tuple[str, int]]:
+            return self._direct_lookups(ast.parse(source))
+
+        self.assertEqual(seen("async def route(p, u):\n    get_project_for_role_or_404(p, u.role)\n"), [("route", 2)])
+        self.assertEqual(seen("async def route(p):\n    helpers.get_build(p)\n"), [("route", 2)])
+        self.assertEqual(seen("async def route(p):\n    workspace.get_project_by_id(p)\n"), [("route", 2)])
+        self.assertEqual(
+            seen("from app.api._helpers import get_project_for_role_or_404 as lookup\n"
+                 "async def route(p, u):\n    return lookup(p, u.role)\n"),
+            [("route", 3)],
+        )
+        self.assertEqual(
+            seen("import app.api._helpers as helpers\nasync def route(p, u):\n    return helpers.authorized_project(u, p)\n"),
+            [("route", 3)],
+        )
+        self.assertEqual(
+            seen("async def route(p, u):\n"
+                 "    await asyncio.to_thread(get_project_for_role_or_404, p, u.role)\n"
+                 "    def inner():\n        return get_project_for_role_or_404(p, u.role)\n"
+                 "    return await run(lambda: get_build(p))\n"),
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
+

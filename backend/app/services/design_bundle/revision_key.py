@@ -25,6 +25,7 @@ import stat
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -399,11 +400,93 @@ def _hash_args() -> list[str]:
 
 # Concurrent readers of one repository share a ``git status``: a page load
 # reads many members at once (every sheet of a schematic) and each read used to
-# run its own. A caller only takes a result whose status *started* after the
-# caller arrived, so nothing it sees is older than its own request.
-_worktree_changes: dict[str, tuple[float, list[bytes]]] = {}
+# run its own. A caller takes a result whose status *started* after the caller
+# arrived, so nothing it sees is older than its own request.
+#
+# Page loads are also a stream of such bursts, and an open project is polled, so
+# a result is reused for a short time after that. It is reused only while the
+# repository's own ``HEAD``, index, current branch ref and ``packed-refs`` are
+# unchanged (a commit, checkout, fetch-and-merge, sync or ``git add`` rewrites
+# one of them, in this process or in a worker's), and ``forget_worktree_changes`` drops it where this process
+# writes into a checkout. What nothing can signal is an editor saving a file in
+# the working tree: that shows up at most ``WORKTREE_STATUS_TTL_SECONDS`` late,
+# and the answer it feeds (a "working tree differs from HEAD" notice) is advisory.
+WORKTREE_STATUS_TTL_SECONDS = 2.0
+_WORKTREE_CACHE_MAX_REPOSITORIES = 256
+_GitStamp = tuple[Any, ...]
+_worktree_changes: "OrderedDict[str, tuple[float, list[bytes], _GitStamp | None]]" = OrderedDict()
 _worktree_locks: dict[str, threading.Lock] = {}
 _worktree_locks_guard = threading.Lock()
+
+
+def _git_dir(repo: Path) -> Path | None:
+    dot_git = repo / ".git"
+    try:
+        if dot_git.is_dir():
+            return dot_git
+        text = dot_git.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if text.startswith("gitdir:"):
+        target = Path(text[len("gitdir:"):].strip())
+        return target if target.is_absolute() else (repo / target)
+    return None
+
+
+def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
+
+
+def _git_stamp(repo: Path) -> _GitStamp | None:
+    """Identity of the files a commit, checkout, merge, fetch-and-merge or ``git add`` rewrites.
+
+    ``HEAD``, the index, the ref file ``HEAD`` points at (a commit moves a
+    branch's ref, not ``HEAD``) and ``packed-refs`` (a ``git gc`` or a fetch
+    can move a ref there). ``None`` when they cannot be read.
+    """
+
+    directory = _git_dir(repo)
+    if directory is None:
+        return None
+    common = directory
+    try:
+        pointer = (directory / "commondir").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    else:  # a linked worktree keeps its refs in the main repository
+        common = Path(pointer) if Path(pointer).is_absolute() else directory / pointer
+    try:
+        head = (directory / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    ref_file = common / head[len("ref:"):].strip() if head.startswith("ref:") else None
+    return (
+        head, _stat_stamp(directory / "HEAD"), _stat_stamp(directory / "index"),
+        _stat_stamp(ref_file) if ref_file else None, _stat_stamp(common / "packed-refs"),
+    )
+
+
+def forget_worktree_changes(repo: Path | None = None) -> None:
+    """Drop the remembered ``git status`` of ``repo`` (every repository when ``None``): call after writing into a checkout."""
+
+    with _worktree_locks_guard:
+        if repo is None:
+            _worktree_changes.clear()
+        else:
+            _worktree_changes.pop(str(repo), None)
+
+
+def forget_worktree_changes_under(path: str | Path) -> None:
+    """:func:`forget_worktree_changes` for the repository that holds ``path`` (a project folder inside it)."""
+
+    for directory in (Path(path), *Path(path).parents):
+        if (directory / ".git").exists():
+            forget_worktree_changes(directory)
+            return
 
 
 def worktree_changes(repo: Path) -> list[bytes]:
@@ -418,12 +501,26 @@ def worktree_changes(repo: Path) -> list[bytes]:
     with _worktree_locks_guard:
         lock = _worktree_locks.setdefault(name, threading.Lock())
     with lock:
-        shared = _worktree_changes.get(name)
-        if shared is not None and shared[0] >= arrived:
-            return list(shared[1])
+        with _worktree_locks_guard:
+            shared = _worktree_changes.get(name)
+        if shared is not None:
+            started, found, stamp = shared
+            if started >= arrived:
+                return list(found)
+            if stamp is not None and arrived - started < WORKTREE_STATUS_TTL_SECONDS and _git_stamp(repo) == stamp:
+                return list(found)
         started = time.monotonic()
+        before = _git_stamp(repo)
         changes = _read_worktree_changes(repo)
-        _worktree_changes[name] = (started, changes)
+        # ``git status`` may refresh the index's stat data itself; a stamp that moved
+        # while it ran is not a stamp of the answer, so that answer is shared only
+        # with the callers it already satisfies.
+        after = _git_stamp(repo)
+        with _worktree_locks_guard:
+            _worktree_changes[name] = (started, changes, before if before == after else None)
+            _worktree_changes.move_to_end(name)
+            while len(_worktree_changes) > _WORKTREE_CACHE_MAX_REPOSITORIES:
+                _worktree_changes.popitem(last=False)
         return list(changes)
 
 

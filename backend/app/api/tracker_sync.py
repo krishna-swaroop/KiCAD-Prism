@@ -79,7 +79,7 @@ async def project_tracker_health(
     project_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with comments_store._connect() as conn:
@@ -97,7 +97,7 @@ async def thread_sync_status(
     comment_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with comments_store._connect() as conn:
@@ -172,7 +172,7 @@ async def thread_sync_history(
     comment_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with comments_store._connect() as conn:

@@ -66,7 +66,7 @@ async def get_semantic_index_status(
     commit: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     with value_errors_as(400):
         status, headers = await asyncio.to_thread(semantic_index_service.get_status, project, commit)
     for name, value in headers.items():
@@ -99,7 +99,7 @@ async def generate_semantic_index(
     request: SemanticIndexGenerateRequest,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    _ = get_project_for_role_or_404(project_id, user.role)
+    _ = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     with caller_errors((ValueError, 400), (RuntimeError, 503), (LookupError, 404)):
         result = await asyncio.to_thread(
             semantic_index_service.start_generate_job,

@@ -6,6 +6,7 @@ cannot open is not found. The check reads existing semantic indexes and calls no
 
 from __future__ import annotations
 
+import asyncio
 from functools import partial
 from typing import Any
 
@@ -48,7 +49,7 @@ async def project_overview(
     """The project's parts, planned builds, releases (with what changed since) and line notes, from its stored BOM. Calls no distributor.
     ``spares`` is "auto" (by package) or a percent."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     try:
         attrition = project_supply.attrition_of(spares)
     except ValueError as exc:
@@ -82,7 +83,7 @@ async def project_parts_page(
     """One page of the project's parts with their BOM lines for the build, the "needs a look" chips counted over the whole project
     (``chip`` keeps one), and the lines no part matches. ``q`` that is a board reference finds the lines that carry it."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     try:
         attrition = project_supply.attrition_of(spares)
     except ValueError as exc:
@@ -111,7 +112,7 @@ async def costing_zip(
 ) -> Response:
     """The costing as a zip: the whole costing, the costing by distributor, the draft RoHS and REACH declaration and the trade classification."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> bytes | None:
         with _store().connection() as conn:
@@ -140,8 +141,8 @@ async def release_check_for(
 ) -> dict[str, Any]:
     """The supply check of the BOM a release build exported: the run's variant and BOM preset, exactly what ships."""
 
-    get_project_for_role_or_404(project_id, user.role)
-    _build_of_project(project_id, build_id)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    await asyncio.to_thread(_build_of_project, project_id, build_id)
 
     def read() -> dict[str, Any]:
         try:
@@ -161,8 +162,8 @@ async def read_release_bom(
     """Keep the release's BOM lines as the project's usage, for a project Prism has never read. No distributor is asked and
     nothing is tracked: tracking is a separate decision, made on the project's Supply tab."""
 
-    project = get_project_for_role_or_404(project_id, user.role)
-    _build_of_project(project_id, build_id)
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    await asyncio.to_thread(_build_of_project, project_id, build_id)
 
     def run() -> dict[str, Any]:
 
@@ -193,7 +194,7 @@ async def release_compliance(
 ) -> Any:
     """The draft RoHS and REACH declaration as it stood when the release was published. A working document, not a declaration."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -216,7 +217,7 @@ async def release_compliance(
 async def release_snapshot(
     project_id: str, build_id: str, user: AuthenticatedUser = Depends(require_supply_reader)
 ) -> dict[str, Any]:
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with _store().connection() as conn:
@@ -231,7 +232,7 @@ async def release_snapshot_status(
 ) -> dict[str, Any]:
     """Whether the release has its supply snapshot (``taken``), is waiting for it (``queued``), or could not have one."""
 
-    get_project_for_role_or_404(project_id, user.role)
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
 
     def read() -> dict[str, Any]:
         with _store().connection() as conn:

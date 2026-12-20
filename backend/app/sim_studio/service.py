@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import weakref
 from collections import OrderedDict
 from typing import Any, Callable, Optional
 
@@ -41,6 +42,14 @@ class _KeyLockEntry:
 
 
 _FACTS_KEY_LOCKS: dict[tuple[str, ...], _KeyLockEntry] = {}
+
+#: Inferred power trees of recently used board facts, newest last. A power tree is a pure
+#: function of its facts, and the facts object is itself cached per design bundle, so the
+#: entry is keyed on that object: it goes stale only when the bundle (and with it the facts
+#: object) is replaced. The weak reference guards an ``id`` reused after the facts are freed.
+_POWER_TREES: "OrderedDict[int, tuple[weakref.ReferenceType[BoardFacts], dict[str, Any]]]" = OrderedDict()
+_POWER_TREE_CACHE_SIZE = 8
+_POWER_TREES_LOCK = threading.Lock()
 
 _ENGINES_LOCK = threading.Lock()
 _ENGINES_CACHE: dict[str, list[dict[str, Any]]] = {}
@@ -247,7 +256,20 @@ class SimStudioService:
         and per element kind the parts and nets the canvas offers (``candidates``)."""
 
         facts = self._facts(project, commit)
-        return {**power_tree.infer(facts).document(), "candidates": power_tree.candidates(facts)}
+        key = id(facts)
+        with _POWER_TREES_LOCK:
+            entry = _POWER_TREES.get(key)
+            if entry is not None and entry[0]() is facts:
+                _POWER_TREES.move_to_end(key)
+                return entry[1]
+        # The result is shared between callers: serialise it, never edit it.
+        inferred = {**power_tree.infer(facts).document(), "candidates": power_tree.candidates(facts)}
+        with _POWER_TREES_LOCK:
+            _POWER_TREES[key] = (weakref.ref(facts), inferred)
+            _POWER_TREES.move_to_end(key)
+            while len(_POWER_TREES) > _POWER_TREE_CACHE_SIZE:
+                _POWER_TREES.popitem(last=False)
+        return inferred
 
     def read_layout(self, project_id: str, setup_id: str) -> dict[str, Any]:
         self.store.read(project_id, setup_id)
