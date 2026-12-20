@@ -366,8 +366,25 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
         "ON remote_component_heads(category, updated_at DESC)"
     )
     conn.execute("DROP INDEX IF EXISTS idx_remote_component_heads_search_lower")
+    conn.execute("DROP SEQUENCE IF EXISTS catalog.remote_component_heads_version_seq")
+    # 64-shard MVCC counter table: each backend bumps only its own PID shard
+    # (fillfactor = 50 for HOT updates), keeping reads strictly transactional
+    # with remote_component_heads while avoiding single-row lock serialization.
     conn.execute(
-        "CREATE SEQUENCE IF NOT EXISTS catalog.remote_component_heads_version_seq"
+        """
+        CREATE TABLE IF NOT EXISTS catalog.remote_component_heads_version_shards (
+            shard SMALLINT PRIMARY KEY,
+            version BIGINT NOT NULL DEFAULT 0
+        ) WITH (fillfactor = 50)
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO catalog.remote_component_heads_version_shards (shard, version)
+        SELECT g::smallint, 0
+        FROM generate_series(0, 63) AS g
+        ON CONFLICT (shard) DO NOTHING
+        """
     )
     conn.execute(
         """
@@ -520,7 +537,9 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
                 WHERE remote_component_heads IS DISTINCT FROM EXCLUDED;
                 GET DIAGNOSTICS upserted_rows = ROW_COUNT;
                 IF upserted_rows > 0 THEN
-                    PERFORM nextval('catalog.remote_component_heads_version_seq');
+                    UPDATE catalog.remote_component_heads_version_shards
+                    SET version = version + 1
+                    WHERE shard = (pg_backend_pid() & 63)::smallint;
                 ELSIF NOT EXISTS (
                     SELECT 1
                     FROM components component
@@ -535,7 +554,9 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
                     WHERE component_id = target_component_id;
                     GET DIAGNOSTICS deleted_rows = ROW_COUNT;
                     IF deleted_rows > 0 THEN
-                        PERFORM nextval('catalog.remote_component_heads_version_seq');
+                        UPDATE catalog.remote_component_heads_version_shards
+                        SET version = version + 1
+                        WHERE shard = (pg_backend_pid() & 63)::smallint;
                     END IF;
                 END IF;
             END;
@@ -622,16 +643,28 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
     conn.execute(
         "SELECT catalog.prism_refresh_remote_component_head(id) FROM components"
     )
-    # Ensure an upgraded catalog that already held unchanged remote heads
-    # advances the lock-free version sequence once so readers observe a
-    # non-zero sequence version immediately.
+    # Ensure an upgraded catalog that already held unchanged remote heads or a
+    # legacy catalog_meta version marker seeds shard 0 to a non-zero version so
+    # readers immediately observe a fresh 's:<n>' ETag distinct from legacy
+    # catalog_meta values.
     conn.execute(
         """
         DO $$
+        DECLARE
+            current_sum BIGINT;
         BEGIN
-            IF EXISTS (SELECT 1 FROM remote_component_heads LIMIT 1)
-               AND pg_sequence_last_value(to_regclass('catalog.remote_component_heads_version_seq')) IS NULL THEN
-                PERFORM nextval('catalog.remote_component_heads_version_seq');
+            SELECT COALESCE(SUM(version), 0) INTO current_sum
+            FROM catalog.remote_component_heads_version_shards;
+            IF current_sum = 0 AND (
+                EXISTS (SELECT 1 FROM remote_component_heads LIMIT 1)
+                OR EXISTS (
+                    SELECT 1 FROM catalog_meta
+                    WHERE key = 'remote_component_heads_version'
+                )
+            ) THEN
+                UPDATE catalog.remote_component_heads_version_shards
+                SET version = version + 1
+                WHERE shard = 0;
             END IF;
         END $$
         """

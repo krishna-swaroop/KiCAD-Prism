@@ -699,11 +699,6 @@ def _perf_indexes(conn: Any) -> None:
             "ON supply_dirty(kind, xid)",
         ),
         (
-            "supply_project_rollups",
-            "CREATE INDEX IF NOT EXISTS idx_supply_project_rollups_part_ids "
-            "ON supply_project_rollups USING GIN (part_ids)",
-        ),
-        (
             "supply_part_tiers",
             "CREATE INDEX IF NOT EXISTS idx_supply_part_tiers_reasons "
             "ON supply_part_tiers USING GIN (reasons)",

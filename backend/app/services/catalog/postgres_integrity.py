@@ -88,49 +88,6 @@ def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
                 "CREATE INDEX IF NOT EXISTS idx_assets_target_library_trgm "
                 f"ON assets USING GIN (lower(target_library) {opclass})"
             )
-            # Supply and inventory tables search with ILIKE / LIKE on the raw
-            # columns; pg_trgm matches ILIKE natively on raw columns (wrapping
-            # in lower() would cause the planner to skip the index for ILIKE).
-            optional_trgm_indexes = (
-                (
-                    "supply_parts",
-                    "CREATE INDEX IF NOT EXISTS idx_supply_parts_mpn_trgm "
-                    f"ON supply_parts USING GIN (mpn {opclass})",
-                ),
-                (
-                    "supply_parts",
-                    "CREATE INDEX IF NOT EXISTS idx_supply_parts_match_key_trgm "
-                    f"ON supply_parts USING GIN (match_key {opclass})",
-                ),
-                (
-                    "supply_manufacturers",
-                    "CREATE INDEX IF NOT EXISTS idx_supply_manufacturers_name_trgm "
-                    f"ON supply_manufacturers USING GIN (name {opclass})",
-                ),
-                (
-                    "supply_part_numbers",
-                    "CREATE INDEX IF NOT EXISTS idx_supply_part_numbers_mpn_trgm "
-                    f"ON supply_part_numbers USING GIN (mpn {opclass})",
-                ),
-                (
-                    "supply_listings",
-                    "CREATE INDEX IF NOT EXISTS idx_supply_listings_sku_trgm "
-                    f"ON supply_listings USING GIN (sku {opclass})",
-                ),
-                (
-                    "inventory_unmatched",
-                    "CREATE INDEX IF NOT EXISTS idx_inventory_unmatched_mpn_trgm "
-                    f"ON inventory_unmatched USING GIN (mpn {opclass})",
-                ),
-            )
-            analyzed_optional: set[str] = set()
-            for table, ddl in optional_trgm_indexes:
-                present = conn.execute(
-                    "SELECT to_regclass(%s) AS relation", (table,)
-                ).fetchone()
-                if present and present["relation"]:
-                    conn.execute(ddl)
-                    analyzed_optional.add(table)
             # A new index is invisible to the planner until the table has
             # statistics that justify it: measured on ~17k assets, the search
             # kept seq scanning until this ran, then dropped from 27ms to
@@ -139,8 +96,6 @@ def ensure_postgres_search_indexes(runtime: PostgresCatalogRuntime) -> None:
             conn.execute("ANALYZE assets")
             conn.execute("ANALYZE component_revisions")
             conn.execute("ANALYZE remote_component_heads")
-            for table in sorted(analyzed_optional):
-                conn.execute(f"ANALYZE {table}")
             conn.execute(
                 """
                     INSERT INTO catalog_meta (key, value) VALUES (%s, %s)

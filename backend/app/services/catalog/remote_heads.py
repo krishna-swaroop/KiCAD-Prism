@@ -24,7 +24,9 @@ REMOTE_HEADS_MAX_PAGE_SIZE = 200
 REMOTE_HEAD_TIEBREAKER = "component_id"
 _PROJECTION_VERSION_SQL = (
     "SELECT COALESCE("
-    "pg_sequence_last_value(to_regclass('catalog.remote_component_heads_version_seq'))::text, "
+    "(SELECT 's:' || SUM(version)::text "
+    "FROM catalog.remote_component_heads_version_shards "
+    "HAVING COALESCE(SUM(version), 0) > 0), "
     "(SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'), "
     "'0'"
     ") AS value"
