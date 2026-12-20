@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 from pydantic import BaseModel
 
-from app.core import policy
+from app.core import internal_caller, policy
 from app.core.config import settings
 from app.core.roles import Role, normalize_role
 from app.core.session import SESSION_COOKIE_NAME, decode_session_token
@@ -101,12 +101,18 @@ async def get_current_user_allowing_password_change(request: HTTPConnection) -> 
     if not settings.AUTH_ENABLED:
         return _remember(request, guest_user())
 
+    authorization = request.headers.get("authorization") or ""
+    # ``/mcp`` authenticated this bearer already and is calling this route
+    # in-process (``app.core.internal_caller``); an external request never is.
+    trusted = internal_caller.trusted_user(getattr(request, "scope", None), authorization)
+    if trusted is not None:
+        return _remember(request, trusted)
+
     token = request.cookies.get(SESSION_COOKIE_NAME)
     payload = decode_session_token(token or "")
     if payload:
         return _remember(request, await asyncio.to_thread(_resolve_session_user, payload["sid"]))
 
-    authorization = request.headers.get("authorization") or ""
     scheme, _, bearer_token = authorization.partition(" ")
     if scheme.casefold() == "bearer" and bearer_token.strip():
         return _remember(request, await asyncio.to_thread(_resolve_bearer_user, bearer_token.strip()))

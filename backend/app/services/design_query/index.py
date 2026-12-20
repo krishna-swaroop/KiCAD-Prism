@@ -287,10 +287,10 @@ def _net_hits(index: dict[str, Any], needle: str) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def component(index: dict[str, Any], ref: str) -> dict[str, Any] | None:
-    """One component by reference with its fields and pins, or ``None``."""
+def component(index: dict[str, Any], ref: str, component_id: str | None = None) -> dict[str, Any] | None:
+    """One component by reference (or ``REF[id]``, or reference plus ``component_id``) with its fields and pins, or ``None``."""
 
-    found = _component(index, ref)
+    found = find_component(index, ref, component_id)
     if found is None:
         return None
     fields = {str(name): str(value or "") for name, value in (found.get("fields") or {}).items()}
@@ -333,6 +333,14 @@ def _component(index: dict[str, Any], ref: str) -> dict[str, Any] | None:
     return None
 
 
+def _reference_is_unique(index: dict[str, Any], folded: str, uid: Any) -> bool:
+    """False when another component carries the reference: its terminals are not this part's."""
+
+    if not uid:
+        return True
+    return sum(1 for c in _components(index) if str(c.get("reference") or "").casefold() == folded) <= 1
+
+
 def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[dict[str, Any]]:
     uid = component.get("componentUid")
     reference = str(component.get("reference") or "")
@@ -347,7 +355,7 @@ def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[di
                 if tid not in seen_ids:
                     seen_ids.add(tid)
                     matched_terminals.append(terminal)
-        if folded:
+        if folded and _reference_is_unique(index, folded, uid):
             for terminal in index._terminals_by_ref.get(folded, ()):
                 tid = id(terminal)
                 if tid not in seen_ids:
@@ -365,7 +373,7 @@ def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[di
     else:
         for terminal in _terminals(index):
             same_component = bool(uid) and terminal.get("componentUid") == uid
-            if not same_component and folded:
+            if not same_component and folded and _reference_is_unique(index, folded, uid):
                 same_component = str(terminal.get("reference") or "").casefold() == folded
             if not same_component:
                 continue
@@ -485,6 +493,130 @@ def _net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
         if str(candidate.get("name") or "").casefold() == folded:
             return candidate
     return None
+
+
+# ---------------------------------------------------------------------------
+# Raw lookups for graph readers (``design_query.neighborhood``)
+# ---------------------------------------------------------------------------
+
+
+def indexed(index: dict[str, Any]) -> _IndexedDocument:
+    """``index`` with the terminal lookup tables (built once if it came from elsewhere)."""
+
+    return index if isinstance(index, _IndexedDocument) else _IndexedDocument(index)
+
+
+def component_record(index: dict[str, Any], ref: str) -> dict[str, Any] | None:
+    """The raw ``components[]`` entry for ``ref``, or ``None``.
+
+    The lookup ``component`` makes: ``indexes.componentByReference`` (the later
+    component wins when a reference repeats), else a case-insensitive scan.
+    """
+
+    return _component(index, ref)
+
+
+_REFERENCE_WITH_ID = re.compile(r"^(?P<ref>.+)\[(?P<id>[^\[\]]+)\]$")
+
+
+def component_ids(component: dict[str, Any]) -> list[str]:
+    """Every id that names ``component``: footprint UUIDs, occurrence ids, then the component uid."""
+
+    ids = [str(ref["footprintUuid"]) for ref in component.get("pcbRefs") or [] if ref.get("footprintUuid")]
+    ids += [str(ref["occurrenceId"]) for ref in component.get("schematicRefs") or [] if ref.get("occurrenceId")]
+    if component.get("componentUid"):
+        ids.append(str(component["componentUid"]))
+    return ids
+
+
+def preferred_id(component: dict[str, Any]) -> str | None:
+    """The id a result prints for a part whose reference is not unique: footprint UUID, else occurrence id, else component uid."""
+
+    ids = component_ids(component)
+    return ids[0] if ids else None
+
+
+def find_component(index: dict[str, Any], ref: str, component_id: str | None = None) -> dict[str, Any] | None:
+    """A component by reference, optionally told apart by id.
+
+    ``ref`` may be written ``REF[id]`` (how results print a duplicated
+    reference) or ``REF`` with ``component_id``. With an id, the component must
+    carry that reference and one of its ids; without one this is
+    ``component_record``.
+    """
+
+    match = _REFERENCE_WITH_ID.match(ref)
+    if component_id is None and match:
+        found = find_component(index, match["ref"], match["id"])
+        if found is not None:
+            return found
+    if component_id is None:
+        return _component(index, ref)
+    folded = ref.casefold()
+    for candidate in _components(index):
+        if str(candidate.get("reference") or "").casefold() == folded and component_id in component_ids(candidate):
+            return candidate
+    return None
+
+
+def net_record(index: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The raw ``nets[]`` entry for a net name or absorbed alias, or ``None``."""
+
+    return _net(index, name)
+
+
+def terminals_of_component(
+    index: _IndexedDocument, uid: str | None, reference: str, *, match_reference: bool = True
+) -> list[dict[str, Any]]:
+    """The raw terminals of one part: by ``componentUid``, then by reference, once each.
+
+    ``match_reference=False`` is for a reference that more than one component
+    carries: the terminals of the other components must not join this one.
+    """
+
+    found: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    sources = (
+        (index._terminals_by_uid.get(uid, ()) if uid else ()),
+        (index._terminals_by_ref.get(reference.casefold(), ()) if match_reference or not uid else ()),
+    )
+    for source in sources:
+        for terminal in source:
+            if id(terminal) not in seen:
+                seen.add(id(terminal))
+                found.append(terminal)
+    return found
+
+
+def terminals_of_net(
+    index: _IndexedDocument, net: dict[str, Any], *, by_component: bool = False
+) -> list[dict[str, Any]]:
+    """The raw terminals on a net, in index order, one per (reference, pin).
+
+    The same membership ``net`` reports: terminals by ``netUid``, plus terminals
+    carrying the net's name or one of its aliases. ``by_component=True`` counts
+    one terminal per (component, pin) instead, so two parts that share a
+    reference (an unannotated ``R?``) and both have a pin 1 on the net are both
+    members.
+    """
+
+    net_uid = net.get("netUid")
+    names = {str(net.get("name") or ""), *(str(alias) for alias in (net.get("aliases") or []))}
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    if net_uid:
+        candidates.extend(index._terminals_by_net_uid.get(net_uid, ()))
+    for name in sorted(name for name in names if name):
+        candidates.extend(index._terminals_by_net_name.get(name, ()))
+    candidates.sort(key=lambda item: item[0])
+    seen: set[tuple[str, str]] = set()
+    members: list[dict[str, Any]] = []
+    for _position, terminal in candidates:
+        owner = str(terminal.get("componentUid") or "") if by_component else ""
+        key = (owner or str(terminal.get("reference") or ""), str(terminal.get("pin") or ""))
+        if key not in seen:
+            seen.add(key)
+            members.append(terminal)
+    return members
 
 
 # ---------------------------------------------------------------------------

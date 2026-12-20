@@ -82,7 +82,7 @@ class _RouteHelpers:
     def _component(self, ref: str, *, revision: str | None = None) -> tuple[dict, Response]:
         response = Response()
         payload = asyncio.run(
-            api.get_design_component("p1", response, ref, revision=revision, user=_User())
+            api.get_design_component("p1", response, ref, revision=revision, id=None, user=_User())
         )
         api.DesignComponentOut(**payload)
         return payload, response

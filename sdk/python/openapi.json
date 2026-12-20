@@ -2287,6 +2287,28 @@
             },
             "title": "Lines",
             "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "totalLines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totallines"
           }
         },
         "required": [
@@ -7453,7 +7475,7 @@
       },
       "CommentsListing": {
         "additionalProperties": true,
-        "description": "A snapshot listing (canvas or one comparison pair).",
+        "description": "A snapshot listing (canvas or one comparison pair).\n\n``cursor`` is the change-feed position the listing is current to, an integer\nfor the change feed; ``nextCursor`` is the page token for the next page of\n``comments`` (send it back as the ``cursor`` query), so the two are unrelated.",
         "properties": {
           "comments": {
             "items": {
@@ -7468,6 +7490,17 @@
           },
           "meta": {
             "$ref": "#/components/schemas/CommentsMetaView"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
           }
         },
         "required": [
@@ -11017,6 +11050,42 @@
         "title": "DesignAssemblyOut",
         "type": "object"
       },
+      "DesignBoundaryPort": {
+        "properties": {
+          "distance": {
+            "title": "Distance",
+            "type": "integer"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "outsidePartCount": {
+            "title": "Outsidepartcount",
+            "type": "integer"
+          },
+          "outsideParts": {
+            "description": "One entry per component: REF, or REF[id] when the reference is not unique.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Outsideparts",
+            "type": "array"
+          },
+          "outsidePinCount": {
+            "title": "Outsidepincount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "distance",
+          "outsidePartCount",
+          "outsidePinCount"
+        ],
+        "title": "DesignBoundaryPort",
+        "type": "object"
+      },
       "DesignBundleStatus": {
         "additionalProperties": true,
         "description": "The bundle counts, alias count, stored size and the incomplete list.",
@@ -11542,6 +11611,338 @@
         "title": "DesignComponentOut",
         "type": "object"
       },
+      "DesignComponentsOut": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/DesignComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "components"
+        ],
+        "title": "DesignComponentsOut",
+        "type": "object"
+      },
+      "DesignFloatingPin": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "pin",
+          "net"
+        ],
+        "title": "DesignFloatingPin",
+        "type": "object"
+      },
+      "DesignNeighborNet": {
+        "properties": {
+          "boundary": {
+            "description": "True when the net reaches parts outside the neighbourhood; false is internal.",
+            "title": "Boundary",
+            "type": "boolean"
+          },
+          "distance": {
+            "description": "Hops from the start part to the nearest part on the net (0: the start part is on it).",
+            "title": "Distance",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "netClass": {
+            "default": "",
+            "title": "Netclass",
+            "type": "string"
+          },
+          "pinCount": {
+            "description": "Pins on the net that belong to parts inside the neighbourhood.",
+            "title": "Pincount",
+            "type": "integer"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "power": {
+            "description": "True when a pin on the net is power_in or power_out.",
+            "title": "Power",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "distance",
+          "power",
+          "boundary",
+          "pinCount"
+        ],
+        "title": "DesignNeighborNet",
+        "type": "object"
+      },
+      "DesignNeighborPart": {
+        "properties": {
+          "distance": {
+            "description": "Hops from the start part (0 is the start part).",
+            "title": "Distance",
+            "type": "integer"
+          },
+          "footprint": {
+            "default": "",
+            "title": "Footprint",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
+            "title": "Id"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start part's sheet instance path (names form); not set on other parts.",
+            "title": "Sheet"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "distance"
+        ],
+        "title": "DesignNeighborPart",
+        "type": "object"
+      },
+      "DesignNeighborPin": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is not unique: the part's id, as in the parts rows.",
+            "title": "Id"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "pinName": {
+            "default": "",
+            "title": "Pinname",
+            "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pintype"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "pin"
+        ],
+        "title": "DesignNeighborPin",
+        "type": "object"
+      },
+      "DesignNeighborTotals": {
+        "properties": {
+          "boundaryNets": {
+            "title": "Boundarynets",
+            "type": "integer"
+          },
+          "floatingPins": {
+            "title": "Floatingpins",
+            "type": "integer"
+          },
+          "nets": {
+            "description": "Nets with two or more pins, power nets excluded unless walked.",
+            "title": "Nets",
+            "type": "integer"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "powerNets": {
+            "title": "Powernets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts",
+          "nets",
+          "boundaryNets",
+          "floatingPins",
+          "powerNets"
+        ],
+        "title": "DesignNeighborTotals",
+        "type": "object"
+      },
+      "DesignNeighborhood": {
+        "properties": {
+          "boundaryPorts": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBoundaryPort"
+            },
+            "title": "Boundaryports",
+            "type": "array"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "excludePowerNets": {
+            "title": "Excludepowernets",
+            "type": "boolean"
+          },
+          "floatingPins": {
+            "description": "Single-pin nets (unconnected pins) of parts inside, apart from nets.",
+            "items": {
+              "$ref": "#/components/schemas/DesignFloatingPin"
+            },
+            "title": "Floatingpins",
+            "type": "array"
+          },
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborNet"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "powerConnections": {
+            "items": {
+              "$ref": "#/components/schemas/DesignPowerConnection"
+            },
+            "title": "Powerconnections",
+            "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/DesignNeighborPart"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DesignNeighborTotals"
+          },
+          "truncated": {
+            "description": "True when parts, nets, pins or outside parts were cut to bound the answer; totals are untruncated.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "depth",
+          "excludePowerNets",
+          "parts",
+          "nets",
+          "boundaryPorts",
+          "floatingPins",
+          "powerConnections",
+          "totals",
+          "truncated"
+        ],
+        "title": "DesignNeighborhood",
+        "type": "object"
+      },
+      "DesignNeighborhoodOut": {
+        "properties": {
+          "neighborhood": {
+            "$ref": "#/components/schemas/DesignNeighborhood"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "neighborhood"
+        ],
+        "title": "DesignNeighborhoodOut",
+        "type": "object"
+      },
       "DesignNet": {
         "properties": {
           "aliases": {
@@ -11631,6 +12032,33 @@
         "title": "DesignNetPin",
         "type": "object"
       },
+      "DesignNetsOut": {
+        "properties": {
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNet"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "nets"
+        ],
+        "title": "DesignNetsOut",
+        "type": "object"
+      },
       "DesignPinOut": {
         "properties": {
           "net": {
@@ -11669,6 +12097,47 @@
           "pin"
         ],
         "title": "DesignPinOut",
+        "type": "object"
+      },
+      "DesignPowerConnection": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "netClass": {
+            "default": "",
+            "title": "Netclass",
+            "type": "string"
+          },
+          "pinCount": {
+            "description": "The start part's pins on the net; pins lists the first few.",
+            "title": "Pincount",
+            "type": "integer"
+          },
+          "pinTypes": {
+            "description": "The power pin types (POWER_IN, POWER_OUT) found on the net.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pintypes",
+            "type": "array"
+          },
+          "pins": {
+            "description": "The start part's pins on the net.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "net",
+          "pinTypes",
+          "pinCount"
+        ],
+        "title": "DesignPowerConnection",
         "type": "object"
       },
       "DesignRevisionOut": {
@@ -51910,6 +52379,7 @@
     },
     "/api/v1/projects/{project_id}/bom": {
       "get": {
+        "description": "The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and are opt-in.",
         "operationId": "get_project_bom",
         "parameters": [
           {
@@ -51949,6 +52419,41 @@
               ],
               "title": "Assembly",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -52309,7 +52814,7 @@
     },
     "/api/v1/projects/{project_id}/comments": {
       "get": {
-        "description": "Get all comments for a project from DB snapshot.",
+        "description": "A project's threads from the DB snapshot; ``status``, ``limit`` and ``cursor`` (``nextCursor``) are opt-in.",
         "operationId": "get_comments",
         "parameters": [
           {
@@ -52335,6 +52840,58 @@
                 }
               ],
               "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(open|resolved|OPEN|RESOLVED)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -54906,6 +55463,81 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/design/components": {
+      "get": {
+        "description": "Several components at once: the same answer as one lookup each, from one index read.",
+        "operationId": "get_design_components",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "references",
+            "required": true,
+            "schema": {
+              "items": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "References",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignComponentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Components",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/design/components/{ref}": {
       "get": {
         "description": "One component's fields, footprint, sheet, assembly state and pins.",
@@ -54944,6 +55576,24 @@
               ],
               "title": "Revision"
             }
+          },
+          {
+            "description": "Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id].",
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id].",
+              "title": "Id"
+            }
           }
         ],
         "responses": {
@@ -54969,6 +55619,171 @@
           }
         },
         "summary": "Get Design Component",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood": {
+      "get": {
+        "description": "The nets a part touches and the parts reachable through them within ``depth`` hops.\n\nPower nets (a ``power_in``/``power_out`` pin on the net) are listed as the\npart's power connections and, by default, not walked; with\n``exclude_power_nets=false`` they are ordinary rows of ``nets`` and\n``powerConnections`` is empty. A rail with no power pin on it is walked as a\nsignal net. Single-pin nets are ``floatingPins``, not ``nets``. Output is\ncapped; ``truncated`` says when it was, ``totals`` are the full counts.",
+        "operationId": "get_design_neighborhood",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exclude_power_nets",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Exclude Power Nets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignNeighborhoodOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Neighborhood",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/nets": {
+      "get": {
+        "description": "Several nets at once: the same answer as one lookup each, from one index read.",
+        "operationId": "get_design_nets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "names",
+            "required": true,
+            "schema": {
+              "items": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Names",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignNetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Nets",
         "tags": [
           "design-query"
         ]
