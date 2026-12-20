@@ -6,12 +6,19 @@ Routes under ``/api/catalog`` beside ``catalog_admin``, served by the catalog's
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import tempfile
+import threading
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api._helpers import accel_file_response, etag_matches
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_catalog_browser, require_catalog_writer
 from app.services.catalog import models as catalog_models
@@ -19,6 +26,90 @@ from app.services.catalog_job_service import catalog_jobs
 from app.services.component_catalog_service import catalog_service
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
+
+_MODEL_PREVIEW_CACHE_MAX_ENTRIES = 512
+_MODEL_PREVIEW_CACHE_LOCK = threading.Lock()
+
+
+def _model_preview_cache_dir() -> Path:
+    return Path(catalog_service.store_root) / "model-previews"
+
+
+def _model_preview_cache_key(
+    component_id: str,
+    asset_id: str,
+    view: str,
+    alignment: dict[str, Any] | None,
+    partner: str | None,
+) -> str | None:
+    """Compute a deterministic cache key for a model preview SVG, or ``None`` if unavailable."""
+    try:
+        converter = catalog_models.converter_id()
+    except Exception:  # noqa: BLE001 - e.g. optional geometer missing in unit tests
+        return None
+    models = catalog_service.part_relations.list_models(component_id)
+    model = next((m for m in models if str(m.get("assetId")) == asset_id), None)
+    if model is None:
+        raise LookupError("Model not found on this part")
+    step_sha256 = str(model.get("stepSha256") or "")
+    effective_alignment = catalog_models.normalized_alignment(
+        alignment if alignment is not None else model.get("alignment")
+    )
+    partner_sha256 = ""
+    partner_alignment: dict[str, Any] | None = None
+    if partner:
+        partner_models = catalog_service.part_relations.list_models(partner)
+        if not partner_models:
+            raise ValueError("the mating part has no STEP model")
+        first = partner_models[0]
+        partner_sha256 = str(first.get("stepSha256") or "")
+        partner_alignment = catalog_models.normalized_alignment(first.get("alignment"))
+    raw_key = json.dumps(
+        [step_sha256, effective_alignment, view, partner_sha256, partner_alignment, converter],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _read_cached_preview(cache_key: str) -> bytes | None:
+    path = _model_preview_cache_dir() / f"{cache_key}.svg"
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+    return data
+
+
+def _write_cached_preview(cache_key: str, svg: str) -> None:
+    cache_dir = _model_preview_cache_dir()
+    payload = svg.encode("utf-8")
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=cache_dir, prefix=f".{cache_key}.")
+        try:
+            with os.fdopen(handle, "wb") as output:
+                output.write(payload)
+            os.replace(temporary, cache_dir / f"{cache_key}.svg")
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except OSError:
+        return
+    with _MODEL_PREVIEW_CACHE_LOCK:
+        try:
+            entries = sorted(
+                (entry for entry in cache_dir.iterdir() if entry.is_file() and entry.suffix == ".svg"),
+                key=lambda entry: entry.stat().st_mtime,
+            )
+            excess = len(entries) - _MODEL_PREVIEW_CACHE_MAX_ENTRIES
+            for stale in entries[: max(0, excess)]:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class MateOut(BaseModel):
@@ -172,25 +263,44 @@ def model_preview(
     view: str = Query(default="front", pattern="^(front|side|top)$"),
     offset: str | None = Query(default=None, max_length=100), rotation: str | None = Query(default=None, max_length=100),
     scale: float | None = Query(default=None, gt=0, le=100), partner: str | None = Query(default=None, max_length=200),
+    request: Request = None,
     user: AuthenticatedUser = Depends(require_catalog_browser),
 ):
     """An orthographic SVG of the model under a (possibly unsaved) alignment, optionally mated to ``partner``."""
+    _ = user
     alignment = None
     if offset is not None or rotation is not None or scale is not None:
         alignment = {"offsetMm": _triple(offset, "offset") or [0.0, 0.0, 0.0],
                      "rotationDeg": _triple(rotation, "rotation") or [0.0, 0.0, 0.0], "scale": scale or 1.0}
     with caller_errors((LookupError, 404), (ValueError, 422)):
+        cache_key = _model_preview_cache_key(component_id, asset_id, view, alignment, partner)
+        headers: dict[str, str] = {"Cache-Control": "private, max-age=60"}
+        if cache_key is not None:
+            etag = f'"model-preview-{cache_key[:32]}"'
+            headers["ETag"] = etag
+            if request is not None and etag_matches(request, etag):
+                return Response(status_code=304, headers=headers)
+            cached_svg = _read_cached_preview(cache_key)
+            if cached_svg is not None:
+                return Response(content=cached_svg, media_type="image/svg+xml", headers=headers)
         svg = catalog_service.part_relations.model_preview(component_id, asset_id, view=view, alignment=alignment, partner_id=partner)
-    return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=60"})
+        if cache_key is not None:
+            _write_cached_preview(cache_key, svg)
+    return Response(content=svg, media_type="image/svg+xml", headers=headers)
 
 
 @router.get("/models/{key}.glb", response_class=FileResponse, summary="Read a converted model GLB",
             responses={200: {"content": {"model/gltf-binary": {}}, "description": "The converted GLB"}})
-def model_glb(key: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+def model_glb(key: str, request: Request = None, user: AuthenticatedUser = Depends(require_catalog_browser)):
+    _ = user
     if not key.isalnum() or len(key) != 64:
         raise HTTPException(status_code=404, detail="Model not found")
     path = catalog_service.part_relations.model_glb_path(key)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Model not found")
+    etag = f'"glb-{key}"'
     # Content-addressed: the key names the STEP and the converter, so the bytes never change.
-    return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": etag}
+    if request is not None and etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return accel_file_response(request, path, media_type="model/gltf-binary", headers=headers)

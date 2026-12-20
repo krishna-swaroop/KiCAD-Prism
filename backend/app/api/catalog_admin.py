@@ -12,7 +12,8 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api import catalog_admin_models as models
-from app.api._helpers import attachment_disposition, preview_file_response
+from app.api._helpers import accel_file_response, attachment_disposition, etag_matches, preview_file_response
+from app.services.catalog.preview_files import stored_file
 from app.core.errors import caller_errors, value_errors_as
 from app.core.config import settings
 from app.core import policy, preconditions
@@ -769,7 +770,7 @@ async def import_proposals_csv(
     Rows are matched by proposal_id and nothing is accepted here: the reviewer still
     sees the result in the grid and decides what to import.
     """
-    _import_session_for_user(session_id, user)
+    await asyncio.to_thread(_import_session_for_user, session_id, user)
 
     raw = await _read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")
     try:
@@ -777,44 +778,47 @@ async def import_proposals_csv(
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded") from exc
 
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames or "proposal_id" not in reader.fieldnames:
-        raise HTTPException(status_code=400, detail="CSV must include a proposal_id column")
+    def _apply_csv() -> dict[str, int]:
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames or "proposal_id" not in reader.fieldnames:
+            raise HTTPException(status_code=400, detail="CSV must include a proposal_id column")
 
-    known_ids = {
-        str(proposal["id"]) for proposal in catalog_service.list_project_import_proposals(session_id)
-    }
-    metadata_columns = (
-        "value",
-        "manufacturer",
-        "manufacturer_part_number",
-        "description",
-        "datasheet",
-        "package_name",
-    )
-
-    drafts: dict[str, dict[str, Any]] = {}
-    unknown_rows = 0
-    for row in reader:
-        proposal_id = str(row.get("proposal_id") or "").strip()
-        if not proposal_id:
-            continue
-        if proposal_id not in known_ids:
-            unknown_rows += 1
-            continue
-        overrides = {
-            column: str(row.get(column) or "").strip()
-            for column in metadata_columns
-            if row.get(column) is not None
+        known_ids = {
+            str(proposal["id"]) for proposal in catalog_service.list_project_import_proposals(session_id)
         }
-        draft: dict[str, Any] = {"metadata_overrides": overrides}
-        footprint_asset_id = str(row.get("footprint_asset_id") or "").strip()
-        if footprint_asset_id:
-            draft["asset_links"] = {"footprint": footprint_asset_id}
-        drafts[proposal_id] = draft
+        metadata_columns = (
+            "value",
+            "manufacturer",
+            "manufacturer_part_number",
+            "description",
+            "datasheet",
+            "package_name",
+        )
 
-    saved = catalog_service.save_project_import_drafts(session_id, drafts)
-    return {"saved": saved, "skipped_unknown_rows": unknown_rows}
+        drafts: dict[str, dict[str, Any]] = {}
+        unknown_rows = 0
+        for row in reader:
+            proposal_id = str(row.get("proposal_id") or "").strip()
+            if not proposal_id:
+                continue
+            if proposal_id not in known_ids:
+                unknown_rows += 1
+                continue
+            overrides = {
+                column: str(row.get(column) or "").strip()
+                for column in metadata_columns
+                if row.get(column) is not None
+            }
+            draft: dict[str, Any] = {"metadata_overrides": overrides}
+            footprint_asset_id = str(row.get("footprint_asset_id") or "").strip()
+            if footprint_asset_id:
+                draft["asset_links"] = {"footprint": footprint_asset_id}
+            drafts[proposal_id] = draft
+
+        saved = catalog_service.save_project_import_drafts(session_id, drafts)
+        return {"saved": saved, "skipped_unknown_rows": unknown_rows}
+
+    return await asyncio.to_thread(_apply_csv)
 
 
 @router.get("/assets/search", response_model=models.AssetSearchPage, response_model_exclude_unset=True,
@@ -960,7 +964,24 @@ def get_catalog_preview(
     if not preview:
         raise HTTPException(status_code=404, detail="Preview not found")
     path, content_type = preview
-    return preview_file_response(request, path, content_type, {"Cache-Control": "private, max-age=300"})
+    stored = stored_file(path)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Preview not found")
+    etag = f'"preview-{preview_id}"'
+    headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": etag}
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    file, packed = stored
+    if not packed:
+        return accel_file_response(request, file, media_type=content_type, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        return accel_file_response(
+            request,
+            file,
+            media_type=content_type,
+            headers={**headers, "Vary": "Accept-Encoding", "Content-Encoding": "gzip"},
+        )
+    return preview_file_response(request, path, content_type, headers)
 
 
 @router.get("/assets/{asset_id}/content", response_class=FileResponse, summary="Read a catalog asset file",
@@ -968,7 +989,11 @@ def get_catalog_preview(
                 "application/x-kicad-symbol": {}, "application/x-kicad-footprint": {},
                 "model/step": {}, "application/x-spice": {}, "application/octet-stream": {},
             }, "description": "The stored asset bytes"}})
-def get_catalog_asset_content(asset_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+def get_catalog_asset_content(
+    asset_id: str,
+    request: Request = None,
+    user: AuthenticatedUser = Depends(require_catalog_browser),
+):
     """Serve an asset's stored bytes so the browser can render it.
 
     Deliberately not the placement payload from the remote-provider download:
@@ -980,16 +1005,17 @@ def get_catalog_asset_content(asset_id: str, user: AuthenticatedUser = Depends(r
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
     path, content_type, filename = asset
-    return FileResponse(
-        path,
-        media_type=content_type,
+    etag = f'"asset-{asset_id}"'
+    headers = {
         # Assets are immutable once written -- a change produces a new asset
         # row -- but they are catalog content, so keep the cache private.
-        headers={
-            "Cache-Control": "private, max-age=300",
-            "Content-Disposition": attachment_disposition(filename, disposition="inline"),
-        },
-    )
+        "Cache-Control": "private, max-age=300",
+        "ETag": etag,
+        "Content-Disposition": attachment_disposition(filename, disposition="inline"),
+    }
+    if request is not None and etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return accel_file_response(request, path, media_type=content_type, headers=headers)
 
 
 def _revision(request: Request, component_id: str, *, required: bool = True) -> str:

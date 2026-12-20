@@ -145,6 +145,66 @@ def undecided_count(conn, states: Sequence[Mapping[str, Any]] | None = None) -> 
     return sum(1 for component_id, key in rows if component_id not in marks and dismissed.get(component_id) != key)
 
 
+def _last_buy_by_part(conn, part_ids: Sequence[str]) -> dict[str, list[dict[str, str]]]:
+    """Batch-read ``last_buy_date`` facts for many parts in one query."""
+
+    ids = list(dict.fromkeys(part_ids))
+    if not ids:
+        return {}
+    rows = conn.execute(
+        "SELECT part_id, provider, value FROM supply_part_facts "
+        "WHERE name = 'last_buy_date' AND part_id = ANY(%s) ORDER BY part_id, provider",
+        (ids,),
+    ).fetchall()
+    found: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        found.setdefault(row["part_id"], []).append({
+            "source": facts.source_label(row["provider"]),
+            "value": row["value"],
+        })
+    return found
+
+
+def _used_in_by_part(conn, part_ids: Sequence[str], role: str | None) -> dict[str, list[dict[str, Any]]]:
+    """Batch-read project BOM usage for many parts in one query (resolving ``role`` once)."""
+
+    ids = list(dict.fromkeys(part_ids))
+    if not ids:
+        return {}
+    rows = conn.execute(
+        f"""
+        SELECT p.id AS part_id, u.project_id, up.project_name, u.variant, SUM(u.quantity) AS quantity
+        FROM (SELECT p.id AS part_id, p.match_key FROM supply_parts p WHERE p.id = ANY(%s)
+              UNION SELECT pn.part_id, pn.match_key FROM supply_part_numbers pn WHERE pn.part_id = ANY(%s)) k
+        JOIN {usage.ALL_USES} u ON u.match_key = k.match_key
+        JOIN supply_parts p ON p.id = k.part_id
+        JOIN supply_manufacturers m ON m.id = p.manufacturer_id
+        JOIN supply_bom_usage_projects up ON up.project_id = u.project_id
+        WHERE {usage.MATCHES_MAKER} AND {usage.VISIBLE}
+        GROUP BY p.id, u.project_id, up.project_name, u.variant
+        """,
+        [ids, ids, *usage.role_params(role)],
+    ).fetchall()
+    by_part_project: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        entry = by_part_project.setdefault(row["part_id"], {}).setdefault(
+            row["project_id"], {"name": row["project_name"], "base": None, "variants": {}}
+        )
+        if row["variant"] == "":
+            entry["base"] = row
+        else:
+            entry["variants"][row["variant"]] = row
+    result: dict[str, list[dict[str, Any]]] = {}
+    for part_id, projects in by_part_project.items():
+        found = []
+        for project_id, entry in projects.items():
+            shown = entry["base"] or max(entry["variants"].values(), key=lambda item: int(item["quantity"]))
+            found.append({"project_id": project_id, "name": entry["name"], "quantity": int(shown["quantity"])})
+        found.sort(key=lambda item: (-item["quantity"], item["name"].lower()))
+        result[part_id] = found
+    return result
+
+
 def queue(conn, role: str | None = None, limit: int = MAX_PARTS) -> dict[str, Any]:
     """Components whose part is ending, worst first, without the ones already retired."""
 
@@ -152,15 +212,16 @@ def queue(conn, role: str | None = None, limit: int = MAX_PARTS) -> dict[str, An
     why = dict(_ending(conn, states))
     items = {item["id"]: item for item in parts_view.summaries_for(conn, list(why))}
     ending = sorted(((items[part_id], reasons) for part_id, reasons in why.items()), key=lambda pair: (-len(pair[1]), pair[0]["mpn"].lower()))
-    holders = component_parts.components_holding(conn, [item["id"] for item, _ in ending[:limit]])
+    page_items = ending[:limit]
+    page_part_ids = [item["id"] for item, _ in page_items]
+    holders = component_parts.components_holding(conn, page_part_ids)
     library = component_parts.library_present(conn)
+    last_buy_by_part = _last_buy_by_part(conn, page_part_ids)
+    used_by_part = _used_in_by_part(conn, page_part_ids, role)
     rows: list[dict[str, Any]] = []
-    for item, reasons in ending[:limit]:
-        last_buy = [
-            {"source": source["source"], "value": source["value"]}
-            for fact in facts.for_part(conn, item["id"]) if fact["name"] == "last_buy_date" for source in fact["sources"]
-        ]
-        used = [{"project_id": use["project_id"], "name": use["project_name"], "quantity": use["quantity"]} for use in usage.used_in(conn, item["id"], role)]
+    for item, reasons in page_items:
+        last_buy = last_buy_by_part.get(item["id"], [])
+        used = used_by_part.get(item["id"], [])
         for component in (holders.get(item["id"], []) if library else _components_of(item)):
             stage = str(component.get("workflow_stage") or component.get("stage") or "")
             if stage == "archived":

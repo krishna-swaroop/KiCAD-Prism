@@ -13,7 +13,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from app.core.policy import supply_enabled
 from app.core.roles import SUPPLY_READ_ROLES
 from app.api import remote_provider_models as models
-from app.api._helpers import attachment_disposition, preview_file_response
+from app.api._helpers import accel_file_response, attachment_disposition, etag_matches, preview_file_response
+from app.services.catalog.preview_files import stored_file
 from app.core.errors import value_errors_as
 from app.core.security import AuthenticatedUser, require_remote_symbol_reader, require_supply_tracker
 from app.services import provider_auth_service, provider_revisions
@@ -330,7 +331,7 @@ async def search_components(
         page_size=page_size,
         include_total=include_total,
     )
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     result = await asyncio.to_thread(
         catalog_service.list_remote_component_heads,
@@ -364,7 +365,7 @@ async def list_categories(
     _ = user
     version = await asyncio.to_thread(catalog_service.remote_projection_version)
     etag = _projection_etag(version, endpoint="categories")
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     result = await asyncio.to_thread(catalog_service.list_remote_categories)
     return JSONResponse(
@@ -398,7 +399,7 @@ async def components_by_category(
         page_size=page_size,
         include_total=include_total,
     )
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     result = await asyncio.to_thread(
         catalog_service.list_remote_component_heads,
@@ -427,20 +428,39 @@ async def components_by_category(
 async def get_component(
     component_id: str,
     request: Request,
+    response: Response = None,
     representation: str = Query(default=""),
     revision: str = Query(default=""),
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     """The released component; ``revision`` selects one of its ``released_revisions`` (0.4.0)."""
-    _ = user
+    origin = _provider_origin(request)
+    etag: str | None = None
+    if hasattr(request, "headers") or response is not None:
+        version = await asyncio.to_thread(catalog_service.remote_projection_version)
+        supply_version = await asyncio.to_thread(_supply_version, user)
+        etag = _projection_etag(
+            version,
+            supply=supply_version,
+            endpoint="component",
+            component_id=component_id,
+            representation=representation,
+            revision=revision,
+            supply_visible=_supply_visible(user),
+            origin=origin,
+        )
+        if hasattr(request, "headers") and etag_matches(request, etag):
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
     component = await asyncio.to_thread(provider_revisions.released_component, component_id, revision)
     if not component:
         raise HTTPException(status_code=404, detail="Component not found")
     released = await asyncio.to_thread(provider_revisions.released_revisions, component_id)
-    origin = _provider_origin(request)
     with value_errors_as(400):
         payload = _component_payload(component, origin, representation, revision)
     await asyncio.to_thread(_attach_supply, [payload], user, origin, full=True)
+    if response is not None and etag is not None:
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
     return {**payload, "released_revisions": released}
 
 
@@ -529,6 +549,7 @@ async def download_asset(
     representation: str = Query(default=""),
     exp: int = Query(...),
     sig: str = Query(...),
+    request: Request = None,
 ):
     if not catalog_service.validate_asset_signature(asset_id, rev, exp, sig, representation):
         raise HTTPException(status_code=403, detail="Invalid or expired asset signature")
@@ -542,9 +563,16 @@ async def download_asset(
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
 
+    etag = f'"{asset["sha256"]}"'
+    cache_control = "private, max-age=31536000, immutable"
+    if request is not None and etag_matches(request, etag):
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_control})
+
     headers = {
         "Content-Disposition": attachment_disposition(str(asset["name"])),
         "Content-Length": str(asset["size_bytes"]),
+        "ETag": etag,
+        "Cache-Control": cache_control,
     }
     return Response(
         content=asset["payload"],
@@ -572,6 +600,7 @@ async def download_asset(
 )
 async def get_asset_content(
     asset_id: str,
+    request: Request = None,
     user: AuthenticatedUser = Depends(require_remote_symbol_reader),
 ):
     """Serve an asset's stored bytes to the panel so it can render them.
@@ -585,14 +614,15 @@ async def get_asset_content(
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
     path, content_type, filename = asset
-    return FileResponse(
-        path,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, max-age=300",
-            "Content-Disposition": attachment_disposition(filename, disposition="inline"),
-        },
-    )
+    etag = f'"asset-{asset_id}"'
+    headers = {
+        "Cache-Control": "private, max-age=300",
+        "ETag": etag,
+        "Content-Disposition": attachment_disposition(filename, disposition="inline"),
+    }
+    if request is not None and etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return accel_file_response(request, path, media_type=content_type, headers=headers)
 
 
 @router.get(
@@ -617,9 +647,22 @@ async def download_preview(
         raise HTTPException(status_code=404, detail="Preview not found")
     if preview.status != "ready" or not preview.file_path:
         raise HTTPException(status_code=404, detail="Preview is not available")
-    return preview_file_response(
-        request,
-        Path(preview.file_path),
-        preview.content_type,
-        {"Cache-Control": "public, max-age=3600, immutable"},
-    )
+    path = Path(preview.file_path)
+    stored = stored_file(path)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Preview not found")
+    etag = f'"preview-{preview_id}"'
+    headers = {"Cache-Control": "public, max-age=3600, immutable", "ETag": etag}
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    file, packed = stored
+    if not packed:
+        return accel_file_response(request, file, media_type=preview.content_type, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        return accel_file_response(
+            request,
+            file,
+            media_type=preview.content_type,
+            headers={**headers, "Vary": "Accept-Encoding", "Content-Encoding": "gzip"},
+        )
+    return preview_file_response(request, path, preview.content_type, headers)

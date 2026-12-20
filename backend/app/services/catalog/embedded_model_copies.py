@@ -45,10 +45,15 @@ class CompressedModelCopies:
     def path_for(self, sha256: str) -> Path:
         return self.root / f"zstd{ZSTD_LEVEL}" / sha256[:2] / f"{sha256}.zst"
 
+    def sidecar_path_for(self, sha256: str) -> Path:
+        path = self.path_for(sha256)
+        return path.with_name(f"{path.name}.sha256")
+
     def compress(self, data: bytes) -> bytes:
         """The kept compressed copy of ``data``, compressing and keeping it the first time."""
         sha256 = hashlib.sha256(data).hexdigest()
         path = self.path_for(sha256)
+        sidecar = self.sidecar_path_for(sha256)
         try:
             stored = path.read_bytes()
         except FileNotFoundError:
@@ -57,15 +62,36 @@ class CompressedModelCopies:
             logger.warning("Could not read the compressed copy %s; compressing again", path, exc_info=True)
             stored = None
         if stored is not None:
+            expected_digest: str | None = None
             try:
-                if hashlib.sha256(decompress_model(stored)).hexdigest() == sha256:
+                expected_digest = sidecar.read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                expected_digest = None
+            except OSError:
+                expected_digest = None
+
+            stored_digest = hashlib.sha256(stored).hexdigest()
+            if expected_digest is not None:
+                if stored_digest == expected_digest:
                     return stored
-            except (ValueError, zstandard.ZstdError):
-                pass
+            else:
+                # Legacy copy written before sidecars existed: verify by decompressing once
+                # and backfill the sidecar so future reads avoid decompression.
+                try:
+                    if hashlib.sha256(decompress_model(stored)).hexdigest() == sha256:
+                        try:
+                            self._write(sidecar, f"{stored_digest}\n".encode("ascii"))
+                        except OSError:
+                            pass
+                        return stored
+                except (ValueError, zstandard.ZstdError):
+                    pass
             logger.warning("Compressed model copy %s does not match its model; replacing it", path)
         compressed = compress_model(data)
+        compressed_digest = hashlib.sha256(compressed).hexdigest()
         try:
             self._write(path, compressed)
+            self._write(sidecar, f"{compressed_digest}\n".encode("ascii"))
         except OSError:
             # Placement still works; the next request tries to keep the copy again.
             logger.warning("Could not keep the compressed copy %s", path, exc_info=True)
