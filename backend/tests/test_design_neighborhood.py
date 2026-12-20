@@ -88,13 +88,19 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertEqual(result["start"]["value"], "val-U1")
         self.assertEqual([part["reference"] for part in result["parts"]], ["C2", "Q1", "R1"])
         self.assertTrue(all(part["distance"] == 1 for part in result["parts"]))
-        self.assertEqual({net["name"] for net in result["nets"] if net["distance"] == 0}, {"SIG_A", "LOCAL", "NC_U1_5"})
+        self.assertEqual({net["name"] for net in result["nets"] if net["distance"] == 0}, {"SIG_A", "LOCAL"})
+        # U1.5's net has one terminal: a floating pin, not a net of the circuit.
+        self.assertEqual(result["floatingPins"], [{"reference": "U1", "pin": "5", "net": "NC_U1_5"}])
+        self.assertNotIn("NC_U1_5", {net["name"] for net in result["nets"]})
         sig_a = _net(result, "SIG_A")
         self.assertEqual([(p["reference"], p["pin"], p["pinType"]) for p in sig_a["pins"]],
                          [("Q1", "1", "PASSIVE"), ("R1", "1", "PASSIVE"), ("U1", "3", "OUTPUT")])
         self.assertEqual(sig_a["pinCount"], 3)
         self.assertFalse(result["truncated"])
-        self.assertEqual(result["totals"], {"parts": 3, "nets": len(result["nets"]), "powerNets": 2})
+        self.assertEqual(
+            result["totals"],
+            {"parts": 3, "nets": len(result["nets"]), "boundaryNets": 2, "floatingPins": 1, "powerNets": 2},
+        )
 
     def test_power_nets_are_listed_as_connections_and_not_walked(self) -> None:
         result = nbr.neighborhood(self.index, "U1", depth=2)
@@ -128,6 +134,7 @@ class NeighborhoodTests(unittest.TestCase):
     def test_exclude_power_nets_false_walks_the_rails(self) -> None:
         result = nbr.neighborhood(self.index, "U1", depth=1, exclude_power_nets=False)
         self.assertEqual(result["powerConnections"], [])
+        self.assertEqual(result["totals"]["powerNets"], 0)
         self.assertEqual({part["reference"] for part in result["parts"]}, {"C1", "C2", "Q1", "R1", "R3", "U2"})
         self.assertTrue(_net(result, "VIN")["power"])
         self.assertFalse(_net(result, "SIG_A")["power"])
@@ -230,8 +237,72 @@ class NeighborhoodTests(unittest.TestCase):
         from_s = nbr.neighborhood(index, "S", depth=1)
         port = next(row for row in from_s["boundaryPorts"] if row["net"] == "BUS")
         self.assertEqual(port["outsidePartCount"], 40)
+        self.assertEqual(port["distance"], 1)
         self.assertEqual(len(port["outsideParts"]), nbr.MAX_OUTSIDE_PARTS)
         self.assertTrue(from_s["truncated"])
+
+    def test_a_part_with_many_own_nets_still_shows_its_neighbours_boundary(self) -> None:
+        """130 own nets must not crowd out the neighbours' nets or the boundary ports."""
+
+        index = _fan_out(130)
+        for depth, distances in ((1, {0, 1}), (2, {0, 1, 2})):
+            result = nbr.neighborhood(index, "UBIG", depth=depth)
+            self.assertTrue(result["truncated"])
+            self.assertLessEqual(len(result["nets"]), nbr.MAX_NETS)
+            self.assertEqual({net["distance"] for net in result["nets"]}, distances)
+            self.assertTrue(any(net["boundary"] for net in result["nets"]))
+            self.assertTrue(result["boundaryPorts"])
+            self.assertLessEqual(len(result["boundaryPorts"]), nbr.MAX_PORTS)
+            self.assertEqual(result["totals"]["boundaryNets"], 130)
+            self.assertEqual(result["totals"]["nets"], 130 * (depth + 1))
+        one = nbr.neighborhood(index, "UBIG", depth=1)
+        self.assertEqual(one["boundaryPorts"][0]["outsideParts"], ["X1"])
+        self.assertEqual(one["boundaryPorts"][0]["distance"], 1)
+        # Boundary nets are not cut by their rank among all nets: ports come from every net.
+        self.assertEqual([port["net"] for port in one["boundaryPorts"]][:3], ["OUT1", "OUT2", "OUT3"])
+
+    def test_single_pin_nets_are_floating_pins_and_do_not_use_the_net_cap(self) -> None:
+        index = _fan_out(3)
+        for number in range(1, 61):
+            net = f"NC{number}"
+            index["nets"].append({"netUid": f"net:{net}", "name": net, "netClass": "Default"})
+            index["terminals"].append({"componentUid": "cmp:ubig", "reference": "UBIG", "pin": f"N{number}",
+                                       "pinType": "NO_CONNECT", "netUid": f"net:{net}", "netName": net})
+        result = nbr.neighborhood(index, "UBIG", depth=1)
+        self.assertEqual(result["totals"]["floatingPins"], 60)
+        self.assertEqual(len(result["floatingPins"]), nbr.MAX_FLOATING)
+        self.assertEqual(result["floatingPins"][0], {"reference": "UBIG", "pin": "N1", "net": "NC1"})
+        self.assertEqual(result["totals"]["nets"], 6)  # IN1-3 and OUT1-3
+        self.assertNotIn("NC1", {net["name"] for net in result["nets"]})
+        self.assertTrue(result["truncated"])
+
+    def test_power_connections_cap_their_pins(self) -> None:
+        index = _small_index()
+        index["terminals"].extend(
+            {"componentUid": "cmp:u1", "reference": "U1", "pin": f"G{number}", "pinType": "PASSIVE",
+             "netUid": "net:GND", "netName": "GND"}
+            for number in range(10)
+        )
+        gnd = next(row for row in nbr.neighborhood(index, "U1")["powerConnections"] if row["net"] == "GND")
+        self.assertEqual(gnd["pinCount"], 11)
+        self.assertEqual(len(gnd["pins"]), nbr.MAX_POWER_PINS)
+
+    def test_unannotated_duplicate_references_are_one_part(self) -> None:
+        """Parts are keyed by reference, so two ``R?`` symbols merge into one part with both their nets."""
+
+        index = _small_index()
+        for uid, net in (("cmp:q1", "SIG_A"), ("cmp:q2", "SIG_X")):
+            index["components"].append({"componentUid": uid, "reference": "R?", "value": "", "footprint": ""})
+            if net == "SIG_X":
+                index["nets"].append({"netUid": "net:SIG_X", "name": "SIG_X", "netClass": "Default"})
+            index["terminals"].append({"componentUid": uid, "reference": "R?", "pin": "1", "pinType": "PASSIVE",
+                                       "netUid": f"net:{net}", "netName": net})
+        index["terminals"].append({"componentUid": "cmp:r3", "reference": "R3", "pin": "3", "pinType": "PASSIVE",
+                                   "netUid": "net:SIG_X", "netName": "SIG_X"})
+        result = nbr.neighborhood(index, "U1", depth=2)
+        self.assertEqual([part["reference"] for part in result["parts"]].count("R?"), 1)
+        self.assertIn("R3", {part["reference"] for part in result["parts"]})  # reached through the merged R?'s SIG_X
+        self.assertEqual({row["reference"] for row in _net(result, "SIG_X")["pins"]}, {"R?", "R3"})
 
     def test_an_absorbed_alias_name_resolves_to_the_same_net(self) -> None:
         """A terminal carrying an alias name (no uid) joins the net that absorbed it."""
@@ -242,6 +313,34 @@ class NeighborhoodTests(unittest.TestCase):
         )
         result = nbr.neighborhood(self.index, "U1", depth=1)
         self.assertIn("R3", {part["reference"] for part in result["parts"]})
+
+
+def _fan_out(count: int) -> dict:
+    """``UBIG`` with ``count`` own nets, each to a neighbour ``Rn``, whose other net leads on to ``Xn``, then ``Yn``.
+
+    ``INn`` (UBIG-Rn, distance 0), ``OUTn`` (Rn-Xn, boundary at depth 1) and ``FARn`` (Xn-Yn, boundary at depth 2).
+    """
+
+    components = [{"componentUid": "cmp:ubig", "reference": "UBIG", "value": "", "footprint": ""}]
+    nets: list[dict] = []
+    terminals: list[dict] = []
+
+    def wire(net: str, *pins: tuple[str, str]) -> None:
+        nets.append({"netUid": f"net:{net}", "name": net, "netClass": "Default"})
+        terminals.extend(
+            {"componentUid": f"cmp:{ref.lower()}", "reference": ref, "pin": pin, "pinType": "PASSIVE",
+             "netUid": f"net:{net}", "netName": net}
+            for ref, pin in pins
+        )
+
+    for number in range(1, count + 1):
+        for prefix in ("R", "X", "Y"):
+            components.append({"componentUid": f"cmp:{prefix.lower()}{number}", "reference": f"{prefix}{number}",
+                               "value": "", "footprint": ""})
+        wire(f"IN{number}", ("UBIG", str(number)), (f"R{number}", "1"))
+        wire(f"OUT{number}", (f"R{number}", "2"), (f"X{number}", "1"))
+        wire(f"FAR{number}", (f"X{number}", "2"), (f"Y{number}", "1"))
+    return {"components": components, "nets": nets, "terminals": terminals}
 
 
 def _find(nets: list[dict], name: str) -> dict:
@@ -326,7 +425,11 @@ class RealBundleTests(_RouteBase):
         self.assertTrue({"J1", "Q2", "R5"} <= parts)
         self.assertNotIn("C1", parts)  # a VCC_USB_PD_IN/GND decoupling cap: reachable only through power rails
         self.assertTrue(_net(result, "Net-(D1-A)")["boundary"])
-        self.assertFalse(result["truncated"])
+        # 22 of U1's 37 non-power nets are single-pin: reported apart, not as nets.
+        self.assertEqual(result["totals"]["floatingPins"], 22)
+        self.assertEqual(result["totals"]["nets"], 15)
+        self.assertEqual({row["reference"] for row in result["floatingPins"]} - {"U1", "J1"}, set())
+        self.assertEqual(result["totals"]["parts"], len(result["parts"]))
 
     def test_depth_two_is_a_superset(self) -> None:
         one = self._get("U1", depth=1)[0]["neighborhood"]
@@ -340,6 +443,94 @@ class RealBundleTests(_RouteBase):
         self.assertEqual(walked["powerConnections"], [])
         self.assertTrue(_net(walked, "GND")["power"])
         self.assertIn("C1", {part["reference"] for part in walked["parts"]})
+
+
+def _http_app(path: Path):
+    """The design-query router alone, with the viewer check stood in, for real HTTP parsing."""
+
+    from fastapi import FastAPI
+
+    from app.core import security
+
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api/v1/projects")
+    user = SimpleNamespace(role="viewer", email="viewer@example.com", name="Viewer")
+    app.dependency_overrides[security.require_viewer] = lambda: user
+    return app
+
+
+class HttpAndMcpTests(_RouteBase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "semantic-index.json"
+        self.path.write_text(json.dumps(_small_index()), encoding="utf-8")
+        super().setUp()
+        from starlette.testclient import TestClient
+
+        self.app = _http_app(self.path)
+        self.client = TestClient(self.app)
+        self.url = "/api/v1/projects/p1/design/components/U1/neighborhood"
+
+    def test_depth_outside_one_or_two_is_a_422_over_http(self) -> None:
+        for depth in (0, 3):
+            self.assertEqual(self.client.get(self.url, params={"depth": depth}).status_code, 422)
+        self.assertEqual(self.client.get(self.url, params={"depth": 2}).status_code, 200)
+
+    def test_the_http_answer_has_the_documented_shape(self) -> None:
+        body = self.client.get(self.url, params={"depth": 1, "exclude_power_nets": "false"}).json()
+        self.assertEqual(set(body["neighborhood"]),
+                         {"start", "depth", "excludePowerNets", "parts", "nets", "boundaryPorts", "floatingPins",
+                          "powerConnections", "totals", "truncated"})
+        self.assertEqual(body["neighborhood"]["powerConnections"], [])
+
+    def test_the_mcp_tool_round_trips_exclude_power_nets_false(self) -> None:
+        from app.services.mcp import invoke, registry
+        from app.services.mcp import tools as _tools  # noqa: F401 - registers the tools
+
+        tool = registry.tool_named("get_neighborhood")
+        self.assertTrue(tool.annotations["readOnlyHint"])
+        walked = asyncio.run(
+            invoke.call_tool(
+                self.app, tool,
+                {"project_id": "p1", "reference": "U1", "depth": 1, "exclude_power_nets": False},
+                authorization="Bearer unused",
+            )
+        )
+        self.assertFalse(walked.get("isError"), walked)
+        hood = walked["structuredContent"]["neighborhood"]
+        self.assertFalse(hood["excludePowerNets"])
+        self.assertEqual(hood["powerConnections"], [])
+        self.assertIn("VIN", {net["name"] for net in hood["nets"]})
+        default = asyncio.run(
+            invoke.call_tool(self.app, tool, {"project_id": "p1", "reference": "U1"}, authorization="Bearer unused")
+        )
+        self.assertEqual({row["net"] for row in default["structuredContent"]["neighborhood"]["powerConnections"]},
+                         {"GND", "VIN"})
+        missing = asyncio.run(
+            invoke.call_tool(self.app, tool, {"project_id": "p1", "reference": "U99"}, authorization="Bearer unused")
+        )
+        self.assertTrue(missing["isError"])
+
+
+class LargePartTests(_RouteBase):
+    """``rs-cynthion`` IC1 (about 400 pins): the answer keeps its boundary and stays small."""
+
+    path = REPO / "native" / "parity" / "goldens" / "rs-cynthion" / "semantic-index.json"
+
+    def test_boundary_ports_survive_at_both_depths_and_the_text_stays_small(self) -> None:
+        from app.services.mcp import invoke
+
+        for depth in (1, 2):
+            payload, _response = self._get("IC1", depth=depth)
+            result = payload["neighborhood"]
+            self.assertTrue(result["boundaryPorts"], f"depth {depth}")
+            self.assertTrue(result["truncated"])
+            self.assertGreater(result["totals"]["boundaryNets"], 0)
+            self.assertTrue({net["distance"] for net in result["nets"]} >= {0, 1}, f"depth {depth}")
+            self.assertLess(len(invoke.text_block(payload).encode("utf-8")), invoke.MAX_TEXT_BYTES)
+        two = self._get("IC1", depth=2)[0]["neighborhood"]
+        self.assertIn(2, {net["distance"] for net in two["nets"]})
 
 
 if __name__ == "__main__":

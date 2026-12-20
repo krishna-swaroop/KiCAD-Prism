@@ -134,6 +134,7 @@ class DesignNeighborNet(BaseModel):
 
 class DesignBoundaryPort(BaseModel):
     net: str
+    distance: int
     outsidePartCount: int
     outsidePinCount: int
     outsideParts: List[str] = Field(default_factory=list)
@@ -143,12 +144,21 @@ class DesignPowerConnection(BaseModel):
     net: str
     netClass: str = ""
     pinTypes: List[str] = Field(description="The power pin types (POWER_IN, POWER_OUT) found on the net.")
+    pinCount: int = Field(description="The start part's pins on the net; pins lists the first few.")
     pins: List[DesignNeighborPin] = Field(default_factory=list, description="The start part's pins on the net.")
+
+
+class DesignFloatingPin(BaseModel):
+    reference: str
+    pin: str
+    net: str
 
 
 class DesignNeighborTotals(BaseModel):
     parts: int
-    nets: int
+    nets: int = Field(description="Nets with two or more pins, power nets excluded unless walked.")
+    boundaryNets: int
+    floatingPins: int
     powerNets: int
 
 
@@ -159,6 +169,7 @@ class DesignNeighborhood(BaseModel):
     parts: List[DesignNeighborPart]
     nets: List[DesignNeighborNet]
     boundaryPorts: List[DesignBoundaryPort]
+    floatingPins: List[DesignFloatingPin] = Field(description="Single-pin nets (unconnected pins) of parts inside, apart from nets.")
     powerConnections: List[DesignPowerConnection]
     totals: DesignNeighborTotals
     truncated: bool = Field(description="True when parts, nets, pins or outside parts were cut to bound the answer; totals are untruncated.")
@@ -226,8 +237,11 @@ async def get_design_neighborhood(
     """The nets a part touches and the parts reachable through them within ``depth`` hops.
 
     Power nets (a ``power_in``/``power_out`` pin on the net) are listed as the
-    part's power connections and, by default, not walked. Output is capped;
-    ``truncated`` says when it was.
+    part's power connections and, by default, not walked; with
+    ``exclude_power_nets=false`` they are ordinary rows of ``nets`` and
+    ``powerConnections`` is empty. A rail with no power pin on it is walked as a
+    signal net. Single-pin nets are ``floatingPins``, not ``nets``. Output is
+    capped; ``truncated`` says when it was, ``totals`` are the full counts.
     """
 
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)

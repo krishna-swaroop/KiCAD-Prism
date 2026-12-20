@@ -11019,6 +11019,10 @@
       },
       "DesignBoundaryPort": {
         "properties": {
+          "distance": {
+            "title": "Distance",
+            "type": "integer"
+          },
           "net": {
             "title": "Net",
             "type": "string"
@@ -11041,6 +11045,7 @@
         },
         "required": [
           "net",
+          "distance",
           "outsidePartCount",
           "outsidePinCount"
         ],
@@ -11572,6 +11577,29 @@
         "title": "DesignComponentOut",
         "type": "object"
       },
+      "DesignFloatingPin": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "pin",
+          "net"
+        ],
+        "title": "DesignFloatingPin",
+        "type": "object"
+      },
       "DesignNeighborNet": {
         "properties": {
           "boundary": {
@@ -11686,7 +11714,16 @@
       },
       "DesignNeighborTotals": {
         "properties": {
+          "boundaryNets": {
+            "title": "Boundarynets",
+            "type": "integer"
+          },
+          "floatingPins": {
+            "title": "Floatingpins",
+            "type": "integer"
+          },
           "nets": {
+            "description": "Nets with two or more pins, power nets excluded unless walked.",
             "title": "Nets",
             "type": "integer"
           },
@@ -11702,6 +11739,8 @@
         "required": [
           "parts",
           "nets",
+          "boundaryNets",
+          "floatingPins",
           "powerNets"
         ],
         "title": "DesignNeighborTotals",
@@ -11723,6 +11762,14 @@
           "excludePowerNets": {
             "title": "Excludepowernets",
             "type": "boolean"
+          },
+          "floatingPins": {
+            "description": "Single-pin nets (unconnected pins) of parts inside, apart from nets.",
+            "items": {
+              "$ref": "#/components/schemas/DesignFloatingPin"
+            },
+            "title": "Floatingpins",
+            "type": "array"
           },
           "nets": {
             "items": {
@@ -11764,6 +11811,7 @@
           "parts",
           "nets",
           "boundaryPorts",
+          "floatingPins",
           "powerConnections",
           "totals",
           "truncated"
@@ -11927,6 +11975,11 @@
             "title": "Netclass",
             "type": "string"
           },
+          "pinCount": {
+            "description": "The start part's pins on the net; pins lists the first few.",
+            "title": "Pincount",
+            "type": "integer"
+          },
           "pinTypes": {
             "description": "The power pin types (POWER_IN, POWER_OUT) found on the net.",
             "items": {
@@ -11946,7 +11999,8 @@
         },
         "required": [
           "net",
-          "pinTypes"
+          "pinTypes",
+          "pinCount"
         ],
         "title": "DesignPowerConnection",
         "type": "object"
@@ -55256,7 +55310,7 @@
     },
     "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood": {
       "get": {
-        "description": "The nets a part touches and the parts reachable through them within ``depth`` hops.\n\nPower nets (a ``power_in``/``power_out`` pin on the net) are listed as the\npart's power connections and, by default, not walked. Output is capped;\n``truncated`` says when it was.",
+        "description": "The nets a part touches and the parts reachable through them within ``depth`` hops.\n\nPower nets (a ``power_in``/``power_out`` pin on the net) are listed as the\npart's power connections and, by default, not walked; with\n``exclude_power_nets=false`` they are ordinary rows of ``nets`` and\n``powerConnections`` is empty. A rail with no power pin on it is walked as a\nsignal net. Single-pin nets are ``floatingPins``, not ``nets``. Output is\ncapped; ``truncated`` says when it was, ``totals`` are the full counts.",
         "operationId": "get_design_neighborhood",
         "parameters": [
           {

@@ -73,7 +73,7 @@ These tools change nothing in Prism.
 | `find_in_design` | components and nets at a revision matching a reference, value, field or name |
 | `get_component` | one component at a revision: value, footprint, sheet, assembly state, fields, and pins with their nets |
 | `get_net` | one net at a revision: pins, connected components, class and aliases |
-| `get_neighborhood` | the circuit neighbourhood of one part at a revision (1 or 2 hops): its nets and pins, the parts reachable through them, which nets are internal and which leave the neighbourhood, and the part's power connections. A net with a `power_in` or `power_out` pin is a power net and is not walked unless asked. Output is capped; `truncated` says when |
+| `get_neighborhood` | the circuit neighbourhood of one part at a revision (1 or 2 hops): the parts reachable through its nets, each net's pins inside the neighbourhood, which nets are internal and which leave it (with the parts they lead to), unconnected pins, and the part's power connections. A net with a `power_in` or `power_out` pin is a power net and is not walked unless `exclude_power_nets` is false; a rail with no power pin on it (for example `GND` on a board of passives and connectors) is walked as a signal net, because the design index does not separate power symbols from labels. Output is capped; `truncated` says when it was |
 | `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only |
 | `get_comparison_review` | the review groups of a finished comparison for the schematic or the PCB |
 | `get_job` | a job's status, stage and message |

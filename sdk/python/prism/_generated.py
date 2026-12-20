@@ -1971,6 +1971,7 @@ class DesignAssemblyOut(TypedDict, total=False):
 
 
 class DesignBoundaryPort(TypedDict, total=False):
+    distance: int
     net: str
     outsidePartCount: int
     outsideParts: list[str]
@@ -2059,6 +2060,12 @@ class DesignComponentOut(TypedDict, total=True):
     revision: DesignRevisionOut
 
 
+class DesignFloatingPin(TypedDict, total=True):
+    net: str
+    pin: str
+    reference: str
+
+
 class DesignNeighborNet(TypedDict, total=False):
     boundary: bool
     distance: int
@@ -2084,6 +2091,8 @@ class DesignNeighborPin(TypedDict, total=False):
 
 
 class DesignNeighborTotals(TypedDict, total=True):
+    boundaryNets: int
+    floatingPins: int
     nets: int
     parts: int
     powerNets: int
@@ -2093,6 +2102,7 @@ class DesignNeighborhood(TypedDict, total=True):
     boundaryPorts: list[DesignBoundaryPort]
     depth: int
     excludePowerNets: bool
+    floatingPins: list[DesignFloatingPin]
     nets: list[DesignNeighborNet]
     parts: list[DesignNeighborPart]
     powerConnections: list[DesignPowerConnection]
@@ -2136,6 +2146,7 @@ class DesignPinOut(TypedDict, total=False):
 class DesignPowerConnection(TypedDict, total=False):
     net: str
     netClass: str
+    pinCount: int
     pinTypes: list[str]
     pins: list[DesignNeighborPin]
 

@@ -38,8 +38,25 @@ are still returned in ``powerConnections`` with its pins on them, but are not
 expanded. With ``exclude_power_nets=False`` they are walked like any net and
 carry ``power: true``.
 
+Rails with no power pin anywhere on them (for example ``GND`` on a board of
+passives and connectors only) are therefore walked as signal nets.
+
+Nets with a single terminal (an unconnected pin) are not nets of the circuit:
+they are listed apart as ``floatingPins`` and do not count against the net cap.
+
 Output is bounded (see the ``MAX_*`` constants); anything cut sets
-``truncated``. Counts in ``totals`` are those of the full neighbourhood.
+``truncated``. Counts in ``totals`` are those of the full neighbourhood, and
+``boundaryPorts`` is computed from every net, not only the listed ones.
+
+Notes for readers of the result:
+
+* ``powerConnections`` and ``totals.powerNets`` are empty/0 with
+  ``exclude_power_nets=false``: the power nets are then ordinary rows of ``nets``
+  (``power: true``).
+* A pin row, or an ``outsideParts`` entry, may name a part that truncation cut
+  from ``parts``.
+* Parts are identified by reference, so unannotated duplicates (``R?``) are one
+  part: their pins and nets merge.
 """
 
 from __future__ import annotations
@@ -53,12 +70,23 @@ from app.services.design_query import index as design_index
 POWER_PIN_TYPES = frozenset({"POWER_IN", "POWER_OUT"})
 
 MAX_DEPTH = 2
-#: Parts, nets and power connections listed (nearest first, then natural order).
-MAX_PARTS = 100
-MAX_NETS = 100
-#: Pins listed per net, and outside parts named per boundary port.
-MAX_PINS_PER_NET = 32
-MAX_OUTSIDE_PARTS = 16
+#: Output bounds, measured on ``rs-cynthion`` IC1 (a 400-pin part): with these the
+#: compact JSON of a depth-2 answer stays under the MCP text threshold
+#: (``invoke.MAX_TEXT_BYTES``, 20 kB). Rows are listed nearest first, then in
+#: natural order.
+MAX_PARTS = 40
+#: Nets listed, shared out across distances so a part with many own nets cannot
+#: crowd out the nets of its neighbours (boundary nets first within a distance).
+MAX_NETS = 24
+#: Pins listed per net, and per power connection.
+MAX_PINS_PER_NET = 5
+MAX_POWER_PINS = 4
+#: Power connections, boundary ports and floating pins listed.
+MAX_POWER_NETS = 8
+MAX_PORTS = 16
+MAX_FLOATING = 24
+#: Outside parts named per boundary port.
+MAX_OUTSIDE_PARTS = 6
 
 
 class ReferenceNotFound(LookupError):
@@ -205,35 +233,41 @@ def neighborhood(
                 net_hop[net.key] = hops
                 nets[net.key] = net
 
-    net_rows: list[dict[str, Any]] = []
-    port_rows: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    ports: list[dict[str, Any]] = []
+    floating: list[dict[str, Any]] = []
     truncated = False
     for key in sorted(nets, key=lambda k: (net_hop[k], design_index.natural_key(nets[k].name), k)):
         net = nets[key]
         members = graph.members(net)
+        if len(members) == 1:
+            only = members[0]
+            floating.append({"reference": _ref(only), "pin": str(only.get("pin") or ""), "net": net.name})
+            continue
         inside = sorted(
             (m for m in members if _ref(m) in distance),
             key=lambda m: (design_index.natural_key(_ref(m)), design_index.natural_key(str(m.get("pin") or ""))),
         )
         outside = [m for m in members if _ref(m) not in distance]
-        outside_parts = sorted({_ref(m) for m in outside}, key=design_index.natural_key)
-        pin_types = graph.power_pin_types(net)
-        row = {
-            "name": net.name,
-            "netClass": net.net_class,
-            "distance": net_hop[key],
-            "power": bool(pin_types),
-            "boundary": bool(outside),
-            "pinCount": len(inside),
-            "pins": [_pin(m) for m in inside[:MAX_PINS_PER_NET]],
-        }
+        rows.append(
+            {
+                "name": net.name,
+                "netClass": net.net_class,
+                "distance": net_hop[key],
+                "power": bool(graph.power_pin_types(net)),
+                "boundary": bool(outside),
+                "pinCount": len(inside),
+                "pins": [_pin(m) for m in inside[:MAX_PINS_PER_NET]],
+            }
+        )
         truncated = truncated or len(inside) > MAX_PINS_PER_NET
-        net_rows.append(row)
         if outside:
+            outside_parts = sorted({_ref(m) for m in outside}, key=design_index.natural_key)
             truncated = truncated or len(outside_parts) > MAX_OUTSIDE_PARTS
-            port_rows.append(
+            ports.append(
                 {
                     "net": net.name,
+                    "distance": net_hop[key],
                     "outsidePartCount": len(outside_parts),
                     "outsidePinCount": len(outside),
                     "outsideParts": outside_parts[:MAX_OUTSIDE_PARTS],
@@ -247,28 +281,77 @@ def neighborhood(
             key=lambda item: (item[1], design_index.natural_key(item[0])),
         )
     ]
-    power_rows = [
-        {
-            "net": net.name,
-            "netClass": net.net_class,
-            "pinTypes": list(graph.power_pin_types(net)),
-            "pins": [_pin(t) for t in sorted(pins, key=lambda t: design_index.natural_key(str(t.get("pin") or "")))],
-        }
-        for net, pins in sorted(power_connections.values(), key=lambda item: design_index.natural_key(item[0].name))
-    ]
+    power_rows = []
+    for net, pins in sorted(power_connections.values(), key=lambda item: design_index.natural_key(item[0].name)):
+        ordered = sorted(pins, key=lambda t: design_index.natural_key(str(t.get("pin") or "")))
+        truncated = truncated or len(ordered) > MAX_POWER_PINS
+        power_rows.append(
+            {
+                "net": net.name,
+                "netClass": net.net_class,
+                "pinTypes": list(graph.power_pin_types(net)),
+                "pinCount": len(ordered),
+                "pins": [_pin(t) for t in ordered[:MAX_POWER_PINS]],
+            }
+        )
 
-    totals = {"parts": len(part_rows), "nets": len(net_rows), "powerNets": len(power_rows)}
-    shown_nets = net_rows[:MAX_NETS]
-    shown_names = {row["name"] for row in shown_nets}
-    truncated = truncated or len(part_rows) > MAX_PARTS or len(net_rows) > MAX_NETS or len(power_rows) > MAX_NETS
+    shown = _share_out(rows)
+    truncated = (
+        truncated
+        or len(part_rows) > MAX_PARTS
+        or len(shown) < len(rows)
+        or len(ports) > MAX_PORTS
+        or len(floating) > MAX_FLOATING
+        or len(power_rows) > MAX_POWER_NETS
+    )
     return {
         "start": _part(graph, start, 0),
         "depth": depth,
         "excludePowerNets": exclude_power_nets,
         "parts": part_rows[:MAX_PARTS],
-        "nets": shown_nets,
-        "boundaryPorts": [row for row in port_rows if row["net"] in shown_names],
-        "powerConnections": power_rows[:MAX_NETS],
-        "totals": totals,
+        "nets": shown,
+        "boundaryPorts": ports[:MAX_PORTS],
+        "floatingPins": floating[:MAX_FLOATING],
+        "powerConnections": power_rows[:MAX_POWER_NETS],
+        "totals": {
+            "parts": len(part_rows),
+            "nets": len(rows),
+            "boundaryNets": len(ports),
+            "floatingPins": len(floating),
+            "powerNets": len(power_rows),
+        },
         "truncated": truncated,
     }
+
+
+def _share_out(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """At most ``MAX_NETS`` rows with the budget shared across distances.
+
+    A part with more own nets than the cap would otherwise fill the list with
+    distance-0 nets and hide its neighbours'. Each distance gets an equal share
+    (what a short distance does not use goes to the others); inside a distance
+    boundary nets come first, then natural order. The result is ordered by
+    distance, boundary first, then name.
+    """
+
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault(row["distance"], []).append(row)
+    quota = dict.fromkeys(groups, 0)
+    remaining = MAX_NETS
+    open_groups = sorted(groups)
+    while remaining > 0 and open_groups:
+        share = max(1, remaining // len(open_groups))
+        for distance in list(open_groups):
+            take = min(share, len(groups[distance]) - quota[distance], remaining)
+            quota[distance] += take
+            remaining -= take
+            if quota[distance] >= len(groups[distance]):
+                open_groups.remove(distance)
+            if remaining == 0:
+                break
+    shown: list[dict[str, Any]] = []
+    for distance in sorted(groups):
+        ordered = sorted(groups[distance], key=lambda row: (not row["boundary"], design_index.natural_key(row["name"])))
+        shown.extend(ordered[: quota[distance]])
+    return shown

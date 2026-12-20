@@ -225,11 +225,13 @@ register(
         name="get_neighborhood",
         title="Get a part's circuit neighbourhood",
         description=(
-            "The blast radius of one part at a revision: the nets it touches, the parts reachable "
-            "through them within depth hops, which nets are internal and which reach outside "
-            "(boundary ports). Power nets (a power_in or power_out pin) are listed as the part's "
-            "power connections and not walked unless exclude_power_nets is false. Output is "
-            "capped; truncated says so. Results are pinned to the revision named in revision."
+            "The blast radius of one part at a revision: the parts within depth hops, the nets they "
+            "touch with pins, which nets are internal and which reach outside (boundary ports), "
+            "and unconnected pins. A net with a power_in or power_out pin is a power net: listed as "
+            "the part's power connections and not walked unless exclude_power_nets is false. A rail "
+            "with no power pin on it (GND on a board of passives and connectors) is walked as a "
+            "signal net. Output is capped; truncated says so. Results are pinned to the revision "
+            "named in revision."
         ),
         input_schema=_object(
             {
