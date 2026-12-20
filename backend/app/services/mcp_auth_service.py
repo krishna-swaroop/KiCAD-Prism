@@ -397,17 +397,26 @@ def _grant_is_live(grant_id: str) -> bool:
     return row is not None and row["revoked_at"] is None
 
 
-def validate_access_token(token: str) -> dict[str, Any]:
+def validate_access_token(
+    token: str,
+    *,
+    verified_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Decode an MCP access token and refuse it if it is not live.
 
-    ``_decode_payload`` checks the signature, expiry and the shared jti
-    revocation list; this adds the token type, our audience, and the grant.
+    Signature, expiry, token type, and audience are checked before any DB
+    revocation or grant lookup.
     """
-    payload = provider_auth_service._decode_payload(token)
+    payload = (
+        verified_payload
+        if verified_payload is not None
+        else provider_auth_service.decode_verified_payload(token)
+    )
     if payload.get("type") != _TOKEN_TYPE:
         raise HTTPException(status_code=401, detail="Invalid MCP token")
     if not _audience_ok(str(payload.get("aud") or "")):
         raise HTTPException(status_code=401, detail="Invalid token audience")
+    provider_auth_service.check_token_revocation(payload)
     grant_id = str(payload.get("grant") or "")
     if not grant_id or not _grant_is_live(grant_id):
         raise HTTPException(status_code=401, detail="Token revoked")
@@ -470,10 +479,12 @@ def revoke_token(token: str, client_id: str) -> None:
             grant_id = str(row["id"])
     elif token.startswith("v1."):
         try:
-            payload = provider_auth_service._decode_payload(token)
+            payload = provider_auth_service._decode_payload(
+                token, expected_type=_TOKEN_TYPE, invalid_type_detail="Invalid MCP token"
+            )
         except HTTPException:
             return
-        if payload.get("type") == _TOKEN_TYPE and str(payload.get("client_id") or "") == client_id:
+        if str(payload.get("client_id") or "") == client_id:
             grant_id = str(payload.get("grant") or "")
     if not grant_id:
         return

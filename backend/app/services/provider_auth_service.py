@@ -17,6 +17,7 @@ from app.core.roles import Role, normalize_role
 from app.core.session import create_oidc_transaction_token, decode_oidc_transaction_token
 from app.services import access_service
 from app.services.auth_service import ResolvedSessionUser, authenticate_oidc_auth_code, build_oidc_authorization_url
+from app.services.catalog.provider_tokens import CatalogProviderTokens
 
 REMOTE_SYMBOL_SCOPE = "remote_symbols.read"
 
@@ -45,7 +46,8 @@ def _encode_payload(payload: dict[str, Any]) -> str:
     return f"v1.{encoded}.{_sign(encoded)}"
 
 
-def _decode_payload(token: str) -> dict[str, Any]:
+def decode_verified_payload(token: str) -> dict[str, Any]:
+    """Verify a ``v1.`` token's HMAC signature and expiry without hitting the DB."""
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != "v1":
         raise HTTPException(status_code=401, detail="Invalid token")
@@ -62,13 +64,42 @@ def _decode_payload(token: str) -> dict[str, Any]:
     except (ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=401, detail="Invalid token payload") from exc
 
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
     if int(payload.get("exp", 0)) <= _now():
         raise HTTPException(status_code=401, detail="Token expired")
 
+    return payload
+
+
+def _is_token_revoked(token_id: str) -> bool:
+    """Read-only revocation check without opening a write/commit transaction."""
+    db = _db()
+    if callable(getattr(db, "connection", None)) and hasattr(db, "_postgres_runtime"):
+        db.initialize()
+        with db.connection() as conn:
+            return CatalogProviderTokens.is_token_revoked(conn, token_id)
+    return bool(db.is_token_revoked(token_id))
+
+
+def check_token_revocation(payload: dict[str, Any]) -> None:
     token_id = str(payload.get("jti") or "")
-    if token_id and _db().is_token_revoked(token_id):
+    if token_id and _is_token_revoked(token_id):
         raise HTTPException(status_code=401, detail="Token revoked")
 
+
+def _decode_payload(
+    token: str,
+    *,
+    expected_type: str | None = None,
+    verified_payload: dict[str, Any] | None = None,
+    invalid_type_detail: str = "Invalid token",
+) -> dict[str, Any]:
+    payload = verified_payload if verified_payload is not None else decode_verified_payload(token)
+    if expected_type is not None and payload.get("type") != expected_type:
+        raise HTTPException(status_code=401, detail=invalid_type_detail)
+    check_token_revocation(payload)
     return payload
 
 
@@ -130,9 +161,11 @@ def resolve_oidc_callback(
     base_url: str,
     callback_path: str = "/oauth/oidc/callback",
 ) -> tuple[ResolvedSessionUser, str]:
-    state = _decode_payload(state_token)
-    if state.get("type") != "provider_oidc_state":
-        raise HTTPException(status_code=401, detail="Invalid OAuth state")
+    state = _decode_payload(
+        state_token,
+        expected_type="provider_oidc_state",
+        invalid_type_detail="Invalid OAuth state",
+    )
 
     transaction = decode_oidc_transaction_token(transaction_token)
     if not transaction:
@@ -263,9 +296,11 @@ def exchange_authorization_code(
 
 
 def refresh_access_token(*, refresh_token: str, client_id: str) -> dict[str, Any]:
-    payload = _decode_payload(refresh_token)
-    if payload.get("type") != "refresh":
-        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    payload = _decode_payload(
+        refresh_token,
+        expected_type="refresh",
+        invalid_type_detail="Invalid refresh token",
+    )
     if payload.get("client_id") != client_id:
         raise HTTPException(status_code=401, detail="client_id mismatch")
 
@@ -331,11 +366,17 @@ def issue_token(
     return _encode_payload(payload)
 
 
-def validate_access_token(token: str) -> dict[str, Any]:
-    payload = _decode_payload(token)
-    if payload.get("type") != "access":
-        raise HTTPException(status_code=401, detail="Invalid access token")
-    return payload
+def validate_access_token(
+    token: str,
+    *,
+    verified_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _decode_payload(
+        token,
+        expected_type="access",
+        verified_payload=verified_payload,
+        invalid_type_detail="Invalid access token",
+    )
 
 
 def _bootstrap_url_for(base_url: str, identity: dict[str, Any], next_url: str) -> str:
@@ -393,9 +434,11 @@ def build_bootstrap_nonce_url_for_agent(
 
 
 def consume_bootstrap_token(token: str) -> dict[str, Any]:
-    payload = _decode_payload(token)
-    if payload.get("type") != "bootstrap":
-        raise HTTPException(status_code=401, detail="Invalid bootstrap token")
+    payload = _decode_payload(
+        token,
+        expected_type="bootstrap",
+        invalid_type_detail="Invalid bootstrap token",
+    )
     token_id = str(payload.get("jti") or "")
     exp = int(payload.get("exp", 0))
     if not token_id or exp <= _now() or not _db().claim_revocation(token_id, exp):

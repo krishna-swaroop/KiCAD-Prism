@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import threading
 import time
+import weakref
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from app.core.config import settings
 from app.core import request_context
@@ -22,6 +23,9 @@ def postgres_dsn() -> str:
 # under whatever sits between Prism and PostgreSQL.
 _KEEPALIVE_INTERVAL_SECONDS = 10
 _KEEPALIVE_FAILED_PROBES = 3
+# Connections used more recently than this skip the synchronous empty-query
+# ping on checkout; TCP keepalives + idle-threshold pings catch dropped peers.
+_CHECK_IDLE_THRESHOLD_SECONDS = 30.0
 
 
 def connection_kwargs(conninfo: str) -> dict[str, Any]:
@@ -72,6 +76,33 @@ class PostgresDatabase:
         self._wait_count = 0
         self._wait_total_seconds = 0.0
         self._wait_max_seconds = 0.0
+        self._last_used: weakref.WeakKeyDictionary[Any, float] = weakref.WeakKeyDictionary()
+        self._last_used_lock = threading.Lock()
+        self._ping_connection: Callable[[Any], None] | None = None
+
+    def _mark_connection_active(self, conn: Any) -> None:
+        with self._last_used_lock:
+            self._last_used[conn] = time.monotonic()
+
+    def _check_connection_if_idle(self, conn: Any) -> None:
+        now = time.monotonic()
+        with self._last_used_lock:
+            last_used = self._last_used.get(conn)
+        if (
+            last_used is not None
+            and (now - last_used) < _CHECK_IDLE_THRESHOLD_SECONDS
+            and not getattr(conn, "closed", False)
+            and not getattr(conn, "broken", False)
+        ):
+            return
+        ping = self._ping_connection
+        if ping is None:
+            from psycopg_pool import ConnectionPool
+
+            ping = ConnectionPool.check_connection
+            self._ping_connection = ping
+        ping(conn)
+        self._mark_connection_active(conn)
 
     def pool(self) -> Any:
         if self._pool is not None:
@@ -84,17 +115,20 @@ class PostgresDatabase:
                     raise RuntimeError(
                         "PostgreSQL persistence requires psycopg and psycopg-pool"
                     ) from exc
+                self._ping_connection = ConnectionPool.check_connection
                 dsn = postgres_dsn()
                 pool = ConnectionPool(
                     conninfo=dsn,
                     min_size=settings.PRISM_DATABASE_POOL_MIN_SIZE,
                     max_size=settings.PRISM_DATABASE_POOL_MAX_SIZE,
                     kwargs=connection_kwargs(dsn),
-                    # Verify a connection is still alive before handing it to a
-                    # caller. This costs a round trip per checkout and buys the
-                    # pool the ability to replace a connection that was dropped
-                    # while idle, instead of failing the request that draws it.
-                    check=ConnectionPool.check_connection,
+                    # Ping only connections that have been idle longer than
+                    # _CHECK_IDLE_THRESHOLD_SECONDS (or look closed/broken).
+                    # Active checkouts avoid a synchronous round-trip per call
+                    # while TCP keepalives + idle pings still catch dead peers.
+                    configure=self._mark_connection_active,
+                    reset=self._mark_connection_active,
+                    check=self._check_connection_if_idle,
                     max_lifetime=settings.PRISM_DATABASE_POOL_MAX_LIFETIME_SECONDS,
                     open=False,
                     name="kicad-prism-state",
@@ -146,6 +180,8 @@ class PostgresDatabase:
             if self._pool is not None:
                 self._pool.close()
                 self._pool = None
+        with self._last_used_lock:
+            self._last_used.clear()
 
 
 database = PostgresDatabase()

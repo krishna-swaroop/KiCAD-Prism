@@ -245,15 +245,25 @@ def _iso(epoch: int) -> str:
     return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).isoformat()
 
 
-def validate_agent_token(token: str) -> dict[str, object]:
+def validate_agent_token(
+    token: str,
+    *,
+    verified_payload: dict[str, Any] | None = None,
+) -> dict[str, object]:
     """Decode and verify an agent token; raise 401 if it is not a valid one.
 
-    ``_decode_payload`` already checks the signature, expiry, and revocation, so
-    this only has to assert the token is ours.
+    Signature and expiry are verified first (or reused from the caller's
+    already-verified ``v1.`` envelope), followed by type/client assertions and
+    only then the read-only revocation lookup.
     """
-    payload = provider_auth_service._decode_payload(token)
+    payload = (
+        verified_payload
+        if verified_payload is not None
+        else provider_auth_service.decode_verified_payload(token)
+    )
     if payload.get("type") != _TOKEN_TYPE or payload.get("client_id") != AGENT_CLIENT_ID:
         raise HTTPException(status_code=401, detail="Invalid agent token")
+    provider_auth_service.check_token_revocation(payload)
     return payload
 
 
