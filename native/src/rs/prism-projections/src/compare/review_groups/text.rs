@@ -4,9 +4,10 @@
 //! `backend/app/services/design_query/index.py` (`natural_key`).
 
 use crate::compare::numbers::ecma_number;
-use serde_json::{Map, Value};
+use serde_json::{Map, Number, Value};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use unicode_casefold::UnicodeCaseFold;
 
 /// Nanometres per millimetre.
 pub(crate) const NM_PER_MM: f64 = 1_000_000.0;
@@ -57,13 +58,39 @@ pub(crate) fn first_not_null<'a>(values: &[Option<&'a Value>]) -> Option<&'a Val
         .find(|value| !value.is_null())
 }
 
-/// JavaScript `String(value)` for a float (`-0.0` -> `"0"`, integral floats -> integer).
+/// Format `0 < |value| < 1e-4` matching Python `str(float)` (`1e-06`, `5e-05`, `1.5e-05`, `1e-10`).
+fn format_python_sci(value: f64) -> String {
+    let raw = format!("{value:e}");
+    let Some((mantissa, exp)) = raw.split_once('e') else {
+        return raw;
+    };
+    let (sign, digits) = if let Some(d) = exp.strip_prefix('-') {
+        ("-", d)
+    } else if let Some(d) = exp.strip_prefix('+') {
+        ("+", d)
+    } else {
+        ("+", exp)
+    };
+    if digits.len() == 1 {
+        format!("{mantissa}e{sign}0{digits}")
+    } else {
+        format!("{mantissa}e{sign}{digits}")
+    }
+}
+
+/// JavaScript/Python `String(value)` for a float (`-0.0` -> `"0"`, integral floats -> integer,
+/// `0 < |x| < 1e-4` -> Python scientific notation `1e-06` / `5e-05`).
 pub(crate) fn js_f64(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e20 {
-        return format!("{value:.0}");
+    if value.is_finite() {
+        if value.fract() == 0.0 && value.abs() < 1e20 {
+            return format!("{value:.0}");
+        }
+        if value.abs() < 1e-4 {
+            return format_python_sci(value);
+        }
     }
     ecma_number(value)
 }
@@ -91,25 +118,26 @@ pub(crate) fn js_string(value: &Value) -> String {
     }
 }
 
-/// Unicode case-folding approximation matching Python `str.casefold()` for Latin/ASCII.
+/// Unicode case-folding matching Python `str.casefold()`.
 pub(crate) fn casefold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if ch == 'ß' {
-            out.push_str("ss");
-        } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-        }
-    }
-    out
+    text.case_fold().collect()
 }
 
 fn primary_rank(ch: char) -> u32 {
     if ch.is_ascii() {
         let lower = ch.to_ascii_lowercase() as usize;
         let rank = ICU_ASCII_RANK[lower];
+        if rank != u16::MAX {
+            return u32::from(rank);
+        }
+        return 1000 + (ch as u32);
+    }
+    let mut buf = [0u8; 4];
+    let mut folded = ch.encode_utf8(&mut buf).case_fold();
+    if let (Some(first), None) = (folded.next(), folded.next())
+        && first.is_ascii()
+    {
+        let rank = ICU_ASCII_RANK[first as usize];
         if rank != u16::MAX {
             return u32::from(rank);
         }
@@ -215,10 +243,26 @@ pub(crate) fn natural_key_cmp(left: &str, right: &str) -> Ordering {
         .then_with(|| left.cmp(right))
 }
 
-/// Normalize JSON value for structural equivalence: trim strings, sort object keys.
+fn canonical_number(number: &Number) -> Value {
+    if let Some(i) = number.as_i64() {
+        return Value::Number(Number::from(i));
+    }
+    if let Some(u) = number.as_u64() {
+        return Value::Number(Number::from(u));
+    }
+    if let Some(f) = number.as_f64()
+        && let Some(canonical) = Number::from_f64(f)
+    {
+        return Value::Number(canonical);
+    }
+    Value::Number(number.clone())
+}
+
+/// Normalize JSON value for structural equivalence: trim strings, canonicalize numbers, sort object keys.
 pub(crate) fn normalized_value(value: &Value) -> Value {
     match value {
         Value::String(s) => Value::String(s.trim().to_owned()),
+        Value::Number(n) => canonical_number(n),
         Value::Array(items) => Value::Array(items.iter().map(normalized_value).collect()),
         Value::Object(map) => {
             let mut sorted: BTreeMap<&str, Value> = BTreeMap::new();

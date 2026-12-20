@@ -254,6 +254,50 @@ fn review_out_writes_precomputed_review_sidecar_document() {
 }
 
 #[test]
+fn review_out_missing_parent_dir_exits_six_without_touching_output() {
+    let archive = parse_bundle("compare-review-out-missing-dir");
+    let dir = archive.parent().unwrap();
+    let out = dir.join("result.json");
+    let missing_review = dir.join("no-such-dir").join("review.json");
+    let failed = run(&[
+        "compare",
+        "--base",
+        s(&archive),
+        "--base-revision-key",
+        ZERO_KEY,
+        "--head",
+        s(&archive),
+        "--head-revision-key",
+        ZERO_KEY,
+        "-o",
+        s(&out),
+        "--review-out",
+        s(&missing_review),
+        "--quiet",
+    ]);
+    assert_eq!(
+        (failed.code, failed.code_field()),
+        (6, "output-write-failed")
+    );
+    assert!(
+        !out.exists(),
+        "-o must remain untouched when --review-out fails"
+    );
+    assert!(!missing_review.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(".tmp"))
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+}
+
+#[test]
 fn usage_errors_exit_two() {
     for args in [
         vec!["compare"],

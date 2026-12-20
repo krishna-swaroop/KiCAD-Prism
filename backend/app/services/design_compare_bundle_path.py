@@ -427,6 +427,17 @@ def _read_precomputed_review(path: Path) -> Optional[Dict[str, Any]]:
             payload.get("schema") if isinstance(payload, dict) else type(payload).__name__,
         )
         return None
+    from pydantic import TypeAdapter, ValidationError
+
+    from app.api.design_compare_review import ReviewGroupOut
+
+    adapter = TypeAdapter(list[ReviewGroupOut])
+    try:
+        adapter.validate_python(payload["sch"])
+        adapter.validate_python(payload["pcb"])
+    except ValidationError:
+        logger.warning("Ignoring schema-invalid precomputed review items in %s", path, exc_info=True)
+        return None
     return payload
 
 

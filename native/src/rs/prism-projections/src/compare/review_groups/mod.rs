@@ -174,12 +174,10 @@ fn attach_references(
     groups: Vec<ReviewGroup>,
     changes: &[&Map<String, Value>],
 ) -> Vec<ReviewGroupWithRefs> {
-    let mut reference_of: HashMap<&str, &str> = HashMap::with_capacity(changes.len());
+    let mut reference_of: HashMap<String, &str> = HashMap::with_capacity(changes.len());
     for map in changes {
-        if let Some(reference) = non_empty_str(map.get("reference"))
-            && let Some(id) = map.get("id").and_then(Value::as_str)
-        {
-            reference_of.insert(id, reference);
+        if let Some(reference) = non_empty_str(map.get("reference")) {
+            reference_of.insert(value_text(map.get("id")), reference);
         }
     }
     groups

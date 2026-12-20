@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.api._helpers import etag_matches, get_project_for_role_or_404
 from app.core.security import AuthenticatedUser, require_viewer
@@ -111,7 +111,10 @@ def _read_sidecar(job_id: str, metadata: dict[str, Any]) -> Optional[Any]:
     if resolved is None:
         return None
     _digest, path = resolved
-    return _read_json(path)
+    try:
+        return _read_json(path)
+    except (OSError, ValueError):
+        return None
 
 
 def _assemble_comparison_result(job_id: str, result: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -170,7 +173,7 @@ async def get_comparison_review(
 ) -> ComparisonReviewOut | Response:
     """The review groups for one domain of a finished comparison."""
 
-    def _resolve() -> tuple[Optional[list[dict[str, Any]]], str]:
+    def _resolve() -> tuple[Optional[ComparisonReviewOut], str]:
         # Auth and readiness checks strictly precede ETag / 304 short-circuiting.
         get_project_for_role_or_404(project_id, user.role)
         status = design_compare_service.get_job_status(job_id)
@@ -189,28 +192,36 @@ async def get_comparison_review(
                 resolved = _resolve_sidecar_path(job_id, metadata)
                 if resolved is not None:
                     digest, path = resolved
-                    etag = f'"{digest}"'
-                    if etag_matches(request, etag):
-                        return None, etag
                     try:
                         payload = _read_json(path)
                     except (OSError, ValueError):
                         payload = None
                     if isinstance(payload, list):
-                        return payload, etag
+                        try:
+                            validated = ComparisonReviewOut(
+                                jobId=job_id, domain=domain, groups=payload
+                            )
+                        except ValidationError:
+                            validated = None
+                        if validated is not None:
+                            etag = f'"{digest}"'
+                            if etag_matches(request, etag):
+                                return None, etag
+                            return validated, etag
 
         result = _assemble_comparison_result(job_id, published)
         if not result:
             raise HTTPException(status_code=409, detail="comparison-not-ready")
         groups = with_references(review_groups(result, domain), result, domain)
+        validated = ComparisonReviewOut(jobId=job_id, domain=domain, groups=groups)
         etag = _payload_etag(job_id, domain, groups)
         if etag_matches(request, etag):
             return None, etag
-        return groups, etag
+        return validated, etag
 
-    groups, etag = await asyncio.to_thread(_resolve)
+    model, etag = await asyncio.to_thread(_resolve)
     headers = {"ETag": etag, "Cache-Control": REVIEW_CACHE_CONTROL}
-    if groups is None:
+    if model is None:
         return Response(status_code=304, headers=headers)
     response.headers.update(headers)
-    return ComparisonReviewOut(jobId=job_id, domain=domain, groups=groups)
+    return model

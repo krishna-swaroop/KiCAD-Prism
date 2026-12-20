@@ -1,4 +1,6 @@
-use super::text::{coordinate, js_f64, locale_compare, natural_key_cmp};
+use super::text::{
+    casefold, coordinate, js_f64, locale_compare, natural_key_cmp, position_text, values_equivalent,
+};
 use super::{Domain, REVIEW_SIDECAR_SCHEMA, build_review_document, review_groups, with_references};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -181,4 +183,65 @@ fn collation_natural_sort_and_coordinate_formatting_edge_cases() {
     assert_eq!(coordinate(1.005), "1");
     assert_eq!(coordinate(1.125), "1.13");
     assert_eq!(coordinate(-1.125), "-1.13");
+}
+
+#[test]
+fn sub_100nm_float_formatting_matches_python() {
+    assert_eq!(js_f64(1e-6), "1e-06");
+    assert_eq!(js_f64(-1e-6), "-1e-06");
+    assert_eq!(js_f64(5e-5), "5e-05");
+    assert_eq!(js_f64(9.9999e-5), "9.9999e-05");
+    assert_eq!(js_f64(1e-4), "0.0001");
+    assert_eq!(js_f64(1e-10), "1e-10");
+
+    let pt1 = json!({"xNm": 1, "yNm": 50});
+    assert_eq!(position_text(Some(&pt1)), Some("1e-06, 5e-05".to_owned()));
+}
+
+#[test]
+fn unicode_casefold_and_collation_match_python_for_kicad_symbols() {
+    assert_eq!(casefold("10µF"), "10μf");
+    assert_eq!(casefold("10K"), "10k");
+    assert_eq!(casefold("100Ω"), "100ω");
+
+    // Kelvin sign U+212A folds to ASCII 'k', so it sorts with 'k' (not after ASCII).
+    assert_eq!(locale_compare("10k", "10K"), Ordering::Less);
+    assert_eq!(locale_compare("10K", "10m"), Ordering::Less);
+    // Natural sort treats µ (U+00B5) and μ (U+03BC) identically, and Ω == ω.
+    assert_eq!(natural_key_cmp("C2µ", "C10μ"), Ordering::Less);
+    assert_eq!(natural_key_cmp("R2Ω", "R10ω"), Ordering::Less);
+}
+
+#[test]
+fn values_equivalent_canonicalizes_json_numbers_under_arbitrary_precision() {
+    let a: Value = serde_json::from_str("1.00").unwrap();
+    let b: Value = serde_json::from_str("1.0").unwrap();
+    assert!(values_equivalent(&a, &b));
+
+    let obj_a: Value = serde_json::from_str(r#"{"w": 0.50, "n": " 10k "}"#).unwrap();
+    let obj_b: Value = serde_json::from_str(r#"{"n": "10k", "w": 0.5}"#).unwrap();
+    assert!(values_equivalent(&obj_a, &obj_b));
+}
+
+#[test]
+fn with_references_handles_numeric_change_ids() {
+    let input = json!({
+        "schematic": {
+            "changes": [
+                {
+                    "id": 42,
+                    "domain": "schematic",
+                    "kind": "added",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "U5"
+                }
+            ]
+        },
+        "pcb": {"changes": []}
+    });
+    let doc = build_review_document(&input);
+    assert_eq!(doc.sch.len(), 1);
+    assert_eq!(doc.sch[0].change_ids, vec!["42"]);
+    assert_eq!(doc.sch[0].references, vec!["U5"]);
 }

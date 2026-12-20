@@ -112,8 +112,7 @@ def test_precomputed_sidecar_serves_200_and_304_without_legacy_computation(
     assert first.headers["cache-control"] == "private, max-age=300"
     assert first.json() == {"jobId": "job-1", "domain": "sch", "groups": sch_groups}
 
-    # On conditional 304, even reading the JSON file is skipped.
-    monkeypatch.setattr(api, "_read_json", mock.Mock(side_effect=AssertionError("304 should not read sidecar")))
+    # Conditional 304 validates the precomputed sidecar without touching legacy review_groups.
     second = client.get(
         "/api/projects/p1/design-compare/job-1/review",
         params={"domain": "sch"},
@@ -188,6 +187,137 @@ def test_corrupt_precomputed_sidecar_falls_back_to_legacy_computation(
     assert len(body["groups"]) == 1
     assert body["groups"][0]["references"] == ["R2"]
     assert resp.headers["etag"] != f'"{bad_digest}"'
+
+    # Even with matching If-None-Match for the corrupt sidecar digest, must NOT return bogus 304.
+    resp_matching = client.get(
+        "/api/projects/p1/design-compare/job-corrupt/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": f'"{bad_digest}"'},
+    )
+    assert resp_matching.status_code == 200
+    assert resp_matching.json() == body
+    assert resp_matching.headers["etag"] == resp.headers["etag"]
+
+    # Wildcard If-None-Match falls back and returns 304 with the valid recomputed ETag, not bad_digest.
+    resp_wildcard = client.get(
+        "/api/projects/p1/design-compare/job-corrupt/review",
+        params={"domain": "sch"},
+        headers={"If-None-Match": "*"},
+    )
+    assert resp_wildcard.status_code == 304
+    assert resp_wildcard.headers["etag"] == resp.headers["etag"]
+    assert resp_wildcard.headers["etag"] != f'"{bad_digest}"'
+
+
+@pytest.mark.parametrize("bad_payload", [[123], [{"id": "x"}]])
+def test_schema_invalid_precomputed_sidecar_falls_back_without_500(
+    bad_payload: list[object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad_digest, bad_path = _write_sidecar(tmp_path, "reviewSchBad", bad_payload)
+    sch_digest, sch_path = _write_sidecar(
+        tmp_path,
+        "schematic",
+        {
+            "changes": [
+                {
+                    "id": "sch-1",
+                    "domain": "schematic",
+                    "kind": "changed",
+                    "category": "components",
+                    "objectKind": "symbol",
+                    "reference": "R7",
+                    "fields": {"Value": {"old": "1k", "new": "4.7k"}},
+                }
+            ]
+        },
+    )
+    pcb_digest, pcb_path = _write_sidecar(tmp_path, "pcb", {"changes": []})
+    bom_digest, bom_path = _write_sidecar(tmp_path, "bom", {"changes": []})
+
+    manifest = {
+        "schema": api.V2_MANIFEST_SCHEMA,
+        "sidecars": {
+            "reviewSch": {"digest": bad_digest},
+            "schematic": {"digest": sch_digest},
+            "pcb": {"digest": pcb_digest},
+            "bom": {"digest": bom_digest},
+        },
+    }
+    paths = {
+        bad_digest: bad_path,
+        sch_digest: sch_path,
+        pcb_digest: pcb_path,
+        bom_digest: bom_path,
+    }
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: manifest)
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_sidecar",
+        lambda jid, d: {"object_path": d} if d in paths else None,
+    )
+    monkeypatch.setattr(api.job_artifacts, "store", _FakeStore(paths))
+
+    client = _make_client()
+    for headers in ({}, {"If-None-Match": f'"{bad_digest}"'}):
+        resp = client.get(
+            "/api/projects/p1/design-compare/job-bad-schema/review",
+            params={"domain": "sch"},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["groups"]) == 1
+        assert body["groups"][0]["references"] == ["R7"]
+        assert resp.headers["etag"] != f'"{bad_digest}"'
+
+
+def test_corrupt_fallback_schematic_sidecar_returns_409_not_500(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad_sch_path = tmp_path / "schematic-corrupt.json"
+    bad_sch_path.write_text("{truncated", encoding="utf-8")
+    bad_sch_digest = hashlib.sha256(b"{truncated").hexdigest()
+    pcb_digest, pcb_path = _write_sidecar(tmp_path, "pcb", {"changes": []})
+    bom_digest, bom_path = _write_sidecar(tmp_path, "bom", {"changes": []})
+
+    manifest = {
+        "schema": api.V2_MANIFEST_SCHEMA,
+        "sidecars": {
+            "schematic": {"digest": bad_sch_digest},
+            "pcb": {"digest": pcb_digest},
+            "bom": {"digest": bom_digest},
+        },
+    }
+    paths = {bad_sch_digest: bad_sch_path, pcb_digest: pcb_path, bom_digest: bom_path}
+    monkeypatch.setattr(api, "get_project_for_role_or_404", lambda pid, role: SimpleNamespace(id=pid))
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_status",
+        lambda jid: {"job_id": jid, "project_id": "p1", "status": "completed"},
+    )
+    monkeypatch.setattr(api.design_compare_service, "get_job_result", lambda jid: manifest)
+    monkeypatch.setattr(
+        api.design_compare_service,
+        "get_job_sidecar",
+        lambda jid, d: {"object_path": d} if d in paths else None,
+    )
+    monkeypatch.setattr(api.job_artifacts, "store", _FakeStore(paths))
+
+    client = _make_client()
+    for headers in ({}, {"If-None-Match": "*"}):
+        resp = client.get(
+            "/api/projects/p1/design-compare/job-corrupt-sch/review",
+            params={"domain": "sch"},
+            headers=headers,
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "comparison-not-ready"
 
 
 # -------------------------------------------------------------- legacy fallback

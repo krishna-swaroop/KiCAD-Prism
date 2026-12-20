@@ -273,6 +273,21 @@ def test_precomputed_review_sidecars_are_captured_and_published(
     assert review_entries["reviewPcb"]["payload"] == review_doc["pcb"]
 
 
+@pytest.mark.parametrize(
+    "bad_review",
+    [
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "sch": [123], "pcb": []},
+        {"schema": bundle_path.REVIEW_SIDECAR_SCHEMA, "sch": [], "pcb": [{"id": "missing-fields"}]},
+    ],
+)
+def test_schema_invalid_precomputed_review_is_rejected_before_publishing(
+    bad_review: dict[str, Any], tmp_path: Path
+) -> None:
+    review_path = tmp_path / "review.json"
+    review_path.write_text(json.dumps(bad_review), encoding="utf-8")
+    assert bundle_path._read_precomputed_review(review_path) is None
+
+
 # ---------------------------------------------------------- enqueue, settle
 
 

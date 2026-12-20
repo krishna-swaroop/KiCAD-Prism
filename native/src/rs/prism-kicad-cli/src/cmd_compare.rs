@@ -93,17 +93,22 @@ pub fn run(args: &Args, stderr: &Stderr) -> Outcome<u8> {
         include_unchanged: args.include_unchanged,
     };
     let (base_key, head_key) = (base.identity.clone(), head.identity.clone());
+    let output_path = Path::new(args.option("output").unwrap_or_default());
+    let review_path = args.option("review-out").map(Path::new);
+    // Validate both output targets before writing either file so a bad
+    // `--review-out` parent directory leaves `-o` untouched (exit 6).
+    validate_output_target(output_path, "-o", Some("output"))?;
+    if let Some(path) = review_path {
+        validate_output_target(path, "--review-out", None)?;
+    }
     let output = result::build(revision(base)?, revision(head)?, options).map_err(engine)?;
-    write_json(
-        Path::new(args.option("output").unwrap_or_default()),
-        &output.result,
-    )?;
-    if let Some(review_path) = args.option("review-out") {
+    write_json(output_path, &output.result)?;
+    if let Some(path) = review_path {
         let result_value = serde_json::to_value(&output.result).map_err(|error| {
             Failure::internal(format!("the compare result does not serialize: {error}"))
         })?;
         let review = review_groups::build_review_document(&result_value);
-        write_json_for(Path::new(review_path), &review, "--review-out", None)?;
+        write_json_for(path, &review, "--review-out", None)?;
     }
     emit_result(&output, &base_key, &head_key, stderr)
 }
@@ -433,12 +438,11 @@ fn write_json(path: &Path, document: &impl serde::Serialize) -> Outcome<()> {
     write_json_for(path, document, "-o", Some("output"))
 }
 
-fn write_json_for(
-    path: &Path,
-    document: &impl serde::Serialize,
+fn validate_output_target<'a>(
+    path: &'a Path,
     flag: &str,
     argument: Option<&'static str>,
-) -> Outcome<()> {
+) -> Outcome<(&'a str, PathBuf)> {
     let fail = |message: String| output_failed(message, argument);
     let name = path
         .file_name()
@@ -451,6 +455,17 @@ fn write_json_for(
     if !dir.is_dir() {
         return Err(fail(format!("{flag}'s directory does not exist")));
     }
+    Ok((name, dir))
+}
+
+fn write_json_for(
+    path: &Path,
+    document: &impl serde::Serialize,
+    flag: &str,
+    argument: Option<&'static str>,
+) -> Outcome<()> {
+    let fail = |message: String| output_failed(message, argument);
+    let (name, dir) = validate_output_target(path, flag, argument)?;
     let temp = dir.join(format!(".{name}.prism-kicad-{}.tmp", std::process::id()));
     let file = std::fs::OpenOptions::new()
         .write(true)
