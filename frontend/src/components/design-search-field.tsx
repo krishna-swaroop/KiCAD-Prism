@@ -1,5 +1,6 @@
 import {
     useCallback,
+    useDeferredValue,
     useEffect,
     useId,
     useLayoutEffect,
@@ -85,15 +86,19 @@ export function DesignSearchField({
     const [open, setOpen] = useState(false);
     const [rawActiveIndex, setActiveIndex] = useState(0);
 
+    // Matching a large index takes a while; React runs it at lower priority so
+    // typing stays responsive, and `hits` follows the query once it is done.
+    const deferredQuery = useDeferredValue(query);
+    const settled = deferredQuery === query;
     const hits = useMemo(
         () =>
             search
-                ? search(query)
-                : searchDesignEntities(semanticIndex, query, {
+                ? search(deferredQuery)
+                : searchDesignEntities(semanticIndex, deferredQuery, {
                     currentPage,
                     components: components ?? undefined,
                 }),
-        [components, currentPage, query, search, semanticIndex],
+        [components, currentPage, deferredQuery, search, semanticIndex],
     );
     // A hit list that has shrunk past the highlight takes the highlight back to
     // the top during render, rather than after a commit that showed the wrong
@@ -181,7 +186,7 @@ export function DesignSearchField({
             return;
         }
         if (event.key === "Enter") {
-            const hit = hits[activeIndex];
+            const hit = settled ? hits[activeIndex] : undefined;
             if (!hit) return;
             event.preventDefault();
             pick(hit, event.shiftKey);
@@ -209,7 +214,7 @@ export function DesignSearchField({
     const showShortcuts = !trimmed;
     const showHint = open && !loading && !trimmed;
     const showLoading = open && loading;
-    const showEmpty = open && !loading && trimmed.length > 0 && hits.length === 0;
+    const showEmpty = open && !loading && settled && trimmed.length > 0 && hits.length === 0;
     const showHits = open && !loading && hits.length > 0;
 
     const field = (

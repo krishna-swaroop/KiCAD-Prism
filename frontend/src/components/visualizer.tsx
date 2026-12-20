@@ -324,13 +324,11 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
     const [ibomUrl, setIbomUrl] = useState<string | null>(null);
     const [schematicContentLoaded, setSchematicContentLoaded] = useState(false);
     const [pcbContentLoaded, setPcbContentLoaded] = useState(false);
-    // The board loads without waiting for its tab, but not alongside the
-    // schematic a user is looking at: on a large design the two share the
-    // link and the board can be tens of MB. Once released it stays released,
-    // so a tab switch never aborts a board read part way.
-    const pcbLoadGate = activeTab !== "sch" || schematicContentLoaded;
-    const [pcbLoadReleased, setPcbLoadReleased] = useState(pcbLoadGate);
-    if (pcbLoadGate && !pcbLoadReleased) setPcbLoadReleased(true);
+    // The board is read when its view first mounts (its tab, or insets on the
+    // schematic), not alongside the schematic a user is looking at: on a large
+    // design the two share the link and the board can be tens of MB. A view stays
+    // mounted, so a tab switch never aborts a board read part way.
+    const pcbLoadReleased = modes.mounted.pcb;
     const [schematicPending, setSchematicPending] = useState(false);
     const [pcbPending, setPcbPending] = useState(false);
     const [schematicError, setSchematicError] = useState<DesignDataReadFailure | null>(null);
@@ -804,10 +802,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         };
     }, [schematicLoadTriggered, schematicFetchAttempt, projectId, appendCommit]);
 
-    // Load PCB content eagerly, not on first PCB-tab visit. Waiting until the tab
-    // was opened left the board unloaded behind a "open the PCB tab" placeholder;
-    // fetching up front means the board is ready the moment the tab is shown.
-    // It starts once the schematic on screen has loaded (pcbLoadReleased).
+    // Load PCB content once the board view first mounts (pcbLoadReleased).
     useEffect(() => {
         if (pcbContentLoaded || !pcbLoadReleased) return;
         const controller = new AbortController();
@@ -1400,11 +1395,11 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         // bundle URL carries a revision-scoped `?viewer=` parameter that is
         // only known after `/webgpu-3d/status` responds, so prefetching the
         // bare `/analytic` URL would miss the cache.
-        if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current && pcbContent && !pcbError) {
+        if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current && !pcbError) {
             prefetched3dRef.current = true;
             void ensureSemanticViewerLoaded().catch(() => undefined);
         }
-    }, [pcbContent, pcbError]);
+    }, [pcbError]);
 
     return (
         <div className="relative flex h-full min-h-0 flex-col bg-background">

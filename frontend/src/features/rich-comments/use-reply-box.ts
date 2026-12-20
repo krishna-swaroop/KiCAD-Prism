@@ -6,9 +6,9 @@ import type { RichComposerHandle } from "./rich-composer";
  * composer child component so keystrokes never re-render the surrounding thread
  * or comment list.
  */
-export function useReplyBox() {
+export function useReplyBox(initialOpen = false) {
     const [box, setBox] = useState<{ open: boolean; seed: string | undefined }>({
-        open: false,
+        open: initialOpen,
         seed: undefined,
     });
     const ref = useRef<RichComposerHandle>(null);

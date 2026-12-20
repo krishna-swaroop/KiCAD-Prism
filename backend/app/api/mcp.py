@@ -40,7 +40,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.api.mcp_base_url import base_url as _base_url
-from app.core import policy
+from app.core import internal_caller, policy
 from app.core.config import settings
 from app.core.links import parse_resource_uri
 from app.core.security import AuthenticatedUser, get_current_user
@@ -476,6 +476,19 @@ def _resource_templates() -> dict[str, Any]:
     }
 
 
+def compact_error_result(result: dict[str, Any]) -> dict[str, Any]:
+    """A refused compact tool reads ``error: <code> <detail>``; the error object stays for the audit."""
+
+    structured = result.get("structuredContent")
+    error = structured.get("error") if isinstance(structured, dict) else None
+    if isinstance(error, dict):
+        code = error.get("code") or f"http-{error.get('status')}"
+        detail = error.get("detail") if isinstance(error.get("detail"), str) else ""
+        text = f"{invoke.DATA_PREFIX}\nerror: {code} {detail}".rstrip()
+        result = {**result, "content": [{"type": "text", "text": text}]}
+    return result
+
+
 async def _execute_tool(
     request: Request,
     *,
@@ -512,6 +525,7 @@ async def _execute_tool(
             duration_ms=max(0, int((time.monotonic() - started) * 1000)),
         )
 
+    audited: Any = None
     refused = governance.refusal(state, tool.name, project_id)
     if refused is not None:
         result = refused
@@ -529,11 +543,14 @@ async def _execute_tool(
         except invoke.HandoffRequired:
             await record("refused", "handoff", None)
             raise
+        audited = result.get("structuredContent")  # a compact tool's presenter drops it
         result = registry.present(tool, arguments, result)
         if not result.get("isError"):
             governance.filter_search_projects(state, result)
 
-    structured = result.get("structuredContent")
+    if tool.compact and result.get("isError"):
+        result = compact_error_result(result)
+    structured = result.get("structuredContent") or audited
     error = structured.get("error") if isinstance(structured, dict) else None
     code = error.get("code") if isinstance(error, dict) else None
     outcome = "refused" if refused is not None else (
@@ -559,7 +576,11 @@ async def _read_resource(
         return _rpc_error(request_id, -32602, f"not a Prism resource URI: {uri}")
 
     if ref.kind == "bom":
-        tool_name, arguments = "get_bom", {"project_id": ref.project_id, "revision": ref.commit}
+        tool_name, arguments = "get_bom", {
+            "project_id": ref.project_id,
+            "revision": ref.commit,
+            "limit": _tools.MAX_BOM_LINES,
+        }
     elif ref.kind == "component":
         if not ref.key:
             return _rpc_error(request_id, -32602, "a component URI needs a reference designator")
@@ -628,7 +649,7 @@ async def _handle(
     if method == "tools/list":
         state = await asyncio.to_thread(governance.current)
         return _rpc_result(
-            request_id, {"tools": governance.visible_definitions(request.app, state)}
+            request_id, {"tools": governance.visible_definitions(state, user)}
         )
 
     if method == "tools/call":
@@ -723,7 +744,10 @@ async def mcp_post(request: Request) -> Response:
     if "id" not in payload:
         return Response(status_code=202)
 
-    return await _handle(request, payload, authorization, user)
+    # Resolved once, here: the routes the tools call in-process take this caller
+    # instead of resolving the same bearer again (``app.core.internal_caller``).
+    with internal_caller.trusting(user, authorization):
+        return await _handle(request, payload, authorization, user)
 
 
 @router.get("/mcp", include_in_schema=False)

@@ -9,9 +9,11 @@ registration order, so ``tools/list`` is deterministic whichever module was
 imported first. A tool's ``group`` is derived from its action and annotations,
 and its optional ``present`` hook shapes results (bound with ``presenter``).
 
-``output_schema`` is the route's ``200`` response schema from ``app.openapi()``
-with ``$ref``s inlined. The resolver is small and depth-capped on purpose:
-OpenAPI schemas are shallow, and a self-referential model must not loop.
+``tools/list`` advertises no ``outputSchema``: results are compact text, and the
+route's ``200`` schema (most of the list's bytes) cost every client
+tokens on every session. ``structuredContent`` is still returned; the MCP spec
+makes ``outputSchema`` optional beside it. A tool's ``output_schema`` field is
+kept as documentation of its result and is not listed.
 """
 
 from __future__ import annotations
@@ -87,8 +89,6 @@ def write_annotations(*, destructive: bool = False, idempotent: bool = False) ->
         "openWorldHint": False,
     }
 
-_MAX_REF_DEPTH = 32
-
 
 @dataclass(frozen=True)
 class Tool:
@@ -119,6 +119,10 @@ class Tool:
     action: str | None = None
     #: Result shaping after invocation (filters, citation links); see ``presenter``.
     present: Presenter | None = None
+    #: A compact tool answers with one text block: its ``present`` hook drops
+    #: ``structuredContent`` and ``tools/list`` advertises no ``outputSchema``.
+    #: Opt-in per tool (the MCP token-diet conventions); the default is unchanged.
+    compact: bool = False
 
     @property
     def group(self) -> str:
@@ -212,98 +216,20 @@ def tool_named(name: str) -> Tool | None:
     return None
 
 
-def _inline(node: Any, schemas: dict[str, Any], depth: int) -> Any:
-    """``node`` with local component ``$ref``s replaced by their schemas."""
+def tool_definition(tool: Tool) -> dict[str, Any]:
+    """The MCP ``tools/list`` entry for ``tool``: no ``outputSchema`` (see the module doc)."""
 
-    if depth <= 0:
-        return {}
-    if isinstance(node, dict):
-        ref = node.get("$ref")
-        if isinstance(ref, str):
-            target = schemas.get(ref.rsplit("/", 1)[-1])
-            if target is None:
-                return {}
-            resolved = _inline(target, schemas, depth - 1)
-            siblings = {key: value for key, value in node.items() if key != "$ref"}
-            if siblings and isinstance(resolved, dict):
-                resolved = {**resolved, **_inline(siblings, schemas, depth - 1)}
-            return resolved
-        return {key: _inline(value, schemas, depth - 1) for key, value in node.items()}
-    if isinstance(node, list):
-        return [_inline(value, schemas, depth - 1) for value in node]
-    return node
-
-
-def response_schema(app: Any, route: tuple[str, str]) -> dict[str, Any] | None:
-    """The route's JSON ``200`` response schema, or ``None`` when untyped.
-
-    ``app`` is the FastAPI application the tool will call, so this reads the
-    same document ``/api/v1/openapi.json`` publishes.
-    """
-
-    method, path = route
-    document = app.openapi()
-    operation = (document.get("paths") or {}).get(path, {}).get(method.lower()) or {}
-    schema = (
-        ((operation.get("responses") or {}).get("200") or {})
-        .get("content", {})
-        .get("application/json", {})
-        .get("schema")
-    )
-    if not isinstance(schema, dict) or not schema:
-        return None
-    schemas = (document.get("components") or {}).get("schemas") or {}
-    return output_schema(_inline(schema, schemas, _MAX_REF_DEPTH))
-
-
-#: Keys a tool's ``present`` hook adds to a result to cite what it returned.
-_CITATION_PROPERTIES = {
-    "link": {"type": "string", "description": "The Prism page for this result."},
-    "uri": {"type": "string", "description": "The prism:// resource URI for this result."},
-}
-
-
-def output_schema(route_schema: dict[str, Any]) -> dict[str, Any]:
-    """The ``outputSchema`` for a tool whose route answers ``route_schema``.
-
-    MCP requires an object. A route that answers a list (or anything else) has
-    its body under ``result``, the same wrapping ``invoke`` applies, and an
-    object route also admits the citation keys the presenter adds.
-    """
-
-    if route_schema.get("type") != "object":
-        return {
-            "type": "object",
-            "properties": {"result": route_schema, **_CITATION_PROPERTIES},
-            "required": ["result"],
-        }
-    schema = dict(route_schema)
-    schema["properties"] = {**_CITATION_PROPERTIES, **(schema.get("properties") or {})}
-    if schema.get("additionalProperties") is False:
-        schema["additionalProperties"] = True
-    return schema
-
-
-def tool_definition(tool: Tool, app: Any | None = None) -> dict[str, Any]:
-    """The MCP ``tools/list`` entry for ``tool``."""
-
-    definition: dict[str, Any] = {
+    return {
         "name": tool.name,
         "title": tool.title,
         "description": tool.description,
         "inputSchema": tool.advertised_input_schema(),
         "annotations": dict(tool.annotations),
     }
-    output_schema = tool.output_schema
-    if output_schema is None and app is not None:
-        output_schema = response_schema(app, tool.route)
-    if output_schema is not None:
-        definition["outputSchema"] = output_schema
-    return definition
 
 
-def tool_definitions(app: Any | None = None) -> list[dict[str, Any]]:
-    return [tool_definition(tool, app) for tool in tools()]
+def tool_definitions() -> list[dict[str, Any]]:
+    return [tool_definition(tool) for tool in tools()]
 
 
 __all__ = [
@@ -315,7 +241,6 @@ __all__ = [
     "present",
     "presenter",
     "register",
-    "response_schema",
     "tool_definition",
     "tool_definitions",
     "tool_named",

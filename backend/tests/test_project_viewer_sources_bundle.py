@@ -424,7 +424,8 @@ class ViewerSourceBundleTests(_BundleFixture):
     def test_large_subsheets_are_compressed_before_they_reach_the_event_loop(self) -> None:
         from app.api import _helpers
 
-        with mock.patch.object(_helpers, "COMMIT_FILE_STREAM_BYTES", 4):
+        with mock.patch.object(_helpers, "COMMIT_FILE_STREAM_BYTES", 4), \
+                mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.tmp / "projects")):
             response = self._serve(
                 viewer_sources.get_project_subsheets,
                 commit=self.repo,
@@ -434,6 +435,93 @@ class ViewerSourceBundleTests(_BundleFixture):
         self.assertEqual(response.headers["content-encoding"], "gzip")
         self.assertEqual(response.headers["cache-control"], "private, max-age=31536000, immutable")
         self.assertEqual(subsheet_document(response)["files"][0]["content"], POWER_CONTENT)
+
+    def _gzip_subsheets(self, headers: dict[str, str] | None = None, **kwargs):
+        request = make_request({"Accept-Encoding": "gzip", **(headers or {})})
+        return self._serve(
+            viewer_sources.get_project_subsheets, commit=self.repo, include="content", request=request, **kwargs
+        )
+
+    def test_subsheets_with_content_are_gzipped_once_per_revision_and_served_from_disk(self) -> None:
+        root = self.tmp / "projects"
+        calls = []
+        real = mapping.subsheets
+
+        def counted(*args, **kwargs):
+            calls.append(1)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)), \
+                mock.patch.object(mapping, "subsheets", counted):
+            first = self._gzip_subsheets()
+            second = self._gzip_subsheets()
+            accel = self._gzip_subsheets({"X-Prism-Accel-Projects": "1"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(first.path, second.path)
+        self.assertEqual(Path(first.path).resolve().parent, (root / ".kicad-prism" / "viewer-subsheets").resolve())
+        status, headers, body = render(second)
+        self.assertEqual((status, headers["content-encoding"]), (200, "gzip"))
+        self.assertEqual(json.loads(gzip.decompress(body))["files"][0]["content"], POWER_CONTENT)
+        self.assertEqual(headers["etag"], f'"{REVISION_KEY}-subsheets-1"')
+        self.assertEqual(headers["vary"], "Accept-Encoding")
+        self.assertEqual(
+            accel.headers["x-accel-redirect"],
+            f"/_protected_projects/.kicad-prism/viewer-subsheets/{Path(first.path).name}",
+        )
+
+    def test_subsheets_are_not_published_for_a_client_without_gzip_or_without_content(self) -> None:
+        root = self.tmp / "projects"
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)):
+            plain = self._serve(
+                viewer_sources.get_project_subsheets, commit=self.repo, include="content", request=make_request()
+            )
+            urls = self._serve(
+                viewer_sources.get_project_subsheets,
+                commit=self.repo,
+                request=make_request({"Accept-Encoding": "gzip"}),
+            )
+        self.assertEqual(subsheet_document(plain)["files"][0]["content"], POWER_CONTENT)
+        self.assertEqual(set(subsheet_document(urls)["files"][0]), {"name", "url"})
+        self.assertFalse((root / ".kicad-prism" / "viewer-subsheets").exists())
+
+    def test_subsheets_past_the_size_cap_are_answered_but_not_published(self) -> None:
+        root = self.tmp / "projects"
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)), \
+                mock.patch.object(mapping, "MAX_INLINE_SUBSHEET_CONTENT_BYTES", 1):
+            response = self._gzip_subsheets()
+        files = subsheet_document(response)["files"]
+        self.assertEqual([item["name"] for item in files], ["Subsheets/power.kicad_sch"])
+        self.assertNotIn("content", files[0])
+        self.assertFalse((root / ".kicad-prism" / "viewer-subsheets").exists())
+
+    def test_subsheets_are_served_built_when_the_cache_cannot_be_written(self) -> None:
+        from app.services.disk_file_cache import DiskFileCache
+        from app.services import project_viewer_subsheets_cache as cache
+
+        root = self.tmp / "projects"
+        cache._cache._unwritable_logged = False
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)), \
+                mock.patch.object(DiskFileCache, "put", side_effect=OSError(30, "Read-only file system")), \
+                self.assertLogs("app.services.disk_file_cache", "WARNING") as logged:
+            first = self._gzip_subsheets()
+            second = self._gzip_subsheets()
+        for response in (first, second):
+            document = subsheet_document(response)
+            self.assertEqual(document["files"][0]["content"], POWER_CONTENT)
+        self.assertEqual(len(logged.records), 1, "the failure is logged once, not per request")
+
+    def test_a_cached_subsheets_body_is_named_by_its_commit_and_project(self) -> None:
+        from app.services import project_viewer_subsheets_cache as cache
+
+        root = self.tmp / "projects"
+        built = [{"name": "a.kicad_sch", "url": "/u", "content": "x"}]
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)):
+            one, _ = cache.gzipped_subsheets("bundle", "p1", "c1", lambda: built)
+            other_commit, _ = cache.gzipped_subsheets("bundle", "p1", "c2", lambda: built)
+            other_project, _ = cache.gzipped_subsheets("bundle", "p2", "c1", lambda: built)
+            again, _ = cache.gzipped_subsheets("bundle", "p1", "c1", lambda: self.fail("built again"))
+        self.assertEqual(len({one, other_commit, other_project}), 3)
+        self.assertEqual(one, again)
 
     def test_subsheets_are_the_hierarchy_documents(self) -> None:
         files = subsheet_document(self._serve(viewer_sources.get_project_subsheets, commit=self.repo))

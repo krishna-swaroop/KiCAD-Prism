@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict
 from app.api._blocking import run_bounded_io
 from app.api._helpers import (
     COMMIT_FILE_STREAM_BYTES,
+    accel_file_response,
+    accepts_gzip,
     commit_file_response,
     etag_matches,
     get_project_for_role_or_404,
@@ -22,6 +24,7 @@ from app.services import (
     project_outputs,
     project_service,
     project_viewer_sources_bundle as viewer_sources_bundle,
+    project_viewer_subsheets_cache as subsheets_cache,
 )
 from app.services.design_bundle.consumer import bundle_read
 from app.services.path_config_service import PathConfig
@@ -220,6 +223,24 @@ def _subsheets_response(
     etag = f'"{bundle_id}-subsheets-{int(include_content)}"' if bundle_id else None
     if etag and etag_matches(request, etag):
         return Response(status_code=304, headers={**headers, "ETag": etag})
+    if include_content and etag and "range" not in request.headers and accepts_gzip(request):
+        # The gzipped body is kept on disk by revision: built once, then streamed.
+        path, built = subsheets_cache.gzipped_subsheets(
+            bundle_id,
+            project_id,
+            commit,
+            lambda: viewer_sources_bundle.subsheets(read, project_id, commit, include_content=True),
+        )
+        if path is not None:
+            return accel_file_response(
+                request,
+                path,
+                media_type="application/json",
+                headers={**headers, "ETag": etag, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+            )
+        if built is None:
+            raise _not_found("Schematic not found")
+        return gzip_json_response(request, {"files": built}, headers, etag=etag)
     files = viewer_sources_bundle.subsheets(
         read, project_id, commit, include_content=include_content
     )

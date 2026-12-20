@@ -41,6 +41,7 @@ import {
     readComparisonUrlState,
 } from "./design-comparison/comparison-url";
 import { fetchJson } from "@/lib/api";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import {
     selectRevisionSlot,
     type RevisionRef,
@@ -207,6 +208,7 @@ function LocalHeadMarker() {
 interface CommitItemProps {
     commit: Commit;
     projectId: string;
+    commitUi: CommitUiStore;
     onViewCommit: (hash: string) => void;
     onOpenVisualizer: (hash: string, tab?: string) => void;
     isBase: boolean;
@@ -245,9 +247,17 @@ function OpenInKiCadButton({ projectId, commit }: { projectId: string; commit: C
     );
 }
 
+/**
+ * What a commit row keeps while the list is open. A long page unmounts the rows
+ * that scroll out of view, so the viewer holds this and a row that comes back
+ * restores it: whether it is expanded and the file summary it loaded.
+ */
+type CommitUiStore = Map<string, { expanded: boolean; summary: CommitSummary | null }>;
+
 function CommitItem({
     commit,
     projectId,
+    commitUi,
     onViewCommit,
     onOpenVisualizer,
     isBase,
@@ -268,8 +278,9 @@ function CommitItem({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     const [copied, setCopied] = useState(false);
-    const [expanded, setExpanded] = useState(false);
-    const [summary, setSummary] = useState<CommitSummary | null>(null);
+    const saved = commitUi.get(commit.full_hash);
+    const [expanded, setExpanded] = useState(saved?.expanded ?? false);
+    const [summary, setSummary] = useState<CommitSummary | null>(saved?.summary ?? null);
     const [summaryLoading, setSummaryLoading] = useState(false);
     const [summaryError, setSummaryError] = useState<string | null>(null);
     const summaryAbortRef = useRef<AbortController | null>(null);
@@ -311,6 +322,11 @@ function CommitItem({
         }
     }, [projectId, commit.full_hash, summary, summaryLoading]);
 
+    const commitHash = commit.full_hash;
+    useEffect(() => {
+        commitUi.set(commitHash, { expanded, summary });
+    }, [commitUi, commitHash, expanded, summary]);
+
     const handleExpand = () => {
         const next = !expanded;
         setExpanded(next);
@@ -319,10 +335,14 @@ function CommitItem({
 
     useEffect(() => {
         mountedRef.current = true;
+        // A row restored expanded without its summary (it left before the read finished) reads it again.
+        if (expanded && !summary) void loadSummary();
         return () => {
             mountedRef.current = false;
             summaryAbortRef.current?.abort();
         };
+        // Once, on mount.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     return (
@@ -567,6 +587,8 @@ export function HistoryViewer({
     const [commitsPage, setCommitsPage] = useState(0);
     const [commitsPageSize, setCommitsPageSize] = useState(DEFAULT_COMMITS_PAGE_SIZE);
     const [releasesPage, setReleasesPage] = useState(0);
+    const commitListRef = useRef<HTMLDivElement | null>(null);
+    const [commitUi] = useState<CommitUiStore>(() => new Map());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [branchTipSha, setBranchTipSha] = useState<string | null>(null);
@@ -770,6 +792,13 @@ export function HistoryViewer({
         return () => controller.abort();
     }, [projectId, branchRef, commitsPage, commitsPageSize, releasesPage]);
 
+    // A long page renders only the commits near the viewport; the commit the URL
+    // names stays mounted so it can scroll itself into view.
+    const highlightedIndex = highlightedCommit
+        ? commits.findIndex((commit) => commit.full_hash === highlightedCommit)
+        : -1;
+    const shownCommits = useWindowedRows(commits.length, commitListRef, highlightedIndex);
+
     if (loading) {
         return (
             <div className="space-y-6">
@@ -968,31 +997,43 @@ export function HistoryViewer({
                         No commits found
                     </p>
                 ) : (
-                    <div className="space-y-3">
-                        {commits.map((commit) => (
-                            <CommitItem
+                    <div ref={commitListRef}>
+                        {shownCommits.before > 0 ? (
+                            <div aria-hidden="true" style={{ height: shownCommits.before }} />
+                        ) : null}
+                        {commits.slice(shownCommits.start, shownCommits.end).map((commit, offset) => (
+                            <div
                                 key={commit.full_hash}
-                                commit={commit}
-                                projectId={projectId}
-                                onViewCommit={handleViewCommitLocal}
-                                onOpenVisualizer={onOpenVisualizer}
-                                isBase={baseRevision?.sha === commit.full_hash}
-                                isCompare={compareRevision?.sha === commit.full_hash}
-                                isLocalHead={isLocalHeadCommit(commit.full_hash, branchTipSha, localHeadSha)}
-                                highlighted={highlightedCommit === commit.full_hash}
-                                onSetBase={() => setRevision("base", {
-                                    sha: commit.full_hash,
-                                    label: commit.message.split("\n")[0] || commit.hash,
-                                    kind: "commit",
-                                })}
-                                onSetCompare={() => setRevision("compare", {
-                                    sha: commit.full_hash,
-                                    label: commit.message.split("\n")[0] || commit.hash,
-                                    kind: "commit",
-                                })}
-                                selectable={canCompareDiffs}
-                            />
+                                data-row
+                                className={shownCommits.start + offset < commits.length - 1 ? "pb-3" : undefined}
+                            >
+                                <CommitItem
+                                    commit={commit}
+                                    projectId={projectId}
+                                    commitUi={commitUi}
+                                    onViewCommit={handleViewCommitLocal}
+                                    onOpenVisualizer={onOpenVisualizer}
+                                    isBase={baseRevision?.sha === commit.full_hash}
+                                    isCompare={compareRevision?.sha === commit.full_hash}
+                                    isLocalHead={isLocalHeadCommit(commit.full_hash, branchTipSha, localHeadSha)}
+                                    highlighted={highlightedCommit === commit.full_hash}
+                                    onSetBase={() => setRevision("base", {
+                                        sha: commit.full_hash,
+                                        label: commit.message.split("\n")[0] || commit.hash,
+                                        kind: "commit",
+                                    })}
+                                    onSetCompare={() => setRevision("compare", {
+                                        sha: commit.full_hash,
+                                        label: commit.message.split("\n")[0] || commit.hash,
+                                        kind: "commit",
+                                    })}
+                                    selectable={canCompareDiffs}
+                                />
+                            </div>
                         ))}
+                        {shownCommits.after > 0 ? (
+                            <div aria-hidden="true" style={{ height: shownCommits.after }} />
+                        ) : null}
                     </div>
                 )}
                 {(commitsPage > 0 || commitsHasMore) && (
