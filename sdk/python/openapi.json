@@ -2287,6 +2287,28 @@
             },
             "title": "Lines",
             "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "totalLines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totallines"
           }
         },
         "required": [
@@ -7453,7 +7475,7 @@
       },
       "CommentsListing": {
         "additionalProperties": true,
-        "description": "A snapshot listing (canvas or one comparison pair).",
+        "description": "A snapshot listing (canvas or one comparison pair).\n\n``cursor`` is the change-feed position the listing is current to, an integer\nfor the change feed; ``nextCursor`` is the page token for the next page of\n``comments`` (send it back as the ``cursor`` query), so the two are unrelated.",
         "properties": {
           "comments": {
             "items": {
@@ -7468,6 +7490,17 @@
           },
           "meta": {
             "$ref": "#/components/schemas/CommentsMetaView"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
           }
         },
         "required": [
@@ -11542,6 +11575,33 @@
         "title": "DesignComponentOut",
         "type": "object"
       },
+      "DesignComponentsOut": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/DesignComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "components"
+        ],
+        "title": "DesignComponentsOut",
+        "type": "object"
+      },
       "DesignNet": {
         "properties": {
           "aliases": {
@@ -11629,6 +11689,33 @@
           "pin"
         ],
         "title": "DesignNetPin",
+        "type": "object"
+      },
+      "DesignNetsOut": {
+        "properties": {
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNet"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "nets"
+        ],
+        "title": "DesignNetsOut",
         "type": "object"
       },
       "DesignPinOut": {
@@ -51910,6 +51997,7 @@
     },
     "/api/v1/projects/{project_id}/bom": {
       "get": {
+        "description": "The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and are opt-in.",
         "operationId": "get_project_bom",
         "parameters": [
           {
@@ -51949,6 +52037,41 @@
               ],
               "title": "Assembly",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -52309,7 +52432,7 @@
     },
     "/api/v1/projects/{project_id}/comments": {
       "get": {
-        "description": "Get all comments for a project from DB snapshot.",
+        "description": "A project's threads from the DB snapshot; ``status``, ``limit`` and ``cursor`` (``nextCursor``) are opt-in.",
         "operationId": "get_comments",
         "parameters": [
           {
@@ -52335,6 +52458,58 @@
                 }
               ],
               "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(open|resolved|OPEN|RESOLVED)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -54906,6 +55081,81 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/design/components": {
+      "get": {
+        "description": "Several components at once: the same answer as one lookup each, from one index read.",
+        "operationId": "get_design_components",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "references",
+            "required": true,
+            "schema": {
+              "items": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "References",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignComponentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Components",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/design/components/{ref}": {
       "get": {
         "description": "One component's fields, footprint, sheet, assembly state and pins.",
@@ -54969,6 +55219,81 @@
           }
         },
         "summary": "Get Design Component",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/nets": {
+      "get": {
+        "description": "Several nets at once: the same answer as one lookup each, from one index read.",
+        "operationId": "get_design_nets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "names",
+            "required": true,
+            "schema": {
+              "items": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Names",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignNetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Nets",
         "tags": [
           "design-query"
         ]

@@ -126,7 +126,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
   The registry is a plain module API, published early so the supply module can register its tools against it. Supply's `POST /api/supply/mcp` is replaced, not kept beside it.
 - **Task-level tools, not one per route.** About 25 tools that match real workflows. Scripts use the SDK for everything else. The v5.1 read set:
   - `search_projects`, `get_project`, `list_revisions`;
-  - `find_in_design`, `get_component`, `get_net`, `get_bom`;
+  - `find_in_design`, `get_component`, `get_net`, `get_components`, `get_nets`, `get_bom`;
   - `compare_revisions`, `get_changes`;
   - `list_comments`;
   - `search_catalog`, `get_catalog_component`;
@@ -135,7 +135,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.
 - **Long work.** Comparisons and bundle builds run as Prism jobs, exposed through the tasks extension (`io.modelcontextprotocol/tasks`). The task handle is the job id.
 - **Results.**
-  - Every tool has an `outputSchema` from its output model, plus a compact text rendering.
+  - Every result has a compact text rendering and the same data as `structuredContent`. `tools/list` advertises no `outputSchema`: a model reads the text, and the schemas were most of the listing's size.
   - Large payloads (a full BOM, netlist, comparison) come back as resource links, not inline text.
   - Lists have cursors and a deterministic order.
 - **Errors.** Validation and policy failures are tool execution errors carrying the existing `{code, detail}`, so the model can act on them. They aren't protocol errors.
@@ -274,7 +274,7 @@ Supply and stock tracking is not part of this slice; it is reworked separately b
 | # | Decision |
 | --- | --- |
 | D13 | **Write tools declare their scope.** A registry `Tool` carries `write=True` and the policy action it needs. Write tools get `readOnlyHint: false`, an honest `destructiveHint` and `idempotentHint`, and an optional `idempotencyKey` argument that invoke forwards as the `Idempotency-Key` header. Invoke returns response headers as well as status and body. |
-| D14 | **Incremental consent over HTTP.** When a write route refuses an MCP OAuth caller for a missing scope, `/mcp` answers that `tools/call` with HTTP 403 and the route's `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` challenge, so the client can ask the user for that scope and retry. PATs and other bearer callers get an ordinary tool error with code `insufficient-scope`. |
+| D14 | **Incremental consent over HTTP.** When a write route refuses an MCP OAuth caller for a missing scope, `/mcp` answers that `tools/call` with HTTP 403 and the route's `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` challenge, so the client can ask the user for that scope and retry. PATs and other bearer callers get an ordinary tool error with code `insufficient-scope`. `tools/list` follows the same rule: a client can only call what it is listed, so an OAuth client is still listed a write it lacks only the scope for (consent is how it gets it). A write that can never succeed for the caller, whatever it consents to, is not listed: a role the action refuses, a human-only action, or a token that cannot be asked for more. `tools/call` is unchanged; listing is a courtesy. |
 | D15 | **Human-only handoff by URL.** A tool that reaches a human-only action (release approval or publishing, catalog QA, admin, resolving a comment) answers with JSON-RPC error `-32042` (URL elicitation required). Its `data.elicitations` holds one `{mode: "url", elicitationId, url, message}` pointing at the Prism page where a person acts. Handoff tools exist only where an agent plausibly needs them: `resolve_comment` and `request_release_approval`. They never change state. |
 | D16 | **Comment anchors from design identity.** `add_comment` anchors by component reference, net name, schematic sheet or comparison change id, resolved on the server from the revision's bundle (the geometry `render_view` already uses). Agents never send coordinates. Comments from MCP callers keep `authorKind: agent` and the client name, and the UI shows them with an agent badge. |
 | D17 | **Outbound webhooks are admin-owned.** An admin registers endpoints (HTTPS URL, event kinds, optional project list). Delivery reads the event log from a per-endpoint cursor on the worker, signs per the Standard Webhooks scheme (`webhook-id`, `webhook-timestamp`, `webhook-signature`, HMAC-SHA256 over `id.timestamp.body`), and retries with exponential backoff for up to 24 hours before marking the endpoint failing. Private and loopback addresses are refused unless `PRISM_WEBHOOK_ALLOW_PRIVATE=true`. Secrets are shown once. |

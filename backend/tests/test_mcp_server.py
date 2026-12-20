@@ -66,6 +66,8 @@ TOOL_ORDER = [
     "find_in_design",
     "get_component",
     "get_net",
+    "get_components",
+    "get_nets",
     "get_bom",
     "get_comparison_review",
     "get_job",
@@ -341,7 +343,17 @@ class McpServerTests(unittest.TestCase):
         second = self.mcp({"jsonrpc": "2.0", "id": 6, "method": "tools/list"}, headers=self.headers)
         self.assertEqual(first["result"], second["result"])
 
-        listed = first["result"]["tools"]
+        # A personal access token cannot be asked for more, so a write its scopes
+        # lack is not listed (test_mcp_efficiency covers the listing rules).
+        self.assertEqual(
+            [tool["name"] for tool in first["result"]["tools"]],
+            [name for name in TOOL_ORDER if registry.tool_named(name).action is None],
+        )
+        email = f"{unique('mcp')}@example.test"
+        access_service.upsert_user(email=email, name="writer")
+        access_service.upsert_user_role(email, "admin", updated_by=email)
+        _, writer = personal_tokens.create(email, "mcp tests", ["api:write"], 30)
+        listed = self.mcp({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}, token=writer)["result"]["tools"]
         self.assertEqual([tool["name"] for tool in listed], TOOL_ORDER)
         for tool in listed:
             with self.subTest(tool=tool["name"]):
@@ -362,13 +374,10 @@ class McpServerTests(unittest.TestCase):
                 self.assertEqual(tool["inputSchema"]["type"], "object")
                 self.assertIn("properties", tool["inputSchema"])
         by_name = {tool["name"]: tool for tool in listed}
-        self.assertIn("outputSchema", by_name["get_project"])
-        self.assertIn("id", by_name["get_project"]["outputSchema"]["properties"])
-        self.assertIn("outputSchema", by_name["get_component"])
-        self.assertIn("outputSchema", by_name["get_net"])
-        self.assertIn("outputSchema", by_name["add_comment"])
-        self.assertIn("outputSchema", by_name["reply_to_comment"])
-        self.assertIn("outputSchema", by_name["resolve_comment"])
+        # The listing carries no outputSchema: the text block is what a model reads.
+        for tool in listed:
+            self.assertNotIn("outputSchema", tool)
+        self.assertIn("get_project", by_name)
 
     def test_get_project_matches_the_route_json(self) -> None:
         project = self._project()
@@ -382,22 +391,16 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(structured, route.json())
         self.assertTrue(result["content"][0]["text"].startswith(invoke.DATA_PREFIX))
 
-    def test_results_validate_against_their_output_schema(self) -> None:
-        from jsonschema import Draft202012Validator
-
+    def test_results_keep_structured_content_without_an_advertised_schema(self) -> None:
         project = self._project()
-        listed = self.mcp({"jsonrpc": "2.0", "id": 9, "method": "tools/list"}, headers=self.headers)
-        schemas = {tool["name"]: tool.get("outputSchema") for tool in listed["result"]["tools"]}
         for name, arguments in (
             ("get_project", {"project_id": project}),
             ("search_projects", {"query": project}),
         ):
             with self.subTest(tool=name):
-                self.assertIsNotNone(schemas[name])
-                self.assertEqual(schemas[name]["type"], "object")
                 result = self.mcp(call(name, arguments), headers=self.headers)["result"]
                 self.assertFalse(result["isError"], result)
-                Draft202012Validator(schemas[name]).validate(result["structuredContent"])
+                self.assertIsInstance(result["structuredContent"], dict)
 
     def test_search_projects_without_a_query_lists_the_visible_projects(self) -> None:
         # Found by a real MCP client, which had to search for "a" to list projects.

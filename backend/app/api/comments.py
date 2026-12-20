@@ -12,11 +12,12 @@ import os
 import re
 from typing import Callable, List, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.api._helpers import etag_matches, get_project_for_role_or_404
+from app.api.pagination import page_comments, page_key
 from app.api.comments_models import (
     CommentAttachmentUploadView,
     CommentHistoryEntry,
@@ -372,10 +373,13 @@ async def get_comments(
     response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
     revision: Optional[str] = None,
+    status: Optional[str] = Query(default=None, pattern="^(open|resolved|OPEN|RESOLVED)$"),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    page_cursor: Optional[str] = Query(default=None, alias="cursor", max_length=512),
 ):
-    """
-    Get all comments for a project from DB snapshot.
-    """
+    """A project's threads from the DB snapshot; ``status``, ``limit`` and ``cursor`` (``nextCursor``) are opt-in."""
+    page = page_key(limit, page_cursor, status)
+
     def read():
         project = get_project_for_role_or_404(project_id, user.role)
         displayed = _normalize_commit(revision, "revision") if revision else None
@@ -390,7 +394,7 @@ async def get_comments(
                     cursor,
                     actor_key,
                     revision=displayed,
-                    tracker_fingerprint=tracker_fp,
+                    tracker_fingerprint=tracker_fp + page,
                 )
                 if etag_matches(request, candidate_etag):
                     # Validate displayed revision before returning 304 so
@@ -405,12 +409,13 @@ async def get_comments(
             int(listing.get("cursor") or 0),
             actor_key,
             revision=displayed,
-            tracker_fingerprint=tracker_fp,
+            tracker_fingerprint=tracker_fp + page,
         )
         if etag_matches(request, etag):
             if displayed:
                 validate_displayed_revision(project, displayed)
             return etag, None
+        listing = page_comments(listing, project_id=project.id, status=status, limit=limit, cursor=page_cursor)
         if displayed:
             bindings = comments_store.get_anchor_bindings(
                 project.id, [comment["id"] for comment in listing["comments"]],
