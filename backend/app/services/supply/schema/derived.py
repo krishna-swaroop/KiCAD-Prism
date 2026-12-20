@@ -139,7 +139,8 @@ SOURCES: tuple[Source, ...] = (
     Source("rollup", "supply_manufacturer_aliases", "*"),
     Source("rollup", "supply_settings", "*"),
 )
-# Catalog tables the rollups read; their triggers are made once the catalog has them (``create_catalog_links``).
+# Catalog tables the rollups read; their triggers are made once the catalog has them (``create_catalog_links``). Closed with step 20:
+# a later ledger step narrows them to the projects and parts a write reaches (``scoped_marks``).
 CATALOG_SOURCES: tuple[Source, ...] = (
     Source("rollup", "component_parts", "*"),
     Source("rollup", "components", "*"),

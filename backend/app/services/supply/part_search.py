@@ -43,13 +43,20 @@ def supply_hits(conn, query: str, limit: int) -> list[dict[str, Any]]:
     text, key = query.strip(), match_key(query)
     if len(text) < MIN_QUERY:
         return []
+    # One index-friendly branch per place a part can match (an OR across joined tables and EXISTS cannot use a trigram index),
+    # merged by part id: the same rows as OR-ing the conditions, each branch served by its own ``gin_trgm_ops`` index.
     rows = conn.execute(
         """
         SELECT p.id, p.mpn, p.match_key, m.name AS manufacturer
         FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id
-        WHERE p.mpn ILIKE %(like)s OR (%(key)s <> '' AND p.match_key LIKE %(keylike)s) OR m.name ILIKE %(like)s
-           OR EXISTS (SELECT 1 FROM supply_part_numbers n WHERE n.part_id = p.id AND (n.mpn ILIKE %(like)s OR (%(key)s <> '' AND n.match_key LIKE %(keylike)s)))
-           OR EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND l.match_state <> 'rejected' AND l.sku ILIKE %(like)s)
+        WHERE p.id IN (
+            SELECT id FROM supply_parts WHERE mpn ILIKE %(like)s
+            UNION SELECT id FROM supply_parts WHERE %(key)s <> '' AND match_key LIKE %(keylike)s
+            UNION SELECT part.id FROM supply_manufacturers maker JOIN supply_parts part ON part.manufacturer_id = maker.id WHERE maker.name ILIKE %(like)s
+            UNION SELECT part_id FROM supply_part_numbers WHERE mpn ILIKE %(like)s
+            UNION SELECT part_id FROM supply_part_numbers WHERE %(key)s <> '' AND match_key LIKE %(keylike)s
+            UNION SELECT part_id FROM supply_listings WHERE match_state <> 'rejected' AND sku ILIKE %(like)s
+        )
         ORDER BY (p.match_key = %(key)s) DESC, (p.match_key LIKE %(prefix)s) DESC, lower(p.mpn)
         LIMIT %(limit)s
         """,

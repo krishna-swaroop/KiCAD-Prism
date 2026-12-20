@@ -226,7 +226,8 @@ def _kept_rollup_entries(
     ``fresh`` is True when no mark or age limit invalidated the row.
     ``direct_stale`` is True only when a direct project-specific mark (such as
     changing the project's usual build, spares, or BOM) invalidated it, as
-    opposed to a broadcast ``*`` mark (e.g., catalog edit) or part update.
+    opposed to a broadcast ``*`` mark, a catalog mark (a catalog edit scoped to
+    the projects it touches) or a part update.
     """
 
     if not wanted:
@@ -242,7 +243,7 @@ def _kept_rollup_entries(
         WHERE (jsonb_typeof(r.data->'rollup') IS DISTINCT FROM 'object' OR r.data->'rollup' ? 'unchecked')
         """
         .replace("{stale}", freshness.stale_sql("rollup", "(ARRAY[r.project_id] || r.part_ids)", "r"))
-        .replace("{direct_stale}", freshness.stale_sql("rollup", "ARRAY[r.project_id]", "r", include_wildcard=False)),
+        .replace("{direct_stale}", freshness.stale_sql("rollup", "ARRAY[r.project_id]", "r", include_wildcard=False, kinds=("rollup",))),
         (clock.now() - ROLLUP_MAX_AGE, [project_id for project_id, _ in wanted], [variant for _, variant in wanted]),
     ).fetchall()
     return {
