@@ -265,6 +265,11 @@ async def link_unmatched_part(
     def run() -> SyncResult:
         with _store().connection() as conn:
             sync.link(conn, source_id, remote_part, body.component_id, approver.email)
-        return _synced(source_id)
+            result, should_reconcile = sync.apply_linked_local(
+                conn, source_id, remote_part, body.component_id
+            )
+        if should_reconcile:
+            sync.schedule_background_sync(_store(), _keyring, source_id)
+        return SyncResult(**result)
 
     return await _run(run)

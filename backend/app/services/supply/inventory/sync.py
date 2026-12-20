@@ -18,7 +18,10 @@ A part with stock that matches nothing waits in ``inventory_unmatched`` with the
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import logging
+import threading
+import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping
 
@@ -274,6 +277,215 @@ def link(conn, source_id: str, remote_part: str, component_id: str, actor: str) 
     if waiting and not relinked:
         conn.execute("UPDATE inventory_sources SET unmatched = %s WHERE id = %s", (unmatched_counts(conn, source_id)["waiting"], source_id))
     write_audit(conn, actor, "inventory_source.link", source_id, {"remote_part": remote_part, "component_id": component_id}, subject_kind="inventory_source")
+
+
+_RECONCILE_WORKERS = 2
+_reconcile_lock = threading.Lock()
+_reconcile_executor: ThreadPoolExecutor | None = None
+_reconcile_in_flight: set[str] = set()
+_reconcile_pending: dict[str, tuple[SupplyStore, Callable[[], sealed.CredentialKeyring]]] = {}
+_reconcile_futures: set[Future[None]] = set()
+
+
+def apply_linked_local(
+    conn,
+    source_id: str,
+    remote_part: str,
+    component_id: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Apply a newly linked part's cached unmatched stock locally without blocking on a full remote sync.
+
+    Returns ``(sync_result_dict, should_reconcile_in_background)``. A subsequent
+    background reconciliation replaces the synthetic ``linked:<remote_part>``
+    row with exact per-location remote records.
+    """
+
+    moment = now or clock.now()
+    row = sources.get(conn, source_id)
+    spec = registry.get_spec(row["kind"])
+    unmatched_row = conn.execute(
+        "SELECT quantity, records, seen_at FROM inventory_unmatched WHERE source_id = %s AND remote_part = %s",
+        (source_id, remote_part),
+    ).fetchone()
+    location_key = f"{source_id}/linked:{remote_part}"
+    stamp = moment.isoformat()
+    matched = int(row["matched"] or 0)
+    if unmatched_row is not None:
+        conn.execute(
+            "DELETE FROM inventory_levels WHERE source_id = %s AND location_key = %s",
+            (source_id, location_key),
+        )
+        conn.execute(
+            """
+            INSERT INTO inventory_levels (
+                source, component_id, location_key, source_record_id, quantity, uom,
+                inventory_status, fetch_status, fetched_at, updated_at, source_id,
+                allocated, location_path, external, batch, source_updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, '', 'available', 'ok', %s, %s, %s, 0, '', FALSE, '', '')
+            ON CONFLICT (source, component_id, location_key) DO UPDATE SET
+                quantity = EXCLUDED.quantity,
+                fetch_status = 'ok',
+                fetched_at = EXCLUDED.fetched_at,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (
+                spec.level_source,
+                component_id,
+                location_key,
+                f"linked:{remote_part}",
+                float(unmatched_row["quantity"]),
+                stamp,
+                stamp,
+                source_id,
+            ),
+        )
+        conn.execute(
+            "DELETE FROM inventory_unmatched WHERE source_id = %s AND remote_part = %s",
+            (source_id, remote_part),
+        )
+        matched += 1
+        waiting = unmatched_counts(conn, source_id)["waiting"]
+        conn.execute(
+            "UPDATE inventory_sources SET matched = %s, unmatched = %s WHERE id = %s",
+            (matched, waiting, source_id),
+        )
+    else:
+        existing_linked = conn.execute(
+            "SELECT quantity FROM inventory_levels WHERE source_id = %s AND location_key = %s",
+            (source_id, location_key),
+        ).fetchone()
+        if existing_linked is not None:
+            conn.execute(
+                "DELETE FROM inventory_levels WHERE source_id = %s AND location_key = %s",
+                (source_id, location_key),
+            )
+            conn.execute(
+                """
+                INSERT INTO inventory_levels (
+                    source, component_id, location_key, source_record_id, quantity, uom,
+                    inventory_status, fetch_status, fetched_at, updated_at, source_id,
+                    allocated, location_path, external, batch, source_updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, '', 'available', 'ok', %s, %s, %s, 0, '', FALSE, '', '')
+                ON CONFLICT (source, component_id, location_key) DO UPDATE SET
+                    quantity = EXCLUDED.quantity,
+                    fetch_status = 'ok',
+                    fetched_at = EXCLUDED.fetched_at,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (
+                    spec.level_source,
+                    component_id,
+                    location_key,
+                    f"linked:{remote_part}",
+                    float(existing_linked["quantity"]),
+                    stamp,
+                    stamp,
+                    source_id,
+                ),
+            )
+        waiting = unmatched_counts(conn, source_id)["waiting"]
+
+    records = int(
+        conn.execute(
+            "SELECT COUNT(*) AS n FROM inventory_levels WHERE source_id = %s",
+            (source_id,),
+        ).fetchone()["n"]
+    )
+    should_reconcile = bool(
+        spec.pulled and row["enabled"] and str(row.get("credential_envelope") or "")
+    )
+    return (
+        {
+            "status": "ok",
+            "error": "",
+            "matched": matched,
+            "unmatched": waiting,
+            "records": records,
+        },
+        should_reconcile,
+    )
+
+
+def _run_background_sync(
+    source_id: str,
+    store: SupplyStore,
+    keyring_factory: Callable[[], sealed.CredentialKeyring],
+) -> None:
+    current: tuple[SupplyStore, Callable[[], sealed.CredentialKeyring]] | None = (
+        store,
+        keyring_factory,
+    )
+    while current is not None:
+        cur_store, cur_keyring = current
+        try:
+            sync(cur_store, cur_keyring(), source_id)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Background inventory reconciliation failed for source %s",
+                source_id,
+                exc_info=True,
+            )
+        with _reconcile_lock:
+            current = _reconcile_pending.pop(source_id, None)
+            if current is None:
+                _reconcile_in_flight.discard(source_id)
+
+
+def schedule_background_sync(
+    store: SupplyStore,
+    keyring_factory: Callable[[], sealed.CredentialKeyring],
+    source_id: str,
+) -> bool:
+    """Schedule a deduplicated, bounded background reconciliation sync for ``source_id``."""
+
+    global _reconcile_executor
+    with _reconcile_lock:
+        if source_id in _reconcile_in_flight:
+            _reconcile_pending[source_id] = (store, keyring_factory)
+            return True
+        if _reconcile_executor is None:
+            _reconcile_executor = ThreadPoolExecutor(
+                max_workers=_RECONCILE_WORKERS,
+                thread_name_prefix="inventory-reconcile",
+            )
+        _reconcile_in_flight.add(source_id)
+        future = _reconcile_executor.submit(
+            _run_background_sync, source_id, store, keyring_factory
+        )
+        _reconcile_futures.add(future)
+        future.add_done_callback(_discard_reconcile_future)
+        return True
+
+
+def _discard_reconcile_future(future: Future[None]) -> None:
+    with _reconcile_lock:
+        _reconcile_futures.discard(future)
+
+
+def wait_for_background_syncs(timeout: float = 10.0) -> bool:
+    """Wait for all scheduled background inventory reconciliations to complete."""
+
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        with _reconcile_lock:
+            pending = tuple(_reconcile_futures)
+            in_flight = bool(_reconcile_in_flight)
+        if not pending and not in_flight:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if pending:
+            try:
+                pending[0].result(timeout=min(0.1, remaining))
+            except Exception:
+                pass
+        else:
+            time.sleep(min(0.02, remaining))
 
 
 GROUPS = ("waiting", "no_component", "sap_code_shared", "mpn_shared", "linked", "ignored")

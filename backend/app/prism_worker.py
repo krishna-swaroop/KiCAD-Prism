@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import Future, ThreadPoolExecutor
 import logging
 import os
 import signal
@@ -13,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO
+from typing import IO, Sequence
 
 from app.core.config import settings
 from app.core import runtime_logging
@@ -24,6 +25,30 @@ from app.services.job_service import jobs
 
 # SIGKILL does not exist on Windows; the stop that cannot be ignored is then a tree kill (see ``_signal_group``).
 FORCE = getattr(signal, "SIGKILL", signal.SIGABRT)
+
+#: Interval between dead-attempt recovery & non-authoritative claim sweeps.
+CLAIM_MAINTENANCE_INTERVAL_SECONDS = 12.0
+
+#: Explicitly allowlisted lightweight, fast, memory-safe, non-CAD jobs that can
+#: run in the worker's bounded in-process thread pool (reusing the existing DB
+#: pool and avoiding a 200-500 ms Python cold start per job). Heavy CAD/native
+#: or OOM-risk jobs stay isolated in subprocesses.
+WARM_INLINE_JOB_KINDS: frozenset[str] = frozenset(
+    {
+        "project_fetch",
+        "tracker_dispatch",
+        "tracker_poll",
+        "tracker_sweep",
+        "supply_poll",
+        "supply_tasks",
+        "supply_release_snapshot",
+        "kicad_library_remove",
+        "kicad_library_sweep",
+        "project_catalog_usage",
+        "catalog_metadata_batch",
+        "artifact_maintenance",
+    }
+)
 
 
 logging.basicConfig(
@@ -38,7 +63,7 @@ class RunningJob:
     job_id: str
     fence: int
     attempt: int
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[bytes] | None
     log_handle: IO[bytes]
     last_heartbeat: float
     termination_started: float | None = None
@@ -49,6 +74,29 @@ class RunningJob:
     #: heartbeat publishes both without reading the job row again.
     kind: str = ""
     started_at: datetime | None = None
+    future: Future[int] | None = None
+    cancel_event: threading.Event | None = None
+    shutdown_event: threading.Event | None = None
+    inline: bool = False
+
+    def poll(self) -> int | None:
+        if self.inline:
+            if self.future is None:
+                return 1
+            if not self.future.done():
+                return None
+            try:
+                return int(self.future.result())
+            except Exception:
+                return 1
+        assert self.process is not None
+        return self.process.poll()
+
+    @property
+    def pid(self) -> int:
+        if self.inline or self.process is None:
+            return os.getpid()
+        return self.process.pid
 
 
 @dataclass
@@ -114,6 +162,10 @@ class PrismWorker:
         self._next_worker_heartbeat = 0.0
         self._next_profile_poll = 0.0
         self._profile_run: threading.Thread | None = None
+        self._next_claim_maintenance = 0.0
+        self.claim_maintenance_interval_seconds = CLAIM_MAINTENANCE_INTERVAL_SECONDS
+        self.inline_enabled = True
+        self._inline_executor: ThreadPoolExecutor | None = None
 
     @staticmethod
     def resource_capacities() -> dict[str, int]:
@@ -154,6 +206,71 @@ class PrismWorker:
         except Exception:
             self._log_database_error(f"read job {job_id}")
             return None, False
+
+    def _get_supervision_states(
+        self, job_ids: Sequence[str]
+    ) -> tuple[dict[str, dict[str, object] | None], bool]:
+        if not job_ids:
+            return {}, True
+        try:
+            batch = getattr(jobs, "get_supervision_states", None)
+            if callable(batch):
+                states = batch(job_ids)
+                return {job_id: states.get(job_id) for job_id in job_ids}, True
+            return {job_id: jobs.get(job_id) for job_id in job_ids}, True
+        except Exception:
+            self._log_database_error(
+                f"read supervision states for {len(job_ids)} job(s)"
+            )
+            return {}, False
+
+    def _should_run_inline(self, job: dict[str, object]) -> bool:
+        return self.inline_enabled and str(job.get("kind") or "") in WARM_INLINE_JOB_KINDS
+
+    def _get_inline_executor(self) -> ThreadPoolExecutor:
+        if self._inline_executor is None:
+            self._inline_executor = ThreadPoolExecutor(
+                max_workers=max(1, int(self.concurrency)),
+                thread_name_prefix=f"{self.worker_pool}-inline",
+            )
+        return self._inline_executor
+
+    def _run_inline_job(
+        self,
+        job_id: str,
+        fence: int,
+        log_handle: IO[bytes],
+        cancel_event: threading.Event,
+        shutdown_event: threading.Event,
+    ) -> int:
+        from app import job_runner
+
+        return job_runner.execute(
+            job_id,
+            fence,
+            self.worker_id,
+            in_process=True,
+            cancel_event=cancel_event,
+            shutdown_event=shutdown_event,
+            log_handle=log_handle,
+        )
+
+    def schedule_claim_maintenance(self) -> bool:
+        """Periodically recover dead attempts and release non-authoritative claims."""
+
+        now = time.monotonic()
+        if now < self._next_claim_maintenance:
+            return False
+        self._next_claim_maintenance = now + self.claim_maintenance_interval_seconds
+        jobs.recover_dead_attempts(self.worker_pool)
+        jobs.release_non_authoritative_claims()
+        return True
+
+    def close(self, *, wait: bool = True) -> None:
+        executor = self._inline_executor
+        self._inline_executor = None
+        if executor is not None:
+            executor.shutdown(wait=wait)
 
     @staticmethod
     def _close_log(running: RunningJob) -> None:
@@ -309,6 +426,57 @@ class PrismWorker:
             )
             logger.warning("Lease disappeared before job %s could start", job_id)
             return
+        if self._should_run_inline(job):
+            cancel_event = threading.Event()
+            shutdown_event = threading.Event()
+            try:
+                future = self._get_inline_executor().submit(
+                    self._run_inline_job,
+                    job_id,
+                    fence,
+                    log_handle,
+                    cancel_event,
+                    shutdown_event,
+                )
+            except Exception as error:
+                log_handle.close()
+                try:
+                    jobs.fail(
+                        job_id,
+                        self.worker_id,
+                        fence,
+                        error_code="child_start_failed",
+                        error_message=str(error),
+                        transient=True,
+                        retry_after_seconds=5,
+                    )
+                except Exception:
+                    self._log_database_error(f"schedule retry for job {job_id}")
+                logger.exception("Could not start inline job %s", job_id)
+                return
+            now = time.monotonic()
+            self.running[job_id] = RunningJob(
+                job_id=job_id,
+                fence=fence,
+                attempt=attempt,
+                process=None,
+                log_handle=log_handle,
+                last_heartbeat=now,
+                kind=str(job.get("kind") or ""),
+                started_at=datetime.now(timezone.utc),
+                future=future,
+                cancel_event=cancel_event,
+                shutdown_event=shutdown_event,
+                inline=True,
+            )
+            logger.info(
+                "Started inline job=%s kind=%s fence=%s attempt=%s",
+                job_id,
+                job.get("kind"),
+                fence,
+                attempt,
+            )
+            return
         command = [
             sys.executable,
             "-m",
@@ -369,8 +537,8 @@ class PrismWorker:
         )
 
     @staticmethod
-    def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None:
-        if process.poll() is not None:
+    def _signal_group(process: subprocess.Popen[bytes] | None, sig: signal.Signals) -> None:
+        if process is None or process.poll() is not None:
             return
         if os.name == "nt":
             # No process groups to signal: a polite stop ends the job itself, a forced one ends it and its children.
@@ -389,7 +557,13 @@ class PrismWorker:
             return
         running.termination_started = time.monotonic()
         running.termination_reason = reason
-        self._signal_group(running.process, signal.SIGTERM)
+        if running.inline:
+            if reason == "worker_shutdown" and running.shutdown_event is not None:
+                running.shutdown_event.set()
+            if running.cancel_event is not None:
+                running.cancel_event.set()
+        else:
+            self._signal_group(running.process, signal.SIGTERM)
         logger.warning(
             "Terminating job=%s fence=%s reason=%s",
             running.job_id,
@@ -399,13 +573,20 @@ class PrismWorker:
 
     def supervise(self) -> None:
         self.flush_pending_releases()
+        if not self.running:
+            return
         now = time.monotonic()
+        snapshot = tuple(self.running.items())
+        return_codes = {job_id: running.poll() for job_id, running in snapshot}
+        states, database_available = self._get_supervision_states(
+            [job_id for job_id, _ in snapshot]
+        )
         finished: list[str] = []
-        for job_id, running in tuple(self.running.items()):
-            return_code = running.process.poll()
+        for job_id, running in snapshot:
+            return_code = return_codes[job_id]
+            current = states.get(job_id) if database_available else None
             if return_code is not None:
                 self._close_log(running)
-                current, database_available = self._get_job(job_id)
                 if not database_available:
                     self._queue_pending_release(
                         job_id,
@@ -474,7 +655,6 @@ class PrismWorker:
                 finished.append(job_id)
                 continue
 
-            current, database_available = self._get_job(job_id)
             if (
                 database_available
                 and current is not None
@@ -521,7 +701,8 @@ class PrismWorker:
                 and now - running.termination_started
                 >= settings.PRISM_JOB_CANCEL_GRACE_SECONDS
             ):
-                self._signal_group(running.process, FORCE)
+                if not running.inline:
+                    self._signal_group(running.process, FORCE)
                 continue
 
             if now - running.last_heartbeat < self.heartbeat_seconds:
@@ -699,7 +880,7 @@ class PrismWorker:
                     "job_id": running.job_id,
                     "kind": running.kind,
                     "started_at": running.started_at,
-                    "pid": running.process.pid,
+                    "pid": running.pid,
                 }
                 for running in self.running.values()
             ],
@@ -858,6 +1039,10 @@ class PrismWorker:
                 self.schedule_worker_heartbeat()
             except Exception:
                 self._log_database_error("publish the worker heartbeat")
+            try:
+                self.schedule_claim_maintenance()
+            except Exception:
+                self._log_database_error("recover dead job attempts")
             self.supervise()
             available_slots = self.concurrency - len(self.running) - len(self.pending_releases)
             while available_slots > 0:
@@ -866,6 +1051,7 @@ class PrismWorker:
                         self.worker_id,
                         worker_pool=self.worker_pool,
                         lease_seconds=self.lease_seconds,
+                        run_maintenance=False,
                     )
                 except Exception:
                     self._log_database_error("claim the next job")
@@ -885,11 +1071,13 @@ class PrismWorker:
         kill_deadline = time.monotonic() + 5
         while self.running and time.monotonic() < kill_deadline:
             for running in self.running.values():
-                self._signal_group(running.process, FORCE)
+                if not running.inline:
+                    self._signal_group(running.process, FORCE)
             self.supervise()
             if self.running:
                 time.sleep(0.05)
         self.flush_pending_releases()
+        had_stuck = bool(self.running)
         for running in self.running.values():
             self._close_log(running)
             logger.error(
@@ -899,6 +1087,7 @@ class PrismWorker:
                 running.fence,
             )
         self.running.clear()
+        self.close(wait=not had_stuck)
         if self.pending_releases:
             logger.error(
                 "Worker stopped with %s abandoned claims pending lease recovery",

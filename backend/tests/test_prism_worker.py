@@ -115,7 +115,7 @@ class PrismWorkerTests(unittest.TestCase):
             mock.patch.object(prism_worker.time, "monotonic", return_value=100.0),
             mock.patch.object(
                 prism_worker.jobs,
-                "get",
+                "get_supervision_states",
                 side_effect=RuntimeError("database unavailable"),
             ),
             mock.patch.object(
@@ -239,7 +239,7 @@ class PrismWorkerTests(unittest.TestCase):
 
         with mock.patch.object(
             prism_worker.jobs,
-            "get",
+            "get_supervision_states",
             side_effect=RuntimeError("database unavailable"),
         ):
             worker.supervise()
@@ -272,7 +272,11 @@ class PrismWorkerTests(unittest.TestCase):
 
         with (
             mock.patch.object(prism_worker.time, "monotonic", return_value=101.0),
-            mock.patch.object(prism_worker.jobs, "get", return_value=current),
+            mock.patch.object(
+                prism_worker.jobs,
+                "get_supervision_states",
+                return_value={running.job_id: current},
+            ),
             mock.patch.object(worker, "begin_termination") as terminate,
             mock.patch.object(prism_worker.jobs, "heartbeat") as heartbeat,
         ):
