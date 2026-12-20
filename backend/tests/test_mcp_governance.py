@@ -444,14 +444,14 @@ class McpGovernanceTests(unittest.TestCase):
 
     def test_a_refused_compact_tool_reads_error_code_detail(self) -> None:
         project = self._project()
-        self.set_policy(disabled=["get_neighborhood", "get_net"])
+        self.set_policy(disabled=["get_neighborhood", "get_component"])
         refused = self.tool("get_neighborhood", {"project_id": project, "reference": "U1"})
         self.assertTrue(refused["isError"])
         self.assertEqual(
             refused["content"][0]["text"].splitlines()[1].split(" ")[:2], ["error:", "tool-disabled"]
         )
         # Other tools keep their own error text.
-        other = self.tool("get_net", {"project_id": project, "net": "GND"})
+        other = self.tool("get_component", {"project_id": project, "reference": "U1"})
         self.assertTrue(other["content"][0]["text"].splitlines()[1].startswith("tool-disabled:"))
         [first, second] = self.audit_rows(user_email=self.viewer_email)
         self.assertEqual((first["outcome"], first["code"]), ("refused", "tool-disabled"))

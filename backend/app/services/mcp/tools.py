@@ -22,7 +22,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.links import resource_uri, view_url
-from app.services.design_query import neighborhood_text
+from app.services.design_query import neighborhood_text, net_text
 from app.services.mcp import invoke
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, Tool, presenter, register
 from app.services.mcp.schema import object_schema as _object
@@ -251,8 +251,10 @@ register(
         name="get_net",
         title="Get a net",
         description=(
-            "One net at a revision: pins, connected components, class and aliases. Net "
-            "names may contain slashes. Results are pinned to the revision named in revision."
+            "One net at a revision: its parts, each with its pins on the net and its value, class "
+            "and aliases. A name is found spelled either way (a/b or KiCad's a{slash}b) and is "
+            "printed with /. A net with more parts than fit (GND) lists the first parts in "
+            "reference order and says shown/total. Results are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
@@ -263,6 +265,7 @@ register(
             ("project_id", "net"),
         ),
         route=("get", "/api/v1/projects/{project_id}/design/nets/{name}"),
+        compact=True,
         args=_net_args,
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
@@ -333,14 +336,14 @@ register(
         name="get_neighborhood",
         title="Get a part's circuit neighbourhood",
         description=(
-            "The blast radius of one part at a revision: the parts within depth hops, the nets they "
-            "touch with pins, which nets are internal and which reach outside (boundary ports), "
-            "and unconnected pins. A net with a power_in or power_out pin is a power net: listed as "
-            "the part's power connections and not walked unless exclude_power_nets is false. A rail "
-            "with no power pin on it (GND on a board of passives and connectors) is walked as a "
-            "signal net. Columns: d = hops from the part, b = 1 when the net reaches parts outside; "
-            "+N = N more cut from a cell or section. get_net or get_component give the detail the "
-            "caps cut. Results are pinned to the revision named in revision."
+            "The blast radius of one part at a revision, filled by priority up to a size budget: "
+            "the part's rails (power: its pins and the passives on the rail, i.e. its decoupling), "
+            "its own nets and unconnected pins, its direct neighbours (parts, with values) and their "
+            "other nets (a bounded share each, so a big IC next to the part adds a few of its nets), "
+            "then depth 2. A power net (a power_in or power_out pin on it) is listed under power and "
+            "not walked unless exclude_power_nets is false. Columns: d = hops from the part, out = "
+            "parts outside the radius on the net (empty: none); +N = N more cut from a cell or section. "
+            "For every pin of one part use get_component. Results are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
@@ -362,6 +365,7 @@ register(
             {
                 "depth": arguments.get("depth"),
                 "exclude_power_nets": arguments.get("exclude_power_nets"),
+                "ranked": True,
                 "revision": arguments.get("revision"),
             },
         ),
@@ -655,15 +659,30 @@ def _present_component(arguments: dict[str, Any], result: dict[str, Any]) -> dic
     return result
 
 
+def _shown_commit(arguments: dict[str, Any], structured: dict[str, Any]) -> str | None:
+    """The revision a compact answer states: only when the caller did not pin a full commit sha."""
+
+    return None if _full_sha(arguments.get("revision")) else _revision_commit(structured)
+
+
 @presenter("get_net")
 def _present_net(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """One compact text block and no ``structuredContent`` (``net_text``), with one viewer link."""
+
     found = _cited(arguments, result)
-    commit = _revision_commit(found[0]) if found else None
-    if found and commit:
-        structured, project_id = found
-        name = str(arguments.get("net") or "")
+    if found is None or not isinstance(found[0].get("net"), dict):
+        return result  # refusals are shaped by /mcp (a compact tool's errors are one line)
+    structured, project_id = found
+    commit = _revision_commit(structured)
+    if commit:
+        name = str(structured["net"].get("name") or arguments.get("net") or "")
         _cite(structured, project_id, commit, "net", name or None, tab="pcb", nets=(name,) if name else ())
-    return result
+    text = net_text.render(structured, _shown_commit(arguments, structured), structured.get("link"))
+    return {
+        "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
+        "isError": False,
+        "_meta": result.get("_meta") or dict(invoke.UNTRUSTED_META),
+    }
 
 
 @presenter("find_in_design")
@@ -684,8 +703,7 @@ def _present_neighborhood(arguments: dict[str, Any], result: dict[str, Any]) -> 
         return result  # refusals are shaped by /mcp (a compact tool's errors are one line)
     if not isinstance(structured, dict) or not isinstance(structured.get("neighborhood"), dict):
         return result
-    commit = _revision_commit(structured)
-    text = neighborhood_text.render(structured["neighborhood"], commit)
+    text = neighborhood_text.render(structured["neighborhood"], _shown_commit(arguments, structured))
     return {
         "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
         "isError": False,

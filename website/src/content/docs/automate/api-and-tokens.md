@@ -88,7 +88,7 @@ Design reads take a revision, so a script reads one commit even while the branch
 | Search components and nets | `GET /api/v1/projects/{project_id}/design/search` | `revision` |
 | One component | `GET /api/v1/projects/{project_id}/design/components/{ref}` | `revision` |
 | One net | `GET /api/v1/projects/{project_id}/design/nets/{name}` | `revision` |
-| Circuit neighbourhood of a part | `GET /api/v1/projects/{project_id}/design/components/{ref}/neighborhood` | `revision`, `depth` (1 or 2), `exclude_power_nets` |
+| Circuit neighbourhood of a part | `GET /api/v1/projects/{project_id}/design/components/{ref}/neighborhood` | `revision`, `depth` (1 or 2), `exclude_power_nets`, `ranked` (rows in priority order, not capped; for clients that fill their own size budget) |
 | Engineering BOM | `GET /api/v1/projects/{project_id}/bom` | `commit` |
 
 The value is a commit, branch or tag. Left out, Prism reads the project's current head. The response names the full commit it read, so later calls can pin to it.

@@ -1,4 +1,4 @@
-"""The circuit-neighbourhood query: traversal rules, caps, the route and one real bundle.
+"""The circuit-neighbourhood query: traversal rules, ranking and the byte-budget fill, the route and real bundles.
 
 The service tests run on a small hand-built semantic index so each rule has one
 visible cause. The last class reads the committed ``rs-usb-pd`` golden (a real
@@ -352,7 +352,7 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertIn("ref|value|d|id", text.splitlines())
         self.assertIn("R?|10k|1|fp-uuid-dup1", text.splitlines())
         self.assertIn("R?|10k|1|cmp:dup2", text.splitlines())
-        self.assertIn("C2|val-C2|1|", text.splitlines())  # empty id for a unique reference
+        self.assertIn("C2|val-C2|1", text.splitlines())  # a unique reference has no id (the empty cell is dropped)
 
     def test_identical_pin_numbers_on_a_shared_net_keep_both_parts_and_what_lies_beyond(self) -> None:
         """Two ``R?`` both have a pin 1 on SIG_A: both are members; the second one's other net is walked."""
@@ -492,7 +492,7 @@ def _sections(text: str) -> dict[str, tuple[int, int, int]]:
     lines = text.splitlines()
     found: dict[str, tuple[int, int, int]] = {}
     for position, line in enumerate(lines):
-        match = re.fullmatch(r"(parts|nets|boundary|power|floating) (\d+)/(\d+)", line)
+        match = re.fullmatch(r"(parts|nets|power|floating) (\d+)/(\d+)", line)
         if not match:
             continue
         rows = 0
@@ -518,12 +518,21 @@ class _RouteBase(unittest.TestCase):
         self.enterContext(mock.patch.object(api, "get_project_for_role_or_404", return_value=SimpleNamespace(id="p1")))
         self.resolve = self.enterContext(mock.patch.object(api.design_revision, "resolve", return_value=COMMIT))
 
-    def _get(self, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, revision: str | None = None):
+    def _get(
+        self,
+        ref: str,
+        *,
+        depth: int = 1,
+        exclude_power_nets: bool = True,
+        ranked: bool = False,
+        revision: str | None = None,
+    ):
         response = Response()
         user = SimpleNamespace(role="viewer", email="viewer@example.com", name="Viewer")
         payload = asyncio.run(
             api.get_design_neighborhood(
-                "p1", response, ref, depth=depth, exclude_power_nets=exclude_power_nets, revision=revision, user=user
+                "p1", response, ref, depth=depth, exclude_power_nets=exclude_power_nets, ranked=ranked,
+                revision=revision, user=user
             )
         )
         api.DesignNeighborhoodOut(**payload)
@@ -556,7 +565,7 @@ class NeighborhoodRouteTests(_RouteBase):
     def test_the_route_declares_depth_one_or_two(self) -> None:
         depth = next(p for p in api.router.routes if getattr(p, "path", "").endswith("/neighborhood")).dependant.query_params
         by_name = {param.name: param for param in depth}
-        self.assertEqual(set(by_name), {"depth", "exclude_power_nets", "revision"})
+        self.assertEqual(set(by_name), {"depth", "exclude_power_nets", "ranked", "revision"})
         constraints = " ".join(str(item) for item in by_name["depth"].field_info.metadata)
         self.assertIn("ge=1", constraints)
         self.assertIn("le=2", constraints)
@@ -663,12 +672,27 @@ class HttpAndMcpTests(_RouteBase):
         self.assertEqual(hood["powerConnections"], [])
         self.assertIn("VIN", {net["name"] for net in hood["nets"]})
         self.assertIn("power_nets: walked", walked["content"][0]["text"])
-        self.assertIn("name|d|b|p|pins", walked["content"][0]["text"])
+        self.assertIn("name|d|p|pins", walked["content"][0]["text"])
         _raw, default = self._call({"project_id": "p1", "reference": "U1"})
         text = default["content"][0]["text"]
         self.assertIn("power 2/2", text)
+        self.assertIn("VIN|U1.1|C1 val-C1", text.splitlines())  # the rail, the part's pin, the cap on the rail/GND pair
         self.assertNotIn("power_nets: walked", text)
         self.assertNotIn("|p|", text)
+
+    def test_the_tool_asks_the_route_for_ranked_rows(self) -> None:
+        raw, _text = self._call({"project_id": "p1", "reference": "U1"})
+        # Ranked rows keep the start part's nets first, in the order of its pins (SIG_A is pin 3, LOCAL pin 4).
+        names = [net["name"] for net in raw["structuredContent"]["neighborhood"]["nets"]]
+        self.assertEqual(names[:2], ["SIG_A", "LOCAL"])
+
+    def test_the_revision_is_stated_only_when_the_caller_did_not_pin_a_full_sha(self) -> None:
+        _raw, open_ = self._call({"project_id": "p1", "reference": "U1"})
+        self.assertIn(f"rev: {COMMIT}", open_["content"][0]["text"].splitlines())
+        _raw, pinned = self._call({"project_id": "p1", "reference": "U1", "revision": COMMIT})
+        self.assertNotIn("rev:", pinned["content"][0]["text"])
+        _raw, named = self._call({"project_id": "p1", "reference": "U1", "revision": "main"})
+        self.assertIn(f"rev: {COMMIT}", named["content"][0]["text"].splitlines())  # a branch moves: say where it was
 
     def test_the_result_is_one_compact_text_block_without_structured_content(self) -> None:
         from app.services.mcp import invoke
@@ -687,13 +711,14 @@ class HttpAndMcpTests(_RouteBase):
 
     def test_a_compact_tool_is_flagged_and_no_tool_advertises_an_output_schema(self) -> None:
         from app.services.mcp import registry
+        from app.services.mcp import tools as _tools  # noqa: F401 - registers the tools
 
         compact = registry.tool_definition(registry.tool_named("get_neighborhood"))
         self.assertNotIn("outputSchema", compact)
         self.assertTrue(compact["annotations"]["readOnlyHint"])
         self.assertNotIn("outputSchema", registry.tool_definition(registry.tool_named("get_net")))
         self.assertTrue(registry.tool_named("get_neighborhood").compact)
-        self.assertFalse(registry.tool_named("get_net").compact)
+        self.assertTrue(registry.tool_named("get_net").compact)  # one text block, no structured content
 
     def test_an_unknown_reference_is_a_one_line_error(self) -> None:
         raw, missing = self._call({"project_id": "p1", "reference": "U99"})
@@ -706,40 +731,72 @@ class HttpAndMcpTests(_RouteBase):
 
 
 class LargePartTests(_RouteBase):
-    """``rs-cynthion`` IC1 (about 400 pins): the answer keeps its boundary and stays small."""
+    """``rs-cynthion`` IC1 (about 400 pins): the answer fills the budget and says what it cut."""
 
     path = REPO / "native" / "parity" / "goldens" / "rs-cynthion" / "semantic-index.json"
 
-    def test_boundary_ports_survive_at_both_depths_and_the_text_stays_small(self) -> None:
+    def test_the_ranked_text_fills_the_budget_and_keeps_every_count_exact(self) -> None:
         for depth in (1, 2):
-            payload, _response = self._get("IC1", depth=depth)
+            payload, _response = self._get("IC1", depth=depth, ranked=True)
             result = payload["neighborhood"]
-            self.assertTrue(result["boundaryPorts"], f"depth {depth}")
             self.assertTrue(result["truncated"])
-            self.assertGreater(result["totals"]["boundaryNets"], 0)
-            self.assertTrue({net["distance"] for net in result["nets"]} >= {0, 1}, f"depth {depth}")
             text = neighborhood_text.render(result, COMMIT)
-            self.assertLess(len(text.encode("utf-8")), neighborhood_text.BUDGET)
-            self.assertIn("\nboundary ", text)
-        two = self._get("IC1", depth=2)[0]["neighborhood"]
+            size = len(text.encode("utf-8")) + 80
+            self.assertLessEqual(size, neighborhood_text.BUDGET)
+            # A cut answer is filled to the budget: the next row (well under 400 B) did not fit.
+            self.assertGreater(size, neighborhood_text.BUDGET - 400, f"depth {depth}")
+            sections = _sections(text)
+            for title, (shown, _total, rows) in sections.items():
+                self.assertEqual(shown, rows, f"{title} at depth {depth}")
+            self.assertEqual(sections["nets"][1], result["totals"]["nets"])
+            self.assertEqual(sections["power"][0], sections["power"][1])  # the part's rails are always listed
+            self.assertTrue(text.endswith(neighborhood_text._MORE))
+            self.assertNotIn("\nboundary ", text)  # the outside parts are a column of nets
+        two = self._get("IC1", depth=2, ranked=True)[0]["neighborhood"]
         self.assertIn(2, {net["distance"] for net in two["nets"]})
+
+    def test_the_start_parts_own_pins_come_first_and_show_more_than_the_old_row_cap(self) -> None:
+        result = self._get("IC1", depth=1, ranked=True)[0]["neighborhood"]
+        own = [net for net in result["nets"] if net["distance"] == 0]
+        self.assertGreater(len(own), nbr.MAX_NETS // 2)  # the capped answer lists 12 of them
+        first_nets = [net["distance"] for net in result["nets"]]
+        self.assertEqual(first_nets, sorted(first_nets))
+        text = neighborhood_text.render(result, COMMIT)
+        self.assertGreater(_sections(text)["nets"][0], nbr.MAX_NETS)
+
+    def test_the_capped_answer_of_the_route_is_unchanged_without_ranked(self) -> None:
+        result = self._get("IC1", depth=1)[0]["neighborhood"]
+        self.assertLessEqual(len(result["nets"]), nbr.MAX_NETS)
+        self.assertLessEqual(len(result["parts"]), nbr.MAX_PARTS)
+
+    def test_the_net_with_a_slash_escape_is_printed_with_a_slash_and_found_either_way(self) -> None:
+        index = json.loads(self.path.read_text(encoding="utf-8"))
+        escaped = next(net["name"] for net in index["nets"] if "{slash}" in net["name"])
+        plain = escaped.replace("{slash}", "/")
+        self.assertEqual(design_index.net(index, escaped)["netUid"], design_index.net(index, plain)["netUid"])
+        member = design_index.net(index, plain)["pins"][0]["reference"]
+        text = neighborhood_text.render(nbr.neighborhood(index, member, 1, True, True))
+        self.assertIn(plain, text)
+        self.assertNotIn("{slash}", text)
 
 
 class CompactTextTests(unittest.TestCase):
     def test_the_rows_follow_the_conventions(self) -> None:
         text = neighborhood_text.render(nbr.neighborhood(_small_index(), "U1", depth=1), COMMIT)
+        lines = text.splitlines()
         self.assertEqual(
-            text.splitlines()[:5],
-            ["start: U1 val-U1", "footprint: fp-U1", f"rev: {COMMIT}", "parts 3/3", "ref|value|d"],
+            lines[:6],
+            ["start: U1 val-U1", "footprint: fp-U1", f"rev: {COMMIT}", "power 2/2", "rail|pins|passives", "GND|U1.2"],
         )
-        self.assertIn("C2|val-C2|1", text.splitlines())
-        # The start part's pin first, REF.PIN, booleans as 1/0, a boundary net flagged 1.
-        self.assertIn("SIG_A|0|0|U1.3,Q1.1,R1.1", text.splitlines())
-        self.assertIn("SIG_B|1|1|R1.2", text.splitlines())
-        self.assertIn("boundary 2/2", text)
-        self.assertIn("SIG_B|R2", text.splitlines())
-        self.assertIn("power 2/2", text)
-        self.assertIn("GND|U1.2", text.splitlines())
+        self.assertIn("VIN|U1.1|C1 val-C1", lines)
+        self.assertIn("C2|val-C2|1", lines)
+        self.assertIn("name|d|pins|out", lines)
+        # The start part's pin first, REF.PIN; an internal net has no outside parts.
+        self.assertIn("SIG_A|0|U1.3,Q1.1,R1.1", lines)
+        # A boundary net names its outside parts in its own row, so the net is named once.
+        self.assertIn("SIG_B|1|R1.2|R2", lines)
+        self.assertEqual(sum(1 for line in lines if line.startswith("SIG_B")), 1)
+        self.assertNotIn("boundary", text)
         self.assertIn("floating 1/1\npins\nU1.5", text)
         self.assertNotIn("more:", text)  # nothing was cut
 
@@ -747,28 +804,27 @@ class CompactTextTests(unittest.TestCase):
         components = [{"componentUid": "cmp:u1", "reference": "U1", "value": "", "footprint": ""}]
         terminals = [{"componentUid": "cmp:u1", "reference": "U1", "pin": "7", "pinType": "OUTPUT",
                       "netUid": "net:BUS", "netName": "BUS"}]
-        for number in range(1, 9):
+        for number in range(1, 11):
             components.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "value": "", "footprint": ""})
             terminals.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "pin": "1",
                               "pinType": "PASSIVE", "netUid": "net:BUS", "netName": "BUS"})
         index = {"components": components, "nets": [{"netUid": "net:BUS", "name": "BUS", "netClass": ""}], "terminals": terminals}
-        text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
-        self.assertIn("BUS|0|0|U1.7,C1.1,C2.1,C3.1,C4.1 +4", text.splitlines())
-        self.assertEqual(text.splitlines()[-1], "more: get_net(name) / get_component(ref)")
+        text = neighborhood_text.render(nbr.neighborhood(index, "U1", 1, True, True))
+        # The start part's pin and six others; 11 pins on the net, so four more.
+        self.assertIn("BUS|0|U1.7,C1.1,C2.1,C3.1,C4.1,C5.1,C6.1 +4", text.splitlines())
+        self.assertEqual(text.splitlines()[-1], neighborhood_text._MORE)
         self.assertEqual(text.count("more:"), 1)
+
+    def test_cut_says_what_is_left_and_whether_anything_was(self) -> None:
+        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 0, 14), ("+14", True))
+        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 1, 3), ("A.1 +2", True))
+        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 5, 2), ("A.1,A.2", False))
 
     def test_a_value_with_a_pipe_is_quoted(self) -> None:
         index = _small_index()
         index["components"][1]["value"] = "a|b"
         text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
         self.assertIn('R1|"a|b"|1', text.splitlines())
-
-    def test_a_cell_with_no_pins_shown_reads_plus_n_without_a_leading_space(self) -> None:
-        result = nbr.neighborhood(_small_index(), "U1", depth=1)
-        text = neighborhood_text.render(result, budget=neighborhood_text.BUDGET)
-        self.assertNotIn(" +", text)
-        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 0, 14), "+14")
-        self.assertEqual(neighborhood_text._cut(["A.1", "A.2"], 1, 3), "A.1 +2")
 
     def test_an_empty_floating_section_is_omitted(self) -> None:
         index = _small_index()
@@ -788,18 +844,18 @@ class CompactTextTests(unittest.TestCase):
         self.assertEqual(port["outsidePartCount"], 3)  # R2 and both R?, counted by component
         self.assertEqual(port["outsideParts"], ["R2", "R?[cmp:dup1]", "R?[cmp:dup2]"])
         text = neighborhood_text.render(result)
-        self.assertIn("SIG_B|R2,R?[cmp:dup1],R?[cmp:dup2]", text.splitlines())
+        self.assertIn("SIG_B|1|R1.2|R2,R?[cmp:dup1],R?[cmp:dup2]", text.splitlines())
 
     def test_every_section_count_matches_the_rows_printed_at_every_budget(self) -> None:
-        """Long names and hundreds of nets: the ladder cuts rows, and the headers say how many are left."""
+        """Long names and hundreds of nets: rows are added by priority, and the headers say how many are left."""
 
         index = _fan_out(300)
         for net in index["nets"]:
             net["name"] = net["name"] + "_" + "x" * 150
         for terminal in index["terminals"]:
             terminal["netName"] = next(n["name"] for n in index["nets"] if n["netUid"] == terminal["netUid"])
-        result = nbr.neighborhood(index, "UBIG", depth=2)
-        saw_boundary_without_nets = False
+        result = nbr.neighborhood(index, "UBIG", depth=2, ranked=True)
+        previous = None
         for budget in (6000, 4000, 2500, 1500, 1000, 600):
             text = neighborhood_text.render(result, COMMIT, budget=budget)
             self.assertLessEqual(len(text.encode("utf-8")) + 80, budget, budget)
@@ -810,26 +866,30 @@ class CompactTextTests(unittest.TestCase):
             self.assertEqual(sections["nets"][1], 900)
             self.assertEqual(sections["parts"][1], 600)
             self.assertTrue(text.endswith(neighborhood_text._MORE))
-            if sections["nets"][0] == 0 and sections.get("boundary", (0, 0, 0))[0] > 0:
-                saw_boundary_without_nets = True
-        self.assertTrue(saw_boundary_without_nets)  # boundary rows outlast the nets
-        # The split across distances is kept while nets are printed.
-        mid = _sections(neighborhood_text.render(result, COMMIT, budget=2500))
-        self.assertGreater(mid["nets"][0], 0)
+            if previous is not None:
+                self.assertLessEqual(sections["nets"][0], previous)  # a smaller budget never prints more
+            previous = sections["nets"][0]
 
-    def test_the_net_split_boundary_rows_and_start_pins_survive_a_big_part(self) -> None:
-        text = neighborhood_text.render(nbr.neighborhood(_fan_out(130), "UBIG", depth=2), COMMIT)
+    def test_the_own_nets_come_first_in_pin_order_and_all_print_when_they_fit(self) -> None:
+        result = nbr.neighborhood(_fan_out(130), "UBIG", depth=2, ranked=True)
+        text = neighborhood_text.render(result, COMMIT)
         lines = text.splitlines()
-        rows = lines[lines.index("nets 24/390") + 2 :]
-        nets = [row.split("|") for row in rows[: 24]]
-        counts = {distance: sum(1 for net in nets if net[1] == distance) for distance in ("0", "1", "2")}
-        self.assertEqual(counts, {"0": 12, "1": 6, "2": 6})
-        self.assertTrue(all(net[3].startswith("UBIG.") for net in nets if net[1] == "0"))
-        self.assertIn("boundary 16/130", lines)
-        self.assertTrue(all(net[2] == "1" for net in nets if net[1] == "2"))
+        header = next(i for i, line in enumerate(lines) if line.startswith("name|d|pins"))
+        rows = [line.split("|") for line in lines[header + 1 :] if line.startswith(("IN", "OUT", "FAR"))]
+        own = [row for row in rows if row[1] == "0"]
+        self.assertEqual(len(own), 130)  # all of the part's own nets: far more than the 12 the capped answer keeps
+        self.assertEqual([row[0] for row in own[:3]], ["IN1", "IN2", "IN3"])  # its pin order
+        self.assertEqual([row[1] for row in rows], sorted(row[1] for row in rows))  # nearest first
+        self.assertIn("more: ", text)  # depth 2 does not fit
+
+    def test_nothing_cut_means_no_more_line_even_for_a_part_with_many_own_nets(self) -> None:
+        result = nbr.neighborhood(_fan_out(40), "UBIG", depth=1, ranked=True)
+        text = neighborhood_text.render(result, COMMIT)
+        self.assertEqual(_sections(text)["nets"], (80, 80, 80))  # the capped answer prints 24
+        self.assertNotIn("more:", text)
 
     def test_the_budget_is_enforced_whatever_the_answer(self) -> None:
-        result = nbr.neighborhood(_fan_out(130), "UBIG", depth=2)
+        result = nbr.neighborhood(_fan_out(130), "UBIG", depth=2, ranked=True)
         full = neighborhood_text.render(result, COMMIT)
         self.assertGreater(len(full.encode("utf-8")) + 80, 900)
         for budget in (500, 700, 900, 6000):
@@ -852,7 +912,7 @@ class CompactTextTests(unittest.TestCase):
             for component in index["components"]:
                 for depth in (1, 2):
                     for exclude in (True, False):
-                        result = nbr.neighborhood(index, component["reference"], depth, exclude)
+                        result = nbr.neighborhood(index, component["reference"], depth, exclude, True)
                         text = f"{invoke.DATA_PREFIX}\n{neighborhood_text.render(result, COMMIT)}"
                         sizes.append(len(text.encode("utf-8")))
         sizes.sort()

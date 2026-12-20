@@ -2,16 +2,27 @@
 
 Follows the MCP result conventions (audit-reports/mcp-token-diet-2026-12-21):
 scalars as ``key: value``, sections with a ``shown/total`` line, a header row and
-``|``-separated rows, pins as ``REF.PIN``, booleans as ``1``/``0``, `` +N`` on a
-cut cell, and one ``more:`` line only when something was cut.
+``|``-separated rows, pins as ``REF.PIN``, `` +N`` on a cut cell, and one ``more:``
+line only when something was cut.
 
 The REST route and the SDK keep the full object; only ``get_neighborhood`` over
-MCP uses this. ``BUDGET`` is a byte cap on the whole text: when the answer is
-larger the renderer steps down a fixed ladder: fewer pins per net, parts,
-floating pins and outside parts first, then fewer nets, then no nets, with
-boundary rows kept longest. The start part's pins come first in every cell and
-the net split across distances survives each net step. Every ``shown/total``
-counts the rows actually printed, so a cut section says how much is missing.
+MCP uses this. The renderer fills ``BUDGET`` bytes by priority instead of cutting
+every section to a fixed row count: rows are added in order of importance until
+the next one would not fit, and every ``shown/total`` counts the rows printed.
+The order, for a hood built with ``ranked=True``:
+
+1. the start part's rails (``power``): each rail, the start part's pins on it,
+   and the two-pin parts on the part's own rail/ground pair (its decoupling);
+2. the start part's own nets (``nets``, in the order of its pins) and its own
+   unconnected pins (``floating``);
+3. its direct neighbours (``parts``, a neighbour on more of the part's nets
+   first), then the neighbours' other nets, a fair share per neighbour;
+4. depth 2, then the neighbours' unconnected pins.
+
+A net row ends with ``out``, the parts outside the neighbourhood on the net
+(empty: every member is inside), so a boundary net is named once. Net names are
+printed as KiCad's netlist spells them (``{slash}`` is ``/``).
+
 A part whose reference is shared prints as ``REF[id]`` in pin and outside cells
 and has an ``id`` column in ``parts`` (the id ``get_component`` accepts).
 """
@@ -21,31 +32,22 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.services.design_query.neighborhood import share_out
+from app.services.design_query import index as design_index
 
 #: Bytes of text, including the untrusted-data prefix line the caller adds.
 BUDGET = 6000
-
-#: One step of the ladder: the most each part of the answer may print. The renderer
-#: tries the steps in order until the text fits ``BUDGET``; later steps print less.
-_Step = tuple[int, int, int, int, int, int, int]
-_LADDER: tuple[_Step, ...] = (
-    # pins/net, parts, floating, outside parts/port, nets, ports, power nets
-    (5, 40, 24, 6, 24, 16, 8),
-    (3, 30, 16, 4, 24, 16, 8),
-    (2, 20, 10, 3, 24, 16, 8),
-    (1, 12, 6, 2, 24, 16, 8),
-    (1, 6, 3, 1, 24, 16, 8),
-    (0, 0, 0, 0, 24, 16, 8),
-    (0, 0, 0, 0, 16, 12, 6),
-    (0, 0, 0, 0, 10, 8, 4),
-    (0, 0, 0, 0, 6, 6, 2),
-    (0, 0, 0, 0, 0, 4, 0),  # nets go before boundary does
-    (0, 0, 0, 0, 0, 0, 0),
-)
-_MORE = "more: get_net(name) / get_component(ref)"
 #: What the data-prefix line the transport adds costs, so the cap holds for the final text.
 _PREFIX_BYTES = 80
+_MORE = "more: get_neighborhood(neighbour) / get_net(name) / get_component(ref)"
+
+#: Cell bounds: pins of other parts beside the start part's own on a net row, the
+#: start part's pins on a rail, passives on a rail, outside parts on a net row and
+#: sheet paths. The start part's own pins on a net are never cut.
+OTHER_PINS = 6
+RAIL_PINS = 6
+RAIL_PASSIVES = 4
+OUTSIDE_PARTS = 4
+SHEETS = 4
 
 
 def _cell(value: Any) -> str:
@@ -53,14 +55,21 @@ def _cell(value: Any) -> str:
     return json.dumps(text, ensure_ascii=False) if ("|" in text or "\n" in text) else text
 
 
-def _cut(items: list[str], shown: int, total: int) -> str:
-    """``a,b,c +N``: the first ``shown`` items and how many more the full list has (``+N`` when none show)."""
+def _item(value: Any) -> str:
+    """A list item: quoted when it holds a separator of its own."""
 
-    text = ",".join(_cell(item) for item in items[:shown])
+    text = str(value)
+    return json.dumps(text, ensure_ascii=False) if ("|" in text or "\n" in text or "," in text) else text
+
+
+def _cut(items: list[str], shown: int, total: int) -> tuple[str, bool]:
+    """``a,b,c +N``: the first ``shown`` items and how many more the full list has; and whether any is cut."""
+
+    text = ",".join(_item(item) for item in items[:shown])
     more = total - min(shown, len(items))
     if more <= 0:
-        return text
-    return f"{text} +{more}" if text else f"+{more}"
+        return text, False
+    return (f"{text} +{more}" if text else f"+{more}"), True
 
 
 def _label(reference: Any, part_id: Any) -> str:
@@ -71,6 +80,140 @@ def _label(reference: Any, part_id: Any) -> str:
 
 def _pin(row: dict[str, Any]) -> str:
     return f"{_label(row['reference'], row.get('id'))}.{row['pin']}"
+
+
+def _name(name: Any) -> str:
+    """A net name the way KiCad's netlist spells it."""
+
+    return design_index.unescape_net_name(str(name))
+
+
+def _row(cells: list[str]) -> str:
+    """A table row; trailing empty cells are dropped."""
+
+    return "|".join(cells).rstrip("|")
+
+
+def _is_start(pin: dict[str, Any], start: dict[str, Any]) -> bool:
+    return pin["reference"] == start["reference"] and pin.get("id") == start.get("id")
+
+
+def _plan(hood: dict[str, Any]) -> list[tuple[str, int]]:
+    """Every row that can be printed, as ``(section, index)``, most important first.
+
+    Each section's rows are a prefix of its list (the hood is already in priority
+    order), so printing the first ``n`` items prints a prefix of every section.
+    """
+
+    start = hood["start"]
+    nets = hood["nets"]
+    floating = hood["floatingPins"]
+    own_floating = [i for i, pin in enumerate(floating) if _is_start(pin, start)]
+    plan: list[tuple[str, int]] = [("power", i) for i in range(len(hood["powerConnections"]))]
+    plan += [("nets", i) for i, net in enumerate(nets) if net["distance"] == 0]
+    plan += [("floating", i) for i in own_floating]
+    parts = hood["parts"]
+    for distance in sorted({part["distance"] for part in parts} | {net["distance"] for net in nets} - {0}):
+        plan += [("parts", i) for i, part in enumerate(parts) if part["distance"] == distance]
+        plan += [("nets", i) for i, net in enumerate(nets) if net["distance"] == distance]
+    plan += [("floating", i) for i in range(len(floating)) if i not in set(own_floating)]
+    return plan
+
+
+def _counts(plan: list[tuple[str, int]], n: int) -> dict[str, int]:
+    counts = {"power": 0, "nets": 0, "parts": 0, "floating": 0}
+    for section, _index in plan[:n]:
+        counts[section] += 1
+    return counts
+
+
+def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int]) -> str:
+    """The text with ``counts[section]`` rows of each section. Every ``shown/total`` counts the rows printed."""
+
+    totals = hood["totals"]
+    cut = False
+    lines: list[str] = []
+    start = hood["start"]
+    lines.append(f"start: {_cell(_label(start['reference'], start.get('id')))}" + (f" {_cell(start['value'])}" if start["value"] else ""))
+    if start["footprint"]:
+        lines.append(f"footprint: {_cell(start['footprint'])}")
+    sheets = start.get("sheets") or ([start["sheet"]] if start.get("sheet") else [])
+    if sheets:
+        text, was_cut = _cut(sheets, SHEETS, len(sheets))
+        lines.append(f"sheet: {text}")
+        cut = cut or was_cut
+    if hood["depth"] != 1:
+        lines.append(f"depth: {hood['depth']}")
+    if not hood["excludePowerNets"]:
+        lines.append("power_nets: walked")
+    if commit:
+        lines.append(f"rev: {commit}")
+
+    # Rails: the start part's pins and the passives on the rail.
+    rails = hood["powerConnections"][: counts["power"]]
+    with_passives = any(rail.get("passiveCount") for rail in rails)
+    rail_rows = []
+    for rail in rails:
+        pins, pins_cut = _cut([_pin(pin) for pin in rail["pins"]], RAIL_PINS, rail["pinCount"])
+        cells = [_cell(_name(rail["net"])), pins]
+        cut = cut or pins_cut
+        if with_passives:
+            listed = [f"{_label(p['reference'], p.get('id'))} {p['value']}".strip() for p in rail.get("passives") or []]
+            passives, passives_cut = _cut(listed, RAIL_PASSIVES, rail.get("passiveCount") or 0)
+            cells.append(passives)
+            cut = cut or passives_cut
+        rail_rows.append(_row(cells))
+    lines += _section("power", len(rails), totals["powerNets"], "rail|pins" + ("|passives" if with_passives else ""), rail_rows)
+    cut = cut or len(rails) < totals["powerNets"]
+
+    # Nets: the start part's own pins first in each cell, then the others; ``out`` names the
+    # parts outside the neighbourhood on the net.
+    nets = hood["nets"][: counts["nets"]]
+    ports = {_name(port["net"]): port for port in hood["boundaryPorts"]}
+    walked = any(net["power"] for net in nets)
+    with_out = any(net["boundary"] for net in nets)
+    net_rows = []
+    for net in nets:
+        listed = [_pin(pin) for pin in net["pins"]]
+        own = sum(1 for pin in net["pins"] if _is_start(pin, start))
+        cells = [_cell(_name(net["name"])), str(net["distance"])]
+        if walked:
+            cells.append("1" if net["power"] else "0")
+        pins, pins_cut = _cut(listed, own + OTHER_PINS, net["pinCount"])
+        cells.append(pins)
+        cut = cut or pins_cut
+        if with_out:
+            port = ports.get(_name(net["name"]))
+            if port is not None:
+                out, out_cut = _cut(port["outsideParts"], OUTSIDE_PARTS, port["outsidePartCount"])
+                cells.append(out)
+                cut = cut or out_cut
+            elif net["boundary"]:
+                cells.append("*")  # reaches outside; the hood carries no port row for it
+        net_rows.append(_row(cells))
+    header = "name|d|" + ("p|" if walked else "") + "pins" + ("|out" if with_out else "")
+    lines += _section("nets", len(nets), totals["nets"], header, net_rows)
+    cut = cut or len(nets) < totals["nets"]
+
+    parts = hood["parts"][: counts["parts"]]
+    ids = any(p.get("id") for p in parts)
+    part_rows = [
+        _row([_cell(p["reference"]), _cell(p["value"]), str(p["distance"]), *([_cell(p.get("id") or "")] if ids else [])])
+        for p in parts
+    ]
+    lines += _section("parts", len(parts), totals["parts"], "ref|value|d" + ("|id" if ids else ""), part_rows)
+    cut = cut or len(parts) < totals["parts"]
+
+    floating = hood["floatingPins"][: counts["floating"]]
+    lines += _section(
+        "floating", len(floating), totals["floatingPins"], "pins",
+        [",".join(_cell(_pin(pin)) for pin in floating)] if floating else [],
+    )
+    cut = cut or len(floating) < totals["floatingPins"]
+
+    if cut:
+        lines.append(_MORE)
+    return "\n".join(lines)
 
 
 def _section(title: str, shown: int, total: int, header: str, rows: list[str]) -> list[str]:
@@ -85,92 +228,39 @@ def _section(title: str, shown: int, total: int, header: str, rows: list[str]) -
     return lines
 
 
-def _render(hood: dict[str, Any], commit: str | None, step: _Step) -> str:
-    """The text for one ladder step. Every ``shown/total`` counts the rows actually printed."""
-
-    pins_per_net, max_parts, max_floating, max_outside, max_nets, max_ports, max_power = step
-    totals = hood["totals"]
-    cut = bool(hood["truncated"])
-    lines: list[str] = []
-    start = hood["start"]
-    lines.append(f"start: {_cell(_label(start['reference'], start.get('id')))}" + (f" {_cell(start['value'])}" if start["value"] else ""))
-    if start["footprint"]:
-        lines.append(f"footprint: {_cell(start['footprint'])}")
-    if start.get("sheet"):
-        lines.append(f"sheet: {_cell(start['sheet'])}")
-    if hood["depth"] != 1:
-        lines.append(f"depth: {hood['depth']}")
-    if not hood["excludePowerNets"]:
-        lines.append("power_nets: walked")
-    if commit:
-        lines.append(f"rev: {commit}")
-
-    parts = hood["parts"][:max_parts]
-    ids = any(p.get("id") for p in parts)
-    part_rows = [
-        f"{_cell(p['reference'])}|{_cell(p['value'])}|{p['distance']}" + (f"|{_cell(p.get('id') or '')}" if ids else "")
-        for p in parts
-    ]
-    lines += _section("parts", len(parts), totals["parts"], "ref|value|d" + ("|id" if ids else ""), part_rows)
-    cut = cut or len(parts) < totals["parts"]
-
-    nets = hood["nets"] if max_nets >= len(hood["nets"]) else share_out(hood["nets"], max_nets)
-    walked = any(net["power"] for net in nets)
-    net_rows = []
-    for net in nets:
-        pins = [_pin(pin) for pin in net["pins"]]
-        cells = [_cell(net["name"]), str(net["distance"]), "1" if net["boundary"] else "0"]
-        if walked:
-            cells.append("1" if net["power"] else "0")
-        cells.append(_cut(pins, pins_per_net, net["pinCount"]))
-        net_rows.append("|".join(cells))
-        cut = cut or net["pinCount"] > min(pins_per_net, len(pins))
-    lines += _section("nets", len(nets), totals["nets"], "name|d|b|" + ("p|" if walked else "") + "pins", net_rows)
-    cut = cut or len(nets) < totals["nets"]
-
-    ports = hood["boundaryPorts"][:max_ports]
-    port_rows = []
-    for port in ports:
-        port_rows.append(f"{_cell(port['net'])}|{_cut(port['outsideParts'], max_outside, port['outsidePartCount'])}")
-        cut = cut or port["outsidePartCount"] > min(max_outside, len(port["outsideParts"]))
-    lines += _section("boundary", len(ports), totals["boundaryNets"], "net|outside", port_rows)
-    cut = cut or len(ports) < totals["boundaryNets"]
-
-    power = hood["powerConnections"][:max_power]
-    power_rows = []
-    for row in power:
-        shown = max(1, pins_per_net)
-        pins = [_pin(pin) for pin in row["pins"]]
-        power_rows.append(f"{_cell(row['net'])}|{_cut(pins, shown, row['pinCount'])}")
-        cut = cut or row["pinCount"] > min(shown, len(pins))
-    lines += _section("power", len(power), totals["powerNets"], "net|pins", power_rows)
-    cut = cut or len(power) < totals["powerNets"]
-
-    floating = hood["floatingPins"][:max_floating]
-    lines += _section(
-        "floating", len(floating), totals["floatingPins"], "pins",
-        [",".join(_cell(_pin(pin)) for pin in floating)] if floating else [],
-    )
-    cut = cut or len(floating) < totals["floatingPins"]
-
-    if cut:
-        lines.append(_MORE)
-    return "\n".join(lines)
-
-
 def render(hood: dict[str, Any], commit: str | None = None, budget: int = BUDGET) -> str:
-    """The neighbourhood as compact text of at most ``budget`` bytes (prefix line included)."""
+    """The neighbourhood as compact text of at most ``budget`` bytes (prefix line included).
 
-    text = ""
-    for step in _LADDER:
-        text = _render(hood, commit, step)
-        if len(text.encode("utf-8")) + _PREFIX_BYTES <= budget:
-            return text
+    Prints the longest prefix of the priority order that fits. Size grows with the
+    prefix (a row never makes the text shorter), so the longest is found by bisection.
+    """
+
+    plan = _plan(hood)
+
+    def text_of(n: int) -> str:
+        return _render(hood, commit, _counts(plan, n))
+
+    def fits(text: str) -> bool:
+        return len(text.encode("utf-8")) + _PREFIX_BYTES <= budget
+
+    everything = text_of(len(plan))
+    if fits(everything):
+        return everything  # nothing cut: no ``more:`` line, which the shorter prefixes carry
+    low, high = 0, len(plan) - 1
+    best = text_of(0)
+    if fits(best):
+        while low < high:
+            middle = (low + high + 1) // 2
+            if fits(text_of(middle)):
+                low = middle
+            else:
+                high = middle - 1
+        return text_of(low)
     # Only a start part or sheet name of absurd length gets here: whole lines, ``more:`` last.
     room = budget - _PREFIX_BYTES - len(_MORE) - 1
     kept: list[str] = []
     used = 0
-    for line in text.splitlines():
+    for line in best.splitlines():
         if line == _MORE:
             continue
         size = len(line.encode("utf-8")) + 1

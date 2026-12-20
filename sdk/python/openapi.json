@@ -11761,6 +11761,14 @@
             "description": "The start part's sheet instance path (names form); not set on other parts.",
             "title": "Sheet"
           },
+          "sheets": {
+            "description": "Every sheet instance path the start part's symbol is drawn on (a multi-unit part spans several); not set on other parts.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
           "value": {
             "default": "",
             "title": "Value",
@@ -12023,6 +12031,12 @@
           "reference": {
             "title": "Reference",
             "type": "string"
+          },
+          "value": {
+            "default": "",
+            "description": "The value of the part the pin belongs to.",
+            "title": "Value",
+            "type": "string"
           }
         },
         "required": [
@@ -12110,6 +12124,20 @@
             "title": "Netclass",
             "type": "string"
           },
+          "passiveCount": {
+            "default": 0,
+            "description": "Two-pin parts on this rail whose other pin is on another of the start part's own rails (its decoupling and bulk capacitors). Each part is counted once, under the rail of the pair with fewer pins.",
+            "title": "Passivecount",
+            "type": "integer"
+          },
+          "passives": {
+            "description": "The first few: same sheet as the start part first, then reference order.",
+            "items": {
+              "$ref": "#/components/schemas/DesignRailPassive"
+            },
+            "title": "Passives",
+            "type": "array"
+          },
           "pinCount": {
             "description": "The start part's pins on the net; pins lists the first few.",
             "title": "Pincount",
@@ -12138,6 +12166,36 @@
           "pinCount"
         ],
         "title": "DesignPowerConnection",
+        "type": "object"
+      },
+      "DesignRailPassive": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is not unique, as in the parts rows.",
+            "title": "Id"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "DesignRailPassive",
         "type": "object"
       },
       "DesignRevisionOut": {
@@ -55670,6 +55728,18 @@
             }
           },
           {
+            "description": "Rows in priority order (the start part's nets, then its neighbours', then depth 2; a neighbour lists a bounded share of its other nets) up to a pool of 300 a list, instead of the capped lists. For a client that fills its own size budget; totals stay exact.",
+            "in": "query",
+            "name": "ranked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Rows in priority order (the start part's nets, then its neighbours', then depth 2; a neighbour lists a bounded share of its other nets) up to a pool of 300 a list, instead of the capped lists. For a client that fills its own size budget; totals stay exact.",
+              "title": "Ranked",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "revision",
             "required": false,
@@ -55791,7 +55861,7 @@
     },
     "/api/v1/projects/{project_id}/design/nets/{name}": {
       "get": {
-        "description": "One net's pins and connected components (net names may contain ``/``).",
+        "description": "One net's pins (with part values) and connected components. Net names may contain ``/``;\na name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``).",
         "operationId": "get_design_net",
         "parameters": [
           {

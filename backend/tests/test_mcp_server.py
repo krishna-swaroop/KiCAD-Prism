@@ -645,20 +645,20 @@ class McpServerTests(unittest.TestCase):
         self.assertIn("tab=sch", symbol["link"])
         self.assertIn("sel=U2", symbol["link"])
 
+        # get_net is a compact tool: one text block, the viewer link as its last line, no uri.
         net = registry.present(
             registry.tool_named("get_net"),
             {"project_id": "project/one", "net": "Power/+12V"},
-            {"structuredContent": {"revision": {"commit": COMMIT}, "net": {"name": "Power/+12V"}}},
-        )["structuredContent"]
-        self.assertEqual(
-            net["uri"], f"prism://project/project%2Fone/rev/{COMMIT}/net/Power%2F%2B12V"
+            {"structuredContent": {"revision": {"commit": COMMIT}, "net": {"name": "Power/+12V", "pins": []}}},
         )
-        self.assertEqual(net["net"]["uri"], net["uri"])
+        self.assertNotIn("structuredContent", net)
+        lines = net["content"][0]["text"].splitlines()
         self.assertEqual(
-            net["link"],
-            f"{BASE}/project/project%2Fone?section=visualizers&tab=pcb"
+            lines[-1],
+            f"link: {BASE}/project/project%2Fone?section=visualizers&tab=pcb"
             f"&commit={COMMIT}&nets=Power%252F%252B12V",
         )
+        self.assertIn("net: Power/+12V", lines)
 
         bom = registry.present(
             registry.tool_named("get_bom"),
