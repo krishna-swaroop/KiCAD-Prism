@@ -13,7 +13,6 @@ entry, and the download is streamed from disk by Nginx (``accel_file_response``)
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,8 +20,6 @@ from app.core.config import settings
 from app.services.catalog import embedded_model_copies, placement_payloads as payloads
 from app.services.catalog.kicad_embedded_files import EMBED_MAX_RAW_MODEL_BYTES
 from app.services.disk_file_cache import DiskFileCache
-
-logger = logging.getLogger(__name__)
 
 #: Bump when a rewrite changes its output without a new release; releases rename every key anyway.
 CACHE_VERSION = "placement.a1"
@@ -141,7 +138,8 @@ def materialize_placement_asset(
         try:
             meta = {name: built[name] for name in _META_KEYS if name in built}
             published = _cache.put(key, built["payload"], meta)
-        except OSError:
-            logger.warning("Could not publish placement payload %s to the cache", asset.get("id"), exc_info=True)
+        except OSError as error:
+            # A read-only or full disk: answer from what was built.
+            _cache.publish_failed(error)
             return built
     return {**built, "payload_path": str(published.path)}

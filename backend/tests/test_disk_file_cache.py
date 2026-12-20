@@ -165,6 +165,17 @@ class PlacementCacheTests(_Rooted):
         self.run_asset(1)
         self.assertEqual(self.calls, ["f", "f", "f"])
 
+    def test_an_unwritable_cache_serves_the_built_asset_and_logs_once(self) -> None:
+        placement_cache._cache._unwritable_logged = False
+        with mock.patch.object(DiskFileCache, "put", side_effect=OSError(28, "No space left on device")), \
+                self.assertLogs("app.services.disk_file_cache", "WARNING") as logged:
+            first = self.run_asset(0, {"id": "c", "revision_id": "r1"})
+            second = self.run_asset(0, {"id": "c", "revision_id": "r1"})
+        self.assertEqual(self.calls, ["s", "s"])
+        self.assertEqual(first["payload"], b"s:r1:True")
+        self.assertNotIn("payload_path", second)
+        self.assertEqual(len(logged.records), 1)
+
     def test_models_are_never_cached(self) -> None:
         self.run_asset(2)
         self.run_asset(2)

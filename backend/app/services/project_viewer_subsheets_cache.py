@@ -39,7 +39,8 @@ def gzipped_subsheets(
     tree; the project id and the commit as asked are in the key because the body
     carries per-file URLs made of both. A body is published only when every sheet
     carries its text: one the bundle could not give, or one past the size cap,
-    leaves the answer to be built again, and then ``files`` holds it unpublished.
+    leaves the answer to be built again, and then ``files`` holds it unpublished,
+    as it does when the disk cannot be written.
     Both are ``None`` when ``build`` finds no schematic.
     """
 
@@ -57,7 +58,12 @@ def gzipped_subsheets(
             return None, None
         if not all("content" in item for item in files):
             return None, files
-        return _cache.put(key, _gzip_json({"files": files})).path, None
+        try:
+            return _cache.put(key, _gzip_json({"files": files})).path, None
+        except OSError as error:
+            # A read-only or full disk: answer from what was built.
+            _cache.publish_failed(error)
+            return None, files
 
 
 def _gzip_json(payload: Any) -> bytes:

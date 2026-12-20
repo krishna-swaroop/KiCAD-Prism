@@ -494,6 +494,22 @@ class ViewerSourceBundleTests(_BundleFixture):
         self.assertNotIn("content", files[0])
         self.assertFalse((root / ".kicad-prism" / "viewer-subsheets").exists())
 
+    def test_subsheets_are_served_built_when_the_cache_cannot_be_written(self) -> None:
+        from app.services.disk_file_cache import DiskFileCache
+        from app.services import project_viewer_subsheets_cache as cache
+
+        root = self.tmp / "projects"
+        cache._cache._unwritable_logged = False
+        with mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)), \
+                mock.patch.object(DiskFileCache, "put", side_effect=OSError(30, "Read-only file system")), \
+                self.assertLogs("app.services.disk_file_cache", "WARNING") as logged:
+            first = self._gzip_subsheets()
+            second = self._gzip_subsheets()
+        for response in (first, second):
+            document = subsheet_document(response)
+            self.assertEqual(document["files"][0]["content"], POWER_CONTENT)
+        self.assertEqual(len(logged.records), 1, "the failure is logged once, not per request")
+
     def test_a_cached_subsheets_body_is_named_by_its_commit_and_project(self) -> None:
         from app.services import project_viewer_subsheets_cache as cache
 

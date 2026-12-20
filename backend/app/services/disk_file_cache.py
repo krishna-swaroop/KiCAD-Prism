@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -24,6 +25,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 #: Writes and renames left by a process that died are removed after this long.
 _STAGING_STALE_SECONDS = 600.0
@@ -49,6 +52,7 @@ class DiskFileCache:
         self._max_bytes = max_bytes
         self._suffix = suffix
         self._prune_lock = threading.Lock()
+        self._unwritable_logged = False
 
     @property
     def root(self) -> Path:
@@ -96,6 +100,21 @@ class DiskFileCache:
             staged_meta.unlink(missing_ok=True)
         self.prune(keep=path)
         return CacheEntry(path, values)
+
+    def publish_failed(self, error: OSError) -> None:
+        """Note that the cache cannot be written (read-only or full disk), once; callers serve what they built.
+
+        Nothing is retried or disabled: the next request tries again, and a
+        cache that works again is used again.
+        """
+
+        if self._unwritable_logged:
+            return
+        self._unwritable_logged = True
+        logger.warning(
+            "The %s cache under %s cannot be written (%s); answers are served uncached.",
+            self._name, self.root, error,
+        )
 
     def building(self, key: str) -> threading.Lock:
         """The lock to hold while building ``key``, so concurrent requests build it once.
