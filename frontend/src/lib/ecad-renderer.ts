@@ -1,4 +1,5 @@
 import { ECAD_RENDERER_URL } from "@/lib/ecad-renderer-build";
+import { registerModuleCacheReset } from "@/lib/module-caches";
 
 /**
  * Loading side of the live symbol/footprint previews: the renderer bundle and
@@ -114,10 +115,16 @@ export interface AssetTextRequest {
 
 /**
  * Asset bytes are immutable -- editing one produces a new asset row -- so a
- * body is cached for the tab's lifetime and shared by every surface showing
- * the same part. The cache is keyed by auth scope and URL, not URL alone.
+ * body is cached and shared by every surface showing the same part. Bounded by
+ * LRU entry count so long catalog browsing sessions do not grow memory
+ * without bound, and cleared on sign-out via `registerModuleCacheReset`.
  */
+export const ASSET_TEXT_CACHE_MAX_ENTRIES = 200;
 const assetText = new Map<string, Promise<string>>();
+
+registerModuleCacheReset(() => {
+  assetText.clear();
+});
 
 export class AssetTextHttpError extends Error {
   constructor(readonly status: number) {
@@ -131,20 +138,31 @@ export function loadAssetText(
   request: AssetTextRequest = {},
 ): Promise<string> {
   const key = `${request.authScope ?? ""}\n${url}`;
-  let pending = assetText.get(key);
-  if (!pending) {
-    pending = fetch(url, {
-      credentials: request.credentials ?? "same-origin",
-      headers: request.headers,
-    }).then((response) => {
-      if (!response.ok) {
-        throw new AssetTextHttpError(response.status);
-      }
-      return response.text();
-    });
-    // A failed request must not be remembered as the answer.
-    pending.catch(() => assetText.delete(key));
-    assetText.set(key, pending);
+  const existing = assetText.get(key);
+  if (existing) {
+    // Refresh recency for LRU eviction.
+    assetText.delete(key);
+    assetText.set(key, existing);
+    return existing;
+  }
+  const pending = fetch(url, {
+    credentials: request.credentials ?? "same-origin",
+    headers: request.headers,
+  }).then((response) => {
+    if (!response.ok) {
+      throw new AssetTextHttpError(response.status);
+    }
+    return response.text();
+  });
+  // A failed request must not be remembered as the answer.
+  pending.catch(() => {
+    if (assetText.get(key) === pending) assetText.delete(key);
+  });
+  assetText.set(key, pending);
+  while (assetText.size > ASSET_TEXT_CACHE_MAX_ENTRIES) {
+    const oldest = assetText.keys().next().value;
+    if (oldest === undefined) break;
+    assetText.delete(oldest);
   }
   return pending;
 }

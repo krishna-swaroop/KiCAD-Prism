@@ -33,7 +33,10 @@ import { BranchSelect, type ProjectBranch } from "./project-detail/branch-select
 import { ProjectActionsMenu } from "./project-detail/project-actions-menu";
 import { ProjectMobileNav, ProjectSidebar, projectNavItems } from "./project-detail/project-nav";
 import { RevisionBanner } from "./project-detail/revision-banner";
-import { WorkflowsPanel } from "./project-detail/workflows-panel";
+
+const WorkflowsPanel = lazy(() =>
+    import("./project-detail/workflows-panel").then((module) => ({ default: module.WorkflowsPanel }))
+);
 
 const AssetsPortal = lazy(() =>
     import("@/components/assets-portal").then((module) => ({ default: module.AssetsPortal }))
@@ -306,6 +309,12 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
             setLoading(false);
             return;
         }
+        // Without a pinned commit in the URL, wait for the branch listing to
+        // settle so the initial overview is fetched once for the resolved
+        // branch head instead of once bare and a second time with ?commit=.
+        if (!currentCommit && branchesLoading) {
+            return;
+        }
 
         const controller = new AbortController();
         let cancelled = false;
@@ -347,7 +356,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
             cancelled = true;
             controller.abort();
         };
-    }, [projectId, activeCommit, refreshKey]);
+    }, [projectId, activeCommit, branchesLoading, currentCommit, refreshKey]);
 
     // Calculate commits behind when viewing specific commit
     useEffect(() => {
@@ -652,6 +661,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                                         projectId={projectId!}
                                         canMutate={canMutateProject}
                                         userRole={user?.role}
+                                        active={activeSection === "release-studio"}
                                     />
                                 </Suspense>
                             </ErrorBoundary>
@@ -684,7 +694,9 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                             active={activeSection === "workflows"}
                         >
                             <ErrorBoundary label="the workflows panel" resetKeys={[projectId]}>
-                                <WorkflowsPanel projectId={projectId!} user={user} canRun={canMutateProject} />
+                                <Suspense fallback={<div className="text-sm text-muted-foreground">Loading workflows...</div>}>
+                                    <WorkflowsPanel projectId={projectId!} user={user} canRun={canMutateProject} />
+                                </Suspense>
                             </ErrorBoundary>
                         </ProjectSectionPanel>
                     )}

@@ -21,7 +21,8 @@ export function formatLength(mm: number, units: EcadMeasureUnits): string {
  * change event, so Cmd/Ctrl+Shift+M and the rail button always agree.
  */
 export function useMeasureMode(viewer: EcadViewer | null) {
-    const { measureMode: on, measureAvailable: available } = useEcadViewer(viewer);
+    const on = useEcadViewer(viewer, (state) => state.measureMode);
+    const available = useEcadViewer(viewer, (state) => state.measureAvailable);
     const toggle = useCallback(() => viewer?.setMeasureMode(!on), [on, viewer]);
     return { on, toggle, available };
 }
@@ -100,7 +101,7 @@ function Reading({ label, value }: { label: string; value: string }) {
  */
 export function MeasureReadout({ viewer }: { viewer: EcadViewer | null }) {
     const { on } = useMeasureMode(viewer);
-    const state = useEcadViewer(viewer).measureState;
+    const state = useEcadViewer(viewer, (snapshot) => snapshot.measureState);
     const [units, setUnits] = useMeasureUnits(viewer);
     if (!on) return null;
     const measurement = state?.measurement ?? null;

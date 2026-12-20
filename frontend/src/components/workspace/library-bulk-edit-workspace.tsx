@@ -299,6 +299,7 @@ const METADATA_GRID_KEY = ["catalog", "metadata-grid"] as const;
 const NO_COMPONENTS: CatalogComponent[] = [];
 
 interface MetadataGridQuery {
+  enabled: boolean;
   page: number;
   sortBy: string;
   sortDir: string;
@@ -315,7 +316,7 @@ interface MetadataGridQuery {
  * server state. A new combination keeps the previous rows on screen (dimmed
  * by `loading`) until it answers; a failed read is a toast.
  */
-function useMetadataGrid({ page, sortBy, sortDir, fields, query, workflow, availability, validation, category }: MetadataGridQuery) {
+function useMetadataGrid({ enabled, page, sortBy, sortDir, fields, query, workflow, availability, validation, category }: MetadataGridQuery) {
   const gridParams = useMemo(() => {
     const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE), sort_by: sortBy, sort_dir: sortDir });
     fields.forEach((fieldKey) => params.append("field", fieldKey));
@@ -327,7 +328,7 @@ function useMetadataGrid({ page, sortBy, sortDir, fields, query, workflow, avail
     return params.toString();
   }, [availability, category, fields, page, query, sortBy, sortDir, validation, workflow]);
   const grid = useServerState(
-    [...METADATA_GRID_KEY, gridParams],
+    enabled ? [...METADATA_GRID_KEY, gridParams] : null,
     (signal) => getMetadataGrid(new URLSearchParams(gridParams), signal),
     { keepPrevious: true, onError: (error) => toast.error(error.message || "Failed to load metadata grid") },
   );
@@ -335,7 +336,7 @@ function useMetadataGrid({ page, sortBy, sortDir, fields, query, workflow, avail
     items: grid.data?.items ?? NO_COMPONENTS,
     pages: grid.data?.pages ?? 1,
     total: grid.data?.total ?? 0,
-    loading: grid.loading || grid.fetching,
+    loading: !enabled || grid.loading || grid.fetching,
     refresh: grid.refresh,
   };
 }
@@ -372,8 +373,16 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
   const [editingField, setEditingField] = useState<CatalogMetadataField | null>(null);
   const [activeCell, setActiveCell] = useState<{ row: number; column: number } | null>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
-  const preferencesLoaded = useRef(false);
-  const gridViewport = useVirtualViewport();
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const [preferencesDirtyVersion, setPreferencesDirtyVersion] = useState(0);
+  const updatePreferences = useCallback(
+    (updater: (current: CatalogMetadataGridPreferences) => CatalogMetadataGridPreferences) => {
+      setPreferences(updater);
+      setPreferencesDirtyVersion((version) => version + 1);
+    },
+    [],
+  );
+  const gridViewport = useVirtualViewport({ rowHeight: GRID_ROW_HEIGHT });
   // Undo/redo keys act only while focus is inside the grid's scroll area.
   const gridScopeRef = useRef<HTMLDivElement | null>(null);
   const { viewportRef } = gridViewport;
@@ -412,23 +421,27 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
         order: layout.order?.length ? [...layout.order.filter((key) => activeKeySet.has(key)), ...activeKeys.filter((key) => !layoutOrderSet.has(key))] : activeKeys,
         widths: layout.widths || {}, pinned: layout.pinned || [],
       });
-      preferencesLoaded.current = true;
-    } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to load metadata fields"); }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load metadata fields");
+    } finally {
+      setPreferencesReady(true);
+    }
   }, []);
 
   useEffect(() => { void loadFieldsAndPreferences(); }, [loadFieldsAndPreferences]);
 
   const { items, pages, total, loading, refresh: refreshGrid } = useMetadataGrid({
+    enabled: preferencesReady,
     page, sortBy, sortDir, fields: preferences.visible, query: debouncedQuery, workflow, availability, validation, category,
   });
 
   useEffect(() => {
-    if (!preferencesLoaded.current) return;
+    if (!preferencesReady || preferencesDirtyVersion === 0) return;
     const timer = window.setTimeout(() => {
       void saveMetadataGridPreferences(preferences).catch(() => undefined);
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [preferences]);
+  }, [preferences, preferencesDirtyVersion, preferencesReady]);
 
   const activeFields = useMemo(() => fields.filter((field) => !field.archived), [fields]);
   const orderedFields = useMemo(() => {
@@ -479,14 +492,14 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
   };
 
   const resizeColumn = (key: string, startX: number, startWidth: number) => {
-    const move = (event: PointerEvent) => setPreferences((current) => ({ ...current, widths: { ...current.widths, [key]: Math.max(80, Math.min(600, startWidth + event.clientX - startX)) } }));
+    const move = (event: PointerEvent) => updatePreferences((current) => ({ ...current, widths: { ...current.widths, [key]: Math.max(80, Math.min(600, startWidth + event.clientX - startX)) } }));
     const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", stop);
   };
 
-  const toggleField = (key: string) => setPreferences((current) => ({ ...current, visible: current.visible.includes(key) ? current.visible.filter((item) => item !== key) : [...current.visible, key] }));
-  const togglePinned = (key: string) => setPreferences((current) => ({ ...current, pinned: current.pinned.includes(key) ? current.pinned.filter((item) => item !== key) : [...current.pinned, key] }));
-  const moveField = (key: string, delta: number) => setPreferences((current) => {
+  const toggleField = (key: string) => updatePreferences((current) => ({ ...current, visible: current.visible.includes(key) ? current.visible.filter((item) => item !== key) : [...current.visible, key] }));
+  const togglePinned = (key: string) => updatePreferences((current) => ({ ...current, pinned: current.pinned.includes(key) ? current.pinned.filter((item) => item !== key) : [...current.pinned, key] }));
+  const moveField = (key: string, delta: number) => updatePreferences((current) => {
     const order = [...current.order]; const index = order.indexOf(key); const target = index + delta;
     if (index < 0 || target < 0 || target >= order.length) return current;
     [order[index], order[target]] = [order[target], order[index]]; return { ...current, order };
@@ -598,7 +611,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
       {panelOpen ? <aside className="flex w-72 shrink-0 flex-col border-r bg-card">
         <div className="space-y-2 border-b p-3"><div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Fields</p>{isAdmin ? <Button size="icon-sm" variant="ghost" aria-label="Add custom field" onClick={() => { setEditingField(null); setFieldDialogOpen(true); }}><Plus className="h-4 w-4" /></Button> : null}</div><Input value={fieldQuery} onChange={(event) => setFieldQuery(event.target.value)} placeholder="Find a field" className="h-8" /><label className="flex items-center gap-2 text-xs text-muted-foreground"><Checkbox checked={showArchived} onCheckedChange={(checked) => setShowArchived(checked === true)} />Show archived fields</label></div>
         <ScrollArea className="min-h-0 flex-1"><div>
-          {groupedFieldList.map((section) => <section key={section.group}><div className="sticky top-0 z-10 border-y bg-muted px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{section.group}</div><div className="divide-y">{section.items.map((field) => <div key={field.id} className={cn("group flex h-8 items-center gap-1 px-2", field.archived && "opacity-60")} draggable={!field.archived} onDragStart={(event) => event.dataTransfer.setData("text/plain", field.key)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { const dragged = event.dataTransfer.getData("text/plain"); const from = preferences.order.indexOf(dragged); const to = preferences.order.indexOf(field.key); if (from >= 0 && to >= 0) setPreferences((current) => { const order = [...current.order]; order.splice(to, 0, order.splice(from, 1)[0]); return { ...current, order }; }); }}>
+          {groupedFieldList.map((section) => <section key={section.group}><div className="sticky top-0 z-10 border-y bg-muted px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{section.group}</div><div className="divide-y">{section.items.map((field) => <div key={field.id} className={cn("group flex h-8 items-center gap-1 px-2", field.archived && "opacity-60")} draggable={!field.archived} onDragStart={(event) => event.dataTransfer.setData("text/plain", field.key)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { const dragged = event.dataTransfer.getData("text/plain"); const from = preferences.order.indexOf(dragged); const to = preferences.order.indexOf(field.key); if (from >= 0 && to >= 0) updatePreferences((current) => { const order = [...current.order]; order.splice(to, 0, order.splice(from, 1)[0]); return { ...current, order }; }); }}>
             <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <button className="p-1 text-muted-foreground hover:text-foreground" aria-label={`${visibleFieldKeySet.has(field.key) ? "Hide" : "Show"} ${field.label}`} disabled={field.archived} onClick={() => toggleField(field.key)}>{visibleFieldKeySet.has(field.key) && !field.archived ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}</button>
             <p className="min-w-0 flex-1 truncate text-xs font-medium" title={`${field.type} · ${field.key}`}>{field.label}{field.unit ? ` (${field.unit})` : ""}</p>
@@ -607,7 +620,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
             {isAdmin && !field.built_in ? <><Button size="icon-xs" variant="ghost" aria-label={`Edit ${field.label}`} onClick={() => { setEditingField(field); setFieldDialogOpen(true); }}><Pencil className="h-3 w-3" /></Button><Button size="icon-xs" variant="ghost" aria-label={`${field.archived ? "Restore" : "Archive"} ${field.label}`} onClick={() => fieldArchiveTarget.request(field)}>{field.archived ? <RotateCcw className="h-3 w-3" /> : <Archive className="h-3 w-3" />}</Button></> : null}
           </div>)}</div></section>)}
         </div></ScrollArea>
-        <div className="border-t p-2"><Button className="w-full" size="sm" variant="ghost" onClick={() => setPreferences((current) => ({ ...current, visible: activeFields.map((field) => field.key), order: activeFields.map((field) => field.key), widths: {}, pinned: [] }))}><RotateCcw className="h-3.5 w-3.5" /> Reset layout</Button></div>
+        <div className="border-t p-2"><Button className="w-full" size="sm" variant="ghost" onClick={() => updatePreferences((current) => ({ ...current, visible: activeFields.map((field) => field.key), order: activeFields.map((field) => field.key), widths: {}, pinned: [] }))}><RotateCcw className="h-3.5 w-3.5" /> Reset layout</Button></div>
       </aside> : null}
 
       <main className="flex min-w-0 flex-1 flex-col">

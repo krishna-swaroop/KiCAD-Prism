@@ -4,9 +4,10 @@ import { PrismInsetScene3D } from "@/lib/inset-scene-3d";
 import { WebGpu3dTab } from "./webgpu-3d-tab";
 
 const fetchJson = vi.fn();
+const fetchApi = vi.fn();
 vi.mock("@/lib/api", () => ({
     fetchJson: (...args: unknown[]) => fetchJson(...args),
-    fetchApi: vi.fn(),
+    fetchApi: (...args: unknown[]) => fetchApi(...args),
     readApiError: vi.fn(),
 }));
 
@@ -21,12 +22,16 @@ const status = (overrides: Record<string, unknown>) => ({
     ...overrides,
 });
 
-const renderTab = (scene?: PrismInsetScene3D, user: { role: string } | null = null) =>
+const renderTab = (
+    scene?: PrismInsetScene3D,
+    user: { role: string } | null = null,
+    active = false,
+) =>
     render(
         <WebGpu3dTab
             projectId="p1"
             user={user as never}
-            active={false}
+            active={active}
             workspace="pcb"
             selection={null}
             onSelection={() => {}}
@@ -60,7 +65,10 @@ describe("WebGpu3dTab as the 3D view of PCB insets (IN-61)", () => {
 });
 
 describe("WebGpu3dTab while the design bundle builds (V2a)", () => {
-    beforeEach(() => fetchJson.mockReset());
+    beforeEach(() => {
+        fetchJson.mockReset();
+        fetchApi.mockReset();
+    });
 
     it("asks again while the bundle builds and shows the board once stored", async () => {
         const building = status({
@@ -78,9 +86,11 @@ describe("WebGpu3dTab while the design bundle builds (V2a)", () => {
         fetchJson.mockResolvedValueOnce(building).mockResolvedValue(ready);
         vi.useFakeTimers({ shouldAdvanceTime: true });
         try {
-            const { container } = renderTab();
+            const { container } = renderTab(undefined, null, true);
             await waitFor(() => expect(screen.getByText("Waiting for stage board of the design bundle")).toBeTruthy());
             expect(screen.getByRole("button", { name: /Generate 3D assets/ }).hasAttribute("disabled")).toBe(true);
+            // Does not prefetch /webgpu-3d/analytic without ?viewer= before status settles.
+            expect(fetchApi).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(2100);
             await waitFor(() => expect(container.querySelector("prism-semantic-viewer")).not.toBeNull());
             const viewer = container.querySelector("prism-semantic-viewer");
@@ -88,6 +98,25 @@ describe("WebGpu3dTab while the design bundle builds (V2a)", () => {
             const calls = fetchJson.mock.calls.length;
             await vi.advanceTimersByTimeAsync(4100);
             expect(fetchJson.mock.calls.length).toBe(calls);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("suspends status polling while inactive or document is hidden", async () => {
+        const building = status({
+            status: "building",
+            job_id: "job-1",
+            message: "Waiting for stage board of the design bundle",
+            readiness: { schema: "prism.visualizer_readiness.a0", stage: "generating", progress: 45, available_assets: [], revision: "k:generating" },
+        });
+        fetchJson.mockResolvedValue(building);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            renderTab(undefined, null, false);
+            await waitFor(() => expect(fetchJson).toHaveBeenCalledTimes(1));
+            await vi.advanceTimersByTimeAsync(6500);
+            expect(fetchJson).toHaveBeenCalledTimes(1);
         } finally {
             vi.useRealTimers();
         }

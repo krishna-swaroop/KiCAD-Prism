@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type RefObject } from "react";
 import {
     CheckCircle,
     Circle,
@@ -16,8 +16,14 @@ import { formatCommentTimestamp } from "@/components/comment-date";
 import { cn } from "@/lib/utils";
 import { commentClassLabel, type Comment } from "@/types/comments";
 import { ThreadMessage } from "@/features/rich-comments/thread-message";
-import { RichComposer } from "@/features/rich-comments/rich-composer";
+import {
+    RichComposer,
+    type RichComposerHandle,
+    type RichComposerState,
+} from "@/features/rich-comments/rich-composer";
 import { useReplyBox } from "@/features/rich-comments/use-reply-box";
+
+const EMPTY_DRAFT: RichComposerState = { markdown: "", uploading: false };
 
 interface CommentCardProps {
     projectId: string;
@@ -48,10 +54,8 @@ export function CommentCard({
     onRetrySync,
 }: CommentCardProps) {
     const replyBox = useReplyBox();
-    const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const isResolved = comment.status === "RESOLVED";
-    const canSendReply = Boolean(replyBox.draft.markdown) && !replyBox.draft.uploading && !busy;
 
     // The card never runs past the bottom of the viewport; its thread scrolls
     // between the fixed header and action bar instead.
@@ -68,17 +72,6 @@ export function CommentCard({
               transform: "translateX(-50%)",
               maxHeight: "calc(80vh - 8px)",
           };
-
-    const submitReply = async () => {
-        if (!canSendReply) return;
-        setBusy(true);
-        try {
-            await onReply(comment.id, replyBox.draft.markdown);
-            replyBox.close();
-        } finally {
-            setBusy(false);
-        }
-    };
 
     const canInteract = canModify && comment.permissions?.canReply !== false;
 
@@ -176,42 +169,14 @@ export function CommentCard({
             )}
 
             {replyBox.open && canModify && (
-                <div className="border-t px-3 py-2">
-                    <span className="mb-1 block text-xs font-medium">Reply</span>
-                    {/* Opening the reply box is a deliberate request to type in it, so
-                        focus follows the reveal. The card itself never takes focus. */}
-                    <RichComposer
-                        ref={replyBox.ref}
-                        projectId={projectId}
-                        ariaLabel="Reply"
-                        autoFocus
-                        placeholder="Write a reply…"
-                        initialMarkdown={replyBox.seed}
-                        onChange={replyBox.setDraft}
-                        onSubmit={() => void submitReply()}
-                        onCancel={replyBox.close}
-                        disabled={busy}
-                        minHeightClassName="min-h-16"
-                    />
-                    <div className="mt-2 flex justify-end gap-2">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={replyBox.close}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            disabled={!canSendReply}
-                            onClick={() => void submitReply()}
-                        >
-                            Reply
-                        </Button>
-                    </div>
-                </div>
+                <CardReplyComposer
+                    composerRef={replyBox.ref}
+                    projectId={projectId}
+                    commentId={comment.id}
+                    seed={replyBox.seed}
+                    onReply={onReply}
+                    onClose={replyBox.close}
+                />
             )}
 
             </div>
@@ -268,5 +233,76 @@ export function CommentCard({
                 }}
             />
         </dialog>
+    );
+}
+
+/** Isolated reply composer so keystrokes never re-render the floating comment card. */
+function CardReplyComposer({
+    composerRef,
+    projectId,
+    commentId,
+    seed,
+    onReply,
+    onClose,
+}: {
+    composerRef: RefObject<RichComposerHandle>;
+    projectId: string;
+    commentId: string;
+    seed?: string;
+    onReply: (commentId: string, content: string) => Promise<void>;
+    onClose: () => void;
+}) {
+    const [draft, setDraft] = useState<RichComposerState>(EMPTY_DRAFT);
+    const [busy, setBusy] = useState(false);
+    const canSendReply = Boolean(draft.markdown) && !draft.uploading && !busy;
+
+    const submitReply = async () => {
+        if (!canSendReply) return;
+        setBusy(true);
+        try {
+            await onReply(commentId, draft.markdown);
+            onClose();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="border-t px-3 py-2">
+            <span className="mb-1 block text-xs font-medium">Reply</span>
+            {/* Opening the reply box is a deliberate request to type in it, so
+                focus follows the reveal. The card itself never takes focus. */}
+            <RichComposer
+                ref={composerRef}
+                projectId={projectId}
+                ariaLabel="Reply"
+                autoFocus
+                placeholder="Write a reply…"
+                initialMarkdown={seed}
+                onChange={setDraft}
+                onSubmit={() => void submitReply()}
+                onCancel={onClose}
+                disabled={busy}
+                minHeightClassName="min-h-16"
+            />
+            <div className="mt-2 flex justify-end gap-2">
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onClose}
+                >
+                    Cancel
+                </Button>
+                <Button
+                    type="button"
+                    size="sm"
+                    disabled={!canSendReply}
+                    onClick={() => void submitReply()}
+                >
+                    Reply
+                </Button>
+            </div>
+        </div>
     );
 }

@@ -119,9 +119,9 @@ function OverlayDifference({
   return (
     <LibraryPreviewViewport viewportKey={`${before.previewId}:${after.previewId}`} className="h-96">
       <div className="relative h-full w-full touch-none" aria-label="Drag the divider to compare preview revisions">
-        <img src={previewUrl(before.previewId)} alt={`Before revision ${beforeVersion}`} draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain p-3" />
+        <img src={previewUrl(before.previewId)} alt={`Before revision ${beforeVersion}`} loading="lazy" decoding="async" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain p-3" />
         <div className="pointer-events-none absolute inset-0 bg-preview-surface" style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}>
-          <img src={previewUrl(after.previewId)} alt={`After revision ${afterVersion}`} draggable={false} className="h-full w-full select-none object-contain p-3" />
+          <img src={previewUrl(after.previewId)} alt={`After revision ${afterVersion}`} loading="lazy" decoding="async" draggable={false} className="h-full w-full select-none object-contain p-3" />
         </div>
         <div
           role="slider"

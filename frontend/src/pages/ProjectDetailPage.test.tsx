@@ -157,16 +157,22 @@ describe("ProjectDetailPage branch polling", () => {
         expect(await screen.findByText("studio at b2")).toBeInTheDocument();
     });
 
-    it("stays up while it reads the overview again for the branch head, so open sections are not loaded twice", async () => {
+    it("fetches overview once on initial open and stays up while reading a newer branch head", async () => {
         let release: () => void = () => undefined;
         const base = vi.mocked(fetchJson).getMockImplementation();
         vi.mocked(fetchJson).mockImplementation(async (input, ...rest) => {
-            if (String(input).includes("/overview?commit=")) await new Promise<void>((resolve) => { release = resolve; });
+            if (String(input).includes("/overview?commit=b2")) await new Promise<void>((resolve) => { release = resolve; });
             return base!(input, ...rest);
         });
         renderPage();
         await screen.findAllByText("Board");
-        await waitFor(() => expect(vi.mocked(fetchJson).mock.calls.some(([url]) => String(url).includes("/overview?commit=a1"))).toBe(true));
+        const initialOverviewCalls = vi.mocked(fetchJson).mock.calls.filter(([url]) => String(url).includes("/overview"));
+        expect(initialOverviewCalls).toHaveLength(1);
+        expect(String(initialOverviewCalls[0]?.[0])).toContain("/overview?commit=a1");
+
+        BRANCHES = { branches: [{ ...MAIN, hash: "b2", commit: "b2" }] };
+        await invalidateServerState(["project", "p1", "branches"]);
+        await waitFor(() => expect(vi.mocked(fetchJson).mock.calls.some(([url]) => String(url).includes("/overview?commit=b2"))).toBe(true));
         expect(screen.queryByText("Loading...")).toBeNull();
         expect(screen.getAllByText("Board").length).toBeGreaterThan(0);
         release();

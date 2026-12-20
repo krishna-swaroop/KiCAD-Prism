@@ -38,6 +38,7 @@ import { CatalogSupplyCell } from "@/features/supply/catalog-supply-cell";
 import { passesSupplyFilter, supplyFilterFrom } from "@/features/supply/catalog-supply-filter";
 import { useCatalogPicks } from "@/features/supply/use-catalog-picks";
 import { useCatalogSupply } from "@/features/supply/use-catalog-supply";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useVirtualViewport } from "@/hooks/use-virtual-viewport";
 import { getComponent, listCategories, listComponents } from "./catalog-client";
 import { CreateComponentDialog } from "./create-component-dialog";
@@ -226,7 +227,7 @@ export function LibraryCatalogWorkspace({
   const [selectedLoading, setSelectedLoading] = useState(false);
   const [selectedError, setSelectedError] = useState("");
   const [selectedRefreshKey, setSelectedRefreshKey] = useState(0);
-  const catalogViewport = useVirtualViewport();
+  const catalogViewport = useVirtualViewport({ rowHeight: CATALOG_ROW_HEIGHT });
   // The table's scrollbar runs beside the rows, below the sticky header.
   const catalogScroller = useRef<HTMLDivElement | null>(null);
   const catalogHead = useRef<HTMLDivElement>(null);
@@ -304,13 +305,14 @@ export function LibraryCatalogWorkspace({
     void listing.refresh();
   };
 
+  const itemsRef = useCommittedRef(items);
   useEffect(() => {
     if (!selectedComponentId) {
       setSelectedComponent(null);
       setSelectedError("");
       return;
     }
-    const listed = items.find((item) => item.id === selectedComponentId) || null;
+    const listed = itemsRef.current.find((item) => item.id === selectedComponentId) || null;
     if (listed) setSelectedComponent(listed);
     const controller = new AbortController();
     setSelectedLoading(true);
@@ -323,7 +325,7 @@ export function LibraryCatalogWorkspace({
       })
       .finally(() => { if (!controller.signal.aborted) setSelectedLoading(false); });
     return () => controller.abort();
-  }, [items, selectedComponentId, selectedRefreshKey]);
+  }, [itemsRef, selectedComponentId, selectedRefreshKey]);
 
   const { resetScroll } = catalogViewport;
   useEffect(() => {
@@ -335,7 +337,11 @@ export function LibraryCatalogWorkspace({
   const firstItem = total ? (page - 1) * PAGE_SIZE + 1 : 0;
   const lastItem = Math.min(page * PAGE_SIZE, total);
   const picks = useCatalogPicks();
-  const { standing: supplyStanding, refresh: refreshSupply } = useCatalogSupply(items.map((item) => ({ id: item.id, manufacturer: item.manufacturer, mpn: item.mpn })), user?.role);
+  const supplyInput = useMemo(
+    () => items.map((item) => ({ id: item.id, manufacturer: item.manufacturer, mpn: item.mpn })),
+    [items],
+  );
+  const { standing: supplyStanding, refresh: refreshSupply } = useCatalogSupply(supplyInput, user?.role);
   // The Watched and At risk filters narrow the page that is loaded; the server does not know about supply.
   const supplyFilter = supplyFilterFrom(searchParams.get("catalogSupply"));
   const supplyColumn = canOpenSupply(user?.role);
@@ -433,7 +439,7 @@ export function LibraryCatalogWorkspace({
               <span className="flex min-w-0"><SortControl label="Revision / Updated" sortKey="updated_at" activeKey={sortKey} direction={sortDirection} onSort={handleSort} /></span>
               {supplyColumn ? <span className={HEADING}>Supply</span> : null}
             </div>
-              <div className="relative" style={{ height: items.length * CATALOG_ROW_HEIGHT }}>
+              <div className="relative" style={{ height: shownItems.length * CATALOG_ROW_HEIGHT }}>
               {visibleItems.map((component, visibleIndex) => (
                 <button
                   key={component.id}

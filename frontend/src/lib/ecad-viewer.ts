@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 import { worldToViewportScreen, type ActiveSchematicPage } from "@/lib/comment-overlays";
 import { syncViewerVariant, type ViewerVariantSync } from "@/lib/ecad-viewer-variant";
@@ -727,7 +727,52 @@ export class EcadViewerPair {
 const subscribeNothing = () => () => {};
 const emptyState = () => EMPTY_STATE;
 
-/** The element's state as React sees it; an empty state without a viewer. */
-export function useEcadViewer(viewer: EcadViewer | null): EcadViewerState {
-    return useSyncExternalStore(viewer?.subscribe ?? subscribeNothing, viewer?.getSnapshot ?? emptyState);
+/**
+ * The element's state as React sees it; an empty state without a viewer.
+ * Pass a `selector` to subscribe only to a slice of state so high-frequency
+ * events (e.g. `measureState` on pointer move or `pcbViewState`) do not
+ * re-render unrelated trees.
+ */
+export function useEcadViewer(viewer: EcadViewer | null): EcadViewerState;
+export function useEcadViewer<T>(
+    viewer: EcadViewer | null,
+    selector: (state: EcadViewerState) => T,
+    isEqual?: (previous: T, next: T) => boolean,
+): T;
+export function useEcadViewer<T = EcadViewerState>(
+    viewer: EcadViewer | null,
+    selector?: (state: EcadViewerState) => T,
+    isEqual: (previous: T, next: T) => boolean = Object.is,
+): T | EcadViewerState {
+    const cacheRef = useRef<{
+        hasValue: boolean;
+        state: EcadViewerState | null;
+        selected: T;
+    }>({
+        hasValue: false,
+        state: null,
+        selected: undefined as T,
+    });
+    const getSnapshot = () => {
+        const state = viewer ? viewer.getSnapshot() : emptyState();
+        if (!selector) return state;
+        const cached = cacheRef.current;
+        if (cached.hasValue && cached.state === state) {
+            return cached.selected;
+        }
+        const next = selector(state);
+        if (cached.hasValue && isEqual(cached.selected, next)) {
+            cached.state = state;
+            return cached.selected;
+        }
+        cached.hasValue = true;
+        cached.state = state;
+        cached.selected = next;
+        return next;
+    };
+    return useSyncExternalStore(
+        viewer?.subscribe ?? subscribeNothing,
+        getSnapshot,
+        getSnapshot,
+    );
 }

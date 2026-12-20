@@ -276,6 +276,8 @@ function LayerImage({ url, alt }: { url: string | null; alt: string }) {
         <img
             src={url}
             alt={alt}
+            loading="lazy"
+            decoding="async"
             draggable={false}
             className="h-full w-full select-none object-contain"
         />
@@ -631,6 +633,8 @@ export function FabricationPanel({
                                         <img
                                             src={compareUrl}
                                             alt="New revision"
+                                            loading="lazy"
+                                            decoding="async"
                                             draggable={false}
                                             className="absolute inset-0 h-full w-full select-none object-contain"
                                             style={{ mixBlendMode: "screen" }}

@@ -9,9 +9,51 @@ import type {
 } from "./types";
 import { fetchApi } from "@/lib/api";
 import { isAbortError } from "@/lib/jobs";
+import { registerModuleCacheReset } from "@/lib/module-caches";
 
 export type ComparisonDomain = "schematic" | "pcb";
 export type ViewerBlobSource = { filename: string; content: string };
+
+const SUPPORT_FILES_CACHE_LIMIT = 32;
+const supportFilesCache = new Map<string, Promise<ViewerBlobSource[]>>();
+
+registerModuleCacheReset(() => {
+    supportFilesCache.clear();
+});
+
+function loadSupportFiles(
+    projectId: string,
+    commit: string,
+): Promise<ViewerBlobSource[]> {
+    const cacheKey = `${projectId}:${commit}`;
+    const existing = supportFilesCache.get(cacheKey);
+    if (existing) {
+        // Refresh LRU order.
+        supportFilesCache.delete(cacheKey);
+        supportFilesCache.set(cacheKey, existing);
+        return existing;
+    }
+    const root = `/api/projects/${projectId}`;
+    const query = `commit=${encodeURIComponent(commit)}`;
+    const pending = fetchApi(`${root}/viewer/support-files?${query}`)
+        .then(async (response): Promise<ViewerBlobSource[]> => {
+            if (!response.ok) return [];
+            const payload = (await response.json()) as {
+                files?: ViewerBlobSource[];
+            };
+            return payload.files ?? [];
+        })
+        .catch((error: unknown) => {
+            supportFilesCache.delete(cacheKey);
+            throw error;
+        });
+    supportFilesCache.set(cacheKey, pending);
+    if (supportFilesCache.size > SUPPORT_FILES_CACHE_LIMIT) {
+        const oldest = supportFilesCache.keys().next().value;
+        if (oldest !== undefined) supportFilesCache.delete(oldest);
+    }
+    return pending;
+}
 
 function rootSchematicPath(files: SourceFileRef[]): string {
     const project = files.find((file) => file.path.endsWith(".kicad_pro"));
@@ -80,16 +122,6 @@ export function useRevisionSources(
             try {
                 const root = `/api/projects/${projectId}`;
                 const query = `commit=${encodeURIComponent(commit)}`;
-                const supportResponse = await fetchApi(
-                    `${root}/viewer/support-files?${query}`,
-                    { signal },
-                );
-                const support: ViewerBlobSource[] = supportResponse.ok
-                    ? ((await supportResponse.json()) as {
-                          files?: ViewerBlobSource[];
-                      }).files ?? []
-                    : [];
-                if (cancelled) return;
                 const extension =
                     domain === "pcb" ? ".kicad_pcb" : ".kicad_sch";
                 const sourcePaths = [...new Set(
@@ -100,23 +132,26 @@ export function useRevisionSources(
                 if (!sourcePaths.includes(rootName)) {
                     sourcePaths.unshift(rootName);
                 }
-                const settled = await Promise.allSettled(
-                    sourcePaths.map(async (path) => {
-                        const response = await fetchApi(
-                            `${root}/asset/${encodeAssetPath(path)}?${query}`,
-                            { signal },
-                        );
-                        if (!response.ok) {
-                            throw new Error(
-                                `${path} failed (${response.status})`,
+                const [support, settled] = await Promise.all([
+                    loadSupportFiles(projectId, commit).catch(() => [] as ViewerBlobSource[]),
+                    Promise.allSettled(
+                        sourcePaths.map(async (path) => {
+                            const response = await fetchApi(
+                                `${root}/asset/${encodeAssetPath(path)}?${query}`,
+                                { signal },
                             );
-                        }
-                        return {
-                            filename: path,
-                            content: await response.text(),
-                        };
-                    }),
-                );
+                            if (!response.ok) {
+                                throw new Error(
+                                    `${path} failed (${response.status})`,
+                                );
+                            }
+                            return {
+                                filename: path,
+                                content: await response.text(),
+                            };
+                        }),
+                    ),
+                ]);
                 if (cancelled) return;
                 const collected = settled.flatMap((item) =>
                     item.status === "fulfilled" ? [item.value] : []

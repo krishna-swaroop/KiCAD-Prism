@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertCircle,
     Cpu,
@@ -28,7 +28,7 @@ import { useDesignCompareJob } from "./use-design-compare-job";
 import { useComparisonComments } from "./use-comparison-comments";
 import { useComparisonUrlState } from "./use-comparison-url-state";
 import { ComparisonPresentationShell } from "./comparison-presentation-shell";
-import type { ComparisonSelection } from "./comparison-selection-bridge";
+import { createComparisonPreviewStore } from "./comparison-preview-store";
 import { referenceFor } from "./comparison-change-facts";
 import { selectedChanges } from "./revision-sources";
 import {
@@ -56,7 +56,6 @@ import {
     type ChangeGroup,
 } from "./comparison-review-groups";
 import {
-    groupMatchesSearch,
     reviewImpactCounts,
     reviewImpactForGroup,
     reviewStatusCounts,
@@ -156,7 +155,6 @@ export function DesignComparisonWorkspace({
     const impacts = impactsFor?.tab === activeTab
         ? impactsFor.values
         : EMPTY_IMPACTS;
-    const [search, setSearch] = useState("");
     // Board layer state, lifted so the property panel can draw a selected net's
     // layers with the same swatches the layer panel uses.
     const [pcbLayers, setPcbLayers] = useState<EcadPcbLayerState[]>([]);
@@ -171,11 +169,10 @@ export function DesignComparisonWorkspace({
     } | null>(null);
     const comparisonRightRailTab =
         rightRailFor?.forTab === activeTab ? rightRailFor.tab : null;
-    const setComparisonRightRailTab = (tab: "layers" | null) => {
+    const setComparisonRightRailTab = useCallback((tab: "layers" | null) => {
         setRightRailFor(tab ? { tab, forTab: activeTab } : null);
-    };
-    const [previewSelection, setPreviewSelection] =
-        useState<ComparisonSelection>(null);
+    }, [activeTab]);
+    const [previewStore] = useState(createComparisonPreviewStore);
     const semanticFocusRef = useRef<SemanticFocus | null>(null);
 
     useEffect(() => {
@@ -202,7 +199,7 @@ export function DesignComparisonWorkspace({
     const dismissSelection = () => {
         semanticFocusRef.current = null;
         setReviewSelection(null);
-        setPreviewSelection(null);
+        previewStore.set(null);
         setComparisonRightRailTab(null);
     };
 
@@ -268,12 +265,9 @@ export function DesignComparisonWorkspace({
     const groups = useMemo(
         () => unfilteredGroups.filter((group) => (
             statuses.has(group.kind)
-            && (
-                groupMatchesSearch(group, search)
-                && (!impacts.size || impacts.has(reviewImpactForGroup(group)))
-            )
+            && (!impacts.size || impacts.has(reviewImpactForGroup(group)))
         )),
-        [impacts, search, statuses, unfilteredGroups],
+        [impacts, statuses, unfilteredGroups],
     );
     const secondaryGroupCount = useMemo(
         () => groupChanges(
@@ -286,20 +280,20 @@ export function DesignComparisonWorkspace({
     // Exports the filtered queue, not the whole delta: the reviewer's filters
     // are the review scope, and an export that silently widens it is not the
     // record they just signed off.
-    const exportReviewQueue = () => {
+    const exportReviewQueue = useCallback((visibleGroups: ChangeGroup[], searchText: string) => {
         logComparisonDebug("difference.export", {
             activeTab,
-            rows: groups.length,
+            rows: visibleGroups.length,
             impacts: [...impacts],
             statuses: [...statuses],
-            search: search.trim().length > 0,
+            search: searchText.trim().length > 0,
             showSecondary,
         });
         downloadCsv(
             reviewReportFilename({ domain, base, compare: head }),
-            reviewReportCsv(groups),
+            reviewReportCsv(visibleGroups),
         );
-    };
+    }, [activeTab, base, domain, head, impacts, showSecondary, statuses]);
     // The unfiltered queue for each domain, which is what selection and the
     // canvas resolve against — a change must stay reachable while a filter is
     // hiding its row.
@@ -432,7 +426,7 @@ export function DesignComparisonWorkspace({
         setPresentationOverride(null);
     }, [presentationSelectionKey, setPresentationOverride]);
 
-    const selectChange = (change: ChangeItem, documentPath?: string) => {
+    const selectChange = useCallback((change: ChangeItem, documentPath?: string) => {
         logComparisonDebug("difference.click", {
             target: "item",
             activeTab,
@@ -460,9 +454,9 @@ export function DesignComparisonWorkspace({
             net: change.net,
         };
         setReviewSelection({ kind: "item", id: change.id, documentPath });
-    };
+    }, [activeTab, presentationMode, result?.projectDiff.navigation, setReviewSelection]);
 
-    const selectInstance = (group: ChangeGroup, reference: string) => {
+    const selectInstance = useCallback((group: ChangeGroup, reference: string) => {
         const changes = group.changes.filter(
             (change) => referenceFor(change) === reference,
         );
@@ -474,9 +468,9 @@ export function DesignComparisonWorkspace({
             net: change.net,
         };
         setReviewSelection({ kind: "instance", id: group.id, reference });
-    };
+    }, [setReviewSelection]);
 
-    const selectGroup = (group: ChangeGroup, documentPath?: string) => {
+    const selectGroup = useCallback((group: ChangeGroup, documentPath?: string) => {
         const change = group.changes[0];
         if (!change) return;
         logComparisonDebug("difference.click", {
@@ -507,7 +501,7 @@ export function DesignComparisonWorkspace({
             net: change.net,
         };
         setReviewSelection({ kind: "group", id: group.id, documentPath });
-    };
+    }, [activeTab, presentationMode, result?.projectDiff.navigation, setReviewSelection]);
 
     useEffect(() => {
         if (!result) return;
@@ -543,16 +537,26 @@ export function DesignComparisonWorkspace({
         setReviewSelection,
     ]);
 
-    const navigate = (direction: -1 | 1) => {
-        if (!groups.length) return;
-        const current = groups.findIndex((group) =>
-            group.changes.some((change) => change.id === selectedChangeId)
-        );
-        const next = current < 0
-            ? 0
-            : (current + direction + groups.length) % groups.length;
-        selectGroup(groups[next]!);
-    };
+    const handleToggleImpact = useCallback((impact: ReviewImpact) => {
+        setImpactsFor((current) => {
+            const baseValues = current?.tab === activeTab
+                ? current.values
+                : EMPTY_IMPACTS;
+            const values = new Set(baseValues);
+            if (values.has(impact)) values.delete(impact);
+            else values.add(impact);
+            return { tab: activeTab, values };
+        });
+    }, [activeTab]);
+
+    const handleToggleStatus = useCallback((kind: ChangeKind) => {
+        setStatuses((current) => {
+            const next = new Set(current);
+            if (next.has(kind)) next.delete(kind);
+            else next.add(kind);
+            return next;
+        });
+    }, []);
 
     const tabs: Array<{
         id: WorkspaceTab;
@@ -687,7 +691,8 @@ export function DesignComparisonWorkspace({
         shellGroups: ChangeGroup[],
     ) => {
         if (!result?.projectDiff) return null;
-        const isActive = domain === shellDomain;
+        const isActive = (activeTab === "sch" && shellDomain === "schematic")
+            || (activeTab === "pcb" && shellDomain === "pcb");
         return (
             <div
                 key={shellDomain}
@@ -706,9 +711,10 @@ export function DesignComparisonWorkspace({
                     presentationMode={presentationMode}
                     documentDiff={result.projectDiff}
                     files={result.files}
+                    isActive={isActive}
                     reviewGroups={shellGroups}
                     selection={isActive ? reviewSelection : null}
-                    previewSelection={isActive ? previewSelection : null}
+                    previewStore={previewStore}
                     toolbarContent={isActive ? presentationSwitcher : null}
                     initialVisibleLayers={visibleLayers}
                     onVisibleLayersChange={setVisibleLayers}
@@ -852,30 +858,10 @@ export function DesignComparisonWorkspace({
                                             statusCounts={statusCounts}
                                             impactCounts={impactCounts}
                                             impacts={impacts}
-                                            onToggleImpact={(impact) => {
-                                                const values = new Set(impacts);
-                                                if (values.has(impact)) {
-                                                    values.delete(impact);
-                                                } else {
-                                                    values.add(impact);
-                                                }
-                                                setImpactsFor({
-                                                    tab: activeTab,
-                                                    values,
-                                                });
-                                            }}
+                                            onToggleImpact={handleToggleImpact}
                                             onExport={exportReviewQueue}
                                             statuses={statuses}
-                                            onToggleStatus={(kind) => {
-                                                setStatuses((current) => {
-                                                    const next = new Set(current);
-                                                    if (next.has(kind)) next.delete(kind);
-                                                    else next.add(kind);
-                                                    return next;
-                                                });
-                                            }}
-                                            search={search}
-                                            onSearchChange={setSearch}
+                                            onToggleStatus={handleToggleStatus}
                                             showSecondary={showSecondary}
                                             onShowSecondaryChange={setShowSecondary}
                                             selectedChangeId={selectedChangeId}
@@ -896,9 +882,7 @@ export function DesignComparisonWorkspace({
                                             onSelectChange={selectChange}
                                             onSelectGroup={selectGroup}
                                             onSelectInstance={selectInstance}
-                                            onPreviewChange={setPreviewSelection}
-                                            onPrevious={() => navigate(-1)}
-                                            onNext={() => navigate(1)}
+                                            onPreviewChange={previewStore.set}
                                         />
                                     </ResizablePanel>
                                     {result.projectDiff ? (

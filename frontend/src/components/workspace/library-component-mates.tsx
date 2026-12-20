@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { addMate, listComponents, listMates, removeMate } from "./catalog-client";
 
 /** A part this part mates with (CONTRACTS_P2 §18). */
@@ -14,24 +15,39 @@ export interface MatingPart {
   manufacturer: string;
 }
 
+const NO_MATES: MatingPart[] = [];
+
+/**
+ * Shared read of a component's mating parts so `MatesWithPanel` and
+ * `ModelsPanel` share one in-flight request instead of calling `listMates`
+ * twice when the overview tab opens.
+ */
+export function useComponentMates(componentId: string): { items: MatingPart[] | null; refresh: () => Promise<void> } {
+  const key = useMemo(() => ["catalog", "component", componentId, "mates"] as const, [componentId]);
+  const read = useServerState<MatingPart[]>(
+    key,
+    (signal) => listMates(componentId, signal).then((body) => body.items).catch((error) => {
+      if (signal.aborted) throw error;
+      return NO_MATES;
+    }),
+  );
+  return {
+    items: read.data ?? (read.loading ? null : NO_MATES),
+    refresh: read.refresh,
+  };
+}
+
 /**
  * "Mates with" on a part's overview: the mating housings, plugs or sockets it
  * pairs with. System Builder suggests these for harness ends and warns on a
  * board-to-board pair the catalog does not list; nothing is assigned from here.
  */
 export function MatesWithPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
-  const [mates, setMates] = useState<{ id: string; items: MatingPart[] } | null>(null);
+  const { items: serverItems } = useComponentMates(componentId);
+  const [optimistic, setOptimistic] = useState<{ id: string; items: MatingPart[] } | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MatingPart[]>([]);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    listMates(componentId, controller.signal)
-      .then((body) => setMates({ id: componentId, items: body.items }))
-      .catch(() => !controller.signal.aborted && setMates({ id: componentId, items: [] }));
-    return () => controller.abort();
-  }, [componentId]);
 
   useEffect(() => {
     const text = query.trim();
@@ -55,7 +71,8 @@ export function MatesWithPanel({ componentId, canMutate }: { componentId: string
     setBusy(true);
     try {
       const body = await (add ? addMate(componentId, partner) : removeMate(componentId, partner));
-      setMates({ id: componentId, items: body.items });
+      setOptimistic({ id: componentId, items: body.items });
+      void invalidateServerState(["catalog", "component", componentId, "mates"]);
       if (add) {
         setQuery("");
         setResults([]);
@@ -67,7 +84,7 @@ export function MatesWithPanel({ componentId, canMutate }: { componentId: string
     }
   };
 
-  const items = mates?.id === componentId ? mates.items : null;
+  const items = optimistic?.id === componentId ? optimistic.items : serverItems;
   const known = new Set((items ?? []).map((item) => item.componentId));
   const shown = query.trim().length < 2 ? [] : results.filter((result) => !known.has(result.componentId));
 

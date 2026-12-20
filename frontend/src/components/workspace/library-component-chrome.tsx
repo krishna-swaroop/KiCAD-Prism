@@ -84,6 +84,8 @@ export function PreviewImage({ previewId, label }: { previewId: string; label: s
       <img
         src={catalogPreviewUrl(previewId)}
         alt={label}
+        loading="lazy"
+        decoding="async"
         draggable={false}
         className="pointer-events-none h-full w-full select-none object-contain p-3"
       />

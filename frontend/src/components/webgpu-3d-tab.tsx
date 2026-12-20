@@ -20,6 +20,7 @@ import {
 import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { isAbortError, watchPrismJob, type PrismJobStatus } from "@/lib/jobs";
+import { usePoll } from "@/lib/server-state";
 import { canManageProjects } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
@@ -71,6 +72,16 @@ interface WebGpu3dStatus {
 
 /** How often the tab asks again while the revision's 3D data is still being built. */
 const STATUS_POLL_MS = 2000;
+const ignorePollError = () => undefined;
+
+function buildBundleUrl(status: WebGpu3dStatus | null): string | undefined {
+    const resolvedBundleUrl = status?.bundle_url;
+    if (!resolvedBundleUrl) return undefined;
+    const viewerParam = encodeURIComponent(
+        status.readiness?.revision || status.generated_at || status.sourceRevisionKey || "staged",
+    );
+    return `${resolvedBundleUrl}${resolvedBundleUrl.includes("?") ? "&" : "?"}viewer=${viewerParam}`;
+}
 
 interface WebGpu3dReadiness {
     schema: "prism.visualizer_readiness.a0";
@@ -202,48 +213,50 @@ export function WebGpu3dTab({
         [commit],
     );
     const statusUrl = `/api/projects/${projectId}/webgpu-3d/status${commitQuery}`;
-    const analyticPrefetchUrl = `/api/projects/${projectId}/webgpu-3d/analytic${commitQuery}`;
 
-    const refreshStatus = useCallback(async (quiet = false) => {
+    const refreshStatus = useCallback(async (quiet = false, signal?: AbortSignal) => {
         if (!quiet) setLoading(true);
         try {
-            // Prefetch /webgpu-3d/analytic in parallel with /status on initial open
-            // so <prism-semantic-viewer> hits HTTP cache immediately without RTT #2.
-            if (!quiet) {
-                void Promise.resolve(fetchApi(analyticPrefetchUrl)).catch(() => undefined);
-            }
             const next = await fetchJson<WebGpu3dStatus>(
                 statusUrl,
-                undefined,
+                signal ? { signal } : undefined,
                 "Failed to load WebGPU 3D asset status",
             );
+            if (signal?.aborted) return;
             setStatus(next);
             setError(next.error ?? null);
         } catch (nextError) {
+            if (signal?.aborted || isAbortError(nextError)) return;
             setStatus(null);
             setError(nextError instanceof Error ? nextError.message : "Failed to load WebGPU 3D status");
         } finally {
             setLoading(false);
         }
-    }, [analyticPrefetchUrl, statusUrl]);
+    }, [statusUrl]);
 
     useEffect(() => {
+        const controller = new AbortController();
         setViewerReady(false);
         setJob(null);
         setJobId(null);
         setError(null);
-        void refreshStatus();
+        void refreshStatus(false, controller.signal);
+        return () => controller.abort();
     }, [refreshStatus]);
 
     // V2a: while the design bundle builds (no board yet) or its parts are
-    // still exporting, ask again; each new stage changes the readiness
-    // revision, which remounts the viewer with what is now stored.
+    // still exporting, ask again while the tab is active and visible; each new
+    // stage changes the readiness revision, which remounts the viewer with what
+    // is now stored.
     const statusPending = status?.status === "building" || status?.readiness?.stage === "board-ready" || Boolean(status?.refreshing);
-    useEffect(() => {
-        if (!statusPending || jobId) return;
-        const timer = window.setInterval(() => void refreshStatus(true), STATUS_POLL_MS);
-        return () => window.clearInterval(timer);
-    }, [jobId, refreshStatus, statusPending]);
+    const pollStatus = useCallback(async (signal: AbortSignal) => {
+        await refreshStatus(true, signal);
+    }, [refreshStatus]);
+    usePoll(active && statusPending && !jobId, pollStatus, {
+        intervalMs: STATUS_POLL_MS,
+        whileVisible: true,
+        onError: ignorePollError,
+    });
 
     useEffect(() => {
         if (!jobId) return;
@@ -430,14 +443,11 @@ export function WebGpu3dTab({
         "semantic-ready": "Semantic scene ready",
         generating: "Generating 3D assets",
     }[readinessStage] || readinessStage;
-    const resolvedBundleUrl = status?.bundle_url;
     const canShowViewer = Boolean(
-        resolvedBundleUrl
+        status?.bundle_url
         && (status?.available || status?.status === "building" || status?.status === "ready"),
     );
-    const bundleUrl = resolvedBundleUrl
-        ? `${resolvedBundleUrl}${resolvedBundleUrl.includes("?") ? "&" : "?"}viewer=${encodeURIComponent(readiness?.revision || status?.generated_at || status?.sourceRevisionKey || "staged")}`
-        : undefined;
+    const bundleUrl = buildBundleUrl(status);
 
     // IN-61: no bundle (or no WebGPU) is final for insets; a building bundle
     // without a viewer yet is too, until the next T after it is ready.

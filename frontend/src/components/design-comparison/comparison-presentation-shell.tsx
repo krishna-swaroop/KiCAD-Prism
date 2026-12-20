@@ -1,4 +1,5 @@
 import {
+    memo,
     useCallback,
     useEffect,
     useMemo,
@@ -67,7 +68,9 @@ import type {
 } from "./types";
 import type { ComparisonPresentationMode } from "./comparison-url";
 import { isAbortError } from "@/lib/jobs";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useComparisonCameraSync } from "./use-comparison-camera-sync";
+import type { ComparisonPreviewStore } from "./comparison-preview-store";
 import {
     logComparisonDebug,
     logComparisonDebugError,
@@ -82,8 +85,10 @@ type ComparisonPresentationShellProps = {
     presentationMode: ComparisonPresentationMode;
     documentDiff: KiCadProjectDiffBundle;
     files: DesignCompareResult["files"];
+    isActive?: boolean;
     selection: ComparisonSelection;
     previewSelection?: ComparisonSelection;
+    previewStore?: ComparisonPreviewStore;
     reviewGroups: Array<{ id: string; changes: ChangeItem[] }>;
     initialVisibleLayers: string[];
     onVisibleLayersChange: (layers: string[]) => void;
@@ -235,7 +240,7 @@ function MissingRevisionPane({
 }
 
 // react-doctor-disable-next-line no-giant-component - the remainder is tightly coupled viewer/session orchestration; extraction would move state into prop-drilled fragments
-export function ComparisonPresentationShell({
+export const ComparisonPresentationShell = memo(function ComparisonPresentationShell({
     projectId,
     domain,
     base,
@@ -243,8 +248,10 @@ export function ComparisonPresentationShell({
     presentationMode,
     documentDiff,
     files,
+    isActive = true,
     selection,
     previewSelection = null,
+    previewStore,
     reviewGroups,
     initialVisibleLayers,
     onVisibleLayersChange,
@@ -331,6 +338,7 @@ export function ComparisonPresentationShell({
      */
     const [presentationReadyKey, setPresentationReadyKey] =
         useState<string | null>(null);
+    const lastAppliedPresentationKeyRef = useRef<string | null>(null);
     const selectionGenerationRef = useRef(0);
     const lastSelectionKeyRef = useRef<string | null>(null);
     /** Selection that produced no native target, so its notice fires once. */
@@ -340,22 +348,18 @@ export function ComparisonPresentationShell({
     const preFocusLayersRef = useRef<string[] | null>(null);
     const [hasMountedSecondary, markSecondaryMounted] = useReducer(
         () => true,
-        presentationMode === "side-by-side",
+        isActive && presentationMode === "side-by-side",
     );
     const sessionRef = useRef<EcadComparisonSession | null>(null);
     const selectedCatalogPageRef = useRef<ComparisonSchematicPage | null>(null);
     useEffect(() => {
-        if (presentationMode === "side-by-side") markSecondaryMounted();
-    }, [presentationMode]);
-    const mountSecondary = hasMountedSecondary || presentationMode === "side-by-side";
+        if (isActive && presentationMode === "side-by-side") markSecondaryMounted();
+    }, [isActive, presentationMode]);
+    const mountSecondary = hasMountedSecondary || (isActive && presentationMode === "side-by-side");
 
     const allChanges = useMemo(
         () => selectedChanges(selection, reviewGroups),
         [reviewGroups, selection],
-    );
-    const previewChanges = useMemo(
-        () => selectedChanges(previewSelection, reviewGroups),
-        [previewSelection, reviewGroups],
     );
     const activeDocument = useMemo(
         () => resolveSelectedDocument(
@@ -631,6 +635,7 @@ export function ComparisonPresentationShell({
         setSessionError(null);
         setSessionPhase("loading");
         setPresentationReadyKey(null);
+        lastAppliedPresentationKeyRef.current = null;
         lastSelectionKeyRef.current = null;
         unresolvedSelectionKeyRef.current = null;
         const requestedCatalogPage = selectedCatalogPageRef.current;
@@ -766,7 +771,8 @@ export function ComparisonPresentationShell({
 
     useEffect(() => {
         if (
-            !session
+            !isActive
+            || !session
             || session.comparisonKey !== comparisonKey
             || sessionPhase !== "ready"
             || !primaryViewer
@@ -776,6 +782,9 @@ export function ComparisonPresentationShell({
                 && (!secondaryViewer || !secondaryLayoutReady)
             )
         ) {
+            return;
+        }
+        if (lastAppliedPresentationKeyRef.current === presentationKey) {
             return;
         }
         const generation = ++presentationGenerationRef.current;
@@ -821,6 +830,7 @@ export function ComparisonPresentationShell({
                 primaryViewer.camera = retainedOldNewCamera;
             }
             setPreparation(session.preparation);
+            lastAppliedPresentationKeyRef.current = presentationKey;
             setPresentationReadyKey(presentationKey);
             setPresentationSwitching(false);
             logComparisonDebug("session.presentation.ready", {
@@ -865,6 +875,7 @@ export function ComparisonPresentationShell({
             cancelled = true;
         };
     }, [
+        isActive,
         oldNewSide,
         comparisonKey,
         documentPath,
@@ -880,7 +891,8 @@ export function ComparisonPresentationShell({
 
     useEffect(() => {
         if (
-            !session
+            !isActive
+            || !session
             || sessionPhase !== "ready"
             || presentationSwitching
             || !primaryViewer
@@ -1012,6 +1024,7 @@ export function ComparisonPresentationShell({
         });
     }, [
         allChanges,
+        isActive,
         panes,
         presentationKey,
         baseHasDocument,
@@ -1031,52 +1044,25 @@ export function ComparisonPresentationShell({
         sessionPhase,
     ]);
 
-    useEffect(() => {
-        if (
-            !session
-            || sessionPhase !== "ready"
-            || presentationSwitching
-            || !primaryViewer
-        ) {
-            return;
-        }
-        const nativePreview = previewSelection
-            ? resolveNativeSelection(
-                session.preparation,
-                documentDiff,
-                previewSelection,
-                previewChanges,
-            )
-            : null;
-        const viewers = activeLayerViewers;
-        for (const viewer of viewers) {
-            setPreviewOverlay(viewer, nativePreview);
-        }
-        return () => {
-            for (const viewer of viewers) {
-                setPreviewOverlay(viewer, null);
+    const applyVisibility = useCallback(
+        (viewer: ECadViewerElement, patterns: readonly string[]): boolean => {
+            const layers = viewer.getPcbViewState?.()?.layers ?? [];
+            const visible = new Set(
+                resolveFocusLayers(patterns, layers.map((layer) => layer.name)),
+            );
+            let changed = false;
+            for (const layer of layers) {
+                const nextVisible = visible.has(layer.name);
+                if (layer.visible === nextVisible) continue;
+                changed = true;
+                viewer.setPcbLayerVisibility?.(
+                    layer.name,
+                    nextVisible,
+                );
             }
-        };
-    }, [
-        activeLayerViewers,
-        documentDiff,
-        presentationMode,
-        presentationSwitching,
-        previewChanges,
-        previewSelection,
-        primaryViewer,
-        secondaryViewer,
-        session,
-        sessionPhase,
-    ]);
-
-    useComparisonCameraSync(
-        primaryViewer,
-        secondaryViewer,
-        presentationMode === "side-by-side"
-            && sessionPhase === "ready"
-            && !presentationSwitching,
-        cameraSyncSuppressedRef,
+            return changed;
+        },
+        [],
     );
 
     const selectionLayerFocus = useMemo(
@@ -1094,9 +1080,112 @@ export function ComparisonPresentationShell({
         && layerFocusReleasedFor === layerFocusKey;
     const layerFocusActive = Boolean(layerFocus) && !layerFocusOverridden;
 
+    const reassertLayerFocus = useCallback(() => {
+        if (
+            !isActive
+            || domain !== "pcb"
+            || sessionPhase !== "ready"
+            || presentationSwitching
+            || selectionPending
+            || !layerFocus
+            || !layerFocusActive
+        ) {
+            return;
+        }
+        let visibilityChanged = false;
+        for (const pane of panes) {
+            visibilityChanged = applyVisibility(
+                pane.viewer,
+                focusVisibleLayers(layerFocus, pane.side),
+            ) || visibilityChanged;
+        }
+        if (visibilityChanged) {
+            publishPcbLayers(activeLayerViewers[0]?.getPcbViewState?.()?.layers ?? []);
+        }
+    }, [
+        activeLayerViewers,
+        applyVisibility,
+        domain,
+        isActive,
+        layerFocus,
+        layerFocusActive,
+        panes,
+        presentationSwitching,
+        publishPcbLayers,
+        selectionPending,
+        sessionPhase,
+    ]);
+    const reassertLayerFocusRef = useCommittedRef(reassertLayerFocus);
+
     useEffect(() => {
         if (
-            domain !== "pcb"
+            !isActive
+            || !session
+            || sessionPhase !== "ready"
+            || presentationSwitching
+            || !primaryViewer
+        ) {
+            return;
+        }
+        const viewers = activeLayerViewers;
+        const applyPreview = (nextPreview: ComparisonSelection) => {
+            const nextChanges = selectedChanges(nextPreview, reviewGroups);
+            const nativePreview = nextPreview
+                ? resolveNativeSelection(
+                    session.preparation,
+                    documentDiff,
+                    nextPreview,
+                    nextChanges,
+                )
+                : null;
+            for (const viewer of viewers) {
+                setPreviewOverlay(viewer, nativePreview);
+            }
+            // Clearing a native hover overlay can restore the viewer's pre-hover
+            // layer snapshot; re-assert active PCB selection focus immediately
+            // without coupling the layer-focus effect to hover state.
+            if (nativePreview === null) {
+                reassertLayerFocusRef.current();
+            }
+        };
+        applyPreview(previewStore ? previewStore.get() : previewSelection);
+        const unsubscribe = previewStore?.subscribe(applyPreview);
+        return () => {
+            unsubscribe?.();
+            for (const viewer of viewers) {
+                setPreviewOverlay(viewer, null);
+            }
+        };
+    }, [
+        activeLayerViewers,
+        documentDiff,
+        isActive,
+        presentationMode,
+        presentationSwitching,
+        previewSelection,
+        previewStore,
+        primaryViewer,
+        reassertLayerFocusRef,
+        reviewGroups,
+        secondaryViewer,
+        session,
+        sessionPhase,
+    ]);
+
+    useComparisonCameraSync(
+        primaryViewer,
+        secondaryViewer,
+        isActive
+            && presentationMode === "side-by-side"
+            && sessionPhase === "ready"
+            && !presentationSwitching,
+        cameraSyncSuppressedRef,
+    );
+
+    useEffect(() => {
+        if (
+            !isActive
+            || domain !== "pcb"
             || sessionPhase !== "ready"
             || presentationSwitching
             || selectionPending
@@ -1105,28 +1194,6 @@ export function ComparisonPresentationShell({
         }
         const viewers = activeLayerViewers;
         if (!viewers.length) return;
-        // Patterns rather than names: a through-hole pad's layer is `*.Cu`,
-        // and only the viewer knows what copper this board actually has.
-        const applyVisibility = (
-            viewer: ECadViewerElement,
-            patterns: readonly string[],
-        ): boolean => {
-            const layers = viewer.getPcbViewState?.()?.layers ?? [];
-            const visible = new Set(
-                resolveFocusLayers(patterns, layers.map((layer) => layer.name)),
-            );
-            let changed = false;
-            for (const layer of layers) {
-                const nextVisible = visible.has(layer.name);
-                if (layer.visible === nextVisible) continue;
-                changed = true;
-                viewer.setPcbLayerVisibility?.(
-                    layer.name,
-                    nextVisible,
-                );
-            }
-            return changed;
-        };
 
         if (layerFocus && layerFocusActive) {
             // Capture once. Re-capturing on a presentation switch or a second
@@ -1179,17 +1246,13 @@ export function ComparisonPresentationShell({
         });
     }, [
         activeLayerViewers,
+        applyVisibility,
+        isActive,
         panes,
         domain,
         layerFocusActive,
         presentationMode,
         presentationSwitching,
-        // Clearing the native hover overlay restores the layer snapshot the
-        // viewer captured when hover began. If a click focused the selected
-        // listing while that hover was active, the snapshot is stale (usually
-        // every layer visible), so pointer leave must re-assert the persistent
-        // selection focus.
-        previewSelection,
         publishPcbLayers,
         layerFocus,
         selectionPending,
@@ -1201,6 +1264,7 @@ export function ComparisonPresentationShell({
     // rule cannot match the removal loop across its multiline form.
     // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
     useEffect(() => {
+        if (!isActive) return;
         if (domain !== "pcb") {
             publishPcbLayers([]);
             return;
@@ -1245,6 +1309,7 @@ export function ComparisonPresentationShell({
         activeLayerViewers,
         domain,
         initialVisibleLayers,
+        isActive,
         layerFocusActive,
         presentationSwitching,
         publishPcbLayers,
@@ -1331,10 +1396,12 @@ export function ComparisonPresentationShell({
     }
 
     const primaryActive =
-        presentationMode !== "side-by-side"
-        || baseHasDocument;
+        isActive
+        && (presentationMode !== "side-by-side"
+            || baseHasDocument);
     const secondaryActive =
-        presentationMode === "side-by-side"
+        isActive
+        && presentationMode === "side-by-side"
         && compareHasDocument;
     const primaryPane = panes[0] ?? null;
     const primaryInset =
@@ -1587,4 +1654,4 @@ export function ComparisonPresentationShell({
             </div>
         </section>
     );
-}
+});

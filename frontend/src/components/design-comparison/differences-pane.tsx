@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
     Check,
     ChevronDown,
@@ -17,6 +17,8 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import { cn } from "@/lib/utils";
 import { CHANGE_KIND_LABEL, ChangeStatusDot } from "./change-status";
 import type { ComparisonSelection } from "./comparison-selection-bridge";
@@ -28,6 +30,7 @@ import {
     QUEUE_SECTION_ORDER,
     REVIEW_IMPACT_LABEL,
     groupDocumentEntries,
+    groupMatchesSearch,
     queueSection,
     type GroupDocumentEntry,
     type QueueSection,
@@ -59,11 +62,9 @@ type DifferencesPaneProps = {
     impactCounts: Array<{ impact: ReviewImpact; count: number }>;
     impacts: Set<ReviewImpact>;
     onToggleImpact: (impact: ReviewImpact) => void;
-    onExport: () => void;
+    onExport: (visibleGroups: ChangeGroup[], search: string) => void;
     statuses: Set<ChangeKind>;
     onToggleStatus: (kind: ChangeKind) => void;
-    search: string;
-    onSearchChange: (value: string) => void;
     showSecondary: boolean;
     onShowSecondaryChange: (value: boolean) => void;
     selectedChangeId: string | null;
@@ -74,8 +75,6 @@ type DifferencesPaneProps = {
     onSelectGroup: (group: ChangeGroup, documentPath?: string) => void;
     onSelectInstance: (group: ChangeGroup, reference: string) => void;
     onPreviewChange: (selection: ComparisonSelection) => void;
-    onPrevious: () => void;
-    onNext: () => void;
 };
 
 function basename(path: string): string {
@@ -166,7 +165,7 @@ function changeForReference(group: ChangeGroup, reference: string): ChangeItem {
 }
 
 /** One review item: a single line, with its evidence one disclosure away. */
-function QueueRow({
+const QueueRow = memo(function QueueRow({
     group,
     expanded,
     onToggleExpanded,
@@ -183,7 +182,7 @@ function QueueRow({
 }: {
     group: ChangeGroup;
     expanded: boolean;
-    onToggleExpanded: () => void;
+    onToggleExpanded: (groupId: string) => void;
     selected: boolean;
     selectedChangeId: string | null;
     selectedReference?: string;
@@ -195,8 +194,11 @@ function QueueRow({
     onPrevious: () => void;
     onNext: () => void;
 }) {
-    const documents = groupDocumentEntries(group);
-    const connections = connectionEntries(group.changes);
+    const documents = useMemo(() => groupDocumentEntries(group), [group]);
+    const connections = useMemo(
+        () => connectionEntries(group.changes),
+        [group.changes],
+    );
     /**
      * A row opens to its *members*, never to its changes.
      *
@@ -205,25 +207,29 @@ function QueueRow({
      * cost the space the members needed. That is how a part covering
      * twenty-eight designators ended up showing four and a dead "+24".
      */
-    const members: Array<{
+    const members = useMemo<Array<{
         id: string;
         label: string;
         change: ChangeItem;
         status?: ChangeKind;
         reference?: string;
-    }> = connections.length
-        ? connections.map((entry) => ({
-            id: entry.id,
-            label: `${entry.label}`,
-            change: entry.change,
-            status: entry.kind,
-        }))
-        : group.references.map((reference) => ({
-            id: `${group.id}:${reference}`,
-            label: reference,
-            change: changeForReference(group, reference),
-            reference,
-        }));
+    }>>(
+        () =>
+            connections.length
+                ? connections.map((entry) => ({
+                    id: entry.id,
+                    label: `${entry.label}`,
+                    change: entry.change,
+                    status: entry.kind,
+                }))
+                : group.references.map((reference) => ({
+                    id: `${group.id}:${reference}`,
+                    label: reference,
+                    change: changeForReference(group, reference),
+                    reference,
+                })),
+        [connections, group],
+    );
     const expandable = members.length > 1;
     // A fallback per-designator group already says the reference in its label;
     // repeating it as a chip would be noise.
@@ -231,7 +237,7 @@ function QueueRow({
         || (group.references.length === 1 && group.references[0] !== group.label);
 
     return (
-        <div>
+        <div data-row>
             <div
                 className={cn(
                     "flex w-full items-center gap-1.5 border-l-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent",
@@ -245,7 +251,7 @@ function QueueRow({
                 <button
                     type="button"
                     className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted disabled:invisible"
-                    onClick={onToggleExpanded}
+                    onClick={() => onToggleExpanded(group.id)}
                     disabled={!expandable}
                     aria-expanded={expandable ? expanded : undefined}
                     aria-label={expanded ? "Collapse evidence" : "Expand evidence"}
@@ -306,7 +312,7 @@ function QueueRow({
                                 className="shrink-0 rounded px-1 text-[9px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                                 onClick={(event) => {
                                     event.stopPropagation();
-                                    onToggleExpanded();
+                                    onToggleExpanded(group.id);
                                 }}
                                 aria-expanded={expanded}
                                 aria-label={`Show all ${group.references.length} designators`}
@@ -366,10 +372,121 @@ function QueueRow({
             )}
         </div>
     );
+});
+
+type DisplayRow =
+    | { kind: "section"; section: QueueSection; count: number; collapsed: boolean }
+    | { kind: "group"; group: ChangeGroup };
+
+function DifferencesFilterPopover({
+    activeFilters,
+    statuses,
+    statusCounts,
+    onToggleStatus,
+    impactCounts,
+    impacts,
+    onToggleImpact,
+    showSecondary,
+    secondaryGroupCount,
+    onShowSecondaryChange,
+    canExport,
+    onExport,
+}: {
+    activeFilters: boolean;
+    statuses: Set<ChangeKind>;
+    statusCounts: Record<ChangeKind, number>;
+    onToggleStatus: (kind: ChangeKind) => void;
+    impactCounts: Array<{ impact: ReviewImpact; count: number }>;
+    impacts: Set<ReviewImpact>;
+    onToggleImpact: (impact: ReviewImpact) => void;
+    showSecondary: boolean;
+    secondaryGroupCount: number;
+    onShowSecondaryChange: (value: boolean) => void;
+    canExport: boolean;
+    onExport: () => void;
+}) {
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button
+                    variant={activeFilters ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-7 w-7"
+                    aria-label="Filter changes"
+                >
+                    <ListFilter className="h-3.5 w-3.5" />
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 space-y-3">
+                <div className="space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Status
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                        {STATUS_META.map((status) => (
+                            <Button
+                                key={status.id}
+                                variant={statuses.has(status.id) ? "secondary" : "outline"}
+                                size="sm"
+                                className="h-7 px-2 text-xs"
+                                onClick={() => onToggleStatus(status.id)}
+                                aria-pressed={statuses.has(status.id)}
+                            >
+                                <ChangeStatusDot kind={status.id} className="mr-1.5" />
+                                {status.label} ({statusCounts[status.id]})
+                            </Button>
+                        ))}
+                    </div>
+                </div>
+                {impactCounts.length > 1 && (
+                    <div className="space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            Review owner
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                            {impactCounts.map(({ impact, count }) => (
+                                <Button
+                                    key={impact}
+                                    variant={impacts.has(impact) ? "secondary" : "outline"}
+                                    size="sm"
+                                    className="h-6 px-1.5 text-[10px]"
+                                    onClick={() => onToggleImpact(impact)}
+                                    aria-pressed={impacts.has(impact)}
+                                >
+                                    {REVIEW_IMPACT_LABEL[impact]} ({count})
+                                </Button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+                    <input
+                        type="checkbox"
+                        checked={showSecondary}
+                        onChange={(event) => onShowSecondaryChange(event.target.checked)}
+                        className="accent-primary"
+                    />
+                    {`Show layout and documentation${
+                        secondaryGroupCount > 0 ? ` (${secondaryGroupCount})` : ""
+                    }`}
+                </label>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-full text-xs"
+                    onClick={onExport}
+                    disabled={!canExport}
+                >
+                    <Download className="mr-2 h-3.5 w-3.5" />
+                    Export review queue
+                </Button>
+            </PopoverContent>
+        </Popover>
+    );
 }
 
 /** Exported for tests; the workspace is the only production caller. */
-export function DifferencesPane({
+export const DifferencesPane = memo(function DifferencesPane({
     title,
     groups,
     totalGroups,
@@ -381,8 +498,6 @@ export function DifferencesPane({
     onExport,
     statuses,
     onToggleStatus,
-    search,
-    onSearchChange,
     showSecondary,
     onShowSecondaryChange,
     selectedChangeId,
@@ -393,11 +508,12 @@ export function DifferencesPane({
     onSelectGroup,
     onSelectInstance,
     onPreviewChange,
-    onPrevious,
-    onNext,
 }: DifferencesPaneProps) {
     const paneRef = useRef<HTMLDivElement | null>(null);
-    const [searchOpen, setSearchOpen] = useState(Boolean(search));
+    const listRef = useRef<HTMLDivElement | null>(null);
+    const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
+    const [searchOpen, setSearchOpen] = useState(false);
     // The group holding the selection is open unless the reviewer closed it;
     // any other group is closed unless they opened it. Storing the choices they
     // actually made, rather than the resulting open set, means the default can
@@ -415,12 +531,59 @@ export function DifferencesPane({
         () => new Set<QueueSection>(["layout"]),
     );
 
-    const selectedGroup = groups.find((group) =>
-        group.id === selectedGroupId
-        || group.changes.some((change) => change.id === selectedChangeId)
+    const visibleGroups = useMemo(
+        () => (deferredSearch.trim()
+            ? groups.filter((group) => groupMatchesSearch(group, deferredSearch))
+            : groups),
+        [deferredSearch, groups],
     );
+
+    const selectedGroup = useMemo(
+        () => visibleGroups.find((group) =>
+            group.id === selectedGroupId
+            || group.changes.some((change) => change.id === selectedChangeId)
+        ),
+        [selectedChangeId, selectedGroupId, visibleGroups],
+    );
+    const selectedGroupIdResolved = selectedGroup?.id ?? null;
+    const selectedGroupIdRef = useCommittedRef(selectedGroupIdResolved);
     const isGroupExpanded = (groupId: string) =>
-        groupOpenChoices.get(groupId) ?? groupId === selectedGroup?.id;
+        groupOpenChoices.get(groupId) ?? groupId === selectedGroupIdResolved;
+
+    const handleToggleExpanded = useCallback((groupId: string) => {
+        setGroupOpenChoices((current) => {
+            const next = new Map(current);
+            const currentlyExpanded = current.get(groupId)
+                ?? groupId === selectedGroupIdRef.current;
+            next.set(groupId, !currentlyExpanded);
+            return next;
+        });
+    }, [selectedGroupIdRef]);
+
+    const navStateRef = useCommittedRef({
+        visibleGroups,
+        selectedChangeId,
+        onSelectGroup,
+    });
+    const handlePrevious = useCallback(() => {
+        const { visibleGroups: list, selectedChangeId: activeId, onSelectGroup: select } = navStateRef.current;
+        if (!list.length) return;
+        const current = list.findIndex((group) =>
+            group.changes.some((change) => change.id === activeId),
+        );
+        const next = current < 0 ? 0 : (current - 1 + list.length) % list.length;
+        select(list[next]!);
+    }, [navStateRef]);
+    const handleNext = useCallback(() => {
+        const { visibleGroups: list, selectedChangeId: activeId, onSelectGroup: select } = navStateRef.current;
+        if (!list.length) return;
+        const current = list.findIndex((group) =>
+            group.changes.some((change) => change.id === activeId),
+        );
+        const next = current < 0 ? 0 : (current + 1) % list.length;
+        select(list[next]!);
+    }, [navStateRef]);
+
     useEffect(() => {
         if (!selectedChangeId && !selectedGroupId) return;
         const frame = requestAnimationFrame(() => {
@@ -435,11 +598,11 @@ export function DifferencesPane({
             row?.scrollIntoView({ block: "nearest" });
         });
         return () => cancelAnimationFrame(frame);
-    }, [selectedChangeId, selectedGroupId, groups]);
+    }, [selectedChangeId, selectedGroupId, visibleGroups]);
 
     const sections = useMemo(() => {
         const buckets = new Map<QueueSection, ChangeGroup[]>();
-        for (const group of groups) {
+        for (const group of visibleGroups) {
             const section = queueSection(group);
             const existing = buckets.get(section);
             if (existing) existing.push(group);
@@ -450,9 +613,30 @@ export function DifferencesPane({
                 ? [{ section, groups: buckets.get(section)! }]
                 : []
         ));
-    }, [groups]);
+    }, [visibleGroups]);
 
-    const filtered = groups.length !== totalGroups;
+    const displayRows = useMemo<DisplayRow[]>(() => {
+        const rows: DisplayRow[] = [];
+        for (const { section, groups: sectionGroups } of sections) {
+            const collapsed = collapsedSections.has(section);
+            rows.push({
+                kind: "section",
+                section,
+                count: sectionGroups.length,
+                collapsed,
+            });
+            if (!collapsed) {
+                for (const group of sectionGroups) {
+                    rows.push({ kind: "group", group });
+                }
+            }
+        }
+        return rows;
+    }, [collapsedSections, sections]);
+
+    const shown = useWindowedRows(displayRows.length, listRef);
+
+    const filtered = visibleGroups.length !== totalGroups;
     const activeFilters = statuses.size < STATUS_META.length
         || impacts.size > 0
         || Boolean(search.trim());
@@ -462,7 +646,7 @@ export function DifferencesPane({
             <header className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
                 <h2 className="min-w-0 truncate text-xs font-semibold">{title}</h2>
                 <span className="shrink-0 text-xs text-muted-foreground">
-                    {filtered ? `(${groups.length}/${totalGroups})` : `(${totalGroups})`}
+                    {filtered ? `(${visibleGroups.length}/${totalGroups})` : `(${totalGroups})`}
                 </span>
                 <span className="ml-auto" />
                 <Button
@@ -472,89 +656,27 @@ export function DifferencesPane({
                     onClick={() => {
                         const next = !searchOpen;
                         setSearchOpen(next);
-                        if (!next) onSearchChange("");
+                        if (!next) setSearch("");
                     }}
                     aria-label="Search changes"
                     aria-expanded={searchOpen}
                 >
                     <Search className="h-3.5 w-3.5" />
                 </Button>
-                <Popover>
-                    <PopoverTrigger asChild>
-                        <Button
-                            variant={activeFilters ? "secondary" : "ghost"}
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Filter changes"
-                        >
-                            <ListFilter className="h-3.5 w-3.5" />
-                        </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" className="w-72 space-y-3">
-                        <div className="space-y-1.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                Status
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                                {STATUS_META.map((status) => (
-                                    <Button
-                                        key={status.id}
-                                        variant={statuses.has(status.id) ? "secondary" : "outline"}
-                                        size="sm"
-                                        className="h-7 px-2 text-xs"
-                                        onClick={() => onToggleStatus(status.id)}
-                                        aria-pressed={statuses.has(status.id)}
-                                    >
-                                        <ChangeStatusDot kind={status.id} className="mr-1.5" />
-                                        {status.label} ({statusCounts[status.id]})
-                                    </Button>
-                                ))}
-                            </div>
-                        </div>
-                        {impactCounts.length > 1 && (
-                            <div className="space-y-1.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                    Review owner
-                                </p>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {impactCounts.map(({ impact, count }) => (
-                                        <Button
-                                            key={impact}
-                                            variant={impacts.has(impact) ? "secondary" : "outline"}
-                                            size="sm"
-                                            className="h-6 px-1.5 text-[10px]"
-                                            onClick={() => onToggleImpact(impact)}
-                                            aria-pressed={impacts.has(impact)}
-                                        >
-                                            {REVIEW_IMPACT_LABEL[impact]} ({count})
-                                        </Button>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-                        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-                            <input
-                                type="checkbox"
-                                checked={showSecondary}
-                                onChange={(event) => onShowSecondaryChange(event.target.checked)}
-                                className="accent-primary"
-                            />
-                            {`Show layout and documentation${
-                                secondaryGroupCount > 0 ? ` (${secondaryGroupCount})` : ""
-                            }`}
-                        </label>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 w-full text-xs"
-                            onClick={onExport}
-                            disabled={!groups.length}
-                        >
-                            <Download className="mr-2 h-3.5 w-3.5" />
-                            Export review queue
-                        </Button>
-                    </PopoverContent>
-                </Popover>
+                <DifferencesFilterPopover
+                    activeFilters={activeFilters}
+                    statuses={statuses}
+                    statusCounts={statusCounts}
+                    onToggleStatus={onToggleStatus}
+                    impactCounts={impactCounts}
+                    impacts={impacts}
+                    onToggleImpact={onToggleImpact}
+                    showSecondary={showSecondary}
+                    secondaryGroupCount={secondaryGroupCount}
+                    onShowSecondaryChange={onShowSecondaryChange}
+                    canExport={visibleGroups.length > 0}
+                    onExport={() => onExport(visibleGroups, search)}
+                />
             </header>
 
             {searchOpen && (
@@ -562,7 +684,7 @@ export function DifferencesPane({
                     <Input
                         autoFocus
                         value={search}
-                        onChange={(event) => onSearchChange(event.target.value)}
+                        onChange={(event) => setSearch(event.target.value)}
                         placeholder="Search changes, nets, references…"
                         className="h-8 text-xs"
                     />
@@ -570,61 +692,68 @@ export function DifferencesPane({
             )}
 
             <div className="min-h-0 flex-1 overflow-auto">
-                {!groups.length ? (
+                {!visibleGroups.length ? (
                     <p className="px-3 py-10 text-center text-xs text-muted-foreground">
                         No differences match these filters.
                     </p>
                 ) : (
-                    sections.map(({ section, groups: sectionGroups }) => {
-                        const collapsed = collapsedSections.has(section);
-                        return (
-                            <section key={section}>
-                                <button
-                                    type="button"
-                                    className="sticky top-0 z-10 flex w-full items-center gap-1 border-b bg-background/95 px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur transition-colors hover:text-foreground"
-                                    onClick={() => setCollapsedSections((current) => {
-                                        const next = new Set(current);
-                                        if (next.has(section)) next.delete(section);
-                                        else next.add(section);
-                                        return next;
-                                    })}
-                                    aria-expanded={!collapsed}
-                                >
-                                    {collapsed
-                                        ? <ChevronRight className="h-3 w-3" />
-                                        : <ChevronDown className="h-3 w-3" />}
-                                    {QUEUE_SECTION_LABEL[section]}
-                                    <span className="ml-1 font-normal normal-case">
-                                        {`(${sectionGroups.length})`}
-                                    </span>
-                                </button>
-                                {!collapsed && sectionGroups.map((group) => (
-                                    <QueueRow
-                                        key={group.id}
-                                        group={group}
-                                        expanded={isGroupExpanded(group.id)}
-                                        onToggleExpanded={() => setGroupOpenChoices((current) => {
-                                            const next = new Map(current);
-                                            next.set(group.id, !isGroupExpanded(group.id));
+                    <div ref={listRef}>
+                        {shown.before > 0 ? (
+                            <div aria-hidden="true" style={{ height: shown.before }} />
+                        ) : null}
+                        {displayRows.slice(shown.start, shown.end).map((row) => {
+                            if (row.kind === "section") {
+                                return (
+                                    <button
+                                        key={`section:${row.section}`}
+                                        data-row
+                                        type="button"
+                                        className="sticky top-0 z-10 flex w-full items-center gap-1 border-b bg-background/95 px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur transition-colors hover:text-foreground"
+                                        onClick={() => setCollapsedSections((current) => {
+                                            const next = new Set(current);
+                                            if (next.has(row.section)) next.delete(row.section);
+                                            else next.add(row.section);
                                             return next;
                                         })}
-                                        selected={selectedGroup?.id === group.id}
-                                        selectedChangeId={selectedChangeId}
-                                        selectedReference={selectedReference}
-                                        selectedDocumentPath={selectedDocumentPath}
-                                        onSelectChange={onSelectChange}
-                                        onSelectGroup={onSelectGroup}
-                                        onSelectInstance={onSelectInstance}
-                                        onPreviewChange={onPreviewChange}
-                                        onPrevious={onPrevious}
-                                        onNext={onNext}
-                                    />
-                                ))}
-                            </section>
-                        );
-                    })
+                                        aria-expanded={!row.collapsed}
+                                    >
+                                        {row.collapsed
+                                            ? <ChevronRight className="h-3 w-3" />
+                                            : <ChevronDown className="h-3 w-3" />}
+                                        {QUEUE_SECTION_LABEL[row.section]}
+                                        <span className="ml-1 font-normal normal-case">
+                                            {`(${row.count})`}
+                                        </span>
+                                    </button>
+                                );
+                            }
+                            const { group } = row;
+                            const isSelected = selectedGroupIdResolved === group.id;
+                            return (
+                                <QueueRow
+                                    key={group.id}
+                                    group={group}
+                                    expanded={isGroupExpanded(group.id)}
+                                    onToggleExpanded={handleToggleExpanded}
+                                    selected={isSelected}
+                                    selectedChangeId={isSelected ? selectedChangeId : null}
+                                    selectedReference={isSelected ? selectedReference : undefined}
+                                    selectedDocumentPath={isSelected ? selectedDocumentPath : undefined}
+                                    onSelectChange={onSelectChange}
+                                    onSelectGroup={onSelectGroup}
+                                    onSelectInstance={onSelectInstance}
+                                    onPreviewChange={onPreviewChange}
+                                    onPrevious={handlePrevious}
+                                    onNext={handleNext}
+                                />
+                            );
+                        })}
+                        {shown.after > 0 ? (
+                            <div aria-hidden="true" style={{ height: shown.after }} />
+                        ) : null}
+                    </div>
                 )}
             </div>
         </div>
     );
-}
+});

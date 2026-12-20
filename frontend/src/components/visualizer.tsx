@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, useLayoutEffect, useMemo, useReducer, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, useCallback, useRef, useLayoutEffect, useMemo, useReducer, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Cpu, MessageSquare } from "lucide-react";
@@ -7,16 +7,24 @@ import { SelectionInspector, type HighlightedNetEntry } from "./selection-inspec
 import { filterLabelInstances, netLabelInstances, type LabelInstanceRef } from "@/lib/label-instances";
 import { WebGpu3dTab } from "./webgpu-3d-tab";
 import { PrismInsetScene3D } from "@/lib/inset-scene-3d";
-import { EcadViewerPair, useEcadViewer, type EcadSource, type EcadViewer } from "@/lib/ecad-viewer";
+import { EcadViewerPair, useEcadViewer, type EcadSource, type EcadViewer, type EcadViewerState } from "@/lib/ecad-viewer";
 import { MeasureReadout } from "./pcb-measure";
 import { EcadViewerControls } from "./ecad-viewer-controls";
-import { CommentForm } from "./comment-form";
 import { VisualizerToolbar } from "./visualizer-toolbar";
 import { useVisualizerCommentActions } from "./visualizer-comment-actions";
-import { CommentCard } from "./comment-card";
-import { CommentPanel } from "./comment-panel";
 import { ThreadUpdateContext } from "@/features/rich-comments/thread-updates";
 import { useLiveComments } from "@/features/live-comments/use-live-comments";
+import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
+
+const CommentForm = lazy(() =>
+    import("./comment-form").then((module) => ({ default: module.CommentForm })),
+);
+const CommentCard = lazy(() =>
+    import("./comment-card").then((module) => ({ default: module.CommentCard })),
+);
+const CommentPanel = lazy(() =>
+    import("./comment-panel").then((module) => ({ default: module.CommentPanel })),
+);
 import { ViewerOverlayRail, SELECTION_INSPECTOR_RAIL_RESIZE } from "./viewer-overlay-rail";
 import { fetchApi, fetchDesignJson, fetchDesignText, DesignDataPendingError, readApiError } from "@/lib/api";
 import { throwIfJobFailed } from "@/lib/jobs";
@@ -160,13 +168,71 @@ function EcadViewerHost({ viewer, revisionKey, sources, active, viewportInsets }
  * arriving after the selection. A bundle older than the vendored API is
  * reported, never skipped silently.
  */
+function selectSchLifecycle(state: EcadViewerState) {
+    return {
+        element: state.element,
+        defined: state.defined,
+        generation: state.generation,
+        readyRevision: state.readyRevision,
+        loadedSourceCount: state.loadedSourceCount,
+        pendingAppend: state.pendingAppend,
+        activePage: state.activePage,
+    };
+}
+
+function sameSchLifecycle(
+    a: ReturnType<typeof selectSchLifecycle>,
+    b: ReturnType<typeof selectSchLifecycle>,
+): boolean {
+    return a.element === b.element
+        && a.defined === b.defined
+        && a.generation === b.generation
+        && a.readyRevision === b.readyRevision
+        && a.loadedSourceCount === b.loadedSourceCount
+        && a.pendingAppend === b.pendingAppend
+        && a.activePage === b.activePage;
+}
+
+function selectPcbLifecycle(state: EcadViewerState) {
+    return {
+        element: state.element,
+        defined: state.defined,
+        generation: state.generation,
+        readyRevision: state.readyRevision,
+    };
+}
+
+function samePcbLifecycle(
+    a: ReturnType<typeof selectPcbLifecycle>,
+    b: ReturnType<typeof selectPcbLifecycle>,
+): boolean {
+    return a.element === b.element
+        && a.defined === b.defined
+        && a.generation === b.generation
+        && a.readyRevision === b.readyRevision;
+}
+
+function selectLayerColors(state: EcadViewerState): Record<string, string> {
+    return Object.fromEntries(
+        (state.pcbViewState?.layers ?? []).map((layer) => [layer.name, layer.color]),
+    );
+}
+
+function sameLayerColors(a: Record<string, string>, b: Record<string, string>): boolean {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((key) => a[key] === b[key]);
+}
+
 function useViewerVariant(
     viewer: EcadViewer,
     target: ViewerVariantTarget,
     variant: string | null,
     report: (target: ViewerVariantTarget, result: ViewerVariantSync) => void,
 ) {
-    const { element, generation } = useEcadViewer(viewer);
+    const element = useEcadViewer(viewer, (state) => state.element);
+    const generation = useEcadViewer(viewer, (state) => state.generation);
     useEffect(() => {
         let cancelled = false;
         void viewer.syncVariant(variant, () => !cancelled).then((result) => {
@@ -244,8 +310,12 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
     // inset links between them (lib/ecad-viewer.ts).
     const [viewers] = useState(() => new EcadViewerPair({ inset3d: insetScene3d, onLoadError: reportLoadError }));
     useEffect(() => () => viewers.dispose(), [viewers]);
-    const sch = useEcadViewer(viewers.sch);
-    const pcb = useEcadViewer(viewers.pcb);
+    const sch = useEcadViewer(viewers.sch, selectSchLifecycle, sameSchLifecycle);
+    const pcb = useEcadViewer(viewers.pcb, selectPcbLifecycle, samePcbLifecycle);
+    // Layer name -> swatch color, read from the board so the inspector can
+    // show a layer's color without re-rendering Visualizer on visibility/opacity
+    // toggles or pointer-move measure updates.
+    const layerColors = useEcadViewer(viewers.pcb, selectLayerColors, sameLayerColors);
     const [schematicContent, setSchematicContent] = useState<string | null>(null);
     const [subsheets, setSubsheets] = useState<EcadSource[]>([]);
     // Null until the request settles; the viewers wait for it.
@@ -283,7 +353,11 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
 
     // Comment collaboration state
     const { comments, setComments, refresh: refreshComments, status: commentConnectionStatus, error: commentsError,
-        hasLoaded: commentsLoaded } = useLiveComments(projectId, { kind: "canvas", revision: commit ?? undefined });
+        hasLoaded: commentsLoaded } = useLiveComments(
+        projectId,
+        { kind: "canvas", revision: commit ?? undefined },
+        { active: viewerActive },
+    );
     const [commentMarkerResolutions, setCommentMarkerResolutions] = useState<Record<string, EcadCommentAnchorResolution>>({});
     const { commentMode, draft: commentDraft, selectedCommentId } = modes;
     // Focus is an imperative viewer request, not render state. It is retried
@@ -1108,13 +1182,6 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         [highlightedNets, pcb.element, pcb.generation, viewers],
     );
 
-    // Layer name -> swatch color, read from the board so the inspector can
-    // show a layer's color the same way the layer menu does.
-    const layerColors = useMemo(
-        () => Object.fromEntries((pcb.pcbViewState?.layers ?? []).map((layer) => [layer.name, layer.color])),
-        [pcb.pcbViewState],
-    );
-
     // Selection Next/Prev over the label instances sharing a schematic net's name.
     const labelInstances = useMemo<LabelInstanceRef[]>(() => {
         const selection = globalSelection;
@@ -1329,14 +1396,15 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
     const handleTabIntent = useCallback((tab: VisualizerTab) => {
         // Do not mount the PCB viewer on hover/focus (avoids eager parse + GPU
         // upload on accidental pointer passes or keyboard Tab-through on 4-8 GB
-        // machines). Only warm the 3D analytic document when a PCB is known to
-        // exist, avoiding spurious 404s on schematic-only projects.
+        // machines). Warm the 3D custom element bundle only — the analytic
+        // bundle URL carries a revision-scoped `?viewer=` parameter that is
+        // only known after `/webgpu-3d/status` responds, so prefetching the
+        // bare `/analytic` URL would miss the cache.
         if ((tab === "3d" || tab === "stackup") && !prefetched3dRef.current && pcbContent && !pcbError) {
             prefetched3dRef.current = true;
-            const analyticUrl = appendCommit(`/api/projects/${projectId}/webgpu-3d/analytic`);
-            void fetchApi(analyticUrl).catch(() => undefined);
+            void ensureSemanticViewerLoaded().catch(() => undefined);
         }
-    }, [appendCommit, pcbContent, pcbError, projectId]);
+    }, [pcbContent, pcbError]);
 
     return (
         <div className="relative flex h-full min-h-0 flex-col bg-background">
@@ -1616,6 +1684,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                             )}
                             <div className="min-h-0 flex-1">
                             <ThreadUpdateContext.Provider value={commentActions.applyThread}>
+                            <Suspense fallback={<div className="p-4 text-xs text-muted-foreground">Loading comments…</div>}>
                             <CommentPanel
                                 projectId={projectId}
                                 comments={comments}
@@ -1633,6 +1702,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                                 onShareReply={commentActions.shareReply}
                                 embedded
                             />
+                            </Suspense>
                             </ThreadUpdateContext.Provider>
                             </div>
                             </div>
@@ -1672,33 +1742,39 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                 </div>
             </div>
 
-            {commentDraft && <CommentForm
-                projectId={projectId}
-                // Each pin is its own draft, so each is its own component.
-                key={`${commentDraft.location.x}:${commentDraft.location.y}`}
-                isOpen
-                onClose={() => dispatchMode({ type: "close-draft" })}
-                onSubmit={(payload) => void commentActions.submit(payload)}
-                location={commentDraft.location}
-                context={commentDraft.context}
-                isSubmitting={commentActions.submitting}
-                mentionCandidates={mentionCandidates}
-            />}
+            {commentDraft && (
+                <Suspense fallback={null}>
+                    <CommentForm
+                        projectId={projectId}
+                        // Each pin is its own draft, so each is its own component.
+                        key={`${commentDraft.location.x}:${commentDraft.location.y}`}
+                        isOpen
+                        onClose={() => dispatchMode({ type: "close-draft" })}
+                        onSubmit={(payload) => void commentActions.submit(payload)}
+                        location={commentDraft.location}
+                        context={commentDraft.context}
+                        isSubmitting={commentActions.submitting}
+                        mentionCandidates={mentionCandidates}
+                    />
+                </Suspense>
+            )}
 
             {selectedComment && (
                 <ThreadUpdateContext.Provider value={commentActions.applyThread}>
-                <CommentCard
-                    projectId={projectId}
-                    comment={selectedComment}
-                    screenPosition={commentCardScreenPosition}
-                    canModify={canModifyComments}
-                    onClose={() => dispatchMode({ type: "select-comment", id: null })}
-                    onResolve={(commentId, resolved) => void commentActions.resolve(commentId, resolved)}
-                    onReply={commentActions.reply}
-                    onDelete={commentActions.remove}
-                    onPromote={commentActions.promote}
-                    onRetrySync={commentActions.retrySync}
-                />
+                <Suspense fallback={null}>
+                    <CommentCard
+                        projectId={projectId}
+                        comment={selectedComment}
+                        screenPosition={commentCardScreenPosition}
+                        canModify={canModifyComments}
+                        onClose={() => dispatchMode({ type: "select-comment", id: null })}
+                        onResolve={(commentId, resolved) => void commentActions.resolve(commentId, resolved)}
+                        onReply={commentActions.reply}
+                        onDelete={commentActions.remove}
+                        onPromote={commentActions.promote}
+                        onRetrySync={commentActions.retrySync}
+                    />
+                </Suspense>
                 </ThreadUpdateContext.Provider>
             )}
         </div>

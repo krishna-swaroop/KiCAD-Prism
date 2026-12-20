@@ -2272,4 +2272,31 @@ describe("ComparisonPresentationShell", () => {
 
         expect(() => view.unmount()).not.toThrow();
     });
+
+    it("does not mount a secondary viewer or switch presentation while inactive", async () => {
+        const view = render(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive
+                presentationMode="composite"
+            />,
+        );
+        await waitFor(() => {
+            expect(FakeEcadViewer.instances).toHaveLength(1);
+            expect(FakeEcadViewer.sessions[0]?.setPresentation).toHaveBeenCalledTimes(1);
+        });
+
+        // Hide the shell and toggle presentationMode to side-by-side.
+        view.rerender(
+            <ComparisonPresentationShell
+                {...shellProps}
+                isActive={false}
+                presentationMode="side-by-side"
+            />,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        expect(FakeEcadViewer.instances).toHaveLength(1);
+        expect(FakeEcadViewer.sessions[0]?.setPresentation).toHaveBeenCalledTimes(1);
+    });
 });

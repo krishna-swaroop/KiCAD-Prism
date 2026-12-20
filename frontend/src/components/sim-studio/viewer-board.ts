@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { fetchApi, fetchJson } from "@/lib/api";
+import { isAbortError } from "@/lib/jobs";
+import { usePoll } from "@/lib/server-state";
 import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
@@ -12,31 +14,45 @@ interface WebGpuStatus {
     generated_at?: string;
 }
 
+const ignorePollError = () => undefined;
+
 /**
  * The 3D view's bundle of a commit for `<prism-semantic-viewer>`: its URL once
  * built, whether a build is under way, and `build` to start one.
  */
-export function useBoardBundle(projectId: string, commit: string | undefined) {
+export function useBoardBundle(projectId: string, commit: string | undefined, active = true) {
     const [status, setStatus] = useState<WebGpuStatus | null>(null);
     const [building, setBuilding] = useState(false);
     const query = commit ? `?commit=${encodeURIComponent(commit)}` : "";
-    const loadStatus = useCallback(async () => {
+    const loadStatus = useCallback(async (signal?: AbortSignal) => {
         try {
-            setStatus(await fetchJson<WebGpuStatus>(`/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/status${query}`));
+            const next = await fetchJson<WebGpuStatus>(
+                `/api/projects/${encodeURIComponent(projectId)}/webgpu-3d/status${query}`,
+                signal ? { signal } : undefined,
+            );
+            if (!signal?.aborted) setStatus(next);
         } catch (error) {
+            if (signal?.aborted || isAbortError(error)) return;
             toast.error(error instanceof Error ? error.message : String(error));
         }
     }, [projectId, query]);
     useEffect(() => {
         void ensureSemanticViewerLoaded();
     }, []);
-    useEffect(() => { void loadStatus(); }, [loadStatus]);
-    const pending = building || status?.status === "building";
     useEffect(() => {
-        if (!pending) return;
-        const timer = window.setInterval(() => void loadStatus(), 3000);
-        return () => window.clearInterval(timer);
-    }, [loadStatus, pending]);
+        const controller = new AbortController();
+        void loadStatus(controller.signal);
+        return () => controller.abort();
+    }, [loadStatus]);
+    const pending = building || status?.status === "building";
+    const pollStatus = useCallback(async (signal: AbortSignal) => {
+        await loadStatus(signal);
+    }, [loadStatus]);
+    usePoll(active && pending, pollStatus, {
+        intervalMs: 3000,
+        whileVisible: true,
+        onError: ignorePollError,
+    });
     useEffect(() => { if (status?.status === "ready") setBuilding(false); }, [status?.status]);
     const build = useCallback(async () => {
         setBuilding(true);
