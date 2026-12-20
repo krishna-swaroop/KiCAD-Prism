@@ -242,10 +242,7 @@ async def get_job(
     job_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    job = await asyncio.to_thread(jobs.get, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    authorize_job_read(job, user)
+    job = await asyncio.to_thread(_get_authorized_job, job_id, user)
     return _slim_status(job)
 
 
@@ -259,15 +256,14 @@ async def cancel_job(
     job_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    job = await asyncio.to_thread(jobs.get, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    _authorize_cancel(job, user)
-    status = await asyncio.to_thread(
-        jobs.request_cancel,
-        job_id,
-        requested_by=user.email,
-    )
+    def _cancel():
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        _authorize_cancel(job, user)
+        return jobs.request_cancel(job_id, requested_by=user.email)
+
+    status = await asyncio.to_thread(_cancel)
     return {"job_id": job_id, "status": status}
 
 
@@ -278,11 +274,11 @@ async def get_job_events(
     limit: int = Query(200, ge=1, le=1000),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    job = await asyncio.to_thread(jobs.get, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    authorize_job_read(job, user)
-    events = await asyncio.to_thread(jobs.events, job_id, after=after, limit=limit)
+    def _load():
+        _get_authorized_job(job_id, user)
+        return jobs.events(job_id, after=after, limit=limit)
+
+    events = await asyncio.to_thread(_load)
     return {"job_id": job_id, "events": events}
 
 
@@ -295,23 +291,23 @@ async def get_job_artifact(
     job_id: str,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    job = await asyncio.to_thread(jobs.get, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    authorize_job_read(job, user)
-    artifact = await asyncio.to_thread(jobs.get_artifact_for_job, job_id)
-    if not artifact:
-        raise HTTPException(status_code=404, detail="Job artifact not found")
-    path = job_artifacts.store.contains(str(artifact.get("object_path") or ""))
-    if path is None:
-        raise HTTPException(status_code=404, detail="Job artifact not found")
-    if not path.is_file():
-        await asyncio.to_thread(
-            jobs.invalidate_artifact,
-            str(artifact["id"]),
-            reason="object_missing_on_download",
-        )
-        raise HTTPException(status_code=404, detail="Job artifact not found")
+    def _resolve() -> tuple[Path, dict[str, Any]]:
+        _get_authorized_job(job_id, user)
+        artifact = jobs.get_artifact_for_job(job_id)
+        if not artifact:
+            raise HTTPException(status_code=404, detail="Job artifact not found")
+        path = job_artifacts.store.contains(str(artifact.get("object_path") or ""))
+        if path is None:
+            raise HTTPException(status_code=404, detail="Job artifact not found")
+        if not path.is_file():
+            jobs.invalidate_artifact(
+                str(artifact["id"]),
+                reason="object_missing_on_download",
+            )
+            raise HTTPException(status_code=404, detail="Job artifact not found")
+        return path, artifact
+
+    path, artifact = await asyncio.to_thread(_resolve)
     digest = str(artifact.get("digest") or "")
     return FileResponse(
         path,
@@ -336,12 +332,12 @@ async def get_job_logs(
     tail: int = Query(200, ge=1, le=1000),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    job = await asyncio.to_thread(jobs.get, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    authorize_job_read(job, user)
-    log_path = str(job.get("log_path") or "")
-    if not log_path:
-        return {"job_id": job_id, "lines": []}
-    lines = await asyncio.to_thread(_tail_log, Path(log_path), tail)
+    def _load() -> list[str]:
+        job = _get_authorized_job(job_id, user)
+        log_path = str(job.get("log_path") or "")
+        if not log_path:
+            return []
+        return _tail_log(Path(log_path), tail)
+
+    lines = await asyncio.to_thread(_load)
     return {"job_id": job_id, "lines": lines}

@@ -22,7 +22,15 @@ from app.services.catalog.preview_renderer import PREVIEW_STATUS_READY
 
 REMOTE_HEADS_MAX_PAGE_SIZE = 200
 REMOTE_HEAD_TIEBREAKER = "component_id"
-_PROJECTION_VERSION_SQL = "SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'"
+_PROJECTION_VERSION_SQL = (
+    "SELECT COALESCE("
+    "(SELECT 's:' || SUM(version)::text "
+    "FROM catalog.remote_component_heads_version_shards "
+    "HAVING COALESCE(SUM(version), 0) > 0), "
+    "(SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'), "
+    "'0'"
+    ") AS value"
+)
 
 
 def remote_head_payload(raw: Any) -> dict[str, Any]:
@@ -126,13 +134,17 @@ class CatalogRemoteHeads:
             filters.append("category = %s")
             params.append(category)
         if query_text:
+            # ``name`` is always included in ``search_document`` (see
+            # ``metadata_search_document``), so matching ``search_document`` and
+            # ``mpn`` covers ``name`` while allowing PostgreSQL to use the GIN
+            # trigram indexes (``idx_remote_heads_search_trgm``,
+            # ``idx_remote_heads_mpn_trgm``) instead of falling back to a seq scan.
             filters.append(
                 "(LOWER(search_document) LIKE LOWER(%s) "
-                "OR LOWER(mpn) LIKE LOWER(%s) "
-                "OR LOWER(name) LIKE LOWER(%s))"
+                "OR LOWER(mpn) LIKE LOWER(%s))"
             )
             wildcard = f"%{query_text}%"
-            params.extend([wildcard, wildcard, wildcard])
+            params.extend([wildcard, wildcard])
         where_sql = f"WHERE {' AND '.join(filters)}" if filters else ""
         if query_text:
             order_sql = (

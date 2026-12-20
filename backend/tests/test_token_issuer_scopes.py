@@ -43,17 +43,28 @@ class AgentTokenTests(unittest.TestCase):
 
     def _caller(self, requested: str, *, role: str | None = "designer", current: dict | None = None):
         scope = agent_auth_service.normalize_agent_scope(requested)
-        payload = {"email": "d@example.com", "name": "D", "role": "designer", "scope": scope, "client_id": "kicad-agent"}
+        payload = {
+            "type": "agent",
+            "email": "d@example.com",
+            "name": "D",
+            "role": "designer",
+            "scope": scope,
+            "client_id": "kicad-agent",
+            "exp": provider_auth_service._now() + 60,
+        }
         if current is None:
             current = {"user_id": "u1", "email": "d@example.com", "name": "D", "picture": ""}
-        with patch.object(agent_auth_service, "validate_agent_token", return_value=payload), patch.object(
+        with patch.object(settings, "SESSION_SECRET", SECRET), patch.object(
+            agent_auth_service, "validate_agent_token", return_value=payload
+        ), patch.object(
             agent_auth_service, "touch_agent_token"
         ), patch.object(
             access_service, "get_user_and_role_by_email", return_value=(current, role)
         ), patch.object(mcp_auth_service, "validate_access_token", side_effect=_reject), patch.object(
             provider_auth_service, "validate_access_token", side_effect=_reject
         ), patch.object(service_client_service, "validate_service_access_token", side_effect=_reject):
-            return security._resolve_bearer_user("v1.agent.token")
+            token = provider_auth_service._encode_payload(payload)
+            return security._resolve_bearer_user(token)
 
     def test_agent_token_takes_the_current_role_not_the_tokens(self) -> None:
         caller = self._caller("api:write", role="viewer")
@@ -185,16 +196,24 @@ class ProviderTokenTests(unittest.TestCase):
     """KiCad provider tokens are always remote_symbols.read and stay out of reads."""
 
     def _resolve(self, payload: dict, *, current: dict | None, role: str | None):
-        with patch.object(agent_auth_service, "validate_agent_token", side_effect=_reject), patch.object(
+        signed_payload = {
+            "type": "access",
+            "exp": provider_auth_service._now() + 60,
+            **payload,
+        }
+        with patch.object(settings, "SESSION_SECRET", SECRET), patch.object(
+            agent_auth_service, "validate_agent_token", side_effect=_reject
+        ), patch.object(
             mcp_auth_service, "validate_access_token", side_effect=_reject
         ), patch.object(
-            provider_auth_service, "validate_access_token", return_value=payload
+            provider_auth_service, "validate_access_token", return_value=signed_payload
         ), patch.object(
             service_client_service, "validate_service_access_token", side_effect=_reject
         ), patch.object(
             access_service, "get_user_and_role_by_email", return_value=(current, role)
         ):
-            return security._resolve_bearer_user("v1.provider.token")
+            token = provider_auth_service._encode_payload(signed_payload)
+            return security._resolve_bearer_user(token)
 
     def test_provider_token_reads_only_remote_symbols(self) -> None:
         scope = provider_auth_service.normalize_provider_scope("")

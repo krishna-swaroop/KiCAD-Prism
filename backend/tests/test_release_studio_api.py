@@ -11,6 +11,7 @@ import hashlib
 import io
 import sys
 import tarfile
+import tempfile
 import unittest
 import zipfile
 from dataclasses import dataclass
@@ -21,7 +22,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:  # pragma: no cover - import bootstrap
     sys.path.insert(0, str(REPO_ROOT))
 
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException, Request  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+from app.core.config import settings  # noqa: E402
 from app.core.errors import DomainError  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
@@ -195,7 +198,11 @@ class ReleaseStudioDocumentSheetApiTests(unittest.TestCase):
             info.size = len(self.pdf)
             archive.addfile(info, io.BytesIO(self.pdf))
 
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.tmp_root = Path(tmp_dir.name)
         patches = (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.tmp_root)),
             patch.object(api, "get_project_for_role_or_404", lambda *_args: None),
             patch.object(api.ARCHIVES, "build", lambda *_args: {"dossier_artifact_id": "a1"}),
             patch.object(api.store, "build_members", lambda _build: [pdf_member]),
@@ -204,6 +211,14 @@ class ReleaseStudioDocumentSheetApiTests(unittest.TestCase):
         for patcher in patches:
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _make_request(headers: dict[str, str] | None = None) -> Request:
+        raw_headers = [
+            (k.lower().encode("latin-1"), v.encode("latin-1"))
+            for k, v in (headers or {}).items()
+        ]
+        return Request({"type": "http", "method": "GET", "path": "/", "headers": raw_headers})
 
     def test_sheet_listing_is_pdf_only(self) -> None:
         result = _run(
@@ -229,9 +244,42 @@ class ReleaseStudioDocumentSheetApiTests(unittest.TestCase):
                 "proj", "build", "fabrication", user=self.user
             )
         )
-        self.assertEqual(response.body, self.pdf)
+        if isinstance(response, FileResponse):
+            self.assertEqual(Path(response.path).read_bytes(), self.pdf)
+        else:
+            self.assertEqual(response.body, self.pdf)
         self.assertEqual(response.headers["etag"], f'"{self.digest}"')
         self.assertIn("immutable", response.headers["cache-control"])
+
+    def test_sheet_preview_returns_304_before_opening_dossier(self) -> None:
+        req = self._make_request({"If-None-Match": f'"{self.digest}"'})
+        with patch.object(self.api.ARCHIVES, "artifact_bytes", side_effect=AssertionError("should not open dossier")):
+            response = _run(
+                self.api.preview_document_sheet(
+                    "proj", "build", "fabrication", request=req, user=self.user
+                )
+            )
+        self.assertEqual(response.status_code, 304)
+        self.assertEqual(response.headers["etag"], f'"{self.digest}"')
+
+    def test_sheet_preview_caches_verified_member_and_supports_accel_redirect(self) -> None:
+        first = _run(
+            self.api.preview_document_sheet("proj", "build", "fabrication", user=self.user)
+        )
+        self.assertIsInstance(first, FileResponse)
+        self.assertEqual(Path(first.path).read_bytes(), self.pdf)
+
+        req = self._make_request({"X-Prism-Accel-Projects": "1"})
+        with patch.object(self.api.ARCHIVES, "artifact_bytes", side_effect=AssertionError("should hit disk cache")):
+            second = _run(
+                self.api.preview_document_sheet(
+                    "proj", "build", "fabrication", request=req, user=self.user
+                )
+            )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.body, b"")
+        self.assertIn("x-accel-redirect", second.headers)
+        self.assertIn("/_protected_projects/.kicad-prism/derived/release_members/", second.headers["x-accel-redirect"])
 
     def test_sheet_preview_rejects_non_key_paths(self) -> None:
         with self.assertRaises(HTTPException) as caught:

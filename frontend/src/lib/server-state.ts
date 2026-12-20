@@ -86,6 +86,42 @@ function documentVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState === "visible";
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Deep structural equality for JSON-shaped server responses so periodic polls
+ * that return unchanged payloads keep the previous reference and skip
+ * subscriber notifications.
+ */
+function structuralEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!structuralEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !structuralEqual(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface PollOptions {
   intervalMs: number;
   whileVisible?: boolean;
@@ -214,7 +250,7 @@ export class ServerStateStore {
     current.retainMs = Math.max(current.retainMs, retainMs);
     current.listeners.add(listener);
     current.observers.add(observer);
-    if (poll) observer.stopPoll = startPoll(() => this.read(current, false), poll);
+    if (poll) observer.stopPoll = startPoll(() => this.read(current, false, true), poll);
     if (current.retained) {
       // Back within the retention window: show the kept data and read again.
       current.retained = false;
@@ -302,7 +338,7 @@ export class ServerStateStore {
     for (const watcher of [...this.watchers]) watcher();
   }
 
-  private read(entry: Entry, force: boolean): Promise<void> {
+  private read(entry: Entry, force: boolean, background = false): Promise<void> {
     if (entry.pending && !force) return entry.pending;
     const [observer] = entry.observers;
     if (!observer) return Promise.resolve();
@@ -311,14 +347,30 @@ export class ServerStateStore {
     const sequence = ++entry.sequence;
     entry.controller = controller;
     const owns = () => entry.sequence === sequence && !controller.signal.aborted;
-    if (!entry.snapshot.fetching) this.publish(entry, { ...entry.snapshot, fetching: true });
+    // Background polls over already-fresh data stay silent until something
+    // actually changes or fails, avoiding periodic re-renders across the tree.
+    const silentPoll = background
+      && entry.snapshot.data !== undefined
+      && entry.snapshot.error === null
+      && !entry.snapshot.stale;
+    if (!silentPoll && !entry.snapshot.fetching) {
+      this.publish(entry, { ...entry.snapshot, fetching: true });
+    }
     // A load that throws synchronously fails the read like a rejection.
     const pending = new Promise<unknown>((resolve) => resolve(observer.load(controller.signal)))
       .then(
         (data) => {
           if (!owns()) return;
-          this.publish(entry, { data, error: null, fetching: false, stale: false });
-          for (const each of [...entry.observers]) each.onData?.(data);
+          const unchanged = entry.snapshot.data !== undefined && structuralEqual(entry.snapshot.data, data);
+          const nextData = unchanged ? entry.snapshot.data : data;
+          const needsPublish = !unchanged
+            || entry.snapshot.error !== null
+            || entry.snapshot.fetching
+            || entry.snapshot.stale;
+          if (needsPublish) {
+            this.publish(entry, { data: nextData, error: null, fetching: false, stale: false });
+          }
+          for (const each of [...entry.observers]) each.onData?.(nextData);
         },
         (error: unknown) => {
           if (!owns() || isAbort(error)) return;
@@ -432,7 +484,15 @@ export function useServerState<T>(
 export function usePoll(
   enabled: boolean,
   tick: (signal: AbortSignal) => Promise<void>,
-  { intervalMs, onError }: { intervalMs: number; onError: (error: unknown) => void },
+  {
+    intervalMs,
+    onError,
+    whileVisible = true,
+  }: {
+    intervalMs: number;
+    onError: (error: unknown) => void;
+    whileVisible?: boolean;
+  },
 ): void {
   const onErrorRef = useRef(onError);
   useEffect(() => {
@@ -454,9 +514,9 @@ export function usePoll(
           onErrorRef.current(error);
         }
       },
-      { intervalMs },
+      { intervalMs, whileVisible },
     );
-  }, [enabled, intervalMs, tick]);
+  }, [enabled, intervalMs, tick, whileVisible]);
 }
 
 /**

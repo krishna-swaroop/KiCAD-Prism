@@ -121,6 +121,29 @@ class DesignBundleStatusTests(unittest.IsolatedAsyncioTestCase):
         aliases.assert_called_once_with("p1")
         stored_bytes.assert_called_once_with("p1")
 
+    async def test_sums_archive_bytes_from_db_rows_without_disk_walk(self) -> None:
+        app = _app()
+        app.dependency_overrides[get_current_user] = lambda: VIEWER
+        stored = [
+            {"state": "complete", "archive_bytes": 1500},
+            {"state": "complete", "archive_bytes": 2500},
+            {"state": "failed", "archive_bytes": 0},
+        ]
+        try:
+            with (
+                patch.object(api, "get_project_for_role_or_404", return_value=object()),
+                patch.object(api.rows, "bundles", return_value=stored),
+                patch.object(api.rows, "aliases", return_value=[], create=True),
+                patch.object(api.store, "stored_bytes", side_effect=AssertionError("should not walk disk")) as stored_bytes,
+            ):
+                status, body = await _request(app, "GET", "/api/projects/p1/design-bundles")
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body["storedBytes"], 4000)
+        stored_bytes.assert_not_called()
+
     async def test_all_four_states_are_present_at_zero(self) -> None:
         app = _app()
         app.dependency_overrides[get_current_user] = lambda: VIEWER

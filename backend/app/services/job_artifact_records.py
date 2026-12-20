@@ -8,11 +8,35 @@ rolls back. Object files themselves belong to ``job_artifact_service``.
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 RecordEvent = Callable[..., None]
+
+_ARTIFACT_TOUCH_INTERVAL_SECONDS = 3600.0
+_ARTIFACT_TOUCH_CACHE_MAX = 4096
+_artifact_touch_lock = threading.Lock()
+_touched_artifacts: dict[str, float] = {}
+
+
+def _should_touch_artifact(artifact_id: str) -> bool:
+    now = time.monotonic()
+    with _artifact_touch_lock:
+        last = _touched_artifacts.get(artifact_id)
+        if last is not None and (now - last) < _ARTIFACT_TOUCH_INTERVAL_SECONDS:
+            return False
+        if len(_touched_artifacts) >= _ARTIFACT_TOUCH_CACHE_MAX:
+            cutoff = now - _ARTIFACT_TOUCH_INTERVAL_SECONDS
+            stale = [k for k, ts in _touched_artifacts.items() if ts < cutoff]
+            for k in stale:
+                _touched_artifacts.pop(k, None)
+            if len(_touched_artifacts) >= _ARTIFACT_TOUCH_CACHE_MAX:
+                _touched_artifacts.clear()
+        _touched_artifacts[artifact_id] = now
+        return True
 
 
 def artifact_file_valid(row: Mapping[str, Any]) -> tuple[bool, str]:
@@ -212,8 +236,16 @@ def register_artifacts(
 
 
 def touch_artifact(conn: Any, artifact_id: Any) -> None:
+    key = str(artifact_id)
+    if not _should_touch_artifact(key):
+        return
     conn.execute(
-        "UPDATE ws_artifacts SET last_accessed_at = NOW() WHERE id = %s",
+        """
+        UPDATE ws_artifacts
+        SET last_accessed_at = NOW()
+        WHERE id = %s
+          AND last_accessed_at < NOW() - INTERVAL '1 hour'
+        """,
         (artifact_id,),
     )
 

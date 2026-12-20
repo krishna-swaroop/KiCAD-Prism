@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import threading
+import time
 from typing import Any, Mapping
 
 from app.services.ops import stats as ops_stats
@@ -13,6 +16,10 @@ from app.services.workspace_service import workspace
 
 logger = logging.getLogger(__name__)
 
+_TOUCH_INTERVAL_SECONDS = 3600.0
+_TOUCH_INTERVAL = timedelta(seconds=_TOUCH_INTERVAL_SECONDS)
+_TOUCH_CACHE_MAX = 4096
+
 
 def _canonical(value: Mapping[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
@@ -20,6 +27,42 @@ def _canonical(value: Mapping[str, Any]) -> str:
 
 class GitReadCacheService:
     """Immutable-ref PostgreSQL cache for bounded Git read endpoints."""
+
+    def __init__(self) -> None:
+        self._touch_lock = threading.Lock()
+        self._touched_at: dict[str, float] = {}
+
+    def _should_touch(self, cache_key: str) -> bool:
+        now = time.monotonic()
+        with self._touch_lock:
+            last = self._touched_at.get(cache_key)
+            if last is not None and (now - last) < _TOUCH_INTERVAL_SECONDS:
+                return False
+            if len(self._touched_at) >= _TOUCH_CACHE_MAX:
+                cutoff = now - _TOUCH_INTERVAL_SECONDS
+                stale = [k for k, ts in self._touched_at.items() if ts < cutoff]
+                for k in stale:
+                    self._touched_at.pop(k, None)
+                if len(self._touched_at) >= _TOUCH_CACHE_MAX:
+                    self._touched_at.clear()
+            self._touched_at[cache_key] = now
+            return True
+
+    @staticmethod
+    def _is_stale_access(last_accessed_at: Any) -> bool:
+        if last_accessed_at is None:
+            return True
+        if isinstance(last_accessed_at, str):
+            try:
+                last_accessed_at = datetime.fromisoformat(last_accessed_at.replace("Z", "+00:00"))
+            except ValueError:
+                return True
+        if not isinstance(last_accessed_at, datetime):
+            return True
+        now = datetime.now(timezone.utc)
+        if last_accessed_at.tzinfo is None:
+            last_accessed_at = last_accessed_at.replace(tzinfo=timezone.utc)
+        return (now - last_accessed_at) >= _TOUCH_INTERVAL
 
     @property
     def enabled(self) -> bool:
@@ -64,17 +107,26 @@ class GitReadCacheService:
                 conn.execute("SET search_path TO workspace, public")
                 row = conn.execute(
                     """
-                    UPDATE ws_git_read_cache
-                    SET last_accessed_at = NOW()
+                    SELECT payload, last_accessed_at
+                    FROM ws_git_read_cache
                     WHERE cache_key = %s
-                    RETURNING payload
                     """,
                     (cache_key,),
                 ).fetchone()
-                conn.commit()
-            if not row:
-                ops_stats.incr("git_read_cache.miss")
-                return None
+                if not row:
+                    ops_stats.incr("git_read_cache.miss")
+                    return None
+                if self._is_stale_access(row.get("last_accessed_at")) and self._should_touch(cache_key):
+                    conn.execute(
+                        """
+                        UPDATE ws_git_read_cache
+                        SET last_accessed_at = NOW()
+                        WHERE cache_key = %s
+                          AND last_accessed_at < NOW() - INTERVAL '1 hour'
+                        """,
+                        (cache_key,),
+                    )
+                    conn.commit()
             ops_stats.incr("git_read_cache.hit")
             payload = row["payload"]
             return json.loads(payload) if isinstance(payload, str) else payload

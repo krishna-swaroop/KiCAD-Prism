@@ -76,8 +76,8 @@ export function submitSetup(projectId: string, setupId: string, etag: string, an
     return fetchJson(`${setup(projectId, setupId)}/submit`, json("POST", { analysis_id: analysisId }, { "If-Match": etag }), "Could not start the run");
 }
 
-export function listRuns(projectId: string): Promise<SimRun[]> {
-    return fetchJson(`/api/projects/${encodeURIComponent(projectId)}/sim/a0/runs`, undefined, "Could not load runs");
+export function listRuns(projectId: string, signal?: AbortSignal): Promise<SimRun[]> {
+    return fetchJson(`/api/projects/${encodeURIComponent(projectId)}/sim/a0/runs`, { signal }, "Could not load runs");
 }
 
 export function checkSetup(projectId: string, setupId: string, stage: "validate" | "preflight"): Promise<SetupReport> {
@@ -122,8 +122,8 @@ export function submitWhatIf(projectId: string, runId: string, operations: JsonP
     return fetchJson(`${runPath(projectId, runId)}/what-if`, json("POST", { operations }));
 }
 
-export function listChildren(projectId: string, runId: string): Promise<SimRun[]> {
-    return fetchJson(`${runPath(projectId, runId)}/children`);
+export function listChildren(projectId: string, runId: string, signal?: AbortSignal): Promise<SimRun[]> {
+    return fetchJson(`${runPath(projectId, runId)}/children`, { signal });
 }
 
 export function readResult<T>(projectId: string, runId: string): Promise<T> {

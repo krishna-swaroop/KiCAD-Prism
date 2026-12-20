@@ -11,11 +11,16 @@ from __future__ import annotations
 import asyncio
 from typing import Any, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app.api._helpers import PINNED_CACHE_CONTROL, get_project_for_role_or_404
+from app.api._helpers import (
+    PINNED_CACHE_CONTROL,
+    accel_file_response,
+    etag_matches,
+    get_project_for_role_or_404,
+)
 from app.core.errors import BadRequest
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services.design_render import service as renders
@@ -90,14 +95,16 @@ async def start_render(
     request: RenderRequest,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
-    try:
-        return await asyncio.to_thread(
-            renders.start_render,
+    def _start():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return renders.start_render(
             project,
             request.model_dump(exclude_none=True),
             requested_by=user.email,
         )
+
+    try:
+        return await asyncio.to_thread(_start)
     except renders.RenderRequestError:
         raise
     except ValueError as error:
@@ -114,21 +121,34 @@ async def start_render(
 async def render_png(
     project_id: str,
     render_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     if len(render_id) != 64 or any(character not in _HEX64 for character in render_id):
         raise HTTPException(status_code=404, detail="Render not found")
-    project = get_project_for_role_or_404(project_id, user.role)
-    path = await asyncio.to_thread(renders.png_path, project, render_id)
-    if path is None or not path.is_file():
-        raise HTTPException(status_code=404, detail="Render not found")
-    return FileResponse(
+    etag = f'"{render_id}"'
+    headers = {
+        "ETag": etag,
+        "Cache-Control": PINNED_CACHE_CONTROL,
+    }
+
+    def _resolve():
+        project = get_project_for_role_or_404(project_id, user.role)
+        path = renders.png_path(project, render_id)
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="Render not found")
+        if etag_matches(request, etag):
+            return None
+        return path
+
+    path = await asyncio.to_thread(_resolve)
+    if path is None:
+        return Response(status_code=304, headers=headers)
+    return accel_file_response(
+        request,
         path,
         media_type="image/png",
-        headers={
-            "ETag": f'"{render_id}"',
-            "Cache-Control": PINNED_CACHE_CONTROL,
-        },
+        headers=headers,
     )
 
 
@@ -145,8 +165,12 @@ async def render_record(
 ):
     if len(render_id) != 64 or any(character not in _HEX64 for character in render_id):
         raise HTTPException(status_code=404, detail="Render not found")
-    project = get_project_for_role_or_404(project_id, user.role)
-    record: Optional[dict[str, Any]] = await asyncio.to_thread(renders.get_render, project, render_id)
+
+    def _load() -> Optional[dict[str, Any]]:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return renders.get_render(project, render_id)
+
+    record = await asyncio.to_thread(_load)
     if record is None:
         raise HTTPException(status_code=404, detail="Render not found")
     return record

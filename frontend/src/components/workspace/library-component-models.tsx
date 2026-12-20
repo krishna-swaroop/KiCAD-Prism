@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { convertModels, listMates, listModels, modelPreviewUrl, saveModelAlignment } from "./catalog-client";
+import { convertModels, listModels, modelPreviewUrl, saveModelAlignment } from "./catalog-client";
 import { pollUntil } from "@/lib/server-state";
 
-import type { MatingPart } from "./library-component-mates";
+import { useComponentMates, type MatingPart } from "./library-component-mates";
 
 type Triple = [number, number, number];
 
@@ -138,7 +138,7 @@ function AlignmentEditor({ componentId, model, partners, canMutate, onSaved }: {
         </div>
         <div className="flex aspect-[4/3] items-center justify-center border bg-muted/30">
           {valid ? (
-            <img alt={`${model.name} ${view} view`} className="max-h-full max-w-full" data-testid="model-preview"
+            <img alt={`${model.name} ${view} view`} loading="lazy" decoding="async" className="max-h-full max-w-full" data-testid="model-preview"
               src={previewUrl(componentId, model.assetId, settled, view, partner === "none" ? null : partner)} />
           ) : <p className="text-sm text-muted-foreground">No preview until aligned</p>}
         </div>
@@ -167,16 +167,15 @@ export async function convertModelsAndWait(componentId: string, onModels: (model
  * alignment that places it in the part's mating frame, previewed alone or mated to a partner (CONTRACTS_P2 §18.2).
  */
 export function ModelsPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
-  const [state, setState] = useState<{ id: string; models: CatalogModel[]; partners: MatingPart[] } | null>(null);
+  const [state, setState] = useState<{ id: string; models: CatalogModel[] } | null>(null);
   const [converting, setConverting] = useState(false);
+  const { items: mates } = useComponentMates(componentId);
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      listModels(componentId, controller.signal),
-      listMates(componentId, controller.signal),
-    ]).then(([models, mates]) => setState({ id: componentId, models: models.items, partners: mates.items }))
-      .catch(() => !controller.signal.aborted && setState({ id: componentId, models: [], partners: [] }));
+    listModels(componentId, controller.signal)
+      .then((models) => setState({ id: componentId, models: models.items }))
+      .catch(() => !controller.signal.aborted && setState({ id: componentId, models: [] }));
     return () => controller.abort();
   }, [componentId]);
 
@@ -193,6 +192,7 @@ export function ModelsPanel({ componentId, canMutate }: { componentId: string; c
 
   const current = state?.id === componentId ? state : null;
   if (!current || current.models.length === 0) return null;
+  const partners = mates ?? [];
   const pending = current.models.some((model) => !model.glb);
   return (
     <section className="space-y-4 border p-4" aria-label="3D models">
@@ -214,7 +214,7 @@ export function ModelsPanel({ componentId, canMutate }: { componentId: string; c
               ? `${size(model.glb.bounds)} mm · ${model.glb.materials} colours · ${(model.glb.sizeBytes / 1_000_000).toFixed(2)} MB GLB`
               : "not converted yet"}</span>
           </p>
-          <AlignmentEditor componentId={componentId} model={model} partners={current.partners} canMutate={canMutate}
+          <AlignmentEditor componentId={componentId} model={model} partners={partners} canMutate={canMutate}
             onSaved={(models) => setState((value) => value && { ...value, models })} />
         </div>
       ))}

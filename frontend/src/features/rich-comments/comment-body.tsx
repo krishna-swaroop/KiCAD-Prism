@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options as MarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import type { Options as SanitizeSchema } from "rehype-sanitize";
@@ -29,6 +29,9 @@ const schema: SanitizeSchema = {
     },
 };
 
+const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
+const REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [[rehypeSanitize, schema]];
+
 interface CommentBodyProps {
     projectId: string;
     content: string;
@@ -37,57 +40,75 @@ interface CommentBodyProps {
     className?: string;
 }
 
-export function CommentBody({ projectId, content, contentFormat, attachments, className }: CommentBodyProps) {
+export const CommentBody = memo(function CommentBody({
+    projectId,
+    content,
+    contentFormat,
+    attachments,
+    className,
+}: CommentBodyProps) {
+    const byId = useMemo(
+        () => new Map((attachments ?? []).map((item) => [item.id, item])),
+        [attachments],
+    );
+    const urlTransform = useCallback(
+        (url: string) => {
+            const id = attachmentIdFromRef(url);
+            return id ? attachmentUrl(projectId, id) : defaultUrlTransform(url);
+        },
+        [projectId],
+    );
+    const components = useMemo<Components>(() => {
+        const attachmentPrefix = attachmentUrl(projectId, "");
+        return {
+            img: ({ src, alt }) => {
+                if (!src) return null;
+                const url = String(src);
+                if (url.startsWith(attachmentPrefix)) return <CommentImage src={url} alt={alt ?? ""} />;
+                return (
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1">
+                        <ImageIcon className="h-3 w-3" />
+                        {alt || "External image"}
+                    </a>
+                );
+            },
+            a: ({ href, children }) => {
+                const id = href ? attachmentIdFromRef(hrefToRef(projectId, href)) : null;
+                const file = id ? byId.get(id) : undefined;
+                if (id) {
+                    return (
+                        <a
+                            href={href}
+                            download={file?.filename ?? true}
+                            className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs no-underline"
+                        >
+                            <Paperclip className="h-3 w-3" />
+                            {children}
+                            {file && <span className="text-muted-foreground">{formatBytes(file.size)}</span>}
+                        </a>
+                    );
+                }
+                return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+            },
+        };
+    }, [byId, projectId]);
+
     if (contentFormat !== "md") {
         return <p className={cn("whitespace-pre-wrap text-sm", className)}>{content}</p>;
     }
-    const byId = new Map((attachments ?? []).map((item) => [item.id, item]));
     return (
         <div className={cn("rich-comment", className)}>
             <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={[[rehypeSanitize, schema]]}
-                urlTransform={(url) => {
-                    const id = attachmentIdFromRef(url);
-                    return id ? attachmentUrl(projectId, id) : defaultUrlTransform(url);
-                }}
-                components={{
-                    img: ({ src, alt }) => {
-                        if (!src) return null;
-                        const url = String(src);
-                        if (url.startsWith(attachmentUrl(projectId, ""))) return <CommentImage src={url} alt={alt ?? ""} />;
-                        return (
-                            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1">
-                                <ImageIcon className="h-3 w-3" />
-                                {alt || "External image"}
-                            </a>
-                        );
-                    },
-                    a: ({ href, children }) => {
-                        const id = href ? attachmentIdFromRef(hrefToRef(projectId, href)) : null;
-                        const file = id ? byId.get(id) : undefined;
-                        if (id) {
-                            return (
-                                <a
-                                    href={href}
-                                    download={file?.filename ?? true}
-                                    className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs no-underline"
-                                >
-                                    <Paperclip className="h-3 w-3" />
-                                    {children}
-                                    {file && <span className="text-muted-foreground">{formatBytes(file.size)}</span>}
-                                </a>
-                            );
-                        }
-                        return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-                    },
-                }}
+                remarkPlugins={REMARK_PLUGINS}
+                rehypePlugins={REHYPE_PLUGINS}
+                urlTransform={urlTransform}
+                components={components}
             >
                 {content}
             </ReactMarkdown>
         </div>
     );
-}
+});
 
 function hrefToRef(projectId: string, href: string): string | null {
     const prefix = attachmentUrl(projectId, "");
@@ -108,7 +129,7 @@ function CommentImage({ src, alt }: { src: string; alt: string }) {
                 }}
                 aria-label={alt ? `Open image ${alt}` : "Open image"}
             >
-                <img src={src} alt={alt} loading="lazy" />
+                <img src={src} alt={alt} loading="lazy" decoding="async" />
             </button>
             {open && <Lightbox src={src} alt={alt} onClose={() => setOpen(false)} />}
         </>

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { DesignSearchField } from "@/components/design-search-field";
 import { ApiHttpError } from "@/lib/api";
+import { usePoll } from "@/lib/server-state";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -64,6 +65,7 @@ export type StudioProps = {
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const ignorePollError = () => undefined;
 const EMPTY_BOARD = new BoardIndex(null);
 const SETTLED: Promise<unknown> = Promise.resolve();
 
@@ -175,15 +177,24 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     }, [projectId, boardCommit, tree === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const running = runs.some((run) => run.status === "queued" || run.status === "running");
+    const fetchRuns = useCallback(async (signal?: AbortSignal) => {
+        try {
+            const value = await api.listRuns(projectId, signal);
+            if (!signal?.aborted) setRuns(value);
+        } catch {
+            // Transient poll failures are retried on the next tick.
+        }
+    }, [projectId]);
     useEffect(() => {
-        let cancelled = false;
-        const load = () => api.listRuns(projectId)
-            .then((value) => { if (!cancelled) setRuns(value); })
-            .catch(() => undefined);
-        void load();
-        const timer = running ? window.setInterval(load, 2500) : undefined;
-        return () => { cancelled = true; if (timer) window.clearInterval(timer); };
-    }, [projectId, reloadKey, running]);
+        const controller = new AbortController();
+        void fetchRuns(controller.signal);
+        return () => controller.abort();
+    }, [fetchRuns, reloadKey]);
+    usePoll(active && running, fetchRuns, {
+        intervalMs: 2500,
+        whileVisible: true,
+        onError: ignorePollError,
+    });
 
     const allSetupRuns = useMemo(() => runs.filter((run) => run.setup_id === setupId), [runs, setupId]);
     const dcId = dcAnalysis(tree?.record.setup);

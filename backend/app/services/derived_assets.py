@@ -20,9 +20,12 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import shutil
+import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -103,14 +106,14 @@ def _adopt_legacy_store(project_path: str | Path, anchor: Optional[str]) -> None
     if not anchor:
         return
     resolved = Path(project_path).resolve()
-    if _has_sibling_project(resolved, anchor):
-        return
     root = derived_root() / "thumbnails"
     anchored = root / _project_key(resolved, anchor)
     if anchored.exists():
         return
     legacy = root / _legacy_key(resolved)
     if not legacy.is_dir():
+        return
+    if _has_sibling_project(resolved, anchor):
         return
     try:
         anchored.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +173,28 @@ def store_thumbnail(
         if stale != target:
             stale.unlink(missing_ok=True)
     return target, digest, target.stat().st_size
+
+
+def resolve_thumbnail_file(
+    project_path: str | Path,
+    filename: str,
+    *,
+    kind: str = "generated",
+    anchor: Optional[str] = None,
+) -> Optional[Path]:
+    """Resolve a known thumbnail filename directly without directory globs.
+
+    Falls back to ``find_thumbnail`` when the direct file is missing (for
+    example, if a legacy store still needs adoption or the filename was
+    rewritten).
+    """
+    prefix = _prefix(kind)
+    candidate_name = Path(filename).name
+    if candidate_name == filename and candidate_name.startswith(f"{prefix}.") and candidate_name.endswith(".webp"):
+        direct = derived_root() / "thumbnails" / _project_key(project_path, anchor) / candidate_name
+        if direct.is_file():
+            return direct
+    return find_thumbnail(project_path, kind=kind, anchor=anchor)
 
 
 def find_thumbnail(
@@ -414,6 +439,150 @@ def discard(project_path: str | Path, anchor: Optional[str] = None) -> None:
     """Drop every derived asset for a project checkout."""
     shutil.rmtree(thumbnail_dir(project_path, anchor), ignore_errors=True)
     shutil.rmtree(render_dir(project_path, anchor), ignore_errors=True)
+
+
+# -- release studio cached members -------------------------------------------
+
+RELEASE_MEMBERS_MAX_BYTES = 512 * 1024 * 1024
+RELEASE_MEMBERS_MIN_AGE_SECONDS = 60.0
+_SAFE_CACHE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _safe_cache_segment(value: str) -> str:
+    if _SAFE_CACHE_SEGMENT_RE.fullmatch(value) and value not in (".", ".."):
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+
+
+def release_members_root() -> Path:
+    """Root directory holding digest-verified extracted Release Studio members."""
+    return derived_root() / "release_members"
+
+
+def release_member_path(project_id: str, build_id: str, released_digest: str) -> Optional[Path]:
+    """Cache path for one verified member, or ``None`` if ``released_digest`` is invalid."""
+    normalized = released_digest.strip().lower()
+    if not _HEX64_RE.fullmatch(normalized):
+        return None
+    return (
+        release_members_root()
+        / _safe_cache_segment(project_id)
+        / _safe_cache_segment(build_id)
+        / f"{normalized}.bin"
+    )
+
+
+def touch_release_member(path: Path) -> None:
+    """Refresh mtime so LRU eviction keeps recently served release members."""
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def prune_release_members(
+    max_bytes: int = RELEASE_MEMBERS_MAX_BYTES,
+    *,
+    min_age_seconds: float = RELEASE_MEMBERS_MIN_AGE_SECONDS,
+) -> int:
+    """Evict least-recently-used cached release members to stay under ``max_bytes``."""
+    root = release_members_root()
+    if max_bytes <= 0 or not root.is_dir():
+        return 0
+    now = time.time()
+    entries: list[tuple[float, Path, int]] = []
+    total = 0
+    for candidate in root.rglob("*.bin"):
+        try:
+            st = candidate.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        total += st.st_size
+        if now - st.st_mtime >= min_age_seconds:
+            entries.append((st.st_mtime, candidate, st.st_size))
+    if total <= max_bytes:
+        return 0
+    removed = 0
+    for _mtime, candidate, size in sorted(entries, key=lambda item: item[0]):
+        if total <= max_bytes:
+            break
+        try:
+            candidate.unlink(missing_ok=True)
+            total -= size
+            removed += 1
+        except OSError:
+            continue
+    # Clean empty build/project subdirectories best-effort.
+    try:
+        project_dirs = list(root.iterdir())
+    except OSError:
+        project_dirs = []
+    for project_dir in project_dirs:
+        if not project_dir.is_dir():
+            continue
+        try:
+            build_dirs = list(project_dir.iterdir())
+        except OSError:
+            build_dirs = []
+        for build_dir in build_dirs:
+            if build_dir.is_dir():
+                try:
+                    build_dir.rmdir()
+                except OSError:
+                    pass
+        try:
+            project_dir.rmdir()
+        except OSError:
+            pass
+    return removed
+
+
+def store_release_member(
+    project_id: str,
+    build_id: str,
+    released_digest: str,
+    data: bytes,
+    *,
+    max_bytes: int = RELEASE_MEMBERS_MAX_BYTES,
+    min_age_seconds: float = RELEASE_MEMBERS_MIN_AGE_SECONDS,
+) -> Optional[Path]:
+    """Atomically cache a digest-verified member on disk and enforce the size cap."""
+    target = release_member_path(project_id, build_id, released_digest)
+    if target is None:
+        return None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+        try:
+            tmp_path.chmod(0o644)
+            tmp_path.replace(target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    except OSError:
+        logger.warning("Could not cache verified release member at %s", target, exc_info=True)
+        return None
+    try:
+        prune_release_members(max_bytes=max_bytes, min_age_seconds=min_age_seconds)
+    except Exception:
+        logger.warning("Could not prune cached release members", exc_info=True)
+    return target
+
+
+def discard_release_members(project_id: str) -> None:
+    """Drop all cached Release Studio members belonging to ``project_id``."""
+    shutil.rmtree(release_members_root() / _safe_cache_segment(project_id), ignore_errors=True)
 
 
 def purge_legacy_in_tree_thumbnails(project_path: str | Path, repo) -> list[str]:

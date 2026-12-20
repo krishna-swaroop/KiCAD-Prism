@@ -104,10 +104,15 @@ class CommentLiveBroker:
             )
 
     async def _check_project(self, project_id: str) -> None:
-        """One durable-log check per project and worker, regardless of tab count."""
+        """Fallback durable-log check while PostgreSQL LISTEN is disconnected."""
         last_cursor: int | None = None
         while True:
             await asyncio.sleep(_PROJECT_REPLAY_CHECK_SECONDS)
+            if self.ready.is_set():
+                # LISTEN is healthy and pushing wakeups directly; skip polling
+                # and reset last_cursor so a future disconnect re-checks at once.
+                last_cursor = None
+                continue
             try:
                 cursor = await asyncio.to_thread(_project_cursor, project_id)
             except asyncio.CancelledError:
@@ -155,6 +160,10 @@ class CommentLiveBroker:
                     connected_once = True
                     self.ready.set()
                     delay = 1.0
+                    # Resync all active project subscribers after (re)connecting
+                    # so no change committed while disconnected is missed.
+                    for project_id in tuple(self._subscribers):
+                        self.wake(project_id)
                     async for notification in conn.notifies():
                         try:
                             payload = json.loads(notification.payload)

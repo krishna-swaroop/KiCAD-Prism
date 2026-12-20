@@ -62,7 +62,7 @@ export function MarkdownContent({ content, resolveImageSrc }: MarkdownContentPro
         // the markup, which is the same as having no sanitizer at all.
         rehypePlugins={[rehypeRaw, [rehypeSanitize, schema]]}
         components={{
-          img: ({ src, alt }) => <img src={resolveImageSrc(src)} alt={alt || ""} />,
+          img: ({ src, alt }) => <img src={resolveImageSrc(src)} alt={alt || ""} loading="lazy" decoding="async" />,
         }}
       >
         {content}

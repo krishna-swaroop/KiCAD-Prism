@@ -8,13 +8,14 @@ is saved.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from app.services.supply import clock, freshness, part_insights
 from app.services.supply import settings as supply_settings
 from app.services.supply.forecast import inputs, models, run, store
 
 COMING_UP = 10
+_UNSET = object()
 
 
 def _day(today: date, offset: float) -> str:
@@ -97,7 +98,7 @@ def part(conn, part_id: str, now: datetime | None = None, quantity: int | None =
         ]
     items = _lifecycle_of(conn, part_id)
     if items is not None:
-        found = inputs.part_chance(conn, part_id, items, today)
+        found = inputs.part_chance(conn, part_id, items, today, pooled=inputs.pooled_rates(conn, today))
         # Until enough lifecycle changes are seen the chance is the prior's, which says "almost certain" of every new part next to an
         # outlook of no signs (UX-02, Q6). It is still stored to learn from; it is shown once it rests on data.
         if found["available"] and found["changes"] >= found["needs"]:
@@ -112,16 +113,25 @@ def _lifecycle_of(conn, part_id: str) -> str | None:
     return found[0]["lifecycle"] if found else None
 
 
+def _available_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [row for row in rows if (row.get("forecast") or {}).get("available")]
+
+
 def _rows(conn) -> list[dict[str, Any]]:
     return [row for row in part_insights.read_all(conn) if (row.get("forecast") or {}).get("available")]
 
 
-def dashboard(conn, today: date | None = None) -> dict[str, Any]:
+def dashboard(
+    conn,
+    today: date | None = None,
+    *,
+    preloaded_insights: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The tile ("likely out in 4 weeks") and the next ten expected events."""
 
     today = today or clock.now().date()
     states = store.model_states(conn)
-    rows = _rows(conn)
+    rows = _available_rows(preloaded_insights) if preloaded_insights is not None else _rows(conn)
     # Likely out by the one rule the likely_out check and the Insights lists use (the part's or the workspace's chance).
     likely_4w = [row for row in rows if part_insights.KINDS["likely_out_4w"](row)]
     events = []
@@ -143,13 +153,16 @@ def dashboard(conn, today: date | None = None) -> dict[str, Any]:
     }
 
 
-def panel_line(conn, part_id: str) -> dict[str, str] | None:
+def panel_line(conn, part_id: str, *, preloaded_forecast: Any = _UNSET) -> dict[str, str] | None:
     """One line for the KiCad panel's Availability block, from the kept forecast, once its models have a good record. Else None."""
 
     states = store.model_states(conn)
     if not (store.shown(states, "can_buy_8w") and store.shown(states, "out_4w")):
         return None
-    forecast = (part_insights.of_parts(conn, [part_id]).get(part_id) or {}).get("forecast") or {}
+    if preloaded_forecast is _UNSET:
+        forecast = (part_insights.of_parts(conn, [part_id]).get(part_id) or {}).get("forecast") or {}
+    else:
+        forecast = preloaded_forecast or {}
     if not forecast.get("available") or forecast.get("out_now"):
         return None
     out_4w, can_8w, run = forecast.get("p_out_4w") or 0.0, forecast.get("can_buy_8w") or 0.0, forecast.get("runout")
@@ -164,10 +177,11 @@ def insights_page(conn, today: date | None = None) -> dict[str, Any]:
     """The Insights Forecasts section: coming up, lead times ahead, early warnings, prices ahead, lifecycle, and the track record."""
 
     today = today or clock.now().date()
-    board = dashboard(conn, today)
+    all_insights = part_insights.read_all(conn)
+    board = dashboard(conn, today, preloaded_insights=all_insights)
     families = inputs.outlook(conn, today)
     movers = []
-    for row in _rows(conn):
+    for row in _available_rows(all_insights):
         price = row["forecast"].get("price_90")
         if price and price.get("now") and price["now"] > 0:
             movers.append({"part_id": row["part_id"], "mpn": row["mpn"], "manufacturer": row["manufacturer"], "now": price["now"], "low": price["low"],
@@ -178,6 +192,6 @@ def insights_page(conn, today: date | None = None) -> dict[str, Any]:
         "coming_up": board["coming_up"], "likely_out_4w": board["likely_out_4w"],
         "lead_times": families["lead_times"], "warnings": families["warnings"],
         "prices": {"parts": len(movers), "flat": sum(1 for m in movers if m["flat"]), "likeliest_up": movers[:50]},
-        "lifecycle": {"last_buy_lag": inputs.last_buy_lag(conn), "changes": inputs.rates(conn, today)["changes"], "needs": models.MIN_CHANGES_TO_SHOW},
+        "lifecycle": {"last_buy_lag": inputs.last_buy_lag(conn), "changes": inputs.pooled_rates(conn, today)["changes"], "needs": models.MIN_CHANGES_TO_SHOW},
         "track_record": store.track_record(conn),
     }

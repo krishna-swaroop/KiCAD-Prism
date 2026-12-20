@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
     ChevronDown,
     ChevronRight,
@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { csvCell, downloadCsv } from "@/lib/csv";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import { cn } from "@/lib/utils";
 import type { BomChangeRow, BomDiff, BomRowStatus } from "./types";
 
@@ -130,6 +131,7 @@ export function BomPanel({ bom }: BomPanelProps) {
     const [filterField, setFilterField] = useState("");
     const [fieldFilter, setFieldFilter] = useState("");
     const [expandedReference, setExpandedReference] = useState<string | null>(null);
+    const tableRef = useRef<HTMLTableElement>(null);
 
     useEffect(() => {
         if (!bom) return;
@@ -155,6 +157,7 @@ export function BomPanel({ bom }: BomPanelProps) {
             view,
         );
     }, [bom, statuses, showUnchanged, search, filterField, fieldFilter, view]);
+    const shown = useWindowedRows(filteredRows.length, tableRef);
 
     if (!bom) {
         return (
@@ -313,7 +316,7 @@ export function BomPanel({ bom }: BomPanelProps) {
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto">
-                <table className="min-w-max border-separate border-spacing-0 text-left text-xs">
+                <table ref={tableRef} className="min-w-max border-separate border-spacing-0 text-left text-xs">
                     <thead className="sticky top-0 z-10 border-b bg-muted text-muted-foreground">
                         <tr>
                             <th className="w-8 bg-muted px-2 py-2" aria-label="Details" />
@@ -326,82 +329,27 @@ export function BomPanel({ bom }: BomPanelProps) {
                         </tr>
                     </thead>
                     <tbody>
-                        {filteredRows.map((row) => {
-                            const expanded = expandedReference === row.ref;
-                            return (
-                                <Fragment key={row.ref}>
-                                    <tr
-                                        className={cn(
-                                            "border-b align-top hover:bg-muted/30",
-                                            row.status === "added" && "bg-success/5",
-                                            row.status === "removed" && "bg-destructive/5",
-                                            row.status === "changed" && "bg-warning/5",
-                                        )}
-                                    >
-                                        <td className="px-2 py-2">
-                                            <button
-                                                type="button"
-                                                className="rounded p-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                                onClick={() => setExpandedReference(expanded ? null : row.ref)}
-                                                aria-label={`${expanded ? "Collapse" : "Expand"} ${row.ref}`}
-                                            >
-                                                {expanded
-                                                    ? <ChevronDown className="h-3.5 w-3.5" />
-                                                    : <ChevronRight className="h-3.5 w-3.5" />}
-                                            </button>
-                                        </td>
-                                        <td className="border-r px-3 py-2">
-                                            <span className={cn(
-                                                "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                                                row.status === "added" && "bg-success/15 text-success",
-                                                row.status === "removed" && "bg-destructive/15 text-destructive",
-                                                row.status === "changed" && "bg-warning/15 text-warning",
-                                                row.status === "unchanged" && "bg-muted text-muted-foreground",
-                                            )}>
-                                                {row.status === "changed" ? "modified" : row.status}
-                                            </span>
-                                        </td>
-                                        {fields.map((field) => {
-                                            const diff = row.diffs?.[field];
-                                            if (view === "changes" && diff) {
-                                                return (
-                                                    <td key={field} className="border-b border-r px-3 py-2">
-                                                        <div className="space-y-1">
-                                                            <div className="rounded border border-destructive/20 bg-destructive/10 px-1.5 py-1 text-destructive line-through">
-                                                                <span className="sr-only">Old: </span>
-                                                                {diff.old || "—"}
-                                                            </div>
-                                                            <div className="rounded border border-success/20 bg-success/10 px-1.5 py-1 font-medium text-success">
-                                                                <span className="sr-only">New: </span>
-                                                                {diff.new || "—"}
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                );
-                                            }
-                                            const value = view === "changes"
-                                                ? row.new?.[field] ?? row.old?.[field] ?? ""
-                                                : rowValue(row, field, view);
-                                            return (
-                                                <td key={field} className="border-b border-r px-3 py-2">
-                                                    <BomValue field={field} value={value} />
-                                                </td>
-                                            );
-                                        })}
-                                    </tr>
-                                    {expanded && (
-                                        <tr key={`${row.ref}-details`} className="border-b bg-muted/10">
-                                            <td colSpan={fields.length + 2} className="p-4">
-                                                <div className="grid gap-4 md:grid-cols-2">
-                                                    <BomDetail title="Base values" values={row.old} fields={bom.fields} />
-                                                    <BomDetail title="Compare values" values={row.new} fields={bom.fields} />
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    )}
-                                </Fragment>
-                            );
-                        })}
+                        {shown.before > 0 ? (
+                            <tr aria-hidden="true">
+                                <td colSpan={fields.length + 2} style={{ height: shown.before }} />
+                            </tr>
+                        ) : null}
+                        {filteredRows.slice(shown.start, shown.end).map((row) => (
+                            <BomTableRow
+                                key={row.ref}
+                                row={row}
+                                view={view}
+                                fields={fields}
+                                allFields={bom.fields}
+                                expanded={expandedReference === row.ref}
+                                onToggle={() => setExpandedReference(expandedReference === row.ref ? null : row.ref)}
+                            />
+                        ))}
+                        {shown.after > 0 ? (
+                            <tr aria-hidden="true">
+                                <td colSpan={fields.length + 2} style={{ height: shown.after }} />
+                            </tr>
+                        ) : null}
                         {!filteredRows.length && (
                             <tr>
                                 <td colSpan={fields.length + 2} className="px-4 py-16 text-center text-muted-foreground">
@@ -413,6 +361,97 @@ export function BomPanel({ bom }: BomPanelProps) {
                 </table>
             </div>
         </div>
+    );
+}
+
+function BomTableRow({
+    row,
+    view,
+    fields,
+    allFields,
+    expanded,
+    onToggle,
+}: {
+    row: BomChangeRow;
+    view: BomView;
+    fields: string[];
+    allFields: string[];
+    expanded: boolean;
+    onToggle: () => void;
+}) {
+    return (
+        <Fragment>
+            <tr
+                data-row
+                className={cn(
+                    "border-b align-top hover:bg-muted/30",
+                    row.status === "added" && "bg-success/5",
+                    row.status === "removed" && "bg-destructive/5",
+                    row.status === "changed" && "bg-warning/5",
+                )}
+            >
+                <td className="px-2 py-2">
+                    <button
+                        type="button"
+                        className="rounded p-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={onToggle}
+                        aria-label={`${expanded ? "Collapse" : "Expand"} ${row.ref}`}
+                    >
+                        {expanded
+                            ? <ChevronDown className="h-3.5 w-3.5" />
+                            : <ChevronRight className="h-3.5 w-3.5" />}
+                    </button>
+                </td>
+                <td className="border-r px-3 py-2">
+                    <span className={cn(
+                        "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                        row.status === "added" && "bg-success/15 text-success",
+                        row.status === "removed" && "bg-destructive/15 text-destructive",
+                        row.status === "changed" && "bg-warning/15 text-warning",
+                        row.status === "unchanged" && "bg-muted text-muted-foreground",
+                    )}>
+                        {row.status === "changed" ? "modified" : row.status}
+                    </span>
+                </td>
+                {fields.map((field) => {
+                    const diff = row.diffs?.[field];
+                    if (view === "changes" && diff) {
+                        return (
+                            <td key={field} className="border-b border-r px-3 py-2">
+                                <div className="space-y-1">
+                                    <div className="rounded border border-destructive/20 bg-destructive/10 px-1.5 py-1 text-destructive line-through">
+                                        <span className="sr-only">Old: </span>
+                                        {diff.old || "—"}
+                                    </div>
+                                    <div className="rounded border border-success/20 bg-success/10 px-1.5 py-1 font-medium text-success">
+                                        <span className="sr-only">New: </span>
+                                        {diff.new || "—"}
+                                    </div>
+                                </div>
+                            </td>
+                        );
+                    }
+                    const value = view === "changes"
+                        ? row.new?.[field] ?? row.old?.[field] ?? ""
+                        : rowValue(row, field, view);
+                    return (
+                        <td key={field} className="border-b border-r px-3 py-2">
+                            <BomValue field={field} value={value} />
+                        </td>
+                    );
+                })}
+            </tr>
+            {expanded && (
+                <tr className="border-b bg-muted/10">
+                    <td colSpan={fields.length + 2} className="p-4">
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <BomDetail title="Base values" values={row.old} fields={allFields} />
+                            <BomDetail title="Compare values" values={row.new} fields={allFields} />
+                        </div>
+                    </td>
+                </tr>
+            )}
+        </Fragment>
     );
 }
 

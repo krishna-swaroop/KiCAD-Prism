@@ -32,16 +32,78 @@ _FACTS_CACHE_SIZE = 8
 _FACTS_LOCK = threading.Lock()
 
 
+class _KeyLockEntry:
+    __slots__ = ("lock", "waiters")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.waiters = 0
+
+
+_FACTS_KEY_LOCKS: dict[tuple[str, ...], _KeyLockEntry] = {}
+
+_ENGINES_LOCK = threading.Lock()
+_ENGINES_CACHE: dict[str, list[dict[str, Any]]] = {}
+
+
+def cached_engine_descriptors(loader: Callable[[], list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
+    """Cache non-empty ``sim-worker engines`` descriptors per process (keyed by ``PRISM_SIM_BIN_DIR``).
+
+    Empty results (e.g. transient timeouts or not-yet-installed binaries) are
+    never cached permanently so subsequent requests recover cleanly.
+    """
+    from app.core.config import settings
+    from app.sim_studio import runs
+
+    if loader is None:
+        loader = runs.engine_descriptors
+    bin_dir = str(settings.PRISM_SIM_BIN_DIR or "")
+    with _ENGINES_LOCK:
+        cached = _ENGINES_CACHE.get(bin_dir)
+        if cached is not None:
+            return [dict(item) for item in cached]
+    loaded = list(loader())
+    if loaded:
+        with _ENGINES_LOCK:
+            _ENGINES_CACHE[bin_dir] = [dict(item) for item in loaded]
+    return loaded
+
+
+def clear_engine_descriptors_cache() -> None:
+    with _ENGINES_LOCK:
+        _ENGINES_CACHE.clear()
+
+
 def _cached(key: tuple[str, ...], load: Callable[[], BoardFacts]) -> BoardFacts:
     with _FACTS_LOCK:
         cached = _FACTS_CACHE.get(key)
-        if cached is None:
-            cached = load()
-            _FACTS_CACHE[key] = cached
-            while len(_FACTS_CACHE) > _FACTS_CACHE_SIZE:
-                _FACTS_CACHE.popitem(last=False)
-        _FACTS_CACHE.move_to_end(key)
-        return cached
+        if cached is not None:
+            _FACTS_CACHE.move_to_end(key)
+            return cached
+        entry = _FACTS_KEY_LOCKS.get(key)
+        if entry is None:
+            entry = _KeyLockEntry()
+            _FACTS_KEY_LOCKS[key] = entry
+        entry.waiters += 1
+    try:
+        with entry.lock:
+            with _FACTS_LOCK:
+                cached = _FACTS_CACHE.get(key)
+                if cached is not None:
+                    _FACTS_CACHE.move_to_end(key)
+                    return cached
+            loaded = load()
+            with _FACTS_LOCK:
+                _FACTS_CACHE[key] = loaded
+                _FACTS_CACHE.move_to_end(key)
+                while len(_FACTS_CACHE) > _FACTS_CACHE_SIZE:
+                    _FACTS_CACHE.popitem(last=False)
+                return loaded
+    finally:
+        with _FACTS_LOCK:
+            entry.waiters -= 1
+            if entry.waiters <= 0 and _FACTS_KEY_LOCKS.get(key) is entry:
+                _FACTS_KEY_LOCKS.pop(key, None)
 
 
 def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:
@@ -117,8 +179,16 @@ def record(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def summary(row: dict[str, Any]) -> dict[str, Any]:
-    full = record(row)
-    return {key: full[key] for key in ("setup_id", "etag", "revision", "kind", "source", "updated_at")} | {
+    source = {"project_path": row["project_path"]}
+    if row.get("source_commit"):
+        source["commit"] = row["source_commit"]
+    return {
+        "setup_id": row["setup_id"],
+        "etag": preconditions.etag(ETAG_KIND, row["setup_id"], row["revision"]),
+        "revision": int(row["revision"]),
+        "kind": row["kind"],
+        "source": source,
+        "updated_at": row["updated_at"].isoformat(),
         "name": row["name"],
     }
 

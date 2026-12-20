@@ -134,10 +134,14 @@ export function impedanceTemplateUrl(projectId: string): string {
     return `${base(projectId)}/impedance-template.csv`;
 }
 
-export async function getBuild(projectId: string, buildId: string): Promise<BuildDetail> {
+export async function getBuild(
+    projectId: string,
+    buildId: string,
+    signal?: AbortSignal,
+): Promise<BuildDetail> {
     return fetchJson(
         `${base(projectId)}/builds/${encodeURIComponent(buildId)}`,
-        undefined,
+        { signal },
         "Could not load the build",
     );
 }

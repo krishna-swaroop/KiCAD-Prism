@@ -54,7 +54,7 @@ def embed_max_compressed_bytes() -> int:
 
 # Embedded footprints by everything that decides their bytes, so a manifest
 # and the download that follows it compress each model once per process.
-_EMBEDDED_FOOTPRINT_CACHE_SIZE = 32
+_EMBEDDED_FOOTPRINT_CACHE_SIZE = 256
 _embedded_footprint_cache: OrderedDict[tuple[Any, ...], tuple[bytes, tuple[int, ...]]] = OrderedDict()
 _embedded_footprint_cache_lock = threading.Lock()
 

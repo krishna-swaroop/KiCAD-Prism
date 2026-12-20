@@ -83,23 +83,32 @@ describe("useLiveComments", () => {
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
         expect(FakeWebSocket.instances[0].url).toContain("/comments/live?after=4");
 
-        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1")], 4));
+        // Initial socket open after the mount snapshot does not trigger a duplicate snapshot fetch.
         act(() => FakeWebSocket.instances[0].open());
         await waitFor(() => expect(result.current.status).toBe("live"));
-        await waitFor(() => expect(api.fetchApi).toHaveBeenCalledTimes(2));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(api.fetchApi).toHaveBeenCalledTimes(1);
 
         // A live change reads only the thread it names, not the whole project.
         api.fetchApi.mockResolvedValueOnce(thread(comment("comment-2"), 5));
         act(() => FakeWebSocket.instances[0].emit(5));
         await waitFor(() => expect(result.current.comments.map((entry) => entry.id))
             .toEqual(["comment-1", "comment-2"]));
-        expect(api.fetchApi.mock.calls[2][0]).toBe("/api/projects/project-1/comments/comment-2/thread");
+        expect(api.fetchApi.mock.calls[1][0]).toBe("/api/projects/project-1/comments/comment-2/thread");
 
         vi.useFakeTimers();
         act(() => FakeWebSocket.instances[0].close());
         act(() => vi.advanceTimersByTime(1_000));
         expect(FakeWebSocket.instances).toHaveLength(2);
         expect(FakeWebSocket.instances[1].url).toContain("/comments/live?after=5");
+
+        // Reconnecting after a disconnect DOES reconcile with a snapshot fetch.
+        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1"), comment("comment-2")], 5));
+        act(() => FakeWebSocket.instances[1].open());
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(100);
+        });
+        expect(api.fetchApi).toHaveBeenCalledTimes(3);
     });
 
     it("reports connecting before the first socket opens, and reconnecting only after a close", async () => {
@@ -108,7 +117,6 @@ describe("useLiveComments", () => {
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
         expect(result.current.status).toBe("connecting");
 
-        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1")], 4));
         act(() => FakeWebSocket.instances[0].open());
         await waitFor(() => expect(result.current.status).toBe("live"));
 
@@ -116,22 +124,39 @@ describe("useLiveComments", () => {
         await waitFor(() => expect(result.current.status).toBe("reconnecting"));
     });
 
-    it("polls without opening a socket when live comments are off", async () => {
+    it("polls without opening a socket when live comments are off, and suspends while hidden or inactive", async () => {
         auth.commentLiveAvailable.mockResolvedValue(false);
-        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1")], 4));
-        const { result } = renderHook(() => useLiveComments("project-1", { kind: "canvas" }));
+        api.fetchApi.mockImplementation(async () => snapshot([comment("comment-1")], 4));
+        const { result, rerender } = renderHook(
+            ({ active }: { active: boolean }) => useLiveComments("project-1", { kind: "canvas" }, { active }),
+            { initialProps: { active: true } },
+        );
         await waitFor(() => expect(result.current.status).toBe("polling"));
         expect(result.current.hasLoaded).toBe(true);
         expect(FakeWebSocket.instances).toHaveLength(0);
+        expect(api.fetchApi).toHaveBeenCalledTimes(1);
+
+        vi.useFakeTimers();
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(45_000);
+        });
+        expect(api.fetchApi).toHaveBeenCalledTimes(1);
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+
+        rerender({ active: false });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(45_000);
+        });
+        expect(api.fetchApi).toHaveBeenCalledTimes(1);
     });
 
     it("retains last good comments and reports a read failure", async () => {
         api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1")], 7));
         const { result } = renderHook(() => useLiveComments("project-1", { kind: "canvas" }));
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1")], 7));
         act(() => FakeWebSocket.instances[0].open());
-        await waitFor(() => expect(api.fetchApi).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(result.current.status).toBe("live"));
 
         // The thread read fails, so the hook falls back to a snapshot, which also fails.
         api.fetchApi.mockResolvedValueOnce(thread(null, 8, 503));
@@ -146,9 +171,8 @@ describe("useLiveComments", () => {
         api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1"), comment("comment-2")], 3));
         const { result } = renderHook(() => useLiveComments("project-1", { kind: "canvas" }));
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-        api.fetchApi.mockResolvedValueOnce(snapshot([comment("comment-1"), comment("comment-2")], 3));
         act(() => FakeWebSocket.instances[0].open());
-        await waitFor(() => expect(api.fetchApi).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(result.current.status).toBe("live"));
 
         api.fetchApi.mockResolvedValueOnce(thread(null, 4));
         act(() => FakeWebSocket.instances[0].emit(4));
@@ -159,28 +183,26 @@ describe("useLiveComments", () => {
         api.fetchApi.mockResolvedValueOnce(snapshot([], 1));
         const { result } = renderHook(() => useLiveComments("project-1", { kind: "canvas" }));
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-        api.fetchApi.mockResolvedValueOnce(snapshot([], 1));
         act(() => FakeWebSocket.instances[0].open());
-        await waitFor(() => expect(api.fetchApi).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(result.current.status).toBe("live"));
 
         const many = Array.from({ length: 25 }, (_, index) => comment(`c-${index}`));
         api.fetchApi.mockResolvedValueOnce(snapshot(many, 26));
         act(() => many.forEach((entry, index) => FakeWebSocket.instances[0].emit(index + 2, "canvas", entry.id)));
         await waitFor(() => expect(result.current.comments).toHaveLength(25));
-        expect(api.fetchApi).toHaveBeenCalledTimes(3);
-        expect(api.fetchApi.mock.calls[2][0]).toBe("/api/projects/project-1/comments");
+        expect(api.fetchApi).toHaveBeenCalledTimes(2);
+        expect(api.fetchApi.mock.calls[1][0]).toBe("/api/projects/project-1/comments");
     });
 
     it("ignores comparison events while viewing project comments", async () => {
         api.fetchApi.mockResolvedValueOnce(snapshot([], 2));
         const { result } = renderHook(() => useLiveComments("project-1", { kind: "canvas" }));
         await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-        api.fetchApi.mockResolvedValueOnce(snapshot([], 2));
         act(() => FakeWebSocket.instances[0].open());
-        await waitFor(() => expect(api.fetchApi).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(result.current.status).toBe("live"));
         act(() => FakeWebSocket.instances[0].emit(3, "comparison"));
         await new Promise((resolve) => setTimeout(resolve, 100));
-        expect(api.fetchApi).toHaveBeenCalledTimes(2);
+        expect(api.fetchApi).toHaveBeenCalledTimes(1);
         expect(result.current.comments).toEqual([]);
     });
 });
