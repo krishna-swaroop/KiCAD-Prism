@@ -75,13 +75,13 @@ These tools change nothing in Prism.
 | `find_in_design` | components and nets at a revision matching a reference, value, field or name |
 | `get_component` | one component at a revision: value, footprint, sheet, assembly state, fields, and pins with their nets |
 | `get_net` | one net at a revision: pins, connected components, class and aliases |
-| `get_components` | up to 100 components at a revision in one call, each as `get_component` returns it, plus the references with no component |
-| `get_nets` | up to 100 nets at a revision in one call, each as `get_net` returns it, plus the names with no net |
-| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only, 50 lines to a page (`limit`, then `cursor` from `nextCursor`) |
+| `get_components` | up to 100 components at a revision in one call, the same records `get_component` returns, without its viewer link, plus the references with no component |
+| `get_nets` | up to 100 nets at a revision in one call, the same records `get_net` returns, without its viewer link, plus the names with no net |
+| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only, 25 lines to a page (`limit`, then `cursor` from `nextCursor`) |
 | `get_comparison_review` | the review groups of a finished comparison for the schematic or the PCB |
 | `get_job` | a job's status, stage and message |
-| `list_comments` | a project's comment threads, optionally only open or resolved ones, 20 to a page (`limit`, then `cursor` from `nextCursor`) |
-| `search_catalog` | catalog components matching a part number, manufacturer or description, 10 to a page (`limit`, `page`) |
+| `list_comments` | a project's comment threads, optionally only open or resolved ones, 10 to a page (`limit`, then `cursor` from `nextCursor`) |
+| `search_catalog` | catalog components matching a part number, manufacturer or description, 5 to a page (`limit`, then `page` while the result's `page` is below its `pages`) |
 | `get_catalog_component` | one catalog component with its assets, workflow stage and release state |
 | `list_catalog_fields` | the catalog's metadata fields, including custom ones |
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |

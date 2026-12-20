@@ -76,14 +76,17 @@ def _net_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     )
 
 
-#: A tool result's text block is cut to its keys past 20 kB (``invoke.MAX_TEXT_BYTES``),
-#: and a model reads the text. A list tool pages at about that size unless asked
-#: for more: the routes page only when asked, so the default lives here.
-DEFAULT_BOM_LINES = 50
-DEFAULT_COMMENTS = 20
-DEFAULT_CATALOG_HITS = 10
+#: A tool result's text block is cut past 20 kB (``invoke.MAX_TEXT_BYTES``), and a
+#: model reads the text. A list tool's default page is sized to its real per-item
+#: bytes so that page fits, ``nextCursor`` included; ``tests/test_mcp_efficiency.py``
+#: checks it. The routes page only when asked, so the default lives here.
+DEFAULT_BOM_LINES = 25
+DEFAULT_COMMENTS = 10
+DEFAULT_CATALOG_HITS = 5
 #: The most BOM lines one page may hold; a ``prism://`` BOM resource asks for this many.
 MAX_BOM_LINES = 1000
+#: The longest reference or net name one batch item may be (the single-item routes set no limit).
+MAX_BATCH_ITEM = 256
 
 
 def _bom_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -263,16 +266,17 @@ register(
         name="get_components",
         title="Get several components",
         description=(
-            "Up to 100 components at a revision in one call, each as get_component answers it, in "
-            "the order asked; references the revision has no component for come back in missing. "
-            "Results are pinned to the revision named in revision."
+            "Up to 100 components at a revision in one call: the same component records get_component "
+            "returns, without its viewer link, in the order asked; references the revision has no "
+            "component for come back in missing. A large batch is cut in the text, so ask for "
+            "fewer when it matters. Results are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "references": {
                     "type": "array",
-                    "items": {"type": "string", "minLength": 1},
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
                     "minItems": 1,
                     "maxItems": 100,
                     "description": "Reference designators, for example R1.",
@@ -292,16 +296,17 @@ register(
         name="get_nets",
         title="Get several nets",
         description=(
-            "Up to 100 nets at a revision in one call, each as get_net answers it, in the order "
-            "asked; names the revision has no net for come back in missing. Results are pinned to "
-            "the revision named in revision."
+            "Up to 100 nets at a revision in one call: the same net records get_net returns, without "
+            "its viewer link, in the order asked; names the revision has no net for come back in "
+            "missing. A large batch is cut in the text, so ask for fewer when it matters. Results "
+            "are pinned to the revision named in revision."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "nets": {
                     "type": "array",
-                    "items": {"type": "string", "minLength": 1},
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
                     "minItems": 1,
                     "maxItems": 100,
                     "description": "Net names.",
@@ -323,7 +328,7 @@ register(
         description=(
             "The engineering BOM of a revision, grouped exactly as the UI groups it, with "
             "the assembly filter. Results are pinned to the revision named in revision. Lines "
-            "come 50 to a page unless limit says otherwise; while nextCursor is set, pass it "
+            "come 25 to a page unless limit says otherwise; while nextCursor is set, pass it "
             "back as cursor for the next page."
         ),
         input_schema=_object(
@@ -397,7 +402,7 @@ register(
         description=(
             "A project's comment threads with anchors, replies and capabilities. Filter "
             "with status; resolving or reopening stays a human action in Prism. Threads "
-            "come 20 to a page unless limit says otherwise; while nextCursor is set, pass it "
+            "come 10 to a page unless limit says otherwise; while nextCursor is set, pass it "
             "back as cursor for the next page."
         ),
         input_schema=_object(
@@ -425,8 +430,9 @@ register(
         title="Search the catalog",
         description=(
             "Search the component catalog by part number, manufacturer or description. "
-            "Returns catalog components, not project placements, 10 to a page unless limit says "
-            "otherwise; page reads the next."
+            "Returns catalog components, not project placements, 5 to a page unless limit says "
+            "otherwise. The result's total counts every match and pages the pages; while page is "
+            "below pages, ask again with page + 1."
         ),
         input_schema=_object(
             {

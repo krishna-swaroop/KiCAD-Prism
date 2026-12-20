@@ -21,6 +21,9 @@ closed on purpose:
 
 Nothing else changes: ``policy.authorize``, scopes, grants, folder visibility and
 the response model still run on the route, as the same ``AuthenticatedUser``.
+
+The caller is the one ``/mcp`` resolved when the call began, so a grant revoked
+while a tool that calls several routes is running is not seen until the next call.
 """
 
 from __future__ import annotations

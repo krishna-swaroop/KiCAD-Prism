@@ -14,10 +14,10 @@ followed by a component read parses the member once.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.api._helpers import PINNED_CACHE_CONTROL, get_project_for_role_or_404
 from app.core.errors import BadRequest, NotFound
@@ -124,6 +124,9 @@ class DesignNetsOut(BaseModel):
 
 #: One batch is at most this many lookups, so a request line and an answer stay small.
 MAX_BATCH = 100
+#: The longest reference or net name one batch item may be; the single-item routes set none.
+MAX_BATCH_ITEM = 256
+BatchItem = Annotated[str, StringConstraints(min_length=1, max_length=MAX_BATCH_ITEM)]
 
 
 @router.get("/{project_id}/design/search", response_model=DesignSearchOut)
@@ -154,7 +157,7 @@ async def search_design(
 async def get_design_components(
     project_id: str,
     response: Response,
-    references: List[str] = Query(..., min_length=1, max_length=MAX_BATCH),
+    references: List[BatchItem] = Query(..., min_length=1, max_length=MAX_BATCH),
     revision: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -197,7 +200,7 @@ async def get_design_component(
 async def get_design_nets(
     project_id: str,
     response: Response,
-    names: List[str] = Query(..., min_length=1, max_length=MAX_BATCH),
+    names: List[BatchItem] = Query(..., min_length=1, max_length=MAX_BATCH),
     revision: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):

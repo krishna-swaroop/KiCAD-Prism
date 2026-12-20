@@ -9,9 +9,11 @@ registration order, so ``tools/list`` is deterministic whichever module was
 imported first. A tool's ``group`` is derived from its action and annotations,
 and its optional ``present`` hook shapes results (bound with ``presenter``).
 
-``output_schema`` is the route's ``200`` response schema from ``app.openapi()``
-with ``$ref``s inlined. The resolver is small and depth-capped on purpose:
-OpenAPI schemas are shallow, and a self-referential model must not loop.
+``tools/list`` advertises no ``outputSchema``: results are compact text, and the
+route's ``200`` schema (most of the list's bytes) cost every client
+tokens on every session. ``structuredContent`` is still returned; the MCP spec
+makes ``outputSchema`` optional beside it. A tool's ``output_schema`` field is
+kept as documentation of its result and is not listed.
 """
 
 from __future__ import annotations
@@ -86,8 +88,6 @@ def write_annotations(*, destructive: bool = False, idempotent: bool = False) ->
         "idempotentHint": idempotent,
         "openWorldHint": False,
     }
-
-_MAX_REF_DEPTH = 32
 
 
 @dataclass(frozen=True)
@@ -212,139 +212,20 @@ def tool_named(name: str) -> Tool | None:
     return None
 
 
-def _inline(node: Any, schemas: dict[str, Any], depth: int) -> Any:
-    """``node`` with local component ``$ref``s replaced by their schemas."""
+def tool_definition(tool: Tool) -> dict[str, Any]:
+    """The MCP ``tools/list`` entry for ``tool``: no ``outputSchema`` (see the module doc)."""
 
-    if depth <= 0:
-        return {}
-    if isinstance(node, dict):
-        ref = node.get("$ref")
-        if isinstance(ref, str):
-            target = schemas.get(ref.rsplit("/", 1)[-1])
-            if target is None:
-                return {}
-            resolved = _inline(target, schemas, depth - 1)
-            siblings = {key: value for key, value in node.items() if key != "$ref"}
-            if siblings and isinstance(resolved, dict):
-                resolved = {**resolved, **_inline(siblings, schemas, depth - 1)}
-            return resolved
-        return {key: _inline(value, schemas, depth - 1) for key, value in node.items()}
-    if isinstance(node, list):
-        return [_inline(value, schemas, depth - 1) for value in node]
-    return node
-
-
-def response_schema(app: Any, route: tuple[str, str]) -> dict[str, Any] | None:
-    """The route's JSON ``200`` response schema, or ``None`` when untyped.
-
-    ``app`` is the FastAPI application the tool will call, so this reads the
-    same document ``/api/v1/openapi.json`` publishes.
-    """
-
-    method, path = route
-    document = app.openapi()
-    operation = (document.get("paths") or {}).get(path, {}).get(method.lower()) or {}
-    schema = (
-        ((operation.get("responses") or {}).get("200") or {})
-        .get("content", {})
-        .get("application/json", {})
-        .get("schema")
-    )
-    if not isinstance(schema, dict) or not schema:
-        return None
-    schemas = (document.get("components") or {}).get("schemas") or {}
-    return output_schema(_inline(schema, schemas, _MAX_REF_DEPTH))
-
-
-#: Keys a tool's ``present`` hook adds to a result to cite what it returned.
-_CITATION_PROPERTIES = {
-    "link": {"type": "string", "description": "The Prism page for this result."},
-    "uri": {"type": "string", "description": "The prism:// resource URI for this result."},
-}
-
-
-def output_schema(route_schema: dict[str, Any]) -> dict[str, Any]:
-    """The ``outputSchema`` for a tool whose route answers ``route_schema``.
-
-    MCP requires an object. A route that answers a list (or anything else) has
-    its body under ``result``, the same wrapping ``invoke`` applies, and an
-    object route also admits the citation keys the presenter adds.
-    """
-
-    if route_schema.get("type") != "object":
-        return {
-            "type": "object",
-            "properties": {"result": route_schema, **_CITATION_PROPERTIES},
-            "required": ["result"],
-        }
-    schema = dict(route_schema)
-    schema["properties"] = {**_CITATION_PROPERTIES, **(schema.get("properties") or {})}
-    if schema.get("additionalProperties") is False:
-        schema["additionalProperties"] = True
-    return schema
-
-
-#: JSON Schema keywords whose value is one subschema, a list of them, or a map
-#: from a name to one. ``slim_schema`` follows these and nothing else, so a
-#: property that is *named* ``title`` or a ``default`` value that has a ``title``
-#: key is never mistaken for an annotation.
-_SUBSCHEMA = frozenset({"items", "additionalProperties", "contains", "not", "if", "then", "else", "propertyNames"})
-_SUBSCHEMA_LIST = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
-_SUBSCHEMA_MAP = frozenset({"properties", "patternProperties", "$defs", "definitions"})
-#: Annotations: they describe a value and never decide whether one is valid.
-_ANNOTATIONS = frozenset({"title", "description", "examples"})
-
-
-def slim_schema(node: Any) -> Any:
-    """``node`` without ``title``, ``description`` and ``examples`` anywhere in it.
-
-    A JSON Schema validates the same without them, so a client's check of
-    ``structuredContent`` is unchanged. They are most of an ``outputSchema``'s
-    text on the wire (every pydantic field carries a ``title``), and the model
-    reads the tool's own description, not its result's.
-    """
-
-    if isinstance(node, list):
-        return [slim_schema(item) for item in node]
-    if not isinstance(node, dict):
-        return node
-    slim: dict[str, Any] = {}
-    for key, value in node.items():
-        if key in _ANNOTATIONS and not isinstance(value, dict):
-            continue
-        if key in _SUBSCHEMA_MAP and isinstance(value, dict):
-            slim[key] = {name: slim_schema(child) for name, child in value.items()}
-        elif key in _SUBSCHEMA or key in _SUBSCHEMA_LIST:
-            slim[key] = slim_schema(value)
-        else:
-            slim[key] = value
-    return slim
-
-
-def tool_definition(tool: Tool, app: Any | None = None) -> dict[str, Any]:
-    """The MCP ``tools/list`` entry for ``tool``.
-
-    ``inputSchema`` is exact: a model fills it in. ``outputSchema`` is slimmed
-    (``slim_schema``): it is only ever validated against.
-    """
-
-    definition: dict[str, Any] = {
+    return {
         "name": tool.name,
         "title": tool.title,
         "description": tool.description,
         "inputSchema": tool.advertised_input_schema(),
         "annotations": dict(tool.annotations),
     }
-    output_schema = tool.output_schema
-    if output_schema is None and app is not None:
-        output_schema = response_schema(app, tool.route)
-    if output_schema is not None:
-        definition["outputSchema"] = slim_schema(output_schema)
-    return definition
 
 
-def tool_definitions(app: Any | None = None) -> list[dict[str, Any]]:
-    return [tool_definition(tool, app) for tool in tools()]
+def tool_definitions() -> list[dict[str, Any]]:
+    return [tool_definition(tool) for tool in tools()]
 
 
 __all__ = [
@@ -356,8 +237,6 @@ __all__ = [
     "present",
     "presenter",
     "register",
-    "response_schema",
-    "slim_schema",
     "tool_definition",
     "tool_definitions",
     "tool_named",

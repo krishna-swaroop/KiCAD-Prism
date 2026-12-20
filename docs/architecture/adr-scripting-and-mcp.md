@@ -135,7 +135,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.
 - **Long work.** Comparisons and bundle builds run as Prism jobs, exposed through the tasks extension (`io.modelcontextprotocol/tasks`). The task handle is the job id.
 - **Results.**
-  - Every tool has an `outputSchema` from its output model, plus a compact text rendering.
+  - Every result has a compact text rendering and the same data as `structuredContent`. `tools/list` advertises no `outputSchema`: a model reads the text, and the schemas were most of the listing's size.
   - Large payloads (a full BOM, netlist, comparison) come back as resource links, not inline text.
   - Lists have cursors and a deterministic order.
 - **Errors.** Validation and policy failures are tool execution errors carrying the existing `{code, detail}`, so the model can act on them. They aren't protocol errors.

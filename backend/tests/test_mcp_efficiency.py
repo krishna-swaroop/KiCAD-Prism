@@ -3,9 +3,9 @@
 ``tests/test_mcp_server.py`` covers the protocol. This file covers what changed
 for cost: the caller ``/mcp`` authenticates is handed to the routes its tools
 call, so a bearer is resolved once and never from anything an outside request
-can send; ``tools/list`` leaves out what a caller can never call and slims
-``outputSchema`` without changing what it validates; and the routes behind the
-list tools page on request.
+can send; ``tools/list`` leaves out what a caller can never call and
+advertises no ``outputSchema``; and the routes behind the list tools page on
+request.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI, HTTPException  # noqa: E402
-from jsonschema import Draft202012Validator  # noqa: E402
 from starlette.requests import HTTPConnection  # noqa: E402
 
 from app.api import pagination, project_bom as bom_api  # noqa: E402
@@ -35,7 +34,7 @@ from app.services import mcp_auth_service, semantic_index_bundle  # noqa: E402
 from app.services.mcp import invoke, registry  # noqa: E402
 from app.services.mcp import tools as mcp_tools  # noqa: E402
 from app.services.postgres_database import PostgresDatabase  # noqa: E402
-from support.postgres import seed_comment, seed_project, seed_repository  # noqa: E402
+from support.postgres import seed_comment, seed_project, seed_reply, seed_repository  # noqa: E402
 from test_mcp_server import (  # noqa: E402
     BASE,
     DATABASE_URL,
@@ -542,79 +541,182 @@ class McpClientTests(unittest.TestCase):
         self.assertEqual({c["status"] for c in resolved["comments"]}, {"RESOLVED"})
 
 
-class SlimSchemaTests(unittest.TestCase):
-    SCHEMA = {
-        "type": "object",
-        "title": "Out",
-        "description": "The answer.",
-        "properties": {
-            "title": {"type": "string", "title": "Title", "description": "A property named title."},
-            "description": {"type": "string"},
-            "kind": {"type": "string", "enum": ["a", "b"], "default": "a", "examples": ["a"]},
-            "rows": {
-                "type": "array",
-                "title": "Rows",
-                "items": {
-                    "anyOf": [{"type": "integer", "title": "Count"}, {"type": "null"}],
-                },
-            },
-            "extra": {"type": "object", "additionalProperties": {"type": "string", "description": "d"}},
-        },
-        "required": ["title"],
-    }
+    # ------------------------------------------------- default pages fit the text block
 
-    def test_annotations_go_and_everything_that_validates_stays(self) -> None:
-        slim = registry.slim_schema(self.SCHEMA)
-        self.assertNotIn("title", slim)
-        self.assertNotIn("description", slim)
-        # A property called "title" or "description" is a property, not an annotation.
-        self.assertEqual(slim["properties"]["title"], {"type": "string"})
-        self.assertIn("description", slim["properties"])
-        self.assertEqual(slim["properties"]["kind"], {"type": "string", "enum": ["a", "b"], "default": "a"})
-        self.assertEqual(slim["properties"]["rows"], {"type": "array", "items": {"anyOf": [{"type": "integer"}, {"type": "null"}]}})
-        self.assertEqual(slim["properties"]["extra"]["additionalProperties"], {"type": "string"})
-        self.assertEqual(slim["required"], ["title"])
-        # The original is left as it was.
-        self.assertEqual(self.SCHEMA["title"], "Out")
+    def _text_of(self, token: str, tool: str, arguments: dict) -> tuple[dict, str]:
+        result = self.rpc(token, "tools/call", {"name": tool, "arguments": arguments})["result"]
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"], result["content"][0]["text"]
 
-    def test_it_validates_exactly_what_the_original_validates(self) -> None:
-        slim = registry.slim_schema(self.SCHEMA)
-        for instance in (
-            {"title": "t"},
-            {"title": "t", "kind": "b", "rows": [1, None], "extra": {"a": "b"}},
-            {},
-            {"title": 1},
-            {"title": "t", "kind": "c"},
-            {"title": "t", "rows": ["x"]},
-            {"title": "t", "extra": {"a": 1}},
-        ):
-            with self.subTest(instance=instance):
-                self.assertEqual(
-                    Draft202012Validator(self.SCHEMA).is_valid(instance),
-                    Draft202012Validator(slim).is_valid(instance),
+    def _assert_whole(self, text: str) -> None:
+        self.assertLessEqual(len(text.encode("utf-8")), invoke.MAX_TEXT_BYTES)
+        self.assertNotIn('"truncated"', text[:200])
+
+    def test_the_default_comment_page_fits_the_text_block_whole(self) -> None:
+        project = self.project()
+        with comments_connection() as conn:
+            for index in range(mcp_tools.DEFAULT_COMMENTS * 3):
+                comment = f"{project}-f{index:03d}"
+                seed_comment(
+                    conn,
+                    comment,
+                    project,
+                    status="OPEN" if index % 3 else "RESOLVED",
+                    context="PCB" if index % 2 else "SCH",
+                    location_x=float(index),
+                    location_y=float(index),
+                    content=f"Review note {index}: check the clearance near U{index % 40} and the courtyard.",
                 )
+                for reply in range(index % 3):
+                    seed_reply(conn, f"{comment}-r{reply}", comment, project, content=f"Reply {reply} to note {index}")
+            conn.commit()
+        token = mcp_bearer("viewer", "api:read")
+        body, text = self._text_of(token, "list_comments", {"project_id": project})
+        self.assertEqual(len(body["comments"]), mcp_tools.DEFAULT_COMMENTS)
+        self.assertTrue(body["nextCursor"])
+        self._assert_whole(text)
+        self.assertIn(body["nextCursor"], text)
 
-    def test_a_default_that_looks_like_a_schema_is_not_rewritten(self) -> None:
-        schema = {"type": "object", "default": {"title": "kept", "description": "kept"}}
-        self.assertEqual(registry.slim_schema(schema), schema)
+    def test_the_default_bom_page_fits_the_text_block_whole(self) -> None:
+        project = self.project()
+        commit = "d" * 40
+        components = [
+            {
+                "reference": f"{'RC'[index % 2]}{index}",
+                "value": f"{index % 37 + 1}k",
+                "footprint": "Resistor_SMD:R_0603_1608Metric",
+                "libraryRef": "Device:R",
+                "fields": {
+                    "Manufacturer": f"Maker{index % 11}",
+                    "Manufacturer Part Number": f"MPN-{index % 5}",
+                    "Description": f"Thin film resistor {index}",
+                    "Datasheet": "https://example.invalid/ds.pdf",
+                },
+            }
+            for index in range(1, 91)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            index_path = Path(tmp) / "semantic-index.json"
+            index_path.write_text(json.dumps({"components": components}), encoding="utf-8")
+            artifact = semantic_index_bundle.ArtifactFile(index_path, "b" * 64, "c" * 64)
+            read = MagicMock()
+            read.ready.return_value = True
+            read.opened = SimpleNamespace(revision_key="b" * 64, generator_digest="c" * 64)
+            read.response_headers.return_value = {}
+            bom_api.clear_bom_cache()
+            self.addCleanup(bom_api.clear_bom_cache)
+            with (
+                patch.object(bom_api.design_revision, "resolve", return_value=commit),
+                patch.object(bom_api.semantic_index_bundle, "ready", return_value=read),
+                patch.object(bom_api.semantic_index_bundle, "artifact", return_value=artifact),
+            ):
+                token = mcp_bearer("viewer", "api:read")
+                body, text = self._text_of(token, "get_bom", {"project_id": project, "revision": commit})
+        self.assertEqual(len(body["lines"]), mcp_tools.DEFAULT_BOM_LINES)
+        self.assertGreater(body["totalLines"], len(body["lines"]))
+        self.assertTrue(body["nextCursor"])
+        self._assert_whole(text)
+        self.assertIn(body["nextCursor"], text)
 
+    def test_the_default_catalog_page_fits_the_text_block_whole_and_says_there_is_more(self) -> None:
+        from app.services.component_catalog_service import catalog_service
+
+        tag = unique("fit").replace("-", "")
+        made = []
+        for index in range(mcp_tools.DEFAULT_CATALOG_HITS * 2 + 1):
+            component = catalog_service.create_manual_component(
+                actor="tests",
+                manufacturer=f"Maker{index % 17}",
+                mpn=f"{tag}-{index}",
+                name=f"{tag} part {index}",
+                value=f"{index}k",
+                datasheet_url="https://example.invalid/ds.pdf",
+                package="0603",
+                description=f"{tag} resistor {index} 0603 1% thin film",
+                category="Resistors",
+            )
+            made.append(component["id"])
+        self.addCleanup(lambda: [catalog_service.deactivate_component(cid, actor="tests", reason="test") for cid in made])
+        token = mcp_bearer("viewer", "api:read")
+        body, text = self._text_of(token, "search_catalog", {"query": tag})
+        self.assertEqual(len(body["items"]), mcp_tools.DEFAULT_CATALOG_HITS)
+        # No nextCursor: the result's own total and pages say there is more, and the
+        # tool's description names them.
+        self.assertEqual((body["total"], body["page"], body["pages"]), (len(made), 1, 3))
+        self._assert_whole(text)
+        self.assertIn('"pages"', text)
+        description = registry.tool_named("search_catalog").description
+        self.assertIn("total", description)
+        self.assertIn("pages", description)
+
+    def test_an_admin_tools_list_stays_within_its_byte_budget(self) -> None:
+        token = mcp_bearer("admin", "api:read comments:write design:write catalog:write supply:write")
+        response = self.client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Authorization": f"Bearer {token}"}
+        )
+        self.assertEqual(response.status_code, 200)
+        tools = response.json()["result"]["tools"]
+        self.assertTrue(all("outputSchema" not in tool for tool in tools))
+        # Measured 48,177 bytes for 49 tools without ``outputSchema`` (it was 188,213 with it).
+        # The budget is that plus 10%: a tool added later raises it deliberately.
+        self.assertLessEqual(len(response.content), round(48_177 * 1.1), len(response.content))
+
+
+class TextBlockTests(unittest.TestCase):
+    def _page(self, count: int, size: int = 900) -> dict:
+        return {
+            "comments": [{"id": f"c{index}", "text": "x" * size} for index in range(count)],
+            "total": count * 3,
+            "totalLines": 77,
+            "nextCursor": "opaque-cursor",
+            "meta": {"version": "1"},
+        }
+
+    def test_a_result_that_fits_is_sent_whole(self) -> None:
+        page = self._page(5)
+        self.assertEqual(json.loads(invoke.text_block(page).split("\n", 1)[1]), page)
+
+    def test_a_cut_keeps_the_scalars_and_the_leading_items_that_fit(self) -> None:
+        page = self._page(60)
+        block = invoke.text_block(page)
+        self.assertLessEqual(len(block.encode("utf-8")), invoke.MAX_TEXT_BYTES)
+        body = json.loads(block.split("\n", 1)[1])
+        self.assertTrue(body["truncated"])
+        self.assertEqual(body["fields"]["nextCursor"], "opaque-cursor")
+        self.assertEqual(body["fields"]["totalLines"], 77)
+        self.assertEqual(body["fields"]["total"], 180)
+        shown = body["shown"]["comments"]
+        self.assertEqual(shown["total"], 60)
+        self.assertEqual(shown["shown"], len(body["comments"]))
+        self.assertTrue(0 < shown["shown"] < 60)
+        self.assertEqual(body["comments"], page["comments"][: shown["shown"]])
+
+    def test_a_big_field_is_named_not_shown(self) -> None:
+        page = {**self._page(2), "blob": {"data": "y" * 30_000}}
+        body = json.loads(invoke.text_block(page).split("\n", 1)[1])
+        self.assertEqual(body["omitted"], ["blob"])
+        self.assertNotIn("blob", body["fields"])
+        self.assertLessEqual(len(invoke.text_block(page).encode("utf-8")), invoke.MAX_TEXT_BYTES)
+
+    def test_an_item_larger_than_the_room_shows_none_of_its_list_and_the_next_list_still_shows(self) -> None:
+        page = {"a": [{"v": "p" * 25_000}, {"v": "q"}], "b": [{"v": "r" * 100}], "nextCursor": "n"}
+        body = json.loads(invoke.text_block(page).split("\n", 1)[1])
+        self.assertLessEqual(len(invoke.text_block(page).encode("utf-8")), invoke.MAX_TEXT_BYTES)
+        self.assertEqual(body["shown"]["a"], {"shown": 0, "total": 2})
+        self.assertEqual(body["shown"]["b"], {"shown": 1, "total": 1})
+        self.assertEqual(body["fields"]["nextCursor"], "n")
+
+
+class ListedDefinitionTests(unittest.TestCase):
     def test_the_input_schema_is_exact(self) -> None:
         for tool in registry.tools():
             with self.subTest(tool=tool.name):
                 self.assertEqual(registry.tool_definition(tool)["inputSchema"], tool.advertised_input_schema())
 
-    def test_every_listed_output_schema_is_still_a_schema_for_its_result(self) -> None:
-        import app.main as main
-
-        for definition in registry.tool_definitions(main.app):
-            schema = definition.get("outputSchema")
-            if schema is None:
-                continue
+    def test_no_tool_advertises_an_output_schema(self) -> None:
+        for definition in registry.tool_definitions():
             with self.subTest(tool=definition["name"]):
-                Draft202012Validator.check_schema(schema)
-                self.assertEqual(schema["type"], "object")
-                self.assertNotIn("title", schema)
-                self.assertNotIn("description", schema)
+                self.assertNotIn("outputSchema", definition)
 
 
 class ToolDefaultTests(unittest.TestCase):
@@ -833,6 +935,13 @@ class BatchLookupTests(_RouteHelpers, unittest.TestCase):
         self.assertEqual(client.get("/api/projects/p1/design/nets").status_code, 422)
         too_many = "&".join(f"references=R{n}" for n in range(self.api.MAX_BATCH + 1))
         self.assertEqual(client.get(f"/api/projects/p1/design/components?{too_many}").status_code, 422)
+        long = "R" * (self.api.MAX_BATCH_ITEM + 1)
+        self.assertEqual(client.get(f"/api/projects/p1/design/components?references={long}").status_code, 422)
+        self.assertEqual(client.get(f"/api/projects/p1/design/nets?names={long}").status_code, 422)
+        self.assertEqual(client.get("/api/projects/p1/design/components?references=").status_code, 422)
+        for tool, field in (("get_components", "references"), ("get_nets", "nets")):
+            items = registry.tool_named(tool).input_schema["properties"][field]["items"]
+            self.assertEqual(items["maxLength"], self.api.MAX_BATCH_ITEM)
         net = client.get("/api/projects/p1/design/nets/U1/ADJ")
         self.assertEqual(net.status_code, 200)
         self.assertEqual(net.json()["net"]["name"], "U1/ADJ")

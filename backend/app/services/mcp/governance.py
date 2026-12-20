@@ -180,9 +180,7 @@ def callable_by(tool: registry.Tool, caller: Any) -> bool:
     return policy.scope_challenge(caller, action) is not None
 
 
-def visible_definitions(
-    app: Any, value: McpGovernance, caller: Any | None = None
-) -> list[dict[str, Any]]:
+def visible_definitions(value: McpGovernance, caller: Any | None = None) -> list[dict[str, Any]]:
     """The ``tools/list`` entries the policy still offers, and ``caller`` can use.
 
     ``caller`` is the authenticated client; without it nothing is left out for
@@ -192,7 +190,7 @@ def visible_definitions(
 
     disabled = set(value.disabled_tools)
     return [
-        registry.tool_definition(tool, app)
+        registry.tool_definition(tool)
         for tool in registry.tools()
         if tool.name not in disabled and (caller is None or callable_by(tool, caller))
     ]

@@ -135,9 +135,9 @@ class AnalyzeRequest(TypedDict, total=False):
 class AnchoredCommentRequest(TypedDict, total=False):
     """A comment for one design element, named instead of clicked.
 
-Exactly one of ``component``, ``net`` or ``sheet`` is required; the route
-answers 400 ``invalid-anchor`` otherwise, so the refusal carries the typed
-error the MCP tool surfaces rather than a validation array."""
+    Exactly one of ``component``, ``net`` or ``sheet`` is required; the route
+    answers 400 ``invalid-anchor`` otherwise, so the refusal carries the typed
+    error the MCP tool surfaces rather than a validation array."""
     commentClass: str | None
     commit: str | None
     component: str | None
@@ -415,11 +415,14 @@ class BomLineOut(TypedDict, total=True):
     references: list[str]
 
 
-class BomOut(TypedDict, total=False):
+class _BomOutRequired(TypedDict, total=True):
     columns: list[str]
     commit: str | None
     designKey: str
     lines: list[BomLineOut]
+
+
+class BomOut(_BomOutRequired, total=False):
     nextCursor: str | None
     totalLines: int | None
 
@@ -787,8 +790,8 @@ class CatalogCategory(TypedDict, total=True):
 class CatalogComponent(TypedDict, total=False):
     """A full component payload, or the lightweight summary the queue returns.
 
-Fields the summary does not carry are optional; ``response_model_exclude_unset``
-keeps an absent field out of the response instead of emitting ``null``."""
+    Fields the summary does not carry are optional; ``response_model_exclude_unset``
+    keeps an absent field out of the response instead of emitting ``null``."""
     assets: list[ComponentAsset]
     availability_state: str
     category: str
@@ -893,8 +896,8 @@ class CatalogHealth(TypedDict, total=True):
 class CatalogJob(TypedDict, total=True):
     """A ``ws_jobs`` row after the catalog adapter and result spread.
 
-The adapter spreads a completed job's ``result`` at the top level, so this
-model accepts keys it does not name."""
+    The adapter spreads a completed job's ``result`` at the top level, so this
+    model accepts keys it does not name."""
     artifact_key: str | None
     attempt: int
     attempts: int
@@ -1265,11 +1268,18 @@ class CommentView(TypedDict, total=False):
     updatedAt: str
 
 
-class CommentsListing(TypedDict, total=False):
-    """A snapshot listing (canvas or one comparison pair)."""
+class _CommentsListingRequired(TypedDict, total=True):
     comments: list[CommentView]
     cursor: int
     meta: CommentsMetaView
+
+
+class CommentsListing(_CommentsListingRequired, total=False):
+    """A snapshot listing (canvas or one comparison pair).
+
+    ``cursor`` is the change-feed position the listing is current to, an integer
+    for the change feed; ``nextCursor`` is the page token for the next page of
+    ``comments`` (send it back as the ``cursor`` query), so the two are unrelated."""
     nextCursor: str | None
 
 
@@ -2006,8 +2016,8 @@ class DesignCompareRequest(TypedDict, total=False):
 class DesignCompareResult(TypedDict, total=False):
     """A comparison result: the finished v2 manifest, or the partial tab document.
 
-The tabs themselves are ``prism-kicad``'s documents and are passed through
-untouched, so they stay ``dict`` and every key the models miss is allowed."""
+    The tabs themselves are ``prism-kicad``'s documents and are passed through
+    untouched, so they stay ``dict`` and every key the models miss is allowed."""
     base: str | dict[str, Any] | None
     bom: dict[str, Any] | None
     counts: dict[str, Any] | None
@@ -2618,10 +2628,10 @@ class FolderRecord(TypedDict, total=True):
 class FolderSnapshot(TypedDict, total=True):
     """A ``catalog_import_snapshots`` row as ``create_snapshot`` returns it.
 
-``created_at`` and ``completed_at`` arrive as ``datetime`` values from
-PostgreSQL. The route's JSON has always carried their ISO spelling
-(``+00:00``, not Pydantic's ``Z``), so the model states the wire type and
-converts the raw value instead of re-serializing it."""
+    ``created_at`` and ``completed_at`` arrive as ``datetime`` values from
+    PostgreSQL. The route's JSON has always carried their ISO spelling
+    (``+00:00``, not Pydantic's ``Z``), so the model states the wire type and
+    converts the raw value instead of re-serializing it."""
     completed_at: str | None
     created_at: str
     created_by: str
@@ -3424,9 +3434,9 @@ class LibraryUpdate(TypedDict, total=False):
 class LibraryView(TypedDict, total=False):
     """A library as the console shows it.
 
-``ready`` is whether it serves a version now (the disk decides); ``state`` is
-the last fetch's report. ``servedCommit`` is what is bound, ``remoteCommit``
-what the last check saw the ref at."""
+    ``ready`` is whether it serves a version now (the disk decides); ``state`` is
+    the last fetch's report. ``servedCommit`` is what is bound, ``remoteCommit``
+    what the last check saw the ref at."""
     checkIntervalSeconds: int
     createdAt: str | None
     error: str | None
@@ -7020,7 +7030,7 @@ class SupplyWatchSummary(TypedDict, total=True):
 
 class SupplyWorkItem(TypedDict, total=True):
     """An engineering decision about a component or a part: what is proposed, who owns it, the evidence, the projects it
-touches (as the caller may see them), QA's disposition and when to look again."""
+    touches (as the caller may see them), QA's disposition and when to look again."""
     action: str
     created_at: str
     created_by: str

@@ -7475,7 +7475,7 @@
       },
       "CommentsListing": {
         "additionalProperties": true,
-        "description": "A snapshot listing (canvas or one comparison pair).",
+        "description": "A snapshot listing (canvas or one comparison pair).\n\n``cursor`` is the change-feed position the listing is current to, an integer\nfor the change feed; ``nextCursor`` is the page token for the next page of\n``comments`` (send it back as the ``cursor`` query), so the two are unrelated.",
         "properties": {
           "comments": {
             "items": {
@@ -55101,6 +55101,8 @@
             "required": true,
             "schema": {
               "items": {
+                "maxLength": 256,
+                "minLength": 1,
                 "type": "string"
               },
               "maxItems": 100,
@@ -55242,6 +55244,8 @@
             "required": true,
             "schema": {
               "items": {
+                "maxLength": 256,
+                "minLength": 1,
                 "type": "string"
               },
               "maxItems": 100,

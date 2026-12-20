@@ -632,7 +632,7 @@ async def _handle(
     if method == "tools/list":
         state = await asyncio.to_thread(governance.current)
         return _rpc_result(
-            request_id, {"tools": governance.visible_definitions(request.app, state, user)}
+            request_id, {"tools": governance.visible_definitions(state, user)}
         )
 
     if method == "tools/call":

@@ -118,28 +118,73 @@ def _query_string(query: dict[str, Any]) -> str:
     return urlencode(kept, doseq=True)
 
 
+def _size(value: Any) -> int:
+    return len(_json(value).encode("utf-8"))
+
+
+#: A scalar or a dict this small is kept whole in a cut text block (a cursor, a
+#: total, a revision); anything longer is named, not shown.
+_KEEP_BYTES = 2_000
+
+
+def _cut(structured: dict[str, Any], total: int) -> dict[str, Any]:
+    """``structured`` cut to ``MAX_TEXT_BYTES``: its small fields, and as many leading list items as fit.
+
+    ``nextCursor``, ``total`` and the like are small top-level fields, so they
+    stay and the model can still page. ``shown`` says how many items of each
+    list the text holds; the rest are in ``structuredContent``.
+    """
+
+    cut: dict[str, Any] = {
+        "truncated": True,
+        "bytes": total,
+        "note": (
+            "This result is larger than 20 kB. The text holds its small fields and the first "
+            "items of each list (shown counts them); structuredContent has all of it. To read "
+            "more in text, ask again with a smaller limit."
+        ),
+    }
+    lists = {key: value for key, value in structured.items() if isinstance(value, list)}
+    omitted = [
+        key
+        for key, value in structured.items()
+        if key not in lists and _size(value) > _KEEP_BYTES
+    ]
+    kept = {
+        key: value
+        for key, value in structured.items()
+        if key not in lists and key not in omitted
+    }
+    shown = {key: {"shown": 0, "total": len(value)} for key, value in lists.items()}
+    if omitted:
+        cut["omitted"] = omitted
+    cut["fields"] = kept
+    cut["shown"] = shown
+    cut.update({key: [] for key in lists})
+    room = MAX_TEXT_BYTES - _size(cut) - 64 * len(lists)
+    for key, items in lists.items():
+        used = 0
+        for item in items:
+            cost = _size(item) + 1
+            if used + cost > room:
+                break
+            used += cost
+            cut[key].append(item)
+        room -= used
+        shown[key]["shown"] = len(cut[key])
+    return cut
+
+
 def text_block(structured: dict[str, Any]) -> str:
     body = _json(structured)
-    if len(body.encode("utf-8")) <= MAX_TEXT_BYTES:
+    total = len(body.encode("utf-8"))
+    if total <= MAX_TEXT_BYTES:
         return f"{DATA_PREFIX}\n{body}"
-    summary = {
-        "truncated": True,
-        "bytes": len(body.encode("utf-8")),
-        "note": (
-            "This result is larger than 20 kB. The text block lists its top-level keys "
-            "only; structuredContent carries the full data."
-        ),
-        "keys": list(structured),
-    }
-    return f"{DATA_PREFIX}\n{_json(summary)}"
+    return f"{DATA_PREFIX}\n{_json(_cut(structured, total))}"
 
 
 def _structured(payload: Any) -> dict[str, Any]:
-    """The route's body as ``structuredContent``; a non-object goes under ``result``.
-
-    ``registry.output_schema`` wraps the declared schema the same way, so the
-    content always validates against the tool's ``outputSchema``.
-    """
+    """The route's body as ``structuredContent``; a non-object goes under ``result``."""
     return dict(payload) if isinstance(payload, dict) else {"result": payload}
 
 
