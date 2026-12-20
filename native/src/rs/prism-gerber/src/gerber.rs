@@ -372,7 +372,13 @@ fn build_aperture(
         }
     }
     let extent = macro_half_extent(&primitives);
-    let scaled_params: Vec<f64> = params.iter().map(|&v| v * scale).collect();
+    let scaled_params: Vec<f64> = params
+        .iter()
+        .map(|&v| {
+            let scaled = v * scale;
+            if scaled.is_finite() { scaled } else { 0.0 }
+        })
+        .collect();
     if approximate {
         layer
             .warnings
@@ -392,28 +398,36 @@ fn build_aperture(
 
 /// Scale standard aperture dimensional parameters to mm (leaving Polygon's vertex count and rotation unscaled).
 fn scale_standard_params(shape: ApertureShape, params: &[f64], scale: f64) -> Vec<f64> {
+    let safe_scale = |v: f64| {
+        let s = v * scale;
+        if s.is_finite() { s } else { 0.0 }
+    };
     if shape != ApertureShape::Polygon {
-        return params.iter().map(|&v| v * scale).collect();
+        return params.iter().map(|&v| safe_scale(v)).collect();
     }
     params
         .iter()
         .enumerate()
         .map(|(idx, &v)| match idx {
-            0 | 3 => v * scale, // outer diameter and optional hole diameter
-            _ => v,             // vertex count and rotation degrees
+            0 | 3 => safe_scale(v), // outer diameter and optional hole diameter
+            _ => v,                 // vertex count and rotation degrees
         })
         .collect()
 }
 
 /// Scale dimensional coordinates in an evaluated macro primitive from file units into millimetres.
 fn scale_macro_primitive(prim: &mut MacroPrimitive, scale: f64) {
+    let apply = |val: &mut f64| {
+        let scaled = *val * scale;
+        *val = if scaled.is_finite() { scaled } else { 0.0 };
+    };
     let v = &mut prim.values;
     match prim.code {
         // 1: exposure, diameter, cx, cy [, rot]
         1 => {
             for idx in [1, 2, 3] {
                 if let Some(val) = v.get_mut(idx) {
-                    *val *= scale;
+                    apply(val);
                 }
             }
         }
@@ -425,14 +439,14 @@ fn scale_macro_primitive(prim: &mut MacroPrimitive, scale: f64) {
                 v.len()
             };
             for val in v.iter_mut().take(end).skip(2) {
-                *val *= scale;
+                apply(val);
             }
         }
         // 5: exposure, n_verts, cx, cy, diam [, rot]
         5 => {
             for idx in [2, 3, 4] {
                 if let Some(val) = v.get_mut(idx) {
-                    *val *= scale;
+                    apply(val);
                 }
             }
         }
@@ -444,19 +458,19 @@ fn scale_macro_primitive(prim: &mut MacroPrimitive, scale: f64) {
                 if prim.code == 6 && idx == 5 {
                     continue; // max_rings is a count
                 }
-                v[idx] *= scale;
+                apply(&mut v[idx]);
             }
         }
         // 20: exposure, width, x1, y1, x2, y2 [, rot]
         20 => {
             for idx in 1..6.min(v.len()) {
-                v[idx] *= scale;
+                apply(&mut v[idx]);
             }
         }
         // 21 / 22: exposure, width, height, x, y [, rot]
         21 | 22 => {
             for idx in 1..5.min(v.len()) {
-                v[idx] *= scale;
+                apply(&mut v[idx]);
             }
         }
         _ => {}
@@ -551,10 +565,10 @@ fn parse_macro_var_assign(stmt: &str) -> Option<(usize, &str)> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let idx: usize = digits.parse().ok()?;
-    if idx == 0 {
-        return None;
-    }
+    let idx = match digits.parse::<usize>() {
+        Ok(0) | Err(_) => usize::MAX, // Flag as out-of-range so caller sets approximate = true.
+        Ok(val) => val,
+    };
     Some((idx, rhs.trim()))
 }
 

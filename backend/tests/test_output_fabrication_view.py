@@ -54,6 +54,11 @@ class OutputFabricationViewTests(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
+        cache_root = tempfile.TemporaryDirectory()
+        self.addCleanup(cache_root.cleanup)
+        projects_root_patch = patch.object(api.settings, "KICAD_PROJECTS_ROOT", cache_root.name)
+        projects_root_patch.start()
+        self.addCleanup(projects_root_patch.stop)
         gerbers = self.root / "gerbers"
         gerbers.mkdir()
         for name, data in package_files().items():
@@ -198,6 +203,11 @@ class CommitFabricationViewTests(unittest.TestCase):
 
         self.api = api
         api._cache.clear()
+        cache_root = tempfile.TemporaryDirectory()
+        self.addCleanup(cache_root.cleanup)
+        projects_root_patch = patch.object(api.settings, "KICAD_PROJECTS_ROOT", cache_root.name)
+        projects_root_patch.start()
+        self.addCleanup(projects_root_patch.stop)
         self.files = package_files()
         self.read_calls: list[str] = []
 

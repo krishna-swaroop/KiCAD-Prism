@@ -524,6 +524,83 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
         self.assertTrue(buckets[2].exists())
         self.assertTrue(buckets[3].exists())
 
+    def test_evicted_disk_bucket_with_warm_memory_lru_rebuilds_and_returns_200(self) -> None:
+        files = package_files()
+        build = {"id": "build-evicted-lru"}
+        load_calls = 0
+
+        def load_files(_b):
+            nonlocal load_calls
+            load_calls += 1
+            return files
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.ARCHIVES, "build", lambda *_a: build),
+            patch.object(fab_api, "_fabrication_files", load_files),
+        ):
+            resp1 = fab_api.get_fabrication_layer("proj-1", build["id"], "f.cu", _User(), _make_request())
+            self.assertEqual(resp1.status_code, 200)
+            self.assertIn(build["id"], fab_api._fabrication_cache)
+            self.assertEqual(load_calls, 1)
+
+            # Evict the disk bucket while keeping the stale FabricationPackage in _fabrication_cache.
+            bucket_dir = fab_api._svg_bucket_dir("build", build["id"])
+            shutil.rmtree(bucket_dir)
+            self.assertFalse(bucket_dir.exists())
+
+            resp2 = fab_api.get_fabrication_layer("proj-1", build["id"], "f.cu", _User(), _make_request())
+            self.assertEqual(resp2.status_code, 200)
+            self.assertEqual(load_calls, 2)
+            self.assertTrue((bucket_dir / ".ready").is_file())
+
+        # Same scenario for pinned commits in `_cache`.
+        commit = "c" * 40
+        git_reads = 0
+
+        class _Config:
+            manufacturingOutputs = "Manufacturing-Outputs"
+            designOutputs = "Design-Outputs"
+
+        from app.services.file_service import FileItem
+
+        listing = [
+            FileItem(name=name, path=name, size=len(data), modified_date="", type="gbr", is_dir=False)
+            for name, data in files.items()
+        ]
+
+        def read_commit(_project, _commit, path, *, relative_prefix, not_found_detail):
+            nonlocal git_reads
+            git_reads += 1
+            data = files[path]
+            return SimpleNamespace(name=path, path=path, size=len(data), content=data)
+
+        with (
+            patch.object(settings, "KICAD_PROJECTS_ROOT", str(self.projects_root)),
+            patch.object(fab_api, "get_project_for_role_or_404", lambda *_a: object()),
+            patch.object(fab_api.project_outputs, "path_config_at", lambda *_a: _Config()),
+            patch.object(fab_api.project_outputs, "list_commit_files", lambda *_a: listing),
+            patch.object(fab_api.project_outputs, "read_commit_file", read_commit),
+        ):
+            resp1 = fab_api.get_output_fabrication_layer(
+                "proj-1", "f.cu", "manufacturing", "gerbers", commit, _User(), _make_request()
+            )
+            self.assertEqual(resp1.status_code, 200)
+            first_reads = git_reads
+            self.assertGreater(len(fab_api._cache), 0)
+
+            commit_bucket = fab_api._commit_bucket_dir("proj-1", "manufacturing", "gerbers", commit)
+            shutil.rmtree(commit_bucket)
+            self.assertFalse(commit_bucket.exists())
+
+            resp2 = fab_api.get_output_fabrication_layer(
+                "proj-1", "f.cu", "manufacturing", "gerbers", commit, _User(), _make_request()
+            )
+            self.assertEqual(resp2.status_code, 200)
+            self.assertGreater(git_reads, first_reads)
+            self.assertTrue((commit_bucket / ".ready").is_file())
+
     def test_resource_limit_and_timeout_do_not_fall_back_to_python(self) -> None:
         base = self.projects_root / "cmp_base"
         head = self.projects_root / "cmp_head"
@@ -532,19 +609,27 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
         (base / "board-F_Cu.gtl").write_text(gerber(PAD))
         (head / "board-F_Cu.gtl").write_text(gerber(PAD_MOVED))
 
+        seen_args: list[list[str]] = []
+
         for exit_code, category, expected_status in (
             (4, "resource-limit", 413),
             (5, "timeout", 504),
+            (bundle_cli.KILLED_EXIT_CODE, "", 504),
         ):
             failure = bundle_cli.CliFailure(
                 "limit hit",
                 exit_code=exit_code,
                 retryable=False,
-                error={"category": category, "code": "limit-exceeded"},
+                error={"category": category, "code": "limit-exceeded"} if category else {},
             )
+
+            def fail_run_plain(args, *, _err=failure, **_kwargs):
+                seen_args.append(list(args))
+                raise _err
+
             with (
                 patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
-                patch.object(bundle_cli, "run_plain", side_effect=failure),
+                patch.object(bundle_cli, "run_plain", side_effect=fail_run_plain),
                 patch.object(fab_cmp, "compare_layers", side_effect=AssertionError("must not fall back")),
             ):
                 with self.assertRaises(fab_cmp.FabricationLimitError) as caught:
@@ -553,12 +638,14 @@ class FabricationApiCacheAndCoalescingTests(unittest.TestCase):
 
             with (
                 patch.object(bundle_cli, "locate", return_value="/fake/prism-kicad"),
-                patch.object(bundle_cli, "run_plain", side_effect=failure),
+                patch.object(bundle_cli, "run_plain", side_effect=fail_run_plain),
                 patch.object(fab_view, "layers_from_files", side_effect=AssertionError("must not fall back")),
             ):
                 with self.assertRaises(fab_cmp.FabricationLimitError) as caught:
                     fab_view.FabricationPackage.from_files(package_files())
                 self.assertEqual(caught.exception.status_code, expected_status)
+
+        self.assertTrue(all("--limit" in argv and "timeout-ms=120000" in argv for argv in seen_args))
 
 
 if __name__ == "__main__":

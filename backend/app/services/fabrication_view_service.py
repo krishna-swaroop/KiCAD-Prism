@@ -27,7 +27,8 @@ from app.core import errors
 from app.services import fabrication_compare_service as fab
 
 logger = logging.getLogger(__name__)
-_NATIVE_VIEW_TIMEOUT_SECONDS = 120.0
+_NATIVE_VIEW_TIMEOUT_MS = 120_000
+_NATIVE_VIEW_TIMEOUT_SECONDS = _NATIVE_VIEW_TIMEOUT_MS / 1000.0
 
 
 def _bundle_cli():
@@ -524,11 +525,19 @@ def _run_native_view(
     bundle_cli = _bundle_cli()
     if bundle_cli is None:
         return None
-    args = ["fabrication", "view", "--in", str(in_root)]
+    args = [
+        "fabrication",
+        "view",
+        "--in",
+        str(in_root),
+        "--limit",
+        f"timeout-ms={_NATIVE_VIEW_TIMEOUT_MS}",
+    ]
     if render_root is not None:
         args.extend(["--render-dir", str(render_root)])
+    outer_timeout = _NATIVE_VIEW_TIMEOUT_SECONDS + bundle_cli.OUTER_TIMEOUT_MARGIN_SECONDS
     try:
-        done = bundle_cli.run_plain(args, timeout_seconds=_NATIVE_VIEW_TIMEOUT_SECONDS)
+        done = bundle_cli.run_plain(args, timeout_seconds=outer_timeout)
     except bundle_cli.CliUnavailable:
         return None
     except bundle_cli.CliFailure as error:

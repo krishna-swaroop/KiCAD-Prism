@@ -403,14 +403,38 @@ fn huge_step_and_repeat_is_bounded_with_warning() {
 
 #[test]
 fn huge_macro_variable_index_is_rejected_without_oom() {
-    let doc = gerber_doc(
-        "%AMEvil*\n$999999999=1.0*\n1,1,0.5,0,0*%\n%ADD10Evil,1.0*%\n",
-        "X001000000Y001000000D03*\n",
-    );
-    let layer = parse_gerber(&doc).unwrap();
-    let ap = layer.apertures.values().next().unwrap();
-    assert!(ap.approximate);
-    assert!(!layer.warnings.is_empty());
+    for raw_idx in ["999999999", "999999999999999999999999999999"] {
+        let doc = gerber_doc(
+            &format!("%AMEvil*\n${raw_idx}=1.0*\n1,1,0.5,0,0*%\n%ADD10Evil,1.0*%\n"),
+            "X001000000Y001000000D03*\n",
+        );
+        let layer = parse_gerber(&doc).unwrap();
+        let ap = layer.apertures.values().next().unwrap();
+        assert!(ap.approximate, "expected approximate for ${raw_idx}");
+        assert!(!layer.warnings.is_empty());
+    }
+}
+
+#[test]
+fn imperial_post_scale_overflow_is_sanitized() {
+    let doc = "%FSLAX24Y24*%\n\
+               %MOIN*%\n\
+               %AMHuge*\n\
+               1,1,$1,0,0*%\n\
+               %ADD10C,1e308*%\n\
+               %ADD11Huge,1e308*%\n\
+               %LPD*%\n\
+               D10*\nX010000Y010000D03*\n\
+               D11*\nX020000Y010000D03*\n\
+               M02*\n";
+    let layer = parse_gerber(doc).unwrap();
+    for ap in layer.apertures.values() {
+        assert!(ap.params.iter().all(|v| v.is_finite()));
+        assert!(ap.half_extent.0.is_finite() && ap.half_extent.1.is_finite());
+        for prim in &ap.primitives {
+            assert!(prim.values.iter().all(|v| v.is_finite()));
+        }
+    }
 }
 
 #[test]

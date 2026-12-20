@@ -42,7 +42,8 @@ from app.core import errors
 from app.services.kicad_tools import KicadTool, ToolError, ToolTimeout, kicad_cli
 
 logger = logging.getLogger(__name__)
-_NATIVE_FABRICATION_TIMEOUT_SECONDS = 120.0
+_NATIVE_FABRICATION_TIMEOUT_MS = 120_000
+_NATIVE_FABRICATION_TIMEOUT_SECONDS = _NATIVE_FABRICATION_TIMEOUT_MS / 1000.0
 
 
 class FabricationLimitError(errors.DomainError):
@@ -59,13 +60,15 @@ def bounded_native_failure(error: Any) -> Optional[FabricationLimitError]:
     exit_code = getattr(error, "exit_code", None)
     payload = getattr(error, "error", None) or {}
     category = str(payload.get("category") or "")
+    bundle_cli = _bundle_cli()
+    killed_exit = getattr(bundle_cli, "KILLED_EXIT_CODE", -9) if bundle_cli is not None else -9
     if exit_code == 4 or category == "resource-limit":
         return FabricationLimitError(
             "Fabrication package exceeded processing resource limits",
             status_code=413,
             code="fabrication_limit_exceeded",
         )
-    if exit_code == 5 or category == "timeout":
+    if exit_code in (5, killed_exit) or category == "timeout":
         return FabricationLimitError(
             "Fabrication package processing timed out",
             status_code=504,
@@ -1485,11 +1488,21 @@ def _compare_directories_native(
         return None
     if not base_dir.is_dir() or not head_dir.is_dir():
         return None
-    args = ["fabrication", "compare", "--base", str(base_dir), "--head", str(head_dir)]
+    args = [
+        "fabrication",
+        "compare",
+        "--base",
+        str(base_dir),
+        "--head",
+        str(head_dir),
+        "--limit",
+        f"timeout-ms={_NATIVE_FABRICATION_TIMEOUT_MS}",
+    ]
     if render_dir is not None:
         args.extend(["--render-dir", str(render_dir)])
+    outer_timeout = _NATIVE_FABRICATION_TIMEOUT_SECONDS + bundle_cli.OUTER_TIMEOUT_MARGIN_SECONDS
     try:
-        done = bundle_cli.run_plain(args, timeout_seconds=_NATIVE_FABRICATION_TIMEOUT_SECONDS)
+        done = bundle_cli.run_plain(args, timeout_seconds=outer_timeout)
     except bundle_cli.CliUnavailable:
         return None
     except bundle_cli.CliFailure as error:

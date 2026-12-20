@@ -211,28 +211,35 @@ def _prune_svg_disk_cache(root: Path, *, keep: Optional[Path] = None) -> None:
         now = time.time()
         buckets: list[tuple[float, int, Path]] = []
         total_bytes = 0
-        with os.scandir(root) as it:
-            for entry in it:
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                entry_path = Path(entry.path)
-                if entry.name.startswith("."):
-                    if ".tmp-" in entry.name or entry.name.startswith(".evict-"):
-                        try:
-                            age = now - entry.stat(follow_symlinks=False).st_mtime
-                            if age >= _SVG_STAGING_STALE_SECONDS:
-                                shutil.rmtree(entry_path, ignore_errors=True)
-                        except OSError:
-                            pass
-                    continue
-                ready = entry_path / ".ready"
-                try:
-                    mtime = ready.stat().st_mtime
-                except OSError:
-                    continue
-                size = _dir_size_bytes(entry_path)
-                total_bytes += size
-                buckets.append((mtime, size, entry_path))
+        try:
+            with os.scandir(root) as it:
+                for entry in it:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if not is_dir:
+                        continue
+                    entry_path = Path(entry.path)
+                    if entry.name.startswith("."):
+                        if ".tmp-" in entry.name or entry.name.startswith(".evict-"):
+                            try:
+                                age = now - entry.stat(follow_symlinks=False).st_mtime
+                                if age >= _SVG_STAGING_STALE_SECONDS:
+                                    shutil.rmtree(entry_path, ignore_errors=True)
+                            except OSError:
+                                pass
+                        continue
+                    ready = entry_path / ".ready"
+                    try:
+                        mtime = ready.stat().st_mtime
+                    except OSError:
+                        continue
+                    size = _dir_size_bytes(entry_path)
+                    total_bytes += size
+                    buckets.append((mtime, size, entry_path))
+        except OSError:
+            return
 
         if len(buckets) <= _SVG_DISK_CACHE_MAX_BUCKETS and total_bytes <= _SVG_DISK_CACHE_MAX_BYTES:
             return
@@ -272,6 +279,26 @@ def _lookup_ready_svg(bucket_dir: Path, layer_id: str) -> tuple[bool, Optional[P
     return True, candidate if candidate.is_file() else None
 
 
+def _live_cached_package(
+    cached: Optional[FabricationPackage],
+) -> Optional[FabricationPackage]:
+    """Validate that a cached disk-backed package's bucket still exists on disk.
+
+    If LRU eviction removed ``_svg_dir`` while the package remained in the
+    in-memory cache, treat it as a miss so the caller rebuilds instead of
+    raising ``FileNotFoundError`` (500) on ``.svg()``.
+    """
+
+    if cached is None:
+        return None
+    if cached._svg_dir is not None:
+        ready_marker = cached._svg_dir / ".ready"
+        if not ready_marker.is_file():
+            return None
+        _touch_ready(ready_marker)
+    return cached
+
+
 def _build_package_with_disk_cache(
     files_loader: Callable[[], dict[str, bytes]],
     bucket_dir: Path,
@@ -289,12 +316,14 @@ def _build_package_with_disk_cache(
         from_disk = FabricationPackage.from_disk_cache(bucket_dir)
         if from_disk is not None:
             return from_disk
-        # Legacy ready bucket without view.json: rebuild metadata read-only without
-        # touching or rewriting any files inside the live bucket_dir.
-        package = FabricationPackage.from_files(files_loader(), svg_dir=None, render_svgs=False)
-        package._svg_dir = bucket_dir
-        package._svg_ids = _bucket_svg_ids(bucket_dir)
-        return package
+        # Re-check `.ready` after `from_disk_cache`: if concurrent eviction removed
+        # the bucket in between, fall through to the staging rebuild path instead of
+        # returning a stale legacy package with an empty `_svg_ids`.
+        if ready_marker.is_file():
+            package = FabricationPackage.from_files(files_loader(), svg_dir=None, render_svgs=False)
+            package._svg_dir = bucket_dir
+            package._svg_ids = _bucket_svg_ids(bucket_dir)
+            return package
 
     parent = bucket_dir.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -364,14 +393,14 @@ def _fabrication_files(build: dict[str, Any]) -> dict[str, bytes]:
 
 
 def _fabrication_package(build: dict[str, Any]) -> FabricationPackage:
-    # A build is immutable, so its parsed package never goes stale.
+    # A build is immutable, so its parsed package never goes stale unless evicted on disk.
     build_id = str(build["id"])
-    cached = _fabrication_cache.get(build_id)
+    cached = _live_cached_package(_fabrication_cache.get(build_id))
     if cached is not None:
         return cached
 
     def load() -> FabricationPackage:
-        again = _fabrication_cache.get(build_id)
+        again = _live_cached_package(_fabrication_cache.get(build_id))
         if again is not None:
             return again
         bucket_dir = _svg_bucket_dir("build", build_id)
@@ -632,12 +661,12 @@ def _package(
     key = (project_id, output_type, folder, canonical_commit, signature)
     if not _cacheable(commit):
         return FabricationPackage.from_files(read())
-    cached = _cache.get(key)
+    cached = _live_cached_package(_cache.get(key))
     if cached is not None:
         return cached
 
     def load() -> FabricationPackage:
-        again = _cache.get(key)
+        again = _live_cached_package(_cache.get(key))
         if again is not None:
             return again
         if pinned and canonical_commit:
