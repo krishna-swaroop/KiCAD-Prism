@@ -404,7 +404,7 @@ class McpClientTests(unittest.TestCase):
         # Consenting to ``design:write`` cannot give a viewer the designer role.
         viewer = self.listed(mcp_bearer("viewer", "api:read"))
         self.assertIn("add_comment", viewer)  # every role may comment
-        for tool in ("sync_project", "update_catalog_component", "pi_run", "start_release_build"):
+        for tool in ("sync_project", "update_catalog_component", "pi_run", "start_release_build", "import_repository"):
             self.assertNotIn(tool, viewer)
 
     def test_a_granted_scope_lists_its_writes(self) -> None:

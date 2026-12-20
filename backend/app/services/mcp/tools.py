@@ -717,6 +717,7 @@ __all__: list[str] = []
 from app.services.mcp import tools_compare as _tools_compare  # noqa: E402, F401
 from app.services.mcp import tools_catalog_reads as _tools_catalog_reads  # noqa: E402, F401
 from app.services.mcp import tools_writes as _tools_writes  # noqa: E402, F401
+from app.services.mcp import tools_import as _tools_import  # noqa: E402, F401
 from app.services.mcp import tools_comments as _tools_comments  # noqa: E402, F401
 from app.services.mcp import tools_catalog_writes as _tools_catalog_writes  # noqa: E402, F401
 from app.services.mcp import tools_supply as _tools_supply  # noqa: E402, F401
