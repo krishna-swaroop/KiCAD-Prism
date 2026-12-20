@@ -58,7 +58,9 @@ export function LocalStockSection({ componentId }: { componentId: string }) {
                 <td className="px-3 py-1.5 text-right tabular-nums">{row.allocated ? row.allocated.toLocaleString() : "-"}</td>
                 <td className="max-w-32 truncate px-3 py-1.5" title={row.batch}>{row.batch || "-"}</td>
                 <td className="max-w-40 truncate px-3 py-1.5" title={`Read ${formatDateTime(row.fetched_at)}${row.stale ? ", last read failed" : ""}`}>
-                  {row.source}{row.stale ? <Badge variant="destructive" className="ml-2">Stale</Badge> : null}
+                  {row.source}
+                  {row.stale ? <Badge variant="destructive" className="ml-2">Stale</Badge> : null}
+                  {row.provisional ? <Badge variant="outline" className="ml-2">Pending read</Badge> : null}
                 </td>
               </tr>
             ))}

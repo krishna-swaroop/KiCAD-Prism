@@ -1097,6 +1097,7 @@ export interface LocalStockRow {
   fetched_at: string;
   key: string;
   location: string;
+  provisional: boolean;
   quantity: number;
   source: string;
   source_id: string;

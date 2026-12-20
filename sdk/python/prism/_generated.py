@@ -3593,6 +3593,7 @@ class LocalStockRow(TypedDict, total=True):
     fetched_at: str
     key: str
     location: str
+    provisional: bool
     quantity: float
     source: str
     source_id: str
