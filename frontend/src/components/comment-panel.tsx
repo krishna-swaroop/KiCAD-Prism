@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, type RefObject } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
     CheckCircle,
     ChevronDown,
@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import type { EcadCommentAnchorResolution } from "@/types/ecad-viewer";
 import { SnipGallery } from "@/features/rich-comments/snip-gallery";
 import { ThreadMessage } from "@/features/rich-comments/thread-message";
@@ -31,6 +32,10 @@ import {
     type RichComposerState,
 } from "@/features/rich-comments/rich-composer";
 import { useReplyBox } from "@/features/rich-comments/use-reply-box";
+
+type PanelRow =
+    | { kind: "heading"; context: "SCH" | "PCB"; first: boolean }
+    | { kind: "thread"; comment: Comment };
 
 const EMPTY_DRAFT: RichComposerState = { markdown: "", uploading: false };
 
@@ -77,10 +82,22 @@ export function CommentPanel({
         onCommentClick(comment);
     }, [markSeen, onCommentClick]);
 
-    const filteredComments = comments.filter((c) => {
-        if (filter === "ALL") return true;
-        return c.status === filter;
-    });
+    const filteredComments = useMemo(
+        () => comments.filter((c) => filter === "ALL" || c.status === filter),
+        [comments, filter],
+    );
+    // Context headings and their threads as one flat list, so a long panel
+    // renders only the rows near the viewport.
+    const rows = useMemo(() => {
+        const flat: PanelRow[] = [];
+        for (const context of ["SCH", "PCB"] as const) {
+            const group = filteredComments.filter((c) => c.context === context);
+            if (!group.length) continue;
+            flat.push({ kind: "heading", context, first: flat.length === 0 });
+            for (const comment of group) flat.push({ kind: "thread", comment });
+        }
+        return flat;
+    }, [filteredComments]);
 
     return (
         <div
@@ -153,42 +170,74 @@ export function CommentPanel({
                             No comments found.
                         </div>
                     ) : (
-                        (["SCH", "PCB"] as const).map((context) => {
-                            const group = filteredComments.filter((c) => c.context === context);
-                            if (!group.length) return null;
-                            return (
-                                <div key={context} className="space-y-3">
-                                    <div className="rounded bg-muted/30 px-1 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                        {context === "SCH" ? "Schematic" : "PCB Layout"}
-                                    </div>
-                                    <div className="space-y-3">
-                                        {group.map((comment) => (
-                                            <PanelCommentCard
-                                                key={comment.id}
-                                                projectId={projectId}
-                                                comment={comment}
-                                                highlighted={highlightedId === comment.id}
-                                                unread={isUnread(comment)}
-                                                onSeen={markSeen}
-                                                onResolve={onResolve}
-                                                onReply={onReply}
-                                                onDelete={onDelete}
-                                                onClick={openThread}
-                                                canModify={canModify}
-                                                anchorStatus={anchorStatuses[comment.id]}
-                                                onReattach={onReattach}
-                                                onPromote={onPromote}
-                                                onRetrySync={onRetrySync}
-                                                onShareReply={onShareReply}
-                                            />
-                                        ))}
-                                    </div>
-                                </div>
-                            );
-                        })
+                        <WindowedThreadRows
+                            rows={rows}
+                            renderThread={(comment) => (
+                                <PanelCommentCard
+                                    projectId={projectId}
+                                    comment={comment}
+                                    highlighted={highlightedId === comment.id}
+                                    unread={isUnread(comment)}
+                                    onSeen={markSeen}
+                                    onResolve={onResolve}
+                                    onReply={onReply}
+                                    onDelete={onDelete}
+                                    onClick={openThread}
+                                    canModify={canModify}
+                                    anchorStatus={anchorStatuses[comment.id]}
+                                    onReattach={onReattach}
+                                    onPromote={onPromote}
+                                    onRetrySync={onRetrySync}
+                                    onShareReply={onShareReply}
+                                />
+                            )}
+                        />
                     )}
                 </div>
             </ScrollArea>
+        </div>
+    );
+}
+
+/** The panel's headings and threads, rendering only those near the viewport once the list is long. */
+function WindowedThreadRows({
+    rows,
+    renderThread,
+}: {
+    rows: PanelRow[];
+    renderThread: (comment: Comment) => ReactNode;
+}) {
+    const listRef = useRef<HTMLDivElement>(null);
+    const shown = useWindowedRows(rows.length, listRef);
+    return (
+        <div ref={listRef}>
+            {shown.before > 0 ? (
+                <div aria-hidden="true" style={{ height: shown.before }} />
+            ) : null}
+            {rows.slice(shown.start, shown.end).map((row, offset) => {
+                if (row.kind === "heading") {
+                    return (
+                        <div
+                            key={`heading:${row.context}`}
+                            data-row
+                            className={cn("pb-3", !row.first && "pt-3")}
+                        >
+                            <div className="rounded bg-muted/30 px-1 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                                {row.context === "SCH" ? "Schematic" : "PCB Layout"}
+                            </div>
+                        </div>
+                    );
+                }
+                const last = shown.start + offset === rows.length - 1;
+                return (
+                    <div key={row.comment.id} data-row className={last ? undefined : "pb-3"}>
+                        {renderThread(row.comment)}
+                    </div>
+                );
+            })}
+            {shown.after > 0 ? (
+                <div aria-hidden="true" style={{ height: shown.after }} />
+            ) : null}
         </div>
     );
 }
