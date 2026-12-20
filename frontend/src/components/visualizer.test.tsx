@@ -91,24 +91,19 @@ describe("Visualizer through the ecad-viewer adapter", () => {
         expect(screen.queryByTestId("webgpu-3d-tab")).toBeNull();
     });
 
-    it("asks for the board only once the schematic on screen has loaded", async () => {
+    it("does not ask for the board until its tab is opened", async () => {
         const order: string[] = [];
-        let releaseSchematic: () => void = () => {};
-        const schematicHeld = new Promise<void>((resolve) => { releaseSchematic = resolve; });
         vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
             const url = String(input);
-            const path = new URL(url, "http://prism.test").pathname;
-            order.push(path);
-            if (path.endsWith("/schematic")) {
-                await schematicHeld;
-            }
+            order.push(new URL(url, "http://prism.test").pathname);
             return serve(url);
         }));
         renderVisualizer();
-        await waitFor(() => expect(order.some((path) => path.endsWith("/schematic"))).toBe(true));
+        await waitFor(() => expect(order.some((path) => path.endsWith("/schematic/subsheets"))).toBe(true));
+        await waitFor(() => expect(viewers()).toHaveLength(1));
         expect(order.some((path) => path.endsWith("/pcb"))).toBe(false);
 
-        await act(async () => releaseSchematic());
+        fireEvent.click(screen.getByRole("button", { name: /^PCB/ }));
         await waitFor(() => expect(order.some((path) => path.endsWith("/pcb"))).toBe(true));
     });
 

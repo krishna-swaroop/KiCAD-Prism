@@ -247,8 +247,8 @@ export function WebGpu3dTab({
 
     // V2a: while the design bundle builds (no board yet) or its parts are
     // still exporting, ask again while the tab is active and visible; each new
-    // stage changes the readiness revision, which remounts the viewer with what
-    // is now stored.
+    // stage changes the readiness revision in the bundle URL, and the element
+    // reloads that scene in place instead of being torn down and remounted.
     const statusPending = status?.status === "building" || status?.readiness?.stage === "board-ready" || Boolean(status?.refreshing);
     const pollStatus = useCallback(async (signal: AbortSignal) => {
         await refreshStatus(true, signal);
@@ -606,7 +606,7 @@ export function WebGpu3dTab({
             } as CSSProperties}
         >
             <prism-semantic-viewer
-                key={`${status?.sourceRevisionKey ?? projectId}-${status?.generator?.build ?? "build"}-${readiness?.revision || viewerRevision}`}
+                key={`${status?.sourceRevisionKey ?? projectId}-${status?.generator?.build ?? "build"}-${viewerRevision}`}
                 ref={attachViewer}
                 bundle-url={bundleUrl}
                 workspace={workspace}

@@ -59,6 +59,33 @@ function loadSupportFiles(
     return pending;
 }
 
+/** Each sheet below the root, by name, with its text, from one `/schematic/subsheets` read; empty when it fails. */
+async function loadSubsheetContent(
+    projectId: string,
+    commit: string,
+    signal: AbortSignal,
+): Promise<Map<string, string>> {
+    const content = new Map<string, string>();
+    try {
+        const response = await fetchApi(
+            `/api/projects/${projectId}/schematic/subsheets?include=content&commit=${encodeURIComponent(commit)}`,
+            { signal },
+        );
+        if (!response.ok) return content;
+        const payload = (await response.json()) as {
+            files?: { name?: string; content?: string }[];
+        };
+        for (const file of payload.files ?? []) {
+            if (file.name && typeof file.content === "string") {
+                content.set(file.name, file.content);
+            }
+        }
+    } catch {
+        // An unavailable hierarchy read leaves every sheet to its own request.
+    }
+    return content;
+}
+
 function rootSchematicPath(files: SourceFileRef[]): string {
     const project = files.find((file) => file.path.endsWith(".kicad_pro"));
     if (project) {
@@ -136,23 +163,31 @@ export function useRevisionSources(
                 if (!sourcePaths.includes(rootName)) {
                     sourcePaths.unshift(rootName);
                 }
+                const fetchAsset = async (path: string): Promise<ViewerBlobSource> => {
+                    const response = await fetchApi(
+                        `${root}/asset/${encodeAssetPath(path)}?${query}`,
+                        { signal },
+                    );
+                    if (!response.ok) {
+                        throw new Error(`${path} failed (${response.status})`);
+                    }
+                    return { filename: path, content: await response.text() };
+                };
+                // One hierarchy read inlines every sheet's text, in place of one
+                // `/asset/` request per sheet. A sheet it does not carry (past
+                // its size cap, or not in the hierarchy) is read on its own.
+                const hierarchy = domain === "schematic" && sourcePaths.length > 1
+                    ? loadSubsheetContent(projectId, commit, signal)
+                    : Promise.resolve(new Map<string, string>());
                 const [support, settled] = await Promise.all([
                     loadSupportFiles(projectId, commit).catch(() => [] as ViewerBlobSource[]),
                     Promise.allSettled(
-                        sourcePaths.map(async (path) => {
-                            const response = await fetchApi(
-                                `${root}/asset/${encodeAssetPath(path)}?${query}`,
-                                { signal },
-                            );
-                            if (!response.ok) {
-                                throw new Error(
-                                    `${path} failed (${response.status})`,
-                                );
-                            }
-                            return {
-                                filename: path,
-                                content: await response.text(),
-                            };
+                        sourcePaths.map(async (path): Promise<ViewerBlobSource> => {
+                            if (path === rootName) return fetchAsset(path);
+                            const inlined = (await hierarchy).get(path);
+                            return inlined === undefined
+                                ? fetchAsset(path)
+                                : { filename: path, content: inlined };
                         }),
                     ),
                 ]);
