@@ -27,12 +27,12 @@ from app.services.catalog.asset_files import content_type_for_asset
 from app.services.catalog.kicad_embedded_files import (
     EMBED_MAX_RAW_MODEL_BYTES,
     NATIVE_MIN_BYTES,
-    NATIVE_SINGLE_TIMEOUT_MS,
     add_embedded_files,
     compress_model,
     embedded_file_form,
     embedded_file_form_len,
     embedded_model_name,
+    native_single_timeout_ms,
     run_materialize_batch,
 )
 from app.services.design_bundle import cli as design_bundle_cli
@@ -541,9 +541,16 @@ def _embed_footprint_native(
                 }
             ]
         }
-        result = run_materialize_batch(manifest, timeout_ms=NATIVE_SINGLE_TIMEOUT_MS, threads=1)
-        if result is None or not dest_path.is_file():
+        timeout_ms = native_single_timeout_ms(len(payload) + _total_existing_model_bytes(models))
+        result = run_materialize_batch(manifest, timeout_ms=timeout_ms, threads=1)
+        if result is None:
             return None
+        if not dest_path.is_file():
+            raise design_bundle_cli.CliFailure(
+                "prism-kicad placement materialize-batch exited 0 without writing footprint output",
+                exit_code=0,
+                retryable=True,
+            )
         fp_result = result["footprints"][0]
         if fp_result.get("fallback_to_external"):
             logger.warning(

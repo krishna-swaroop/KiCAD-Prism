@@ -143,7 +143,24 @@ fn run_embed_model(args: &Args) -> Outcome<EmbedModelOutput> {
     let raw = read_bounded_file(model_path, "request", max_raw as u64, args)?;
     let compressed = match &req.compressed_path {
         Some(path) => read_bounded_file(Path::new(path), "request", max_compressed as u64, args)?,
-        None => compress_model(&raw).map_err(map_embedded_error)?,
+        None => {
+            let bytes = compress_model(&raw).map_err(map_embedded_error)?;
+            let effective_cap =
+                (max_compressed as u64).min(args.limits.get(LimitName::MaxMemberBytes));
+            if bytes.len() as u64 > effective_cap {
+                return Err(Failure::limit(
+                    LimitName::MaxMemberBytes,
+                    effective_cap,
+                    Some(bytes.len() as u64),
+                    format!(
+                        "compressed model size {} exceeds limit {effective_cap}",
+                        bytes.len()
+                    ),
+                )
+                .argument("request"));
+            }
+            bytes
+        }
     };
     if let Some(out_path) = &req.compressed_output_path {
         write_atomic(Path::new(out_path), &compressed)?;
@@ -427,17 +444,21 @@ fn execute_footprint_job(job: &BatchFootprintJob, args: &Args) -> Outcome<BatchF
             external_path: m.external_path.clone(),
         })
         .collect();
+    let max_member =
+        usize::try_from(args.limits.get(LimitName::MaxMemberBytes)).unwrap_or(usize::MAX);
     let mut options = FootprintRewriteOptions {
         models,
         embed_models: job.embed_models,
         max_raw_model_bytes: job
             .max_raw_model_bytes
             .unwrap_or(EMBED_MAX_RAW_MODEL_BYTES)
-            .min(DECODE_MAX_RAW_BYTES),
+            .min(DECODE_MAX_RAW_BYTES)
+            .min(max_member),
         max_compressed_bytes: job
             .max_compressed_bytes
             .unwrap_or(DEFAULT_EMBED_MAX_COMPRESSED_BYTES)
-            .min(DECODE_MAX_RAW_BYTES),
+            .min(DECODE_MAX_RAW_BYTES)
+            .min(max_member),
         compressed_copies_root: job.compressed_copies_root.clone(),
     };
     let mut fallback_to_external = false;
@@ -446,7 +467,7 @@ fn execute_footprint_job(job: &BatchFootprintJob, args: &Args) -> Outcome<BatchF
         Err(error)
             if job.embed_models
                 && job.fallback_on_embed_error
-                && error.kind == EmbeddedFileErrorKind::InvalidInput =>
+                && is_embed_fallback_error(error.kind) =>
         {
             fallback_to_external = true;
             options.embed_models = false;
@@ -482,27 +503,25 @@ fn execute_model_job(job: &BatchModelJob, args: &Args) -> Outcome<BatchModelResu
         });
     }
     let size = meta.len();
+    let max_member = args.limits.get(LimitName::MaxMemberBytes);
     args.limits
         .check(LimitName::MaxMemberBytes, size, "3D model file")?;
-    let (actual_sha256, buffered) = match hash_model_file(src, size) {
-        Ok(pair) => pair,
-        Err(_) => {
-            return Ok(BatchModelResult {
-                id: job.id.clone(),
-                status: "file_missing",
-                size_bytes: 0,
-            });
-        }
+    let Some(hashed) = hash_model_file(src, size, max_member)? else {
+        return Ok(BatchModelResult {
+            id: job.id.clone(),
+            status: "file_missing",
+            size_bytes: 0,
+        });
     };
-    if actual_sha256 != job.expected_sha256 {
+    if hashed.sha256 != job.expected_sha256 {
         return Ok(BatchModelResult {
             id: job.id.clone(),
             status: "sha256_mismatch",
-            size_bytes: size,
+            size_bytes: hashed.size_bytes,
         });
     }
     let dest = Path::new(&job.dest_path);
-    if let Some(bytes) = buffered {
+    if let Some(bytes) = hashed.buffered {
         write_direct(dest, &bytes)?;
     } else {
         copy_direct(src, dest)?;
@@ -510,24 +529,62 @@ fn execute_model_job(job: &BatchModelJob, args: &Args) -> Outcome<BatchModelResu
     Ok(BatchModelResult {
         id: job.id.clone(),
         status: "ok",
-        size_bytes: size,
+        size_bytes: hashed.size_bytes,
     })
 }
 
-fn hash_model_file(path: &Path, size: u64) -> std::io::Result<(String, Option<Vec<u8>>)> {
-    let mut file = std::fs::File::open(path)?;
-    if size <= INLINE_MODEL_COPY_THRESHOLD {
-        let mut bytes = Vec::with_capacity(size as usize);
-        file.read_to_end(&mut bytes)?;
+#[derive(Debug)]
+struct HashedModel {
+    sha256: String,
+    size_bytes: u64,
+    buffered: Option<Vec<u8>>,
+}
+
+fn hash_model_file(path: &Path, size_hint: u64, max_bytes: u64) -> Outcome<Option<HashedModel>> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    if size_hint <= INLINE_MODEL_COPY_THRESHOLD {
+        let mut bytes =
+            Vec::with_capacity((size_hint as usize).min(INLINE_MODEL_COPY_THRESHOLD as usize));
+        if limited.read_to_end(&mut bytes).is_err() {
+            return Ok(None);
+        }
+        let observed = bytes.len() as u64;
+        if observed > max_bytes {
+            return Err(Failure::limit(
+                LimitName::MaxMemberBytes,
+                max_bytes,
+                Some(observed),
+                format!("3D model file size {observed} exceeds limit {max_bytes}"),
+            ));
+        }
         let digest = sha256_hex(&bytes);
-        return Ok((digest, Some(bytes)));
+        return Ok(Some(HashedModel {
+            sha256: digest,
+            size_bytes: observed,
+            buffered: Some(bytes),
+        }));
     }
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
+    let mut total_read = 0_u64;
     loop {
-        let read = file.read(&mut buffer)?;
+        let Ok(read) = limited.read(&mut buffer) else {
+            return Ok(None);
+        };
         if read == 0 {
             break;
+        }
+        total_read = total_read.saturating_add(read as u64);
+        if total_read > max_bytes {
+            return Err(Failure::limit(
+                LimitName::MaxMemberBytes,
+                max_bytes,
+                Some(total_read),
+                format!("3D model file size {total_read} exceeds limit {max_bytes}"),
+            ));
         }
         hasher.update(&buffer[..read]);
     }
@@ -535,7 +592,11 @@ fn hash_model_file(path: &Path, size: u64) -> std::io::Result<(String, Option<Ve
     for byte in hasher.finalize() {
         let _ = write!(&mut hex, "{byte:02x}");
     }
-    Ok((hex, None))
+    Ok(Some(HashedModel {
+        sha256: hex,
+        size_bytes: total_read,
+        buffered: None,
+    }))
 }
 
 // ----------------------------------------------------------------- helpers
@@ -569,13 +630,33 @@ fn read_bounded_file(
         )
         .argument(argument));
     }
-    std::fs::read(path).map_err(|error| {
+    let file = std::fs::File::open(path).map_err(|error| {
         Failure::input(
             "input-not-found",
             format!("--{argument} could not be read: {error}"),
         )
         .argument(argument)
-    })
+    })?;
+    let mut bytes = Vec::with_capacity((size as usize).min(limit as usize));
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            Failure::input(
+                "input-not-found",
+                format!("--{argument} could not be read: {error}"),
+            )
+            .argument(argument)
+        })?;
+    if bytes.len() as u64 > limit {
+        return Err(Failure::limit(
+            LimitName::MaxMemberBytes,
+            limit,
+            Some(bytes.len() as u64),
+            format!("input file size {} exceeds limit {limit}", bytes.len()),
+        )
+        .argument(argument));
+    }
+    Ok(bytes)
 }
 
 fn write_direct(path: &Path, bytes: &[u8]) -> Outcome<()> {
@@ -666,6 +747,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Outcome<()> {
     Ok(())
 }
 
+fn is_embed_fallback_error(kind: EmbeddedFileErrorKind) -> bool {
+    matches!(
+        kind,
+        EmbeddedFileErrorKind::InvalidInput | EmbeddedFileErrorKind::ResourceLimit
+    )
+}
+
 fn map_embedded_error(error: EmbeddedFileError) -> Failure {
     match error.kind {
         EmbeddedFileErrorKind::InvalidInput => Failure::input("input-invalid", error.message),
@@ -741,6 +829,31 @@ mod tests {
         let form = std::fs::read_to_string(&form_path).expect("read form");
         assert_eq!(form.len(), embed_out.form_bytes);
         assert!(form.contains(&embed_out.checksum));
+
+        // Direct compression enforcing max_compressed_bytes returns exit 4.
+        let tiny_compressed_req = dir.join("tiny_compressed_req.json");
+        std::fs::write(
+            &tiny_compressed_req,
+            serde_json::json!({
+                "model_path": model_path.to_string_lossy(),
+                "file_name": "R_0402.step",
+                "max_compressed_bytes": 4,
+            })
+            .to_string(),
+        )
+        .expect("write tiny compressed req");
+        let tiny_compressed_args = parse_cli(&[
+            "placement".into(),
+            "embed-model".into(),
+            "--request".into(),
+            tiny_compressed_req.to_string_lossy().into_owned(),
+            "--limit".into(),
+            "timeout-ms=5000".into(),
+        ]);
+        let compressed_err = run_embed_model(&tiny_compressed_args)
+            .err()
+            .expect("compressed limit hit");
+        assert_eq!(compressed_err.category.exit_code(), 4);
 
         // Resource-limit check (exit 4).
         let tiny_limit_args = parse_cli(&[
@@ -850,6 +963,157 @@ mod tests {
             std::fs::read_to_string(out_dir.join("PcbLib/Lib.pretty/R_0402.kicad_mod"))
                 .expect("read fp");
         assert!(fp_written.contains("(model \"${PRISM_LIB_DIR}/3DModels/ok.step\")"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hash_model_file_enforces_member_limit_on_both_paths() {
+        let dir = temp_dir("hash-limit");
+        let small = dir.join("small.step");
+        let big = dir.join("big.step");
+        std::fs::write(&small, vec![1_u8; 128]).expect("write small");
+        std::fs::write(&big, vec![2_u8; INLINE_MODEL_COPY_THRESHOLD as usize + 64])
+            .expect("write big");
+
+        // A stale (too small) size hint must not let an oversize file through.
+        let err = hash_model_file(&small, 1, 100).expect_err("inline path limit");
+        assert_eq!(err.category.exit_code(), 4);
+        let err = hash_model_file(&big, 1_u64 << 40, INLINE_MODEL_COPY_THRESHOLD)
+            .expect_err("streaming path limit");
+        assert_eq!(err.category.exit_code(), 4);
+
+        let ok = hash_model_file(&small, 128, 128)
+            .expect("hash")
+            .expect("present");
+        assert_eq!(ok.size_bytes, 128);
+        assert!(ok.buffered.is_some());
+        assert!(
+            hash_model_file(&dir.join("absent.step"), 0, 128)
+                .expect("absent")
+                .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_bounded_file_rejects_oversize_input() {
+        let dir = temp_dir("bounded-read");
+        let file = dir.join("in.bin");
+        std::fs::write(&file, vec![3_u8; 64]).expect("write");
+        let args = parse_cli(&[
+            "placement".into(),
+            "hash-mmh3".into(),
+            "--in".into(),
+            file.to_string_lossy().into_owned(),
+        ]);
+        let err = read_bounded_file(&file, "request", 63, &args).expect_err("limit");
+        assert_eq!(err.category.exit_code(), 4);
+        assert_eq!(
+            read_bounded_file(&file, "request", 64, &args)
+                .expect("ok")
+                .len(),
+            64
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn footprint_job_bounds_embed_by_member_limit() {
+        let dir = temp_dir("member-bound");
+        let fp_src = dir.join("fp.kicad_mod");
+        let fp_dest = dir.join("out.kicad_mod");
+        let model = dir.join("big.step");
+        std::fs::write(&fp_src, "(footprint \"F\"\n  (model \"big.step\")\n)\n").expect("fp");
+        std::fs::write(&model, vec![b'x'; 4096]).expect("model");
+        let manifest = dir.join("manifest.json");
+        std::fs::write(
+            &manifest,
+            serde_json::json!({
+                "footprints": [{
+                    "id": "f",
+                    "source_path": fp_src.to_string_lossy(),
+                    "dest_path": fp_dest.to_string_lossy(),
+                    "models": [{
+                        "id": "m",
+                        "canonical_path": model.to_string_lossy(),
+                        "name": "big.step",
+                        "external_path": "${KIPRJMOD}/big.step",
+                    }],
+                    "embed_models": true,
+                }]
+            })
+            .to_string(),
+        )
+        .expect("manifest");
+        let args = parse_cli(&[
+            "placement".into(),
+            "materialize-batch".into(),
+            "--request".into(),
+            manifest.to_string_lossy().into_owned(),
+            "--limit".into(),
+            "max-member-bytes=2048".into(),
+            "--limit".into(),
+            "timeout-ms=10000".into(),
+        ]);
+        let output = run_materialize_batch(&args).expect("batch");
+        assert!(output.footprints[0].embedded_model_ids.is_empty());
+        let written = std::fs::read_to_string(&fp_dest).expect("fp out");
+        assert!(!written.contains("embedded_files"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fallback_on_embed_error_matches_invalid_input_and_resource_limit() {
+        assert!(is_embed_fallback_error(EmbeddedFileErrorKind::InvalidInput));
+        assert!(is_embed_fallback_error(
+            EmbeddedFileErrorKind::ResourceLimit
+        ));
+        assert!(!is_embed_fallback_error(EmbeddedFileErrorKind::Io));
+
+        let dir = temp_dir("fallback");
+        let fp_src = dir.join("malformed.kicad_mod");
+        let model_ok = dir.join("ok.step");
+        let fp_dest = dir.join("out.kicad_mod");
+        // Missing closing ')' triggers InvalidInput when add_embedded_files scans the S-expr.
+        std::fs::write(&fp_src, "(footprint \"Broken\"\n  (model \"ok.step\")\n")
+            .expect("write fp");
+        std::fs::write(&model_ok, b"ISO-10303-21;\nHEADER;\n".repeat(200)).expect("write model");
+        let manifest_path = dir.join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "footprints": [{
+                    "id": "f-broken",
+                    "source_path": fp_src.to_string_lossy(),
+                    "dest_path": fp_dest.to_string_lossy(),
+                    "models": [{
+                        "id": "m1",
+                        "canonical_path": model_ok.to_string_lossy(),
+                        "name": "ok.step",
+                        "external_path": "${KIPRJMOD}/RemoteLibrary/remote_3d/ok.step",
+                    }],
+                    "embed_models": true,
+                    "fallback_on_embed_error": true,
+                }]
+            })
+            .to_string(),
+        )
+        .expect("write manifest");
+        let batch_args = parse_cli(&[
+            "placement".into(),
+            "materialize-batch".into(),
+            "--request".into(),
+            manifest_path.to_string_lossy().into_owned(),
+            "--limit".into(),
+            "timeout-ms=10000".into(),
+        ]);
+        let output = run_materialize_batch(&batch_args).expect("fallback batch");
+        assert!(output.footprints[0].fallback_to_external);
+        assert!(output.footprints[0].embedded_model_ids.is_empty());
+        let written = std::fs::read_to_string(&fp_dest).expect("read fallback fp");
+        assert!(written.contains("${KIPRJMOD}/RemoteLibrary/remote_3d/ok.step"));
+        assert!(!written.contains("embedded_files"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

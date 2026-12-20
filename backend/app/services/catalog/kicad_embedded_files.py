@@ -55,6 +55,9 @@ DEFAULT_EMBED_MAX_COMPRESSED_BYTES = 16 * 1024 * 1024
 # model of 64 MiB already compresses to about 6-13 MiB.
 EMBED_MAX_RAW_MODEL_BYTES = 64 * 1024 * 1024
 
+# Raw bytes one embedded file may decompress to when it is read back.
+DECODE_MAX_RAW_BYTES = 256 * 1024 * 1024
+
 ZSTD_LEVEL = 15
 MURMUR3_SEED = 0xABBA2345
 BASE64_LINE_LENGTH = 76
@@ -64,6 +67,9 @@ BASE64_LINE_LENGTH = 76
 NATIVE_MIN_BYTES = 64 * 1024
 NATIVE_SINGLE_TIMEOUT_MS = 30_000
 NATIVE_BATCH_TIMEOUT_MS = 120_000
+_NATIVE_MS_PER_MIB_SINGLE = 2_000
+_NATIVE_MS_PER_JOB_BATCH = 250
+_NATIVE_MS_PER_MIB_BATCH = 1_500
 
 # Exit 4 (resource-limit), exit 5 (timeout), and KILLED_EXIT_CODE must NEVER
 # fall back to uncapped Python execution.
@@ -166,9 +172,32 @@ def _run_native_placement(
     return completed.document
 
 
-def kicad_mmh3_128_file(path: Path, *, timeout_ms: int = NATIVE_SINGLE_TIMEOUT_MS) -> str:
+def native_single_timeout_ms(total_bytes: int) -> int:
+    """Scale the native single-file timeout proportionally with byte size (floor 30s)."""
+    clamped_bytes = max(0, int(total_bytes))
+    mib = (clamped_bytes + (1024 * 1024) - 1) // (1024 * 1024)
+    return max(NATIVE_SINGLE_TIMEOUT_MS, NATIVE_SINGLE_TIMEOUT_MS + mib * _NATIVE_MS_PER_MIB_SINGLE)
+
+
+def native_batch_timeout_ms(job_count: int, total_model_bytes: int) -> int:
+    """Scale a native batch chunk's timeout with job count and model bytes (floor 120s)."""
+    clamped_jobs = max(0, int(job_count))
+    clamped_bytes = max(0, int(total_model_bytes))
+    mib = (clamped_bytes + (1024 * 1024) - 1) // (1024 * 1024)
+    return max(
+        NATIVE_BATCH_TIMEOUT_MS,
+        NATIVE_BATCH_TIMEOUT_MS + clamped_jobs * _NATIVE_MS_PER_JOB_BATCH + mib * _NATIVE_MS_PER_MIB_BATCH,
+    )
+
+
+def kicad_mmh3_128_file(path: Path, *, timeout_ms: int | None = None) -> str:
     """Return KiCad's embedded-file checksum for the file at ``path``."""
-    doc = _run_native_placement(["placement", "hash-mmh3", "--in", str(path)], timeout_ms=timeout_ms)
+    try:
+        file_size = path.stat().st_size
+    except OSError:
+        file_size = 0
+    effective_timeout = native_single_timeout_ms(file_size) if timeout_ms is None else int(timeout_ms)
+    doc = _run_native_placement(["placement", "hash-mmh3", "--in", str(path)], timeout_ms=effective_timeout)
     if doc is not None:
         return str(doc["checksum"])
     size = path.stat().st_size
@@ -199,7 +228,7 @@ def kicad_mmh3_128(data: bytes, *, _force_native: bool | None = None) -> str:
             payload_path.write_bytes(data)
             doc = _run_native_placement(
                 ["placement", "hash-mmh3", "--in", str(payload_path)],
-                timeout_ms=NATIVE_SINGLE_TIMEOUT_MS,
+                timeout_ms=native_single_timeout_ms(len(data)),
             )
         if doc is not None:
             return str(doc["checksum"])
@@ -318,9 +347,15 @@ def embedded_file_form(
             )
             doc = _run_native_placement(
                 ["placement", "embed-model", "--request", str(request_path), "-o", str(form_path)],
-                timeout_ms=NATIVE_SINGLE_TIMEOUT_MS,
+                timeout_ms=native_single_timeout_ms(len(data) + len(compressed)),
             )
-            if doc is not None and form_path.is_file():
+            if doc is not None:
+                if not form_path.is_file():
+                    raise design_bundle_cli.CliFailure(
+                        "prism-kicad placement embed-model exited 0 without writing form output",
+                        exit_code=0,
+                        retryable=True,
+                    )
                 return form_path.read_text(encoding="utf-8")
         if _force_native is True:
             raise design_bundle_cli.CliUnavailable("prism-kicad placement embed-model is unavailable")
@@ -382,9 +417,6 @@ def _list_head(text: str, open_index: int) -> str:
     match = _HEAD_RE.match(text, open_index + 1)
     return match.group(0) if match else ""
 
-
-# Raw bytes one embedded file may decompress to when it is read back.
-DECODE_MAX_RAW_BYTES = 256 * 1024 * 1024
 
 _FILE_FORM_RE = re.compile(
     r'\(file\s+\(name\s+("(?:[^"\\]|\\.)*"|[^\s()]+)\s*\)\s*\(type\s+([^\s()]+)\s*\)'
@@ -484,6 +516,8 @@ __all__ = [
     "embedded_model_name",
     "kicad_mmh3_128",
     "kicad_mmh3_128_file",
+    "native_batch_timeout_ms",
+    "native_single_timeout_ms",
     "original_model_name",
     "run_materialize_batch",
 ]

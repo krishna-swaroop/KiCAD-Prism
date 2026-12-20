@@ -20,7 +20,10 @@ from typing import Any, Callable
 import uuid
 
 from app.services.catalog.harness_fields import GROUP as HARNESS_GROUP
-from app.services.catalog.kicad_embedded_files import NATIVE_BATCH_TIMEOUT_MS, run_materialize_batch
+from app.services.catalog.kicad_embedded_files import (
+    native_batch_timeout_ms,
+    run_materialize_batch,
+)
 from app.services.catalog.normalization import sanitize_name
 from app.services.catalog.placement import CatalogPlacement
 from app.services.catalog.placement_payloads import materialize_asset, symbol_rewrite_spec
@@ -50,6 +53,70 @@ DBL_LINUX_CONNECTION = "Driver={SQLite3};Database=${CWD}/Prism.sqlite;"
 DBL_WINDOWS_CONNECTION = "Driver={SQLite3 ODBC Driver};Database=${CWD}/Prism.sqlite;"
 DBL_MODEL_DIR = "3DModels"
 DBL_EXPORT_LOCK_PREFIX = "prism-catalog-dbl-export:"
+DBL_NATIVE_CHUNK_MAX_JOBS = 500
+DBL_NATIVE_CHUNK_MAX_MODEL_BYTES = 512 * 1024 * 1024
+
+
+def _safe_file_size(path: str) -> int:
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
+
+
+def _chunk_native_manifest(
+    symbols: list[dict[str, Any]],
+    footprints: list[dict[str, Any]],
+    models: list[dict[str, Any]],
+    *,
+    max_jobs: int | None = None,
+    max_model_bytes: int | None = None,
+) -> list[tuple[dict[str, Any], int, int]]:
+    """Split a DBL batch manifest into bounded chunks by job count and model bytes."""
+    job_cap = max(1, int(DBL_NATIVE_CHUNK_MAX_JOBS if max_jobs is None else max_jobs))
+    byte_cap = max(1, int(DBL_NATIVE_CHUNK_MAX_MODEL_BYTES if max_model_bytes is None else max_model_bytes))
+    chunks: list[tuple[dict[str, Any], int, int]] = []
+    cur_symbols: list[dict[str, Any]] = []
+    cur_footprints: list[dict[str, Any]] = []
+    cur_models: list[dict[str, Any]] = []
+    cur_jobs = 0
+    cur_bytes = 0
+
+    def flush() -> None:
+        nonlocal cur_symbols, cur_footprints, cur_models, cur_jobs, cur_bytes
+        if cur_jobs > 0:
+            chunks.append(
+                (
+                    {"symbols": cur_symbols, "footprints": cur_footprints, "models": cur_models},
+                    cur_jobs,
+                    cur_bytes,
+                )
+            )
+            cur_symbols = []
+            cur_footprints = []
+            cur_models = []
+            cur_jobs = 0
+            cur_bytes = 0
+
+    for sym in symbols:
+        if cur_jobs >= job_cap:
+            flush()
+        cur_symbols.append(sym)
+        cur_jobs += 1
+    for fp in footprints:
+        if cur_jobs >= job_cap:
+            flush()
+        cur_footprints.append(fp)
+        cur_jobs += 1
+    for model in models:
+        size = _safe_file_size(str(model.get("source_path") or ""))
+        if cur_jobs >= job_cap or (cur_jobs > 0 and cur_bytes + size > byte_cap):
+            flush()
+        cur_models.append(model)
+        cur_jobs += 1
+        cur_bytes += size
+    flush()
+    return chunks
 
 
 def quote_identifier(identifier: str) -> str:
@@ -558,25 +625,22 @@ class CatalogDblExport:
         for model in released_models:
             model_refs.append((str(model["component_id"]), str(model["revision_id"]), model))
 
-        # Deduplicate 3D models by (canonical_path, expected_sha256) so each stored
-        # file is verified and copied at most once. If two distinct sha256 values
-        # map to the same relpath, fall back to sequential collision checking on
-        # that relpath after the first copy finishes.
+        # Deduplicate 3D models so every dest_path appears at most once in the
+        # native manifest (preventing duplicate-destination failures). Any
+        # subsequent candidate sharing the same relpath — whether with the same
+        # sha256 at another canonical_path or a conflicting sha256 — is deferred
+        # and handled deterministically in order after the batch runs.
         unique_model_jobs: list[dict[str, Any]] = []
         job_id_by_key: dict[tuple[str, str], str] = {}
-        dest_owner_sha: dict[str, str] = {}
-        deferred_collisions: list[tuple[str, str, dict[str, Any]]] = []
-        for component_id, revision_id, model in model_refs:
+        dest_owner_key: dict[str, tuple[str, str]] = {}
+        for _component_id, _revision_id, model in model_refs:
             relpath = dbl_model_relpath(model)
             expected = str(model["sha256"])
             canonical = str(model["canonical_path"])
             key = (canonical, expected)
-            if key in job_id_by_key:
+            if key in job_id_by_key or relpath in dest_owner_key:
                 continue
-            if relpath in dest_owner_sha and dest_owner_sha[relpath] != expected:
-                deferred_collisions.append((component_id, revision_id, model))
-                continue
-            dest_owner_sha[relpath] = expected
+            dest_owner_key[relpath] = key
             job_id = f"m-{len(unique_model_jobs)}"
             job_id_by_key[key] = job_id
             unique_model_jobs.append(
@@ -588,16 +652,22 @@ class CatalogDblExport:
                 }
             )
 
-        manifest = {
-            "symbols": list(symbol_jobs_by_dest.values()),
-            "footprints": list(footprint_jobs_by_dest.values()),
-            "models": unique_model_jobs,
-        }
-        batch_result = run_materialize_batch(manifest, timeout_ms=NATIVE_BATCH_TIMEOUT_MS)
-        if batch_result is None:
-            return False
+        chunks = _chunk_native_manifest(
+            list(symbol_jobs_by_dest.values()),
+            list(footprint_jobs_by_dest.values()),
+            unique_model_jobs,
+        )
+        status_by_job_id: dict[str, str] = {}
+        for chunk_manifest, chunk_jobs, chunk_model_bytes in chunks:
+            batch_result = run_materialize_batch(
+                chunk_manifest,
+                timeout_ms=native_batch_timeout_ms(chunk_jobs, chunk_model_bytes),
+            )
+            if batch_result is None:
+                return False
+            for entry in batch_result.get("models", []):
+                status_by_job_id[entry["id"]] = entry["status"]
 
-        status_by_job_id = {entry["id"]: entry["status"] for entry in batch_result.get("models", [])}
         verified_cache: dict[tuple[str, str], str] = {}
         for component_id, revision_id, model in model_refs:
             relpath = dbl_model_relpath(model)
@@ -607,12 +677,12 @@ class CatalogDblExport:
             if relpath in exported_models:
                 raise ValueError(f"3D model path collision in DBL export: {relpath}")
             key = (str(model["canonical_path"]), expected)
-            job_id = job_id_by_key.get(key)
-            if job_id is not None:
-                status = status_by_job_id.get(job_id, "file_missing")
+            if dest_owner_key.get(relpath) == key and key in job_id_by_key:
+                status = status_by_job_id.get(job_id_by_key[key], "file_missing")
                 if status == "ok":
                     exported_models[relpath] = expected
                 else:
+                    verified_cache[key] = status
                     missing_models.append(
                         {
                             "component_id": component_id,
@@ -631,7 +701,6 @@ class CatalogDblExport:
                     missing_models,
                     verified_models=verified_cache,
                 )
-        _ = deferred_collisions
         return True
 
     def _write_bundle(

@@ -12,15 +12,17 @@
 
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
+use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 #[cfg(feature = "embedded-resource-zstd")]
 use std::io::Read as _;
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 use std::io::Write as _;
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 use std::path::Path;
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use unicode_casefold::UnicodeCaseFold;
 
@@ -52,7 +54,7 @@ const SYMBOL_LIBRARY_VERSIONS: &[u64] = &[
     20260710, 20260826, 20260830, 20261015, 20261106,
 ];
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 static COPY_TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 
 /// Error kind produced by embedded-file and placement operations.
@@ -78,7 +80,6 @@ impl EmbeddedFileError {
         }
     }
 
-    #[cfg(feature = "embedded-resource-zstd")]
     fn limit(message: impl Into<String>) -> Self {
         Self {
             kind: EmbeddedFileErrorKind::ResourceLimit,
@@ -86,7 +87,7 @@ impl EmbeddedFileError {
         }
     }
 
-    #[cfg(feature = "embedded-resource-zstd")]
+    #[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
     fn io(message: impl Into<String>) -> Self {
         Self {
             kind: EmbeddedFileErrorKind::Io,
@@ -283,10 +284,9 @@ pub fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, E
         .and_then(|len| len.checked_sub(padding))
         .ok_or_else(|| EmbeddedFileError::invalid("Base64 decoded length overflow"))?;
     if decoded_len > max_decoded_bytes {
-        return Err(EmbeddedFileError {
-            kind: EmbeddedFileErrorKind::ResourceLimit,
-            message: format!("Decoded base64 size {decoded_len} exceeds limit {max_decoded_bytes}"),
-        });
+        return Err(EmbeddedFileError::limit(format!(
+            "Decoded base64 size {decoded_len} exceeds limit {max_decoded_bytes}"
+        )));
     }
     let mut output = Vec::with_capacity(decoded_len);
     let group_count = cleaned.len() / 4;
@@ -333,6 +333,9 @@ fn decode_base64_quartet(chunk: &[u8; 4]) -> Result<[u8; 4], EmbeddedFileError> 
 pub fn compress_model(data: &[u8]) -> Result<Vec<u8>, EmbeddedFileError> {
     let mut compressor = zstd::bulk::Compressor::new(ZSTD_LEVEL)
         .map_err(|error| EmbeddedFileError::invalid(format!("zstd init failed: {error}")))?;
+    compressor.include_contentsize(true).map_err(|error| {
+        EmbeddedFileError::invalid(format!("zstd content size option failed: {error}"))
+    })?;
     compressor.include_checksum(false).map_err(|error| {
         EmbeddedFileError::invalid(format!("zstd checksum option failed: {error}"))
     })?;
@@ -918,17 +921,25 @@ pub fn rewrite_symbol_payload(
     Ok(out.into_bytes())
 }
 
-fn is_reserved_stamp_key(key: &str) -> bool {
-    let trimmed = key.trim();
-    let mut canonical = String::with_capacity(trimmed.len());
-    for ch in trimmed.chars() {
-        let mapped = if ch == '-' || ch.is_whitespace() {
-            '_'
+fn custom_field_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let mut prev_sep = false;
+    for ch in key.trim().case_fold() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+            if prev_sep && !out.is_empty() {
+                out.push('_');
+            }
+            prev_sep = false;
+            out.push(ch);
         } else {
-            ch.to_ascii_lowercase()
-        };
-        canonical.push(mapped);
+            prev_sep = true;
+        }
     }
+    out.trim_matches('_').to_owned()
+}
+
+fn is_reserved_stamp_key(key: &str) -> bool {
+    let canonical = custom_field_key(key);
     canonical == "prism_component" || canonical == "prism_revision"
 }
 
@@ -1078,7 +1089,7 @@ pub struct FootprintRewriteOutcome {
 }
 
 /// Rewrite a KiCad `.kicad_mod` footprint payload, matching Python `_rewrite_footprint`.
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 pub fn rewrite_footprint_payload(
     payload: &[u8],
     options: &FootprintRewriteOptions,
@@ -1145,6 +1156,7 @@ pub fn rewrite_footprint_payload(
     })
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 #[derive(Clone, Debug)]
 struct ModelNode {
     span_start: usize,
@@ -1152,6 +1164,7 @@ struct ModelNode {
     basename: String,
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn find_model_nodes(text: &str) -> Vec<ModelNode> {
     let mut nodes = Vec::new();
     let bytes = text.as_bytes();
@@ -1172,6 +1185,10 @@ fn find_model_nodes(text: &str) -> Vec<ModelNode> {
             break;
         };
         let path_end = path_start + quote_rel;
+        if quote_rel == 0 {
+            cursor = path_end + 1;
+            continue;
+        }
         let raw_path = &text[path_start..path_end];
         let basename = raw_path
             .rsplit(['/', '\\'])
@@ -1188,6 +1205,7 @@ fn find_model_nodes(text: &str) -> Vec<ModelNode> {
     nodes
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn detect_model_indent(text: &str) -> &str {
     for line in text.lines() {
         let indent_len = line
@@ -1208,6 +1226,7 @@ fn detect_model_indent(text: &str) -> &str {
     "  "
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn sanitize_catalog_name(value: &str) -> String {
     let trimmed = value.trim();
     let cleaned: String = trimmed
@@ -1223,10 +1242,12 @@ fn sanitize_catalog_name(value: &str) -> String {
     cleaned.trim_matches(['.', '_', '-']).to_owned()
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn unicode_casefold_str(value: &str) -> String {
     value.case_fold().collect()
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn match_tier_key(name: &str, tier: usize) -> String {
     match tier {
         0 => name.to_owned(),
@@ -1240,6 +1261,7 @@ fn match_tier_key(name: &str, tier: usize) -> String {
     }
 }
 
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn match_models_to_nodes(nodes: &[ModelNode], model_names: &[String]) -> BTreeMap<usize, usize> {
     let mut assigned: BTreeMap<usize, usize> = BTreeMap::new();
     if model_names.len() > 1 {
@@ -1279,7 +1301,7 @@ fn match_models_to_nodes(nodes: &[ModelNode], model_names: &[String]) -> BTreeMa
     assigned
 }
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 struct FootprintEmbedBuilder<'a> {
     options: &'a FootprintRewriteOptions,
     model_names: &'a [String],
@@ -1296,7 +1318,7 @@ struct FootprintEmbedBuilder<'a> {
     complete: bool,
 }
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 impl<'a> FootprintEmbedBuilder<'a> {
     fn new(
         options: &'a FootprintRewriteOptions,
@@ -1409,7 +1431,7 @@ impl<'a> FootprintEmbedBuilder<'a> {
     }
 }
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn read_canonical_model(
     path: &str,
     max_raw_bytes: usize,
@@ -1423,19 +1445,44 @@ fn read_canonical_model(
             )));
         }
     };
-    if meta.len() > max_raw_bytes as u64 {
+    if !meta.is_file() || meta.len() > max_raw_bytes as u64 {
         return Ok(None);
     }
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(EmbeddedFileError::io(format!(
-            "Could not read model file: {error}"
-        ))),
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(EmbeddedFileError::io(format!(
+                "Could not read model file: {error}"
+            )));
+        }
+    };
+    let cap = (meta.len() as usize).min(max_raw_bytes);
+    let mut bytes = Vec::with_capacity(cap);
+    file.take((max_raw_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| EmbeddedFileError::io(format!("Could not read model file: {error}")))?;
+    if bytes.len() > max_raw_bytes {
+        return Ok(None);
     }
+    Ok(Some(bytes))
 }
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
+fn read_bounded_optional_file(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes as u64 {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= max_bytes).then_some(bytes)
+}
+
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn compress_with_optional_copies(
     data: &[u8],
     copies_root: Option<&str>,
@@ -1449,9 +1496,11 @@ fn compress_with_optional_copies(
         .join(&raw_sha[..2])
         .join(format!("{raw_sha}.zst"));
     let sidecar = path.with_file_name(format!("{raw_sha}.zst.sha256"));
-    if let Ok(stored) = std::fs::read(&path) {
+    if let Some(stored) = read_bounded_optional_file(&path, DECODE_MAX_RAW_BYTES) {
         let stored_sha = sha256_hex(&stored);
-        if let Ok(expected) = std::fs::read_to_string(&sidecar) {
+        if let Some(expected_bytes) = read_bounded_optional_file(&sidecar, 256)
+            && let Ok(expected) = std::str::from_utf8(&expected_bytes)
+        {
             if stored_sha == expected.trim() {
                 return Ok(stored);
             }
@@ -1469,7 +1518,7 @@ fn compress_with_optional_copies(
     Ok(compressed)
 }
 
-#[cfg(feature = "embedded-resource-zstd")]
+#[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
 fn atomic_write_copy(path: &Path, payload: &[u8]) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
         return Ok(());
@@ -1631,6 +1680,7 @@ mod tests {
         assert_eq!(decoded[0].data, raw);
     }
 
+    #[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
     #[test]
     fn casefold_tier_matches_combining_dot_and_dotted_capital_i() {
         let nodes = vec![ModelNode {
@@ -1645,6 +1695,83 @@ mod tests {
         ];
         let assigned = match_models_to_nodes(&nodes, &models);
         assert_eq!(assigned.get(&0), Some(&2));
+    }
+
+    #[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
+    #[test]
+    fn find_model_nodes_ignores_empty_model_path() {
+        let fp = "(footprint \"F\"\n  (model \"\")\n  (model \"real.step\")\n)\n";
+        let nodes = find_model_nodes(fp);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].basename, "real.step");
+    }
+
+    #[test]
+    fn compress_model_records_content_size() {
+        let raw = b"ISO-10303-21;\n".repeat(64);
+        let compressed = compress_model(&raw).expect("compress");
+        let size = zstd::zstd_safe::get_frame_content_size(&compressed)
+            .expect("frame header")
+            .expect("content size recorded");
+        assert_eq!(size, raw.len() as u64);
+    }
+
+    #[cfg(all(feature = "embedded-resource-zstd", not(target_arch = "wasm32")))]
+    #[test]
+    fn read_canonical_model_rejects_directories_and_oversize_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "prism-embed-read-{}-{}",
+            std::process::id(),
+            COPY_TEMP_SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join("m.step");
+        std::fs::write(&file, vec![7_u8; 32]).expect("write model");
+        let file_str = file.to_string_lossy().into_owned();
+        let dir_str = dir.to_string_lossy().into_owned();
+
+        assert_eq!(
+            read_canonical_model(&file_str, 32).expect("read"),
+            Some(vec![7_u8; 32])
+        );
+        assert_eq!(read_canonical_model(&file_str, 31).expect("read"), None);
+        assert_eq!(read_canonical_model(&dir_str, 1024).expect("dir"), None);
+        assert_eq!(
+            read_bounded_optional_file(&file, 31),
+            None,
+            "bounded optional read must honour the cap"
+        );
+        assert_eq!(read_bounded_optional_file(&dir, 1024), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reserved_stamp_key_matches_python_custom_field_key() {
+        for reserved in [
+            "Prism_Component",
+            "prism_revision",
+            "prism-revision",
+            "prism---revision",
+            " Prism  Revision ",
+            "_prism_component_",
+            "prism/revision",
+            "PRISM.COMPONENT",
+            "  --prism::revision!!  ",
+        ] {
+            assert!(is_reserved_stamp_key(reserved), "{reserved:?} should match");
+        }
+        for allowed in [
+            "prismrevision",
+            "prism__revision",
+            "prism--_--revision",
+            "Prism_Revision_Note",
+            "",
+        ] {
+            assert!(
+                !is_reserved_stamp_key(allowed),
+                "{allowed:?} should not match"
+            );
+        }
     }
 
     #[test]

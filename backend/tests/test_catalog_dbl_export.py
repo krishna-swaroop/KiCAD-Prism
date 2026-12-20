@@ -370,26 +370,53 @@ class PlacementAssetsBatchAndPaginationTests(unittest.TestCase):
 
         pages_requested: list[tuple[int, int]] = []
         captured: dict = {}
+        events: list[str] = []
+
+        class _SnapshotConn:
+            def execute(self, sql: str, params: tuple = ()):
+                events.append(sql)
+                return _Result([])
+
+        shared_conn = _SnapshotConn()
+
+        class _ComponentQueries:
+            def prepare_list_components(self, *, page: int = 1, page_size: int = 50, **kwargs):
+                return SimpleNamespace(page=page, page_size=page_size, kwargs=kwargs)
+
+            def execute_list_components(self, conn, plan):
+                self.last_conn = conn
+                events.append(f"list_page:{plan.page}")
+                pages_requested.append((plan.page, plan.page_size))
+                if plan.page == 1:
+                    items = [
+                        {"id": f"c-{i}", "place_enabled": True, "kind": "part"}
+                        for i in range(plan.page_size)
+                    ]
+                    return {
+                        "items": items,
+                        "total": plan.page_size + 5,
+                        "page": 1,
+                        "page_size": plan.page_size,
+                        "pages": 2,
+                    }
+                items = [
+                    {"id": f"c-{plan.page_size + i}", "place_enabled": True, "kind": "part"}
+                    for i in range(4)
+                ] + [{"id": "mod-1", "place_enabled": True, "kind": "module"}]
+                return {
+                    "items": items,
+                    "total": plan.page_size + 5,
+                    "page": 2,
+                    "page_size": plan.page_size,
+                    "pages": 2,
+                }
 
         class _FakeService:
             export_kicad_dbl_bundle = ComponentCatalogDomainService.export_kicad_dbl_bundle
+            _component_queries = _ComponentQueries()
 
             def initialize(self) -> None:
                 pass
-
-            def list_components(self, *, page: int = 1, page_size: int = 50, **kwargs):
-                pages_requested.append((page, page_size))
-                if page == 1:
-                    items = [
-                        {"id": f"c-{i}", "place_enabled": True, "kind": "part"}
-                        for i in range(page_size)
-                    ]
-                    return {"items": items, "total": page_size + 5, "page": 1, "page_size": page_size, "pages": 2}
-                items = [
-                    {"id": f"c-{page_size + i}", "place_enabled": True, "kind": "part"}
-                    for i in range(4)
-                ] + [{"id": "mod-1", "place_enabled": True, "kind": "module"}]
-                return {"items": items, "total": page_size + 5, "page": 2, "page_size": page_size, "pages": 2}
 
             def list_metadata_fields(self) -> list[dict]:
                 return []
@@ -400,7 +427,7 @@ class PlacementAssetsBatchAndPaginationTests(unittest.TestCase):
             def _connect(self):
                 class _Ctx:
                     def __enter__(self):
-                        return object()
+                        return shared_conn
 
                     def __exit__(self, *args):
                         return False
@@ -410,14 +437,28 @@ class PlacementAssetsBatchAndPaginationTests(unittest.TestCase):
             class _dbl_export:
                 @staticmethod
                 def export_bundle(conn, runtime, components, metadata_fields):
+                    events.append("export_bundle")
+                    captured["conn"] = conn
                     captured["count"] = len(components)
                     captured["ids"] = [c["id"] for c in components]
                     return {"component_count": len(components)}
 
-        result = _FakeService().export_kicad_dbl_bundle()
+        service = _FakeService()
+        result = service.export_kicad_dbl_bundle()
         self.assertEqual(len(pages_requested), 2)
         self.assertEqual(result["component_count"], 1004)
         self.assertNotIn("mod-1", captured["ids"])
+        self.assertIs(captured["conn"], shared_conn)
+        self.assertIs(service._component_queries.last_conn, shared_conn)
+        self.assertEqual(
+            events,
+            [
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+                "list_page:1",
+                "list_page:2",
+                "export_bundle",
+            ],
+        )
 
 
 if __name__ == "__main__":
