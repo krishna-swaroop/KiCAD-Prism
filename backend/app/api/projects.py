@@ -77,6 +77,7 @@ from app.services.git_service import (
     get_commits_page_with_head,
     get_releases,
     get_releases_filtered,
+    resolve_commit_sha,
 )
 from app.services.git_failures import GitAccessError
 from app.services.git_remote_url import RemoteUrlError, parse_remote_url
@@ -531,14 +532,6 @@ def get_project_thumbnail(
     row = authorized_project(user, project_id)
     project = _row_to_project(row)
     digest = str((row or {}).get("thumbnail_digest") or "")
-    if digest and row.get("thumbnail_rel") and etag_matches(request, f'"{digest}"'):
-        return Response(
-            status_code=304,
-            headers={
-                "Cache-Control": "private, max-age=300",
-                "ETag": f'"{digest}"',
-            },
-        )
     abs_path = _resolve_thumbnail_file(project, row)
     if abs_path is not None and abs_path.is_file():
         return _thumbnail_response(
@@ -574,15 +567,6 @@ async def get_project_thumbnail_version(
         or str(row.get("thumbnail_digest") or "") != thumbnail_digest
     ):
         raise HTTPException(status_code=404, detail="Thumbnail version not found")
-    etag = f'"{thumbnail_digest}"'
-    if etag_matches(request, etag):
-        return Response(
-            status_code=304,
-            headers={
-                "Cache-Control": "private, max-age=31536000, immutable",
-                "ETag": etag,
-            },
-        )
     path = await asyncio.to_thread(_resolve_thumbnail_file, project, row)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Thumbnail not found")
@@ -966,13 +950,16 @@ async def get_project_asset(
     Serve assets (images, etc.) from project directory.
     Typically used for README image references.
     """
-    return await run_bounded_io(_asset_response, project_id, asset_path, commit, request, user)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _asset_response(project, asset_path, commit, request)
+
+    return await run_bounded_io(_load)
 
 
 def _asset_response(
-    project_id: str, asset_path: str, commit: Optional[str], request: Request, user: AuthenticatedUser
+    project: project_service.Project, asset_path: str, commit: Optional[str], request: Request
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
     if commit:
         commit_file = project_outputs.read_commit_file(
             project,
@@ -1003,11 +990,14 @@ async def get_docs_files(
     """
     List all files in the documentation folder.
     """
-    return await asyncio.to_thread(_docs_files_response, project_id, commit, user)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _docs_files_response(project, commit)
+
+    return await asyncio.to_thread(_load)
 
 
-def _docs_files_response(project_id: str, commit: Optional[str], user: AuthenticatedUser):
-    project = get_project_for_role_or_404(project_id, user.role)
+def _docs_files_response(project: project_service.Project, commit: Optional[str]):
     if commit:
         config = project_outputs.path_config_at(project, commit)
         docs_path = config.documentation or "docs"
@@ -1033,13 +1023,14 @@ async def get_doc_file_content(
     If commit is provided, fetch from that commit; otherwise use working directory.
     For Type-2 projects, uses parent repo with relative path prefix.
     """
-    return await run_bounded_io(_doc_file_content_response, project_id, path, commit, user)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _doc_file_content_response(project, path, commit)
+
+    return await run_bounded_io(_load)
 
 
-def _doc_file_content_response(
-    project_id: str, path: str, commit: Optional[str], user: AuthenticatedUser
-):
-    project = get_project_for_role_or_404(project_id, user.role)
+def _doc_file_content_response(project: project_service.Project, path: str, commit: Optional[str]):
     # Get documentation path from config
     config = project_outputs.path_config_at(project, commit)
     docs_path = config.documentation or "docs"
@@ -1201,8 +1192,9 @@ async def get_project_commit_summary(
     def _load_summary():
         project = get_project_for_role_or_404(project_id, user.role)
         repo_path, relative_path = project_outputs.repo_context(project)
-        if _FULL_SHA_RE.fullmatch(commit_hash):
-            etag = _commit_summary_etag(commit_hash, relative_path)
+        if _FULL_SHA_RE.fullmatch(commit_hash) and request.headers.get("if-none-match"):
+            resolved_sha = resolve_commit_sha(repo_path, commit_hash)
+            etag = _commit_summary_etag(resolved_sha, relative_path)
             if etag_matches(request, etag):
                 return etag, None
         summary = get_commit_file_summary(repo_path, commit_hash, relative_path)
@@ -1239,13 +1231,16 @@ async def get_project_commit_file(
     application/pdf and the browser opens it inline. History only opens this
     endpoint for PDF, CSV, text, and markdown; CAD files go to the visualizer.
     """
-    return await run_bounded_io(_commit_file_response_for_project, project_id, commit_hash, path, user)
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return _commit_file_response_for_project(project, commit_hash, path)
+
+    return await run_bounded_io(_load)
 
 
 def _commit_file_response_for_project(
-    project_id: str, commit_hash: str, path: str, user: AuthenticatedUser
+    project: project_service.Project, commit_hash: str, path: str
 ):
-    project = get_project_for_role_or_404(project_id, user.role)
     repo_path, relative_path = project_outputs.repo_context(project)
 
     # The summary path is already repo-relative (it includes the subproject

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import hashlib
 import json
 from pathlib import Path
 import threading
@@ -32,7 +33,7 @@ from app.services.design_query.bom import build_bom
 router = APIRouter(dependencies=[Depends(require_viewer)])
 
 _BOM_CACHE_MAX = 128
-_BOM_CACHE: "OrderedDict[tuple[str, str], dict[str, Any]]" = OrderedDict()
+_BOM_CACHE: "OrderedDict[tuple[str, str, str], dict[str, Any]]" = OrderedDict()
 _BOM_CACHE_LOCK = threading.Lock()
 
 
@@ -57,8 +58,8 @@ def _read_index(path: Path) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def _cached_bom(design_key: str, assembly: str) -> dict[str, Any] | None:
-    key = (design_key, assembly)
+def _cached_bom(design_key: str, generator_digest: str, assembly: str) -> dict[str, Any] | None:
+    key = (design_key, generator_digest, assembly)
     with _BOM_CACHE_LOCK:
         cached = _BOM_CACHE.get(key)
         if cached is None:
@@ -67,13 +68,19 @@ def _cached_bom(design_key: str, assembly: str) -> dict[str, Any] | None:
         return cached
 
 
-def _store_bom(design_key: str, assembly: str, bom: dict[str, Any]) -> None:
-    key = (design_key, assembly)
+def _store_bom(design_key: str, generator_digest: str, assembly: str, bom: dict[str, Any]) -> None:
+    key = (design_key, generator_digest, assembly)
     with _BOM_CACHE_LOCK:
         _BOM_CACHE[key] = bom
         _BOM_CACHE.move_to_end(key)
         while len(_BOM_CACHE) > _BOM_CACHE_MAX:
             _BOM_CACHE.popitem(last=False)
+
+
+def _bom_etag(design_key: str, generator_digest: str, resolved_commit: str, assembly: str) -> str:
+    material = f"{design_key}:{generator_digest}:{resolved_commit}:{assembly}"
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+    return f'"bom-{digest}"'
 
 
 def clear_bom_cache() -> None:
@@ -107,18 +114,19 @@ async def get_project_bom(
                 "this project has no semantic index",
             )
         design_key = str(read.opened.revision_key)
-        etag = f'"bom-{design_key}-{assembly}"'
+        generator_digest = str(getattr(read.opened, "generator_digest", "") or "")
+        etag = _bom_etag(design_key, generator_digest, resolved_commit, assembly)
         extra_headers = read.response_headers()
         if etag_matches(request, etag):
             return etag, None, extra_headers
-        cached = _cached_bom(design_key, assembly)
+        cached = _cached_bom(design_key, generator_digest, assembly)
         if cached is not None:
             return etag, BomOut(commit=resolved_commit, designKey=design_key, **cached), extra_headers
         artifact = semantic_index_bundle.artifact(read)
         path, _key = artifact
         index = _read_index(path)
         bom = build_bom(index.get("components") or [], assembly)
-        _store_bom(design_key, assembly, bom)
+        _store_bom(design_key, generator_digest, assembly, bom)
         return etag, BomOut(commit=resolved_commit, designKey=design_key, **bom), extra_headers
 
     with caller_errors((ValueError, 400), (RuntimeError, 503)):

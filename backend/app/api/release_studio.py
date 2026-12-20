@@ -8,10 +8,8 @@ serves Git tags and must keep doing so.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
-import tempfile
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -28,14 +26,13 @@ from app.api._helpers import (
     etag_matches,
     get_project_for_role_or_404,
 )
-from app.core.config import settings
 from app.core.security import (
     AuthenticatedUser,
     require_designer,
     require_project_release_actor,
     require_viewer,
 )
-from app.services import release_studio_service as store
+from app.services import derived_assets, release_studio_service as store
 from app.services.release_studio_publish_service import (
     BuildArchives,
     ReleasePublisher,
@@ -427,52 +424,7 @@ def list_document_sheets(
     return {"sheets": [by_key[key] for key in sorted(by_key)]}
 
 
-_SAFE_CACHE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-
-
-def _member_cache_path(build_id: str, released_digest: str) -> Path:
-    safe_build = (
-        build_id
-        if _SAFE_CACHE_SEGMENT_RE.fullmatch(build_id) and build_id not in (".", "..")
-        else hashlib.sha256(build_id.encode("utf-8")).hexdigest()[:32]
-    )
-    safe_digest = (
-        released_digest
-        if _SAFE_CACHE_SEGMENT_RE.fullmatch(released_digest) and released_digest not in (".", "..")
-        else hashlib.sha256(released_digest.encode("utf-8")).hexdigest()
-    )
-    return (
-        Path(settings.KICAD_PROJECTS_ROOT)
-        / ".kicad-prism"
-        / "derived"
-        / "release_members"
-        / safe_build
-        / f"{safe_digest}.bin"
-    )
-
-
-def _store_verified_member(target: Path, data: bytes) -> Path | None:
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = Path(handle.name)
-            handle.write(data)
-            handle.flush()
-        try:
-            tmp_path.chmod(0o644)
-            tmp_path.replace(target)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        return target
-    except OSError:
-        logger.warning("Could not cache verified release member at %s", target, exc_info=True)
-        return None
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 @router.get(
@@ -485,7 +437,7 @@ async def preview_document_sheet(
     project_id: str,
     build_id: str,
     sheet_key: str,
-    request: Request = None,
+    request: Request = None,  # type: ignore[assignment]
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """Serve the immutable PDF preview for one composed documentation document."""
@@ -522,7 +474,7 @@ async def download_member(
     project_id: str,
     build_id: str,
     member_path: str,
-    request: Request = None,
+    request: Request = None,  # type: ignore[assignment]
     disposition: str = Query("inline", pattern="^(inline|attachment)$"),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -551,31 +503,35 @@ async def download_member(
         if member is None:
             raise HTTPException(status_code=404, detail="Member not found in this build")
 
-        digest = str(member["released_digest"])
-        etag = f'"{digest}"'
+        digest = str(member.get("released_digest") or "").strip().lower()
+        digest_valid = bool(_HEX64_RE.fullmatch(digest))
         filename = member_path.rsplit("/", 1)[-1]
         media_type = member["media_type"] or "application/octet-stream"
         headers = {
             "Content-Disposition": attachment_disposition(filename, disposition=disposition),
             # The bytes are immutable and named by their digest.
             "Cache-Control": "private, max-age=31536000, immutable",
-            "ETag": etag,
             **SANDBOXED_CONTENT_HEADERS,
         }
-        if request is not None and etag_matches(request, etag):
-            return "not_modified", None, media_type, headers
+        if digest_valid:
+            etag = f'"{digest}"'
+            headers["ETag"] = etag
+            if request is not None and etag_matches(request, etag):
+                return "not_modified", None, media_type, headers
 
-        cached_path = _member_cache_path(build_id, digest)
-        if cached_path.is_file():
-            return "file", cached_path, media_type, headers
+            cached_path = derived_assets.release_member_path(project_id, build_id, digest)
+            if cached_path is not None and cached_path.is_file():
+                derived_assets.touch_release_member(cached_path)
+                return "file", cached_path, media_type, headers
 
         data = ARCHIVES.released_members(build, [member]).get(member_path)
         if data is None:
             raise HTTPException(status_code=404, detail="Member is absent from the stored dossier")
 
-        stored = _store_verified_member(cached_path, data)
-        if stored is not None:
-            return "file", stored, media_type, headers
+        if digest_valid:
+            stored = derived_assets.store_release_member(project_id, build_id, digest, data)
+            if stored is not None:
+                return "file", stored, media_type, headers
         return "bytes", data, media_type, headers
 
     kind, payload, media_type, headers = await asyncio.to_thread(_resolve)

@@ -12,6 +12,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
+import re
 import threading
 from typing import Any, Callable, Optional
 
@@ -43,6 +44,9 @@ _BLOBS_CACHE: "OrderedDict[tuple[str, str, str], dict[str, str]]" = OrderedDict(
 _BLOBS_LOCK = threading.Lock()
 
 
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
 def clear_anchor_caches() -> None:
     """Clear cross-request immutable git ancestry and blob caches."""
     with _ANCESTRY_LOCK:
@@ -51,28 +55,45 @@ def clear_anchor_caches() -> None:
         _BLOBS_CACHE.clear()
 
 
+def validate_displayed_revision(project: Any, displayed_commit: str) -> str:
+    """Validate that ``displayed_commit`` is a full 40-char SHA present in the repo."""
+    sha = _full_sha(displayed_commit, "revision")
+    if not sha:
+        raise AnchorValidationError("revision is required", code="invalid_commit")
+    _identity(project, sha)
+    return sha
+
+
 def _cached_is_ancestor(
     repo_key: str,
     older: str,
     newer: str,
     repo_getter: Callable[[], Repo],
 ) -> bool:
+    cacheable_keys = bool(_FULL_SHA_RE.fullmatch(older) and _FULL_SHA_RE.fullmatch(newer))
     key = (repo_key, older, newer)
-    with _ANCESTRY_LOCK:
-        cached = _ANCESTRY_CACHE.get(key)
-        if cached is not None:
-            _ANCESTRY_CACHE.move_to_end(key)
-            return cached
+    if cacheable_keys:
+        with _ANCESTRY_LOCK:
+            cached = _ANCESTRY_CACHE.get(key)
+            if cached is not None:
+                _ANCESTRY_CACHE.move_to_end(key)
+                return cached
     try:
         repo_getter().git.merge_base("--is-ancestor", older, newer)
         result = True
-    except GitCommandError:
+        cacheable_result = cacheable_keys
+    except GitCommandError as exc:
         result = False
-    with _ANCESTRY_LOCK:
-        _ANCESTRY_CACHE[key] = result
-        _ANCESTRY_CACHE.move_to_end(key)
-        while len(_ANCESTRY_CACHE) > _ANCESTRY_CACHE_MAX:
-            _ANCESTRY_CACHE.popitem(last=False)
+        # Only exit code 1 definitively means "not an ancestor". Exit code 128+
+        # indicates missing/unfetched objects or transient git errors and must
+        # never be cached permanently.
+        cacheable_result = cacheable_keys and getattr(exc, "status", None) == 1
+    if cacheable_result:
+        with _ANCESTRY_LOCK:
+            _ANCESTRY_CACHE[key] = result
+            _ANCESTRY_CACHE.move_to_end(key)
+            while len(_ANCESTRY_CACHE) > _ANCESTRY_CACHE_MAX:
+                _ANCESTRY_CACHE.popitem(last=False)
     return result
 
 
@@ -82,23 +103,26 @@ def _cached_blobs_at(
     commit: str,
     project_dir: str,
 ) -> dict[str, str]:
+    cacheable = bool(_FULL_SHA_RE.fullmatch(commit))
     key = (repo_key, commit, project_dir)
-    with _BLOBS_LOCK:
-        cached = _BLOBS_CACHE.get(key)
-        if cached is not None:
-            _BLOBS_CACHE.move_to_end(key)
-            return cached
+    if cacheable:
+        with _BLOBS_LOCK:
+            cached = _BLOBS_CACHE.get(key)
+            if cached is not None:
+                _BLOBS_CACHE.move_to_end(key)
+                return cached
     try:
         result = dict(
             semantic_index_service._source_entries_in_commit(repo_root, commit, project_dir)
         )
     except ValueError:
-        result = {}
-    with _BLOBS_LOCK:
-        _BLOBS_CACHE[key] = result
-        _BLOBS_CACHE.move_to_end(key)
-        while len(_BLOBS_CACHE) > _BLOBS_CACHE_MAX:
-            _BLOBS_CACHE.popitem(last=False)
+        return {}
+    if cacheable:
+        with _BLOBS_LOCK:
+            _BLOBS_CACHE[key] = result
+            _BLOBS_CACHE.move_to_end(key)
+            while len(_BLOBS_CACHE) > _BLOBS_CACHE_MAX:
+                _BLOBS_CACHE.popitem(last=False)
     return result
 
 

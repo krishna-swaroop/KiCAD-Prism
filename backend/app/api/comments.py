@@ -37,6 +37,7 @@ from app.services.comment_anchor_service import (
     resolve_comparison_anchor,
     resolve_manual_pin,
     resolve_displayed_bindings,
+    validate_displayed_revision,
 )
 from app.services.comment_permissions import ActorIdentity, CommentAction, CommentPermissionError
 from app.services.comments_store_service import (
@@ -339,8 +340,8 @@ async def list_mention_candidates(
 
 def _actor_etag_key(actor: Optional[ActorIdentity], user: AuthenticatedUser) -> str:
     if actor is not None:
-        return f"{actor.actor_id}:{actor.role}"
-    return f"anon:{user.role}"
+        return f"{actor.actor_id}:{actor.actor_kind}:{actor.role}:{actor.auth_type}"
+    return f"anon:{user.role}:{getattr(user, 'auth_type', '')}"
 
 
 def _comments_etag(
@@ -349,9 +350,10 @@ def _comments_etag(
     actor_key: str,
     *,
     revision: Optional[str] = None,
+    tracker_fingerprint: str = "",
     comparison: Optional[tuple[str, str, Optional[str]]] = None,
 ) -> str:
-    parts = [project_id, str(cursor), actor_key, revision or ""]
+    parts = [project_id, str(cursor), actor_key, revision or "", tracker_fingerprint]
     if comparison is not None:
         parts.extend([comparison[0], comparison[1], comparison[2] or ""])
     digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
@@ -374,21 +376,40 @@ async def get_comments(
     """
     Get all comments for a project from DB snapshot.
     """
-    actor = _read_actor(user)
-    actor_key = _actor_etag_key(actor, user)
-
     def read():
         project = get_project_for_role_or_404(project_id, user.role)
         displayed = _normalize_commit(revision, "revision") if revision else None
+        actor = _read_actor(user)
+        actor_key = _actor_etag_key(actor, user)
         if request.headers.get("if-none-match"):
-            cursor = comments_store.get_cursor_if_bootstrapped(project.id)
-            if cursor is not None:
-                candidate_etag = _comments_etag(project.id, cursor, actor_key, revision=displayed)
+            state = comments_store.get_etag_state_if_bootstrapped(project.id)
+            if state is not None:
+                cursor, tracker_fp = state
+                candidate_etag = _comments_etag(
+                    project.id,
+                    cursor,
+                    actor_key,
+                    revision=displayed,
+                    tracker_fingerprint=tracker_fp,
+                )
                 if etag_matches(request, candidate_etag):
+                    # Validate displayed revision before returning 304 so
+                    # `If-None-Match: *` can never bypass 422 on unknown commits.
+                    if displayed:
+                        validate_displayed_revision(project, displayed)
                     return candidate_etag, None
         listing = comments_store.get_comments_file(project.id, project.path)
-        etag = _comments_etag(project.id, int(listing.get("cursor") or 0), actor_key, revision=displayed)
+        tracker_fp = comments_store.get_tracker_policy_fingerprint(project.id)
+        etag = _comments_etag(
+            project.id,
+            int(listing.get("cursor") or 0),
+            actor_key,
+            revision=displayed,
+            tracker_fingerprint=tracker_fp,
+        )
         if etag_matches(request, etag):
+            if displayed:
+                validate_displayed_revision(project, displayed)
             return etag, None
         if displayed:
             bindings = comments_store.get_anchor_bindings(
@@ -471,12 +492,12 @@ async def get_comparison_comments(
     domain_norm = _normalize_context(domain) if domain else None
     base_commit = _normalize_commit(base, "base")
     compare_commit = _normalize_commit(compare, "compare")
-    actor = _read_actor(user)
-    actor_key = _actor_etag_key(actor, user)
     comparison_key = (base_commit, compare_commit, domain_norm)
 
     def read():
         project = get_project_for_role_or_404(project_id, user.role)
+        actor = _read_actor(user)
+        actor_key = _actor_etag_key(actor, user)
         if request.headers.get("if-none-match"):
             cursor = comments_store.get_cursor_if_bootstrapped(project.id)
             if cursor is not None:

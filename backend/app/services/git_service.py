@@ -769,6 +769,17 @@ def _diff_line_stats_map(
     return stats
 
 
+def resolve_commit_sha(repo_path: str, commit_hash: str) -> str:
+    """Resolve ``commit_hash`` in ``repo_path`` to its full 40-char SHA, or 404."""
+    repo = _open_repo(repo_path)
+    try:
+        return repo.commit(commit_hash).hexsha
+    except (BadName, ValueError) as error:
+        raise HTTPException(status_code=404, detail=f"Commit not found: {commit_hash}") from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"Git error: {str(error)}") from error
+
+
 def get_commit_file_summary(
     repo_path: str, commit_hash: str, relative_path: str = None
 ) -> dict[str, Any]:

@@ -30,14 +30,28 @@ FactsLoader = Callable[[Any, Optional[str]], BoardFacts]
 _FACTS_CACHE: "OrderedDict[tuple[str, ...], BoardFacts]" = OrderedDict()
 _FACTS_CACHE_SIZE = 8
 _FACTS_LOCK = threading.Lock()
-_FACTS_KEY_LOCKS: dict[tuple[str, ...], threading.Lock] = {}
+
+
+class _KeyLockEntry:
+    __slots__ = ("lock", "waiters")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.waiters = 0
+
+
+_FACTS_KEY_LOCKS: dict[tuple[str, ...], _KeyLockEntry] = {}
 
 _ENGINES_LOCK = threading.Lock()
 _ENGINES_CACHE: dict[str, list[dict[str, Any]]] = {}
 
 
 def cached_engine_descriptors(loader: Callable[[], list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
-    """Cache ``sim-worker engines`` per process (keyed by ``PRISM_SIM_BIN_DIR``)."""
+    """Cache non-empty ``sim-worker engines`` descriptors per process (keyed by ``PRISM_SIM_BIN_DIR``).
+
+    Empty results (e.g. transient timeouts or not-yet-installed binaries) are
+    never cached permanently so subsequent requests recover cleanly.
+    """
     from app.core.config import settings
     from app.sim_studio import runs
 
@@ -49,8 +63,9 @@ def cached_engine_descriptors(loader: Callable[[], list[dict[str, Any]]] | None 
         if cached is not None:
             return [dict(item) for item in cached]
     loaded = list(loader())
-    with _ENGINES_LOCK:
-        _ENGINES_CACHE[bin_dir] = [dict(item) for item in loaded]
+    if loaded:
+        with _ENGINES_LOCK:
+            _ENGINES_CACHE[bin_dir] = [dict(item) for item in loaded]
     return loaded
 
 
@@ -65,12 +80,13 @@ def _cached(key: tuple[str, ...], load: Callable[[], BoardFacts]) -> BoardFacts:
         if cached is not None:
             _FACTS_CACHE.move_to_end(key)
             return cached
-        key_lock = _FACTS_KEY_LOCKS.get(key)
-        if key_lock is None:
-            key_lock = threading.Lock()
-            _FACTS_KEY_LOCKS[key] = key_lock
-    with key_lock:
-        try:
+        entry = _FACTS_KEY_LOCKS.get(key)
+        if entry is None:
+            entry = _KeyLockEntry()
+            _FACTS_KEY_LOCKS[key] = entry
+        entry.waiters += 1
+    try:
+        with entry.lock:
             with _FACTS_LOCK:
                 cached = _FACTS_CACHE.get(key)
                 if cached is not None:
@@ -83,10 +99,11 @@ def _cached(key: tuple[str, ...], load: Callable[[], BoardFacts]) -> BoardFacts:
                 while len(_FACTS_CACHE) > _FACTS_CACHE_SIZE:
                     _FACTS_CACHE.popitem(last=False)
                 return loaded
-        finally:
-            with _FACTS_LOCK:
-                if _FACTS_KEY_LOCKS.get(key) is key_lock:
-                    _FACTS_KEY_LOCKS.pop(key, None)
+    finally:
+        with _FACTS_LOCK:
+            entry.waiters -= 1
+            if entry.waiters <= 0 and _FACTS_KEY_LOCKS.get(key) is entry:
+                _FACTS_KEY_LOCKS.pop(key, None)
 
 
 def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:

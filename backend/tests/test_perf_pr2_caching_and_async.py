@@ -20,25 +20,31 @@ from app.api import (
     comments as comments_api,
     design_compare as compare_api,
     project_bom as bom_api,
+    project_renders as renders_api,
     projects as projects_api,
+    release_studio as release_api,
     workspace as workspace_api,
 )
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import (
+    comment_anchor_service,
     derived_assets,
     design_compare_service,
     git_service,
     job_artifact_records,
     semantic_index_bundle,
 )
+from app.services.comment_permissions import ActorIdentity
 from app.services.design_query import index as design_index
 from app.services.git_read_cache_service import GitReadCacheService
+from app.services.ops import caches as ops_caches
 from app.services.project_history_scope import ProjectHistory
 from app.services.release_studio_publish_service import ReleasePublisher
 from app.sim_studio import service as sim_service
 from app.sim_studio.run_store import RunStore
 from app.sim_studio.store import SetupStore
+from git.exc import GitCommandError
 
 ADMIN = AuthenticatedUser(email="admin@example.com", name="Admin", role="admin")
 
@@ -162,6 +168,14 @@ class GitCacheAndCommitsTests(unittest.TestCase):
                 )
                 self.assertEqual(s2.status_code, 304)
 
+                # Nonexistent commit with If-None-Match: * must 404, never 304
+                missing_sha = "f" * 40
+                s_missing = client.get(
+                    f"/api/projects/p1/commits/{missing_sha}/summary",
+                    headers={"If-None-Match": "*"},
+                )
+                self.assertEqual(s_missing.status_code, 404)
+
 
 class WorkspaceAndThumbnailTests(unittest.TestCase):
     def test_workspace_bootstrap_short_circuits_304_on_version_check(self) -> None:
@@ -278,6 +292,23 @@ class BomDesignQueryAndCommentsTests(unittest.TestCase):
                 self.assertEqual(r3.status_code, 304)
                 self.assertEqual(art_mock.call_count, 1)
 
+                # Different generator digest busts both LRU cache and ETag (ADR G9)
+                fake_read.opened = SimpleNamespace(revision_key=design_key, generator_digest="d" * 64)
+                r4 = client.get(f"/api/projects/p1/bom?commit={commit}", headers={"If-None-Match": etag})
+                self.assertEqual(r4.status_code, 200)
+                self.assertNotEqual(r4.headers["etag"], etag)
+                self.assertEqual(art_mock.call_count, 2)
+
+                # Unpinned HEAD advancing on non-KiCad commit updates ETag so BomOut.commit never stales
+                commit_2 = "9" * 40
+                with patch.object(bom_api.design_revision, "resolve", return_value=commit_2):
+                    r5 = client.get("/api/projects/p1/bom", headers={"If-None-Match": r4.headers["etag"]})
+                self.assertEqual(r5.status_code, 200)
+                self.assertEqual(r5.json()["commit"], commit_2)
+                self.assertNotEqual(r5.headers["etag"], r4.headers["etag"])
+                # Same design_key + generator_digest still reuses BOM LRU cache!
+                self.assertEqual(art_mock.call_count, 2)
+
     def test_design_query_cache_size_and_indexed_lookups(self) -> None:
         self.assertEqual(design_index.CACHE_SIZE, 32)
         design_index.clear_cache()
@@ -303,8 +334,12 @@ class BomDesignQueryAndCommentsTests(unittest.TestCase):
             self.assertEqual(len(comp["pins"]), 2)
             self.assertEqual(net["components"], ["U1"])
             self.assertEqual(len(net["pins"]), 1)
+            stats = design_index.cache_stats()
+            self.assertIn("bytes", stats)
+            self.assertIn("maxBytes", stats)
+            self.assertGreater(stats["bytes"], 0)
 
-    def test_comments_etag_304_includes_revision(self) -> None:
+    def test_comments_etag_304_includes_revision_actor_and_tracker_and_validates_wildcard(self) -> None:
         app = FastAPI()
         app.include_router(comments_api.router, prefix="/api/projects")
         app.dependency_overrides[require_viewer] = lambda: ADMIN
@@ -313,12 +348,27 @@ class BomDesignQueryAndCommentsTests(unittest.TestCase):
         rev1 = "1" * 40
         rev2 = "2" * 40
         listing = {"meta": {"version": "1.1", "generator": "KiCad-Prism-Web"}, "comments": [], "cursor": 7}
+        browser_actor = ActorIdentity("u1", "user", "Admin", "admin", "session")
+        mcp_actor = ActorIdentity("u1", "agent", "Admin", "admin", "mcp")
+        tracker_fp = {"v": "fp-active"}
+
         with (
             patch.object(comments_api, "get_project_for_role_or_404", return_value=project),
-            patch.object(comments_api.comments_store, "get_cursor_if_bootstrapped", return_value=7),
-            patch.object(comments_api.comments_store, "get_comments_file", return_value=dict(listing)),
+            patch.object(
+                comments_api.comments_store,
+                "get_etag_state_if_bootstrapped",
+                side_effect=lambda _pid: (7, tracker_fp["v"]),
+            ),
+            patch.object(
+                comments_api.comments_store,
+                "get_tracker_policy_fingerprint",
+                side_effect=lambda _pid: tracker_fp["v"],
+            ),
+            patch.object(comments_api.comments_store, "get_comments_file", side_effect=lambda *a: dict(listing)),
             patch.object(comments_api.comments_store, "get_anchor_bindings", return_value={}),
             patch.object(comments_api, "resolve_displayed_bindings", side_effect=lambda p, c, *a, **k: c),
+            patch.object(comments_api, "validate_displayed_revision", return_value=rev1),
+            patch.object(comments_api, "_read_actor", return_value=browser_actor),
         ):
             r1 = client.get(f"/api/projects/p1/comments?revision={rev1}")
             self.assertEqual(r1.status_code, 200)
@@ -332,9 +382,75 @@ class BomDesignQueryAndCommentsTests(unittest.TestCase):
             self.assertEqual(r2.status_code, 200)
             self.assertNotEqual(r2.headers["etag"], etag1)
 
+            # Tracker connector pause / policy change busts ETag (no false 304)
+            tracker_fp["v"] = "fp-paused"
+            r_paused = client.get(f"/api/projects/p1/comments?revision={rev1}", headers={"If-None-Match": etag1})
+            self.assertEqual(r_paused.status_code, 200)
+            self.assertNotEqual(r_paused.headers["etag"], etag1)
+
+            # MCP/agent actor sharing actor_id:role gets distinct ETag from browser session
+            with patch.object(comments_api, "_read_actor", return_value=mcp_actor):
+                r_mcp = client.get(
+                    f"/api/projects/p1/comments?revision={rev1}",
+                    headers={"If-None-Match": r_paused.headers["etag"]},
+                )
+            self.assertEqual(r_mcp.status_code, 200)
+            self.assertNotEqual(r_mcp.headers["etag"], r_paused.headers["etag"])
+
+            # If-None-Match: * with unknown revision MUST still return 422, not 304
+            with patch.object(
+                comments_api,
+                "validate_displayed_revision",
+                side_effect=comment_anchor_service.AnchorValidationError("unknown revision"),
+            ):
+                r_422 = client.get(f"/api/projects/p1/comments?revision={rev1}", headers={"If-None-Match": "*"})
+            self.assertEqual(r_422.status_code, 422)
+
+    def test_comment_anchor_caches_do_not_cache_transient_git_errors(self) -> None:
+        comment_anchor_service.clear_anchor_caches()
+        sha_a = "a" * 40
+        sha_b = "b" * 40
+
+        # Exit code 128 (missing/unfetched object) must NOT be cached
+        err_128 = GitCommandError(["git", "merge-base"], 128)
+        calls = {"n": 0}
+
+        def repo_flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise err_128
+            return SimpleNamespace(git=SimpleNamespace(merge_base=lambda *a: ""))
+
+        fake_repo_fail = SimpleNamespace(git=SimpleNamespace(merge_base=MagicMock(side_effect=err_128)))
+        self.assertFalse(comment_anchor_service._cached_is_ancestor("/repo", sha_a, sha_b, lambda: fake_repo_fail))
+        # Second call retries and succeeds because exit 128 was not cached
+        fake_repo_ok = SimpleNamespace(git=SimpleNamespace(merge_base=MagicMock(return_value="")))
+        self.assertTrue(comment_anchor_service._cached_is_ancestor("/repo", sha_a, sha_b, lambda: fake_repo_ok))
+        self.assertEqual(fake_repo_ok.git.merge_base.call_count, 1)
+
+        # Exit code 1 ("not an ancestor") IS cached
+        sha_c = "c" * 40
+        err_1 = GitCommandError(["git", "merge-base"], 1)
+        fake_repo_not_anc = SimpleNamespace(git=SimpleNamespace(merge_base=MagicMock(side_effect=err_1)))
+        self.assertFalse(comment_anchor_service._cached_is_ancestor("/repo", sha_c, sha_b, lambda: fake_repo_not_anc))
+        self.assertFalse(comment_anchor_service._cached_is_ancestor("/repo", sha_c, sha_b, lambda: fake_repo_not_anc))
+        self.assertEqual(fake_repo_not_anc.git.merge_base.call_count, 1)
+
+        # _cached_blobs_at does NOT cache ValueError
+        with patch.object(
+            comment_anchor_service.semantic_index_service,
+            "_source_entries_in_commit",
+            side_effect=[ValueError("missing"), [("board.kicad_pcb", "123")]],
+        ) as ls_mock:
+            first = comment_anchor_service._cached_blobs_at(Path("/repo"), "/repo", sha_a, "")
+            second = comment_anchor_service._cached_blobs_at(Path("/repo"), "/repo", sha_a, "")
+        self.assertEqual(first, {})
+        self.assertEqual(second, {"board.kicad_pcb": "123"})
+        self.assertEqual(ls_mock.call_count, 2)
+
 
 class CompareReleaseAndSimStudioTests(unittest.TestCase):
-    def test_compare_sidecar_304_and_accel_redirect(self) -> None:
+    def test_compare_sidecar_and_render_404_before_304_and_vary_etag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sidecar = root / "sidecar.json"
@@ -342,21 +458,54 @@ class CompareReleaseAndSimStudioTests(unittest.TestCase):
             digest = hashlib.sha256(sidecar.read_bytes()).hexdigest()
             app = FastAPI()
             app.include_router(compare_api.router, prefix="/api/projects")
+            app.include_router(renders_api.router, prefix="/api/projects")
             app.dependency_overrides[require_viewer] = lambda: ADMIN
             client = TestClient(app)
+
+            # Missing sidecar with If-None-Match: * must return 404, not 304
+            with (
+                patch.object(compare_api, "get_project_for_role_or_404", return_value=SimpleNamespace(id="p1")),
+                patch.object(compare_api.design_compare_service, "get_job_status", return_value={"project_id": "p1", "status": "completed"}),
+                patch.object(compare_api.design_compare_service, "get_job_sidecar", return_value=None),
+            ):
+                r_missing = client.get(
+                    f"/api/projects/p1/design-compare/j1/sidecars/{digest}",
+                    headers={"If-None-Match": "*"},
+                )
+                self.assertEqual(r_missing.status_code, 404)
+
+            # Missing render PNG with If-None-Match: * must return 404, not 304
+            with (
+                patch.object(renders_api, "get_project_for_role_or_404", return_value=SimpleNamespace(id="p1")),
+                patch.object(renders_api.renders, "png_path", return_value=None),
+            ):
+                r_missing_png = client.get(
+                    f"/api/projects/p1/renders/{digest}.png",
+                    headers={"If-None-Match": "*"},
+                )
+                self.assertEqual(r_missing_png.status_code, 404)
+
             with (
                 patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)),
                 patch.object(compare_api, "get_project_for_role_or_404", return_value=SimpleNamespace(id="p1")),
                 patch.object(compare_api.design_compare_service, "get_job_status", return_value={"project_id": "p1", "status": "completed"}),
-                patch.object(compare_api.design_compare_service, "get_job_sidecar", return_value={"object_path": str(sidecar), "media_type": "application/json"}) as sidecar_mock,
+                patch.object(compare_api.design_compare_service, "get_job_sidecar", return_value={"object_path": str(sidecar), "media_type": "application/json"}),
                 patch.object(compare_api.job_artifacts.store, "contains", return_value=sidecar),
             ):
-                r_304 = client.get(
+                # Distinct gzip ETag + Vary: Accept-Encoding on 304
+                r_304_gzip = client.get(
                     f"/api/projects/p1/design-compare/j1/sidecars/{digest}",
-                    headers={"If-None-Match": f'"{digest}"'},
+                    headers={"If-None-Match": f'"{digest}-gzip"', "Accept-Encoding": "gzip"},
                 )
-                self.assertEqual(r_304.status_code, 304)
-                sidecar_mock.assert_not_called()
+                self.assertEqual(r_304_gzip.status_code, 304)
+                self.assertEqual(r_304_gzip.headers.get("vary"), "Accept-Encoding")
+
+                r_304_id = client.get(
+                    f"/api/projects/p1/design-compare/j1/sidecars/{digest}",
+                    headers={"If-None-Match": f'"{digest}"', "Accept-Encoding": "identity"},
+                )
+                self.assertEqual(r_304_id.status_code, 304)
+                self.assertEqual(r_304_id.headers.get("vary"), "Accept-Encoding")
 
                 r_accel = client.get(
                     f"/api/projects/p1/design-compare/j1/sidecars/{digest}",
@@ -365,6 +514,52 @@ class CompareReleaseAndSimStudioTests(unittest.TestCase):
                 self.assertEqual(r_accel.status_code, 200)
                 self.assertEqual(r_accel.content, b"")
                 self.assertIn("/_protected_projects/sidecar.json", r_accel.headers["x-accel-redirect"])
+
+    def test_release_member_cache_digest_validation_eviction_and_ops_registration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)):
+                # Registered in ops/caches.py
+                labels = {label for label, _path in ops_caches._cache_directories()}
+                self.assertIn("release-members", labels)
+
+                # Invalid digest refused by cache path helper and never returns 304
+                self.assertIsNone(derived_assets.release_member_path("p1", "b1", ""))
+                self.assertIsNone(derived_assets.release_member_path("p1", "b1", "not-a-sha"))
+
+                app = FastAPI()
+                app.include_router(release_api.router, prefix="/api/projects")
+                app.dependency_overrides[require_viewer] = lambda: ADMIN
+                client = TestClient(app)
+                bad_member = {"path": "docs/a.pdf", "released_digest": "", "media_type": "application/pdf"}
+                with (
+                    patch.object(release_api, "get_project_for_role_or_404", return_value=object()),
+                    patch.object(release_api.ARCHIVES, "build", return_value={"id": "b1", "dossier_artifact_id": "a1"}),
+                    patch.object(release_api.store, "build_members", return_value=[bad_member]),
+                    patch.object(release_api.ARCHIVES, "released_members", return_value={"docs/a.pdf": b"pdf"}),
+                ):
+                    r = client.get(
+                        "/api/projects/p1/release-studio/builds/b1/members/docs/a.pdf",
+                        headers={"If-None-Match": '""'},
+                    )
+                    self.assertEqual(r.status_code, 200)
+                    self.assertNotIn("etag", r.headers)
+
+                # Bounded LRU eviction & project deletion cleanup
+                d1 = "1" * 64
+                d2 = "2" * 64
+                p1 = derived_assets.store_release_member("p1", "b1", d1, b"x" * 100, max_bytes=1000, min_age_seconds=0)
+                self.assertIsNotNone(p1)
+                # Make p1 older than p2
+                import os
+                os.utime(p1, (1000, 1000))
+                p2 = derived_assets.store_release_member("p1", "b1", d2, b"y" * 100, max_bytes=150, min_age_seconds=0)
+                self.assertIsNotNone(p2)
+                self.assertFalse(p1.exists())
+                self.assertTrue(p2.exists())
+
+                derived_assets.discard_release_members("p1")
+                self.assertFalse(p2.exists())
 
     def test_compare_resolves_refs_before_hashing_and_handles_plot_collision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -442,17 +637,22 @@ class CompareReleaseAndSimStudioTests(unittest.TestCase):
 
     def test_sim_studio_engines_cache_facts_concurrency_and_slim_list_queries(self) -> None:
         sim_service.clear_engine_descriptors_cache()
+        # Transient empty list [] must NOT be cached permanently
+        seq = iter([[], [{"id": "eng-1", "analyses": ["dc-drop"]}]])
         calls = 0
 
         def loader():
             nonlocal calls
             calls += 1
-            return [{"id": "eng-1", "analyses": ["dc-drop"]}]
+            return next(seq)
 
+        r0 = sim_service.cached_engine_descriptors(loader)
+        self.assertEqual(r0, [])
         r1 = sim_service.cached_engine_descriptors(loader)
         r2 = sim_service.cached_engine_descriptors(loader)
+        self.assertEqual(r1, [{"id": "eng-1", "analyses": ["dc-drop"]}])
         self.assertEqual(r1, r2)
-        self.assertEqual(calls, 1)
+        self.assertEqual(calls, 2)
 
         # Verify _cached allows different keys to load concurrently (not serialized by global lock)
         sim_service._FACTS_CACHE.clear()
@@ -477,6 +677,39 @@ class CompareReleaseAndSimStudioTests(unittest.TestCase):
         ta.join(timeout=3)
         tb.join(timeout=3)
         self.assertEqual(out, {"a": "facts-a", "b": "facts-b"})
+
+        # Verify per-key waiter refcounting cleans up _FACTS_KEY_LOCKS only when all waiters exit
+        sim_service._FACTS_CACHE.clear()
+        load_started = threading.Event()
+        release_load = threading.Event()
+        same_key_loads = {"n": 0}
+
+        def load_same():
+            same_key_loads["n"] += 1
+            load_started.set()
+            assert release_load.wait(timeout=2.0)
+            return "facts-shared"
+
+        res_same: list[object] = []
+        t1 = threading.Thread(target=lambda: res_same.append(sim_service._cached(("k", "same"), load_same)))
+        t2 = threading.Thread(target=lambda: res_same.append(sim_service._cached(("k", "same"), load_same)))
+        t1.start()
+        assert load_started.wait(timeout=2.0)
+        t2.start()
+        # Wait briefly so t2 registers as a waiter under _FACTS_KEY_LOCKS
+        deadline = threading.Event()
+        for _ in range(50):
+            with sim_service._FACTS_LOCK:
+                entry = sim_service._FACTS_KEY_LOCKS.get(("k", "same"))
+                if entry is not None and entry.waiters == 2:
+                    break
+            deadline.wait(0.01)
+        release_load.set()
+        t1.join(timeout=3)
+        t2.join(timeout=3)
+        self.assertEqual(res_same, ["facts-shared", "facts-shared"])
+        self.assertEqual(same_key_loads["n"], 1)
+        self.assertNotIn(("k", "same"), sim_service._FACTS_KEY_LOCKS)
 
         # Verify SQL projections omit large JSONB columns
         sqls: list[str] = []

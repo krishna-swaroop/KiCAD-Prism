@@ -57,9 +57,9 @@ class _IndexedDocument(dict):
         super().__init__(data)
         by_uid: dict[str, list[dict[str, Any]]] = {}
         by_ref: dict[str, list[dict[str, Any]]] = {}
-        by_net_uid: dict[str, list[dict[str, Any]]] = {}
-        by_net_name: dict[str, list[dict[str, Any]]] = {}
-        for terminal in data.get("terminals") or []:
+        by_net_uid: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        by_net_name: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        for idx, terminal in enumerate(data.get("terminals") or []):
             uid = terminal.get("componentUid")
             if uid:
                 by_uid.setdefault(uid, []).append(terminal)
@@ -68,13 +68,13 @@ class _IndexedDocument(dict):
                 by_ref.setdefault(ref, []).append(terminal)
             net_uid = terminal.get("netUid")
             if net_uid:
-                by_net_uid.setdefault(net_uid, []).append(terminal)
+                by_net_uid.setdefault(net_uid, []).append((idx, terminal))
             net_name = terminal.get("netName")
             if net_name:
-                by_net_name.setdefault(net_name, []).append(terminal)
+                by_net_name.setdefault(net_name, []).append((idx, terminal))
             sch_net_name = terminal.get("schematicNetName")
             if sch_net_name and sch_net_name != net_name:
-                by_net_name.setdefault(sch_net_name, []).append(terminal)
+                by_net_name.setdefault(sch_net_name, []).append((idx, terminal))
         self._terminals_by_uid = by_uid
         self._terminals_by_ref = by_ref
         self._terminals_by_net_uid = by_net_uid
@@ -125,10 +125,15 @@ def clear_cache() -> None:
 
 
 def cache_stats() -> dict[str, int]:
-    """The LRU's entry count and its bound (tests and operators)."""
+    """The LRU's entry count, byte usage, and bounds (tests and operators)."""
 
     with _CACHE_LOCK:
-        return {"entries": len(_CACHE), "maxEntries": CACHE_SIZE}
+        return {
+            "entries": len(_CACHE),
+            "maxEntries": CACHE_SIZE,
+            "bytes": _CACHE_BYTES,
+            "maxBytes": CACHE_MAX_BYTES,
+        }
 
 
 def _cached(key: tuple[str, str]) -> dict[str, Any] | None:
@@ -413,13 +418,14 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     pins: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     if isinstance(index, _IndexedDocument):
-        candidates: list[dict[str, Any]] = []
+        candidates: list[tuple[int, dict[str, Any]]] = []
         if net_uid:
             candidates.extend(index._terminals_by_net_uid.get(net_uid, ()))
-        for candidate_name in names:
+        for candidate_name in sorted(names):
             if candidate_name:
                 candidates.extend(index._terminals_by_net_name.get(candidate_name, ()))
-        for terminal in candidates:
+        candidates.sort(key=lambda item: item[0])
+        for _idx, terminal in candidates:
             reference = str(terminal.get("reference") or "")
             pin = str(terminal.get("pin") or "")
             if (reference, pin) in seen:

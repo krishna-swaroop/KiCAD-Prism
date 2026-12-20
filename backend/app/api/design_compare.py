@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api._helpers import (
+    _accepts_gzip,
+    _compressible,
     accel_file_response,
     etag_matches,
     get_project_for_role_or_404,
@@ -246,13 +248,8 @@ async def design_compare_sidecar(
 ):
     if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
         raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-    etag = f'"{digest}"'
-    base_headers = {
-        "ETag": etag,
-        "Cache-Control": "private, max-age=31536000, immutable",
-    }
 
-    def _resolve() -> Optional[tuple[Path, str, dict[str, str]]]:
+    def _resolve() -> tuple[Optional[Path], str, dict[str, str]]:
         get_project_for_role_or_404(project_id, user.role)
         status = design_compare_service.get_job_status(job_id)
         if (
@@ -261,8 +258,6 @@ async def design_compare_sidecar(
             or status.get("status") != "completed"
         ):
             raise HTTPException(status_code=404, detail="Comparison sidecar not found")
-        if etag_matches(request, etag):
-            return None
         artifact = design_compare_service.get_job_sidecar(job_id, digest)
         if not artifact:
             raise HTTPException(status_code=404, detail="Comparison sidecar not found")
@@ -270,14 +265,23 @@ async def design_compare_sidecar(
         if path is None or not path.is_file():
             raise HTTPException(status_code=404, detail="Comparison sidecar not found")
         media_type = str(artifact.get("media_type") or "application/json")
-        headers = dict(base_headers)
+        compressible = _compressible(media_type)
+        wants_gzip = compressible and "range" not in request.headers and _accepts_gzip(request)
+        etag = f'"{digest}-gzip"' if wants_gzip else f'"{digest}"'
+        headers: dict[str, str] = {
+            "ETag": etag,
+            "Cache-Control": "private, max-age=31536000, immutable",
+        }
+        if compressible:
+            headers["Vary"] = "Accept-Encoding"
+        if etag_matches(request, etag):
+            return None, media_type, headers
         served = gzip_served_path(request, path, media_type, digest, headers)
         return served, media_type, headers
 
-    resolved = await asyncio.to_thread(_resolve)
-    if resolved is None:
-        return Response(status_code=304, headers=base_headers)
-    served, media_type, headers = resolved
+    served, media_type, headers = await asyncio.to_thread(_resolve)
+    if served is None:
+        return Response(status_code=304, headers=headers)
     return accel_file_response(
         request,
         served,

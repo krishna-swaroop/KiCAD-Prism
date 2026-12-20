@@ -134,11 +134,11 @@ async def render_png(
 
     def _resolve():
         project = get_project_for_role_or_404(project_id, user.role)
-        if etag_matches(request, etag):
-            return None
         path = renders.png_path(project, render_id)
         if path is None or not path.is_file():
             raise HTTPException(status_code=404, detail="Render not found")
+        if etag_matches(request, etag):
+            return None
         return path
 
     path = await asyncio.to_thread(_resolve)

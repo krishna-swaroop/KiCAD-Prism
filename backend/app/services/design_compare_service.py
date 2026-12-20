@@ -208,7 +208,18 @@ def _plot_fabrication(board: Path, output: Path, staging: Path, label: str, logs
                 "warnings": [] if drilled else [f"drill program unavailable: {drill_message}"],
             }
         shutil.rmtree(output, ignore_errors=True)
-        staging.replace(output)
+        try:
+            staging.replace(output)
+        except OSError:
+            if (output / _FABRICATION_COMPLETE_MARKER).is_file():
+                shutil.rmtree(staging, ignore_errors=True)
+                logs.append(f"Reused concurrently plotted fabrication output for {label}")
+                return {
+                    "present": True,
+                    "dir": str(output),
+                    "warnings": [] if drilled else [f"drill program unavailable: {drill_message}"],
+                }
+            raise
     logs.append(f"Plotted fabrication output for {label}")
     return {
         "present": True,
