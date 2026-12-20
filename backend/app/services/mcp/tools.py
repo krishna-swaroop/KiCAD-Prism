@@ -78,10 +78,47 @@ def _net_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     )
 
 
+#: A tool result's text block is cut past 20 kB (``invoke.MAX_TEXT_BYTES``), and a
+#: model reads the text. A list tool's default page is sized to its real per-item
+#: bytes so that page fits, ``nextCursor`` included; ``tests/test_mcp_efficiency.py``
+#: checks it. The routes page only when asked, so the default lives here.
+DEFAULT_BOM_LINES = 25
+DEFAULT_COMMENTS = 10
+DEFAULT_CATALOG_HITS = 5
+#: The most BOM lines one page may hold; a ``prism://`` BOM resource asks for this many.
+MAX_BOM_LINES = 1000
+#: The longest reference or net name one batch item may be (the single-item routes set no limit).
+MAX_BATCH_ITEM = 256
+
+
 def _bom_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return {"project_id": arguments["project_id"]}, {
         "commit": arguments.get("revision"),
         "assembly": arguments.get("assembly"),
+        "limit": arguments.get("limit", DEFAULT_BOM_LINES),
+        "cursor": arguments.get("cursor"),
+    }
+
+
+def _comments_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"project_id": arguments["project_id"]}, {
+        "status": arguments.get("status"),
+        "limit": arguments.get("limit", DEFAULT_COMMENTS),
+        "cursor": arguments.get("cursor"),
+    }
+
+
+def _components_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"project_id": arguments["project_id"]}, {
+        "references": arguments["references"],
+        "revision": arguments.get("revision"),
+    }
+
+
+def _nets_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"project_id": arguments["project_id"]}, {
+        "names": arguments["nets"],
+        "revision": arguments.get("revision"),
     }
 
 
@@ -93,7 +130,11 @@ def _comparison_review_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], 
 
 
 def _search_catalog_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    return {}, {"q": arguments["query"], "page_size": arguments.get("limit")}
+    return {}, {
+        "q": arguments["query"],
+        "page_size": arguments.get("limit", DEFAULT_CATALOG_HITS),
+        "page": arguments.get("page"),
+    }
 
 
 register(
@@ -229,6 +270,66 @@ register(
 
 register(
     Tool(
+        name="get_components",
+        title="Get several components",
+        description=(
+            "Up to 100 components at a revision in one call: the same component records get_component "
+            "returns, without its viewer link, in the order asked; references the revision has no "
+            "component for come back in missing. A large batch is cut in the text, so ask for "
+            "fewer when it matters. Results are pinned to the revision named in revision."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "references": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "Reference designators, for example R1.",
+                },
+                "revision": _REVISION,
+            },
+            ("project_id", "references"),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/components"),
+        args=_components_args,
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_nets",
+        title="Get several nets",
+        description=(
+            "Up to 100 nets at a revision in one call: the same net records get_net returns, without "
+            "its viewer link, in the order asked; names the revision has no net for come back in "
+            "missing. A large batch is cut in the text, so ask for fewer when it matters. Results "
+            "are pinned to the revision named in revision."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "nets": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "Net names.",
+                },
+                "revision": _REVISION,
+            },
+            ("project_id", "nets"),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/nets"),
+        args=_nets_args,
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="get_neighborhood",
         title="Get a part's circuit neighbourhood",
         description=(
@@ -274,7 +375,9 @@ register(
         title="Get the BOM",
         description=(
             "The engineering BOM of a revision, grouped exactly as the UI groups it, with "
-            "the assembly filter. Results are pinned to the revision named in revision."
+            "the assembly filter. Results are pinned to the revision named in revision. Lines "
+            "come 25 to a page unless limit says otherwise; while nextCursor is set, pass it "
+            "back as cursor for the next page."
         ),
         input_schema=_object(
             {
@@ -285,6 +388,8 @@ register(
                     "enum": ["all", "assembly"],
                     "description": "Every line, or only parts placed in the assembly.",
                 },
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_BOM_LINES, "description": "Lines in this page."},
+                "cursor": {"type": "string", "description": "The previous page's nextCursor."},
             },
             ("project_id",),
         ),
@@ -344,7 +449,9 @@ register(
         title="List comments",
         description=(
             "A project's comment threads with anchors, replies and capabilities. Filter "
-            "with status; resolving or reopening stays a human action in Prism."
+            "with status; resolving or reopening stays a human action in Prism. Threads "
+            "come 10 to a page unless limit says otherwise; while nextCursor is set, pass it "
+            "back as cursor for the next page."
         ),
         input_schema=_object(
             {
@@ -354,11 +461,13 @@ register(
                     "enum": ["OPEN", "RESOLVED", "open", "resolved"],
                     "description": "Only threads in this state.",
                 },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Threads in this page."},
+                "cursor": {"type": "string", "description": "The previous page's nextCursor."},
             },
             ("project_id",),
         ),
         route=("get", "/api/v1/projects/{project_id}/comments"),
-        args=lambda arguments: ({"project_id": arguments["project_id"]}, {}),
+        args=_comments_args,
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
@@ -369,12 +478,15 @@ register(
         title="Search the catalog",
         description=(
             "Search the component catalog by part number, manufacturer or description. "
-            "Returns catalog components, not project placements."
+            "Returns catalog components, not project placements, 5 to a page unless limit says "
+            "otherwise. The result's total counts every match and pages the pages; while page is "
+            "below pages, ask again with page + 1."
         ),
         input_schema=_object(
             {
                 "query": {"type": "string", "description": "Text to search for."},
                 "limit": _LIMIT,
+                "page": {"type": "integer", "minimum": 1, "description": "The page to read, from 1."},
             },
             ("query",),
         ),
@@ -522,20 +634,6 @@ def _cited(arguments: dict[str, Any], result: dict[str, Any]) -> tuple[dict[str,
 def _revision_commit(structured: dict[str, Any]) -> str | None:
     revision = structured.get("revision") or {}
     return _full_sha(revision.get("commit") if isinstance(revision, dict) else None)
-
-
-@presenter("list_comments")
-def _present_comments(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    """Keep only the threads in the requested status; the route returns every one."""
-
-    structured = result.get("structuredContent")
-    wanted = str(arguments.get("status") or "").upper()
-    comments = structured.get("comments") if isinstance(structured, dict) else None
-    if wanted and isinstance(comments, list):
-        structured["comments"] = [
-            comment for comment in comments if str(comment.get("status") or "").upper() == wanted
-        ]
-    return result
 
 
 @presenter("get_component")

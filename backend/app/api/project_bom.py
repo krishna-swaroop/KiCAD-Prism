@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
 from app.api._helpers import PINNED_CACHE_CONTROL, etag_matches, get_project_for_role_or_404
+from app.api.pagination import MAX_LIMIT, page_key, paged
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import semantic_index_bundle
@@ -52,6 +53,10 @@ class BomOut(BaseModel):
     designKey: str
     columns: list[str]
     lines: list[BomLineOut]
+    #: Every line of the revision at this assembly filter, whatever page ``lines`` is.
+    totalLines: Optional[int] = None
+    #: With ``limit``: send it back as ``cursor`` for the next page; null on the last one.
+    nextCursor: Optional[str] = None
 
 
 def _read_index(path: Path) -> dict[str, Any]:
@@ -77,8 +82,8 @@ def _store_bom(design_key: str, generator_digest: str, assembly: str, bom: dict[
             _BOM_CACHE.popitem(last=False)
 
 
-def _bom_etag(design_key: str, generator_digest: str, resolved_commit: str, assembly: str) -> str:
-    material = f"{design_key}:{generator_digest}:{resolved_commit}:{assembly}"
+def _bom_etag(design_key: str, generator_digest: str, resolved_commit: str, assembly: str, page: str = "") -> str:
+    material = f"{design_key}:{generator_digest}:{resolved_commit}:{assembly}" + (f":{page}" if page else "")
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
     return f'"bom-{digest}"'
 
@@ -95,9 +100,13 @@ async def get_project_bom(
     response: Response,
     commit: Optional[str] = Query(default=None),
     assembly: Literal["all", "assembly"] = Query(default="all"),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),
+    cursor: Optional[str] = Query(default=None, max_length=512),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
+    """The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and are opt-in."""
     requested_commit = commit
+    page = page_key(limit, cursor)
     cache_control = (
         PINNED_CACHE_CONTROL
         if design_revision.is_full_sha(requested_commit)
@@ -115,19 +124,22 @@ async def get_project_bom(
             )
         design_key = str(read.opened.revision_key)
         generator_digest = str(getattr(read.opened, "generator_digest", "") or "")
-        etag = _bom_etag(design_key, generator_digest, resolved_commit, assembly)
+        etag = _bom_etag(design_key, generator_digest, resolved_commit, assembly, page)
         extra_headers = read.response_headers()
         if etag_matches(request, etag):
             return etag, None, extra_headers
-        cached = _cached_bom(design_key, generator_digest, assembly)
-        if cached is not None:
-            return etag, BomOut(commit=resolved_commit, designKey=design_key, **cached), extra_headers
-        artifact = semantic_index_bundle.artifact(read)
-        path, _key = artifact
-        index = _read_index(path)
-        bom = build_bom(index.get("components") or [], assembly)
-        _store_bom(design_key, generator_digest, assembly, bom)
-        return etag, BomOut(commit=resolved_commit, designKey=design_key, **bom), extra_headers
+        bom = _cached_bom(design_key, generator_digest, assembly)
+        if bom is None:
+            path, _key = semantic_index_bundle.artifact(read)
+            bom = build_bom(_read_index(path).get("components") or [], assembly)
+            _store_bom(design_key, generator_digest, assembly, bom)
+        if not page:
+            return etag, BomOut(commit=resolved_commit, designKey=design_key, **bom), extra_headers
+        lines, next_cursor = paged(
+            bom["lines"], limit=limit, cursor=cursor, scope=f"bom:{design_key}:{assembly}"
+        )
+        shown = {**bom, "lines": lines, "totalLines": len(bom["lines"]), "nextCursor": next_cursor}
+        return etag, BomOut(commit=resolved_commit, designKey=design_key, **shown), extra_headers
 
     with caller_errors((ValueError, 400), (RuntimeError, 503)):
         etag, payload, extra_headers = await asyncio.to_thread(_load)

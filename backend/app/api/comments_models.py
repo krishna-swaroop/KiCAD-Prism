@@ -184,11 +184,19 @@ class CommentsMetaView(_CommentModel):
 
 
 class CommentsListing(_CommentModel):
-    """A snapshot listing (canvas or one comparison pair)."""
+    """A snapshot listing (canvas or one comparison pair).
+
+    ``cursor`` is the change-feed position the listing is current to, an integer
+    for the change feed; ``nextCursor`` is the page token for the next page of
+    ``comments`` (send it back as the ``cursor`` query), so the two are unrelated.
+    """
 
     meta: CommentsMetaView
     comments: List[CommentView]
+    #: The change-feed position this listing is current to (not a page cursor).
     cursor: int
+    #: With ``limit``: send it back as ``cursor`` for the next page; absent on the last one.
+    nextCursor: Optional[str] = None
 
 
 class CommentThreadView(_CommentModel):

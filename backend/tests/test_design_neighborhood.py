@@ -685,14 +685,14 @@ class HttpAndMcpTests(_RouteBase):
         self.assertNotIn("{", block["text"])
         self.assertIn("rev: " + COMMIT, lines)
 
-    def test_a_compact_tool_advertises_no_output_schema_and_others_keep_theirs(self) -> None:
-        from app.main import app
+    def test_a_compact_tool_is_flagged_and_no_tool_advertises_an_output_schema(self) -> None:
         from app.services.mcp import registry
 
-        compact = registry.tool_definition(registry.tool_named("get_neighborhood"), app)
+        compact = registry.tool_definition(registry.tool_named("get_neighborhood"))
         self.assertNotIn("outputSchema", compact)
         self.assertTrue(compact["annotations"]["readOnlyHint"])
-        self.assertIn("outputSchema", registry.tool_definition(registry.tool_named("get_net"), app))
+        self.assertNotIn("outputSchema", registry.tool_definition(registry.tool_named("get_net")))
+        self.assertTrue(registry.tool_named("get_neighborhood").compact)
         self.assertFalse(registry.tool_named("get_net").compact)
 
     def test_an_unknown_reference_is_a_one_line_error(self) -> None:

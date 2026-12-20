@@ -884,9 +884,19 @@
     "path": "/api/v1/projects/{project_id}/design/components/{ref}",
     "typed": true
   },
+  "get_design_components": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/components",
+    "typed": true
+  },
   "get_design_net": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design/nets/{name}",
+    "typed": true
+  },
+  "get_design_nets": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/nets",
     "typed": true
   },
   "get_doc_file_content": {

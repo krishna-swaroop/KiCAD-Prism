@@ -40,7 +40,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.api.mcp_base_url import base_url as _base_url
-from app.core import policy
+from app.core import internal_caller, policy
 from app.core.config import settings
 from app.core.links import parse_resource_uri
 from app.core.security import AuthenticatedUser, get_current_user
@@ -576,7 +576,11 @@ async def _read_resource(
         return _rpc_error(request_id, -32602, f"not a Prism resource URI: {uri}")
 
     if ref.kind == "bom":
-        tool_name, arguments = "get_bom", {"project_id": ref.project_id, "revision": ref.commit}
+        tool_name, arguments = "get_bom", {
+            "project_id": ref.project_id,
+            "revision": ref.commit,
+            "limit": _tools.MAX_BOM_LINES,
+        }
     elif ref.kind == "component":
         if not ref.key:
             return _rpc_error(request_id, -32602, "a component URI needs a reference designator")
@@ -645,7 +649,7 @@ async def _handle(
     if method == "tools/list":
         state = await asyncio.to_thread(governance.current)
         return _rpc_result(
-            request_id, {"tools": governance.visible_definitions(request.app, state)}
+            request_id, {"tools": governance.visible_definitions(state, user)}
         )
 
     if method == "tools/call":
@@ -740,7 +744,10 @@ async def mcp_post(request: Request) -> Response:
     if "id" not in payload:
         return Response(status_code=202)
 
-    return await _handle(request, payload, authorization, user)
+    # Resolved once, here: the routes the tools call in-process take this caller
+    # instead of resolving the same bearer again (``app.core.internal_caller``).
+    with internal_caller.trusting(user, authorization):
+        return await _handle(request, payload, authorization, user)
 
 
 @router.get("/mcp", include_in_schema=False)
