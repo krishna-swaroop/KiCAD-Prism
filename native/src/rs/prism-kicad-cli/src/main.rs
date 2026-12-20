@@ -19,6 +19,7 @@ mod cmd_build;
 mod cmd_bundle;
 mod cmd_compare;
 mod cmd_fabrication;
+mod cmd_placement;
 mod cmd_revision_key;
 mod cmd_vendor;
 mod git;
@@ -172,7 +173,10 @@ fn dispatch(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
         | Command::Help
         | Command::Compare
         | Command::FabricationCompare
-        | Command::FabricationView => Err(Failure::internal("not a dispatched command")),
+        | Command::FabricationView
+        | Command::PlacementHashMmh3
+        | Command::PlacementEmbedModel
+        | Command::PlacementMaterializeBatch => Err(Failure::internal("not a dispatched command")),
     }
 }
 
@@ -221,6 +225,12 @@ fn run(argv: &[String], started: Instant) -> u8 {
                 Err(failure) => fail(&failure, &stderr, stage),
             }
         }
+        Command::PlacementHashMmh3
+        | Command::PlacementEmbedModel
+        | Command::PlacementMaterializeBatch => match cmd_placement::run(&args, &stderr) {
+            Ok(exit) => exit,
+            Err(failure) => fail(&failure, &stderr, stage),
+        },
         _ => match dispatch(&args, &stderr) {
             Ok((document, exit)) => emit(&document, exit, &stderr, stage),
             Err(failure) => fail(&failure, &stderr, stage),

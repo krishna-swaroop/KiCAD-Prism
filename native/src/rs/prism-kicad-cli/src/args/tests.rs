@@ -207,3 +207,28 @@ fn parses_fabrication_commands() {
     assert_eq!(code("fabrication view"), "usage");
     assert_eq!(code("fabrication view --in pkg extra"), "usage");
 }
+
+#[test]
+fn parses_placement_commands() {
+    let hash = args("placement hash-mmh3 --in model.step --limit timeout-ms=5000").unwrap();
+    assert_eq!(hash.command, Command::PlacementHashMmh3);
+    assert_eq!(hash.option("in"), Some("model.step"));
+    let embed = args("placement embed-model --request req.json -o form.txt").unwrap();
+    assert_eq!(embed.command, Command::PlacementEmbedModel);
+    assert_eq!(embed.option("request"), Some("req.json"));
+    assert_eq!(embed.option("output"), Some("form.txt"));
+    let batch = args("placement materialize-batch --request manifest.json --threads 4").unwrap();
+    assert_eq!(batch.command, Command::PlacementMaterializeBatch);
+    assert_eq!(batch.threads, 4);
+
+    let code = |line: &str| args(line).unwrap_err().finding.code;
+    assert_eq!(code("placement"), "unknown-command");
+    assert_eq!(code("placement bogus"), "unknown-command");
+    assert_eq!(code("placement hash-mmh3"), "usage");
+    assert_eq!(code("placement hash-mmh3 --in a extra"), "usage");
+    assert_eq!(code("placement embed-model"), "usage");
+    assert_eq!(
+        code("placement materialize-batch --request a extra"),
+        "usage"
+    );
+}
