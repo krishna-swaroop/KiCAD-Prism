@@ -22,6 +22,8 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.links import resource_uri, view_url
+from app.services.design_query import neighborhood_text
+from app.services.mcp import invoke
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, Tool, presenter, register
 from app.services.mcp.schema import object_schema as _object
 
@@ -65,7 +67,7 @@ def _find_in_design_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dic
 def _component_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return (
         {"project_id": arguments["project_id"], "ref": arguments["reference"]},
-        {"revision": arguments.get("revision")},
+        {"revision": arguments.get("revision"), "id": arguments.get("id")},
     )
 
 
@@ -228,7 +230,12 @@ register(
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U1."},
+                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U1, or REF[id] as results print a duplicated reference."},
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Tells apart parts that share a reference: the id after it in REF[id] (footprint UUID, occurrence id or component id).",
+                },
                 "revision": _REVISION,
             },
             ("project_id", "reference"),
@@ -317,6 +324,47 @@ register(
         ),
         route=("get", "/api/v1/projects/{project_id}/design/nets"),
         args=_nets_args,
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_neighborhood",
+        title="Get a part's circuit neighbourhood",
+        description=(
+            "The blast radius of one part at a revision: the parts within depth hops, the nets they "
+            "touch with pins, which nets are internal and which reach outside (boundary ports), "
+            "and unconnected pins. A net with a power_in or power_out pin is a power net: listed as "
+            "the part's power connections and not walked unless exclude_power_nets is false. A rail "
+            "with no power pin on it (GND on a board of passives and connectors) is walked as a "
+            "signal net. Columns: d = hops from the part, b = 1 when the net reaches parts outside; "
+            "+N = N more cut from a cell or section. get_net or get_component give the detail the "
+            "caps cut. Results are pinned to the revision named in revision."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U3, or REF[id] for a duplicated reference."},
+                "depth": {"type": "integer", "enum": [1, 2], "description": "Hops from the part (default 1)."},
+                "exclude_power_nets": {
+                    "type": "boolean",
+                    "description": "Do not walk power nets (default true).",
+                },
+                "revision": _REVISION,
+            },
+            ("project_id", "reference"),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood"),
+        compact=True,
+        args=lambda arguments: (
+            {"project_id": arguments["project_id"], "ref": arguments["reference"]},
+            {
+                "depth": arguments.get("depth"),
+                "exclude_power_nets": arguments.get("exclude_power_nets"),
+                "revision": arguments.get("revision"),
+            },
+        ),
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
@@ -625,6 +673,24 @@ def _present_search(arguments: dict[str, Any], result: dict[str, Any]) -> dict[s
     if found and commit:
         _cite_search_hits(found[0], found[1], commit)
     return result
+
+
+@presenter("get_neighborhood")
+def _present_neighborhood(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """One compact text block and no ``structuredContent`` (``neighborhood_text``)."""
+
+    structured = result.get("structuredContent")
+    if result.get("isError"):
+        return result  # refusals are shaped by /mcp (a compact tool's errors are one line)
+    if not isinstance(structured, dict) or not isinstance(structured.get("neighborhood"), dict):
+        return result
+    commit = _revision_commit(structured)
+    text = neighborhood_text.render(structured["neighborhood"], commit)
+    return {
+        "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
+        "isError": False,
+        "_meta": result.get("_meta") or dict(invoke.UNTRUSTED_META),
+    }
 
 
 @presenter("get_bom")

@@ -1,6 +1,7 @@
 """Design-query routes of /api/projects (ADR scripting-and-mcp §3.3, §3.8).
 
-Three reads over a revision's semantic index: search, one component, one net.
+Four reads over a revision's semantic index: search, one component, one net, and a
+component's circuit neighbourhood.
 Every answer names the resolved ``commit`` and the bundle's ``designKey``, so a
 caller can reproduce and cite it. The revision defaults to the checkout's
 ``HEAD``; a full commit id is immutable and is served with the pinned cache
@@ -23,6 +24,7 @@ from app.api._helpers import PINNED_CACHE_CONTROL, get_project_for_role_or_404
 from app.core.errors import BadRequest, NotFound
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services.design_query import index as design_index
+from app.services.design_query import neighborhood as design_neighborhood
 from app.services.design_query import revision as design_revision
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
@@ -106,6 +108,85 @@ class DesignNetOut(BaseModel):
     net: DesignNet
 
 
+class DesignNeighborPart(BaseModel):
+    reference: str
+    value: str = ""
+    footprint: str = ""
+    distance: int = Field(description="Hops from the start part (0 is the start part).")
+    id: Optional[str] = Field(
+        default=None,
+        description="Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
+    )
+    sheet: Optional[str] = Field(default=None, description="The start part's sheet instance path (names form); not set on other parts.")
+
+
+class DesignNeighborPin(BaseModel):
+    reference: str
+    id: Optional[str] = Field(default=None, description="Set only when the reference is not unique: the part's id, as in the parts rows.")
+    pin: str
+    pinName: str = ""
+    pinType: Optional[str] = None
+
+
+class DesignNeighborNet(BaseModel):
+    name: str
+    netClass: str = ""
+    distance: int = Field(description="Hops from the start part to the nearest part on the net (0: the start part is on it).")
+    power: bool = Field(description="True when a pin on the net is power_in or power_out.")
+    boundary: bool = Field(description="True when the net reaches parts outside the neighbourhood; false is internal.")
+    pinCount: int = Field(description="Pins on the net that belong to parts inside the neighbourhood.")
+    pins: List[DesignNeighborPin] = Field(default_factory=list)
+
+
+class DesignBoundaryPort(BaseModel):
+    net: str
+    distance: int
+    outsidePartCount: int
+    outsidePinCount: int
+    outsideParts: List[str] = Field(default_factory=list, description="One entry per component: REF, or REF[id] when the reference is not unique.")
+
+
+class DesignPowerConnection(BaseModel):
+    net: str
+    netClass: str = ""
+    pinTypes: List[str] = Field(description="The power pin types (POWER_IN, POWER_OUT) found on the net.")
+    pinCount: int = Field(description="The start part's pins on the net; pins lists the first few.")
+    pins: List[DesignNeighborPin] = Field(default_factory=list, description="The start part's pins on the net.")
+
+
+class DesignFloatingPin(BaseModel):
+    reference: str
+    id: Optional[str] = None
+    pin: str
+    net: str
+
+
+class DesignNeighborTotals(BaseModel):
+    parts: int
+    nets: int = Field(description="Nets with two or more pins, power nets excluded unless walked.")
+    boundaryNets: int
+    floatingPins: int
+    powerNets: int
+
+
+class DesignNeighborhood(BaseModel):
+    start: DesignNeighborPart
+    depth: int
+    excludePowerNets: bool
+    parts: List[DesignNeighborPart]
+    nets: List[DesignNeighborNet]
+    boundaryPorts: List[DesignBoundaryPort]
+    floatingPins: List[DesignFloatingPin] = Field(description="Single-pin nets (unconnected pins) of parts inside, apart from nets.")
+    powerConnections: List[DesignPowerConnection]
+    totals: DesignNeighborTotals
+    truncated: bool = Field(description="True when parts, nets, pins or outside parts were cut to bound the answer; totals are untruncated.")
+
+
+class DesignNeighborhoodOut(BaseModel):
+    revision: DesignRevisionOut
+    neighborhood: DesignNeighborhood
+
+
 class DesignComponentsOut(BaseModel):
     revision: DesignRevisionOut
     #: The components found, in the order asked.
@@ -182,6 +263,7 @@ async def get_design_component(
     response: Response,
     ref: str,
     revision: Optional[str] = Query(default=None),
+    id: Optional[str] = Query(default=None, description="Tells apart parts that share a reference: a footprint UUID, occurrence id or component id. ref may also be written REF[id]."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """One component's fields, footprint, sheet, assembly state and pins."""
@@ -189,11 +271,44 @@ async def get_design_component(
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
-    found = await asyncio.to_thread(design_index.component, index, ref)
+    found = await asyncio.to_thread(design_index.component, index, ref, id)
     if found is None:
         raise NotFound("Component not found", code="component-not-found")
     response.headers["Cache-Control"] = _cache_control(revision)
     return {"revision": _revision(commit, design_key), "component": found}
+
+
+@router.get("/{project_id}/design/components/{ref}/neighborhood", response_model=DesignNeighborhoodOut)
+async def get_design_neighborhood(
+    project_id: str,
+    response: Response,
+    ref: str,
+    depth: int = Query(default=1, ge=1, le=design_neighborhood.MAX_DEPTH),
+    exclude_power_nets: bool = Query(default=True),
+    revision: Optional[str] = Query(default=None),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """The nets a part touches and the parts reachable through them within ``depth`` hops.
+
+    Power nets (a ``power_in``/``power_out`` pin on the net) are listed as the
+    part's power connections and, by default, not walked; with
+    ``exclude_power_nets=false`` they are ordinary rows of ``nets`` and
+    ``powerConnections`` is empty. A rail with no power pin on it is walked as a
+    signal net. Single-pin nets are ``floatingPins``, not ``nets``. Output is
+    capped; ``truncated`` says when it was, ``totals`` are the full counts.
+    """
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    commit = await _resolve(project, revision)
+    index, design_key = await asyncio.to_thread(design_index.load, project, commit)
+    try:
+        found = await asyncio.to_thread(
+            design_neighborhood.neighborhood, index, ref, depth, exclude_power_nets
+        )
+    except design_neighborhood.ReferenceNotFound as error:
+        raise NotFound("Component not found", code="component-not-found") from error
+    response.headers["Cache-Control"] = _cache_control(revision)
+    return {"revision": _revision(commit, design_key), "neighborhood": found}
 
 
 @router.get("/{project_id}/design/nets", response_model=DesignNetsOut)

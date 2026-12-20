@@ -68,6 +68,7 @@ TOOL_ORDER = [
     "get_net",
     "get_components",
     "get_nets",
+    "get_neighborhood",
     "get_bom",
     "get_comparison_review",
     "get_job",

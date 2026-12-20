@@ -1983,6 +1983,14 @@ class DesignAssemblyOut(TypedDict, total=False):
     excludeFromSim: bool | None
 
 
+class DesignBoundaryPort(TypedDict, total=False):
+    distance: int
+    net: str
+    outsidePartCount: int
+    outsideParts: list[str]
+    outsidePinCount: int
+
+
 class DesignBundleStatus(TypedDict, total=True):
     """The bundle counts, alias count, stored size and the incomplete list."""
     aliases: int
@@ -2071,6 +2079,66 @@ class DesignComponentsOut(TypedDict, total=False):
     revision: DesignRevisionOut
 
 
+class DesignFloatingPin(TypedDict, total=False):
+    id: str | None
+    net: str
+    pin: str
+    reference: str
+
+
+class DesignNeighborNet(TypedDict, total=False):
+    boundary: bool
+    distance: int
+    name: str
+    netClass: str
+    pinCount: int
+    pins: list[DesignNeighborPin]
+    power: bool
+
+
+class DesignNeighborPart(TypedDict, total=False):
+    distance: int
+    footprint: str
+    id: str | None
+    reference: str
+    sheet: str | None
+    value: str
+
+
+class DesignNeighborPin(TypedDict, total=False):
+    id: str | None
+    pin: str
+    pinName: str
+    pinType: str | None
+    reference: str
+
+
+class DesignNeighborTotals(TypedDict, total=True):
+    boundaryNets: int
+    floatingPins: int
+    nets: int
+    parts: int
+    powerNets: int
+
+
+class DesignNeighborhood(TypedDict, total=True):
+    boundaryPorts: list[DesignBoundaryPort]
+    depth: int
+    excludePowerNets: bool
+    floatingPins: list[DesignFloatingPin]
+    nets: list[DesignNeighborNet]
+    parts: list[DesignNeighborPart]
+    powerConnections: list[DesignPowerConnection]
+    start: DesignNeighborPart
+    totals: DesignNeighborTotals
+    truncated: bool
+
+
+class DesignNeighborhoodOut(TypedDict, total=True):
+    neighborhood: DesignNeighborhood
+    revision: DesignRevisionOut
+
+
 class DesignNet(TypedDict, total=False):
     aliases: list[str]
     components: list[str]
@@ -2102,6 +2170,14 @@ class DesignPinOut(TypedDict, total=False):
     netUid: str | None
     pin: str
     pinName: str
+
+
+class DesignPowerConnection(TypedDict, total=False):
+    net: str
+    netClass: str
+    pinCount: int
+    pinTypes: list[str]
+    pins: list[DesignNeighborPin]
 
 
 class DesignRevisionOut(TypedDict, total=False):
@@ -9318,13 +9394,13 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
-    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None) -> DesignComponentOut:
+    def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None, id: str | None = None) -> DesignComponentOut:
         """Get Design Component"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/design/components/{ref}",
             path_params={"project_id": project_id, "ref": ref},
-            query={"revision": revision},
+            query={"revision": revision, "id": id},
         )
 
     def get_design_components(self, project_id: str, *, references: list[str], revision: str | None = None) -> DesignComponentsOut:
@@ -9334,6 +9410,15 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/components",
             path_params={"project_id": project_id},
             query={"references": references, "revision": revision},
+        )
+
+    def get_design_neighborhood(self, project_id: str, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, revision: str | None = None) -> DesignNeighborhoodOut:
+        """Get Design Neighborhood"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood",
+            path_params={"project_id": project_id, "ref": ref},
+            query={"depth": depth, "exclude_power_nets": exclude_power_nets, "revision": revision},
         )
 
     def get_design_net(self, project_id: str, name: str, *, revision: str | None = None) -> DesignNetOut:

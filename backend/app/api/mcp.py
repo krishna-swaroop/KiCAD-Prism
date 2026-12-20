@@ -476,6 +476,19 @@ def _resource_templates() -> dict[str, Any]:
     }
 
 
+def compact_error_result(result: dict[str, Any]) -> dict[str, Any]:
+    """A refused compact tool reads ``error: <code> <detail>``; the error object stays for the audit."""
+
+    structured = result.get("structuredContent")
+    error = structured.get("error") if isinstance(structured, dict) else None
+    if isinstance(error, dict):
+        code = error.get("code") or f"http-{error.get('status')}"
+        detail = error.get("detail") if isinstance(error.get("detail"), str) else ""
+        text = f"{invoke.DATA_PREFIX}\nerror: {code} {detail}".rstrip()
+        result = {**result, "content": [{"type": "text", "text": text}]}
+    return result
+
+
 async def _execute_tool(
     request: Request,
     *,
@@ -512,6 +525,7 @@ async def _execute_tool(
             duration_ms=max(0, int((time.monotonic() - started) * 1000)),
         )
 
+    audited: Any = None
     refused = governance.refusal(state, tool.name, project_id)
     if refused is not None:
         result = refused
@@ -529,11 +543,14 @@ async def _execute_tool(
         except invoke.HandoffRequired:
             await record("refused", "handoff", None)
             raise
+        audited = result.get("structuredContent")  # a compact tool's presenter drops it
         result = registry.present(tool, arguments, result)
         if not result.get("isError"):
             governance.filter_search_projects(state, result)
 
-    structured = result.get("structuredContent")
+    if tool.compact and result.get("isError"):
+        result = compact_error_result(result)
+    structured = result.get("structuredContent") or audited
     error = structured.get("error") if isinstance(structured, dict) else None
     code = error.get("code") if isinstance(error, dict) else None
     outcome = "refused" if refused is not None else (

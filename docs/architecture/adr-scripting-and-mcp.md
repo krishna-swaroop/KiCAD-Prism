@@ -126,7 +126,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
   The registry is a plain module API, published early so the supply module can register its tools against it. Supply's `POST /api/supply/mcp` is replaced, not kept beside it.
 - **Task-level tools, not one per route.** About 25 tools that match real workflows. Scripts use the SDK for everything else. The v5.1 read set:
   - `search_projects`, `get_project`, `list_revisions`;
-  - `find_in_design`, `get_component`, `get_net`, `get_components`, `get_nets`, `get_bom`;
+  - `find_in_design`, `get_component`, `get_net`, `get_components`, `get_nets`, `get_neighborhood`, `get_bom`;
   - `compare_revisions`, `get_changes`;
   - `list_comments`;
   - `search_catalog`, `get_catalog_component`;

@@ -119,6 +119,10 @@ class Tool:
     action: str | None = None
     #: Result shaping after invocation (filters, citation links); see ``presenter``.
     present: Presenter | None = None
+    #: A compact tool answers with one text block: its ``present`` hook drops
+    #: ``structuredContent`` and ``tools/list`` advertises no ``outputSchema``.
+    #: Opt-in per tool (the MCP token-diet conventions); the default is unchanged.
+    compact: bool = False
 
     @property
     def group(self) -> str:
