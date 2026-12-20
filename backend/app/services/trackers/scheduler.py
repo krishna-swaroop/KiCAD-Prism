@@ -17,7 +17,6 @@ from typing import Any, Callable, Iterator, Optional
 
 from app.services.job_kinds import TRACKER_RESOURCE, resource_capacities
 from app.services.job_service import jobs as default_jobs
-from app.services.trackers.op_store import LIVE_STATES
 from app.services.trackers._shared import qual_checked as _qual
 
 DISPATCH_KIND = "tracker_dispatch"
@@ -111,9 +110,9 @@ def sweep_interval_seconds(conn: Any, connector_id: str, container_id: str) -> i
         JOIN tracked_threads t ON t.id = o.tracked_thread_id
         WHERE t.connector_id = %s
           AND t.remote_container_id = %s
-          AND o.state = ANY(%s)
+          AND o.state IN ('pending', 'sent', 'recovering', 'quarantine')
         """,
-        (connector_id, container_id, list(LIVE_STATES)),
+        (connector_id, container_id),
     ).fetchone()
     if pending and int(pending["n"] or 0) > 0:
         return SWEEP_WHILE_ACTIVE_SECONDS
@@ -245,10 +244,9 @@ def _due_dispatch_destinations(conn: Any, comments_schema: str, workspace_schema
         FROM {_qual(comments_schema, 'sync_ops')} o
         JOIN {_qual(comments_schema, 'tracked_threads')} t ON t.id = o.tracked_thread_id
         LEFT JOIN {_qual(workspace_schema, 'tracker_connectors')} c ON c.id = t.connector_id
-        WHERE o.state = ANY(%s)
+        WHERE o.state IN ('pending', 'sent', 'recovering', 'quarantine')
           AND o.next_attempt_at <= NOW()
-        """,
-        (list(LIVE_STATES),),
+        """
     ).fetchall()
     return [
         (str(row["connector_id"]), str(row["remote_container_id"]), bool(row["paused"]))

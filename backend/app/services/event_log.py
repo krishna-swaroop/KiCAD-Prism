@@ -18,6 +18,7 @@ writers wait for it.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -40,8 +41,10 @@ EVENT_KINDS: tuple[str, ...] = (
     "release.approved",
 )
 
-#: The channel the live socket listens on. Payload: the event id as text.
+#: The channel the live socket listens on. Payload: JSON with id/topic/projectId
+#: (falling back to the event id as text if oversized; empty/legacy payloads wake all).
 CHANNEL = "prism_events"
+_MAX_NOTIFY_BYTES = 7500
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +122,13 @@ def _insert(conn: Any, kind: str, project_id: str | None, topic: str, payload: d
         """,
         (event_id, kind, project_id, topic, Jsonb(payload), request_context.request_id()),
     )
-    conn.execute("SELECT pg_notify(%s, %s)", (CHANNEL, str(event_id)))
+    notify_payload = json.dumps(
+        {"id": event_id, "topic": topic, "projectId": project_id},
+        separators=(",", ":"),
+    )
+    if len(notify_payload.encode("utf-8")) > _MAX_NOTIFY_BYTES:
+        notify_payload = str(event_id)
+    conn.execute("SELECT pg_notify(%s, %s)", (CHANNEL, notify_payload))
     return event_id
 
 
