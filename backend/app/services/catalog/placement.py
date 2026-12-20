@@ -19,6 +19,8 @@ from app.core.config import settings
 from app.core.errors import NotFound
 from app.services.catalog.asset_types import AUXILIARY_ASSET_TYPES
 from app.services.catalog.component_read_models import CatalogComponentReadModels
+from app.services.catalog.metadata_descriptors import SYMBOL_METADATA_LABEL_TO_KEY
+from app.services.catalog.normalization import json_loads
 from app.services.catalog.placement_payloads import materialize_asset
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.signed_urls import CatalogAssetUrlSigner
@@ -245,8 +247,9 @@ class CatalogPlacement:
         asset = dict(row)
         if not Path(str(asset["canonical_path"])).is_file():
             raise_if_asset_purged(conn, asset_id)
+        asset_type = str(asset["asset_type"])
         effective_revision_id = revision_id
-        if not effective_revision_id:
+        if not effective_revision_id and asset_type in {"symbol", "footprint"}:
             link = conn.execute(
                 "SELECT revision_id FROM revision_assets WHERE asset_id = %s ORDER BY updated_at DESC LIMIT 1",
                 (asset_id,),
@@ -254,17 +257,24 @@ class CatalogPlacement:
             effective_revision_id = str(link["revision_id"]) if link else ""
         if effective_revision_id and representation_id:
             _, assets_for_revision = self.placement_assets(conn, effective_revision_id, representation_id)
-        elif effective_revision_id:
+        elif effective_revision_id and asset_type in {"symbol", "footprint"}:
             assets_for_revision = self._revision_kernel.load_assets_for_revision(conn, effective_revision_id)
         else:
             assets_for_revision = [asset]
         component = None
-        if effective_revision_id:
+        # Only symbol materialization reads component metadata; non-symbol assets
+        # (footprints, 3D models, SPICE) skip component hydration entirely, and
+        # symbol materialization only needs the revision's metadata columns +
+        # catalog stamp ids (no previews, validation runs, or inventory).
+        if asset_type == "symbol" and effective_revision_id:
             revision = self._revision_kernel.revision_row(conn, effective_revision_id)
             if revision:
-                component_row = self._revision_kernel.component_row(conn, str(revision["component_id"]))
-                if component_row:
-                    component = self._read_models.component_payload(conn, component_row, revision)
+                component = {
+                    "id": str(revision["component_id"]),
+                    "revision_id": str(revision["id"]),
+                    **{key: str(revision.get(key) or "") for key in SYMBOL_METADATA_LABEL_TO_KEY.values()},
+                    "extra_fields": json_loads(revision.get("extra_fields"), {}),
+                }
         return materialize_asset(
             asset, assets_for_revision, component, stamp=True, embed_models=settings.REMOTE_PROVIDER_EMBED_3D_MODELS,
             compress=self._compress,

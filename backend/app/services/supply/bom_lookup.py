@@ -329,13 +329,40 @@ def load(
             per_board[part_id] = per_board.get(part_id, 0) + line.quantity
             first_line.setdefault(part_id, line.key)
     settings = supply_settings.load(conn)
+    placed = set(known)
+    # Deduplicate the ``in_library`` call shared by ``_line_findings`` and
+    # ``_library_lines`` by resolving the union of all requested (maker, mpn) pairs once.
+    have_in_library: set[tuple[str, str]] | None = None
+    if in_library is not None:
+        by_key_all = {line.key: line for line in lines}
+        pairs: list[tuple[str, str]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        for part_id, key in first_line.items():
+            if by_key_all[key].prism_id not in placed:
+                pair = (str(summary[part_id]["manufacturer"]), str(summary[part_id]["mpn"]))
+                norm = (pair[0].strip().casefold(), pair[1].strip().casefold())
+                if norm not in seen_pairs:
+                    seen_pairs.add(norm)
+                    pairs.append(pair)
+        for line in lines:
+            if line.prism_id not in placed and match_key(line.mpn):
+                pair = (line.manufacturer, line.mpn)
+                norm = (pair[0].strip().casefold(), pair[1].strip().casefold())
+                if norm not in seen_pairs:
+                    seen_pairs.add(norm)
+                    pairs.append(pair)
+        have_in_library = in_library(pairs) if pairs else set()
     extras: dict[str, list] = {}
-    _line_findings(conn, lines, resolved, summary, first_line, set(known), in_library, settings.assessment, extras)
+    _line_findings(
+        conn, lines, resolved, summary, first_line, placed, in_library, settings.assessment, extras,
+        have_in_library=have_in_library,
+    )
     stores = _stores_of_lines(conn, lines, resolved, known)
     return Loaded(
         lines=list(lines), known=known, resolved=resolved, items=items, offers=offers, summary=summary, per_board=per_board,
         first_line=first_line, by_key={line.key: line for line in lines}, settings=settings, extras=extras,
-        rates=fx.latest(conn), preferred_of=preferences.of_parts(conn, list(per_board)), library=_library_lines(lines, known, in_library),
+        rates=fx.latest(conn), preferred_of=preferences.of_parts(conn, list(per_board)),
+        library=_library_lines(lines, known, in_library, have_in_library=have_in_library),
         alternates={part_id: [other for other in others if other in summary] for part_id, others in alternates.items()},
         stores=stores,
     )
@@ -375,13 +402,14 @@ def _pick(loaded: Loaded, part_id: str, assessed: Mapping[str, Mapping[str, Any]
 
 def _library_lines(
     lines: Sequence[BomLine], known: Mapping[str, tuple[str, str]], in_library: Callable[[Iterable[tuple[str, str]]], set[tuple[str, str]]] | None,
+    *, have_in_library: set[tuple[str, str]] | None = None,
 ) -> frozenset[str] | None:
     """The lines a catalog component has: placed by Prism ID, or naming a component's manufacturer and part number (D12)."""
 
     if in_library is None:
         return None
     loose = [line for line in lines if line.prism_id not in known and match_key(line.mpn)]
-    have = in_library((line.manufacturer, line.mpn) for line in loose)
+    have = have_in_library if have_in_library is not None else in_library((line.manufacturer, line.mpn) for line in loose)
     named = {line.key for line in loose if (line.manufacturer.strip().casefold(), line.mpn.strip().casefold()) in have}
     return frozenset({line.key for line in lines if line.prism_id in known} | named)
 
@@ -522,7 +550,10 @@ def lookup(
     return price(conn, load(conn, lines, identities, in_library), build_quantity, attrition_percent)
 
 
-def _line_findings(conn, lines, resolved, summary, first_line, placed, in_library, settings, extras) -> None:
+def _line_findings(
+    conn, lines, resolved, summary, first_line, placed, in_library, settings, extras,
+    *, have_in_library: set[tuple[str, str]] | None = None,
+) -> None:
     """Add what the way a line names its part says: a missing manufacturer, a part the library does not have."""
 
     by_key = {line.key: line for line in lines}
@@ -530,16 +561,25 @@ def _line_findings(conn, lines, resolved, summary, first_line, placed, in_librar
     for part_id, line in leaders.items():
         if resolved[line.key][2] == "missing":
             extras.setdefault(part_id, []).append(line_checks.manufacturer_missing(settings))
-    for part_id, line in leaders.items():
-        if line.value or line.footprint:
-            listed = parts_view.parameters_of(conn, part_id)
-            for found in (line_checks.parameter_mismatch(line.value, listed, settings), line_checks.package_mismatch(line.footprint, listed, settings)):
-                if found:
-                    extras.setdefault(part_id, []).append(found)
+    # Batch-load parameters once for all parts that carry a value or footprint;
+    # line checks only read keyed distributor parameters, so ``with_facts=False``
+    # skips N per-part facts queries while producing identical findings.
+    checked_parts = [part_id for part_id, line in leaders.items() if line.value or line.footprint]
+    params_by_part = parts_view.parameters_of_parts(conn, checked_parts, with_facts=False) if checked_parts else {}
+    for part_id in checked_parts:
+        line = leaders[part_id]
+        listed = params_by_part.get(part_id, [])
+        for found in (line_checks.parameter_mismatch(line.value, listed, settings), line_checks.package_mismatch(line.footprint, listed, settings)):
+            if found:
+                extras.setdefault(part_id, []).append(found)
     if in_library is None:
         return
     unplaced = {part_id: line for part_id, line in leaders.items() if line.prism_id not in placed}
-    have = in_library((summary[part_id]["manufacturer"], summary[part_id]["mpn"]) for part_id in unplaced)
+    have = (
+        have_in_library
+        if have_in_library is not None
+        else in_library((summary[part_id]["manufacturer"], summary[part_id]["mpn"]) for part_id in unplaced)
+    )
     for part_id in unplaced:
         pair = (str(summary[part_id]["manufacturer"]).strip().casefold(), str(summary[part_id]["mpn"]).strip().casefold())
         if pair not in have:
@@ -699,11 +739,28 @@ def _draws(first_line: Mapping[str, str], results: Mapping[str, Mapping[str, Any
 def _clusters(draws: Mapping[str, Mapping[str, Decimal]]) -> list[list[str]]:
     """The parts that share a source, together; a part that shares nothing is a cluster of its own."""
 
+    by_source: dict[str, list[str]] = {}
+    for part_id, sources in draws.items():
+        for source in sources:
+            by_source.setdefault(source, []).append(part_id)
+
+    visited: set[str] = set()
     clusters: list[list[str]] = []
-    for part_id in draws:
-        joined = [cluster for cluster in clusters if any(draws[part_id].keys() & draws[other].keys() for other in cluster)]
-        merged = [part_id] + [member for cluster in joined for member in cluster]
-        clusters = [cluster for cluster in clusters if cluster not in joined] + [merged]
+    for start in draws:
+        if start in visited:
+            continue
+        visited.add(start)
+        component = [start]
+        index = 0
+        while index < len(component):
+            current = component[index]
+            index += 1
+            for source in draws[current]:
+                for neighbor in by_source[source]:
+                    if neighbor not in visited:
+                        visited.add(neighbor)
+                        component.append(neighbor)
+        clusters.append(component)
     return clusters
 
 

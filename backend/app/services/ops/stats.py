@@ -120,43 +120,61 @@ def _restore(routes: dict, counters: dict, requests: list) -> None:
 def _write(routes: dict, counters: dict, requests: list) -> None:
     with database.connection() as conn:
         conn.execute("SET search_path TO workspace, public")
-        for (minute, method, route), (count, c4, c5, buckets) in routes.items():
-            conn.execute(
-                """
-                INSERT INTO ws_ops_route_stats (minute, method, route, count, status_4xx, status_5xx, buckets)
-                VALUES (to_timestamp(%s), %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (minute, method, route) DO UPDATE SET
-                    count = ws_ops_route_stats.count + EXCLUDED.count,
-                    status_4xx = ws_ops_route_stats.status_4xx + EXCLUDED.status_4xx,
-                    status_5xx = ws_ops_route_stats.status_5xx + EXCLUDED.status_5xx,
-                    buckets = (
-                        SELECT array_agg(a + b ORDER BY ord)
-                        FROM unnest(ws_ops_route_stats.buckets, EXCLUDED.buckets) WITH ORDINALITY AS u(a, b, ord)
-                    )
-                """,
-                (minute, method, route[:300], count, c4, c5, buckets),
-            )
-        for (minute, name), value in counters.items():
-            conn.execute(
-                """
-                INSERT INTO ws_ops_counters (minute, name, value) VALUES (to_timestamp(%s), %s, %s)
-                ON CONFLICT (minute, name) DO UPDATE SET value = ws_ops_counters.value + EXCLUDED.value
-                """,
-                (minute, name[:200], value),
-            )
-        for row in requests:
-            conn.execute(
-                """
-                INSERT INTO ws_ops_requests
-                    (request_id, at, method, route, status, duration_ms, db_ms, auth_type, user_email, client_id, details)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    row["request_id"], row["at"], row["method"], row["route"][:300], row["status"],
-                    row["duration_ms"], row["db_ms"], row.get("auth_type") or "", row.get("user_email") or "",
-                    row.get("client_id") or "", Jsonb({"process": _process_kind, **(row.get("details") or {})}),
-                ),
-            )
+        with conn.cursor() as cur:
+            if routes:
+                cur.executemany(
+                    """
+                    INSERT INTO ws_ops_route_stats (minute, method, route, count, status_4xx, status_5xx, buckets)
+                    VALUES (to_timestamp(%s), %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (minute, method, route) DO UPDATE SET
+                        count = ws_ops_route_stats.count + EXCLUDED.count,
+                        status_4xx = ws_ops_route_stats.status_4xx + EXCLUDED.status_4xx,
+                        status_5xx = ws_ops_route_stats.status_5xx + EXCLUDED.status_5xx,
+                        buckets = (
+                            SELECT array_agg(a + b ORDER BY ord)
+                            FROM unnest(ws_ops_route_stats.buckets, EXCLUDED.buckets) WITH ORDINALITY AS u(a, b, ord)
+                        )
+                    """,
+                    [
+                        (minute, method, route[:300], count, c4, c5, buckets)
+                        for (minute, method, route), (count, c4, c5, buckets) in routes.items()
+                    ],
+                )
+            if counters:
+                cur.executemany(
+                    """
+                    INSERT INTO ws_ops_counters (minute, name, value) VALUES (to_timestamp(%s), %s, %s)
+                    ON CONFLICT (minute, name) DO UPDATE SET value = ws_ops_counters.value + EXCLUDED.value
+                    """,
+                    [
+                        (minute, name[:200], value)
+                        for (minute, name), value in counters.items()
+                    ],
+                )
+            if requests:
+                cur.executemany(
+                    """
+                    INSERT INTO ws_ops_requests
+                        (request_id, at, method, route, status, duration_ms, db_ms, auth_type, user_email, client_id, details)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (
+                            row["request_id"],
+                            row["at"],
+                            row["method"],
+                            row["route"][:300],
+                            row["status"],
+                            row["duration_ms"],
+                            row["db_ms"],
+                            row.get("auth_type") or "",
+                            row.get("user_email") or "",
+                            row.get("client_id") or "",
+                            Jsonb({"process": _process_kind, **(row.get("details") or {})}),
+                        )
+                        for row in requests
+                    ],
+                )
         conn.commit()
 
 

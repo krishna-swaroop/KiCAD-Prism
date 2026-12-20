@@ -10,7 +10,7 @@ import csv
 import io
 import time
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 from statistics import median
 from typing import Any
 
@@ -85,11 +85,16 @@ def _distributors(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def _market_trends(conn) -> dict[str, list[float]]:
     """The last stored values of each market figure over all followed parts, oldest first."""
 
-    found: dict[str, list[float]] = {}
-    for metric in market.METRICS:
-        series = next((line for line in market.history(conn, metric)["series"] if line["kind"] == "all"), None)
-        found[metric] = [value for _, value in series["points"][-TREND_POINTS:]] if series else []
-    return found
+    since = clock.now().date() - timedelta(days=market.HISTORY_DAYS)
+    rows = conn.execute(
+        "SELECT metric, value FROM supply_market_indices "
+        "WHERE scope_kind = 'all' AND metric = ANY(%s) AND day >= %s ORDER BY day",
+        (list(market.METRICS), since),
+    ).fetchall()
+    by_metric: dict[str, list[float]] = {metric: [] for metric in market.METRICS}
+    for row in rows:
+        by_metric[row["metric"]].append(float(row["value"]))
+    return {metric: values[-TREND_POINTS:] for metric, values in by_metric.items()}
 
 
 def build(conn) -> dict[str, Any]:
