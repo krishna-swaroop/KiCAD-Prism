@@ -135,7 +135,8 @@ def build(conn, now: datetime | None = None, role: str | None = None) -> dict[st
     items = parts_view.tracked_states(conn)
     figures = _figures_now(conn, now, items)
     series = _figure_series(conn, now.date())
-    kept = {row["part_id"]: row for row in part_insights.read_all(conn)}
+    all_insights = part_insights.read_all(conn)
+    kept = {row["part_id"]: row for row in all_insights}
     statuses = Counter(item["status"] for item in items)
     runway: Counter[str] = Counter()
     holders: Counter[str] = Counter()
@@ -158,7 +159,7 @@ def build(conn, now: datetime | None = None, role: str | None = None) -> dict[st
         "projects": parts_view.tracked_project_rows(conn, items, kept, role, visible=visible),
         "figures": figures,
         "ending_components": ending_parts.undecided_count(conn, items),
-        "forecast": views.dashboard(conn, now.date()),
+        "forecast": views.dashboard(conn, now.date(), preloaded_insights=all_insights),
         "figure_history": series,
         "statuses": [{"status": status, "count": statuses.get(status, 0)} for status in STATUS_ORDER],
         "runway": {name: runway.get(name, 0) for name in ("out_now", "runs_out_2w", "runs_out_8w", "runs_out_later", "steady", "few_readings")},

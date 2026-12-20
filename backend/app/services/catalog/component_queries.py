@@ -205,8 +205,10 @@ class CatalogComponentQueries:
             filters.append("c.released_revision_id <> ''")
             filters.append("rr.release_status = 'released'")
         query_text = query.strip()
-        # Postgres catalog search uses search_document (+ optional pg_trgm). The
-        # legacy SQLite FTS branch is intentionally disabled to avoid rowid MATCH.
+        # Postgres catalog search uses search_document (+ pg_trgm). The legacy
+        # SQLite FTS branch is intentionally disabled to avoid rowid MATCH.
+        # ``created_by`` is not part of ``search_document`` so creator searches
+        # remain matched here (indexed by PR 4's trigram index on lower(created_by)).
         if query_text:
             filters.append(
                 f"(LOWER({revision_ref}.search_document) LIKE LOWER(%s) "
@@ -286,7 +288,8 @@ class CatalogComponentQueries:
         )
         rows = conn.execute(
             f"""
-            SELECT c.*, {plan.revision_ref}.id AS revision_id,
+            SELECT to_jsonb(c) AS component_row,
+                   to_jsonb({plan.revision_ref}) AS revision_row,
                    default_rep.symbol_asset_id AS default_symbol_asset_id,
                    default_rep.footprint_asset_id AS default_footprint_asset_id
             FROM components c
@@ -299,38 +302,20 @@ class CatalogComponentQueries:
             """,
             plan.params + plan.order_params + (plan.page_size, plan.offset),
         ).fetchall()
-        row_pairs: list[tuple[dict[str, Any], str, str, str]] = []
+        parsed_rows: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
         for row in rows:
-            component_row = dict(row)
-            revision_id = str(component_row.pop("revision_id"))
-            default_symbol_asset_id = str(component_row.pop("default_symbol_asset_id") or "")
-            default_footprint_asset_id = str(component_row.pop("default_footprint_asset_id") or "")
-            row_pairs.append(
-                (component_row, revision_id, default_symbol_asset_id, default_footprint_asset_id)
-            )
-
-        revision_ids = [revision_id for _, revision_id, _, _ in row_pairs]
-        revisions_by_id: dict[str, dict[str, Any]] = {}
-        if revision_ids:
-            placeholders = ",".join("%s" for _ in revision_ids)
-            revision_rows = conn.execute(
-                f"SELECT * FROM component_revisions WHERE id IN ({placeholders})",
-                tuple(revision_ids),
-            ).fetchall()
-            revisions_by_id = {str(revision["id"]): dict(revision) for revision in revision_rows}
-
-        parsed_rows = []
-        for component_row, revision_id, default_symbol_asset_id, default_footprint_asset_id in row_pairs:
-            revision = revisions_by_id.get(revision_id)
-            if revision:
-                parsed_rows.append(
-                    (
-                        component_row,
-                        revision,
-                        default_symbol_asset_id,
-                        default_footprint_asset_id,
-                    )
+            component_row = dict(row["component_row"])
+            revision_row = dict(row["revision_row"])
+            default_symbol_asset_id = str(row["default_symbol_asset_id"] or "")
+            default_footprint_asset_id = str(row["default_footprint_asset_id"] or "")
+            parsed_rows.append(
+                (
+                    component_row,
+                    revision_row,
+                    default_symbol_asset_id,
+                    default_footprint_asset_id,
                 )
+            )
 
         revision_ids = [str(rev["id"]) for _, rev, _, _ in parsed_rows]
         assets_by_revision: dict[str, list[dict[str, Any]]] = {}
@@ -368,9 +353,14 @@ class CatalogComponentQueries:
                 previews_by_revision.setdefault(preview_revision_id, []).append(preview_row)
         if revision_ids:
             placeholders = ",".join("%s" for _ in revision_ids)
+            # Only fetch the latest run per (revision_id, asset_id) and omit
+            # heavy ``raw_output`` / report path columns not used by list views.
             validation_rows = conn.execute(
                 f"""
-                SELECT *
+                SELECT DISTINCT ON (revision_id, asset_id)
+                       id, component_id, revision_id, asset_id, asset_type,
+                       checker_type, status, error_count, warning_count,
+                       exit_code, tool_version, created_at, finished_at
                 FROM asset_validation_runs
                 WHERE revision_id IN ({placeholders})
                 ORDER BY revision_id, asset_id, finished_at DESC, created_at DESC
@@ -380,13 +370,16 @@ class CatalogComponentQueries:
             for validation_row in validation_rows:
                 revision_id = str(validation_row["revision_id"])
                 asset_id = str(validation_row["asset_id"])
-                revision_runs = validation_by_revision.setdefault(revision_id, {})
-                if asset_id not in revision_runs:
-                    revision_runs[asset_id] = dict(validation_row)
+                validation_by_revision.setdefault(revision_id, {})[asset_id] = dict(validation_row)
             inherited_rows = conn.execute(
                 f"""
-                SELECT run.*, run.revision_id AS inherited_from_revision_id,
-                       link.revision_id AS inherited_for_revision_id, link.asset_id AS linked_asset_id
+                SELECT run.id, run.component_id, run.revision_id, run.asset_id,
+                       run.asset_type, run.checker_type, run.status,
+                       run.error_count, run.warning_count, run.exit_code,
+                       run.tool_version, run.created_at, run.finished_at,
+                       run.revision_id AS inherited_from_revision_id,
+                       link.revision_id AS inherited_for_revision_id,
+                       link.asset_id AS linked_asset_id
                 FROM revision_validation_evidence_links link
                 JOIN asset_validation_runs run ON run.id = link.source_run_id
                 WHERE link.revision_id IN ({placeholders})

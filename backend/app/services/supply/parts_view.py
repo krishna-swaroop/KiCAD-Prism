@@ -231,6 +231,102 @@ def _now() -> datetime:
     return clock.now()
 
 
+def _offers_pair(conn, part_ids: list[str]) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+    """Return ``(counted_offers, every_listing_offers)`` from a single SQL read."""
+
+    offers: dict[str, list[dict]] = defaultdict(list)
+    shown: dict[str, list[dict]] = defaultdict(list)
+    if not part_ids:
+        return offers, shown
+    for row in conn.execute(
+        """
+        SELECT l.part_id, l.connector_id, l.sku, c.provider, c.display_name AS connector_name, {pool} AS pool,
+               o.stock, o.marketplace, o.packaging, o.reel_size, o.packaging_inferred, o.discontinued, o.rohs, o.reach_affected, o.fetched_at, o.lifecycle, o.price_breaks, o.currency, o.moq,
+               o.order_multiple, o.lead_time_days, o.product_url, o.price_up_to, ps.tier,
+               EXISTS (SELECT 1 FROM supply_packaging_picks fp WHERE fp.listing_id = l.id) AS followed,
+               ({read}) AS _is_read
+        FROM supply_listings l
+        JOIN supply_offers o ON o.listing_id = l.id
+        JOIN supply_connectors c ON c.id = l.connector_id
+        LEFT JOIN supply_poll_state ps ON ps.listing_id = l.id
+        WHERE l.part_id = ANY(%s) AND {state} AND c.enabled
+        """.replace("{state}", counted.state_sql()).replace("{read}", counted.read_sql()).replace("{pool}", stock.pool_sql()),
+        (part_ids,),
+    ).fetchall():
+        item = dict(row)
+        is_read = bool(item.pop("_is_read"))
+        item["product_url"] = https_link(item["product_url"])
+        shown[item["part_id"]].append(item)
+        if is_read:
+            offers[item["part_id"]].append(item)
+    _one_offer_per_pick(offers)
+    return offers, shown
+
+
+def _last_in_stock_for_parts(
+    conn, part_ids: Sequence[str], base: str, rates: fx.Rates, quantities: Mapping[str, int],
+) -> dict[str, tuple[Decimal, date] | None]:
+    """Batched equivalent of ``prices.last_in_stock`` for many parts in two queries."""
+
+    from app.services.supply import price_breaks
+
+    ids = list(dict.fromkeys(part_ids))
+    if not ids:
+        return {}
+    rows = conn.execute(
+        f"""
+        WITH candidates AS (
+            SELECT l.part_id, d.listing_id, d.day,
+                   MAX(d.day) OVER (PARTITION BY l.part_id) AS max_day
+            FROM {days_sql("SELECT id FROM supply_listings WHERE part_id = ANY(%(parts)s) AND match_state = ANY(%(states)s)")} d
+            JOIN supply_listings l ON l.id = d.listing_id
+            WHERE d.stock > 0 AND NOT d.marketplace
+              AND EXISTS (SELECT 1 FROM supply_price_breaks_history b WHERE b.listing_id = d.listing_id AND (b.since AT TIME ZONE 'UTC')::date <= d.day)
+        )
+        SELECT part_id, listing_id, day
+        FROM candidates
+        WHERE day = max_day
+        """,
+        {"parts": ids, "states": list(counted.STATES)},
+    ).fetchall()
+    if not rows:
+        return {part_id: None for part_id in ids}
+    kept = price_breaks.load(conn, sorted({row["listing_id"] for row in rows}))
+    by_part: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_part[row["part_id"]].append(row)
+    result: dict[str, tuple[Decimal, date] | None] = {}
+    for part_id in ids:
+        part_rows = by_part.get(part_id)
+        if not part_rows:
+            result[part_id] = None
+            continue
+        day = part_rows[0]["day"]
+        quantity = quantities[part_id]
+        quoted = [price_breaks.price_on(kept.get(row["listing_id"], []), day, quantity) for row in part_rows]
+        converted = [rates.convert(price, currency, base) for price, currency, _moq in quoted if price is not None]
+        known = [price for price in converted if price is not None and price > 0]
+        result[part_id] = (min(known), day) if known else None
+    return result
+
+
+def _needs_last_in_stock(non_marketplace: Sequence[Mapping[str, Any]], quantity: int) -> bool:
+    """True when ``headline_price.headline`` may fall through to ``last_seen`` (no orderable or backorder offer)."""
+
+    _ = quantity
+    if not non_marketplace:
+        return False
+    has_priced = False
+    for offer in non_marketplace:
+        if not offer.get("price_breaks") or not offer.get("currency"):
+            continue
+        has_priced = True
+        min_order = max(int(offer.get("moq") or 1), 1)
+        if int(offer.get("stock") or 0) >= min_order or offer.get("lead_time_days"):
+            return False
+    return has_priced
+
+
 def _computed(conn, rows, offers: dict[str, list[dict]], money: tuple[str, fx.Rates, str] | None = None) -> dict[str, dict[str, Any]]:
     problems = _problems(conn, [r["id"] for r in rows])
     base, rates, priced_with = money or _money(conn)
@@ -238,16 +334,37 @@ def _computed(conn, rows, offers: dict[str, list[dict]], money: tuple[str, fx.Ra
     found, counted = {}, {}
     # The packaging each part is followed in, a watched component's where the part's own watch says any (``stock.packaging_of``).
     policies = stock.packagings_of(conn, rows)
+    here_by_part: dict[str, list[dict]] = {}
+    non_mp_by_part: dict[str, list[dict]] = {}
+    need_last_seen: list[str] = []
     for row in rows:
-        here = [o for o in offers.get(row["id"], []) if stock.counts(o["packaging"], policies[row["id"]])]
+        part_id = row["id"]
+        here = [o for o in offers.get(part_id, []) if stock.counts(o["packaging"], policies[part_id])]
+        non_mp = [o for o in here if not o["marketplace"]]
+        here_by_part[part_id] = here
+        non_mp_by_part[part_id] = non_mp
+        if _needs_last_in_stock(non_mp, quantities[part_id]):
+            need_last_seen.append(part_id)
+    last_seen_by_part = (
+        _last_in_stock_for_parts(conn, need_last_seen, base, rates, quantities)
+        if need_last_seen
+        else {}
+    )
+    for row in rows:
+        part_id = row["id"]
+        here = here_by_part[part_id]
         price = headline_price.headline(
-            [o for o in here if not o["marketplace"]], quantities[row["id"]], base, rates,
-            lambda part_id=row["id"]: prices.last_in_stock(conn, part_id, base, rates, quantities[part_id]),
+            non_mp_by_part[part_id], quantities[part_id], base, rates,
+            (
+                (lambda pid=part_id: last_seen_by_part[pid])
+                if part_id in last_seen_by_part
+                else (lambda pid=part_id: prices.last_in_stock(conn, pid, base, rates, quantities[pid]))
+            ),
         )
-        summary = _offer_summary(here, policies[row["id"]], problems.get(row["id"]), price)
+        summary = _offer_summary(here, policies[part_id], problems.get(part_id), price)
         summary["priced_with"] = priced_with
-        found[row["id"]] = summary
-        counted[row["id"]] = here
+        found[part_id] = summary
+        counted[part_id] = here
     # The part's status is its assessment's (without a build to cover), kept with the summary so lists filter and the Dashboard counts
     # on it; it holds until what it read changes (``freshness``) or the clock changes it (``changes_at``).
     from app.services.supply.assessment import service as assessment  # the assessment reads summaries, so it is imported here
@@ -779,8 +896,7 @@ def _row_extras(conn, page: list[dict[str, Any]], kept: dict[str, dict[str, Any]
     if wanted:
         names = {row["project_id"]: row["project_name"] for row in conn.execute(
             "SELECT project_id, project_name FROM supply_bom_usage_projects WHERE project_id = ANY(%s)", (list(wanted),)).fetchall()}
-    offers = offers_by_part(conn, ids)
-    shown = offers_by_part(conn, ids, every_listing=True)
+    offers, shown = _offers_pair(conn, ids)
     quantities = price_quantity.of_parts(conn, ids)
     base = supply_settings.base_currency(conn)
     rates = fx.latest(conn)
