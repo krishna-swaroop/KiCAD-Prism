@@ -488,6 +488,68 @@ def _net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------------
+# Raw lookups for graph readers (``design_query.neighborhood``)
+# ---------------------------------------------------------------------------
+
+
+def indexed(index: dict[str, Any]) -> _IndexedDocument:
+    """``index`` with the terminal lookup tables (built once if it came from elsewhere)."""
+
+    return index if isinstance(index, _IndexedDocument) else _IndexedDocument(index)
+
+
+def component_record(index: dict[str, Any], ref: str) -> dict[str, Any] | None:
+    """The raw ``components[]`` entry for ``ref`` (case-insensitive), or ``None``."""
+
+    return _component(index, ref)
+
+
+def net_record(index: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The raw ``nets[]`` entry for a net name or absorbed alias, or ``None``."""
+
+    return _net(index, name)
+
+
+def terminals_of_component(index: _IndexedDocument, uid: str | None, reference: str) -> list[dict[str, Any]]:
+    """The raw terminals of one part: by ``componentUid``, then by reference, once each."""
+
+    found: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    sources = ((index._terminals_by_uid.get(uid, ()) if uid else ()), index._terminals_by_ref.get(reference.casefold(), ()))
+    for source in sources:
+        for terminal in source:
+            if id(terminal) not in seen:
+                seen.add(id(terminal))
+                found.append(terminal)
+    return found
+
+
+def terminals_of_net(index: _IndexedDocument, net: dict[str, Any]) -> list[dict[str, Any]]:
+    """The raw terminals on a net, in index order, one per (reference, pin).
+
+    The same membership ``net`` reports: terminals by ``netUid``, plus terminals
+    carrying the net's name or one of its aliases.
+    """
+
+    net_uid = net.get("netUid")
+    names = {str(net.get("name") or ""), *(str(alias) for alias in (net.get("aliases") or []))}
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    if net_uid:
+        candidates.extend(index._terminals_by_net_uid.get(net_uid, ()))
+    for name in sorted(name for name in names if name):
+        candidates.extend(index._terminals_by_net_name.get(name, ()))
+    candidates.sort(key=lambda item: item[0])
+    seen: set[tuple[str, str]] = set()
+    members: list[dict[str, Any]] = []
+    for _position, terminal in candidates:
+        key = (str(terminal.get("reference") or ""), str(terminal.get("pin") or ""))
+        if key not in seen:
+            seen.add(key)
+            members.append(terminal)
+    return members
+
+
+# ---------------------------------------------------------------------------
 # Member access
 # ---------------------------------------------------------------------------
 

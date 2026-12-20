@@ -43,6 +43,7 @@ projects = client.list_projects()                       # list[Project]
 bom = client.get_project_bom("project-id", assembly="assembly")
 component = client.get_design_component("project-id", "R1", revision="HEAD")
 net = client.get_design_net("project-id", "USB_D+")
+near = client.get_design_neighborhood("project-id", "U3", depth=2)  # nets, parts, boundary ports
 
 for event in client.iter_events(after=0):               # follows next
     print(event["kind"], event["topic"])

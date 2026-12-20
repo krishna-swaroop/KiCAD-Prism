@@ -66,6 +66,7 @@ TOOL_ORDER = [
     "find_in_design",
     "get_component",
     "get_net",
+    "get_neighborhood",
     "get_bom",
     "get_comparison_review",
     "get_job",

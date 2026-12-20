@@ -222,6 +222,43 @@ register(
 
 register(
     Tool(
+        name="get_neighborhood",
+        title="Get a part's circuit neighbourhood",
+        description=(
+            "The blast radius of one part at a revision: the nets it touches, the parts reachable "
+            "through them within depth hops, which nets are internal and which reach outside "
+            "(boundary ports). Power nets (a power_in or power_out pin) are listed as the part's "
+            "power connections and not walked unless exclude_power_nets is false. Output is "
+            "capped; truncated says so. Results are pinned to the revision named in revision."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U3."},
+                "depth": {"type": "integer", "enum": [1, 2], "description": "Hops from the part (default 1)."},
+                "exclude_power_nets": {
+                    "type": "boolean",
+                    "description": "Do not walk power nets (default true).",
+                },
+                "revision": _REVISION,
+            },
+            ("project_id", "reference"),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood"),
+        args=lambda arguments: (
+            {"project_id": arguments["project_id"], "ref": arguments["reference"]},
+            {
+                "depth": arguments.get("depth"),
+                "exclude_power_nets": arguments.get("exclude_power_nets"),
+                "revision": arguments.get("revision"),
+            },
+        ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
         name="get_bom",
         title="Get the BOM",
         description=(

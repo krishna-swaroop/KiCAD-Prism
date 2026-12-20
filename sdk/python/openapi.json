@@ -11017,6 +11017,36 @@
         "title": "DesignAssemblyOut",
         "type": "object"
       },
+      "DesignBoundaryPort": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "outsidePartCount": {
+            "title": "Outsidepartcount",
+            "type": "integer"
+          },
+          "outsideParts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outsideparts",
+            "type": "array"
+          },
+          "outsidePinCount": {
+            "title": "Outsidepincount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "outsidePartCount",
+          "outsidePinCount"
+        ],
+        "title": "DesignBoundaryPort",
+        "type": "object"
+      },
       "DesignBundleStatus": {
         "additionalProperties": true,
         "description": "The bundle counts, alias count, stored size and the incomplete list.",
@@ -11542,6 +11572,221 @@
         "title": "DesignComponentOut",
         "type": "object"
       },
+      "DesignNeighborNet": {
+        "properties": {
+          "boundary": {
+            "description": "True when the net reaches parts outside the neighbourhood; false is internal.",
+            "title": "Boundary",
+            "type": "boolean"
+          },
+          "distance": {
+            "description": "Hops from the start part to the nearest part on the net (0: the start part is on it).",
+            "title": "Distance",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "netClass": {
+            "default": "",
+            "title": "Netclass",
+            "type": "string"
+          },
+          "pinCount": {
+            "description": "Pins on the net that belong to parts inside the neighbourhood.",
+            "title": "Pincount",
+            "type": "integer"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "power": {
+            "description": "True when a pin on the net is power_in or power_out.",
+            "title": "Power",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "distance",
+          "power",
+          "boundary",
+          "pinCount"
+        ],
+        "title": "DesignNeighborNet",
+        "type": "object"
+      },
+      "DesignNeighborPart": {
+        "properties": {
+          "distance": {
+            "description": "Hops from the start part (0 is the start part).",
+            "title": "Distance",
+            "type": "integer"
+          },
+          "footprint": {
+            "default": "",
+            "title": "Footprint",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "distance"
+        ],
+        "title": "DesignNeighborPart",
+        "type": "object"
+      },
+      "DesignNeighborPin": {
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "pinName": {
+            "default": "",
+            "title": "Pinname",
+            "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pintype"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "pin"
+        ],
+        "title": "DesignNeighborPin",
+        "type": "object"
+      },
+      "DesignNeighborTotals": {
+        "properties": {
+          "nets": {
+            "title": "Nets",
+            "type": "integer"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "powerNets": {
+            "title": "Powernets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts",
+          "nets",
+          "powerNets"
+        ],
+        "title": "DesignNeighborTotals",
+        "type": "object"
+      },
+      "DesignNeighborhood": {
+        "properties": {
+          "boundaryPorts": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBoundaryPort"
+            },
+            "title": "Boundaryports",
+            "type": "array"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "excludePowerNets": {
+            "title": "Excludepowernets",
+            "type": "boolean"
+          },
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborNet"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "powerConnections": {
+            "items": {
+              "$ref": "#/components/schemas/DesignPowerConnection"
+            },
+            "title": "Powerconnections",
+            "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/DesignNeighborPart"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DesignNeighborTotals"
+          },
+          "truncated": {
+            "description": "True when parts, nets, pins or outside parts were cut to bound the answer; totals are untruncated.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "depth",
+          "excludePowerNets",
+          "parts",
+          "nets",
+          "boundaryPorts",
+          "powerConnections",
+          "totals",
+          "truncated"
+        ],
+        "title": "DesignNeighborhood",
+        "type": "object"
+      },
+      "DesignNeighborhoodOut": {
+        "properties": {
+          "neighborhood": {
+            "$ref": "#/components/schemas/DesignNeighborhood"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "neighborhood"
+        ],
+        "title": "DesignNeighborhoodOut",
+        "type": "object"
+      },
       "DesignNet": {
         "properties": {
           "aliases": {
@@ -11669,6 +11914,41 @@
           "pin"
         ],
         "title": "DesignPinOut",
+        "type": "object"
+      },
+      "DesignPowerConnection": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "netClass": {
+            "default": "",
+            "title": "Netclass",
+            "type": "string"
+          },
+          "pinTypes": {
+            "description": "The power pin types (POWER_IN, POWER_OUT) found on the net.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pintypes",
+            "type": "array"
+          },
+          "pins": {
+            "description": "The start part's pins on the net.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNeighborPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "net",
+          "pinTypes"
+        ],
+        "title": "DesignPowerConnection",
         "type": "object"
       },
       "DesignRevisionOut": {
@@ -54969,6 +55249,96 @@
           }
         },
         "summary": "Get Design Component",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood": {
+      "get": {
+        "description": "The nets a part touches and the parts reachable through them within ``depth`` hops.\n\nPower nets (a ``power_in``/``power_out`` pin on the net) are listed as the\npart's power connections and, by default, not walked. Output is capped;\n``truncated`` says when it was.",
+        "operationId": "get_design_neighborhood",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exclude_power_nets",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Exclude Power Nets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignNeighborhoodOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Neighborhood",
         "tags": [
           "design-query"
         ]

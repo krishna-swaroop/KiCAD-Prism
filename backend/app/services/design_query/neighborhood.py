@@ -1,0 +1,274 @@
+"""The electrical neighbourhood ("blast radius") of one part, from the semantic index.
+
+Given a reference and a depth of 1 or 2, walk the netlist outward from the part:
+each hop takes every net a part in the frontier touches and every part on those
+nets. The neighbourhood is the parts within ``depth`` hops. The answer names the
+start part, the parts reached, every net any of those parts touches (a part at
+the depth limit is not expanded, but its nets are still listed) with the pins
+that are inside, whether each net is *internal* (every member is inside) or a
+*boundary* net (it reaches parts outside), and for each boundary net where it
+leads (``boundaryPorts``). At depth 1 the start part's nets are always internal;
+the boundary is the neighbours' other nets.
+
+Only ``projections/semantic-index.json`` is read (``prism.semantic_index.a3``,
+``native/src/tsp/prism/semantic-index-a3.tsp``). Fields used: ``components[]``,
+``nets[]`` (``netUid``, ``name``, ``netClass``, ``aliases``) and
+``terminals[]`` (``reference``, ``pin``, ``pinName``, ``pinType``, ``netUid``,
+``netName``).
+
+Power nets
+----------
+A net is a power net when at least one of its terminals has ``pinType``
+``POWER_IN`` or ``POWER_OUT`` (KiCad's ``power_in`` / ``power_out`` pin types).
+That is the only machine-readable power marker the index carries, so the rule
+reads data and never net names:
+
+* The index does not say which nets a power *symbol* drives: power symbols are
+  not components or terminals, and their UUIDs sit in ``nets[].schematicRefs[]``
+  ``labelUuids`` mixed with labels and ports. A rail whose only connection to a
+  power symbol is a power symbol (no ``power_in``/``power_out`` pin on any part
+  of the net) is therefore *not* recognised.
+* ``nets[].netClass`` is a free-form, user-named class (``Default``, ``Thin``,
+  ``GND``, ``Power`` ...) with no contract field saying it is a power class, so
+  it is not used.
+
+Power nets are excluded from traversal by default (``exclude_power_nets=True``):
+they join every part on a rail to every other. The start part's own power nets
+are still returned in ``powerConnections`` with its pins on them, but are not
+expanded. With ``exclude_power_nets=False`` they are walked like any net and
+carry ``power: true``.
+
+Output is bounded (see the ``MAX_*`` constants); anything cut sets
+``truncated``. Counts in ``totals`` are those of the full neighbourhood.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from app.services.design_query import index as design_index
+
+#: Pin types (the semantic index's own spelling) that make a net a power net.
+POWER_PIN_TYPES = frozenset({"POWER_IN", "POWER_OUT"})
+
+MAX_DEPTH = 2
+#: Parts, nets and power connections listed (nearest first, then natural order).
+MAX_PARTS = 100
+MAX_NETS = 100
+#: Pins listed per net, and outside parts named per boundary port.
+MAX_PINS_PER_NET = 32
+MAX_OUTSIDE_PARTS = 16
+
+
+class ReferenceNotFound(LookupError):
+    """No component carries the requested reference."""
+
+
+@dataclass(frozen=True)
+class _Net:
+    key: str
+    record: dict[str, Any]
+
+    @property
+    def name(self) -> str:
+        return str(self.record.get("name") or "")
+
+    @property
+    def net_class(self) -> str:
+        return str(self.record.get("netClass") or "")
+
+
+class _Graph:
+    """Lookups over one parsed index, filled lazily so a query touches only its own nets."""
+
+    def __init__(self, index: dict[str, Any]) -> None:
+        self.doc = design_index.indexed(index)
+        self._records_by_uid = {
+            str(net["netUid"]): net for net in (self.doc.get("nets") or []) if net.get("netUid")
+        }
+        self._components = {
+            str(component.get("reference") or "").casefold(): component
+            for component in (self.doc.get("components") or [])
+        }
+        self._members: dict[str, list[dict[str, Any]]] = {}
+        self._power: dict[str, tuple[str, ...]] = {}
+
+    def component(self, reference: str) -> dict[str, Any] | None:
+        return self._components.get(reference.casefold())
+
+    def part_terminals(self, reference: str) -> list[dict[str, Any]]:
+        record = self.component(reference) or {}
+        return design_index.terminals_of_component(self.doc, record.get("componentUid"), reference)
+
+    def net_of(self, terminal: dict[str, Any]) -> _Net | None:
+        uid = terminal.get("netUid")
+        name = terminal.get("netName") or terminal.get("schematicNetName")
+        if uid:
+            record = self._records_by_uid.get(str(uid)) or {"netUid": uid, "name": name or ""}
+            return _Net(f"uid:{uid}", record)
+        if name:
+            record = design_index.net_record(self.doc, str(name)) or {"name": name}
+            return _Net(f"name:{record.get('name') or name}", record)
+        return None
+
+    def members(self, net: _Net) -> list[dict[str, Any]]:
+        found = self._members.get(net.key)
+        if found is None:
+            found = design_index.terminals_of_net(self.doc, net.record)
+            self._members[net.key] = found
+        return found
+
+    def power_pin_types(self, net: _Net) -> tuple[str, ...]:
+        """The power pin types on the net's terminals (empty: not a power net)."""
+
+        found = self._power.get(net.key)
+        if found is None:
+            found = tuple(
+                sorted({str(t.get("pinType")) for t in self.members(net)} & POWER_PIN_TYPES)
+            )
+            self._power[net.key] = found
+        return found
+
+
+def _ref(terminal: dict[str, Any]) -> str:
+    return str(terminal.get("reference") or "")
+
+
+def _pin(terminal: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "reference": _ref(terminal),
+        "pin": str(terminal.get("pin") or ""),
+        "pinName": str(terminal.get("pinName") or ""),
+        "pinType": terminal.get("pinType") or None,
+    }
+
+
+def _part(graph: _Graph, reference: str, distance: int) -> dict[str, Any]:
+    record = graph.component(reference) or {}
+    return {
+        "reference": reference,
+        "value": str(record.get("value") or ""),
+        "footprint": str(record.get("footprint") or ""),
+        "distance": distance,
+    }
+
+
+def neighborhood(
+    index: dict[str, Any],
+    reference: str,
+    depth: int = 1,
+    exclude_power_nets: bool = True,
+) -> dict[str, Any]:
+    """The neighbourhood of ``reference`` within ``depth`` hops (``ReferenceNotFound`` if unknown)."""
+
+    graph = _Graph(index)
+    record = design_index.component_record(graph.doc, reference)
+    if record is None:
+        raise ReferenceNotFound(reference)
+    depth = max(1, min(int(depth), MAX_DEPTH))
+    start = str(record.get("reference") or reference)
+
+    # Parts: breadth-first over non-power nets. A part at ``depth`` hops is inside
+    # but not expanded.
+    distance: dict[str, int] = {start: 0}
+    frontier = [start]
+    for hop in range(1, depth + 1):
+        reached: list[str] = []
+        for part in frontier:
+            for terminal in graph.part_terminals(part):
+                net = graph.net_of(terminal)
+                if net is None or (exclude_power_nets and graph.power_pin_types(net)):
+                    continue
+                for member in graph.members(net):
+                    member_ref = _ref(member)
+                    if member_ref and member_ref not in distance:
+                        distance[member_ref] = hop
+                        reached.append(member_ref)
+        frontier = reached
+
+    # Nets: every non-power net any inside part touches, tagged with the distance of
+    # its nearest part. The start part's power nets are its power connections.
+    net_hop: dict[str, int] = {}
+    nets: dict[str, _Net] = {}
+    power_connections: dict[str, tuple[_Net, list[dict[str, Any]]]] = {}
+    for part, hops in sorted(distance.items(), key=lambda item: item[1]):
+        for terminal in graph.part_terminals(part):
+            net = graph.net_of(terminal)
+            if net is None:
+                continue
+            if exclude_power_nets and graph.power_pin_types(net):
+                if part == start:
+                    power_connections.setdefault(net.key, (net, []))[1].append(terminal)
+                continue
+            if net.key not in net_hop:
+                net_hop[net.key] = hops
+                nets[net.key] = net
+
+    net_rows: list[dict[str, Any]] = []
+    port_rows: list[dict[str, Any]] = []
+    truncated = False
+    for key in sorted(nets, key=lambda k: (net_hop[k], design_index.natural_key(nets[k].name), k)):
+        net = nets[key]
+        members = graph.members(net)
+        inside = sorted(
+            (m for m in members if _ref(m) in distance),
+            key=lambda m: (design_index.natural_key(_ref(m)), design_index.natural_key(str(m.get("pin") or ""))),
+        )
+        outside = [m for m in members if _ref(m) not in distance]
+        outside_parts = sorted({_ref(m) for m in outside}, key=design_index.natural_key)
+        pin_types = graph.power_pin_types(net)
+        row = {
+            "name": net.name,
+            "netClass": net.net_class,
+            "distance": net_hop[key],
+            "power": bool(pin_types),
+            "boundary": bool(outside),
+            "pinCount": len(inside),
+            "pins": [_pin(m) for m in inside[:MAX_PINS_PER_NET]],
+        }
+        truncated = truncated or len(inside) > MAX_PINS_PER_NET
+        net_rows.append(row)
+        if outside:
+            truncated = truncated or len(outside_parts) > MAX_OUTSIDE_PARTS
+            port_rows.append(
+                {
+                    "net": net.name,
+                    "outsidePartCount": len(outside_parts),
+                    "outsidePinCount": len(outside),
+                    "outsideParts": outside_parts[:MAX_OUTSIDE_PARTS],
+                }
+            )
+
+    part_rows = [
+        _part(graph, ref, hops)
+        for ref, hops in sorted(
+            ((r, d) for r, d in distance.items() if r != start),
+            key=lambda item: (item[1], design_index.natural_key(item[0])),
+        )
+    ]
+    power_rows = [
+        {
+            "net": net.name,
+            "netClass": net.net_class,
+            "pinTypes": list(graph.power_pin_types(net)),
+            "pins": [_pin(t) for t in sorted(pins, key=lambda t: design_index.natural_key(str(t.get("pin") or "")))],
+        }
+        for net, pins in sorted(power_connections.values(), key=lambda item: design_index.natural_key(item[0].name))
+    ]
+
+    totals = {"parts": len(part_rows), "nets": len(net_rows), "powerNets": len(power_rows)}
+    shown_nets = net_rows[:MAX_NETS]
+    shown_names = {row["name"] for row in shown_nets}
+    truncated = truncated or len(part_rows) > MAX_PARTS or len(net_rows) > MAX_NETS or len(power_rows) > MAX_NETS
+    return {
+        "start": _part(graph, start, 0),
+        "depth": depth,
+        "excludePowerNets": exclude_power_nets,
+        "parts": part_rows[:MAX_PARTS],
+        "nets": shown_nets,
+        "boundaryPorts": [row for row in port_rows if row["net"] in shown_names],
+        "powerConnections": power_rows[:MAX_NETS],
+        "totals": totals,
+        "truncated": truncated,
+    }
