@@ -33,7 +33,7 @@ class _ThreadLogRouter(logging.Handler):
     """Routes logging records emitted by an in-process job thread to its attempt log."""
 
     def __init__(self) -> None:
-        super().__init__(level=logging.INFO)
+        super().__init__(level=logging.NOTSET)
         self._lock = threading.Lock()
         self._handles: dict[int, IO[bytes]] = {}
         self.setFormatter(
@@ -82,6 +82,14 @@ def _capture_thread_logs(log_handle: IO[bytes] | None) -> Iterator[None]:
         yield
     finally:
         router.unbind(tid)
+
+
+def reset_in_process_init() -> None:
+    """Reset the one-time in-process runner init flag (for test isolation)."""
+
+    global _initialized_in_process
+    with _init_lock:
+        _initialized_in_process = False
 
 
 def _ensure_runner_initialized(*, in_process: bool) -> None:

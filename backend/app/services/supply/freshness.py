@@ -10,9 +10,10 @@ see does.
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import contextmanager
 import logging
+import queue
 import re
 import threading
 import time
@@ -23,10 +24,49 @@ logger = logging.getLogger(__name__)
 _SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _BACKGROUND_REFRESH_WORKERS = 2
 
+
+class _DaemonRefreshPool:
+    """Bounded daemon-thread pool so background SWR refreshes never hang interpreter exit."""
+
+    def __init__(self, max_workers: int, *, prefix: str) -> None:
+        self._max_workers = max(1, int(max_workers))
+        self._prefix = prefix
+        self._queue: queue.Queue[tuple[Future[None], Callable[[], None]]] = queue.Queue()
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+
+    def _worker_loop(self) -> None:
+        while True:
+            future, fn = self._queue.get()
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                fn()
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+    def submit(self, fn: Callable[..., None], *args: Any) -> Future[None]:
+        with self._lock:
+            if len(self._threads) < self._max_workers:
+                idx = len(self._threads)
+                thread = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._prefix}-{idx}",
+                    daemon=True,
+                )
+                thread.start()
+                self._threads.append(thread)
+        future: Future[None] = Future()
+        self._queue.put((future, lambda: fn(*args)))
+        return future
+
+
 _refresh_lock = threading.Lock()
-_refresh_executor: ThreadPoolExecutor | None = None
-_refresh_in_flight: set[tuple[str, str]] = set()
-_refresh_pending: dict[tuple[str, str], Callable[[Any], None]] = {}
+_refresh_executor: _DaemonRefreshPool | None = None
+_refresh_in_flight: set[tuple[str, str, str]] = set()
+_refresh_pending: dict[tuple[str, str, str], Callable[[Any], None]] = {}
 _refresh_futures: set[Future[None]] = set()
 _background_refresh_enabled = True
 
@@ -86,28 +126,99 @@ def current_schema(conn: Any) -> str | None:
     return None
 
 
-def _run_background_refresh(schema: str, key: str, work: Callable[[Any], None]) -> None:
+def _custom_dsn_for_connection(conn: Any) -> tuple[str, str | None]:
+    """Return ``(db_identity, custom_dsn_or_None)`` for ``conn``.
+
+    Returns ``custom_dsn=None`` when ``conn`` targets the default pooled
+    ``PRISM_DATABASE_URL`` database so background refreshes reuse the shared
+    connection pool; returns an explicit psycopg DSN when ``conn`` belongs to
+    a custom ``SupplyStore.url``.
+    """
+
+    info = getattr(conn, "info", None)
+    if info is None:
+        return "default", None
+    dbname = str(getattr(info, "dbname", "") or "")
+    host = str(getattr(info, "host", "") or "")
+    port = str(getattr(info, "port", "") or "")
+    db_identity = f"{host}:{port}/{dbname}"
+    try:
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        from app.services.postgres_database import postgres_dsn
+
+        default_params = conninfo_to_dict(postgres_dsn())
+        default_dbname = str(default_params.get("dbname") or "")
+        default_host = str(default_params.get("host") or "")
+        default_port = str(default_params.get("port") or "")
+        same_db = (
+            dbname == default_dbname
+            and (not default_host or host == default_host)
+            and (not default_port or port == default_port)
+        )
+        if same_db:
+            return db_identity, None
+        dsn = str(getattr(info, "dsn", "") or "")
+        password = getattr(info, "password", None)
+        if dsn and password:
+            dsn = make_conninfo(dsn, password=password)
+        return db_identity, dsn or None
+    except Exception:
+        return db_identity, None
+
+
+@contextmanager
+def _open_refresh_connection(schema: str, custom_dsn: str | None) -> Iterator[Any]:
+    if custom_dsn:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        with psycopg.connect(custom_dsn, row_factory=dict_row) as bg_conn:
+            bg_conn.execute(f'SET search_path TO "{schema}", public')
+            yield bg_conn
+        return
     from app.services.postgres_database import database
 
+    with database.connection() as bg_conn:
+        bg_conn.execute(f'SET search_path TO "{schema}", public')
+        yield bg_conn
+
+
+def _run_background_refresh(
+    token: tuple[str, str, str],
+    schema: str,
+    custom_dsn: str | None,
+    work: Callable[[Any], None],
+) -> None:
     current_work: Callable[[Any], None] | None = work
-    token = (schema, key)
-    while current_work is not None:
-        try:
-            with database.connection() as bg_conn:
-                bg_conn.execute(f'SET search_path TO "{schema}", public')
-                current_work(bg_conn)
-                bg_conn.commit()
-        except Exception:
-            logger.debug(
-                "Supply background refresh failed for %s.%s",
-                schema,
-                key,
-                exc_info=True,
-            )
+    try:
+        while current_work is not None:
+            try:
+                with _open_refresh_connection(schema, custom_dsn) as bg_conn:
+                    current_work(bg_conn)
+                    bg_conn.commit()
+            except Exception as exc:
+                if type(exc).__name__ in ("UndefinedTable", "InvalidSchemaName"):
+                    logger.debug(
+                        "Skipping supply background refresh for disappeared schema %s.%s",
+                        schema,
+                        token[2],
+                    )
+                else:
+                    logger.debug(
+                        "Supply background refresh failed for %s.%s",
+                        schema,
+                        token[2],
+                        exc_info=True,
+                    )
+            with _refresh_lock:
+                current_work = _refresh_pending.pop(token, None)
+                if current_work is None:
+                    _refresh_in_flight.discard(token)
+    finally:
         with _refresh_lock:
-            current_work = _refresh_pending.pop(token, None)
-            if current_work is None:
-                _refresh_in_flight.discard(token)
+            _refresh_pending.pop(token, None)
+            _refresh_in_flight.discard(token)
 
 
 def schedule_background_refresh(
@@ -115,9 +226,9 @@ def schedule_background_refresh(
     key: str,
     work: Callable[[Any], None],
 ) -> bool:
-    """Schedule a deduplicated, bounded background refresh on ``conn``'s schema.
+    """Schedule a deduplicated, bounded daemon background refresh on ``conn``'s schema.
 
-    If a refresh for ``(schema, key)`` is already running, coalesces into at
+    If a refresh for ``(db, schema, key)`` is already running, coalesces into at
     most one trailing pass so rapid bursts never pile up threads or duplicate
     work. Returns ``True`` if scheduled/coalesced, ``False`` if unavailable.
     """
@@ -128,18 +239,30 @@ def schedule_background_refresh(
     schema = current_schema(conn)
     if schema is None:
         return False
-    token = (schema, key)
+    db_identity, custom_dsn = _custom_dsn_for_connection(conn)
+    token = (db_identity, schema, key)
     with _refresh_lock:
         if token in _refresh_in_flight:
             _refresh_pending[token] = work
             return True
         if _refresh_executor is None:
-            _refresh_executor = ThreadPoolExecutor(
+            _refresh_executor = _DaemonRefreshPool(
                 max_workers=_BACKGROUND_REFRESH_WORKERS,
-                thread_name_prefix="supply-refresh",
+                prefix="supply-refresh",
             )
+        try:
+            future = _refresh_executor.submit(
+                _run_background_refresh, token, schema, custom_dsn, work
+            )
+        except Exception:
+            logger.debug(
+                "Could not schedule supply background refresh for %s.%s",
+                schema,
+                key,
+                exc_info=True,
+            )
+            return False
         _refresh_in_flight.add(token)
-        future = _refresh_executor.submit(_run_background_refresh, schema, key, work)
         _refresh_futures.add(future)
         future.add_done_callback(lambda done: _discard_future(done))
         return True
@@ -228,26 +351,6 @@ def mark_sql(conn, kind: str, keys_query: str, params: Sequence[object] = ()) ->
           )
         """,
         (kind, *params, kind),
-    )
-
-
-def mark_rollups_for_components(conn: Any, component_ids: Iterable[str]) -> None:
-    """Mark only projects/parts affected by ``component_ids`` rather than broadcasting ``*``."""
-
-    ids = sorted({str(cid) for cid in component_ids if cid})
-    if not ids:
-        return
-    has_links = conn.execute(
-        "SELECT to_regclass('component_parts') IS NOT NULL AS ok"
-    ).fetchone()
-    if not has_links or not has_links["ok"]:
-        mark(conn, "rollup", ["*"])
-        return
-    mark_sql(
-        conn,
-        "rollup",
-        "SELECT part_id FROM component_parts WHERE component_id = ANY(%s)",
-        (ids,),
     )
 
 

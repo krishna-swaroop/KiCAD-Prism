@@ -447,6 +447,9 @@ def overview(
         and build_quantity == usual
         and attrition_percent == usual_attrition(conn, tracked)
     )
+    # Capture the freshness snapshot BEFORE reading BOM rows so any concurrent
+    # BOM write that commits while we read invalidates the cached overview.
+    seen = freshness.seen(conn)[0] if is_usual else ""
     rows = usage.project_rows(conn, project_id, variant)
     notes = bom_comments.for_project(conn, project_id)
     notes_by_line = _notes_by_line(notes)
@@ -488,7 +491,6 @@ def overview(
                 _schedule_rollup_refresh(conn, project_id, variant, include_overview=True)
 
     if parts is None or rollup is None or curve is None:
-        seen = freshness.seen(conn)[0] if is_usual else ""
         parts, rollup, curve, rollup_part_ids = _parts_with_ids(
             conn, rows, build_quantity, notes_by_line, attrition_percent
         )

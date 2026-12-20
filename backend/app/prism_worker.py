@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 import logging
 import os
+import queue
 import signal
 import socket
 import subprocess
@@ -14,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, Sequence
+from typing import Any, Callable, IO, Sequence
 
 from app.core.config import settings
 from app.core import runtime_logging
@@ -29,26 +30,101 @@ FORCE = getattr(signal, "SIGKILL", signal.SIGABRT)
 #: Interval between dead-attempt recovery & non-authoritative claim sweeps.
 CLAIM_MAINTENANCE_INTERVAL_SECONDS = 12.0
 
-#: Explicitly allowlisted lightweight, fast, memory-safe, non-CAD jobs that can
-#: run in the worker's bounded in-process thread pool (reusing the existing DB
-#: pool and avoiding a 200-500 ms Python cold start per job). Heavy CAD/native
-#: or OOM-risk jobs stay isolated in subprocesses.
+#: Hard deadline for an inline job that ignores cancellation/shutdown; once
+#: exceeded, the worker marks itself unhealthy and stops so a stuck thread
+#: cannot hold slots indefinitely or force interpreter exit to hang.
+INLINE_STUCK_HARD_DEADLINE_SECONDS = 60.0
+
+#: Explicitly allowlisted fast, memory-safe, timeout-bounded / cooperatively
+#: cancellable non-CAD jobs that can run in the worker's bounded daemon thread
+#: pool (reusing the existing DB pool and avoiding a Python cold start per job).
+#: Heavy CAD/native, OOM-risk, or long uninterruptible jobs (including
+#: ``supply_tasks``, ``supply_poll``, ``project_fetch``, ``kicad_library_sweep``,
+#: ``artifact_maintenance``, ``design_bundle``, ``design_compare``,
+#: ``release_studio_build``, ``sim_run``, ``catalog_validation``) stay isolated
+#: in killable subprocesses.
 WARM_INLINE_JOB_KINDS: frozenset[str] = frozenset(
     {
-        "project_fetch",
         "tracker_dispatch",
         "tracker_poll",
         "tracker_sweep",
-        "supply_poll",
-        "supply_tasks",
         "supply_release_snapshot",
         "kicad_library_remove",
-        "kicad_library_sweep",
         "project_catalog_usage",
         "catalog_metadata_batch",
-        "artifact_maintenance",
     }
 )
+
+
+class _DaemonWorkerPool:
+    """Bounded worker pool backed exclusively by daemon threads.
+
+    Unlike ``concurrent.futures.ThreadPoolExecutor`` (whose non-daemon worker
+    threads are joined by ``atexit`` via ``_python_exit`` and hang interpreter
+    exit even after ``shutdown(wait=False)``), daemon threads allow the worker
+    process to exit promptly on ``SIGTERM``/``SIGINT`` if a job thread is stuck.
+    """
+
+    def __init__(self, max_workers: int, *, thread_name_prefix: str) -> None:
+        self._max_workers = max(1, int(max_workers))
+        self._prefix = thread_name_prefix
+        self._queue: queue.Queue[tuple[Future[Any], Callable[[], Any]] | None] = queue.Queue()
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._closed = False
+
+    def _worker_loop(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            future, fn = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn()
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[Any]:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Worker pool is shut down")
+            if len(self._threads) < self._max_workers:
+                idx = len(self._threads)
+                thread = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._prefix}-{idx}",
+                    daemon=True,
+                )
+                thread.start()
+                self._threads.append(thread)
+        future: Future[Any] = Future()
+        self._queue.put((future, lambda: fn(*args, **kwargs)))
+        return future
+
+    def shutdown(self, *, wait: bool = True, timeout: float | None = None) -> None:
+        with self._lock:
+            if self._closed:
+                threads = tuple(self._threads)
+            else:
+                self._closed = True
+                threads = tuple(self._threads)
+                for _ in threads:
+                    self._queue.put(None)
+        if not wait:
+            return
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+        for thread in threads:
+            if deadline is None:
+                thread.join()
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                thread.join(timeout=remaining)
 
 
 logging.basicConfig(
@@ -165,7 +241,12 @@ class PrismWorker:
         self._next_claim_maintenance = 0.0
         self.claim_maintenance_interval_seconds = CLAIM_MAINTENANCE_INTERVAL_SECONDS
         self.inline_enabled = True
-        self._inline_executor: ThreadPoolExecutor | None = None
+        self.unhealthy = False
+        self.inline_stuck_deadline_seconds = max(
+            INLINE_STUCK_HARD_DEADLINE_SECONDS,
+            float(settings.PRISM_JOB_CANCEL_GRACE_SECONDS) * 4.0,
+        )
+        self._inline_executor: _DaemonWorkerPool | None = None
 
     @staticmethod
     def resource_capacities() -> dict[str, int]:
@@ -227,9 +308,9 @@ class PrismWorker:
     def _should_run_inline(self, job: dict[str, object]) -> bool:
         return self.inline_enabled and str(job.get("kind") or "") in WARM_INLINE_JOB_KINDS
 
-    def _get_inline_executor(self) -> ThreadPoolExecutor:
+    def _get_inline_executor(self) -> _DaemonWorkerPool:
         if self._inline_executor is None:
-            self._inline_executor = ThreadPoolExecutor(
+            self._inline_executor = _DaemonWorkerPool(
                 max_workers=max(1, int(self.concurrency)),
                 thread_name_prefix=f"{self.worker_pool}-inline",
             )
@@ -262,15 +343,19 @@ class PrismWorker:
         if now < self._next_claim_maintenance:
             return False
         self._next_claim_maintenance = now + self.claim_maintenance_interval_seconds
-        jobs.recover_dead_attempts(self.worker_pool)
-        jobs.release_non_authoritative_claims()
+        combined = getattr(jobs, "run_claim_maintenance", None)
+        if callable(combined):
+            combined(self.worker_pool)
+        else:
+            jobs.recover_dead_attempts(self.worker_pool)
+            jobs.release_non_authoritative_claims()
         return True
 
-    def close(self, *, wait: bool = True) -> None:
+    def close(self, *, wait: bool = True, timeout: float | None = None) -> None:
         executor = self._inline_executor
         self._inline_executor = None
         if executor is not None:
-            executor.shutdown(wait=wait)
+            executor.shutdown(wait=wait, timeout=timeout)
 
     @staticmethod
     def _close_log(running: RunningJob) -> None:
@@ -703,7 +788,27 @@ class PrismWorker:
             ):
                 if not running.inline:
                     self._signal_group(running.process, FORCE)
-                continue
+                    continue
+                if (
+                    now - running.termination_started
+                    >= self.inline_stuck_deadline_seconds
+                ):
+                    if not self.unhealthy:
+                        logger.error(
+                            "Inline job=%s fence=%s exceeded hard termination deadline "
+                            "(%.1fs); marking worker unhealthy and stopping",
+                            running.job_id,
+                            running.fence,
+                            self.inline_stuck_deadline_seconds,
+                        )
+                    self.unhealthy = True
+                    self.stopping = True
+                    continue
+                if running.termination_reason == "lease_lost":
+                    continue
+                # While an inline job is still unwinding under our valid lease,
+                # fall through to keep heartbeating so another worker cannot
+                # reclaim the expired lease and double-run the job concurrently.
 
             if now - running.last_heartbeat < self.heartbeat_seconds:
                 continue
@@ -1044,7 +1149,11 @@ class PrismWorker:
             except Exception:
                 self._log_database_error("recover dead job attempts")
             self.supervise()
-            available_slots = self.concurrency - len(self.running) - len(self.pending_releases)
+            available_slots = (
+                0
+                if self.unhealthy or self.stopping
+                else self.concurrency - len(self.running) - len(self.pending_releases)
+            )
             while available_slots > 0:
                 try:
                     claimed = jobs.claim(
@@ -1059,7 +1168,11 @@ class PrismWorker:
                 if not claimed:
                     break
                 self.launch(claimed)
-                available_slots = self.concurrency - len(self.running) - len(self.pending_releases)
+                available_slots = (
+                    0
+                    if self.unhealthy or self.stopping
+                    else self.concurrency - len(self.running) - len(self.pending_releases)
+                )
             time.sleep(self.poll_seconds)
 
         for running in self.running.values():

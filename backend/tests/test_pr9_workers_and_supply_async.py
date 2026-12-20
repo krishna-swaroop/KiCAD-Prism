@@ -66,8 +66,7 @@ class WorkerSupervisionAndMaintenanceTests(unittest.TestCase):
         worker = prism_worker.PrismWorker()
         worker.claim_maintenance_interval_seconds = 12.0
         with (
-            mock.patch.object(prism_worker.jobs, "recover_dead_attempts") as recover,
-            mock.patch.object(prism_worker.jobs, "release_non_authoritative_claims") as release,
+            mock.patch.object(prism_worker.jobs, "run_claim_maintenance") as run_maint,
             mock.patch.object(prism_worker.time, "monotonic", side_effect=[100.0, 100.5, 111.9, 112.0]),
         ):
             self.assertTrue(worker.schedule_claim_maintenance())
@@ -75,11 +74,10 @@ class WorkerSupervisionAndMaintenanceTests(unittest.TestCase):
             self.assertFalse(worker.schedule_claim_maintenance())
             self.assertTrue(worker.schedule_claim_maintenance())
 
-        self.assertEqual(recover.call_count, 2)
-        self.assertEqual(release.call_count, 2)
+        self.assertEqual(run_maint.call_count, 2)
 
-    def test_warm_inline_allowlist_excludes_heavy_cad_kinds(self) -> None:
-        for heavy in (
+    def test_warm_inline_allowlist_excludes_heavy_and_uninterruptible_kinds(self) -> None:
+        for isolated in (
             "design_bundle",
             "design_compare",
             "render_view",
@@ -91,16 +89,101 @@ class WorkerSupervisionAndMaintenanceTests(unittest.TestCase):
             "project_thumbnail",
             "project_metadata",
             "project_import",
-            "kicad_library_fetch",
-        ):
-            self.assertNotIn(heavy, prism_worker.WARM_INLINE_JOB_KINDS)
-        for light in (
             "project_fetch",
-            "tracker_dispatch",
+            "kicad_library_fetch",
+            "kicad_library_sweep",
             "supply_tasks",
+            "supply_poll",
+            "artifact_maintenance",
+        ):
+            self.assertNotIn(isolated, prism_worker.WARM_INLINE_JOB_KINDS)
+        for light in (
+            "tracker_dispatch",
+            "tracker_poll",
+            "tracker_sweep",
             "supply_release_snapshot",
+            "kicad_library_remove",
+            "project_catalog_usage",
+            "catalog_metadata_batch",
         ):
             self.assertIn(light, prism_worker.WARM_INLINE_JOB_KINDS)
+
+    def test_inline_job_keeps_heartbeating_during_grace_and_marks_unhealthy_past_hard_deadline(self) -> None:
+        from concurrent.futures import Future
+
+        worker = prism_worker.PrismWorker()
+        worker.heartbeat_seconds = 5.0
+        worker.inline_stuck_deadline_seconds = 60.0
+        stuck_future: Future[int] = Future()
+        running = prism_worker.RunningJob(
+            job_id="job-stuck-inline",
+            fence=4,
+            attempt=1,
+            process=None,
+            log_handle=mock.Mock(),
+            last_heartbeat=100.0,
+            termination_started=100.0,
+            termination_reason="cancel_requested",
+            future=stuck_future,
+            cancel_event=threading.Event(),
+            shutdown_event=threading.Event(),
+            inline=True,
+        )
+        worker.running[running.job_id] = running
+        state = {
+            running.job_id: {
+                "job_id": running.job_id,
+                "status": "cancel_requested",
+                "fence": 4,
+                "lease_owner": worker.worker_id,
+            }
+        }
+        # Past cancel grace (e.g., +20s) but below hard deadline (60s): MUST keep heartbeating!
+        with (
+            mock.patch.object(prism_worker.time, "monotonic", return_value=120.0),
+            mock.patch.object(prism_worker.jobs, "get_supervision_states", return_value=state),
+            mock.patch.object(prism_worker.jobs, "heartbeat", return_value=True) as hb,
+        ):
+            worker.supervise()
+        hb.assert_called_once_with(
+            running.job_id, worker.worker_id, 4, lease_seconds=worker.lease_seconds
+        )
+        self.assertEqual(running.last_heartbeat, 120.0)
+        self.assertFalse(worker.unhealthy)
+        self.assertFalse(worker.stopping)
+
+        # Past hard stuck-thread deadline (+65s): worker marks itself unhealthy and stops!
+        with (
+            mock.patch.object(prism_worker.time, "monotonic", return_value=165.0),
+            mock.patch.object(prism_worker.jobs, "get_supervision_states", return_value=state),
+            mock.patch.object(prism_worker.jobs, "heartbeat", return_value=True) as hb2,
+        ):
+            worker.supervise()
+        hb2.assert_not_called()
+        self.assertTrue(worker.unhealthy)
+        self.assertTrue(worker.stopping)
+
+    def test_daemon_worker_pool_closes_promptly_even_with_stuck_thread(self) -> None:
+        release = threading.Event()
+        started = threading.Event()
+
+        def stuck() -> int:
+            started.set()
+            release.wait(timeout=10.0)
+            return 0
+
+        pool = prism_worker._DaemonWorkerPool(1, thread_name_prefix="test-daemon")
+        try:
+            future = pool.submit(stuck)
+            self.assertTrue(started.wait(timeout=2.0))
+            self.assertTrue(all(t.daemon for t in pool._threads))
+            t0 = time.perf_counter()
+            pool.shutdown(wait=False)
+            elapsed = time.perf_counter() - t0
+            self.assertLess(elapsed, 0.2)
+            self.assertFalse(future.done())
+        finally:
+            release.set()
 
 
 class JobContextThrottleTests(unittest.TestCase):
@@ -301,18 +384,19 @@ class WorkerClaimFairnessAndInlinePostgresTests(unittest.TestCase):
         self.assertEqual(states[j2["job_id"]]["status"], "queued")
 
     def test_warm_inline_execution_completes_captures_log_and_skips_subprocess(self) -> None:
-        queued = self._enqueue("project_fetch")
+        queued = self._enqueue("tracker_dispatch")
         claimed = self.service.claim("inline-worker", worker_pool=self.pool)
         self.assertIsNotNone(claimed)
 
         def fake_handler(ctx: JobContext) -> JobResult:
             job_runner.logger.info("inline-marker-%s", ctx.job_id)
             ctx.check_cancelled()
-            return JobResult(message="Fetched inline", details={"ok": True})
+            return JobResult(message="Dispatched inline", details={"ok": True})
 
         worker = prism_worker.PrismWorker("prism")
         worker.worker_id = "inline-worker"
         self.addCleanup(worker.close)
+        job_runner.reset_in_process_init()
         with tempfile.TemporaryDirectory() as tmp:
             with (
                 mock.patch.object(prism_worker, "job_state_root", return_value=Path(tmp)),
@@ -336,9 +420,37 @@ class WorkerClaimFairnessAndInlinePostgresTests(unittest.TestCase):
             self.assertEqual(worker.running, {})
             final = self.service.get(queued["job_id"])
             self.assertEqual(final["status"], "completed")
-            self.assertEqual(final["message"], "Fetched inline")
+            self.assertEqual(final["message"], "Dispatched inline")
             log_text = Path(final["log_path"]).read_text(encoding="utf-8")
             self.assertIn(f"inline-marker-{queued['job_id']}", log_text)
+
+    def test_progress_jsonb_guard_handles_json_null_checkpoint_and_preserves_payload_updates(self) -> None:
+        queued = self._enqueue("catalog_validation")
+        claimed = self.service.claim("jsonb-worker", worker_pool=self.pool)
+        job_id = queued["job_id"]
+        fence = int(claimed["fence"])
+        with database.connection() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            conn.execute(
+                "UPDATE ws_jobs SET payload = '{\"_checkpoint\": null, \"_partial_result\": null, \"keep\": 1}'::jsonb WHERE id = %s",
+                (job_id,),
+            )
+            conn.commit()
+
+        ok = self.service.progress(
+            job_id,
+            "jsonb-worker",
+            fence,
+            payload_updates={"extra": 2},
+            checkpoint_updates={"index": 7},
+            partial_result_updates={"validated": 7},
+        )
+        self.assertTrue(ok)
+        updated = self.service.get(job_id)
+        self.assertEqual(updated["payload"]["_checkpoint"], {"index": 7})
+        self.assertEqual(updated["payload"]["_partial_result"], {"validated": 7})
+        self.assertEqual(updated["payload"]["keep"], 1)
+        self.assertEqual(updated["payload"]["extra"], 2)
 
     def test_catalog_validation_freezes_worklist_once_and_resumes_from_jsonb_patch(self) -> None:
         queued = self._enqueue("catalog_validation")
@@ -624,14 +736,118 @@ class SupplyAsyncFreshnessAndOverviewReuseTests(unittest.TestCase):
             ]
             self.assertEqual(keys, ["*"])
 
+    def test_overview_captures_snapshot_before_reading_bom_rows(self) -> None:
+        from app.services.supply import freshness, project_supply, usage
+
+        with self.store.connection() as conn:
+            self._add_part(conn, "SNAP-1", stock=1000)
+            lines = usage.lines_from_components(
+                [
+                    {
+                        "reference": "R1",
+                        "fields": {"Manufacturer": "Acme", "Manufacturer Part Number": "SNAP-1", "DNP": "No", "In BOM": "Yes"},
+                    }
+                ]
+            )
+            usage.store_project(conn, "prj_snap", "Snap Board", "rev1", lines, NOW)
+            conn.execute(
+                "INSERT INTO supply_tracked_projects (project_id, variants, tracked_by, build_quantity) "
+                "VALUES ('prj_snap', '{\"\"}', 'a@example.com', 10)"
+            )
+            conn.commit()
+
+        order: list[str] = []
+        orig_seen = freshness.seen
+        orig_rows = usage.project_rows
+
+        def spy_seen(c: Any) -> tuple[str, int]:
+            order.append("seen")
+            return orig_seen(c)
+
+        def spy_rows(c: Any, pid: str, var: str) -> list[dict[str, Any]]:
+            order.append("project_rows")
+            return orig_rows(c, pid, var)
+
+        with (
+            mock.patch.object(freshness, "seen", side_effect=spy_seen),
+            mock.patch.object(usage, "project_rows", side_effect=spy_rows),
+        ):
+            with self.store.connection() as conn:
+                project_supply.overview(conn, "prj_snap", allow_stale=False)
+
+        self.assertGreaterEqual(len(order), 2)
+        self.assertEqual(order[0], "seen")
+        self.assertEqual(order[1], "project_rows")
+
+    def test_list_parts_small_page_preserves_swr_and_coalesces_search_keys(self) -> None:
+        from app.services.supply import freshness, parts_view
+
+        with self.store.connection() as conn:
+            for i in range(32):
+                self._add_part(conn, f"SEARCH-{i:03d}", stock=900)
+            parts_view.tracked_states(conn, allow_stale=False)
+            conn.commit()
+
+        with self.store.connection() as conn:
+            conn.execute("UPDATE supply_offers SET stock = 321")
+            freshness.mark(conn, "summary", ["*"])
+            conn.commit()
+
+        caller_tid = threading.get_ident()
+        computed_threads: list[int] = []
+        scheduled_keys: list[str] = []
+        orig_computed = parts_view._computed
+        orig_schedule = freshness.schedule_background_refresh
+
+        def track_computed(*args: Any, **kwargs: Any) -> Any:
+            computed_threads.append(threading.get_ident())
+            return orig_computed(*args, **kwargs)
+
+        def track_schedule(c: Any, key: str, work: Any) -> bool:
+            scheduled_keys.append(key)
+            return orig_schedule(c, key, work)
+
+        with (
+            mock.patch.object(parts_view, "_computed", side_effect=track_computed),
+            mock.patch.object(freshness, "schedule_background_refresh", side_effect=track_schedule),
+        ):
+            with self.store.connection() as conn:
+                page_small = parts_view.list_parts(
+                    conn, scope="watched", query="SEARCH", limit=20, allow_stale=True
+                )
+                page_large = parts_view.list_parts(
+                    conn, scope="watched", query="SEARCH-0", limit=50, allow_stale=True
+                )
+            self.assertNotIn(caller_tid, computed_threads)
+            self.assertEqual(len(page_small["items"]), 20)
+            self.assertEqual(len(page_large["items"]), 32)
+            # All background refreshes must coalesce onto the base scope key (never per-query or duplicate summaries:tracked).
+            self.assertTrue(scheduled_keys)
+            self.assertTrue(all(key == "summaries:scope:watched" for key in scheduled_keys), scheduled_keys)
+
+        self.assertTrue(freshness.wait_for_background_refreshes(timeout=10.0))
+
+    def test_background_refresh_dedup_unwedges_on_submit_failure(self) -> None:
+        from app.services.supply import freshness
+
+        class BrokenPool:
+            def submit(self, *_args: Any) -> Any:
+                raise RuntimeError("pool broken")
+
+        with self.store.connection() as conn:
+            with mock.patch.object(freshness, "_refresh_executor", BrokenPool()):
+                scheduled = freshness.schedule_background_refresh(conn, "unwedge-test", lambda _c: None)
+            self.assertFalse(scheduled)
+            self.assertFalse(any(tok[2] == "unwedge-test" for tok in freshness._refresh_in_flight))
+
 
 @unittest.skipUnless(POSTGRES_URL, "PRISM_DATABASE_URL is required for inventory link tests")
 class NonBlockingInventoryLinkTests(unittest.TestCase):
-    def test_apply_linked_local_lands_stock_immediately_without_blocking_sync(self) -> None:
+    def test_link_pulled_source_preserves_unmatched_writes_provisional_and_inherits_uom(self) -> None:
         from app.api import supply_inventory
         from app.core.security import AuthenticatedUser
         from app.services.component_catalog_service import catalog_service
-        from app.services.supply.inventory import sync
+        from app.services.supply.inventory import levels, sync
         from app.services.supply.store import supply_store
 
         catalog_service.initialize()
@@ -650,6 +866,18 @@ class NonBlockingInventoryLinkTests(unittest.TestCase):
                 "INSERT INTO inventory_sources (id, kind, display_name, base_url, credential_envelope, enabled, matched, unmatched, created_by) "
                 "VALUES (%s, 'inventree', 'Lab InvenTree', 'https://inv.example.com', 'sealed-tok', TRUE, 2, 1, 'admin@example.com')",
                 (source_id,),
+            )
+            # Pre-existing real stock row with uom='pcs' so we verify provisional row inherits 'pcs' without mixed_units.
+            conn.execute(
+                """
+                INSERT INTO inventory_levels (
+                    source, component_id, location_key, source_record_id, quantity, uom,
+                    inventory_status, fetch_status, fetched_at, updated_at, source_id,
+                    allocated, location_path, external, batch, source_updated_at
+                )
+                VALUES ('inventree', %s, %s, '100', 25.0, 'pcs', 'available', 'ok', %s, %s, %s, 0, 'Bin A', FALSE, '', '')
+                """,
+                (comp_id, f"{source_id}/100", NOW.isoformat(), NOW.isoformat(), source_id),
             )
             conn.execute(
                 "INSERT INTO inventory_unmatched (source_id, remote_part, ipn, mpn, manufacturer, name, quantity, records, reason, seen_at) "
@@ -687,21 +915,96 @@ class NonBlockingInventoryLinkTests(unittest.TestCase):
         bg_spy.assert_called_once()
         self.assertEqual(result.status, "ok")
         self.assertEqual(result.error, "")
-        self.assertEqual(result.matched, 3)
+        # matched stays at last confirmed read count until background reconcile lands!
+        self.assertEqual(result.matched, 2)
         self.assertEqual(result.unmatched, 0)
-        self.assertEqual(result.records, 1)
+        self.assertEqual(result.records, 2)
 
         with supply_store.connection() as conn:
-            level = conn.execute(
-                "SELECT component_id, quantity, fetch_status FROM inventory_levels WHERE source_id = %s",
-                (source_id,),
+            provisional = conn.execute(
+                "SELECT component_id, quantity, uom, fetch_status FROM inventory_levels WHERE source_id = %s AND location_key = %s",
+                (source_id, f"{source_id}/linked:42"),
             ).fetchone()
-            unmatched_left = conn.execute(
-                "SELECT COUNT(*) AS n FROM inventory_unmatched WHERE source_id = %s",
-                (source_id,),
-            ).fetchone()["n"]
-        self.assertEqual((level["component_id"], float(level["quantity"]), level["fetch_status"]), (comp_id, 75.0, "ok"))
-        self.assertEqual(unmatched_left, 0)
+            unmatched_rows = sync.unmatched(conn, source_id)
+            counts = sync.unmatched_counts(conn, source_id)
+            stock_view = levels.local_stock(conn, comp_id)
+
+        self.assertEqual(
+            (provisional["component_id"], float(provisional["quantity"]), provisional["uom"], provisional["fetch_status"]),
+            (comp_id, 75.0, "pcs", "provisional"),
+        )
+        # Unmatched row preserved with linked_component_id until real reconcile lands.
+        self.assertEqual(len(unmatched_rows), 1)
+        self.assertEqual(unmatched_rows[0]["linked_component_id"], comp_id)
+        self.assertEqual((counts["waiting"], counts["linked"]), (0, 1))
+        # Uniform uom inherited: no mixed_units, available totals 25 + 75 = 100, provisional row flagged stale=True.
+        self.assertFalse(stock_view["mixed_units"])
+        self.assertEqual(stock_view["uom"], "pcs")
+        self.assertEqual(stock_view["available"], 100.0)
+        provisional_item = next(r for r in stock_view["rows"] if r["key"].endswith("/linked:42"))
+        self.assertTrue(provisional_item["stale"])
+
+    def test_link_disabled_or_push_source_writes_no_synthetic_stock(self) -> None:
+        from app.api import supply_inventory
+        from app.core.security import AuthenticatedUser
+        from app.services.component_catalog_service import catalog_service
+        from app.services.supply.inventory import sync
+        from app.services.supply.store import supply_store
+
+        catalog_service.initialize()
+        supply_store.initialize()
+        suffix = uuid.uuid4().hex[:8]
+        comp_id = f"cmp-nr-{suffix}"
+        push_src = f"src-push-{suffix}"
+        disabled_src = f"src-dis-{suffix}"
+
+        with supply_store.connection() as conn:
+            conn.execute(
+                "INSERT INTO components (id, slug, normalized_part_number, is_active, created_at, updated_at) "
+                "VALUES (%s, %s, %s, 1, %s, %s)",
+                (comp_id, f"slug-nr-{suffix}", f"MPN-NR-{suffix}", NOW.isoformat(), NOW.isoformat()),
+            )
+            conn.execute(
+                "INSERT INTO inventory_sources (id, kind, display_name, base_url, credential_envelope, enabled, matched, unmatched, created_by) "
+                "VALUES (%s, 'push', 'Push Source', '', '', TRUE, 5, 1, 'admin@example.com'), "
+                "       (%s, 'inventree', 'Disabled InvenTree', 'https://inv.example.com', 'sealed-tok', FALSE, 4, 1, 'admin@example.com')",
+                (push_src, disabled_src),
+            )
+            for sid in (push_src, disabled_src):
+                conn.execute(
+                    "INSERT INTO inventory_unmatched (source_id, remote_part, ipn, mpn, manufacturer, name, quantity, records, reason, seen_at) "
+                    "VALUES (%s, '99', 'IPN-99', 'MPN-99', 'Acme', 'Widget', 50.0, 1, 'no_component', %s)",
+                    (sid, NOW),
+                )
+            conn.commit()
+
+        def cleanup() -> None:
+            with supply_store.connection() as conn:
+                conn.execute("DELETE FROM inventory_levels WHERE source_id = ANY(%s)", ([push_src, disabled_src],))
+                conn.execute("DELETE FROM inventory_sources WHERE id = ANY(%s)", ([push_src, disabled_src],))
+                conn.execute("UPDATE components SET is_active = 0 WHERE id = %s", (comp_id,))
+                conn.commit()
+
+        self.addCleanup(cleanup)
+        approver = AuthenticatedUser(email="qa@example.com", name="QA", role="admin")
+        import asyncio
+
+        for sid, expected_matched in ((push_src, 5), (disabled_src, 4)):
+            with mock.patch.object(sync, "schedule_background_sync") as bg_spy:
+                res = asyncio.run(
+                    supply_inventory.link_unmatched_part(
+                        sid, "99", supply_inventory.LinkRequest(component_id=comp_id), approver
+                    )
+                )
+            bg_spy.assert_not_called()
+            self.assertEqual((res.status, res.matched, res.unmatched, res.records), ("ok", expected_matched, 0, 0))
+            with supply_store.connection() as conn:
+                levels_count = conn.execute(
+                    "SELECT COUNT(*) AS n FROM inventory_levels WHERE source_id = %s", (sid,)
+                ).fetchone()["n"]
+                counts = sync.unmatched_counts(conn, sid)
+            self.assertEqual(levels_count, 0)
+            self.assertEqual((counts["waiting"], counts["linked"]), (0, 1))
 
 
 if __name__ == "__main__":

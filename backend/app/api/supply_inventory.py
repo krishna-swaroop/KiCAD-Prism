@@ -256,11 +256,14 @@ async def ignore_unmatched_parts(
     return await _run(run)
 
 
-@router.post("/{source_id}/unmatched/{remote_part}/link")
+@router.post(
+    "/{source_id}/unmatched/{remote_part}/link",
+    description="Say which component a server part is, then read the source again so its stock lands there now.",
+)
 async def link_unmatched_part(
     source_id: str, remote_part: str, body: LinkRequest, approver: AuthenticatedUser = Depends(require_supply_approver),
 ) -> SyncResult:
-    """Say which component a server part is, then read the source again so its stock lands there now."""
+    """Link an unmatched remote part to a component, write provisional local stock when pulled, and reconcile in the background."""
 
     def run() -> SyncResult:
         with _store().connection() as conn:

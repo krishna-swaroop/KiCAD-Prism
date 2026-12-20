@@ -18,8 +18,9 @@ A part with stock that matches nothing waits in ``inventory_unmatched`` with the
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 import logging
+import queue
 import threading
 import time
 from datetime import datetime, timedelta
@@ -258,11 +259,39 @@ def sync_due(
     return [sync(store, keyring, source_id, now=moment) for source_id in ids]
 
 
+def _lock_source(conn, source_id: str) -> dict[str, Any]:
+    """Lock the source row for update to serialize concurrent links and sync applies."""
+
+    row = conn.execute(
+        "SELECT * FROM inventory_sources WHERE id = %s FOR UPDATE",
+        (source_id,),
+    ).fetchone()
+    if row is None:
+        return sources.get(conn, source_id)
+    return dict(row)
+
+
+def _uniform_component_uom(conn, component_id: str, *, exclude_location_key: str) -> str:
+    """Return the component's existing uniform unit of measure, or '' if absent/mixed."""
+
+    rows = conn.execute(
+        """
+        SELECT DISTINCT btrim(uom) AS uom
+        FROM inventory_levels
+        WHERE component_id = %s AND location_key <> %s
+        """,
+        (component_id, exclude_location_key),
+    ).fetchall()
+    if len(rows) == 1:
+        return str(rows[0]["uom"] or "")
+    return ""
+
+
 def link(conn, source_id: str, remote_part: str, component_id: str, actor: str) -> None:
     """A person's answer to an unmatched part: it is this component from the next read on."""
 
     actor = actor_text(actor)
-    sources.get(conn, source_id)
+    _lock_source(conn, source_id)
     active = conn.execute("SELECT is_active FROM components WHERE id = %s", (component_id,)).fetchone()
     if not active or not active["is_active"]:
         raise sources.SourceError("There is no such component in the library.")
@@ -279,11 +308,51 @@ def link(conn, source_id: str, remote_part: str, component_id: str, actor: str) 
     write_audit(conn, actor, "inventory_source.link", source_id, {"remote_part": remote_part, "component_id": component_id}, subject_kind="inventory_source")
 
 
+class _DaemonReconcilePool:
+    """Bounded daemon-thread pool for background inventory reconciliation."""
+
+    def __init__(self, max_workers: int, *, prefix: str) -> None:
+        self._max_workers = max(1, int(max_workers))
+        self._prefix = prefix
+        self._queue: queue.Queue[tuple[Future[None], Callable[[], None]]] = queue.Queue()
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+
+    def _worker_loop(self) -> None:
+        while True:
+            future, fn = self._queue.get()
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                fn()
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+    def submit(self, fn: Callable[..., None], *args: Any) -> Future[None]:
+        with self._lock:
+            if len(self._threads) < self._max_workers:
+                idx = len(self._threads)
+                thread = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._prefix}-{idx}",
+                    daemon=True,
+                )
+                thread.start()
+                self._threads.append(thread)
+        future: Future[None] = Future()
+        self._queue.put((future, lambda: fn(*args)))
+        return future
+
+
 _RECONCILE_WORKERS = 2
 _reconcile_lock = threading.Lock()
-_reconcile_executor: ThreadPoolExecutor | None = None
-_reconcile_in_flight: set[str] = set()
-_reconcile_pending: dict[str, tuple[SupplyStore, Callable[[], sealed.CredentialKeyring]]] = {}
+_reconcile_executor: _DaemonReconcilePool | None = None
+_reconcile_in_flight: set[tuple[str, str]] = set()
+_reconcile_pending: dict[
+    tuple[str, str], tuple[SupplyStore, Callable[[], sealed.CredentialKeyring]]
+] = {}
 _reconcile_futures: set[Future[None]] = set()
 
 
@@ -295,69 +364,44 @@ def apply_linked_local(
     *,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Apply a newly linked part's cached unmatched stock locally without blocking on a full remote sync.
+    """Record provisional local stock for a linked part while preserving the unmatched row until reconcile lands.
 
-    Returns ``(sync_result_dict, should_reconcile_in_background)``. A subsequent
-    background reconciliation replaces the synthetic ``linked:<remote_part>``
-    row with exact per-location remote records.
+    - Locks ``inventory_sources`` ``FOR UPDATE`` to serialize concurrent links and full syncs.
+    - Preserves ``inventory_unmatched`` so the UI's linked/pending state stays visible until a real read reconciles it.
+    - Only writes a provisional (``fetch_status = 'provisional'``) stock row when a background reconcile will follow
+      (pulled, enabled source with credentials), inheriting the component's existing uniform ``uom`` so linking never
+      triggers ``mixed_units = True``. Disabled, unauthenticated, or push sources do not write synthetic stock or bump
+      ``matched``.
     """
 
     moment = now or clock.now()
-    row = sources.get(conn, source_id)
+    row = _lock_source(conn, source_id)
     spec = registry.get_spec(row["kind"])
-    unmatched_row = conn.execute(
-        "SELECT quantity, records, seen_at FROM inventory_unmatched WHERE source_id = %s AND remote_part = %s",
-        (source_id, remote_part),
-    ).fetchone()
+    should_reconcile = bool(
+        spec.pulled and row["enabled"] and str(row.get("credential_envelope") or "")
+    )
     location_key = f"{source_id}/linked:{remote_part}"
     stamp = moment.isoformat()
-    matched = int(row["matched"] or 0)
-    if unmatched_row is not None:
-        conn.execute(
-            "DELETE FROM inventory_levels WHERE source_id = %s AND location_key = %s",
-            (source_id, location_key),
-        )
-        conn.execute(
-            """
-            INSERT INTO inventory_levels (
-                source, component_id, location_key, source_record_id, quantity, uom,
-                inventory_status, fetch_status, fetched_at, updated_at, source_id,
-                allocated, location_path, external, batch, source_updated_at
-            )
-            VALUES (%s, %s, %s, %s, %s, '', 'available', 'ok', %s, %s, %s, 0, '', FALSE, '', '')
-            ON CONFLICT (source, component_id, location_key) DO UPDATE SET
-                quantity = EXCLUDED.quantity,
-                fetch_status = 'ok',
-                fetched_at = EXCLUDED.fetched_at,
-                updated_at = EXCLUDED.updated_at
-            """,
-            (
-                spec.level_source,
-                component_id,
-                location_key,
-                f"linked:{remote_part}",
-                float(unmatched_row["quantity"]),
-                stamp,
-                stamp,
-                source_id,
-            ),
-        )
-        conn.execute(
-            "DELETE FROM inventory_unmatched WHERE source_id = %s AND remote_part = %s",
+
+    if should_reconcile:
+        unmatched_row = conn.execute(
+            "SELECT quantity, records, seen_at FROM inventory_unmatched WHERE source_id = %s AND remote_part = %s",
             (source_id, remote_part),
-        )
-        matched += 1
-        waiting = unmatched_counts(conn, source_id)["waiting"]
-        conn.execute(
-            "UPDATE inventory_sources SET matched = %s, unmatched = %s WHERE id = %s",
-            (matched, waiting, source_id),
-        )
-    else:
-        existing_linked = conn.execute(
-            "SELECT quantity FROM inventory_levels WHERE source_id = %s AND location_key = %s",
-            (source_id, location_key),
         ).fetchone()
-        if existing_linked is not None:
+        quantity: float | None = (
+            float(unmatched_row["quantity"]) if unmatched_row is not None else None
+        )
+        if quantity is None:
+            existing_linked = conn.execute(
+                "SELECT quantity FROM inventory_levels WHERE source_id = %s AND location_key = %s",
+                (source_id, location_key),
+            ).fetchone()
+            if existing_linked is not None:
+                quantity = float(existing_linked["quantity"])
+        if quantity is not None:
+            uom = _uniform_component_uom(
+                conn, component_id, exclude_location_key=location_key
+            )
             conn.execute(
                 "DELETE FROM inventory_levels WHERE source_id = %s AND location_key = %s",
                 (source_id, location_key),
@@ -369,10 +413,11 @@ def apply_linked_local(
                     inventory_status, fetch_status, fetched_at, updated_at, source_id,
                     allocated, location_path, external, batch, source_updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, '', 'available', 'ok', %s, %s, %s, 0, '', FALSE, '', '')
+                VALUES (%s, %s, %s, %s, %s, %s, 'available', 'provisional', %s, %s, %s, 0, '', FALSE, '', '')
                 ON CONFLICT (source, component_id, location_key) DO UPDATE SET
                     quantity = EXCLUDED.quantity,
-                    fetch_status = 'ok',
+                    uom = EXCLUDED.uom,
+                    fetch_status = 'provisional',
                     fetched_at = EXCLUDED.fetched_at,
                     updated_at = EXCLUDED.updated_at
                 """,
@@ -381,22 +426,21 @@ def apply_linked_local(
                     component_id,
                     location_key,
                     f"linked:{remote_part}",
-                    float(existing_linked["quantity"]),
+                    quantity,
+                    uom,
                     stamp,
                     stamp,
                     source_id,
                 ),
             )
-        waiting = unmatched_counts(conn, source_id)["waiting"]
 
+    matched = int(row["matched"] or 0)
+    waiting = unmatched_counts(conn, source_id)["waiting"]
     records = int(
         conn.execute(
             "SELECT COUNT(*) AS n FROM inventory_levels WHERE source_id = %s",
             (source_id,),
         ).fetchone()["n"]
-    )
-    should_reconcile = bool(
-        spec.pulled and row["enabled"] and str(row.get("credential_envelope") or "")
     )
     return (
         {
@@ -411,6 +455,7 @@ def apply_linked_local(
 
 
 def _run_background_sync(
+    token: tuple[str, str],
     source_id: str,
     store: SupplyStore,
     keyring_factory: Callable[[], sealed.CredentialKeyring],
@@ -419,20 +464,31 @@ def _run_background_sync(
         store,
         keyring_factory,
     )
-    while current is not None:
-        cur_store, cur_keyring = current
-        try:
-            sync(cur_store, cur_keyring(), source_id)
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "Background inventory reconciliation failed for source %s",
-                source_id,
-                exc_info=True,
-            )
+    try:
+        while current is not None:
+            cur_store, cur_keyring = current
+            try:
+                sync(cur_store, cur_keyring(), source_id)
+            except Exception as exc:
+                if type(exc).__name__ in ("UndefinedTable", "InvalidSchemaName"):
+                    logging.getLogger(__name__).debug(
+                        "Skipping background inventory reconciliation for disappeared schema %s",
+                        token[0],
+                    )
+                else:
+                    logging.getLogger(__name__).warning(
+                        "Background inventory reconciliation failed for source %s",
+                        source_id,
+                        exc_info=True,
+                    )
+            with _reconcile_lock:
+                current = _reconcile_pending.pop(token, None)
+                if current is None:
+                    _reconcile_in_flight.discard(token)
+    finally:
         with _reconcile_lock:
-            current = _reconcile_pending.pop(source_id, None)
-            if current is None:
-                _reconcile_in_flight.discard(source_id)
+            _reconcile_pending.pop(token, None)
+            _reconcile_in_flight.discard(token)
 
 
 def schedule_background_sync(
@@ -440,22 +496,31 @@ def schedule_background_sync(
     keyring_factory: Callable[[], sealed.CredentialKeyring],
     source_id: str,
 ) -> bool:
-    """Schedule a deduplicated, bounded background reconciliation sync for ``source_id``."""
+    """Schedule a deduplicated, bounded daemon background reconciliation sync for ``(store.schema, source_id)``."""
 
     global _reconcile_executor
+    token = (str(getattr(store, "schema", "catalog")), str(source_id))
     with _reconcile_lock:
-        if source_id in _reconcile_in_flight:
-            _reconcile_pending[source_id] = (store, keyring_factory)
+        if token in _reconcile_in_flight:
+            _reconcile_pending[token] = (store, keyring_factory)
             return True
         if _reconcile_executor is None:
-            _reconcile_executor = ThreadPoolExecutor(
+            _reconcile_executor = _DaemonReconcilePool(
                 max_workers=_RECONCILE_WORKERS,
-                thread_name_prefix="inventory-reconcile",
+                prefix="inventory-reconcile",
             )
-        _reconcile_in_flight.add(source_id)
-        future = _reconcile_executor.submit(
-            _run_background_sync, source_id, store, keyring_factory
-        )
+        try:
+            future = _reconcile_executor.submit(
+                _run_background_sync, token, source_id, store, keyring_factory
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Could not schedule background inventory reconciliation for source %s",
+                source_id,
+                exc_info=True,
+            )
+            return False
+        _reconcile_in_flight.add(token)
         _reconcile_futures.add(future)
         future.add_done_callback(_discard_reconcile_future)
         return True

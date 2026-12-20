@@ -248,6 +248,26 @@ class JobService:
         result["cache_hit"] = False
         return result
 
+    def run_claim_maintenance(self, worker_pool: str) -> int:
+        """Recover dead attempts and release non-authoritative claims in one transaction."""
+
+        self.initialize()
+        with self._connect() as conn:
+            conn.execute("SET search_path TO workspace, public")
+            ended = job_lease_recovery.recover_dead_attempts(
+                conn, worker_pool, job_claims.release_claims, self._event
+            )
+            job_claims.release_non_authoritative_claims(conn)
+            conn.commit()
+        for ended_id, ended_kind, ended_project, ended_state in ended:
+            self._record_finished(
+                job_id=ended_id,
+                job_kind=ended_kind,
+                project_id=ended_project,
+                state=ended_state,
+            )
+        return len(ended)
+
     def recover_dead_attempts(self, worker_pool: str) -> int:
         """Finalize expired cancellations and end unleased active attempts for one pool."""
 
@@ -702,22 +722,49 @@ class JobService:
             normalized_percent = max(0.0, min(100.0, float(percent)))
             fields.append("percent = %s")
             params.append(normalized_percent)
+        merged_payload = dict(payload_updates) if payload_updates else {}
+        cp_updates = dict(checkpoint_updates) if checkpoint_updates else None
+        pr_updates = dict(partial_result_updates) if partial_result_updates else None
+
+        # If a caller supplies both top-level payload_updates and nested updates
+        # for the same reserved key, fold them together so neither is clobbered.
+        if cp_updates and "_checkpoint" in merged_payload:
+            base_cp = (
+                dict(merged_payload["_checkpoint"])
+                if isinstance(merged_payload["_checkpoint"], Mapping)
+                else {}
+            )
+            base_cp.update(cp_updates)
+            merged_payload["_checkpoint"] = base_cp
+            cp_updates = None
+        if pr_updates and "_partial_result" in merged_payload:
+            base_pr = (
+                dict(merged_payload["_partial_result"])
+                if isinstance(merged_payload["_partial_result"], Mapping)
+                else {}
+            )
+            base_pr.update(pr_updates)
+            merged_payload["_partial_result"] = base_pr
+            pr_updates = None
+
         payload_expr = "payload"
-        if payload_updates:
+        if merged_payload:
             payload_expr = f"({payload_expr} || %s::jsonb)"
-            params.append(_json(dict(payload_updates)))
-        if checkpoint_updates:
+            params.append(_json(merged_payload))
+        if cp_updates:
             payload_expr = (
                 f"jsonb_set({payload_expr}, '{{_checkpoint}}', "
-                f"COALESCE(payload->'_checkpoint', '{{}}'::jsonb) || %s::jsonb, true)"
+                "(CASE WHEN jsonb_typeof(payload->'_checkpoint') = 'object' "
+                "THEN payload->'_checkpoint' ELSE '{}'::jsonb END) || %s::jsonb, true)"
             )
-            params.append(_json(dict(checkpoint_updates)))
-        if partial_result_updates:
+            params.append(_json(cp_updates))
+        if pr_updates:
             payload_expr = (
                 f"jsonb_set({payload_expr}, '{{_partial_result}}', "
-                f"COALESCE(payload->'_partial_result', '{{}}'::jsonb) || %s::jsonb, true)"
+                "(CASE WHEN jsonb_typeof(payload->'_partial_result') = 'object' "
+                "THEN payload->'_partial_result' ELSE '{}'::jsonb END) || %s::jsonb, true)"
             )
-            params.append(_json(dict(partial_result_updates)))
+            params.append(_json(pr_updates))
         if payload_expr != "payload":
             fields.append(f"payload = {payload_expr}")
         params.extend((job_id, fence, worker_id))

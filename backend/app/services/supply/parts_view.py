@@ -483,6 +483,7 @@ def _cached(
     seen: tuple[str, int] | None = None,
     *,
     allow_stale: bool = False,
+    prefer_cached_stale: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """The offer summaries of these parts: kept ones as they are, stale or missing ones worked out and kept. A caller that has read
     the offers passes them with the snapshot it took before (``freshness.seen``).
@@ -490,7 +491,10 @@ def _cached(
     When ``allow_stale`` is True and more than ``SYNC_STALE_SUMMARY_THRESHOLD``
     parts have a previously computed (but now stale) summary, serves the cached
     rows immediately and schedules a deduplicated background refresh; missing
-    rows are always computed synchronously.
+    rows are always computed synchronously. When ``prefer_cached_stale`` is True
+    (set by ``list_parts`` after ``_bring_up_to_date`` already scheduled a scope
+    refresh), serves all stale cached rows directly without recomputing small
+    pages or enqueueing a duplicate refresh.
     """
 
     if offers is None or seen is None:
@@ -515,7 +519,10 @@ def _cached(
     missing_rows = [r for r in rows if r["id"] not in fresh and r["id"] not in stale_cached]
     stale_rows = [r for r in rows if r["id"] in stale_cached]
 
-    if (
+    if prefer_cached_stale and stale_rows:
+        fresh.update(stale_cached)
+        todo = missing_rows
+    elif (
         allow_stale
         and len(stale_rows) > SYNC_STALE_SUMMARY_THRESHOLD
         and freshness.background_refresh_enabled()
@@ -539,10 +546,19 @@ _BATCH = 1000
 
 
 def _bring_up_to_date(
-    conn, where: str, params: list[Any], *, allow_stale: bool = False
-) -> str:
+    conn,
+    where: str,
+    params: list[Any],
+    *,
+    allow_stale: bool = False,
+    base_scope: tuple[Scope, str | None] | None = None,
+) -> tuple[str, bool]:
     """Work out and keep the summaries of the parts ``where`` selects that are stale or missing (the worker keeps the tracked ones
-    current, so normally few), so a list can filter, sort and page on the kept columns. Returns the pricing key."""
+    current, so normally few), so a list can filter, sort and page on the kept columns.
+
+    Returns ``(pricing_key, deferred)`` where ``deferred`` is True when a mass
+    stale refresh was handed off to the background refresh pool.
+    """
 
     money = _money(conn)
     # Missing summaries (or schema-mismatched rows) must always be computed
@@ -574,21 +590,34 @@ def _bring_up_to_date(
             [*params, clock.now(), done],
         ).fetchall()
         if not stale_rows:
-            return money[2]
+            return money[2], False
         if len(stale_rows) <= SYNC_STALE_SUMMARY_THRESHOLD:
             _keep(conn, _computed(conn, stale_rows, offers_by_part(conn, [r["id"] for r in stale_rows]), money), seen)
-            return money[2]
+            return money[2], False
         # Mass invalidation: serve existing cached summaries immediately and
-        # refresh the stale set asynchronously in a deduplicated background job.
-        scope_key = "summaries:where:" + hashlib.sha256(
-            json.dumps([where, params], default=str).encode("utf-8")
-        ).hexdigest()[:16]
+        # refresh the base scope (ignoring per-keystroke search text) once in
+        # the background so typing filters cannot flood the refresh queue.
+        if base_scope is not None:
+            scope_name, scope_role = base_scope
+            bg_where, bg_params = _scope_where(scope_name, "", scope_role)
+            scope_key = (
+                f"summaries:scope:{scope_name}:{scope_role or ''}"
+                if scope_name in ("in_use", "followed")
+                else f"summaries:scope:{scope_name}"
+            )
+        else:
+            bg_where, bg_params = where, list(params)
+            scope_key = "summaries:where:" + hashlib.sha256(
+                json.dumps([bg_where, bg_params], default=str).encode("utf-8")
+            ).hexdigest()[:16]
         freshness.schedule_background_refresh(
             conn,
             scope_key,
-            lambda bg_conn, w=where, p=list(params): _bring_up_to_date(bg_conn, w, p, allow_stale=False),
+            lambda bg_conn, w=bg_where, p=list(bg_params): _bring_up_to_date(
+                bg_conn, w, p, allow_stale=False
+            ),
         )
-        return money[2]
+        return money[2], True
 
     # Each part is worked out once per call. One whose row another transaction holds is not kept (``_keep``) and would be
     # selected again on every pass; that transaction is keeping it, so it is left to it rather than worked out in a loop.
@@ -602,7 +631,7 @@ def _bring_up_to_date(
             _keep(conn, _computed(conn, rows, offers_by_part(conn, [r["id"] for r in rows]), money), seen)
             done += [r["id"] for r in rows]
         if len(rows) < _BATCH:
-            return money[2]
+            return money[2], False
 
 
 def _summaries(
@@ -613,6 +642,7 @@ def _summaries(
     role: str | None = None,
     seen: tuple[str, int] | None = None,
     allow_stale: bool = False,
+    prefer_cached_stale: bool = False,
 ) -> list[dict[str, Any]]:
     """The list-row summary of each part row: status, stock, price, lifecycle, tier, and how many projects ``role`` may see use it.
 
@@ -620,7 +650,14 @@ def _summaries(
     """
 
     ids = [r["id"] for r in rows]
-    sums = _cached(conn, rows, offers=offers, seen=seen, allow_stale=allow_stale)
+    sums = _cached(
+        conn,
+        rows,
+        offers=offers,
+        seen=seen,
+        allow_stale=allow_stale,
+        prefer_cached_stale=prefer_cached_stale,
+    )
     jlc = facts.jlc_classes(conn, ids)
     used = usage.projects_of_parts(conn, ids, role)
     visible = usage.visible_project_ids(role)
@@ -701,7 +738,7 @@ def ranked_parts(
     status, stock, lifecycle, whether every distributor dropped it, and when it was read. From the kept summaries."""
 
     where, params = _scope_where(scope, query, role)
-    _bring_up_to_date(conn, where, params, allow_stale=allow_stale)
+    _bring_up_to_date(conn, where, params, allow_stale=allow_stale, base_scope=(scope, role))
     rows = conn.execute(
         "SELECT p.id, p.mpn, m.name AS manufacturer, s.status, s.stock, s.lifecycle, s.dropped, s.as_of "
         "FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id LEFT JOIN supply_watches w ON w.part_id = p.id "
@@ -982,7 +1019,9 @@ def list_parts(
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
     where, params = _scope_where(scope, query, role)
-    _bring_up_to_date(conn, where, params, allow_stale=allow_stale)
+    _pricing_key, deferred = _bring_up_to_date(
+        conn, where, params, allow_stale=allow_stale, base_scope=(scope, role)
+    )
     conditions = [where]
     if only in _GROUPS:
         conditions.append(_GROUPS[only][0])
@@ -1013,7 +1052,7 @@ def list_parts(
         f"LEFT JOIN supply_part_tiers pt ON pt.part_id = p.id {_KEPT}WHERE {where}", params,
     ).fetchone()["n"])
     rows = conn.execute(_ROW_SELECT + f"{joins}WHERE {where} ORDER BY {order} LIMIT %s OFFSET %s", [*params, *order_params, limit, offset]).fetchall()
-    page = _summaries(conn, rows, role=role, allow_stale=allow_stale)
+    page = _summaries(conn, rows, role=role, allow_stale=allow_stale, prefer_cached_stale=deferred)
     kept = part_insights.of_parts(conn, [item["id"] for item in page])
     extras = _row_extras(conn, page, kept, role)
     page = [
