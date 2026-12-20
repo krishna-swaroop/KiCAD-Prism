@@ -434,3 +434,21 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 | `pi_what_if` | write, `design` | `POST /projects/{id}/sim/a0/runs/{run}/what-if` (D37) |
 
 The tools live in `backend/app/services/mcp/tools_pi.py`.
+
+## 15. Importing repositories: the dialog's flow, for an agent
+
+Bulk import from a Gitea or GitLab organization (#1393) is not a Prism screen. An agent lists the organization's repositories with the code host's own API, CLI or MCP server, then calls Prism once per repository. Prism has no connector to any code host and holds no token an agent sends it.
+
+### 15.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| D39 | **One tool runs the dialog's two steps.** `import_repository` calls `POST /projects/analyze`, waits for the job, picks the projects (default: every one not yet imported; `projects` takes keys or directories), calls `POST /projects/import` for them and waits for that job. The wait is bounded (90 s for both jobs together, as `validate_catalog_component` bounds its own). A job that outlives it is returned as a handle for `get_job`, and a second call finishes the work. The tool never sends the import route an empty selection, which it refuses: a repository whose projects are all registered answers `already-imported` and starts no job. It is a `design` write (designer or admin, `design:write`), the roles that see **Import** in the UI, and governance cannot scope it to a project because it names none. It takes no credential: Prism clones over its own SSH key or the `PRISM_GIT_CREDENTIALS` an administrator configured, and a clone Prism may not read fails with `git_access` and the guidance `POST /projects/access-help` gives the dialog. |
+
+### 15.2 Tools
+
+| Tool | Kind | Route |
+| --- | --- | --- |
+| `import_repository` | write, `design`, compact | `POST /projects/analyze`, `GET /jobs/{id}`, `POST /projects/import`, `GET /jobs/{id}`; `POST /projects/access-help` on a clone refusal |
+
+The tool lives in `backend/app/services/mcp/tools_import.py`. A recipe for a whole organization is in "Import a code-host organization" in the docs.

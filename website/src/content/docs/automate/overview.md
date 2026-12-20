@@ -18,6 +18,7 @@ You can drive Prism from scripts, CI, AI assistants and other services. This pag
 | Tell another system when something happens in Prism | outbound webhooks | [Webhooks](/KiCAD-Prism/automate/webhooks/) |
 | Link to one exact view of a design | view-state URL parameters and `window.prism` | [Links to a view](/KiCAD-Prism/automate/view-links/) |
 | Review every pull or merge request | the GitHub Actions and GitLab CI templates | [Design review in CI](/KiCAD-Prism/automate/ci/) |
+| Import every repository of a code-host organization | a script or an assistant calling the import routes or `import_repository` | [Import a code-host organization](/KiCAD-Prism/automate/bulk-import/) |
 
 ## What every tool shares
 

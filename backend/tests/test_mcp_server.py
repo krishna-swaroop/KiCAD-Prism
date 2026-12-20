@@ -92,6 +92,7 @@ TOOL_ORDER = [
     "request_release_approval",
     "create_catalog_draft",
     "update_import_proposal",
+    "import_repository",
     "add_comment",
     "reply_to_comment",
     "resolve_comment",
@@ -452,6 +453,50 @@ class McpServerTests(unittest.TestCase):
             "start_release_build",
             {"project_id": self._project(), "commit": COMMIT},
         )
+
+    def test_a_viewer_without_design_write_cannot_import_a_repository(self) -> None:
+        # The role rule is the analyze route's: a viewer is refused before any job starts.
+        self.assert_refused("import_repository", {"url": "https://git.example.test/team/board.git"})
+
+    def test_a_designer_imports_a_repository_through_the_real_routes(self) -> None:
+        # The analyze and import routes and the job status route are the real ones; only the
+        # job starts and the job rows are stubbed, so the tool meets the shapes a client does.
+        from app.api import jobs as jobs_api
+        from app.services import project_import_service
+
+        email = f"{unique('mcp')}@example.test"
+        access_service.upsert_user(email=email, name="importer")
+        access_service.upsert_user_role(email, "designer", updated_by=email)
+        _, token = personal_tokens.create(email, "mcp tests", ["api:write"], 30)
+        found = {
+            "repo_name": "board",
+            "import_type": "type2",
+            "ref": "main",
+            "imported_paths": [],
+            "projects": [
+                {"name": name, "relative_path": name, "project_key": f"{name}::{name}.kicad_pro"}
+                for name in ("power", "main")
+            ],
+        }
+        rows = {
+            "ja": {"job_id": "ja", "kind": "project_analyze", "status": "completed", "result_metadata": {"result": found}},
+            "ji": {"job_id": "ji", "kind": "project_import", "status": "completed", "result_metadata": {"project_ids": ["p1", "p2"]}},
+        }
+        with patch.object(project_import_service, "start_analyze_job", return_value="ja") as analyze, patch.object(
+            project_import_service, "start_import_job", return_value="ji"
+        ) as imported, patch.object(jobs_api.jobs, "get", side_effect=rows.get):
+            result = self.mcp(
+                call("import_repository", {"url": "https://git.example.test/team/board.git"}), token=token
+            )["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertNotIn("structuredContent", result)
+        self.assertEqual(
+            result["content"][0]["text"].splitlines()[1:3] + result["content"][0]["text"].splitlines()[-3:],
+            ["status: imported", "repo: board", "key|path|id|imported", "power::power.kicad_pro|power|p1|1", "main::main.kicad_pro|main|p2|1"],
+        )
+        self.assertEqual(analyze.call_args.args[:2], ("https://git.example.test/team/board.git", None))
+        self.assertEqual(imported.call_args.kwargs["selected_paths"], ["power::power.kicad_pro", "main::main.kicad_pro"])
+        self.assertEqual(imported.call_args.kwargs["import_type"], "type2")
 
     def test_a_viewer_without_catalog_write_cannot_create_a_catalog_draft(self) -> None:
         self.assert_refused(
