@@ -9,7 +9,7 @@ use super::Context;
 use super::findings::Findings;
 use crate::connector::{Connector, Owner};
 use crate::document::{Document, Kind};
-use crate::out::{Action, ImportAction, Selection, Severity};
+use crate::out::{ImportAction, Selection, Severity};
 use crate::sources::Status;
 use crate::text::{natural, token};
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,13 +106,13 @@ fn uses<'u>(used: &'u Used<'u>, (occ, conn): &(&str, &Connector)) -> Option<&'u 
 }
 
 /// The catalog import of the first board component with the part, at the pinned commit.
-fn import(cx: &Context<'_>, members: &[(&str, &Connector)]) -> Option<Action> {
+fn import(cx: &Context<'_>, members: &[(&str, &Connector)]) -> Option<ImportAction> {
     members.iter().find_map(|(occ, conn)| {
         let occurrence = cx.document.occurrence(occ)?;
         if conn.owner != Owner::Board || occurrence.kind != Kind::Board {
             return None;
         }
-        Some(Action::Import(ImportAction {
+        Some(ImportAction {
             kind: "catalog-import",
             scope: "component",
             project_id: occurrence.source.project_id.clone()?,
@@ -120,6 +120,6 @@ fn import(cx: &Context<'_>, members: &[(&str, &Connector)]) -> Option<Action> {
             selection: Selection {
                 reference: conn.name.clone(),
             },
-        }))
+        })
     })
 }

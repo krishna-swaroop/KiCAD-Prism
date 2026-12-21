@@ -348,6 +348,9 @@ fn other_document(schema: &str, value: &Value) -> Result<Value, String> {
         "prism.cli.artwork_result.a0" => {
             retyped::<contract::prism_cli_artwork_result_a0::CliArtworkResultA0>(value)
         }
+        // The engine writes its result in declaration order already, nulls
+        // included (they are part of the parity document).
+        "prism.system_engine.result.a0" => Ok(value.clone()),
         other => Err(format!("{other} is not a prism-kicad stdout document")),
     }
 }

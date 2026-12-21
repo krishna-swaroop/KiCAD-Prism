@@ -120,7 +120,7 @@ fn exposed(cx: &Context<'_>, conn: &Connector, subport: Option<&str>) -> Vec<Pin
         .collect()
 }
 
-/// What a release freezes for a package port: the connector's part, mount, datum and pads.
+/// What a revision freezes for a package port: the connector's part, mount, datum and pads.
 fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut]) -> Exported {
     let numbers: HashSet<&str> = pins.iter().map(|p| p.number.as_str()).collect();
     Exported {

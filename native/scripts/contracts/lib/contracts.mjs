@@ -30,6 +30,8 @@ export function layout(stage) {
       tsp: path.join(stage, "src", "tsp", "prism"),
       examples: path.join(stage, "contracts", "prism", "examples"),
       generated: path.join(stage, "contracts", "generated", "schema"),
+      // prism-bundle embeds a copy: the worker image builds from src/rs alone.
+      bundle: path.join(stage, "src", "rs", "prism-bundle", "schema"),
     };
   }
   return {

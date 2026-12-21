@@ -62,9 +62,9 @@ pub struct Connector {
     pub mating: Vec<String>,
     pub pins: Vec<Pin>,
     pub pads: Vec<Pad>,
-    /// A package port's inner occurrence names, outermost first, as its release froze
+    /// A package port's inner occurrence names, outermost first, as its revision froze
     /// them: where the port comes from inside the package. Empty for boards and
-    /// devices, and for a port of a release that did not record it.
+    /// devices, and for a port of a revision that did not record it.
     pub path: Vec<String>,
 }
 

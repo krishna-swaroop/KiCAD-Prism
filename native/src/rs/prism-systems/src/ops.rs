@@ -50,7 +50,7 @@ fn reject(reason: &'static str, detail: impl Into<String>) -> Reject {
 type Step<T = ()> = Result<T, Reject>;
 type Op = Map<String, Value>;
 
-/// Where the edited system sits among releases: its id, and every release
+/// Where the edited system sits among revisions: its id, and every revision
 /// (`systemId@number`) that contains it at any depth. A package of either is a cycle.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Nesting {
@@ -258,7 +258,7 @@ pub(crate) fn is_commit(value: &str) -> bool {
 }
 
 /// A JSON integer of at least 1 (not a float, not a boolean).
-fn release_number(value: Option<&Value>) -> Option<i64> {
+fn revision_number(value: Option<&Value>) -> Option<i64> {
     value
         .filter(|v| v.is_i64() || v.is_u64())
         .and_then(Value::as_i64)
@@ -307,13 +307,13 @@ fn source(kind: Kind, value: Option<&Value>) -> Step<Source> {
             ..Source::default()
         }),
         Kind::Package => {
-            let Some(release) = release_number(value.get("release")) else {
-                return Err(reject("invalid", "a package source pins a release number"));
+            let Some(revision) = revision_number(value.get("revision")) else {
+                return Err(reject("invalid", "a package source pins a revision number"));
             };
             let system = text(value.get("systemId"), "source.systemId", MAX_NAME)?;
             Ok(Source {
                 system_id: Some(system),
-                release: Some(release),
+                revision: Some(revision),
                 ..Source::default()
             })
         }
@@ -406,19 +406,19 @@ impl Batch<'_> {
         Ok(())
     }
 
-    /// Refuse a package of `system` at `release` that contains, at any depth, this system.
-    fn nest(&self, system: &str, release: i64) -> Step {
+    /// Refuse a package of `system` at `revision` that contains, at any depth, this system.
+    fn nest(&self, system: &str, revision: i64) -> Step {
         let Some(nesting) = self.nesting else {
             return Ok(());
         };
         if system == nesting.system {
             return Err(reject("cycle", "a system cannot contain itself"));
         }
-        let key = format!("{system}@{release}");
+        let key = format!("{system}@{revision}");
         if nesting.containing.contains(&key) {
             return Err(reject(
                 "cycle",
-                format!("release {release} of {system} contains this system"),
+                format!("revision {revision} of {system} contains this system"),
             ));
         }
         Ok(())
@@ -557,8 +557,8 @@ fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.new_id(op.get("id"))?;
     let name = name(op, "name")?;
     let source = source(kind, op.get("source"))?;
-    if let (Some(system), Some(release)) = (&source.system_id, source.release) {
-        b.nest(system, release)?;
+    if let (Some(system), Some(revision)) = (&source.system_id, source.revision) {
+        b.nest(system, revision)?;
     }
     b.doc.occurrences.push(Occurrence {
         id,
@@ -605,7 +605,7 @@ fn set_follow(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Move the occurrence's pin to the reviewed source: a commit, a catalog revision or a release.
+/// Move the occurrence's pin to the reviewed source: a commit, a catalog revision or a revision.
 fn accept_change(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.occurrences, op.get("id"), "occurrence")?;
     let to = op.get("to");
@@ -624,11 +624,11 @@ fn accept_change(b: &mut Batch<'_>, op: &Op) -> Step {
         }
         Kind::Device => source.revision_id = Some(text(to, "to", MAX_NAME)?),
         Kind::Package => {
-            let release = release_number(to)
-                .ok_or_else(|| reject("invalid", "to must be a release number"))?;
+            let revision = revision_number(to)
+                .ok_or_else(|| reject("invalid", "to must be a revision number"))?;
             let system = source.system_id.clone().unwrap_or_default();
-            b.nest(&system, release)?;
-            b.doc.occurrences[at].source.release = Some(release);
+            b.nest(&system, revision)?;
+            b.doc.occurrences[at].source.revision = Some(revision);
         }
     }
     Ok(())

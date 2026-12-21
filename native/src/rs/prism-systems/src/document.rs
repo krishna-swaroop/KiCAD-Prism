@@ -91,7 +91,7 @@ pub struct Occurrence {
 }
 
 /// A pinned source. A board names `projectId`, `commit` and `follow`; a device
-/// `componentId` and `revisionId`; a package `systemId` and `release`.
+/// `componentId` and `revisionId`; a package `systemId` and `revision`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -108,7 +108,7 @@ pub struct Source {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub release: Option<i64>,
+    pub revision: Option<i64>,
 }
 
 /// One end of a connection, sub-port or export: an occurrence's connector, maybe one sub-port of it.

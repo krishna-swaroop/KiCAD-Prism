@@ -1,6 +1,6 @@
 //! What the engine is given about each occurrence's source, and each occurrence's
 //! interface built from it. The caller reads boards, the
-//! catalog and releases; nothing here does I/O.
+//! catalog and revisions; nothing here does I/O.
 //!
 //! The pool is keyed by source, not by occurrence, so one request can carry both
 //! a pinned source and the newer one a change review derives against.
@@ -21,17 +21,17 @@ pub struct Sources {
     /// `projectId@commit` → the board at that commit.
     #[serde(default)]
     pub boards: BTreeMap<String, BoardSource>,
-    /// `systemId@release` → the release's frozen exports; an absent key is a release that does not exist.
+    /// `systemId@revision` → the revision's frozen exports; an absent key is a revision that does not exist.
     #[serde(default)]
-    pub releases: BTreeMap<String, Release>,
+    pub revisions: BTreeMap<String, Revision>,
     #[serde(default)]
     pub catalog: Catalog,
     /// `projectId` → the tip of the branch a followed board imports.
     #[serde(default)]
     pub tips: BTreeMap<String, String>,
-    /// `systemId` → its latest release number.
+    /// `systemId` → its latest revision number.
     #[serde(default)]
-    pub latest_releases: BTreeMap<String, i64>,
+    pub latest_revisions: BTreeMap<String, i64>,
 }
 
 /// How far a source could be read.
@@ -93,24 +93,24 @@ impl BoardSource {
     }
 }
 
-/// A system release as a nesting system reads it: its frozen exports.
+/// A system revision as a nesting system reads it: its frozen exports.
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct Release {
+pub struct Revision {
     #[serde(default)]
     pub restricted: bool,
     #[serde(default)]
-    pub exports: Vec<ReleaseExport>,
-    /// Every system the release contains, at any depth.
+    pub exports: Vec<RevisionExport>,
+    /// Every system the revision contains, at any depth.
     #[serde(default)]
     pub contains: Vec<String>,
 }
 
 /// One frozen export: the package's port.
 #[derive(Clone, Debug, Deserialize)]
-pub struct ReleaseExport {
+pub struct RevisionExport {
     pub name: String,
     #[serde(default)]
-    pub pins: Vec<ReleasePin>,
+    pub pins: Vec<RevisionPin>,
     #[serde(default)]
     pub connector: Option<Frozen>,
     /// The inner occurrence names the port comes from, outermost first.
@@ -120,7 +120,7 @@ pub struct ReleaseExport {
 
 /// A port pin with the inner system's net.
 #[derive(Clone, Debug, Deserialize)]
-pub struct ReleasePin {
+pub struct RevisionPin {
     pub number: Value,
     #[serde(default)]
     pub name: Option<String>,
@@ -130,7 +130,7 @@ pub struct ReleasePin {
     pub net: Option<String>,
 }
 
-/// What a release freezes for a port: the connector's part, mount, datum and pads, and
+/// What a revision freezes for a port: the connector's part, mount, datum and pads, and
 /// its datum in the package's root body frame.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Frozen {
@@ -287,7 +287,7 @@ pub struct DevicePad {
     pub y: f64,
 }
 
-/// A release-blocking device error.
+/// A revision-blocking device error.
 #[derive(Clone, Debug, Deserialize)]
 pub struct DeviceError {
     pub code: String,
@@ -369,11 +369,11 @@ pub fn device_key(source: &Source) -> String {
 }
 
 /// The pool key of a package source.
-pub fn release_key(source: &Source) -> String {
+pub fn revision_key(source: &Source) -> String {
     format!(
         "{}@{}",
         source.system_id.as_deref().unwrap_or(""),
-        source.release.unwrap_or(0)
+        source.revision.unwrap_or(0)
     )
 }
 
@@ -503,19 +503,19 @@ fn device_connector(c: &DeviceConnector) -> Connector {
     }
 }
 
-/// A release's exports as the package's ports.
+/// A revision's exports as the package's ports.
 fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
-    let Some(release) = sources.releases.get(&release_key(&occ.source)) else {
+    let Some(revision) = sources.revisions.get(&revision_key(&occ.source)) else {
         return Interface::failed(format!(
-            "release {} does not exist",
-            occ.source.release.unwrap_or(0)
+            "revision {} does not exist",
+            occ.source.revision.unwrap_or(0)
         ));
     };
-    if release.restricted {
-        return Interface::restricted("access to this package release is restricted");
+    if revision.restricted {
+        return Interface::restricted("access to this package revision is restricted");
     }
     let mut connectors = Vec::new();
-    for export in &release.exports {
+    for export in &revision.exports {
         let frozen = export.connector.clone();
         let port = Connector {
             name: export.name.clone(),
@@ -556,7 +556,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
 }
 
 /// `occurrence id` → newer source: a followed board's branch tip, a device's
-/// latest released revision, a package's latest release. Only what differs from the pin.
+/// latest released revision, a package's latest revision. Only what differs from the pin.
 pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, Source> {
     let mut found = BTreeMap::new();
     for occ in &document.occurrences {
@@ -579,12 +579,12 @@ pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, So
                 let latest = source
                     .system_id
                     .as_ref()
-                    .and_then(|s| sources.latest_releases.get(s))
+                    .and_then(|s| sources.latest_revisions.get(s))
                     .copied();
                 latest
-                    .filter(|l| *l > source.release.unwrap_or(0))
+                    .filter(|l| *l > source.revision.unwrap_or(0))
                     .map(|l| Source {
-                        release: Some(l),
+                        revision: Some(l),
                         ..Source::default()
                     })
             }

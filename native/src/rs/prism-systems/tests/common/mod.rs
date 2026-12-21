@@ -10,7 +10,8 @@ pub fn record() -> Value {
     let packed = include_bytes!("../parity/python-engine.json.zz");
     let bytes = miniz_oxide::inflate::decompress_to_vec_zlib(packed).expect("the record inflates");
     // The record was made with V4's names for the schema and the connection kinds, and
-    // its refusals cited a design note.
+    // its refusals cited a design note. It called a revision a release; a device's
+    // `latestReleased` is the catalog's own word and stays.
     let text = String::from_utf8(bytes)
         .expect("the record is UTF-8")
         .replace("prism.system.v4", "prism.system.v5")
@@ -19,7 +20,11 @@ pub fn record() -> Value {
             "a mate joins whole connectors",
         )
         .replace(" (D19)", "")
-        .replace("b2b", "mate");
+        .replace("b2b", "mate")
+        .replace("latestReleased", "latestDevice")
+        .replace("Release", "Revision")
+        .replace("release", "revision")
+        .replace("latestDevice", "latestReleased");
     serde_json::from_str(&text).expect("the record is JSON")
 }
 

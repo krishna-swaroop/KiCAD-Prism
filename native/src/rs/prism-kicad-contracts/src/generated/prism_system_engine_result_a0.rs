@@ -1,0 +1,4023 @@
+/// Error types.
+pub mod error {
+    /// Error from a `TryFrom` or `FromStr` implementation.
+    pub struct ConversionError(::std::borrow::Cow<'static, str>);
+    impl ::std::error::Error for ConversionError {}
+    impl ::std::fmt::Display for ConversionError {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Display::fmt(&self.0, f)
+        }
+    }
+    impl ::std::fmt::Debug for ConversionError {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Debug::fmt(&self.0, f)
+        }
+    }
+    impl From<&'static str> for ConversionError {
+        fn from(value: &'static str) -> Self {
+            Self(value.into())
+        }
+    }
+    impl From<String> for ConversionError {
+        fn from(value: String) -> Self {
+            Self(value.into())
+        }
+    }
+}
+///A count of things: a non-negative safe integer.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A count of things: a non-negative safe integer.",
+///  "type": "integer",
+///  "minimum": 0.0
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct Count(pub u64);
+impl ::std::ops::Deref for Count {
+    type Target = u64;
+    fn deref(&self) -> &u64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<Count> for u64 {
+    fn from(value: Count) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<u64> for Count {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+impl ::std::str::FromStr for Count {
+    type Err = <u64 as ::std::str::FromStr>::Err;
+    fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+        Ok(Self(value.parse()?))
+    }
+}
+impl ::std::convert::TryFrom<&str> for Count {
+    type Error = <u64 as ::std::str::FromStr>::Err;
+    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<String> for Count {
+    type Error = <u64 as ::std::str::FromStr>::Err;
+    fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for Count {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+///`RecordString`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "type": "string"
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordString(
+    pub ::std::collections::BTreeMap<::std::string::String, ::std::string::String>,
+);
+impl ::std::ops::Deref for RecordString {
+    type Target = ::std::collections::BTreeMap<::std::string::String, ::std::string::String>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, ::std::string::String> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordString>
+    for ::std::collections::BTreeMap<::std::string::String, ::std::string::String>
+{
+    fn from(value: RecordString) -> Self {
+        value.0
+    }
+}
+impl
+    ::std::convert::From<::std::collections::BTreeMap<::std::string::String, ::std::string::String>>
+    for RecordString
+{
+    fn from(
+        value: ::std::collections::BTreeMap<::std::string::String, ::std::string::String>,
+    ) -> Self {
+        Self(value)
+    }
+}
+///The op that accepts a change.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The op that accepts a change.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "op",
+///    "to"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "Always `accept-change`.",
+///      "type": "string",
+///      "const": "accept-change"
+///    },
+///    "to": {
+///      "description": "The new commit or revision, or the new revision number.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "integer",
+///          "maximum": 2147483647.0,
+///          "minimum": -2147483648.0
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAccept {
+    ///Always `accept-change`.
+    pub op: ::std::string::String,
+    ///The occurrence.
+    pub id: ::std::string::String,
+    ///The new commit or revision, or the new revision number.
+    pub to: SystemAcceptTo,
+}
+///The new commit or revision, or the new revision number.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The new commit or revision, or the new revision number.",
+///  "oneOf": [
+///    {
+///      "type": "string"
+///    },
+///    {
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum SystemAcceptTo {
+    String(::std::string::String),
+    Integer(i32),
+}
+impl ::std::fmt::Display for SystemAcceptTo {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::String(x) => x.fmt(f),
+            Self::Integer(x) => x.fmt(f),
+        }
+    }
+}
+impl ::std::convert::From<i32> for SystemAcceptTo {
+    fn from(value: i32) -> Self {
+        Self::Integer(value)
+    }
+}
+///Who accepted a finding.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Who accepted a finding.",
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "by",
+///    "note"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "When.",
+///      "type": "string"
+///    },
+///    "by": {
+///      "description": "Who.",
+///      "type": "string"
+///    },
+///    "note": {
+///      "description": "Why.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAcceptance {
+    ///Why.
+    pub note: ::std::string::String,
+    ///Who.
+    pub by: ::std::string::String,
+    ///When.
+    pub at: ::std::string::String,
+}
+///An op batch was applied.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An op batch was applied.",
+///  "type": "object",
+///  "required": [
+///    "document",
+///    "kind"
+///  ],
+///  "properties": {
+///    "document": {
+///      "description": "The new document as JSON text.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "applied"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAppliedResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The new document as JSON text.
+    pub document: ::std::string::String,
+}
+///A pin mapping the system's author decided for a mate.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin mapping the system's author decided for a mate.",
+///  "type": "object",
+///  "required": [
+///    "kind"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "By number or by pin map.",
+///      "$ref": "#/$defs/SystemAuthoredMappingKind"
+///    },
+///    "pinMap": {
+///      "description": "A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`.",
+///      "$ref": "#/$defs/RecordString"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAuthoredMapping {
+    ///By number or by pin map.
+    pub kind: SystemAuthoredMappingKind,
+    ///A pin → B pin; the keys are A's pin numbers, in the author's order. Present only for `pin-map`.
+    #[serde(
+        rename = "pinMap",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin_map: ::std::option::Option<RecordString>,
+}
+///How an authored mapping joins pins.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How an authored mapping joins pins.",
+///  "type": "string",
+///  "enum": [
+///    "by-number",
+///    "pin-map"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemAuthoredMappingKind {
+    #[serde(rename = "by-number")]
+    ByNumber,
+    #[serde(rename = "pin-map")]
+    PinMap,
+}
+impl ::std::fmt::Display for SystemAuthoredMappingKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::ByNumber => f.write_str("by-number"),
+            Self::PinMap => f.write_str("pin-map"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemAuthoredMappingKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "by-number" => Ok(Self::ByNumber),
+            "pin-map" => Ok(Self::PinMap),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemAuthoredMappingKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A connector boolean attribute changed (such as DNP).
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector boolean attribute changed (such as DNP).",
+///  "type": "object",
+///  "required": [
+///    "from",
+///    "to"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "Before.",
+///      "type": "boolean"
+///    },
+///    "to": {
+///      "description": "After.",
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBoolChange {
+    ///Before.
+    pub from: bool,
+    ///After.
+    pub to: bool,
+}
+///One available change.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One available change.",
+///  "type": "object",
+///  "required": [
+///    "accept",
+///    "connections",
+///    "delta",
+///    "detail",
+///    "exports",
+///    "from",
+///    "interface",
+///    "kind",
+///    "name",
+///    "occurrence",
+///    "status",
+///    "to"
+///  ],
+///  "properties": {
+///    "accept": {
+///      "description": "The op that accepts it.",
+///      "$ref": "#/$defs/SystemAccept"
+///    },
+///    "connections": {
+///      "description": "Connections on changed or removed connectors, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "delta": {
+///      "description": "What accepting does to the view.",
+///      "$ref": "#/$defs/SystemDelta"
+///    },
+///    "detail": {
+///      "description": "Why it failed; null otherwise.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "exports": {
+///      "description": "Exports on changed or removed connectors, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "from": {
+///      "description": "The pinned value of the field the change moves.",
+///      "$ref": "#/$defs/SystemSource"
+///    },
+///    "interface": {
+///      "description": "The connector differences.",
+///      "$ref": "#/$defs/SystemInterfaceDiff"
+///    },
+///    "kind": {
+///      "description": "What it places.",
+///      "$ref": "#/$defs/SystemOccurrenceKind"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "occurrence": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "status": {
+///      "description": "How far the offered source could be read.",
+///      "$ref": "#/$defs/SystemSourceStatus"
+///    },
+///    "to": {
+///      "description": "The offered value.",
+///      "$ref": "#/$defs/SystemSource"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemChange {
+    ///The occurrence.
+    pub occurrence: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///What it places.
+    pub kind: SystemOccurrenceKind,
+    ///The pinned value of the field the change moves.
+    pub from: SystemSource,
+    ///The offered value.
+    pub to: SystemSource,
+    ///How far the offered source could be read.
+    pub status: SystemSourceStatus,
+    ///Why it failed; null otherwise.
+    pub detail: ::std::option::Option<::std::string::String>,
+    ///The connector differences.
+    pub interface: SystemInterfaceDiff,
+    ///Connections on changed or removed connectors, sorted.
+    pub connections: ::std::vec::Vec<::std::string::String>,
+    ///Exports on changed or removed connectors, sorted.
+    pub exports: ::std::vec::Vec<::std::string::String>,
+    ///What accepting does to the view.
+    pub delta: SystemDelta,
+    ///The op that accepts it.
+    pub accept: SystemAccept,
+}
+///A change review.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A change review.",
+///  "type": "object",
+///  "required": [
+///    "changes",
+///    "kind"
+///  ],
+///  "properties": {
+///    "changes": {
+///      "description": "The available changes, sorted by occurrence id.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemChange"
+///      }
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "changes"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemChangesResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The available changes, sorted by occurrence id.
+    pub changes: ::std::vec::Vec<SystemChange>,
+}
+///Which end of a connection.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Which end of a connection.",
+///  "type": "string",
+///  "enum": [
+///    "a",
+///    "b"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemConnectionSide {
+    #[serde(rename = "a")]
+    A,
+    #[serde(rename = "b")]
+    B,
+}
+impl ::std::fmt::Display for SystemConnectionSide {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::A => f.write_str("a"),
+            Self::B => f.write_str("b"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemConnectionSide {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "a" => Ok(Self::A),
+            "b" => Ok(Self::B),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemConnectionSide {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A connection's mapping state.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connection's mapping state.",
+///  "type": "string",
+///  "enum": [
+///    "mapped",
+///    "partial",
+///    "unmapped",
+///    "unknown"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemConnectionStatus {
+    #[serde(rename = "mapped")]
+    Mapped,
+    #[serde(rename = "partial")]
+    Partial,
+    #[serde(rename = "unmapped")]
+    Unmapped,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+impl ::std::fmt::Display for SystemConnectionStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Mapped => f.write_str("mapped"),
+            Self::Partial => f.write_str("partial"),
+            Self::Unmapped => f.write_str("unmapped"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemConnectionStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "mapped" => Ok(Self::Mapped),
+            "partial" => Ok(Self::Partial),
+            "unmapped" => Ok(Self::Unmapped),
+            "unknown" => Ok(Self::Unknown),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemConnectionStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemConnectionStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemConnectionStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A connector of an occurrence.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector of an occurrence.",
+///  "type": "object",
+///  "required": [
+///    "hasDatum",
+///    "mount",
+///    "mpn",
+///    "name",
+///    "part",
+///    "pinCount",
+///    "pins"
+///  ],
+///  "properties": {
+///    "hasDatum": {
+///      "description": "Whether a datum is known for it.",
+///      "type": "boolean"
+///    },
+///    "mount": {
+///      "description": "Its mount; null when unknown.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "Its MPN; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "part": {
+///      "description": "Its catalog part; null when the MPN is not in the catalog.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemPartRef"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pinCount": {
+///      "description": "How many pins it has.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "pins": {
+///      "description": "Its pins, in the source's order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemConnector {
+    ///Its name.
+    pub name: ::std::string::String,
+    ///Its MPN; null when it has none.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Its catalog part; null when the MPN is not in the catalog.
+    pub part: ::std::option::Option<SystemPartRef>,
+    ///Its mount; null when unknown.
+    pub mount: ::std::option::Option<::std::string::String>,
+    ///Whether a datum is known for it.
+    #[serde(rename = "hasDatum")]
+    pub has_datum: bool,
+    ///How many pins it has.
+    #[serde(rename = "pinCount")]
+    pub pin_count: Count,
+    ///Its pins, in the source's order.
+    pub pins: ::std::vec::Vec<SystemPin>,
+}
+///What changed on a kept connector.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What changed on a kept connector.",
+///  "type": "object",
+///  "required": [
+///    "datumMoved",
+///    "mpnChanged",
+///    "name",
+///    "netsChanged",
+///    "pinsAdded",
+///    "pinsRemoved",
+///    "pinsRenamed"
+///  ],
+///  "properties": {
+///    "datumMoved": {
+///      "description": "Whether the datum or a pad moved.",
+///      "type": "boolean"
+///    },
+///    "dnpChanged": {
+///      "description": "The DNP flag change; null when it is the same.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemBoolChange"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpnChanged": {
+///      "description": "The MPN change; null when it is the same.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemMpnChange"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "name": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "netsChanged": {
+///      "description": "Nets changed, sorted by pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinChange"
+///      }
+///    },
+///    "pinTypesChanged": {
+///      "description": "Electrical pin types changed, sorted by pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinChange"
+///      }
+///    },
+///    "pinsAdded": {
+///      "description": "Pins added, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "pinsRemoved": {
+///      "description": "Pins removed, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "pinsRenamed": {
+///      "description": "Pins renamed, sorted by pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinChange"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemConnectorChange {
+    ///The connector.
+    pub name: ::std::string::String,
+    ///Pins added, sorted.
+    #[serde(rename = "pinsAdded")]
+    pub pins_added: ::std::vec::Vec<::std::string::String>,
+    ///Pins removed, sorted.
+    #[serde(rename = "pinsRemoved")]
+    pub pins_removed: ::std::vec::Vec<::std::string::String>,
+    ///Pins renamed, sorted by pin.
+    #[serde(rename = "pinsRenamed")]
+    pub pins_renamed: ::std::vec::Vec<SystemPinChange>,
+    ///Nets changed, sorted by pin.
+    #[serde(rename = "netsChanged")]
+    pub nets_changed: ::std::vec::Vec<SystemPinChange>,
+    ///Electrical pin types changed, sorted by pin.
+    #[serde(
+        rename = "pinTypesChanged",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin_types_changed: ::std::option::Option<::std::vec::Vec<SystemPinChange>>,
+    ///The MPN change; null when it is the same.
+    #[serde(rename = "mpnChanged")]
+    pub mpn_changed: ::std::option::Option<SystemMpnChange>,
+    ///The DNP flag change; null when it is the same.
+    #[serde(
+        rename = "dnpChanged",
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub dnp_changed: ::std::option::Option<::std::option::Option<SystemBoolChange>>,
+    ///Whether the datum or a pad moved.
+    #[serde(rename = "datumMoved")]
+    pub datum_moved: bool,
+}
+///Open findings per severity, and how many are accepted.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Open findings per severity, and how many are accepted.",
+///  "type": "object",
+///  "required": [
+///    "accepted",
+///    "error",
+///    "info",
+///    "warning"
+///  ],
+///  "properties": {
+///    "accepted": {
+///      "description": "Accepted findings.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "error": {
+///      "description": "Open errors.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "info": {
+///      "description": "Open infos.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "warning": {
+///      "description": "Open warnings.",
+///      "$ref": "#/$defs/Count"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCounts {
+    ///Open errors.
+    pub error: Count,
+    ///Open warnings.
+    pub warning: Count,
+    ///Open infos.
+    pub info: Count,
+    ///Accepted findings.
+    pub accepted: Count,
+}
+///Finding counts before and after.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Finding counts before and after.",
+///  "type": "object",
+///  "required": [
+///    "after",
+///    "before"
+///  ],
+///  "properties": {
+///    "after": {
+///      "description": "After.",
+///      "$ref": "#/$defs/SystemCounts"
+///    },
+///    "before": {
+///      "description": "Before.",
+///      "$ref": "#/$defs/SystemCounts"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCountsChange {
+    ///Before.
+    pub before: SystemCounts,
+    ///After.
+    pub after: SystemCounts,
+}
+///A connector datum: origin, mating normal and key direction, mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector datum: origin, mating normal and key direction, mm.",
+///  "type": "object",
+///  "required": [
+///    "key",
+///    "normal",
+///    "origin"
+///  ],
+///  "properties": {
+///    "key": {
+///      "description": "The unit key direction, ordered `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "normal": {
+///      "description": "The unit mating normal, ordered `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "origin": {
+///      "description": "The origin, ordered `[x, y, z]`.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemDatum {
+    ///The origin, ordered `[x, y, z]`.
+    pub origin: [f64; 3usize],
+    ///The unit mating normal, ordered `[x, y, z]`.
+    pub normal: [f64; 3usize],
+    ///The unit key direction, ordered `[x, y, z]`.
+    pub key: [f64; 3usize],
+}
+///What a batch or a change does to the view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a batch or a change does to the view.",
+///  "type": "object",
+///  "required": [
+///    "connections",
+///    "counts",
+///    "findings",
+///    "nets",
+///    "status"
+///  ],
+///  "properties": {
+///    "connections": {
+///      "description": "Connections whose status changed, sorted by id.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemStatusChange"
+///      }
+///    },
+///    "counts": {
+///      "description": "Finding counts.",
+///      "$ref": "#/$defs/SystemCountsChange"
+///    },
+///    "findings": {
+///      "description": "Findings raised and cleared.",
+///      "$ref": "#/$defs/SystemFindingsDelta"
+///    },
+///    "nets": {
+///      "description": "Net counts.",
+///      "$ref": "#/$defs/SystemNetCounts"
+///    },
+///    "status": {
+///      "description": "The after side's status.",
+///      "$ref": "#/$defs/SystemSourceStatus"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemDelta {
+    ///Findings raised and cleared.
+    pub findings: SystemFindingsDelta,
+    ///Connections whose status changed, sorted by id.
+    pub connections: ::std::vec::Vec<SystemStatusChange>,
+    ///Net counts.
+    pub nets: SystemNetCounts,
+    ///Finding counts.
+    pub counts: SystemCountsChange,
+    ///The after side's status.
+    pub status: SystemSourceStatus,
+}
+///One end of a connection, sub-port or export.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One end of a connection, sub-port or export.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "occ"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The connector name: a board reference, a device connector or a package port.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence id.",
+///      "type": "string"
+///    },
+///    "subport": {
+///      "description": "One sub-port of the connector; absent for the whole connector.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemEnd {
+    ///The occurrence id.
+    pub occ: ::std::string::String,
+    ///The connector name: a board reference, a device connector or a package port.
+    pub conn: ::std::string::String,
+    ///One sub-port of the connector; absent for the whole connector.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub subport: ::std::option::Option<::std::string::String>,
+}
+///What `prism-kicad system` prints on stdout.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "$id": "urn:prism:schema:prism.system_engine.result:a0",
+///  "title": "SystemEngineResultA0",
+///  "description": "What `prism-kicad system` prints on stdout.",
+///  "type": "object",
+///  "required": [
+///    "result",
+///    "schema"
+///  ],
+///  "properties": {
+///    "result": {
+///      "description": "The answer.",
+///      "$ref": "#/$defs/SystemResult"
+///    },
+///    "schema": {
+///      "description": "Schema id.",
+///      "type": "string",
+///      "const": "prism.system_engine.result.a0"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemEngineResultA0 {
+    ///Schema id.
+    pub schema: ::std::string::String,
+    ///The answer.
+    pub result: SystemResult,
+}
+///An export with the pins it exposes.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An export with the pins it exposes.",
+///  "type": "object",
+///  "required": [
+///    "connector",
+///    "end",
+///    "id",
+///    "name",
+///    "path",
+///    "pins"
+///  ],
+///  "properties": {
+///    "connector": {
+///      "description": "What a revision freezes; null when the end is missing or not ready.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemExported"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "end": {
+///      "description": "What it exports.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "id": {
+///      "description": "Its id.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "path": {
+///      "description": "The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "pins": {
+///      "description": "The pins it exposes: the sub-port's in its order, else the connector's.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemExport {
+    ///Its id.
+    pub id: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///What it exports.
+    pub end: SystemEnd,
+    ///The pins it exposes: the sub-port's in its order, else the connector's.
+    pub pins: ::std::vec::Vec<SystemPin>,
+    ///What a revision freezes; null when the end is missing or not ready.
+    pub connector: ::std::option::Option<SystemExported>,
+    ///The occurrence names it comes from, in nesting order, outermost first: its end's occurrence, then that connector's own path when the end is a nested package's port.
+    pub path: ::std::vec::Vec<::std::string::String>,
+}
+///What a revision freezes for a package port.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a revision freezes for a package port.",
+///  "type": "object",
+///  "required": [
+///    "datum",
+///    "mount",
+///    "mpn",
+///    "pads"
+///  ],
+///  "properties": {
+///    "datum": {
+///      "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemDatum"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mount": {
+///      "description": "Its mount; null when unknown.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "The connector's MPN; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pads": {
+///      "description": "The exported pins' pads, in the connector's order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPad"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemExported {
+    ///The connector's MPN; null when it has none.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Its mount; null when unknown.
+    pub mount: ::std::option::Option<::std::string::String>,
+    ///Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.
+    pub datum: ::std::option::Option<SystemDatum>,
+    ///The exported pins' pads, in the connector's order.
+    pub pads: ::std::vec::Vec<SystemPad>,
+}
+///A finding with its stable key.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A finding with its stable key.",
+///  "type": "object",
+///  "required": [
+///    "accepted",
+///    "action",
+///    "code",
+///    "items",
+///    "key",
+///    "message",
+///    "severity"
+///  ],
+///  "properties": {
+///    "accepted": {
+///      "description": "Its acceptance; null when open.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemAcceptance"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "action": {
+///      "description": "What resolves it; null when only the user can.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemImportAction"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "code": {
+///      "description": "The finding code.",
+///      "type": "string"
+///    },
+///    "fingerprint": {
+///      "description": "SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change.",
+///      "type": "string"
+///    },
+///    "items": {
+///      "description": "The ids it concerns, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "key": {
+///      "description": "`code:subject`, stable across recomputation.",
+///      "type": "string"
+///    },
+///    "message": {
+///      "description": "What is wrong.",
+///      "type": "string"
+///    },
+///    "severity": {
+///      "description": "Its severity.",
+///      "$ref": "#/$defs/SystemSeverity"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFinding {
+    ///`code:subject`, stable across recomputation.
+    pub key: ::std::string::String,
+    ///The finding code.
+    pub code: ::std::string::String,
+    ///Its severity.
+    pub severity: SystemSeverity,
+    ///What is wrong.
+    pub message: ::std::string::String,
+    ///The ids it concerns, sorted.
+    pub items: ::std::vec::Vec<::std::string::String>,
+    ///What resolves it; null when only the user can.
+    pub action: ::std::option::Option<SystemImportAction>,
+    ///Its acceptance; null when open.
+    pub accepted: ::std::option::Option<SystemAcceptance>,
+    ///SHA-256 prefix over the underlying fault payload; reopens stale acceptances when faults change.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub fingerprint: ::std::option::Option<::std::string::String>,
+}
+///Findings raised and cleared.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Findings raised and cleared.",
+///  "type": "object",
+///  "required": [
+///    "cleared",
+///    "raised"
+///  ],
+///  "properties": {
+///    "cleared": {
+///      "description": "Keys of findings gone, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "raised": {
+///      "description": "New findings, sorted by key.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFinding"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFindingsDelta {
+    ///New findings, sorted by key.
+    pub raised: ::std::vec::Vec<SystemFinding>,
+    ///Keys of findings gone, sorted.
+    pub cleared: ::std::vec::Vec<::std::string::String>,
+}
+///A catalog import that resolves a finding.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A catalog import that resolves a finding.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "projectId",
+///    "scope",
+///    "selection",
+///    "sourceRevision"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "`catalog-import`: the catalog's project import of one component.",
+///      "type": "string",
+///      "const": "catalog-import"
+///    },
+///    "projectId": {
+///      "description": "The project to import from.",
+///      "type": "string"
+///    },
+///    "scope": {
+///      "description": "The import scope.",
+///      "type": "string",
+///      "const": "component"
+///    },
+///    "selection": {
+///      "description": "The component to import.",
+///      "$ref": "#/$defs/SystemImportSelection"
+///    },
+///    "sourceRevision": {
+///      "description": "The commit the system pins.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemImportAction {
+    ///`catalog-import`: the catalog's project import of one component.
+    pub kind: ::std::string::String,
+    ///The import scope.
+    pub scope: ::std::string::String,
+    ///The project to import from.
+    #[serde(rename = "projectId")]
+    pub project_id: ::std::string::String,
+    ///The commit the system pins.
+    #[serde(rename = "sourceRevision")]
+    pub source_revision: ::std::string::String,
+    ///The component to import.
+    pub selection: SystemImportSelection,
+}
+///Which component a catalog import takes.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Which component a catalog import takes.",
+///  "type": "object",
+///  "required": [
+///    "reference"
+///  ],
+///  "properties": {
+///    "reference": {
+///      "description": "The board component's reference designator.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemImportSelection {
+    ///The board component's reference designator.
+    pub reference: ::std::string::String,
+}
+///The connector differences of one occurrence.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The connector differences of one occurrence.",
+///  "type": "object",
+///  "required": [
+///    "connectorsAdded",
+///    "connectorsChanged",
+///    "connectorsRemoved"
+///  ],
+///  "properties": {
+///    "connectorsAdded": {
+///      "description": "Connectors added, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "connectorsChanged": {
+///      "description": "Connectors changed, sorted by name.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemConnectorChange"
+///      }
+///    },
+///    "connectorsRemoved": {
+///      "description": "Connectors removed, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemInterfaceDiff {
+    ///Connectors added, sorted.
+    #[serde(rename = "connectorsAdded")]
+    pub connectors_added: ::std::vec::Vec<::std::string::String>,
+    ///Connectors removed, sorted.
+    #[serde(rename = "connectorsRemoved")]
+    pub connectors_removed: ::std::vec::Vec<::std::string::String>,
+    ///Connectors changed, sorted by name.
+    #[serde(rename = "connectorsChanged")]
+    pub connectors_changed: ::std::vec::Vec<SystemConnectorChange>,
+}
+///How a mated pair's keys relate.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a mated pair's keys relate.",
+///  "type": "string",
+///  "enum": [
+///    "aligned",
+///    "opposite",
+///    "either"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemKeyRelation {
+    #[serde(rename = "aligned")]
+    Aligned,
+    #[serde(rename = "opposite")]
+    Opposite,
+    #[serde(rename = "either")]
+    Either,
+}
+impl ::std::fmt::Display for SystemKeyRelation {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Aligned => f.write_str("aligned"),
+            Self::Opposite => f.write_str("opposite"),
+            Self::Either => f.write_str("either"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemKeyRelation {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "aligned" => Ok(Self::Aligned),
+            "opposite" => Ok(Self::Opposite),
+            "either" => Ok(Self::Either),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemKeyRelation {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemKeyRelation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///One board net in a system net.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One board net in a system net.",
+///  "type": "object",
+///  "required": [
+///    "net",
+///    "occ"
+///  ],
+///  "properties": {
+///    "net": {
+///      "description": "The board net.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemLocalNet {
+    ///The occurrence.
+    pub occ: ::std::string::String,
+    ///The board net.
+    pub net: ::std::string::String,
+}
+///Where a connection's mapping came from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a connection's mapping came from.",
+///  "type": "string",
+///  "enum": [
+///    "geometry",
+///    "pin-map",
+///    "system"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemMappingBasis {
+    #[serde(rename = "geometry")]
+    Geometry,
+    #[serde(rename = "pin-map")]
+    PinMap,
+    #[serde(rename = "system")]
+    System,
+}
+impl ::std::fmt::Display for SystemMappingBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Geometry => f.write_str("geometry"),
+            Self::PinMap => f.write_str("pin-map"),
+            Self::System => f.write_str("system"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemMappingBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "geometry" => Ok(Self::Geometry),
+            "pin-map" => Ok(Self::PinMap),
+            "system" => Ok(Self::System),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemMappingBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemMappingBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemMappingBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///Why two connectors are suggested as a mate.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Why two connectors are suggested as a mate.",
+///  "type": "string",
+///  "enum": [
+///    "catalog-pair",
+///    "mating-part"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemMateBasis {
+    #[serde(rename = "catalog-pair")]
+    CatalogPair,
+    #[serde(rename = "mating-part")]
+    MatingPart,
+}
+impl ::std::fmt::Display for SystemMateBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::CatalogPair => f.write_str("catalog-pair"),
+            Self::MatingPart => f.write_str("mating-part"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemMateBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "catalog-pair" => Ok(Self::CatalogPair),
+            "mating-part" => Ok(Self::MatingPart),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemMateBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A suggested mate between two free rigid connectors.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A suggested mate between two free rigid connectors.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "ambiguous",
+///    "b",
+///    "basis",
+///    "complete",
+///    "group",
+///    "key",
+///    "nets"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The first end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "ambiguous": {
+///      "description": "Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones.",
+///      "type": "boolean"
+///    },
+///    "b": {
+///      "description": "The second end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "basis": {
+///      "description": "Why they are suggested.",
+///      "$ref": "#/$defs/SystemMateBasis"
+///    },
+///    "complete": {
+///      "description": "Whether the pair has a mated gap and key relation, so the mate will map.",
+///      "type": "boolean"
+///    },
+///    "group": {
+///      "description": "Its group of competing candidates, numbered from 1 in key order.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    },
+///    "key": {
+///      "description": "`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.",
+///      "type": "string"
+///    },
+///    "nets": {
+///      "description": "How well the two boards' nets agree across the pins, to choose between rivals.",
+///      "$ref": "#/$defs/SystemNetAgreement"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMateSuggestion {
+    ///`sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.
+    pub key: ::std::string::String,
+    ///The first end.
+    pub a: SystemEnd,
+    ///The second end.
+    pub b: SystemEnd,
+    ///Why they are suggested.
+    pub basis: SystemMateBasis,
+    ///Its group of competing candidates, numbered from 1 in key order.
+    pub group: i32,
+    ///Whether a connector of it has another candidate; `accept-suggestions` with `all` takes only unambiguous ones.
+    pub ambiguous: bool,
+    ///Whether the pair has a mated gap and key relation, so the mate will map.
+    pub complete: bool,
+    ///How well the two boards' nets agree across the pins, to choose between rivals.
+    pub nets: SystemNetAgreement,
+}
+///A connector's MPN changed.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector's MPN changed.",
+///  "type": "object",
+///  "required": [
+///    "from",
+///    "to"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "Before; null when it had none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "to": {
+///      "description": "After; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMpnChange {
+    ///Before; null when it had none.
+    pub from: ::std::option::Option<::std::string::String>,
+    ///After; null when it has none.
+    pub to: ::std::option::Option<::std::string::String>,
+}
+///A system net.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A system net.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "label",
+///    "name",
+///    "nets",
+///    "pins"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "`net:` and its smallest node.",
+///      "type": "string"
+///    },
+///    "label": {
+///      "description": "Its name, the names joined by ` / `, or its first node.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The one short net name its board nets share; null when they differ or it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "nets": {
+///      "description": "Its board nets, in node order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemLocalNet"
+///      }
+///    },
+///    "pins": {
+///      "description": "Its net-less pins as `occ/conn/pin`, in node order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNet {
+    ///`net:` and its smallest node.
+    pub id: ::std::string::String,
+    ///The one short net name its board nets share; null when they differ or it has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///Its name, the names joined by ` / `, or its first node.
+    pub label: ::std::string::String,
+    ///Its board nets, in node order.
+    pub nets: ::std::vec::Vec<SystemLocalNet>,
+    ///Its net-less pins as `occ/conn/pin`, in node order.
+    pub pins: ::std::vec::Vec<::std::string::String>,
+}
+///Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Pin pairs of a suggested mate whose nets agree: through the pair's pin map, else pin n to pin n.",
+///  "type": "object",
+///  "required": [
+///    "agree",
+///    "compared"
+///  ],
+///  "properties": {
+///    "agree": {
+///      "description": "Pin pairs with a net on both sides and the same name without its sheet path.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
+///    "compared": {
+///      "description": "Pin pairs with a net on both sides.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetAgreement {
+    ///Pin pairs with a net on both sides and the same name without its sheet path.
+    pub agree: i64,
+    ///Pin pairs with a net on both sides.
+    pub compared: i64,
+}
+///Net counts before and after.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Net counts before and after.",
+///  "type": "object",
+///  "required": [
+///    "after",
+///    "before"
+///  ],
+///  "properties": {
+///    "after": {
+///      "description": "After.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "before": {
+///      "description": "Before.",
+///      "$ref": "#/$defs/Count"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetCounts {
+    ///Before.
+    pub before: Count,
+    ///After.
+    pub after: Count,
+}
+///What an occurrence places.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What an occurrence places.",
+///  "type": "string",
+///  "enum": [
+///    "board",
+///    "device",
+///    "package"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemOccurrenceKind {
+    #[serde(rename = "board")]
+    Board,
+    #[serde(rename = "device")]
+    Device,
+    #[serde(rename = "package")]
+    Package,
+}
+impl ::std::fmt::Display for SystemOccurrenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Board => f.write_str("board"),
+            Self::Device => f.write_str("device"),
+            Self::Package => f.write_str("package"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemOccurrenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "board" => Ok(Self::Board),
+            "device" => Ok(Self::Device),
+            "package" => Ok(Self::Package),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemOccurrenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A pad in its connector's frame, mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pad in its connector's frame, mm.",
+///  "type": "object",
+///  "required": [
+///    "pin",
+///    "x",
+///    "y"
+///  ],
+///  "properties": {
+///    "pin": {
+///      "description": "The pin number the pad belongs to.",
+///      "type": "string"
+///    },
+///    "x": {
+///      "description": "X, mm.",
+///      "type": "number"
+///    },
+///    "y": {
+///      "description": "Y, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPad {
+    ///The pin number the pad belongs to.
+    pub pin: ::std::string::String,
+    ///X, mm.
+    pub x: f64,
+    ///Y, mm.
+    pub y: f64,
+}
+///The pair data a connection used.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The pair data a connection used.",
+///  "type": "object",
+///  "required": [
+///    "keyRelation",
+///    "matedGapMm",
+///    "matedGapTolMm",
+///    "pinMap"
+///  ],
+///  "properties": {
+///    "keyRelation": {
+///      "description": "How the keys relate; null when unset.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemKeyRelation"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "matedGapMm": {
+///      "description": "The mated gap, mm; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "matedGapTolMm": {
+///      "description": "Its tolerance, mm; null when unset.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pinMap": {
+///      "description": "Pin map; the keys are A's pins, in the catalog's order. Null when there is none.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/RecordString"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPairData {
+    ///The mated gap, mm; null when unset.
+    #[serde(rename = "matedGapMm")]
+    pub mated_gap_mm: ::std::option::Option<f64>,
+    ///Its tolerance, mm; null when unset.
+    #[serde(rename = "matedGapTolMm")]
+    pub mated_gap_tol_mm: ::std::option::Option<f64>,
+    ///How the keys relate; null when unset.
+    #[serde(rename = "keyRelation")]
+    pub key_relation: ::std::option::Option<SystemKeyRelation>,
+    ///Pin map; the keys are A's pins, in the catalog's order. Null when there is none.
+    #[serde(rename = "pinMap")]
+    pub pin_map: ::std::option::Option<RecordString>,
+}
+///A catalog part as a connector names it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A catalog part as a connector names it.",
+///  "type": "object",
+///  "required": [
+///    "componentId",
+///    "manufacturer",
+///    "mpn",
+///    "name"
+///  ],
+///  "properties": {
+///    "componentId": {
+///      "description": "The catalog component.",
+///      "type": "string"
+///    },
+///    "manufacturer": {
+///      "description": "Its manufacturer; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "Its MPN.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "Its name; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPartRef {
+    ///The catalog component.
+    #[serde(rename = "componentId")]
+    pub component_id: ::std::string::String,
+    ///Its MPN.
+    pub mpn: ::std::string::String,
+    ///Its name; null when it has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///Its manufacturer; null when it has none.
+    pub manufacturer: ::std::option::Option<::std::string::String>,
+}
+///A pin as the view shows it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin as the view shows it.",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "net",
+///    "number",
+///    "type"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "The pin name; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The board net; null for a device pin or an unconnected one.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "The pin number.",
+///      "type": "string"
+///    },
+///    "type": {
+///      "description": "The electrical type; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPin {
+    ///The pin number.
+    pub number: ::std::string::String,
+    ///The pin name; null when the source has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///The electrical type; null when the source has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///The board net; null for a device pin or an unconnected one.
+    pub net: ::std::option::Option<::std::string::String>,
+}
+///A pin whose name or net changed.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin whose name or net changed.",
+///  "type": "object",
+///  "required": [
+///    "from",
+///    "pin",
+///    "to"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "Before; null when it had none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pin": {
+///      "description": "The pin.",
+///      "type": "string"
+///    },
+///    "to": {
+///      "description": "After; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPinChange {
+    ///The pin.
+    pub pin: ::std::string::String,
+    ///Before; null when it had none.
+    pub from: ::std::option::Option<::std::string::String>,
+    ///After; null when it has none.
+    pub to: ::std::option::Option<::std::string::String>,
+}
+///One mapped pin pair.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One mapped pin pair.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "net"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "A's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "b": {
+///      "description": "B's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "net": {
+///      "description": "The system net id it joins.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPinRow {
+    ///A's pin.
+    pub a: SystemPin,
+    ///B's pin.
+    pub b: SystemPin,
+    ///The system net id it joins.
+    pub net: ::std::string::String,
+}
+///A pin pair a link could join, for the author to accept.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin pair a link could join, for the author to accept.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "A's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "b": {
+///      "description": "B's pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemProposedPair {
+    ///A's pin.
+    pub a: SystemPin,
+    ///B's pin.
+    pub b: SystemPin,
+}
+///An op could not be applied, so nothing was.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An op could not be applied, so nothing was.",
+///  "type": "object",
+///  "required": [
+///    "detail",
+///    "index",
+///    "op",
+///    "reason"
+///  ],
+///  "properties": {
+///    "detail": {
+///      "description": "What is wrong.",
+///      "type": "string"
+///    },
+///    "index": {
+///      "description": "The op's index in the batch; −1 for an empty batch.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -1.0
+///    },
+///    "op": {
+///      "description": "The op's name, or `batch`.",
+///      "type": "string"
+///    },
+///    "reason": {
+///      "description": "The reason code.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemRefusal {
+    ///The op's index in the batch; −1 for an empty batch.
+    pub index: i64,
+    ///The op's name, or `batch`.
+    pub op: ::std::string::String,
+    ///The reason code.
+    pub reason: ::std::string::String,
+    ///What is wrong.
+    pub detail: ::std::string::String,
+}
+///An op batch was refused.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An op batch was refused.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "refusal"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "refused"
+///    },
+///    "refusal": {
+///      "description": "The first refused op.",
+///      "$ref": "#/$defs/SystemRefusal"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemRefusedResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The first refused op.
+    pub refusal: SystemRefusal,
+}
+///One engine answer.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One engine answer.",
+///  "oneOf": [
+///    {
+///      "description": "Applied.",
+///      "$ref": "#/$defs/SystemAppliedResult"
+///    },
+///    {
+///      "description": "Refused.",
+///      "$ref": "#/$defs/SystemRefusedResult"
+///    },
+///    {
+///      "description": "A view.",
+///      "$ref": "#/$defs/SystemViewResult"
+///    },
+///    {
+///      "description": "A review.",
+///      "$ref": "#/$defs/SystemChangesResult"
+///    },
+///    {
+///      "description": "A revision.",
+///      "$ref": "#/$defs/SystemRevisionResult"
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum SystemResult {
+    AppliedResult(SystemAppliedResult),
+    RefusedResult(SystemRefusedResult),
+    ViewResult(SystemViewResult),
+    ChangesResult(SystemChangesResult),
+    RevisionResult(SystemRevisionResult),
+}
+impl ::std::convert::From<SystemAppliedResult> for SystemResult {
+    fn from(value: SystemAppliedResult) -> Self {
+        Self::AppliedResult(value)
+    }
+}
+impl ::std::convert::From<SystemRefusedResult> for SystemResult {
+    fn from(value: SystemRefusedResult) -> Self {
+        Self::RefusedResult(value)
+    }
+}
+impl ::std::convert::From<SystemViewResult> for SystemResult {
+    fn from(value: SystemViewResult) -> Self {
+        Self::ViewResult(value)
+    }
+}
+impl ::std::convert::From<SystemChangesResult> for SystemResult {
+    fn from(value: SystemChangesResult) -> Self {
+        Self::ChangesResult(value)
+    }
+}
+impl ::std::convert::From<SystemRevisionResult> for SystemResult {
+    fn from(value: SystemRevisionResult) -> Self {
+        Self::RevisionResult(value)
+    }
+}
+///Why a revision cannot be made.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Why a revision cannot be made.",
+///  "type": "object",
+///  "required": [
+///    "detail",
+///    "reason"
+///  ],
+///  "properties": {
+///    "detail": {
+///      "description": "What, in words.",
+///      "type": "string"
+///    },
+///    "reason": {
+///      "description": "Why.",
+///      "$ref": "#/$defs/SystemRevisionBlockerReason"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemRevisionBlocker {
+    ///Why.
+    pub reason: SystemRevisionBlockerReason,
+    ///What, in words.
+    pub detail: ::std::string::String,
+}
+///What stops a revision.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What stops a revision.",
+///  "type": "string",
+///  "enum": [
+///    "pending",
+///    "errors",
+///    "cycle"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemRevisionBlockerReason {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "errors")]
+    Errors,
+    #[serde(rename = "cycle")]
+    Cycle,
+}
+impl ::std::fmt::Display for SystemRevisionBlockerReason {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pending => f.write_str("pending"),
+            Self::Errors => f.write_str("errors"),
+            Self::Cycle => f.write_str("cycle"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemRevisionBlockerReason {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "errors" => Ok(Self::Errors),
+            "cycle" => Ok(Self::Cycle),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemRevisionBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemRevisionBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemRevisionBlockerReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A revision as the system would make it now.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A revision as the system would make it now.",
+///  "type": "object",
+///  "required": [
+///    "blockers",
+///    "contains",
+///    "kind",
+///    "view"
+///  ],
+///  "properties": {
+///    "blockers": {
+///      "description": "Empty when the revision can be made; pending, errors, cycle, in that order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemRevisionBlocker"
+///      }
+///    },
+///    "contains": {
+///      "description": "Every system its packages contain, at any depth, sorted.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "revision"
+///    },
+///    "view": {
+///      "description": "The whole view the revision freezes.",
+///      "$ref": "#/$defs/SystemView"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemRevisionResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The whole view the revision freezes.
+    pub view: SystemView,
+    ///Every system its packages contain, at any depth, sorted.
+    pub contains: ::std::vec::Vec<::std::string::String>,
+    ///Empty when the revision can be made; pending, errors, cycle, in that order.
+    pub blockers: ::std::vec::Vec<SystemRevisionBlocker>,
+}
+///A finding's severity.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A finding's severity.",
+///  "type": "string",
+///  "enum": [
+///    "error",
+///    "warning",
+///    "info"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemSeverity {
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "info")]
+    Info,
+}
+impl ::std::fmt::Display for SystemSeverity {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Error => f.write_str("error"),
+            Self::Warning => f.write_str("warning"),
+            Self::Info => f.write_str("info"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemSeverity {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "error" => Ok(Self::Error),
+            "warning" => Ok(Self::Warning),
+            "info" => Ok(Self::Info),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+/**A pinned or offered source. A board has `projectId`, `commit` and `follow`;
+a device `componentId` and `revisionId`; a package `systemId` and `revision`.
+A change names only the field it moves.*/
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pinned or offered source. A board has `projectId`, `commit` and `follow`;\na device `componentId` and `revisionId`; a package `systemId` and `revision`.\nA change names only the field it moves.",
+///  "type": "object",
+///  "properties": {
+///    "commit": {
+///      "description": "The board's commit.",
+///      "type": "string"
+///    },
+///    "componentId": {
+///      "description": "The device's catalog component.",
+///      "type": "string"
+///    },
+///    "follow": {
+///      "description": "Whether the board's branch tip is offered for review.",
+///      "type": "boolean"
+///    },
+///    "projectId": {
+///      "description": "The board's project.",
+///      "type": "string"
+///    },
+///    "revision": {
+///      "description": "The package's revision number.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "revisionId": {
+///      "description": "The device's catalog revision.",
+///      "type": "string"
+///    },
+///    "systemId": {
+///      "description": "The package's system.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSource {
+    ///The board's project.
+    #[serde(
+        rename = "projectId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub project_id: ::std::option::Option<::std::string::String>,
+    ///The board's commit.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub commit: ::std::option::Option<::std::string::String>,
+    ///Whether the board's branch tip is offered for review.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub follow: ::std::option::Option<bool>,
+    ///The device's catalog component.
+    #[serde(
+        rename = "componentId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub component_id: ::std::option::Option<::std::string::String>,
+    ///The device's catalog revision.
+    #[serde(
+        rename = "revisionId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub revision_id: ::std::option::Option<::std::string::String>,
+    ///The package's system.
+    #[serde(
+        rename = "systemId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub system_id: ::std::option::Option<::std::string::String>,
+    ///The package's revision number.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub revision: ::std::option::Option<::std::num::NonZeroU64>,
+}
+impl ::std::default::Default for SystemSource {
+    fn default() -> Self {
+        Self {
+            commit: Default::default(),
+            component_id: Default::default(),
+            follow: Default::default(),
+            project_id: Default::default(),
+            revision: Default::default(),
+            revision_id: Default::default(),
+            system_id: Default::default(),
+        }
+    }
+}
+///How far a source could be read.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How far a source could be read.",
+///  "type": "string",
+///  "enum": [
+///    "ready",
+///    "pending",
+///    "failed",
+///    "restricted"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemSourceStatus {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "restricted")]
+    Restricted,
+}
+impl ::std::fmt::Display for SystemSourceStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ready => f.write_str("ready"),
+            Self::Pending => f.write_str("pending"),
+            Self::Failed => f.write_str("failed"),
+            Self::Restricted => f.write_str("restricted"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemSourceStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ready" => Ok(Self::Ready),
+            "pending" => Ok(Self::Pending),
+            "failed" => Ok(Self::Failed),
+            "restricted" => Ok(Self::Restricted),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemSourceStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemSourceStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemSourceStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A connection whose status changed.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connection whose status changed.",
+///  "type": "object",
+///  "required": [
+///    "after",
+///    "before",
+///    "id"
+///  ],
+///  "properties": {
+///    "after": {
+///      "description": "Its status after; null when it no longer exists.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemConnectionStatus"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "before": {
+///      "description": "Its status before; null when it did not exist.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemConnectionStatus"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "id": {
+///      "description": "The connection.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemStatusChange {
+    ///The connection.
+    pub id: ::std::string::String,
+    ///Its status before; null when it did not exist.
+    pub before: ::std::option::Option<SystemConnectionStatus>,
+    ///Its status after; null when it no longer exists.
+    pub after: ::std::option::Option<SystemConnectionStatus>,
+}
+///The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "key",
+///    "name",
+///    "occ",
+///    "op",
+///    "pins"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "key": {
+///      "description": "The suggestion's key.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The sub-port's name.",
+///      "type": "string"
+///    },
+///    "occ": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "op": {
+///      "description": "Always `accept-subport-suggestion`.",
+///      "type": "string",
+///      "const": "accept-subport-suggestion"
+///    },
+///    "pins": {
+///      "description": "Its pin numbers, in connector order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSubportAccept {
+    ///Always `accept-subport-suggestion`.
+    pub op: ::std::string::String,
+    ///The suggestion's key.
+    pub key: ::std::string::String,
+    ///The occurrence.
+    pub occ: ::std::string::String,
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The sub-port's name.
+    pub name: ::std::string::String,
+    ///Its pin numbers, in connector order.
+    pub pins: ::std::vec::Vec<::std::string::String>,
+}
+///Where a suggested sub-port comes from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a suggested sub-port comes from.",
+///  "type": "string",
+///  "enum": [
+///    "sheet",
+///    "net-family"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemSubportBasis {
+    #[serde(rename = "sheet")]
+    Sheet,
+    #[serde(rename = "net-family")]
+    NetFamily,
+}
+impl ::std::fmt::Display for SystemSubportBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sheet => f.write_str("sheet"),
+            Self::NetFamily => f.write_str("net-family"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemSubportBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sheet" => Ok(Self::Sheet),
+            "net-family" => Ok(Self::NetFamily),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemSubportBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A suggested sub-port.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A suggested sub-port.",
+///  "type": "object",
+///  "required": [
+///    "accept",
+///    "basis",
+///    "conn",
+///    "key",
+///    "name",
+///    "nets",
+///    "occ",
+///    "pins"
+///  ],
+///  "properties": {
+///    "accept": {
+///      "description": "The op that stores it.",
+///      "$ref": "#/$defs/SystemSubportAccept"
+///    },
+///    "basis": {
+///      "description": "Where it comes from.",
+///      "$ref": "#/$defs/SystemSubportBasis"
+///    },
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "key": {
+///      "description": "`sps:<occ>/<conn>/<source>`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The suggested name.",
+///      "type": "string"
+///    },
+///    "nets": {
+///      "description": "The pins' nets, in the same order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "occ": {
+///      "description": "The occurrence.",
+///      "type": "string"
+///    },
+///    "pins": {
+///      "description": "Pin numbers, in connector order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSubportSuggestion {
+    ///`sps:<occ>/<conn>/<source>`.
+    pub key: ::std::string::String,
+    ///The occurrence.
+    pub occ: ::std::string::String,
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The suggested name.
+    pub name: ::std::string::String,
+    ///Where it comes from.
+    pub basis: SystemSubportBasis,
+    ///Pin numbers, in connector order.
+    pub pins: ::std::vec::Vec<::std::string::String>,
+    ///The pins' nets, in the same order.
+    pub nets: ::std::vec::Vec<::std::string::String>,
+    ///The op that stores it.
+    pub accept: SystemSubportAccept,
+}
+///A pin the mapping gives no partner.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin the mapping gives no partner.",
+///  "type": "object",
+///  "required": [
+///    "pin",
+///    "side"
+///  ],
+///  "properties": {
+///    "pin": {
+///      "description": "The pin.",
+///      "$ref": "#/$defs/SystemPin"
+///    },
+///    "side": {
+///      "description": "Its end.",
+///      "$ref": "#/$defs/SystemConnectionSide"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemUnpairedPin {
+    ///Its end.
+    pub side: SystemConnectionSide,
+    ///The pin.
+    pub pin: SystemPin,
+}
+///The derived view of a system.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The derived view of a system.",
+///  "type": "object",
+///  "required": [
+///    "connections",
+///    "counts",
+///    "exports",
+///    "findings",
+///    "nets",
+///    "occurrences",
+///    "status",
+///    "subportSuggestions",
+///    "suggestions"
+///  ],
+///  "properties": {
+///    "connections": {
+///      "description": "Connections, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemViewConnection"
+///      }
+///    },
+///    "counts": {
+///      "description": "Finding counts.",
+///      "$ref": "#/$defs/SystemCounts"
+///    },
+///    "exports": {
+///      "description": "Exports, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemExport"
+///      }
+///    },
+///    "findings": {
+///      "description": "Findings, ordered worst first, then by key.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemFinding"
+///      }
+///    },
+///    "nets": {
+///      "description": "System nets, ordered by label ignoring case, then id.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemNet"
+///      }
+///    },
+///    "occurrences": {
+///      "description": "Occurrences, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemViewOccurrence"
+///      }
+///    },
+///    "status": {
+///      "description": "Whether every source was read.",
+///      "$ref": "#/$defs/SystemViewStatus"
+///    },
+///    "subportSuggestions": {
+///      "description": "Sub-ports the boards' nets suggest, by occurrence and connector order; never stored until accepted.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemSubportSuggestion"
+///      }
+///    },
+///    "suggestions": {
+///      "description": "Mates the catalog suggests, ordered by key; never stored until accepted.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemMateSuggestion"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemView {
+    ///Whether every source was read.
+    pub status: SystemViewStatus,
+    ///Occurrences, in document order.
+    pub occurrences: ::std::vec::Vec<SystemViewOccurrence>,
+    ///Connections, in document order.
+    pub connections: ::std::vec::Vec<SystemViewConnection>,
+    ///System nets, ordered by label ignoring case, then id.
+    pub nets: ::std::vec::Vec<SystemNet>,
+    ///Exports, in document order.
+    pub exports: ::std::vec::Vec<SystemExport>,
+    ///Sub-ports the boards' nets suggest, by occurrence and connector order; never stored until accepted.
+    #[serde(rename = "subportSuggestions")]
+    pub subport_suggestions: ::std::vec::Vec<SystemSubportSuggestion>,
+    ///Mates the catalog suggests, ordered by key; never stored until accepted.
+    pub suggestions: ::std::vec::Vec<SystemMateSuggestion>,
+    ///Findings, ordered worst first, then by key.
+    pub findings: ::std::vec::Vec<SystemFinding>,
+    ///Finding counts.
+    pub counts: SystemCounts,
+}
+///A connection with its pin mapping.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connection with its pin mapping.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "basis",
+///    "id",
+///    "kind",
+///    "mapping",
+///    "pair",
+///    "pins",
+///    "status",
+///    "unpaired"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The A end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "b": {
+///      "description": "The B end.",
+///      "$ref": "#/$defs/SystemEnd"
+///    },
+///    "basis": {
+///      "description": "Where the mapping came from; null when unmapped.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemMappingBasis"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "id": {
+///      "description": "Its id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "`mate`: two connectors joined directly; or `link`: an electrical connection a harness carries.",
+///      "type": "string"
+///    },
+///    "mapping": {
+///      "description": "The authored mapping; null when the catalog decides, or for a link nobody has mapped.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemAuthoredMapping"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pair": {
+///      "description": "The catalog pair data; null when the parts are unknown or not paired.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemPairData"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pins": {
+///      "description": "The mapped pairs, in natural order of A's pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinRow"
+///      }
+///    },
+///    "proposed": {
+///      "description": "Pairs a link's net and pin names suggest while it has no mapping. In natural order of A's pin. They join no nets until the author maps them; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemProposedPair"
+///      }
+///    },
+///    "status": {
+///      "description": "Its mapping state.",
+///      "$ref": "#/$defs/SystemConnectionStatus"
+///    },
+///    "unpaired": {
+///      "description": "Pins without a partner when mapped or partial: A's, then B's, each in connector order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemUnpairedPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemViewConnection {
+    ///Its id.
+    pub id: ::std::string::String,
+    ///`mate`: two connectors joined directly; or `link`: an electrical connection a harness carries.
+    pub kind: ::std::string::String,
+    ///The A end.
+    pub a: SystemEnd,
+    ///The B end.
+    pub b: SystemEnd,
+    ///Its mapping state.
+    pub status: SystemConnectionStatus,
+    ///Where the mapping came from; null when unmapped.
+    pub basis: ::std::option::Option<SystemMappingBasis>,
+    ///The authored mapping; null when the catalog decides, or for a link nobody has mapped.
+    pub mapping: ::std::option::Option<SystemAuthoredMapping>,
+    ///The catalog pair data; null when the parts are unknown or not paired.
+    pub pair: ::std::option::Option<SystemPairData>,
+    ///The mapped pairs, in natural order of A's pin.
+    pub pins: ::std::vec::Vec<SystemPinRow>,
+    ///Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    pub unpaired: ::std::vec::Vec<SystemUnpairedPin>,
+    ///Pairs a link's net and pin names suggest while it has no mapping. In natural order of A's pin. They join no nets until the author maps them; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub proposed: ::std::option::Option<::std::vec::Vec<SystemProposedPair>>,
+}
+///An occurrence with its source status and connectors.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An occurrence with its source status and connectors.",
+///  "type": "object",
+///  "required": [
+///    "change",
+///    "connectors",
+///    "id",
+///    "kind",
+///    "name",
+///    "source",
+///    "status"
+///  ],
+///  "properties": {
+///    "change": {
+///      "description": "The newer source offered for review; null when there is none.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemSource"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "connectors": {
+///      "description": "Its connectors, in the source's order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemConnector"
+///      }
+///    },
+///    "id": {
+///      "description": "Its id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "What it places.",
+///      "$ref": "#/$defs/SystemOccurrenceKind"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "source": {
+///      "description": "Its pinned source.",
+///      "$ref": "#/$defs/SystemSource"
+///    },
+///    "status": {
+///      "description": "How far its source could be read.",
+///      "$ref": "#/$defs/SystemSourceStatus"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemViewOccurrence {
+    ///Its id.
+    pub id: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///What it places.
+    pub kind: SystemOccurrenceKind,
+    ///Its pinned source.
+    pub source: SystemSource,
+    ///How far its source could be read.
+    pub status: SystemSourceStatus,
+    ///The newer source offered for review; null when there is none.
+    pub change: ::std::option::Option<SystemSource>,
+    ///Its connectors, in the source's order.
+    pub connectors: ::std::vec::Vec<SystemConnector>,
+}
+///A derived view.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A derived view.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "view"
+///  ],
+///  "properties": {
+///    "delta": {
+///      "description": "The whole view compared with the baseline's; absent without a baseline.",
+///      "$ref": "#/$defs/SystemDelta"
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "view"
+///    },
+///    "view": {
+///      "description": "The view, filtered as asked.",
+///      "$ref": "#/$defs/SystemView"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemViewResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///The view, filtered as asked.
+    pub view: SystemView,
+    ///The whole view compared with the baseline's; absent without a baseline.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub delta: ::std::option::Option<SystemDelta>,
+}
+///Whether a view is complete.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Whether a view is complete.",
+///  "type": "string",
+///  "enum": [
+///    "ready",
+///    "pending"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemViewStatus {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "pending")]
+    Pending,
+}
+impl ::std::fmt::Display for SystemViewStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ready => f.write_str("ready"),
+            Self::Pending => f.write_str("pending"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemViewStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ready" => Ok(Self::Ready),
+            "pending" => Ok(Self::Pending),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemViewStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemViewStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SystemAcceptTo {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "generated: one dispatch arm per union variant"
+    )]
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> ::std::result::Result<Self, D::Error> {
+        let value = <::serde_json::Value as ::serde::Deserialize>::deserialize(deserializer)?;
+        if let Ok(inner) = ::serde_json::from_value::<::std::string::String>(value.clone()) {
+            return Ok(Self::String(inner));
+        }
+        if let Ok(inner) = ::serde_json::from_value::<i32>(value.clone()) {
+            return Ok(Self::Integer(inner));
+        }
+        Err(<D::Error as ::serde::de::Error>::custom(
+            "data did not match any variant of untagged enum SystemAcceptTo",
+        ))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SystemResult {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "generated: one dispatch arm per union variant"
+    )]
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> ::std::result::Result<Self, D::Error> {
+        let value = <::serde_json::Value as ::serde::Deserialize>::deserialize(deserializer)?;
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("applied") {
+            return ::serde_json::from_value::<SystemAppliedResult>(value)
+                .map(Self::AppliedResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("refused") {
+            return ::serde_json::from_value::<SystemRefusedResult>(value)
+                .map(Self::RefusedResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("view") {
+            return ::serde_json::from_value::<SystemViewResult>(value)
+                .map(Self::ViewResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("changes") {
+            return ::serde_json::from_value::<SystemChangesResult>(value)
+                .map(Self::ChangesResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("revision") {
+            return ::serde_json::from_value::<SystemRevisionResult>(value)
+                .map(Self::RevisionResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        Err(<D::Error as ::serde::de::Error>::custom(
+            "data did not match any variant of untagged enum SystemResult",
+        ))
+    }
+}

@@ -1,8 +1,8 @@
 //! JSON Schema validation against the Prism contracts.
 //!
-//! The 33 Prism roots in `native/contracts/generated/schema/` are compiled
+//! The 35 Prism roots in `native/contracts/generated/schema/` are compiled
 //! from TypeSpec and committed. This crate carries a byte-identical copy in
-//! `schema/` (a test checks it against the committed files), because the
+//! `schema/` (`scripts/contracts/build.mjs` writes both; a test checks them), because the
 //! worker image builds `prism-kicad` from `native/src/rs` alone. Every schema
 //! is registered under its `$id`, so the manifest's embedded generator and
 //! effective-config roots resolve by id (bundle-format.md §9 step 3).
@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 /// The committed Prism schemas, `(file name, text)`.
-pub const SCHEMA_FILES: [(&str, &str); 33] = [
+pub const SCHEMA_FILES: [(&str, &str); 35] = [
     (
         "ArtworkConfigA0.json",
         include_str!("../schema/ArtworkConfigA0.json"),
@@ -137,6 +137,14 @@ pub const SCHEMA_FILES: [(&str, &str); 33] = [
     (
         "StrokeTextRequestA0.json",
         include_str!("../schema/StrokeTextRequestA0.json"),
+    ),
+    (
+        "SystemEngineRequestA0.json",
+        include_str!("../schema/SystemEngineRequestA0.json"),
+    ),
+    (
+        "SystemEngineResultA0.json",
+        include_str!("../schema/SystemEngineResultA0.json"),
     ),
     (
         "SystemInterfaceV1.json",
@@ -1159,7 +1167,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()));
             checked += 1;
         }
-        assert_eq!(checked, 33);
+        assert_eq!(checked, 35);
     }
 
     #[test]

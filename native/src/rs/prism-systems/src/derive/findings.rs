@@ -2,7 +2,7 @@
 //! while reopening automatically if the underlying failing set changes.
 
 use crate::document::AcceptedFinding;
-use crate::out::{Acceptance, Action, Counts, Finding, Severity};
+use crate::out::{Acceptance, Counts, Finding, ImportAction, Severity};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
@@ -97,7 +97,7 @@ impl<'a> Findings<'a> {
         subject: &str,
         message: String,
         items: I,
-        action: Option<Action>,
+        action: Option<ImportAction>,
     ) where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -111,7 +111,7 @@ impl<'a> Findings<'a> {
         subject: &str,
         message: String,
         items: I,
-        action: Option<Action>,
+        action: Option<ImportAction>,
         payload: Option<&[String]>,
     ) where
         I: IntoIterator<Item = S>,

@@ -51,6 +51,8 @@ pub enum Command {
     PlacementEmbedModel,
     /// `placement materialize-batch`.
     PlacementMaterializeBatch,
+    /// `system`.
+    System,
 }
 
 /// A `bundle build` stage.
@@ -89,6 +91,8 @@ pub struct Args {
     pub quiet: bool,
     /// `stroke-text --metrics`.
     pub metrics: bool,
+    /// `system --serve`: persistent JSON-lines engine worker with in-memory board cache.
+    pub serve: bool,
     /// `artwork --view`, in code point order.
     pub views: Vec<String>,
     /// `fabrication view --layer`, in order.
@@ -229,6 +233,7 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::PlacementHashMmh3 => &["in"],
         Command::PlacementEmbedModel => &["request", "output"],
         Command::PlacementMaterializeBatch => &["request"],
+        Command::System => &["request", "serve"],
         _ => &[],
     }
 }
@@ -241,7 +246,7 @@ fn conflict(message: impl Into<String>, argument: &'static str) -> Failure {
     Failure::usage("option-conflict", message).argument(argument)
 }
 
-const ONE_WORD: [(&str, Command); 9] = [
+const ONE_WORD: [(&str, Command); 10] = [
     ("version", Command::Version),
     ("--version", Command::Version),
     ("-h", Command::Help),
@@ -251,6 +256,7 @@ const ONE_WORD: [(&str, Command); 9] = [
     ("stroke-text", Command::StrokeText),
     ("drawing-sheet", Command::DrawingSheet),
     ("artwork", Command::Artwork),
+    ("system", Command::System),
 ];
 
 fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
@@ -267,7 +273,7 @@ fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
         "placement" => placement_command(argv.get(1).map(String::as_str)),
         _ => Err(Failure::usage(
             "unknown-command",
-            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare, fabrication view or placement",
+            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare, fabrication view, placement or system",
         )
         .argument("command")),
     }
@@ -330,7 +336,14 @@ fn long_name(token: &str) -> Option<&str> {
 fn static_name(name: &str) -> Option<&'static str> {
     VALUE_OPTIONS
         .into_iter()
-        .chain(["worktree", "quiet", "include-unchanged", "metrics", "help"])
+        .chain([
+            "worktree",
+            "quiet",
+            "include-unchanged",
+            "metrics",
+            "serve",
+            "help",
+        ])
         .find(|candidate| *candidate == name)
 }
 
@@ -348,6 +361,7 @@ struct Raw {
     worktree: bool,
     quiet: bool,
     metrics: bool,
+    serve: bool,
     help: bool,
 }
 
@@ -366,6 +380,7 @@ fn collect(command: Command, rest: &[String]) -> Outcome<Raw> {
         worktree: false,
         quiet: false,
         metrics: false,
+        serve: false,
         help: false,
     };
     let mut index = 0;
@@ -392,7 +407,7 @@ impl Raw {
             .filter(|name| allowed(command, name))
             .ok_or_else(|| usage(format!("unknown option {token:?}")))?;
         match name {
-            "worktree" | "quiet" | "include-unchanged" | "metrics" => {
+            "worktree" | "quiet" | "include-unchanged" | "metrics" | "serve" => {
                 self.flag(name).map(|()| index + 1)
             }
             _ => {
@@ -414,10 +429,15 @@ impl Raw {
             "worktree" => &mut self.worktree,
             "include-unchanged" => &mut self.include_unchanged,
             "metrics" => &mut self.metrics,
+            "serve" => &mut self.serve,
             _ => &mut self.quiet,
         };
         if *slot {
-            return Err(usage(format!("--{name} is given twice")).argument(name));
+            let err = usage(format!("--{name} is given twice"));
+            return Err(match name {
+                "serve" => err,
+                _ => err.argument(name),
+            });
         }
         *slot = true;
         Ok(())
@@ -764,6 +784,7 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
         Command::StrokeText
         | Command::DrawingSheet
         | Command::Artwork
+        | Command::System
         | Command::Version
         | Command::FabricationCompare
         | Command::FabricationView
@@ -779,7 +800,8 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
 fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
     match command {
         Command::StrokeText => check_stroke_text(raw),
-        Command::DrawingSheet => check_drawing_sheet(raw),
+        Command::DrawingSheet => check_request_only("drawing-sheet", raw),
+        Command::System => check_system(raw),
         Command::Artwork => check_artwork(raw),
         Command::Version => check_version(raw),
         Command::FabricationCompare => check_fabrication_compare(raw),
@@ -859,16 +881,31 @@ fn check_stroke_text(raw: &Raw) -> Outcome<()> {
     }
 }
 
-/// `drawing-sheet` takes `--request` and no positional argument (cli-spec.md
-/// §5.9).
-fn check_drawing_sheet(raw: &Raw) -> Outcome<()> {
+/// `system` takes exactly one of `--request` and `--serve` and no positional argument.
+fn check_system(raw: &Raw) -> Outcome<()> {
     if !raw.positional.is_empty() {
-        return Err(usage("drawing-sheet takes no positional argument").argument("command"));
+        return Err(usage("system takes no positional argument").argument("command"));
+    }
+    match (raw.options.contains_key("request"), raw.serve) {
+        (true, false) | (false, true) => Ok(()),
+        (true, true) => Err(conflict(
+            "system takes exactly one of --request and --serve",
+            "request",
+        )),
+        (false, false) => Err(usage("system takes --request or --serve").argument("request")),
+    }
+}
+
+/// `drawing-sheet` (cli-spec.md §5.9) takes `--request`
+/// and no positional argument.
+fn check_request_only(name: &str, raw: &Raw) -> Outcome<()> {
+    if !raw.positional.is_empty() {
+        return Err(usage(format!("{name} takes no positional argument")).argument("command"));
     }
     if raw.options.contains_key("request") {
         Ok(())
     } else {
-        Err(usage("drawing-sheet takes --request").argument("request"))
+        Err(usage(format!("{name} takes --request")).argument("request"))
     }
 }
 
@@ -924,6 +961,7 @@ pub fn parse(argv: &[String]) -> Outcome<Args> {
         worktree: raw.worktree,
         quiet: raw.quiet,
         metrics: raw.metrics,
+        serve: raw.serve,
         views: raw.views,
         layers: raw.layers,
         paper_scale,
@@ -973,6 +1011,7 @@ fn help_args() -> Args {
         worktree: false,
         quiet: false,
         metrics: false,
+        serve: false,
         views: Vec::new(),
         layers: Vec::new(),
         paper_scale: None,

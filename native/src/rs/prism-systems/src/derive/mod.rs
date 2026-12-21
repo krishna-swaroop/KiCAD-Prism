@@ -372,7 +372,11 @@ pub(crate) fn change_fields(pinned: &Source, candidate: &Source) -> (&'static st
         )
     } else {
         let number = |n: Option<i64>| n.map_or_else(|| "None".to_owned(), |n| py_str(&n.into()));
-        ("release", number(pinned.release), number(candidate.release))
+        (
+            "revision",
+            number(pinned.revision),
+            number(candidate.revision),
+        )
     }
 }
 

@@ -223,7 +223,7 @@ pub fn moved(document: &Document, occ_id: &str, candidate: &Source) -> Document 
         let s = &mut occ.source;
         s.commit = candidate.commit.clone().or(s.commit.take());
         s.revision_id = candidate.revision_id.clone().or(s.revision_id.take());
-        s.release = candidate.release.or(s.release);
+        s.revision = candidate.revision.or(s.revision);
     }
     result
 }
@@ -284,8 +284,8 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
                 Value::from(candidate.revision_id.clone()),
             ),
             _ => (
-                Value::from(occ.source.release),
-                Value::from(candidate.release),
+                Value::from(occ.source.revision),
+                Value::from(candidate.revision),
             ),
         };
         items.push(Change {

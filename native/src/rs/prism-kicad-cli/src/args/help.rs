@@ -40,6 +40,7 @@ usage:
   prism-kicad placement hash-mmh3 --in <file> [COMMON]
   prism-kicad placement embed-model --request <req.json> [-o <form.txt>] [COMMON]
   prism-kicad placement materialize-batch --request <manifest.json> [COMMON]
+  prism-kicad system (--request <engine.json> | --serve) [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 

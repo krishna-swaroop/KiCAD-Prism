@@ -3,7 +3,7 @@
 use crate::document::Document;
 use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
-use crate::{changes, ops, release};
+use crate::{changes, ops, revision};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -113,7 +113,7 @@ fn hydrate_operation(operation: &mut Operation, cache: &mut BoardCache) -> Resul
         }
         | Operation::View { sources, .. }
         | Operation::Changes { sources, .. }
-        | Operation::Release { sources, .. } => hydrate_sources(sources, cache),
+        | Operation::Revision { sources, .. } => hydrate_sources(sources, cache),
         Operation::Apply { sources: None, .. } => Ok(()),
     }
 }
@@ -145,7 +145,7 @@ enum Operation {
         #[serde(default)]
         occurrence: Option<String>,
     },
-    Release {
+    Revision {
         document: String,
         sources: Sources,
         #[serde(rename = "systemId")]
@@ -247,13 +247,13 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             );
             json!({ "kind": "changes", "changes": found })
         }
-        Operation::Release {
+        Operation::Revision {
             document: doc,
             sources,
             system_id,
         } => {
-            let made = release::release(&document(&doc, "document")?, &sources, &system_id);
-            json!({ "kind": "release", "view": made.view, "contains": made.contains,
+            let made = revision::revision(&document(&doc, "document")?, &sources, &system_id);
+            json!({ "kind": "revision", "view": made.view, "contains": made.contains,
                     "blockers": made.blockers })
         }
     };

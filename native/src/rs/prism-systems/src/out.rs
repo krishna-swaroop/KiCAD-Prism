@@ -133,7 +133,7 @@ pub struct Net {
     pub pins: Vec<String>,
 }
 
-/// What a release freezes for a package port.
+/// What a revision freezes for a package port.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Exported {
     pub mpn: Option<String>,
@@ -193,26 +193,11 @@ pub struct Finding {
     pub message: String,
     pub items: Vec<String>,
     /// What resolves it, when Prism can do it for the user.
-    pub action: Option<Action>,
+    pub action: Option<ImportAction>,
     pub accepted: Option<Acceptance>,
     /// Canonical digest of the finding's failing payload so acceptances reopen if faults change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
-}
-
-/// What resolves a finding: a catalog import, or one op the client applies as it is.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-#[serde(untagged)]
-pub enum Action {
-    Import(ImportAction),
-    Op(OpAction),
-}
-
-/// One op that resolves a finding; `kind` names the op.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct OpAction {
-    pub kind: &'static str,
-    pub op: serde_json::Value,
 }
 
 /// The catalog's project import of one component (`POST /api/catalog/import-sessions/projects`,

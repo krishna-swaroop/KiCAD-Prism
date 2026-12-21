@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Build the staged contracts: compile tsp/prism/main.tsp, lint every file
 // under tsp/prism against conventions.md, write the JSON Schemas into
-// generated/schema/ (after clearing the Prism schemas there), and validate
+// generated/schema/ and prism-bundle's embedded copy (replacing the Prism schemas
+// there, only once compile and lint pass), and validate
 // every examples/<RootModel>.example.json against generated/schema/<RootModel>.json.
 // Every root schema needs an example and every example needs a root schema.
 //
-//   node scripts/build.mjs                  build: clear, emit, lint, validate
+//   node scripts/build.mjs                  build: emit, lint, write, validate
 //   node scripts/build.mjs --check          no writes: emit to a temp dir, lint,
-//                                           fail if generated/schema is stale,
+//                                           fail if generated/schema or the
+//                                           prism-bundle copy is stale,
 //                                           validate examples
 //   node scripts/build.mjs --validate-only  no compile: validate examples
 //                                           against generated/schema as it is
@@ -90,6 +92,8 @@ async function main() {
   const stage = args.stage;
   const generated = layout(stage).generated;
   const examplesDir = layout(stage).examples;
+  const bundleDir = layout(stage).bundle;
+  const targets = [["generated/schema", generated], ...(bundleDir ? [["prism-bundle/schema", bundleDir]] : [])];
   const entry = path.join(layout(stage).tsp, "main.tsp");
   if (!fs.existsSync(entry)) throw fail(`missing ${entry}`);
 
@@ -107,10 +111,6 @@ async function main() {
       schemas = readSchemas(generated, { prismOnly: true });
       line("generated/schema", "read", `${schemas.length} Prism root schema(s)`);
     } else {
-      if (args.mode === "build") {
-        const removed = clearPrismSchemas(generated);
-        line("clear generated/schema", "ok", `${removed.length} file(s) removed`);
-      }
       const emitDir = path.join(tmp, "schema");
       const { program, diagnostics } = await compileWithEmit(stage, entry, emitDir);
       if (diagnostics.length) {
@@ -154,21 +154,28 @@ async function main() {
       line("conventions", "ok", `${files.length} file(s)`);
 
       if (args.mode === "build") {
-        fs.mkdirSync(generated, { recursive: true });
-        for (const s of schemas) fs.copyFileSync(s.path, path.join(generated, s.file));
-        line("write generated/schema", "ok", `${schemas.length} file(s)`);
+        // Cleared only now, so a failed compile or lint leaves the committed files alone.
+        for (const [label, dir] of targets) {
+          const removed = clearPrismSchemas(dir);
+          for (const s of schemas) fs.copyFileSync(s.path, path.join(dir, s.file));
+          line(`write ${label}`, "ok", `${schemas.length} file(s), ${removed.length} replaced`);
+        }
         schemas = readSchemas(generated, { prismOnly: true });
       } else {
-        const committed = path.join(tmp, "committed");
-        fs.mkdirSync(committed);
-        for (const s of readSchemas(generated, { prismOnly: true })) fs.copyFileSync(s.path, path.join(committed, s.file));
-        const differences = compareSchemaDirs(emitDir, committed, ["fresh build", "generated/schema"]);
-        if (differences.length) {
-          line("generated/schema up to date", "FAIL", "run node scripts/build.mjs");
-          for (const d of differences) console.log(`      ${d}`);
-          failed++;
-        } else {
-          line("generated/schema up to date", "ok");
+        for (const [label, dir] of targets) {
+          const committed = path.join(tmp, `committed-${label.replaceAll("/", "-")}`);
+          fs.mkdirSync(committed);
+          if (fs.existsSync(dir)) {
+            for (const s of readSchemas(dir, { prismOnly: true })) fs.copyFileSync(s.path, path.join(committed, s.file));
+          }
+          const differences = compareSchemaDirs(emitDir, committed, ["fresh build", label]);
+          if (differences.length) {
+            line(`${label} up to date`, "FAIL", "run node scripts/build.mjs");
+            for (const d of differences) console.log(`      ${d}`);
+            failed++;
+          } else {
+            line(`${label} up to date`, "ok");
+          }
         }
       }
 

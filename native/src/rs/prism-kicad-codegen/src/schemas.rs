@@ -1,6 +1,6 @@
 //! Every schema the codegen turns into Rust: `(<schema file>, <generated module file>)`.
 
-pub const SCHEMAS: [(&str, &str); 73] = [
+pub const SCHEMAS: [(&str, &str); 75] = [
     ("BoardPlotDocument.json", "board_plot_document.rs"),
     ("BoardPlotRequest.json", "board_plot_request.rs"),
     ("BoardPlotResult.json", "board_plot_result.rs"),
@@ -128,6 +128,14 @@ pub const SCHEMAS: [(&str, &str); 73] = [
     (
         "StrokeTextRequestA0.json",
         "prism_stroke_text_request_a0.rs",
+    ),
+    (
+        "SystemEngineRequestA0.json",
+        "prism_system_engine_request_a0.rs",
+    ),
+    (
+        "SystemEngineResultA0.json",
+        "prism_system_engine_result_a0.rs",
     ),
     ("SystemInterfaceV1.json", "prism_system_interface_v1.rs"),
     (

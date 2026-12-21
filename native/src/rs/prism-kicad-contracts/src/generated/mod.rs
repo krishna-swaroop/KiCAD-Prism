@@ -59,6 +59,8 @@ pub mod prism_route_metrics_a0;
 pub mod prism_semantic_index_a3;
 pub mod prism_stackup_a0;
 pub mod prism_stroke_text_request_a0;
+pub mod prism_system_engine_request_a0;
+pub mod prism_system_engine_result_a0;
 pub mod prism_system_interface_v1;
 pub mod prism_vendor_jlcpcb_config_a0;
 pub mod scan_request;
