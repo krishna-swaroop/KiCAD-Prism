@@ -43,7 +43,7 @@ from app.services.design_query import index as design_index
 BUDGET = 6000
 #: What the data-prefix line the transport adds costs, so the cap holds for the final text.
 _PREFIX_BYTES = 80
-_MORE = "more: get_neighborhood(neighbour) / get_net(name) / get_component(ref)"
+_MORE = "more: get_neighborhood(reference=...) / get_net(net=...) / get_component(reference=...)"
 
 #: Cell bounds, as ``(pins of other parts beside the start part's own on a net row, the
 #: start part's pins on a rail, passives on a rail, outside parts on a net row, rails on a

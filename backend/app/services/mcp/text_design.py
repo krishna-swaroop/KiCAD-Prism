@@ -8,8 +8,10 @@ appears once per result, and the revision is the one handle every follow-up need
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable
 
+from app.api.pagination import decode_cursor, encode_cursor
 from app.services.mcp import compact
 from app.services.mcp.compact import Output, items
 
@@ -99,6 +101,12 @@ def _prune(header: list[str], rows: list[list[Any]]) -> tuple[list[str], list[li
     return [header[index] for index in keep], [[row[index] for index in keep] for row in rows]
 
 
+def _is_floating_net(net: Any) -> bool:
+    if not net:
+        return True
+    return str(net).casefold().startswith("unconnected-")
+
+
 def _components_output(arguments: dict[str, Any], structured: dict[str, Any], components: list[dict[str, Any]], *, single: bool) -> Output:
     out = Output()
     _head(out, arguments, structured)
@@ -114,9 +122,35 @@ def _components_output(arguments: dict[str, Any], structured: dict[str, Any], co
     out.table("fields", ["name", "value"] if single else ["part", "name", "value"], fields) if fields else None
     pins = _component_pins(components, dup)
     if pins:
-        out.table("pins", ["pin", "name", "net"], pins) if any(row[1] for row in pins) else out.table(
-            "pins", ["pin", "net"], [[row[0], row[2]] for row in pins]
-        )
+        if single:
+            total_pins = len(pins)
+            floating = sum(1 for row in pins if _is_floating_net(row[2]))
+            connected = total_pins - floating
+            if total_pins > 20 or floating > 0:
+                out.scalar("pin_counts", f"{total_pins} total, {connected} connected, {floating} floating")
+            pin_filter = str(arguments.get("pin_filter") or "").strip()
+            if pin_filter:
+                needle = pin_filter.casefold()
+                out.scalar("pin_filter", pin_filter)
+                pins = [
+                    row
+                    for row in pins
+                    if (
+                        needle in str(row[0] or "").rpartition(".")[2].casefold()
+                        or ("." in needle and needle in str(row[0] or "").casefold())
+                        or needle in str(row[1] or "").casefold()
+                        or needle in str(row[2] or "").casefold()
+                    )
+                ]
+        if pins:
+            out.table("pins", ["pin", "name", "net"], pins) if any(row[1] for row in pins) else out.table(
+                "pins", ["pin", "net"], [[row[0], row[2]] for row in pins]
+            )
+        elif single and arguments.get("pin_filter"):
+            out.table("pins", ["pin", "net"], [])
+        if single:
+            ref = str((components[0].get("reference") if components else "") or arguments.get("reference") or "")
+            out.more = f"get_component(reference={ref}, pin_filter=...) / get_neighborhood(reference={ref})"
     return out
 
 
@@ -133,7 +167,7 @@ def _components(arguments: dict[str, Any], structured: dict[str, Any]) -> Output
     missing = structured.get("missing")
     if missing:
         out.scalar("missing", items(missing, cap=50))
-    out.more = "get_component(reference) for the rest"
+    out.more = "get_component(reference=...) for the rest"
     return out
 
 
@@ -187,7 +221,7 @@ def _nets(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     missing = structured.get("missing")
     if missing:
         out.scalar("missing", items(missing, cap=50))
-    out.more = "get_net(net) for every pin of one net"
+    out.more = "get_net(net=...) for every pin of one net"
     return out
 
 
@@ -198,20 +232,44 @@ def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     out = Output()
     out.scalar("rev", compact.revision_line(arguments, structured.get("commit")))
     out.scalar("link", structured.get("link"))
+    query = str(arguments.get("query") or "").strip()
+    matched_lines = structured.get("matchedLines")
+    if query:
+        out.scalar("query", query)
+    if matched_lines is not None and structured.get("totalLines") is not None:
+        out.scalar("total_bom_lines", structured.get("totalLines"))
     parts = compact.bom_parts(structured, refs_cap=BOM_REFS_SHOWN)
     for key, value in parts.scalars:
         out.scalar(key, value)
-    out.table("bom", parts.header, parts.rows, total=structured.get("totalLines"), keep=parts.keep)
+    table_total = matched_lines if matched_lines is not None else structured.get("totalLines")
+    out.table("bom", parts.header, parts.rows, total=table_total, keep=parts.keep)
     if parts.extras:
         out.text("extra", parts.extras)
     cursor = structured.get("nextCursor")
     page = arguments.get("cursor")
+    design_key = structured.get("designKey")
+    assembly = str(arguments.get("assembly") or "all")
+    a_extra = f", assembly={json.dumps(assembly)}" if assembly != "all" else ""
+    q_extra = f", query={json.dumps(query, ensure_ascii=False)}" if query else ""
+    extras = f"{a_extra}{q_extra}"
 
     def more(shaped: Output) -> str | None:
         cut = shaped.cut.get("bom")
-        if cut:  # a cursor starts after the whole page, so the cut rows need a smaller page
-            return f"get_bom(limit={cut[0]}" + (f", cursor={page}" if page else "") + ")"
-        return f"get_bom(cursor={cursor})" if cursor else None
+        if cut:
+            if design_key:
+                scope = f"bom:{design_key}:{assembly}" + (f":q={query.casefold()}" if query else "")
+                start: int | None = 0
+                if page:
+                    try:
+                        start = decode_cursor(str(page), scope)
+                    except Exception:
+                        start = None
+                if start is not None:
+                    next_cur = encode_cursor(scope, start + cut[0])
+                    hint = f"get_bom(cursor={next_cur}{extras})"
+                    return hint if query else f"{hint} or get_bom(query=...{a_extra})"
+            return f"get_bom(limit={cut[0]}" + (f", cursor={page}" if page else "") + f"{extras})"
+        return f"get_bom(cursor={cursor}{extras})" if cursor else None
 
     out.more = more
     return out

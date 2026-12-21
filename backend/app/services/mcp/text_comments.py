@@ -118,6 +118,7 @@ def _prune(header: list[str], rows: list[list[Any]], keep: int = 1) -> tuple[lis
 
 def _list(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     out = Output()
+    out.scalar("project", arguments.get("project_id"))
     comments = [entry for entry in structured.get("comments") or [] if isinstance(entry, dict)]
     header, rows = _prune(COMMENT_HEADER, [comment_row(entry) for entry in comments])
     out.table("comments", header, rows)

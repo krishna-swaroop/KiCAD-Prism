@@ -322,9 +322,12 @@ def find(
 
 def _component_hits(index: dict[str, Any], needle: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
     for component in _components(index):
         reference = str(component.get("reference") or "")
         folded = reference.casefold()
+        if folded:
+            seen_refs.add(folded)
         matched: str | None = None
         field: str | None = None
         rank = 3
@@ -350,6 +353,35 @@ def _component_hits(index: dict[str, Any], needle: str) -> list[dict[str, Any]]:
                 "footprint": str(component.get("footprint") or ""),
                 "matched": matched,
                 "field": field,
+                "_rank": rank,
+            }
+        )
+    # Include pinless assembly occurrences (e.g. EMI shields, mounting holes) that
+    # ``find_component`` resolves via ``_occurrence_component`` but are absent from ``components[]``.
+    occurrences = ((index.get("assembly") or {}).get("default") or {}).get("occurrences")
+    for entry in occurrences.values() if isinstance(occurrences, dict) else ():
+        if not isinstance(entry, dict):
+            continue
+        reference = str(entry.get("reference") or "")
+        folded = reference.casefold()
+        if not folded or folded in seen_refs:
+            continue
+        if folded == needle:
+            rank = 0
+        elif folded.startswith(needle):
+            rank = 1
+        else:
+            continue
+        seen_refs.add(folded)
+        hits.append(
+            {
+                "kind": "component",
+                "reference": reference,
+                "name": None,
+                "value": "",
+                "footprint": "",
+                "matched": "reference",
+                "field": None,
                 "_rank": rank,
             }
         )

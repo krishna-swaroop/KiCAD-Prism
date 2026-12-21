@@ -149,6 +149,7 @@ register(
         route=("get", f"{_SUPPLY}/projects/{{project_id}}/supply"),
         args=lambda arguments: ({"project_id": arguments["project_id"]}, {"variant": arguments.get("variant"), "build_quantity": arguments.get("build_quantity")}),
         annotations=dict(READ_ONLY_ANNOTATIONS),
+        action="supply_read",
     )
 )
 
@@ -167,6 +168,7 @@ register(
         execute=_component_supply,
         annotations=dict(READ_ONLY_ANNOTATIONS),
         output_schema=_object({}) | {"additionalProperties": True},
+        action="supply_read",
     )
 )
 
@@ -184,6 +186,7 @@ register(
         execute=_alternatives,
         annotations=dict(READ_ONLY_ANNOTATIONS),
         output_schema=_object({}) | {"additionalProperties": True},
+        action="supply_read",
     )
 )
 

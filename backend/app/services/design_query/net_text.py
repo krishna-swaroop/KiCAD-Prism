@@ -31,7 +31,7 @@ from app.services.design_query import index as design_index
 #: Bytes of text, including the untrusted-data prefix line the caller adds.
 BUDGET = 6000
 _PREFIX_BYTES = 80
-_MORE = "more: get_neighborhood(ref) / get_component(ref)"
+_MORE = "more: get_neighborhood(reference=...) / get_component(reference=...)"
 
 
 def _cell(value: Any) -> str:

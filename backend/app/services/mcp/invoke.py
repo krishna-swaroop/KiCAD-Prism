@@ -88,6 +88,43 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+#: Unambiguous parameter-name aliases LLMs commonly produce when tool schemas are
+#: lazy-loaded (e.g. from compact text labels like ``ref:`` or ``id|``). Applied
+#: only when the canonical key is in the tool's schema, the canonical key was not
+#: supplied, and the alias itself is not a valid property of that tool.
+_ARGUMENT_ALIASES: dict[str, str] = {
+    "project": "project_id",
+    "ref": "reference",
+    "refs": "references",
+    "net_name": "net",
+    "name": "net",
+    "id": "component_id",
+    "q": "query",
+}
+
+
+def normalize_arguments(tool: Tool, arguments: Any) -> Any:
+    """Map unambiguous parameter aliases to canonical schema keys before validation."""
+
+    if not isinstance(arguments, dict):
+        return arguments
+    props = tool.input_schema.get("properties")
+    if not isinstance(props, dict) or not props:
+        return dict(arguments)
+    normalized = dict(arguments)
+    for alias, canonical in _ARGUMENT_ALIASES.items():
+        if alias == "name" and tool.write:
+            continue
+        if (
+            alias in normalized
+            and alias not in props
+            and canonical in props
+            and canonical not in normalized
+        ):
+            normalized[canonical] = normalized.pop(alias)
+    return normalized
+
+
 def _argument_errors(tool: Tool, arguments: dict[str, Any]) -> list[str]:
     if not isinstance(arguments, dict):
         return ["arguments must be an object"]
@@ -391,7 +428,7 @@ async def call_tool(
 ) -> dict[str, Any]:
     """Invoke ``tool`` as the caller; never raises for a refused route."""
 
-    arguments = dict(arguments) if isinstance(arguments, dict) else arguments
+    arguments = normalize_arguments(tool, arguments)
     idempotency_key = None
     if tool.write and isinstance(arguments, dict):
         idempotency_key = arguments.pop(IDEMPOTENCY_KEY, None)
@@ -465,6 +502,7 @@ __all__ = [
     "call_tool",
     "error_result",
     "handoff",
+    "normalize_arguments",
     "not_found_error",
     "route_error",
     "success_result",
