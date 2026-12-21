@@ -99,8 +99,12 @@ def parse(text: str) -> Parsed:
             current.header = split_row(line)
             expecting_header = False
             continue
-        if current is not None and len(current.rows) < current.shown and (line.count("|") or current.header == []):
-            current.rows.append(split_row(line) if current.header else [line])
+        if current is not None and len(current.rows) < current.shown:
+            if not current.header:
+                current.rows.append([line])
+            else:  # a row leaves out its trailing empty cells: a missing cell is empty
+                cells = split_row(line)
+                current.rows.append(cells + [""] * (len(current.header) - len(cells)))
             continue
         scalar = _SCALAR.match(line)
         if scalar:

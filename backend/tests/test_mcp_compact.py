@@ -75,6 +75,22 @@ class OutputTests(unittest.TestCase):
         cut = compact.Output().table("rows", ["id", "name", "note"], rows, limit=2)  # the row with a note is not printed
         self.assertEqual(parse(cut.render()).tables["rows"].header, ["id", "name"])
 
+    def test_a_row_leaves_out_its_trailing_empty_cells_and_the_header_stays_whole(self) -> None:
+        header = ["ref", "value", "mpn", "dnp", "note"]
+        rows = [["R1", "10k", "RC0603", None, None], ["R2", "4.7k", None, True, None], ["C1", None, None, None, "late"], ["C2", "", "", "", ""]]
+        text = compact.Output().table("lines", header, rows).render()
+        self.assertEqual(text.splitlines(), ["lines 4", "ref|value|mpn|dnp|note", "R1|10k|RC0603", "R2|4.7k||1", "C1||||late", "C2"])
+        parsed = parse(text).tables["lines"]
+        self.assertEqual(parsed.rows[1], ["R2", "4.7k", "", "1", ""])  # a missing trailing cell is empty
+        self.assertEqual(parsed.column("note"), ["", "", "late", ""])
+        quoted = compact.Output().table("lines", ["a", "b"], [["x|y", ""], ["", "z|"]]).render()
+        self.assertEqual(quoted.splitlines()[2:], ['"x|y"', '|"z|"'])  # a quoted cell ends in a quote, never in a bar
+
+    def test_dropping_trailing_cells_makes_room_for_rows_in_the_budget(self) -> None:
+        rows = [[f"R{index}", "", "", "", "", "", "", ""] for index in range(40)]
+        wide = compact.Output().table("lines", ["ref", "a", "b", "c", "d", "e", "f", "g"], rows).render(budget=140)
+        self.assertGreaterEqual(parse(wide).tables["lines"].shown, 14)  # 8 bytes a row, not 15
+
     def test_a_table_has_one_header_and_says_when_it_was_cut(self) -> None:
         out = compact.Output().table("rows", ["id", "name"], [[index, f"n{index}"] for index in range(100)])
         text = out.render(budget=300)
