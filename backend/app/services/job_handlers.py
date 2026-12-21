@@ -23,6 +23,7 @@ KIND_MODULES = (
     "app.services.design_compare_service",
     "app.services.design_bundle.jobs",
     "app.services.design_render.service",
+    "app.services.design_checks.service",
     "app.services.release_studio_build_service",
     "app.services.release_studio_config_service",
     "app.services.project_import_service",

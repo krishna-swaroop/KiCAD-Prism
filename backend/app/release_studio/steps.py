@@ -344,6 +344,35 @@ DOCUMENT_STEP_SPEC = StepSpec(
 # Which steps produce release evidence rather than shipped artwork.
 EVIDENCE_STEPS: Mapping[str, str] = {"drc": "drc", "erc": "erc"}
 
+#: DRC also checks the board against its schematic (the schematic must sit beside the board).
+PARITY_FLAG = "--schematic-parity"
+
+
+def check_argv(
+    step_id: str,
+    *,
+    out: Path | str,
+    board: Path | str | None = None,
+    schematic: Path | str | None = None,
+    parity: bool = False,
+) -> list[str]:
+    """The ``kicad-cli`` arguments of the ``erc`` or ``drc`` step: what a release records as evidence.
+
+    The standalone design checks (``app.services.design_checks``) call this, so a
+    check and a release run the same command and their reports compare.
+    """
+
+    if step_id not in EVIDENCE_STEPS:
+        raise ValueError(f"{step_id!r} is not an evidence step")
+    spec = next(spec for spec in STEP_CATALOGUE if spec.step_id == step_id)
+    argv = [
+        part.format(board=str(board or ""), schematic=str(schematic or ""), out=str(out), variant="")
+        for part in spec.argv
+    ]
+    if step_id == "drc" and parity:
+        argv.insert(-1, PARITY_FLAG)
+    return argv
+
 
 class StepExecutionError(RuntimeError):
     """A catalogue step failed for a reason that is not a design violation."""
@@ -575,8 +604,8 @@ def _run_one(
     if spec.step_id == "drc" and parity:
         # The board runs beside its project and schematics, so DRC also checks
         # schematic parity, as the jobset does.
-        argv.insert(-1, "--schematic-parity")
-        normalized.insert(-1, "--schematic-parity")
+        argv.insert(-1, PARITY_FLAG)
+        normalized.insert(-1, PARITY_FLAG)
 
     started = time.perf_counter()
     print(f"[{spec.step_id}] $ {shlex.join([tool.executable(), *argv])}", flush=True)
@@ -803,11 +832,13 @@ def _iter_violations(report: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
 
 __all__ = [
     "EVIDENCE_STEPS",
+    "PARITY_FLAG",
     "STEP_BY_ID",
     "STEP_CATALOGUE",
     "StepExecutionError",
     "StepOutput",
     "StepSpec",
+    "check_argv",
     "evidence_counts",
     "gerber_manifest_gaps",
     "run_step_catalogue",

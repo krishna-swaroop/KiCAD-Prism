@@ -315,6 +315,10 @@ def other_cases() -> list[Case]:
     add(_pair("get_catalog_component", {"component_id": COMPONENT}, sizes={"assets": 3, "previews": 2, "representations": 1}, worst_sizes={"assets": 6, "previews": 6, "representations": 4}))
     add(_pair("get_release_status", project, sizes={"candidates": 3, "builds": 2}, worst_sizes={"candidates": 10, "builds": 4}))
     add(_pair("compare_revisions", {**project, "base": COMMIT, "head": OTHER_COMMIT}))
+    checks = {"violations": 10, "byRule": 6, "references": 2, "nets": 2, "items": 3, "kinds": 2}
+    add(_pair("run_design_checks", project, sizes=checks, worst_sizes={**checks, "byRule": 40, "references": 12, "nets": 12}))
+    add(_pair("get_design_checks", project, {"limit": 500}, sizes={**checks, "violations": 25}, worst_sizes={**checks, "violations": 500, "byRule": 40, "references": 12, "nets": 12, "items": 6}))
+    add(_pair("get_3d_model_diagnostics", project, {"limit": 1000}, sizes={"entries": 30}, worst_sizes={"entries": 1000}))
     add(_pair("get_changes", {**project, "job_id": JOB, "domain": "pcb"}, {"limit": 200}, sizes=review_groups, worst_sizes={**review_groups, "groups": 200}))
     add(_pair("list_catalog_fields", {}, sizes={"items": 24, "enum_values": 3}, worst_sizes={"items": 60, "enum_values": 12}))
     add(_pair("search_catalog_assets", {"query": "LQFP"}, {"limit": 100}, sizes={"items": 20}, worst_sizes={"items": 100}))

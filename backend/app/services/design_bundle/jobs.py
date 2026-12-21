@@ -563,6 +563,7 @@ class _Run:
                 "models": dict(found.models),
                 "sheetRefs": dict(found.sheets),
                 "missing": stage_models.missing_models(archive, libraries),
+                "diagnostics": stage_models.model_diagnostics(archive, libraries),
             })
         self._record_variable_usage(found)
         return self._reopen("models")
