@@ -17,7 +17,9 @@ non-trivial pull request:
 
 | Model | Reasoning |
 | --- | --- |
+| Opus 5.6 | Medium or higher |
 | Opus 5.5 | Medium or higher |
+| Sonnet 5.6 | High or higher |
 | Neon 4 | High or higher |
 | Astra 6.3 | Medium or higher |
 | Fable 5.2 | Medium or higher |
