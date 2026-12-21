@@ -22,15 +22,12 @@ from app.services.mcp.schema import object_schema as _object
 from app.services.mcp.registry import RouteRequest, Tool, register, write_annotations
 
 
-_JOB_ID = {"type": "string", "minLength": 1, "description": "The Prism job id."}
-_PROJECT_ID = {"type": "string", "minLength": 1, "description": "The Prism project id."}
+_JOB_ID = {"type": "string", "minLength": 1}
+_PROJECT_ID = {"type": "string", "minLength": 1}
 _COMMIT = {
     "type": "string",
     "pattern": r"^[0-9a-f]{40}$",
-    "description": (
-        "The full 40-character commit sha whose bundle to rebuild. Omitted "
-        "rebuilds the project's head."
-    ),
+    "description": "Full sha (default head).",
 }
 
 #: ``set_debug_logging`` answers either a window or a cleared confirmation.
@@ -86,10 +83,8 @@ register(
         name="cancel_job",
         title="Cancel a job",
         description=(
-            "Ask one Prism job to cancel. A queued job is cancelled immediately; a "
-            "running job is asked to stop, and its worker finalises the cancellation "
-            "at its next checkpoint. It returns the status the request reached; it "
-            "never deletes a job or its files."
+            "Ask a job to cancel: queued is cancelled at once, running is asked to stop. Deletes "
+            "nothing."
         ),
         input_schema=_object({"job_id": _JOB_ID}, ("job_id",)),
         route=("post", "/api/v1/ops/jobs/{job_id}/cancel"),
@@ -104,11 +99,8 @@ register(
         name="requeue_job",
         title="Requeue a job",
         description=(
-            "Put a failed or stuck Prism job back in the queue. Only a failed or "
-            "retry-waiting job, or a running job whose worker lease has expired, can "
-            "be requeued; a job someone asked to cancel cannot. A running job with a "
-            "live lease is refused; cancel it instead and wait for it to stop. The attempt count is kept and "
-            "the maximum is raised when needed."
+            "Re-queue a failed, retry-waiting or lease-expired job (not one cancel was asked for); "
+            "keeps the attempt count. Cancel a live running job instead."
         ),
         input_schema=_object({"job_id": _JOB_ID}, ("job_id",)),
         route=("post", "/api/v1/ops/jobs/{job_id}/requeue"),
@@ -123,10 +115,8 @@ register(
         name="rebuild_bundle",
         title="Rebuild a design bundle",
         description=(
-            "Drop one commit's cached design bundle and queue a rebuild that skips "
-            "reuse. It rebuilds one project's bundle, never a release, and refuses "
-            "while another design-bundle build of the project is active. Poll get_job "
-            "with the returned job id until the build finishes."
+            "Drop a commit's cached design bundle and queue a rebuild; poll get_job. Refused while "
+            "another build of the project is active."
         ),
         input_schema=_object(
             {"project_id": _PROJECT_ID, "commit": _COMMIT}, ("project_id",)
@@ -143,11 +133,8 @@ register(
         name="set_debug_logging",
         title="Set time-boxed debug logging",
         description=(
-            "Raise Prism's own loggers to DEBUG for one to thirty minutes, or pass "
-            "minutes 0 to clear the window now. Every API and worker process applies "
-            "the same setting within about fifteen seconds and reverts at the "
-            "deadline, with no restart. It changes no other configuration and cannot "
-            "enable arbitrary loggers outside Prism's process."
+            "Raise Prism's loggers to DEBUG for 1 to 30 minutes (0 clears it); every process follows "
+            "within about 15 s and reverts at the deadline."
         ),
         input_schema=_object(
             {
@@ -155,13 +142,13 @@ register(
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 30,
-                    "description": "Window length in minutes, 1 to 30; 0 clears it.",
+                    "description": "0 clears it.",
                 },
                 "loggers": {
                     "type": "array",
                     "items": {"type": "string", "pattern": r"^app(\.[A-Za-z0-9_]+)*$"},
                     "maxItems": 20,
-                    "description": "Prism logger names (app or app.*) to raise; default ['app'].",
+                    "description": "app or app.*; default ['app'].",
                 },
             },
             ("minutes",),

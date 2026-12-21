@@ -184,40 +184,34 @@ register(
         name="render_view",
         title="Render a design view",
         description=(
-            "A PNG of a schematic page, PCB layer set or 3D view at a revision, with "
-            "chosen components or nets highlighted. The first call starts a worker "
-            "render; call again with the same arguments while it is running. Renders "
-            "are cached, so a completed view costs nothing to ask for again. 3D views "
-            "carry no highlight overlay."
+            "PNG of a schematic page, PCB layers or 3D view at a revision, with components or nets "
+            "highlighted. Call again with the same arguments while it runs; finished renders are "
+            "cached."
         ),
         input_schema=_object(
             {
-                "project_id": {"type": "string", "description": "The Prism project id."},
+                "project_id": {"type": "string"},
                 "view": {
                     "type": "string",
                     "enum": ["schematic", "pcb", "3d"],
-                    "description": "Schematic page, PCB layer set, or 3D view.",
                 },
                 "revision": {
                     "type": "string",
-                    "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+                    "description": "Commit sha, branch or tag (default head).",
                 },
                 "sheet": {
                     "type": "string",
-                    "description": (
-                        "Schematic sheet instance path or page number; default the root "
-                        "sheet, or the sheet of the first highlighted component."
-                    ),
+                    "description": "Sheet path or page number (default: root, or the first highlight's sheet).",
                 },
                 "layers": {
                     "type": "string",
                     "enum": ["front", "back", "copper", "all"],
-                    "description": "PCB layer set (default front).",
+                    "description": "Default front.",
                 },
                 "side": {
                     "type": "string",
                     "enum": ["top", "bottom"],
-                    "description": "3D camera side (default top).",
+                    "description": "Default top.",
                 },
                 "highlight": {
                     "type": "object",
@@ -225,12 +219,10 @@ register(
                         "components": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Reference designators.",
                         },
                         "nets": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Net names.",
                         },
                     },
                     "additionalProperties": False,
@@ -245,7 +237,7 @@ register(
                     },
                     "required": ["x", "y", "width", "height"],
                     "additionalProperties": False,
-                    "description": "Crop in mm in the view's frame.",
+                    "description": "Crop, mm.",
                 },
                 "width": {"type": "integer", "minimum": 256, "maximum": 2048},
             },

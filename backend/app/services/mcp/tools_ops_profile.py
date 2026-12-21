@@ -19,18 +19,15 @@ register(
         name="capture_profile",
         title="Capture a sampling profile",
         description=(
-            "Sample the stacks of the API process (target 'api') or a prism worker's supervisor "
-            "(target 'worker') for up to 10 seconds and return collapsed stacks "
-            "(thread;module:function;...), most frequent first: what the process spends its time on. "
-            "One profile runs at a time and at most six start per hour, so take one only while the "
-            "symptom is happening. Admin only; needs ops:read."
+            "Sample stacks of the API or a worker for up to 10 s; returns collapsed stacks, most "
+            "frequent first. One at a time, six per hour: take one only while the symptom is live."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "target": {"type": "string", "enum": ["api", "worker"], "description": "Which process to sample."},
-                "seconds": {"type": "number", "minimum": 0.1, "maximum": 10, "description": "How long to sample (default 5)."},
-                "worker_id": {"type": "string", "description": "A specific prism worker; any live one when omitted."},
+                "target": {"type": "string", "enum": ["api", "worker"]},
+                "seconds": {"type": "number", "minimum": 0.1, "maximum": 10, "description": "Default 5."},
+                "worker_id": {"type": "string", "description": "Default: any live worker."},
             },
             "additionalProperties": False,
         },

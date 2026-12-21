@@ -19,43 +19,37 @@ _WINDOW = {
     "minimum": 1,
     "maximum": 10080,
     "default": 60,
-    "description": "The window in minutes (1 to 10080, at most seven days).",
 }
 _ROUTE_PREFIX = {
     "type": "string",
     "maxLength": 300,
-    "description": "Only route templates with this literal prefix, such as /api/projects/.",
+    "description": "Literal prefix, e.g. /api/projects/.",
 }
 _LIMIT = {
     "type": "integer",
     "minimum": 1,
     "maximum": 500,
     "default": 50,
-    "description": "Rows in the answer.",
 }
 _MIN_DURATION = {
     "type": "integer",
     "minimum": 0,
-    "description": "Only requests that took at least this many milliseconds.",
 }
 _STATUS_MIN = {
     "type": "integer",
     "minimum": 100,
     "maximum": 599,
-    "description": "Only requests whose status is at least this value.",
 }
 _ORDER = {
     "type": "string",
     "enum": ["total", "mean"],
     "default": "total",
-    "description": "Rank statements by total time or mean time.",
 }
 _SLOW_LIMIT = {
     "type": "integer",
     "minimum": 1,
     "maximum": 100,
     "default": 20,
-    "description": "Statements in the answer.",
 }
 
 
@@ -101,8 +95,7 @@ register(
         name="get_route_latency",
         title="Get route latency",
         description=(
-            "Estimated p50, p95 and p99 latency, 4xx and 5xx rates and total time "
-            "per route template over a window, merged across processes. Read-only."
+            "p50/p95/p99 latency, 4xx/5xx rates and total time per route template over a window."
         ),
         input_schema=_object(
             {
@@ -123,8 +116,7 @@ register(
         name="list_recent_requests",
         title="List recent requests",
         description=(
-            "Recent slow, write and failed requests, newest first, so you can pick a "
-            "request id for trace_request. Filter by duration, status or route. Read-only."
+            "Recent slow, write and failed requests, newest first; pick a request id for trace_request."
         ),
         input_schema=_object(
             {
@@ -146,8 +138,8 @@ register(
         name="trace_request",
         title="Trace a request",
         description=(
-            "One request id across its request-log rows, the jobs and events it created "
-            "and any MCP audit rows. Identifiers and timings only; no payloads. Read-only."
+            "One request id across request-log rows, jobs, events and MCP audit rows (ids and timings "
+            "only)."
         ),
         input_schema=_object(
             {
@@ -155,7 +147,7 @@ register(
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64,
-                    "description": "A request id from list_recent_requests.",
+                    "description": "From list_recent_requests.",
                 },
             },
             ("request_id",),
@@ -172,9 +164,8 @@ register(
         name="get_slow_queries",
         title="Get slow queries",
         description=(
-            "The slowest PostgreSQL statements by total or mean time, with calls, rows "
-            "and shared block reads. Query text is redacted. Answers available=false with "
-            "a reason when pg_stat_statements is not loaded. Read-only."
+            "Slowest PostgreSQL statements by total or mean time (text redacted); available=false "
+            "when pg_stat_statements is off."
         ),
         input_schema=_object({"order": _ORDER, "limit": _SLOW_LIMIT}),
         route=("get", "/api/v1/ops/slow-queries"),

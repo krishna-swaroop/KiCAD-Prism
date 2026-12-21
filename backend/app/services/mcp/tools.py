@@ -34,13 +34,10 @@ from app.services.mcp import tools_render as _tools_render  # noqa: E402,F401
 _FULL_SHA = 40
 
 
-_PROJECT_ID = {"type": "string", "description": "The Prism project id."}
+_PROJECT_ID = {"type": "string"}
 _REVISION = {
     "type": "string",
-    "description": (
-        "A full commit sha, branch or tag. The result is pinned to this "
-        "revision; omitted, the project's default branch head is read."
-    ),
+    "description": "Commit sha, branch or tag (default head).",
 }
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 500}
 
@@ -142,14 +139,12 @@ register(
         name="search_projects",
         title="Search projects",
         description=(
-            "Find projects in this Prism workspace by name, description or repository. "
-            "Returns the same project summaries the workspace lists."
+            "Find projects by name, description or repository. No query lists all."
         ),
         input_schema=_object(
             {
                 "query": {
                     "type": "string",
-                    "description": "Text to match in name, description or repository; omit it to list every project.",
                 },
                 "limit": _LIMIT,
             }
@@ -165,8 +160,7 @@ register(
         name="get_project",
         title="Get a project",
         description=(
-            "One project's registry record: name, description, repository, path and "
-            "latest sync."
+            "One project's record: name, description, repository, path, last sync."
         ),
         input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
         route=("get", "/api/v1/projects/{project_id}"),
@@ -180,8 +174,7 @@ register(
         name="list_revisions",
         title="List revisions",
         description=(
-            "A project's commit history, newest first, with the checkout's HEAD. Each "
-            "entry carries a commit sha the other design tools accept as revision."
+            "Commit history, newest first. Each sha is a valid `revision` for the design tools."
         ),
         input_schema=_object({"project_id": _PROJECT_ID, "limit": _LIMIT}, ("project_id",)),
         route=("get", "/api/v1/projects/{project_id}/commits"),
@@ -195,18 +188,17 @@ register(
         name="find_in_design",
         title="Find in a design",
         description=(
-            "Search a revision's components and nets by reference, value, field or name. "
-            "Results are pinned to the revision named in revision."
+            "Search a revision's components and nets by reference, value, field or net name."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "query": {"type": "string", "minLength": 1, "description": "Text to find."},
+                "query": {"type": "string", "minLength": 1},
                 "kinds": {
                     "type": "array",
                     "items": {"type": "string", "enum": ["component", "net"]},
                     "minItems": 1,
-                    "description": "Restrict to components, nets, or both (default both).",
+                    "description": "Default both.",
                 },
                 "revision": _REVISION,
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -224,17 +216,17 @@ register(
         name="get_component",
         title="Get a component",
         description=(
-            "One component at a revision: value, footprint, sheet, assembly state, fields "
-            "and pins with their nets. Results are pinned to the revision named in revision."
+            "One component at a revision: value, footprint, sheet, assembly, fields, pins and their "
+            "nets."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "reference": {"type": "string", "minLength": 1, "description": "Reference designator, for example U1, or REF[id] as results print a duplicated reference."},
+                "reference": {"type": "string", "minLength": 1, "description": "For example U1, or REF[id] as printed for a duplicate."},
                 "id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Tells apart parts that share a reference: the id after it in REF[id] (footprint UUID, occurrence id or component id).",
+                    "description": "The id in REF[id] when the reference is shared.",
                 },
                 "revision": _REVISION,
             },
@@ -251,15 +243,13 @@ register(
         name="get_net",
         title="Get a net",
         description=(
-            "One net at a revision: its parts, each with its pins on the net and its value, class "
-            "and aliases. A name is found spelled either way (a/b or KiCad's a{slash}b) and is "
-            "printed with /. A net with more parts than fit (GND) lists the first parts in "
-            "reference order and says shown/total. Results are pinned to the revision named in revision."
+            "One net: its parts with their pins on it, value, class and aliases. A name matches "
+            "a/b or a{slash}b. A long net (GND) lists the first parts and says shown/total."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "net": {"type": "string", "minLength": 1, "description": "The net name."},
+                "net": {"type": "string", "minLength": 1},
                 "revision": _REVISION,
             },
             ("project_id", "net"),
@@ -276,10 +266,8 @@ register(
         name="get_components",
         title="Get several components",
         description=(
-            "Up to 100 components at a revision in one call: the same component records get_component "
-            "returns, without its viewer link, in the order asked; references the revision has no "
-            "component for come back in missing. A large batch is cut in the text, so ask for "
-            "fewer when it matters. Results are pinned to the revision named in revision."
+            "Up to 100 components in one call, as get_component, in the order asked. Unknown "
+            "references are listed as missing."
         ),
         input_schema=_object(
             {
@@ -289,7 +277,7 @@ register(
                     "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
                     "minItems": 1,
                     "maxItems": 100,
-                    "description": "Reference designators, for example R1.",
+                    "description": "For example R1.",
                 },
                 "revision": _REVISION,
             },
@@ -306,10 +294,8 @@ register(
         name="get_nets",
         title="Get several nets",
         description=(
-            "Up to 100 nets at a revision in one call: the same net records get_net returns, without "
-            "its viewer link, in the order asked; names the revision has no net for come back in "
-            "missing. A large batch is cut in the text, so ask for fewer when it matters. Results "
-            "are pinned to the revision named in revision."
+            "Up to 100 nets in one call, as get_net, in the order asked. Unknown names are listed as "
+            "missing."
         ),
         input_schema=_object(
             {
@@ -319,7 +305,6 @@ register(
                     "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
                     "minItems": 1,
                     "maxItems": 100,
-                    "description": "Net names.",
                 },
                 "revision": _REVISION,
             },
@@ -336,14 +321,9 @@ register(
         name="get_neighborhood",
         title="Get a part's circuit neighbourhood",
         description=(
-            "The blast radius of one part at a revision, filled by priority up to a size budget: "
-            "the part's rails (power: its pins and the passives on the rail, i.e. its decoupling), "
-            "its own nets and unconnected pins, its direct neighbours (parts, with values) and their "
-            "other nets (a bounded share each, so a big IC next to the part adds a few of its nets), "
-            "then depth 2. A power net (a power_in or power_out pin on it) is listed under power and "
-            "not walked unless exclude_power_nets is false. Columns: d = hops from the part, out = "
-            "parts outside the radius on the net (empty: none); +N = N more cut from a cell or section. "
-            "For every pin of one part use get_component. Results are pinned to the revision named in revision."
+            "The parts and nets around one part, filled by priority within a size budget: its rails "
+            "(decoupling), own nets, neighbours, then depth 2. d = hops, out = parts beyond the "
+            "radius, +N = cut. For every pin use get_component."
         ),
         input_schema=_object(
             {
@@ -378,10 +358,8 @@ register(
         name="get_bom",
         title="Get the BOM",
         description=(
-            "The engineering BOM of a revision, grouped exactly as the UI groups it, with "
-            "the assembly filter. Results are pinned to the revision named in revision. Lines "
-            "come 25 to a page unless limit says otherwise; while nextCursor is set, pass it "
-            "back as cursor for the next page."
+            "A revision's engineering BOM, grouped as in the UI. Paged: pass the result's cursor back "
+            "as `cursor`."
         ),
         input_schema=_object(
             {
@@ -390,10 +368,9 @@ register(
                 "assembly": {
                     "type": "string",
                     "enum": ["all", "assembly"],
-                    "description": "Every line, or only parts placed in the assembly.",
                 },
-                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_BOM_LINES, "description": "Lines in this page."},
-                "cursor": {"type": "string", "description": "The previous page's nextCursor."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_BOM_LINES},
+                "cursor": {"type": "string", "description": "Previous page's cursor."},
             },
             ("project_id",),
         ),
@@ -408,17 +385,16 @@ register(
         name="get_comparison_review",
         title="Get a comparison review",
         description=(
-            "The server's review groups for one domain of a finished design comparison. "
-            "Compare two commits in Prism or with the API, then poll get_job until it is done."
+            "Unfiltered review groups of one domain of a finished comparison. get_changes is the "
+            "filterable, paged view."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "job_id": {"type": "string", "description": "The design-comparison job id."},
+                "job_id": {"type": "string", "description": "From compare_revisions."},
                 "domain": {
                     "type": "string",
                     "enum": ["sch", "pcb"],
-                    "description": "Schematic or PCB review groups.",
                 },
             },
             ("project_id", "job_id", "domain"),
@@ -434,11 +410,10 @@ register(
         name="get_job",
         title="Get a job",
         description=(
-            "One Prism job's status, stage and message. Poll this for comparison and bundle "
-            "work; the job id is the handle, so no MCP session is needed."
+            "A job's status, stage and message. Poll it for comparison, bundle and build jobs."
         ),
         input_schema=_object(
-            {"job_id": {"type": "string", "description": "The Prism job id."}},
+            {"job_id": {"type": "string"}},
             ("job_id",),
         ),
         route=("get", "/api/v1/jobs/{job_id}"),
@@ -452,10 +427,8 @@ register(
         name="list_comments",
         title="List comments",
         description=(
-            "A project's comment threads with anchors, replies and capabilities. Filter "
-            "with status; resolving or reopening stays a human action in Prism. Threads "
-            "come 10 to a page unless limit says otherwise; while nextCursor is set, pass it "
-            "back as cursor for the next page."
+            "A project's comment threads with anchors and replies; filter by status. Paged: pass the "
+            "result's cursor back as `cursor`."
         ),
         input_schema=_object(
             {
@@ -463,10 +436,9 @@ register(
                 "status": {
                     "type": "string",
                     "enum": ["OPEN", "RESOLVED", "open", "resolved"],
-                    "description": "Only threads in this state.",
                 },
-                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Threads in this page."},
-                "cursor": {"type": "string", "description": "The previous page's nextCursor."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                "cursor": {"type": "string", "description": "Previous page's cursor."},
             },
             ("project_id",),
         ),
@@ -481,16 +453,14 @@ register(
         name="search_catalog",
         title="Search the catalog",
         description=(
-            "Search the component catalog by part number, manufacturer or description. "
-            "Returns catalog components, not project placements, 5 to a page unless limit says "
-            "otherwise. The result's total counts every match and pages the pages; while page is "
-            "below pages, ask again with page + 1."
+            "Search catalog components (not project placements) by part number, manufacturer or "
+            "description. The result gives total and pages; ask for page + 1 while page < pages."
         ),
         input_schema=_object(
             {
-                "query": {"type": "string", "description": "Text to search for."},
+                "query": {"type": "string"},
                 "limit": _LIMIT,
-                "page": {"type": "integer", "minimum": 1, "description": "The page to read, from 1."},
+                "page": {"type": "integer", "minimum": 1},
             },
             ("query",),
         ),
@@ -505,11 +475,10 @@ register(
         name="get_catalog_component",
         title="Get a catalog component",
         description=(
-            "One catalog component with its representations, assets, workflow stage and "
-            "release state."
+            "One catalog component: metadata, representations, assets, workflow stage, release state."
         ),
         input_schema=_object(
-            {"component_id": {"type": "string", "description": "The catalog component id."}},
+            {"component_id": {"type": "string"}},
             ("component_id",),
         ),
         route=("get", "/api/v1/catalog/components/{component_id}"),
@@ -523,8 +492,7 @@ register(
         name="get_release_status",
         title="Get release status",
         description=(
-            "A project's Release Studio candidates, their builds and each build's status. "
-            "Approving or publishing a release happens in Prism, by a person."
+            "A project's Release Studio candidates, their builds and statuses."
         ),
         input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
         route=("get", "/api/v1/projects/{project_id}/release-studio/candidates"),

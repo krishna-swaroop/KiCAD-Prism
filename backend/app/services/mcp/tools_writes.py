@@ -26,19 +26,16 @@ from app.services.mcp.registry import Presenter, Tool, presenter, register, writ
 _FULL_SHA = r"^[0-9a-fA-F]{40}$"
 
 
-_PROJECT_ID = {"type": "string", "minLength": 1, "description": "The Prism project id."}
+_PROJECT_ID = {"type": "string", "minLength": 1}
 _COMMIT = {
     "type": "string",
     "pattern": _FULL_SHA,
-    "description": (
-        "The full 40-character commit sha to build. Branches are not resolved "
-        "here; call list_revisions to get a sha."
-    ),
+    "description": "Full 40-character sha, from list_revisions; branches are not resolved.",
 }
 _CHANGE_SUMMARY = {
     "type": "string",
     "minLength": 1,
-    "description": "One line describing this change for the component's history.",
+    "description": "One-line history entry.",
 }
 
 #: ``CreateManualComponentRequest`` fields a model can fill; the route's
@@ -119,9 +116,7 @@ register(
         name="sync_project",
         title="Sync a project",
         description=(
-            "Queue a sync of this project with its remote and return the job id. "
-            "It starts a Prism job and changes no design itself; poll get_job with "
-            "the returned job id until it completes."
+            "Queue a sync with the project's remote; returns a job id to poll with get_job."
         ),
         input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
         route=("post", "/api/v1/projects/{project_id}/sync"),
@@ -136,9 +131,8 @@ register(
         name="start_release_build",
         title="Start a release build",
         description=(
-            "Queue a Release Studio candidate build for one commit. It builds a "
-            "candidate; it never approves or publishes a release. Poll get_job with "
-            "the returned job id until the build finishes."
+            "Queue a Release Studio candidate build for one commit; returns a job id. Never approves "
+            "or publishes."
         ),
         input_schema=_object(
             {
@@ -146,12 +140,12 @@ register(
                 "commit": _COMMIT,
                 "config_key": {
                     "type": "string",
-                    "description": "The Release Studio configuration key (default release).",
+                    "description": "Default release.",
                 },
-                "variant": {"type": "string", "description": "The design variant to build."},
-                "board": {"type": "string", "description": "The board file to build."},
-                "schematic": {"type": "string", "description": "The root schematic file."},
-                "bom_preset": {"type": "string", "description": "The BOM preset to apply."},
+                "variant": {"type": "string"},
+                "board": {"type": "string"},
+                "schematic": {"type": "string"},
+                "bom_preset": {"type": "string"},
             },
             ("project_id", "commit"),
         ),
@@ -167,9 +161,8 @@ register(
         name="request_release_approval",
         title="Request release approval",
         description=(
-            "Open the project's Release Studio page and hand the step to a person. "
-            "Approving or publishing a release is not something a tool may do; this "
-            "tool never calls a route."
+            "Ask a person to approve a release: opens the Release Studio page. A tool never approves "
+            "or publishes."
         ),
         input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
         # No route runs; the declaration only names the page the person opens.
@@ -187,20 +180,15 @@ register(
         name="create_catalog_draft",
         title="Create a catalog draft",
         description=(
-            "Create an unreviewed catalog component draft. It starts in the open "
-            "workflow stage; catalog review and release stay a person's decision in "
-            "Prism's library workspace. With source, the draft also links the symbol, "
-            "footprint, 3D models and representations of another component's released "
-            "revision (take released_revision_id from get_catalog_component); no metadata "
-            "is copied, so give this part's own. A source with no release is refused "
-            "(source_not_released), and a newer release than the one given is a "
-            "revision_conflict."
+            "Create an unreviewed catalog component draft (review and release stay with people). With "
+            "`source`, link the assets of a released component's revision (its released_revision_id "
+            "from get_catalog_component); metadata is not copied."
         ),
         input_schema=_object(
             {
-                "value": {"type": "string", "minLength": 1, "description": "The component value."},
+                "value": {"type": "string", "minLength": 1},
                 "description": {"type": "string", "minLength": 1},
-                "datasheet": {"type": "string", "description": "The datasheet URL."},
+                "datasheet": {"type": "string", "description": "URL."},
                 "manufacturer": {"type": "string", "minLength": 1},
                 "manufacturer_part_number": {"type": "string", "minLength": 1},
                 "category": {"type": "string"},
@@ -219,7 +207,7 @@ register(
                 "extra_fields": {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
-                    "description": "Custom metadata field values, keyed by field key (see list_catalog_fields).",
+                    "description": "Custom field values by key (list_catalog_fields).",
                 },
                 "source": {
                     "type": "object",
@@ -228,16 +216,14 @@ register(
                         "component_id": {
                             "type": "string",
                             "minLength": 1,
-                            "description": "The released component to create from.",
                         },
                         "expected_revision_id": {
                             "type": "string",
                             "minLength": 1,
-                            "description": "Its released_revision_id, as get_catalog_component returned it.",
+                            "description": "Its released_revision_id.",
                         },
                     },
                     "required": ["component_id", "expected_revision_id"],
-                    "description": "Link the assets of this component's released revision.",
                 },
             },
             (
@@ -261,18 +247,14 @@ register(
         name="update_import_proposal",
         title="Save import proposal drafts",
         description=(
-            "Save in-progress remediation for an import session's proposals, so a "
-            "long import survives a reload. It does not accept or reject proposals, "
-            "bulk-accept them, or release anything; those stay a person's action in "
-            "Prism's library workspace. drafts maps each proposal id to its draft "
-            "(metadata_overrides, asset_selections and asset_links)."
+            "Save in-progress remediation of an import session's proposals (drafts by proposal id). "
+            "Accepts, rejects and releases nothing."
         ),
         input_schema=_object(
             {
                 "session_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The catalog import session id.",
                 },
                 "drafts": {
                     "type": "object",
@@ -280,7 +262,7 @@ register(
                         "type": "object",
                         "additionalProperties": True,
                     },
-                    "description": "Proposal id to its draft object.",
+                    "description": "By proposal id.",
                 },
             },
             ("session_id", "drafts"),

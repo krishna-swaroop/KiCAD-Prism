@@ -365,38 +365,27 @@ register(
         name="import_repository",
         title="Import a repository",
         description=(
-            "Register the KiCad projects of a Git repository in Prism, as the import dialog does: "
-            "Prism analyzes the repository, then imports the projects you choose (default: every "
-            "one not yet imported). It waits for both jobs; if one outlives the call the result "
-            "names its job id for get_job, and calling again is safe. A repository with several "
-            "KiCad projects registers each separately; projects takes their keys (path::file.kicad_pro, "
-            "as the result lists them) or directories. A project already imported is skipped, so "
-            "repeating a call changes nothing. Columns: imported = 1 when the project is registered "
-            "in Prism; id = the project id, for the projects this call registered. A clone that "
-            "Prism has no access to fails with git_access and says where to grant it. Prism clones "
-            "over SSH or with the HTTPS credentials an administrator configured; it never takes a "
-            "token from this call."
+            "Register a Git repository's KiCad projects, as the import dialog does: analyze, then import the "
+            "chosen ones (default: all new). Waits for both jobs; one that outlives the call comes back as a "
+            "job id for get_job. Repeating the call is safe."
         ),
         input_schema=_object(
             {
                 "url": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The repository's clone URL, for example https://git.example.test/org/board.git.",
+                    "description": "Clone URL, e.g. https://git.example.test/org/board.git.",
                 },
                 "projects": {
                     "type": "array",
                     "items": {"type": "string", "minLength": 1},
                     "minItems": 1,
-                    "description": (
-                        "Project keys or directories to import. Omitted, every project in the "
-                        "repository that is not imported yet."
-                    ),
+                    "description": "Keys (path::file.kicad_pro) or directories; default all not yet imported.",
                 },
                 "ref": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The branch to import. Omitted, the remote's default branch.",
+                    "description": "Branch (default: the remote's default).",
                 },
             },
             ("url",),
