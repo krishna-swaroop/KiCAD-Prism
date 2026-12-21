@@ -1,9 +1,9 @@
-"""The release-gate reads: ERC/DRC, the BOM audit and the 3D model diagnostics.
+"""The release-gate reads: ERC/DRC and the 3D model diagnostics.
 
 ``run_design_checks`` starts the worker job that runs ``kicad-cli`` ERC and DRC on a
 revision (or answers from the stored run), waits briefly, and states the counts;
 ``get_design_checks`` pages the violations. A run changes no design and is cached by
-revision, so both are read tools. All four go through the typed ``/api/v1`` routes.
+revision, so both are read tools. All three go through the typed ``/api/v1`` routes.
 """
 
 from __future__ import annotations
@@ -141,39 +141,6 @@ register(
             {
                 **{key: arguments.get(key) for key in ("revision", "kind", "severity", "rule", "reference", "net", "cursor")},
                 "limit": arguments.get("limit", DEFAULT_VIOLATIONS),
-            },
-        ),
-        annotations=dict(READ_ONLY_ANNOTATIONS),
-    )
-)
-
-register(
-    Tool(
-        name="audit_bom",
-        title="Audit the BOM",
-        description=(
-            "Deterministic BOM and schematic-to-PCB hygiene findings: missing footprints/MPNs, mixed lines, "
-            "package-size mismatches, temperature ratings."
-        ),
-        input_schema=_object(
-            {
-                "project_id": _PROJECT_ID,
-                "revision": _REVISION,
-                "assembly": {"type": "string", "enum": ["all", "assembly"], "description": "Default assembly."},
-                "min_temp_c": {"type": "number", "description": "Required lower operating temperature."},
-                "max_temp_c": {"type": "number", "description": "Required upper operating temperature (default 85)."},
-                "severity": {"type": "string", "enum": ["error", "warning", "info"], "description": "Findings listed."},
-            },
-            ("project_id",),
-        ),
-        route=("get", "/api/v1/projects/{project_id}/bom/audit"),
-        args=lambda arguments: (
-            {"project_id": arguments["project_id"]},
-            {
-                "commit": arguments.get("revision"),
-                "assembly": arguments.get("assembly"),
-                "min_temp_c": arguments.get("min_temp_c"),
-                "max_temp_c": arguments.get("max_temp_c"),
             },
         ),
         annotations=dict(READ_ONLY_ANNOTATIONS),

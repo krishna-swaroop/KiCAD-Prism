@@ -261,12 +261,6 @@ class AssetSearchPage(TypedDict, total=True):
     items: list[AssetSearchItem]
 
 
-class AuditCountsOut(TypedDict, total=True):
-    error: int
-    info: int
-    warning: int
-
-
 class AuditEvent(TypedDict, total=True):
     actor: str
     component_id: str
@@ -283,33 +277,6 @@ class AuditEvent(TypedDict, total=True):
 
 class AuditEventPage(TypedDict, total=True):
     items: list[AuditEvent]
-
-
-class AuditFindingOut(TypedDict, total=False):
-    code: str
-    message: str
-    references: list[str]
-    severity: str
-    value: str | None
-
-
-class AuditGroupOut(TypedDict, total=True):
-    code: str
-    findings: int
-    parts: int
-    severity: str
-
-
-class AuditLimitsOut(TypedDict, total=False):
-    maxTempC: float
-    minTempC: float | None
-
-
-class AuditStatsOut(TypedDict, total=False):
-    bomLines: int
-    components: int
-    placed: int | None
-    ratedParts: int
 
 
 class AuditVerification(TypedDict, total=False):
@@ -439,18 +406,6 @@ class Body_upload_model_file(TypedDict, total=True):
 
 class Body_upload_project_thumbnail(TypedDict, total=True):
     file: str
-
-
-class BomAuditOut(TypedDict, total=True):
-    assembly: str
-    commit: str
-    counts: AuditCountsOut
-    designKey: str
-    findings: list[AuditFindingOut]
-    groups: list[AuditGroupOut]
-    limits: AuditLimitsOut
-    placementsAvailable: bool
-    stats: AuditStatsOut
 
 
 class BomLineOut(TypedDict, total=True):
@@ -9324,15 +9279,6 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/auth/config",
-        )
-
-    def get_bom_audit(self, project_id: str, *, commit: str | None = None, assembly: str = 'assembly', min_temp_c: float | None = None, max_temp_c: float | None = None) -> BomAuditOut:
-        """BOM and schematic-to-PCB hygiene findings of a revision"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/bom/audit",
-            path_params={"project_id": project_id},
-            query={"commit": commit, "assembly": assembly, "min_temp_c": min_temp_c, "max_temp_c": max_temp_c},
         )
 
     def get_build(self, project_id: str, build_id: str) -> BuildDetail:

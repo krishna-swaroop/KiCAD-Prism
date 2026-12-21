@@ -1,5 +1,5 @@
 """Compact text for the design reads: ``get_component``, ``get_components``, ``find_in_design``, ``get_nets``, ``get_bom``,
-``run_design_checks``, ``get_design_checks``, ``audit_bom``, ``get_3d_model_diagnostics``.
+``run_design_checks``, ``get_design_checks``, ``get_3d_model_diagnostics``.
 
 Identity (CONVENTIONS): a part is ``REF``, and ``REF[id]`` when the reference is
 not unique in the result; a pin is ``REF.PIN``; a net is its name. A viewer link
@@ -281,8 +281,6 @@ compact.renders("get_bom", _bom)
 
 # ------------------------------------------------------------ release gates
 
-#: References in one audit finding.
-AUDIT_REFS_SHOWN = 40
 #: References and nets in one violation row.
 VIOLATION_NAMES_SHOWN = 8
 
@@ -360,51 +358,6 @@ def _checks(arguments: dict[str, Any], structured: dict[str, Any], tool: str) ->
 
 compact.renders("run_design_checks", lambda arguments, structured: _checks(arguments, structured, "run_design_checks"))
 compact.renders("get_design_checks", lambda arguments, structured: _checks(arguments, structured, "get_design_checks"))
-
-
-def _audit(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
-    out = Output()
-    if _pending(out, structured):
-        return out
-    _head(out, arguments, structured)
-    out.scalar("assembly", structured.get("assembly"))
-    limits = structured.get("limits") or {}
-    out.scalar("temp_required_c", _counts({key: compact.number(value) for key, value in limits.items() if value is not None}))
-    if not structured.get("placementsAvailable"):
-        out.line("No board placements: schematic-to-PCB checks were skipped.")
-    out.scalar("counts", _counts(structured.get("counts") or {}))
-    out.scalar("stats", _counts({key: value for key, value in (structured.get("stats") or {}).items() if value is not None}))
-    out.table(
-        "groups",
-        ["code", "severity", "findings", "parts"],
-        [[row.get("code"), row.get("severity"), row.get("findings"), row.get("parts")] for row in structured.get("groups") or []],
-    )
-    wanted = str(arguments.get("severity") or "")
-    findings = [
-        finding
-        for finding in structured.get("findings") or []
-        if isinstance(finding, dict) and (not wanted or finding.get("severity") == wanted)
-    ]
-    header, rows = _prune(
-        ["severity", "code", "refs", "value", "message"],
-        [
-            [
-                finding.get("severity"),
-                finding.get("code"),
-                items(finding.get("references") or [], cap=AUDIT_REFS_SHOWN),
-                finding.get("value"),
-                finding.get("message"),
-            ]
-            for finding in findings
-        ],
-    )
-    out.table("findings", header, rows)
-    hint = "GET /bom/audit holds every finding" if wanted else "audit_bom(project_id, severity=error)"
-    out.more = lambda shaped: hint if shaped.cut else None
-    return out
-
-
-compact.renders("audit_bom", _audit)
 
 
 def _model_diagnostics(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:

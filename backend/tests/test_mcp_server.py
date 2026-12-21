@@ -81,7 +81,6 @@ TOOL_ORDER = [
     "get_changes",
     "run_design_checks",
     "get_design_checks",
-    "audit_bom",
     "get_3d_model_diagnostics",
     "list_catalog_fields",
     "search_catalog_assets",

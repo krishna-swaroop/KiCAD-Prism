@@ -749,11 +749,6 @@
     "path": "/api/v1/auth/config",
     "typed": true
   },
-  "get_bom_audit": {
-    "method": "GET",
-    "path": "/api/v1/projects/{project_id}/bom/audit",
-    "typed": true
-  },
   "get_build": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/release-studio/builds/{build_id}",

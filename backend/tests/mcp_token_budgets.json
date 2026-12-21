@@ -7,9 +7,6 @@
     "attach_catalog_asset": {
       "bytes": 13250
     },
-    "audit_bom": {
-      "bytes": 6550
-    },
     "cancel_job": {
       "bytes": 250
     },
@@ -170,7 +167,7 @@
       "bytes": 12950
     },
     "run_design_checks": {
-      "bytes": 5800
+      "bytes": 5700
     },
     "search_catalog": {
       "bytes": 8700
@@ -211,16 +208,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 41850
+      "bytes": 41000
     },
     "admin_ops": {
-      "bytes": 49350
+      "bytes": 48500
     },
     "oauth_viewer": {
-      "bytes": 21000
+      "bytes": 20100
     },
     "pat": {
-      "bytes": 17900
+      "bytes": 17000
     }
   }
 }
