@@ -423,6 +423,7 @@ class _BomOutRequired(TypedDict, total=True):
 
 
 class BomOut(_BomOutRequired, total=False):
+    matchedLines: int | None
     nextCursor: str | None
     preset: BomPresetOut | None
     totalLines: int | None
@@ -9743,13 +9744,13 @@ class GeneratedClient:
             query={"commit": commit},
         )
 
-    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all', limit: int | None = None, cursor: str | None = None) -> BomOut:
+    def get_project_bom(self, project_id: str, *, commit: str | None = None, assembly: str = 'all', query: str | None = None, limit: int | None = None, cursor: str | None = None) -> BomOut:
         """Get Project Bom"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/bom",
             path_params={"project_id": project_id},
-            query={"commit": commit, "assembly": assembly, "limit": limit, "cursor": cursor},
+            query={"commit": commit, "assembly": assembly, "query": query, "limit": limit, "cursor": cursor},
         )
 
     def get_project_branches(self, project_id: str) -> ProjectBranches:

@@ -2288,6 +2288,17 @@
             "title": "Lines",
             "type": "array"
           },
+          "matchedLines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchedlines"
+          },
           "nextCursor": {
             "anyOf": [
               {
@@ -52508,7 +52519,7 @@
     },
     "/api/v1/projects/{project_id}/bom": {
       "get": {
-        "description": "The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and are opt-in.",
+        "description": "The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and ``query`` filters them.",
         "operationId": "get_project_bom",
         "parameters": [
           {
@@ -52548,6 +52559,23 @@
               ],
               "title": "Assembly",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Query"
             }
           },
           {
