@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from app.services.mcp import compact
-from app.services.mcp.compact import Output, cell, items
+from app.services.mcp.compact import Output, items
 
 #: A net's pins in one cell: a power rail can have hundreds; ``get_net`` lists them all.
 NET_PINS_SHOWN = 40

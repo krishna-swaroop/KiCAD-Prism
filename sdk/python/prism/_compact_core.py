@@ -621,8 +621,8 @@ def bom_populated(lines: Iterable[Mapping[str, Any]], preset: Mapping[str, Any])
     columns = _preset_columns(preset)
     seen = [False] * len(columns)
     for index, line in enumerate(lines):
-        for position, (field, _label) in enumerate(columns):
-            if not seen[position] and bom_cell(line, field, index + 1, refs_cap=1):
+        for position, (name, _label) in enumerate(columns):
+            if not seen[position] and bom_cell(line, name, index + 1, refs_cap=1):
                 seen[position] = True
     return [label for (_field, label), live in zip(columns, seen) if live]
 
