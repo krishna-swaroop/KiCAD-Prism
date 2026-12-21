@@ -51,7 +51,7 @@ pub use source_bundle_contract::{
     validate_source_bundle_manifest_contract,
 };
 pub use validation::ValidationError;
-pub(crate) use validation::validation_error;
+pub(crate) use validation::{validation_error, validation_error_detail};
 
 use generated::build_request::{Node, NodeKind, SExpressionBuildRequestA0};
 use generated::footprint_plot_document::{

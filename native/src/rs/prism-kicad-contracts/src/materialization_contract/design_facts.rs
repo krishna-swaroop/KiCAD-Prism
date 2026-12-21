@@ -9,8 +9,8 @@ use crate::generated::materialization_document::{
     DesignFacts, MaterializationDocumentA1, NonNegativeNm, PadstackLayerRules, PlanarRegion2d,
     Shape2d, SliceRole, ZoneFacts,
 };
-use crate::{ValidationError, validation_error};
-use std::collections::BTreeSet;
+use crate::{ValidationError, validation_error, validation_error_detail};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The a1 facts are present exactly when the document is a1.
 pub(super) fn validate_design_facts(
@@ -133,10 +133,10 @@ fn check_region(region: &PlanarRegion2d, path: &str) -> Result<(), ValidationErr
 /// Pad, padstack-layer, and footprint rule lengths are in range, and each
 /// record is keyed once.
 fn validate_rules(facts: &DesignFacts) -> Result<(), ValidationError> {
-    let mut pads = BTreeSet::new();
+    let mut pads = BTreeMap::new();
     for (position, pad) in facts.pad_rules.iter().enumerate() {
         let path = format!("$.design_facts.pad_rules[{position}]");
-        unique(&mut pads, &pad.source_uid, &path)?;
+        unique(&mut pads, &pad.source_uid, "pad_rules", position)?;
         check_rule_lengths(
             [
                 &pad.clearance_nm,
@@ -149,10 +149,15 @@ fn validate_rules(facts: &DesignFacts) -> Result<(), ValidationError> {
             check_layer(layer, &format!("{path}.layers[{index}]"))?;
         }
     }
-    let mut footprints = BTreeSet::new();
+    let mut footprints = BTreeMap::new();
     for (position, footprint) in facts.footprint_rules.iter().enumerate() {
         let path = format!("$.design_facts.footprint_rules[{position}]");
-        unique(&mut footprints, &footprint.source_uid, &path)?;
+        unique(
+            &mut footprints,
+            &footprint.source_uid,
+            "footprint_rules",
+            position,
+        )?;
         check_rule_lengths(
             [
                 &footprint.clearance_nm,
@@ -186,19 +191,28 @@ fn check_rule_lengths(
     Ok(())
 }
 
+/// Record `uid` as the key of `family[position]`; a repeat names the UID and
+/// the first record that holds it.
 fn unique<'a>(
-    seen: &mut BTreeSet<&'a str>,
+    seen: &mut BTreeMap<&'a str, usize>,
     uid: &'a str,
-    path: &str,
+    family: &str,
+    position: usize,
 ) -> Result<(), ValidationError> {
-    if seen.insert(uid) {
-        Ok(())
-    } else {
-        Err(validation_error(
+    match seen.entry(uid) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(position);
+            Ok(())
+        }
+        std::collections::btree_map::Entry::Occupied(first) => Err(validation_error_detail(
             "duplicate_rule_record",
-            format!("{path}.source_uid"),
+            format!("$.design_facts.{family}[{position}].source_uid"),
             "pad and footprint rule records are keyed once",
-        ))
+            format!(
+                "source_uid {uid:?} is also the key of {family}[{}]",
+                first.get()
+            ),
+        )),
     }
 }
 

@@ -826,5 +826,6 @@ fn error(code: &'static str, path: impl Into<String>, message: &'static str) -> 
         code,
         path: path.into(),
         message,
+        detail: None,
     }
 }

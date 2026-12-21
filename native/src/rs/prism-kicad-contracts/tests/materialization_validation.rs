@@ -494,6 +494,33 @@ fn a1_code_after(edit: impl FnOnce(&mut Value)) -> Option<&'static str> {
         .map(|error| error.code)
 }
 
+/// A repeated pad or footprint rule key is reported with the UID and the
+/// record that already holds it, so the source record can be found.
+#[test]
+fn a_repeated_rule_key_names_the_uid_and_the_first_record() {
+    let mut value = a1();
+    let rules = value["design_facts"]["pad_rules"][0].clone();
+    let uid = rules["source_uid"].as_str().unwrap().to_owned();
+    value["design_facts"]["pad_rules"]
+        .as_array_mut()
+        .unwrap()
+        .push(rules);
+    let last = value["design_facts"]["pad_rules"].as_array().unwrap().len() - 1;
+    let error = validate_materialization_document(&decode(value)).unwrap_err();
+    assert_eq!(error.code, "duplicate_rule_record");
+    assert_eq!(
+        error.path,
+        format!("$.design_facts.pad_rules[{last}].source_uid")
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains(&format!(
+            "source_uid {uid:?} is also the key of pad_rules[0]"
+        )),
+        "{text}"
+    );
+}
+
 #[test]
 fn a0_documents_are_read_without_design_facts_and_a1_documents_need_them() {
     assert_eq!(code_after(|_| {}), None, "an a0 document stays valid");
