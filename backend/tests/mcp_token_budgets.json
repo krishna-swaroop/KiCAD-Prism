@@ -1,0 +1,214 @@
+{
+  "_about": "Per-tool result ceiling in bytes (tokens = bytes / 4): the worst case on the golden boards and route fixtures plus 5%. See tests/test_mcp_token_budget.py.",
+  "tools": {
+    "add_comment": {
+      "bytes": 58650
+    },
+    "attach_catalog_asset": {
+      "bytes": 29850
+    },
+    "cancel_job": {
+      "bytes": 350
+    },
+    "capture_profile": {
+      "bytes": 19150
+    },
+    "check_catalog_asset": {
+      "bytes": 42800
+    },
+    "compare_revisions": {
+      "bytes": 850
+    },
+    "create_asset_upload": {
+      "bytes": 650
+    },
+    "create_catalog_draft": {
+      "bytes": 57700
+    },
+    "find_in_design": {
+      "bytes": 83900
+    },
+    "find_part_alternatives": {
+      "bytes": 29000
+    },
+    "get_bom": {
+      "bytes": 96800
+    },
+    "get_bundle_build_profile": {
+      "bytes": 23850
+    },
+    "get_cache_stats": {
+      "bytes": 15050
+    },
+    "get_catalog_component": {
+      "bytes": 45500
+    },
+    "get_changes": {
+      "bytes": 110150
+    },
+    "get_comparison_review": {
+      "bytes": 124200
+    },
+    "get_component": {
+      "bytes": 29400
+    },
+    "get_component_supply": {
+      "bytes": 29400
+    },
+    "get_components": {
+      "bytes": 188050
+    },
+    "get_event_and_webhook_health": {
+      "bytes": 17000
+    },
+    "get_job": {
+      "bytes": 2300
+    },
+    "get_job_timeline": {
+      "bytes": 25200
+    },
+    "get_neighborhood": {
+      "bytes": 2850
+    },
+    "get_net": {
+      "bytes": 30100
+    },
+    "get_nets": {
+      "bytes": 76550
+    },
+    "get_pool_and_workers": {
+      "bytes": 26150
+    },
+    "get_project": {
+      "bytes": 2150
+    },
+    "get_project_supply": {
+      "bytes": 50850
+    },
+    "get_release_status": {
+      "bytes": 86800
+    },
+    "get_route_latency": {
+      "bytes": 46000
+    },
+    "get_slow_queries": {
+      "bytes": 15300
+    },
+    "import_repository": {
+      "bytes": 4000
+    },
+    "list_catalog_fields": {
+      "bytes": 80700
+    },
+    "list_comments": {
+      "bytes": 1566400
+    },
+    "list_recent_requests": {
+      "bytes": 81750
+    },
+    "list_revisions": {
+      "bytes": 109200
+    },
+    "move_catalog_component": {
+      "bytes": 58000
+    },
+    "pi_findings": {
+      "bytes": 15150
+    },
+    "pi_power_tree": {
+      "bytes": 15200
+    },
+    "pi_results": {
+      "bytes": 30600
+    },
+    "pi_run": {
+      "bytes": 1350
+    },
+    "pi_update_power_tree": {
+      "bytes": 300
+    },
+    "pi_what_if": {
+      "bytes": 350
+    },
+    "rebuild_bundle": {
+      "bytes": 600
+    },
+    "refresh_component_supply": {
+      "bytes": 3300
+    },
+    "remove_catalog_representation": {
+      "bytes": 29350
+    },
+    "render_view": {
+      "bytes": 2850
+    },
+    "reply_to_comment": {
+      "bytes": 45050
+    },
+    "request_catalog_approval": {
+      "bytes": 450
+    },
+    "request_release_approval": {
+      "bytes": 350
+    },
+    "requeue_job": {
+      "bytes": 600
+    },
+    "resolve_comment": {
+      "bytes": 400
+    },
+    "reuse_catalog_asset": {
+      "bytes": 29150
+    },
+    "search_catalog": {
+      "bytes": 1125850
+    },
+    "search_catalog_assets": {
+      "bytes": 52600
+    },
+    "search_projects": {
+      "bytes": 85350
+    },
+    "set_debug_logging": {
+      "bytes": 700
+    },
+    "start_release_build": {
+      "bytes": 3600
+    },
+    "sync_project": {
+      "bytes": 700
+    },
+    "trace_request": {
+      "bytes": 26600
+    },
+    "update_catalog_component": {
+      "bytes": 57800
+    },
+    "update_catalog_representation": {
+      "bytes": 58050
+    },
+    "update_import_proposal": {
+      "bytes": 250
+    },
+    "validate_catalog_component": {
+      "bytes": 143250
+    },
+    "watch_component": {
+      "bytes": 550
+    }
+  },
+  "tools_list": {
+    "admin": {
+      "bytes": 54600
+    },
+    "admin_ops": {
+      "bytes": 65650
+    },
+    "oauth_viewer": {
+      "bytes": 27500
+    },
+    "pat": {
+      "bytes": 23250
+    }
+  }
+}

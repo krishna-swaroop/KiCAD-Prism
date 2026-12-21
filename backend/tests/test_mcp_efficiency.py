@@ -4,7 +4,7 @@
 for cost: the caller ``/mcp`` authenticates is handed to the routes its tools
 call, so a bearer is resolved once and never from anything an outside request
 can send; ``tools/list`` leaves out what a caller can never call and
-advertises no ``outputSchema``; and the routes behind the list tools page on
+advertises no ``outputSchema`` (its size is held per caller by ``test_mcp_token_budget``); and the routes behind the list tools page on
 request.
 """
 
@@ -648,18 +648,6 @@ class McpClientTests(unittest.TestCase):
         description = registry.tool_named("search_catalog").description
         self.assertIn("total", description)
         self.assertIn("pages", description)
-
-    def test_an_admin_tools_list_stays_within_its_byte_budget(self) -> None:
-        token = mcp_bearer("admin", "api:read comments:write design:write catalog:write supply:write")
-        response = self.client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Authorization": f"Bearer {token}"}
-        )
-        self.assertEqual(response.status_code, 200)
-        tools = response.json()["result"]["tools"]
-        self.assertTrue(all("outputSchema" not in tool for tool in tools))
-        # Measured 48,177 bytes for 49 tools without ``outputSchema`` (it was 188,213 with it).
-        # The budget is that plus 10%: a tool added later raises it deliberately.
-        self.assertLessEqual(len(response.content), round(48_177 * 1.1), len(response.content))
 
 
 class TextBlockTests(unittest.TestCase):
