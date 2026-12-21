@@ -21,7 +21,12 @@ The order, for a hood built with ``ranked=True``:
 
 A net row ends with ``out``, the parts outside the neighbourhood on the net
 (empty: every member is inside), so a boundary net is named once. Net names are
-printed as KiCad's netlist spells them (``{slash}`` is ``/``).
+printed as KiCad's netlist spells them (``{slash}`` is ``/``); when a design also has
+a real ``a/b`` net beside ``a{slash}b``, both print the index spelling, so each name
+round-trips through ``get_net``.
+
+A neighbour's ``rails`` cell names the power nets its pins tie to (a pull-up's far pin
+is on its supply), so one call answers which rail a divider or enable resistor is on.
 
 A part whose reference is shared prints as ``REF[id]`` in pin and outside cells
 and has an ``id`` column in ``parts`` (the id ``get_component`` accepts).
@@ -41,15 +46,16 @@ _PREFIX_BYTES = 80
 _MORE = "more: get_neighborhood(neighbour) / get_net(name) / get_component(ref)"
 
 #: Cell bounds, as ``(pins of other parts beside the start part's own on a net row, the
-#: start part's pins on a rail, passives on a rail, outside parts on a net row)``. The
+#: start part's pins on a rail, passives on a rail, outside parts on a net row, rails on a
+#: part row)``. The
 #: start part's own pins on a net are never cut. ``render`` tries the levels in order
 #: and keeps the first whose full text fits the budget, so a small neighbourhood is
 #: printed whole and a large one falls back to the tight bounds, which leave room for
 #: more rows. The generous bounds equal the caps of the ranked data (``neighborhood``).
 _CAPS = (
-    (12, 40, 12, 6),
-    (8, 12, 6, 4),
-    (6, 6, 4, 4),
+    (12, 40, 12, 6, 4),
+    (8, 12, 6, 4, 3),
+    (6, 6, 4, 4, 3),
 )
 SHEETS = 4
 OWN_FLOATING_FIRST = 48
@@ -87,10 +93,10 @@ def _pin(row: dict[str, Any]) -> str:
     return f"{_label(row['reference'], row.get('id'))}.{row['pin']}"
 
 
-def _name(name: Any) -> str:
-    """A net name the way KiCad's netlist spells it."""
+def _name(name: Any, collisions: frozenset[str] = frozenset()) -> str:
+    """A net name the way KiCad's netlist spells it, or as the index spells it when another net prints the same."""
 
-    return design_index.unescape_net_name(str(name))
+    return design_index.printed_net_name(str(name), collisions)
 
 
 def _row(cells: list[str]) -> str:
@@ -136,10 +142,12 @@ def _counts(plan: list[tuple[str, int]], n: int) -> dict[str, int]:
     return counts
 
 
-def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int], caps: tuple[int, int, int, int]) -> str:
+def _render(
+    hood: dict[str, Any], commit: str | None, counts: dict[str, int], caps: tuple[int, int, int, int, int], collisions: frozenset[str]
+) -> str:
     """The text with ``counts[section]`` rows of each section. Every ``shown/total`` counts the rows printed."""
 
-    other_pins, rail_pins, rail_passives, outside_parts = caps
+    other_pins, rail_pins, rail_passives, outside_parts, part_rails = caps
     totals = hood["totals"]
     cut = False
     lines: list[str] = []
@@ -165,7 +173,7 @@ def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int], ca
     rail_rows = []
     for rail in rails:
         pins, pins_cut = _cut([_pin(pin) for pin in rail["pins"]], rail_pins, rail["pinCount"])
-        cells = [_cell(_name(rail["net"])), pins]
+        cells = [_cell(_name(rail["net"], collisions)), pins]
         cut = cut or pins_cut
         if with_passives:
             listed = [f"{_label(p['reference'], p.get('id'))} {p['value']}".strip() for p in rail.get("passives") or []]
@@ -179,21 +187,21 @@ def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int], ca
     # Nets: the start part's own pins first in each cell, then the others; ``out`` names the
     # parts outside the neighbourhood on the net.
     nets = hood["nets"][: counts["nets"]]
-    ports = {_name(port["net"]): port for port in hood["boundaryPorts"]}
+    ports = {_name(port["net"], collisions): port for port in hood["boundaryPorts"]}
     walked = any(net["power"] for net in nets)
     with_out = any(net["boundary"] for net in nets)
     net_rows = []
     for net in nets:
         listed = [_pin(pin) for pin in net["pins"]]
         own = sum(1 for pin in net["pins"] if _is_start(pin, start))
-        cells = [_cell(_name(net["name"])), str(net["distance"])]
+        cells = [_cell(_name(net["name"], collisions)), str(net["distance"])]
         if walked:
             cells.append("1" if net["power"] else "0")
         pins, pins_cut = _cut(listed, own + other_pins, net["pinCount"])
         cells.append(pins)
         cut = cut or pins_cut
         if with_out:
-            port = ports.get(_name(net["name"]))
+            port = ports.get(_name(net["name"], collisions))
             if port is not None:
                 out, out_cut = _cut(port["outsideParts"], outside_parts, port["outsidePartCount"])
                 cells.append(out)
@@ -207,11 +215,20 @@ def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int], ca
 
     parts = hood["parts"][: counts["parts"]]
     ids = any(p.get("id") for p in parts)
-    part_rows = [
-        _row([_cell(p["reference"]), _cell(p["value"]), str(p["distance"]), *([_cell(p.get("id") or "")] if ids else [])])
-        for p in parts
-    ]
-    lines += _section("parts", len(parts), totals["parts"], "ref|value|d" + ("|id" if ids else ""), part_rows)
+    with_rails = any(p.get("rails") for p in parts)
+    part_rows = []
+    for p in parts:
+        cells = [_cell(p["reference"]), _cell(p["value"]), str(p["distance"])]
+        if ids:
+            cells.append(_cell(p.get("id") or ""))
+        if with_rails:  # the power nets the part's pins tie to (a pull-up's far pin)
+            listed = [_name(rail, collisions) for rail in p.get("rails") or []]
+            text, rails_cut = _cut(listed, part_rails, len(listed))
+            cells.append(text)
+            cut = cut or rails_cut
+        part_rows.append(_row(cells))
+    header = "ref|value|d" + ("|id" if ids else "") + ("|rails" if with_rails else "")
+    lines += _section("parts", len(parts), totals["parts"], header, part_rows)
     cut = cut or len(parts) < totals["parts"]
 
     floating = hood["floatingPins"][: counts["floating"]]
@@ -238,7 +255,9 @@ def _section(title: str, shown: int, total: int, header: str, rows: list[str]) -
     return lines
 
 
-def render(hood: dict[str, Any], commit: str | None = None, budget: int = BUDGET) -> str:
+def render(
+    hood: dict[str, Any], commit: str | None = None, budget: int = BUDGET, collisions: frozenset[str] = frozenset()
+) -> str:
     """The neighbourhood as compact text of at most ``budget`` bytes (prefix line included).
 
     Prints the longest prefix of the priority order that fits. Size grows with the
@@ -247,8 +266,8 @@ def render(hood: dict[str, Any], commit: str | None = None, budget: int = BUDGET
 
     plan = _plan(hood)
 
-    def text_of(n: int, caps: tuple[int, int, int, int]) -> str:
-        return _render(hood, commit, _counts(plan, n), caps)
+    def text_of(n: int, caps: tuple[int, int, int, int, int]) -> str:
+        return _render(hood, commit, _counts(plan, n), caps, collisions)
 
     def fits(text: str) -> bool:
         return len(text.encode("utf-8")) + _PREFIX_BYTES <= budget

@@ -11745,6 +11745,14 @@
             "description": "Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
             "title": "Id"
           },
+          "rails": {
+            "description": "The power nets the part's pins tie to (a pull-up's other pin on its supply); not set on the start part, whose rails are in powerConnections.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Rails",
+            "type": "array"
+          },
           "reference": {
             "title": "Reference",
             "type": "string"

@@ -100,7 +100,9 @@ class HubDilutionTests(unittest.TestCase):
         self.assertIn("nets 5/65", lines)
         # The decoupling and the divider values need no further call.
         self.assertIn("VOUT|UREG.7|C2 22uF", lines)
-        self.assertIn("R1|100k|1", lines)
+        self.assertIn("R1|100k|1|VOUT", lines)  # the divider's far pin is on VOUT
+        self.assertIn("R3|10k|1|VIN", lines)  # the enable pull-up is on VIN
+        self.assertIn("R2|33k|1", lines)  # a part on no rail has no rails cell
 
     def test_a_hub_is_ranked_by_what_it_adds_not_by_its_size(self) -> None:
         """A hub's tie-in nets are capped at the same fair share as any neighbour's."""
@@ -254,6 +256,119 @@ class NetNameTests(unittest.TestCase):
         self.assertIn("net: Net-(U1-A/B)", net.splitlines())
         self.assertIn("alias: OLD/NAME", net.splitlines())
         self.assertNotIn("{slash}", net)
+
+
+class CollidingNetNameTests(unittest.TestCase):
+    """``a{slash}b`` (a label with a slash) beside a real ``a/b``: both would print ``a/b``."""
+
+    ESCAPED, REAL = "Net-(U1-A{slash}B)", "Net-(U1-A/B)"
+
+    def _index(self) -> dict:
+        index = _index(
+            {"U1": [("1", self.ESCAPED, "INPUT"), ("2", self.REAL, "INPUT"), ("3", "SOLO{slash}NET", "INPUT"), ("4", "GND", "POWER_IN")],
+             "R1": [("1", self.ESCAPED, "PASSIVE"), ("2", "GND", "PASSIVE")],
+             "R2": [("1", self.REAL, "PASSIVE"), ("2", "GND", "PASSIVE")],
+             "R3": [("1", "SOLO{slash}NET", "PASSIVE"), ("2", "GND", "PASSIVE")]},
+            {"R1": "1k", "R2": "2k", "R3": "3k"},
+        )
+        for terminal in index["terminals"]:
+            if terminal["netName"] == self.ESCAPED:
+                terminal["netName"] = self.REAL  # the PCB spells the escaped net with a slash too
+        return index
+
+    def test_the_colliding_printed_names_are_found(self) -> None:
+        index = self._index()
+        self.assertEqual(design_index.colliding_net_names(index), frozenset({self.REAL}))
+        self.assertEqual(design_index.printed_net_name(self.ESCAPED, frozenset({self.REAL})), self.ESCAPED)
+        self.assertEqual(design_index.printed_net_name(self.REAL, frozenset({self.REAL})), self.REAL)
+        self.assertEqual(design_index.printed_net_name("SOLO{slash}NET"), "SOLO/NET")
+        self.assertEqual(design_index.colliding_net_names(_index({"U1": [("1", "A{slash}B", "INPUT")]})), frozenset())
+
+    def test_get_neighborhood_prints_the_spelling_a_net_lookup_accepts(self) -> None:
+        index = design_index.indexed(self._index())
+        hood = nbr.neighborhood(index, "U1", 1, True, True)
+        text = neighborhood_text.render(hood, collisions=design_index.colliding_net_names(index))
+        lines = text.splitlines()
+        self.assertIn(f"{self.ESCAPED}|0|U1.1,R1.1", lines)
+        self.assertIn(f"{self.REAL}|0|U1.2,R2.1", lines)
+        self.assertIn("SOLO/NET|0|U1.3,R3.1", lines)  # no clash: the netlist spelling
+        # Without the collisions (a cache miss) the old rule holds: every name prints with a slash.
+        self.assertNotIn("{slash}", neighborhood_text.render(hood))
+
+    def test_every_printed_name_round_trips_to_its_own_net(self) -> None:
+        index = design_index.indexed(self._index())
+        collisions = design_index.colliding_net_names(index)
+        escaped, real = design_index.net(index, self.ESCAPED), design_index.net(index, self.REAL)
+        self.assertNotEqual(escaped["netUid"], real["netUid"])
+        self.assertEqual([pin["reference"] for pin in escaped["pins"]], ["R1", "U1"])
+        self.assertEqual([pin["reference"] for pin in real["pins"]], ["R2", "U1"])  # not the escaped net's pins
+        self.assertEqual(design_index.net(index, "SOLO/NET")["name"], "SOLO{slash}NET")  # no clash: either spelling
+        for net in (escaped, real):
+            text = net_text.render({"revision": {}, "net": net}, collisions=collisions)
+            printed = text.splitlines()[0].removeprefix("net: ")
+            self.assertEqual(design_index.net(index, printed)["netUid"], net["netUid"])
+        self.assertEqual(net_text.render({"revision": {}, "net": escaped}, collisions=collisions).splitlines()[0], f"net: {self.ESCAPED}")
+
+    def test_a_presenter_finds_the_collisions_of_the_cached_revision(self) -> None:
+        design_index.clear_cache()
+        self.addCleanup(design_index.clear_cache)
+        document = design_index.indexed(self._index())
+        design_index._store(("design-key-1", ""), document)
+        self.assertEqual(design_index.colliding_net_names_of("design-key-1"), frozenset({self.REAL}))
+        self.assertEqual(design_index.colliding_net_names_of("another-key"), frozenset())
+        self.assertEqual(design_index.colliding_net_names_of(None), frozenset())
+        from app.services.mcp import tools
+
+        self.assertEqual(tools._collisions({"revision": {"designKey": "design-key-1"}}), frozenset({self.REAL}))
+        self.assertEqual(tools._collisions({"revision": {}}), frozenset())
+
+
+class PartRailsTests(unittest.TestCase):
+    """A neighbour's ``rails`` cell: the power nets its pins tie to."""
+
+    def _index(self) -> dict:
+        return _index(
+            {"U1": [("1", "VIN", "POWER_IN"), ("2", "GND", "POWER_IN"), ("3", "EN", "INPUT"), ("4", "SDA", "BIDIRECTIONAL")],
+             "R1": [("1", "EN", "PASSIVE"), ("2", "VIN", "PASSIVE")],  # enable pull-up
+             "R2": [("1", "SDA", "PASSIVE"), ("2", "+3V3", "PASSIVE")],  # pull-up on a rail U1 does not use
+             "R3": [("1", "SDA", "PASSIVE"), ("2", "SCL", "PASSIVE")],  # on no rail
+             "U2": [("1", "SDA", "BIDIRECTIONAL"), ("2", "+3V3", "POWER_IN"), ("3", "GND", "POWER_IN"), ("4", "NC", "NO_CONNECT")],
+             "C1": [("1", "SDA", "PASSIVE"), ("2", "GND", "PASSIVE")],
+             "J1": [("1", "+3V3", "POWER_OUT"), ("2", "GND", "POWER_OUT"), ("3", "VIN", "POWER_OUT")]},
+            {"R1": "10k", "R2": "4.7k", "R3": "100", "C1": "10pF"},
+        )
+
+    def test_the_data_lists_a_neighbours_rails_and_not_the_start_parts(self) -> None:
+        for walked in (True, False):
+            hood = nbr.neighborhood(self._index(), "U1", 1, walked, True)
+            rails = {part["reference"]: part["rails"] for part in hood["parts"]}
+            self.assertEqual(rails["R1"], ["VIN"])
+            self.assertEqual(rails["R2"], ["+3V3"])
+            self.assertEqual(rails["R3"], [])
+            self.assertEqual(rails["U2"], ["+3V3", "GND"])
+            self.assertEqual(rails["C1"], ["GND"])
+            self.assertEqual(hood["start"]["rails"], [])
+
+    def test_the_text_has_a_rails_column_only_when_a_part_is_on_a_rail(self) -> None:
+        lines = neighborhood_text.render(nbr.neighborhood(self._index(), "U1", 1, True, True)).splitlines()
+        self.assertIn("ref|value|d|rails", lines)
+        self.assertIn("R1|10k|1|VIN", lines)
+        self.assertIn("R2|4.7k|1|+3V3", lines)
+        self.assertIn("R3|100|1", lines)  # no rail: the cell is not printed
+        self.assertIn("U2||1|+3V3,GND", lines)
+        index = _index({"U1": [("1", "A", "INPUT")], "R1": [("1", "A", "PASSIVE"), ("2", "B", "PASSIVE")], "R2": [("1", "B", "PASSIVE")]})
+        plain = neighborhood_text.render(nbr.neighborhood(index, "U1", 1, True, True))
+        self.assertIn("ref|value|d", plain.splitlines())  # nothing on a rail: no column
+        self.assertNotIn("rails", plain)
+
+    def test_a_long_list_of_rails_is_cut_with_a_count(self) -> None:
+        wiring = {"U1": [("1", "A", "INPUT")], "U2": [("0", "A", "INPUT")]}
+        for number in range(1, 9):
+            wiring["U2"].append((str(number), f"V{number}", "POWER_IN"))
+            wiring[f"J{number}"] = [("1", f"V{number}", "POWER_OUT")]
+        text = neighborhood_text.render(nbr.neighborhood(_index(wiring), "U1", 1, True, True))
+        self.assertIn("U2||1|V1,V2,V3,V4 +4", text.splitlines())
+        self.assertEqual(text.splitlines()[-1], neighborhood_text._MORE)
 
 
 def _occurrence_index() -> dict:

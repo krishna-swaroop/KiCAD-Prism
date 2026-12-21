@@ -329,9 +329,25 @@ def _sheets(graph: _Graph, record: dict[str, Any], terminals: list[dict[str, Any
     return found + sorted(more - set(found), key=design_index.natural_key)
 
 
+def _part_rails(graph: _Graph, key: str, reference: str) -> list[str]:
+    """The power rails (net names) the part's pins tie to: a pull-up's far pin is on its supply.
+
+    Any net with a ``power_in``/``power_out`` pin and more than one pin, whether the walk
+    excludes power nets or not; the start part's own rails are listed in ``powerConnections``.
+    """
+
+    found: dict[str, str] = {}
+    for terminal in graph.part_terminals(key, reference):
+        net = graph.net_of(terminal)
+        if net is not None and net.key not in found and graph.power_pin_types(net) and len(graph.members(net)) > 1:
+            found[net.key] = net.name
+    return sorted(found.values(), key=design_index.natural_key)
+
+
 def _part(graph: _Graph, key: str, reference: str, distance: int, *, start: bool = False) -> dict[str, Any]:
     """A part row. ``id`` is set only when the reference is not unique in the revision:
-    the footprint UUID (PCB), else the occurrence id (schematic), else the component id."""
+    the footprint UUID (PCB), else the occurrence id (schematic), else the component id.
+    A neighbour also lists its ``rails``."""
 
     record = graph.record(key)
     row: dict[str, Any] = {
@@ -342,6 +358,7 @@ def _part(graph: _Graph, key: str, reference: str, distance: int, *, start: bool
         "id": _id(graph, key, reference),
         "sheet": None,
         "sheets": [],
+        "rails": [] if start else _part_rails(graph, key, reference),
     }
     if start:
         sheets = _sheets(graph, record, graph.part_terminals(key, reference))

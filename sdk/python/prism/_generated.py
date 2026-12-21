@@ -2100,6 +2100,7 @@ class DesignNeighborPart(TypedDict, total=False):
     distance: int
     footprint: str
     id: str | None
+    rails: list[str]
     reference: str
     sheet: str | None
     sheets: list[str]

@@ -32,7 +32,7 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from app.services import semantic_index_service
 
@@ -53,6 +53,7 @@ class _IndexedDocument(dict):
         "_terminals_by_net_name",
         "_value_by_uid",
         "_value_by_ref",
+        "net_collisions",
     )
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -82,6 +83,7 @@ class _IndexedDocument(dict):
         self._terminals_by_net_uid = by_net_uid
         self._terminals_by_net_name = by_net_name
         self._value_by_uid, self._value_by_ref = _values(data)
+        self.net_collisions = _collisions(str(net.get("name") or "") for net in data.get("nets") or [])
 
 
 def _values(data: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
@@ -221,6 +223,53 @@ def unescape_net_name(name: str) -> str:
     """A net name as KiCad's netlist spells it (``{slash}`` is ``/``); other names are unchanged."""
 
     return _NET_ESCAPE.sub(lambda match: _NET_ESCAPES[match.group(1)], name) if "{" in name else name
+
+
+def _collisions(names: Iterable[str]) -> frozenset[str]:
+    """The names KiCad's netlist would print the same for two different nets.
+
+    ``a{slash}b`` (a label with a ``/`` in it) and a real ``a/b`` (the net ``b`` of sheet
+    ``a``) both print ``a/b``; the result holds that printed spelling.
+    """
+
+    spellings: dict[str, set[str]] = {}
+    for name in names:
+        if name:
+            spellings.setdefault(unescape_net_name(name), set()).add(name)
+    return frozenset(plain for plain, raw in spellings.items() if len(raw) > 1)
+
+
+def colliding_net_names(index: dict[str, Any]) -> frozenset[str]:
+    """Printed net names (``unescape_net_name``) that more than one net of ``index`` carries."""
+
+    return indexed(index).net_collisions
+
+
+def colliding_net_names_of(design_key: str | None) -> frozenset[str]:
+    """``colliding_net_names`` of the cached index with this ``designKey``; empty when it is not cached.
+
+    For a presenter that has only a route body: the route has just loaded the index, so
+    it is there unless the cache dropped it in between (then names print unescaped).
+    """
+
+    if not design_key:
+        return frozenset()
+    with _CACHE_LOCK:
+        for (key, _generator), (document, _size) in reversed(_CACHE.items()):
+            if key == str(design_key):
+                return document.net_collisions
+    return frozenset()
+
+
+def printed_net_name(name: str, collisions: frozenset[str] | set[str] = frozenset()) -> str:
+    """How a net is named in MCP text: KiCad's netlist spelling, unless another net prints the same.
+
+    Then the raw spelling stays, so ``a{slash}b`` and ``a/b`` remain two names and each
+    one is accepted by ``get_net`` as printed.
+    """
+
+    plain = unescape_net_name(name)
+    return name if plain in collisions else plain
 
 
 def _ordered(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -475,6 +524,7 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     values = (document._value_by_uid, document._value_by_ref)
     pins: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    clashes = bool(net_uid) and unescape_net_name(net_name) in document.net_collisions
     if isinstance(index, _IndexedDocument):
         candidates: list[tuple[int, dict[str, Any]]] = []
         if net_uid:
@@ -484,6 +534,8 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
                 candidates.extend(index._terminals_by_net_name.get(candidate_name, ()))
         candidates.sort(key=lambda item: item[0])
         for _idx, terminal in candidates:
+            if clashes and terminal.get("netUid") not in (None, net_uid):
+                continue  # matched by a name another net prints too (``a/b`` beside ``a{slash}b``)
             reference = str(terminal.get("reference") or "")
             pin = str(terminal.get("pin") or "")
             if (reference, pin) in seen:
@@ -712,9 +764,12 @@ def terminals_of_net(
     for name in sorted(name for name in names if name):
         candidates.extend(index._terminals_by_net_name.get(name, ()))
     candidates.sort(key=lambda item: item[0])
+    clashes = bool(net_uid) and unescape_net_name(str(net.get("name") or "")) in index.net_collisions
     seen: set[tuple[str, str]] = set()
     members: list[dict[str, Any]] = []
     for _position, terminal in candidates:
+        if clashes and terminal.get("netUid") not in (None, net_uid):
+            continue  # matched by a name another net prints too (``a/b`` beside ``a{slash}b``)
         owner = str(terminal.get("componentUid") or "") if by_component else ""
         key = (owner or str(terminal.get("reference") or ""), str(terminal.get("pin") or ""))
         if key not in seen:
