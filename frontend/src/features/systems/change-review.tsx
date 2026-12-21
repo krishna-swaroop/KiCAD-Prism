@@ -142,7 +142,7 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
     }}>
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
         <SheetHeader className="border-b">
-          <SheetTitle>{`Changes · ${changes.length}`}</SheetTitle>
+          <SheetTitle>{`Updates · ${changes.length}`}</SheetTitle>
         </SheetHeader>
         <div className="space-y-4 p-4">
           {shown.length === 0 ? <p className="text-center text-sm text-muted-foreground">No changes</p> : null}
@@ -151,7 +151,10 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
               key={change.occurrence}
               change={change}
               canEdit={canEdit}
-              onAccept={() => onAccept(change)}
+              onAccept={() => {
+                onAccept(change);
+                if (shown.length === 1) onOpenChange(false);
+              }}
               onKeep={() => setKept(new Set([...kept, change.occurrence]))}
               onSelect={(id) => {
                 onSelect(id);

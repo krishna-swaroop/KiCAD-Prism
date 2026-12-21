@@ -130,21 +130,21 @@ function origin(document: SystemDocument, id: string, index: number): Point {
 }
 
 /**
- * Each connector's side: towards the partner of its first connection, else alternating
- * right then left in connector order. The order counts connected ones too, so connecting
- * one connector never moves another across.
+ * Each connector's side: towards the partner of its first connection, else by its own
+ * number, odd right and even left. Its side depends on no other connector, so connecting,
+ * adding or removing one never moves another across.
  */
 function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connections: ViewConnection[]): Map<string, Side> {
   const out = new Map<string, Side>();
   const here = centres.get(occurrence.id) ?? 0;
-  for (const [index, connector] of occurrence.connectors.entries()) {
+  for (const connector of occurrence.connectors) {
     const link = connections.find((c) => (c.a.occ === occurrence.id && c.a.conn === connector.name)
       || (c.b.occ === occurrence.id && c.b.conn === connector.name));
     if (link) {
       const other = link.a.occ === occurrence.id && link.a.conn === connector.name ? link.b.occ : link.a.occ;
       out.set(connector.name, (centres.get(other) ?? here) >= here ? "right" : "left");
     } else {
-      out.set(connector.name, index % 2 === 0 ? "right" : "left");
+      out.set(connector.name, Number(/(\d+)\D*$/.exec(connector.name)?.[1] ?? 1) % 2 === 1 ? "right" : "left");
     }
   }
   return out;

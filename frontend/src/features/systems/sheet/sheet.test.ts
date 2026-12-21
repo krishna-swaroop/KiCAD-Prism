@@ -40,9 +40,9 @@ describe("refusal", () => {
 });
 
 describe("sheetGeometry", () => {
-  const sides = (connections: object[]) => {
+  const sides = (connections: object[], shown: object[] = occurrences) => {
     const document = doc(connections);
-    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [] } as unknown as SystemView, document);
+    const view = fitView({ occurrences: shown, connections: [], suggestions: [], subportSuggestions: [] } as unknown as SystemView, document);
     return Object.fromEntries(sheetGeometry(document, view).items[0].pins.map((p) => [p.conn, p.side]));
   };
 
@@ -51,6 +51,13 @@ describe("sheetGeometry", () => {
     const after = sides([{ ...link, a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } }]);
     expect(before.J2).toBe("left");
     expect(after).toEqual({ ...before, J2: "right" });
+  });
+
+  it("keeps the other connectors where they are when one is added before them", () => {
+    const [first, ...rest] = occurrences;
+    const added = { ...first.connectors[0], name: "BOOT1" };
+    const after = sides([], [{ ...first, connectors: [added, ...first.connectors] }, ...rest]);
+    expect(after).toEqual({ ...sides([]), BOOT1: "right" });
   });
 });
 
