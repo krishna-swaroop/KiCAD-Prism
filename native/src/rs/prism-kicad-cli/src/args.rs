@@ -51,6 +51,8 @@ pub enum Command {
     PlacementEmbedModel,
     /// `placement materialize-batch`.
     PlacementMaterializeBatch,
+    /// `layout <query>`.
+    Layout(prism_layout::Command),
 }
 
 /// A `bundle build` stage.
@@ -126,7 +128,7 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 39] = [
+const VALUE_OPTIONS: [&str; 42] = [
     "output",
     "review-out",
     "in",
@@ -166,6 +168,9 @@ const VALUE_OPTIONS: [&str; 39] = [
     "paper-scale",
     "render-dir",
     "layer",
+    "bundle",
+    "cache-dir",
+    "svg-out",
 ];
 
 fn allowed(command: Command, option: &str) -> bool {
@@ -229,6 +234,10 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::PlacementHashMmh3 => &["in"],
         Command::PlacementEmbedModel => &["request", "output"],
         Command::PlacementMaterializeBatch => &["request"],
+        Command::Layout(prism_layout::Command::RenderCopper) => {
+            &["bundle", "request", "cache-dir", "svg-out"]
+        }
+        Command::Layout(_) => &["bundle", "request", "cache-dir"],
         _ => &[],
     }
 }
@@ -265,12 +274,26 @@ fn command_words(argv: &[String]) -> Outcome<(Command, usize)> {
         "bundle" => bundle_command(argv.get(1).map(String::as_str)),
         "fabrication" => fabrication_command(argv.get(1).map(String::as_str)),
         "placement" => placement_command(argv.get(1).map(String::as_str)),
+        "layout" => layout_command(argv.get(1).map(String::as_str)),
         _ => Err(Failure::usage(
             "unknown-command",
-            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare, fabrication view or placement",
+            "the command is not version, bundle build, bundle verify, bundle extract, bundle reuse, revision-key, compare, vendor list, vendor run, stroke-text, drawing-sheet, artwork, fabrication compare, fabrication view, placement or layout",
         )
         .argument("command")),
     }
+}
+
+fn layout_command(word: Option<&str>) -> Outcome<(Command, usize)> {
+    word.and_then(prism_layout::Command::from_word)
+        .map(|query| (Command::Layout(query), 2))
+        .ok_or_else(|| {
+            let names = prism_layout::Command::ALL.map(prism_layout::Command::as_str);
+            Failure::usage(
+                "unknown-command",
+                format!("layout takes {}", names.join(", ")),
+            )
+            .argument("command")
+        })
 }
 
 fn placement_command(word: Option<&str>) -> Outcome<(Command, usize)> {
@@ -332,6 +355,15 @@ fn static_name(name: &str) -> Option<&'static str> {
         .into_iter()
         .chain(["worktree", "quiet", "include-unchanged", "metrics", "help"])
         .find(|candidate| *candidate == name)
+}
+
+/// Name the option in `failure`, unless `CliArgument` has no entry for it:
+/// then only the message does.
+fn name_argument(failure: Failure, name: &'static str) -> Failure {
+    match name {
+        "models" | "render-dir" | "layer" | "review-out" | "cache-dir" | "svg-out" => failure,
+        _ => failure.argument(name),
+    }
 }
 
 struct Raw {
@@ -398,11 +430,7 @@ impl Raw {
             _ => {
                 let value = rest.get(index + 1).ok_or_else(|| {
                     let failure = usage(format!("--{name} takes a value"));
-                    match name {
-                        // `CliArgument` has no entry for these: the message names the option.
-                        "models" | "render-dir" | "layer" | "review-out" => failure,
-                        _ => failure.argument(name),
-                    }
+                    name_argument(failure, name)
                 })?;
                 self.value(name, value.clone()).map(|()| index + 2)
             }
@@ -469,10 +497,7 @@ impl Raw {
     fn single(&mut self, name: &'static str, value: String) -> Outcome<()> {
         if self.options.insert(name, value).is_some() {
             let failure = usage(format!("--{name} is given twice"));
-            return Err(match name {
-                "models" | "render-dir" | "layer" | "review-out" => failure,
-                _ => failure.argument(name),
-            });
+            return Err(name_argument(failure, name));
         }
         Ok(())
     }
@@ -769,13 +794,15 @@ fn check_combinations(command: Command, raw: &Raw, stage: Option<StageArg>) -> O
         | Command::FabricationView
         | Command::PlacementHashMmh3
         | Command::PlacementEmbedModel
-        | Command::PlacementMaterializeBatch => check_leaf_command(command, raw),
+        | Command::PlacementMaterializeBatch
+        | Command::Layout(_) => check_leaf_command(command, raw),
         _ => Ok(()),
     }
 }
 
 /// The commands whose only argument rules are their own: `stroke-text`,
-/// `drawing-sheet`, `artwork`, `version` and `fabrication`.
+/// `drawing-sheet`, `artwork`, `version`, `fabrication`, `placement` and
+/// `layout`.
 fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
     match command {
         Command::StrokeText => check_stroke_text(raw),
@@ -788,6 +815,7 @@ fn check_leaf_command(command: Command, raw: &Raw) -> Outcome<()> {
         Command::PlacementEmbedModel | Command::PlacementMaterializeBatch => {
             check_placement_request(command, raw)
         }
+        Command::Layout(_) => check_layout(raw),
         _ => Ok(()),
     }
 }
@@ -812,6 +840,19 @@ fn check_fabrication_view(raw: &Raw) -> Outcome<()> {
         return Err(usage("fabrication view takes --in").argument("in"));
     }
     Ok(())
+}
+
+/// The options of `layout` (cli-spec.md §5.11): `--bundle`; the request may
+/// come from stdin instead of `--request`.
+fn check_layout(raw: &Raw) -> Outcome<()> {
+    if !raw.positional.is_empty() {
+        return Err(usage("layout takes no positional argument").argument("command"));
+    }
+    if raw.options.contains_key("bundle") {
+        Ok(())
+    } else {
+        Err(usage("layout takes --bundle <path.prism>").argument("bundle"))
+    }
 }
 
 fn check_placement_hash(raw: &Raw) -> Outcome<()> {

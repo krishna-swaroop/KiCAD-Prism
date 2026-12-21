@@ -102,6 +102,8 @@ prism-kicad vendor list [COMMON]
 prism-kicad vendor run <vendor-id> --in <bundle.prism> --config <cfg.json> -o <dir> [--variant <name>] [COMMON]
 prism-kicad stroke-text (--request <runs.json> | --metrics) [COMMON]
 prism-kicad drawing-sheet --request <sheet.json> [COMMON]
+prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids | render-copper)
+            --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>] [--svg-out <file.svg>] [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 ```
@@ -132,7 +134,7 @@ COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
   - `--models-glb` and `--models-tool` together, only with `models`, and required there.
   - `extract` needs at least one `<member>`.
   - `revision-key` needs exactly one of `--commit` and `--worktree` (revision-key.md §11).
-- **stdin** is never read. The backend passes `/dev/null` (`backend/app/services/kicad_tools.py:268-280`).
+- **stdin** is read only by `layout` without `--request` (§5.11). The backend passes `/dev/null` (`backend/app/services/kicad_tools.py:268-280`).
 - **Help.** `-h`/`--help` prints human-readable text to stdout and exits 0. It is not part of the contract and has no schema. `--version` is the same as `version`.
 
 ### 2.3 Environment
@@ -690,6 +692,21 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 - **Output.** stdout is `CliReuseResultA0`: `holds`, the bundle's `bundle_key`, the record's `revision_key`, and `failure` when it does not hold. Exit 0 in both cases: not holding is an answer, not an error.
 - **Budget.** ≤ 0.2 s on EDA-04903's bundle and key record (ADR amendment K2 §3.3).
 - **Idempotence.** The same two inputs give byte-identical stdout.
+
+### 5.11 `layout`
+
+`prism-kicad layout <query> --bundle <path.prism>` answers one layout review query (crate `prism-layout`). It reads the bundle's `materialization/board.kmpack`, projections and `.kicad_pro`; the bundle must have been through the board stage. No KiCad board or schematic is parsed.
+
+- **Request.** One JSON object, from `--request` or else from stdin; no bytes are `{}`. Unknown fields are refused. Lengths are millimetres in board coordinates, y down. A net is named exactly or with `*` and `?`.
+  - `digest`: `{limit?}`.
+  - `geometry`: `op` and its fields. `near` `{around, radius, kinds?, layers?, limit?}`; `distance` `{a, b, layers?: same|adjacent|any}`; `at` `{point, layers?}`; `vias` `{around, radius | region, limit?}`; `nearest` `{from, to: {refPattern?, netOf?}, metric?: euclid|routed, limit?}`; `area` `{net, layers?}`; `coupling` `{nets, against?, gapBelow?, minOverlap?, broadside?, limit?}`. A target is `{component, pin?, pinName?}`, `{pad: "U1.3"}`, `{net}` or `{point: [x, y]}`.
+  - `route-topology`: `{nets, from?, to?, report?: [paths, stubs, islands, unrouted], limit?}`. A delay comes from the net class's KiCad 10 tuning profile when it has one (`tuning-profile`), else from the stackup (`computed:*`, with its inputs). Copper poured between two points adds no track length: `viaPour` is set and the delay says that it leaves the pour out.
+  - `reference-plane`: `{nets, reference: {nets}, sides?: nearest-both|nearest-one, guard?, minLength?, report?: [uncovered, splits, layerChanges, edgeProximity], limit?}`. The reference is always the caller's choice.
+  - `plane-voids`: `{under: {components} | region: {x, y, width, height}, layers?, reference: {nets}, limit?}`.
+  - `render-copper`: `{region, layers?, nets?: {show, list}, colorBy?: net|layer|netClass, fade?, zones?: outline|fill|off, labels?: {pads, parts}, marks?, width?, theme?}`. The last layer is on top. A row of any other query is a mark.
+- **Output.** One JSON document whose `schema` is `prism.layout.<query>.a0`. These documents have no contract schema yet and may change with the crate. Lists that were cut say how many rows are missing in `<list>_omitted`. `render-copper` returns the picture in `svg`, or writes it to `--svg-out` and returns `svg_path`.
+- **`--cache-dir`** keeps finished answers, keyed by the bundle's manifest, the query and the request. A cache that cannot be used is ignored.
+- **Errors** are exit 3 with `argument` `request` (an unknown component, net or layer, an invalid field) or `bundle`.
 
 ## 6. Archive rules
 
