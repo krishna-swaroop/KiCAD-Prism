@@ -140,7 +140,7 @@ for group in review["groups"]:
 
 ## Use the CLI
 
-Tables are the default output. Add `--json` to print the API's response instead.
+Tables are the default output. Add `--json` to print the API's response instead, or `--compact` for short text (see below).
 
 | Command | Does |
 | --- | --- |
@@ -160,6 +160,10 @@ Tables are the default output. Add `--json` to print the API's response instead.
 | `prism supply push-levels <source> <file>` | pushes the whole stock of a push inventory source from a JSON file |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |
+
+## Print less for agents
+
+Agents and logs pay for every token, so the read commands (`projects list`, `bom`, `design search`, `design component`, `design net`, `comment list`, `events`, `job`) can print the compact text the [MCP tools](/KiCAD-Prism/automate/mcp/) answer with: add `--compact`, or set `PRISM_OUTPUT=compact` once for a session (the CLI reads it; the library never does). Compact output is `key: value` lines and `|` tables that say `shown/total`, with one last `more:` line holding the command that continues a cut list. The list commands take `--limit N` (compact mode shows a small page unless you pass one) and `--cursor` for the page after it; `--json` and `--csv` stay complete and win over `--compact`. A script gets the same text with `compact.render("bom", bom, project="my-board")` from `prism.compact`; the `Client` methods still return the full models. In short: agents use `--compact` or MCP, programs use the SDK. `--json` is not indented when standard output is not a terminal.
 
 Some examples:
 

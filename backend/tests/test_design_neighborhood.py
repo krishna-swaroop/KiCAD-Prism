@@ -349,10 +349,11 @@ class NeighborhoodTests(unittest.TestCase):
         self.assertTrue(all(part["id"] is None for part in result["parts"] if part["reference"] != "R?"))
         self.assertIsNone(result["start"]["id"])
         text = neighborhood_text.render(result, COMMIT)
-        self.assertIn("ref|value|d|id", text.splitlines())
+        self.assertIn("ref|value|d|id|rails", text.splitlines())
         self.assertIn("R?|10k|1|fp-uuid-dup1", text.splitlines())
         self.assertIn("R?|10k|1|cmp:dup2", text.splitlines())
-        self.assertIn("C2|val-C2|1", text.splitlines())  # a unique reference has no id (the empty cell is dropped)
+        self.assertIn("C2|val-C2|1||GND", text.splitlines())  # a unique reference has an empty id cell; its rail is GND
+        self.assertIn("Q1|val-Q1|1", text.splitlines())  # no id, no rail: the trailing cells are dropped
 
     def test_identical_pin_numbers_on_a_shared_net_keep_both_parts_and_what_lies_beyond(self) -> None:
         """Two ``R?`` both have a pin 1 on SIG_A: both are members; the second one's other net is walked."""
@@ -790,7 +791,9 @@ class CompactTextTests(unittest.TestCase):
             ["start: U1 val-U1", "footprint: fp-U1", f"rev: {COMMIT}", "power 2/2", "rail|pins|passives", "GND|U1.2"],
         )
         self.assertIn("VIN|U1.1|C1 val-C1", lines)
-        self.assertIn("C2|val-C2|1", lines)
+        self.assertIn("ref|value|d|rails", lines)
+        self.assertIn("C2|val-C2|1|GND", lines)  # a neighbour lists the power nets its pins tie to
+        self.assertIn("Q1|val-Q1|1", lines)  # a part on no rail has no cell
         self.assertIn("name|d|pins|out", lines)
         # The start part's pin first, REF.PIN; an internal net has no outside parts.
         self.assertIn("SIG_A|0|U1.3,Q1.1,R1.1", lines)

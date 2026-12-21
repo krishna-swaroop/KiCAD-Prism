@@ -22,6 +22,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.links import resource_uri, view_url
+from app.services.design_query import index as design_index
 from app.services.design_query import neighborhood_text, net_text
 from app.services.mcp import invoke
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, Tool, presenter, register
@@ -633,6 +634,13 @@ def _shown_commit(arguments: dict[str, Any], structured: dict[str, Any]) -> str 
     return None if _full_sha(arguments.get("revision")) else _revision_commit(structured)
 
 
+def _collisions(structured: dict[str, Any]) -> frozenset[str]:
+    """The net names two nets of this revision print alike (``a{slash}b`` beside ``a/b``)."""
+
+    revision = structured.get("revision")
+    return design_index.colliding_net_names_of(revision.get("designKey") if isinstance(revision, dict) else None)
+
+
 @presenter("get_net")
 def _present_net(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """One compact text block and no ``structuredContent`` (``net_text``), with one viewer link."""
@@ -645,7 +653,9 @@ def _present_net(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str,
     if commit:
         name = str(structured["net"].get("name") or arguments.get("net") or "")
         _cite(structured, project_id, commit, "net", name or None, tab="pcb", nets=(name,) if name else ())
-    text = net_text.render(structured, _shown_commit(arguments, structured), structured.get("link"))
+    text = net_text.render(
+        structured, _shown_commit(arguments, structured), structured.get("link"), collisions=_collisions(structured)
+    )
     return {
         "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
         "isError": False,
@@ -671,7 +681,9 @@ def _present_neighborhood(arguments: dict[str, Any], result: dict[str, Any]) -> 
         return result  # refusals are shaped by /mcp (a compact tool's errors are one line)
     if not isinstance(structured, dict) or not isinstance(structured.get("neighborhood"), dict):
         return result
-    text = neighborhood_text.render(structured["neighborhood"], _shown_commit(arguments, structured))
+    text = neighborhood_text.render(
+        structured["neighborhood"], _shown_commit(arguments, structured), collisions=_collisions(structured)
+    )
     return {
         "content": [{"type": "text", "text": f"{invoke.DATA_PREFIX}\n{text}"}],
         "isError": False,

@@ -123,6 +123,10 @@ class DesignNeighborPart(BaseModel):
         default_factory=list,
         description="Every sheet instance path the start part's symbol is drawn on (a multi-unit part spans several); not set on other parts.",
     )
+    rails: List[str] = Field(
+        default_factory=list,
+        description="The power nets the part's pins tie to (a pull-up's other pin on its supply); not set on the start part, whose rails are in powerConnections.",
+    )
 
 
 class DesignNeighborPin(BaseModel):

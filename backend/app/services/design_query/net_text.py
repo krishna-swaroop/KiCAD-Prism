@@ -14,7 +14,9 @@ this::
 
 A row is one part: its pins on the net as ``REF.PIN`` and its value, so a
 decoupling or divider question needs no ``get_component`` per part. The name is
-printed as KiCad's netlist spells it (``{slash}`` is ``/``). A net with more
+printed as KiCad's netlist spells it (``{slash}`` is ``/``), or as the index spells it
+when another net of the design prints the same (``a{slash}b`` beside a real ``a/b``), so
+a printed name is always one ``get_net`` accepts. A net with more
 parts than ``BUDGET`` holds (``GND``) lists the first parts in reference order
 and says ``parts shown/total``; the pin count is always the whole net's.
 """
@@ -42,14 +44,15 @@ def render(
     commit: str | None = None,
     link: str | None = None,
     budget: int = BUDGET,
+    collisions: frozenset[str] = frozenset(),
 ) -> str:
     """The net as compact text of at most ``budget`` bytes (prefix line included)."""
 
     net = structured["net"]
-    head = [f"net: {_cell(design_index.unescape_net_name(str(net['name'])))}"]
+    head = [f"net: {_cell(design_index.printed_net_name(str(net['name']), collisions))}"]
     if net.get("netClass") and net["netClass"] != "Default":
         head.append(f"class: {_cell(net['netClass'])}")
-    aliases = [design_index.unescape_net_name(str(alias)) for alias in net.get("aliases") or []]
+    aliases = [design_index.printed_net_name(str(alias), collisions) for alias in net.get("aliases") or []]
     if aliases:
         head.append("alias: " + ",".join(_cell(alias) for alias in aliases))
     if commit:

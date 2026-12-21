@@ -39,6 +39,8 @@ prism-design-review:
     - >-
       prism bom "$PRISM_PROJECT" --revision "$HEAD_SHA"
       --csv > bom.csv
+    # --json and --csv are for programs (the artifacts); --compact is the short text for a log or an agent.
+    - prism bom "$PRISM_PROJECT" --revision "$HEAD_SHA" --compact
   artifacts:
     when: always
     paths:
