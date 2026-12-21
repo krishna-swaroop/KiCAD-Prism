@@ -517,7 +517,7 @@ BOM_FIELD_ALIASES: tuple[tuple[str, ...], ...] = (
     ("Datasheet", "Datasheet link", "Datasheet URL", "Data Sheet"),
     ("Description", "Desc"),
     ("Vendor", "Supplier"),
-    ("Price (INR)", "Price INR", "Unit Price (INR)", "Price"),
+    ("Price (INR)", "Price INR", "Unit Price (INR)"),
     ("RQjC (C/W)", "RQjC_bottom (C/W)", "RQjC_bottom", "RQjC bottom (C/W)"),
     ("RQjC_top (C/W)", "RQjC top (C/W)", "RQjC_top"),
     ("Temp_min (C)", "Temp min (C)", "Temp_min", "Min Temp (C)"),

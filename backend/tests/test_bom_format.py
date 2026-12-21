@@ -390,6 +390,10 @@ class RouteTests(unittest.TestCase):
 class DefaultPresetTests(unittest.TestCase):
     """The preset is the one Release Studio would default to."""
 
+    def setUp(self) -> None:
+        bom_default_preset.clear_cache()
+        self.addCleanup(bom_default_preset.clear_cache)
+
     def project(self) -> mock.Mock:
         return mock.Mock(id="p1", path="/nowhere", sub_path="")
 
@@ -419,6 +423,16 @@ class DefaultPresetTests(unittest.TestCase):
             mock.patch("app.services.release_studio_service.get_source_defaults", return_value={}),
         ):
             self.assertEqual(bom_default_preset.default_name(self.project(), COMMIT, ["Thermal and sourcing"]), "Thermal and sourcing")
+
+    def test_source_discovery_runs_once_per_commit(self) -> None:
+        found = {"bom_presets": ["Current project settings"], "default_bom_preset": "Current project settings"}
+        with (
+            mock.patch.object(bom_default_preset.release_source, "discover_source", return_value=found) as discover,
+            mock.patch("app.services.release_studio_service.get_source_defaults", return_value={}),
+        ):
+            for _ in range(3):
+                self.assertEqual(bom_default_preset.default_name(self.project(), COMMIT, ["Thermal and sourcing"]), "Thermal and sourcing")
+        self.assertEqual(discover.call_count, 1)
 
     def test_no_organization_preset_means_the_plain_bom(self) -> None:
         with mock.patch.object(bom_default_preset.bom_preset_store, "names", return_value=[]):
