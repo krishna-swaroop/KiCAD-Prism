@@ -98,6 +98,116 @@ class BomTests(unittest.TestCase):
         self.assertIn("R1, R2", stdout)
 
 
+class CompactOutputTests(unittest.TestCase):
+    """``--compact`` / ``PRISM_OUTPUT=compact``: the MCP grammar from the CLI, and ``--limit`` with a continuation."""
+
+    PAGE = {
+        "commit": "abc123",
+        "columns": ["Reference", "Qty", "Value"],
+        "totalLines": 9,
+        "nextCursor": "c2",
+        "lines": [{"key": "value:10k", "quantity": 2, "references": ["R1", "R2"], "fields": {"Value": "10k"}}],
+    }
+
+    def test_bom_compact_is_the_grammar_with_a_command_that_continues(self) -> None:
+        transport = FakeTransport(self.PAGE)
+        code, stdout, _stderr = run(["bom", "p1", "--compact"], transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            stdout.splitlines(),
+            ["rev: abc123", "bom 1/9", "qty|refs|Value", "2|R1,R2|10k", "more: prism bom p1 --limit 25 --cursor c2"],
+        )
+        self.assertIn("limit=25", transport.calls[0]["url"])  # compact mode asks for a small page
+
+    def test_limit_and_cursor_reach_the_route_in_every_mode(self) -> None:
+        transport = FakeTransport(self.PAGE)
+        code, stdout, _stderr = run(["bom", "p1", "--limit", "1", "--cursor", "c1"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("limit=1", transport.calls[0]["url"])
+        self.assertIn("cursor=c1", transport.calls[0]["url"])
+        self.assertIn("more: prism bom p1 --limit 1 --cursor c2", stdout.splitlines()[-1])  # the table says how to continue
+
+    def test_without_a_limit_the_default_modes_ask_for_the_whole_page_as_before(self) -> None:
+        transport = FakeTransport(self.PAGE)
+        run(["bom", "p1"], transport)
+        self.assertNotIn("limit", transport.calls[0]["url"])
+        _code, stdout, _stderr = run(["bom", "p1"], FakeTransport(self.PAGE))
+        self.assertNotIn("more:", stdout)
+
+    def test_the_environment_turns_compact_on_and_json_or_csv_still_win(self) -> None:
+        with patch.dict(os.environ, {"PRISM_OUTPUT": "compact"}):
+            _code, stdout, _stderr = run(["bom", "p1"], FakeTransport(self.PAGE))
+            self.assertTrue(stdout.startswith("rev: abc123"), stdout)
+            _code, stdout, _stderr = run(["bom", "p1", "--json"], FakeTransport(self.PAGE))
+            self.assertEqual(json.loads(stdout), self.PAGE)
+            _code, stdout, _stderr = run(["bom", "p1", "--csv"], FakeTransport(self.PAGE))
+            self.assertEqual(stdout.splitlines()[0], "Reference,Qty,Value")
+        with patch.dict(os.environ, {"PRISM_OUTPUT": "table"}):
+            _code, stdout, _stderr = run(["bom", "p1"], FakeTransport(self.PAGE))
+            self.assertIn("Reference", stdout)
+
+    def test_the_library_ignores_the_environment(self) -> None:
+        with patch.dict(os.environ, {"PRISM_OUTPUT": "compact"}):
+            client = Client("https://prism.example", token="t", transport=FakeTransport(self.PAGE))
+            self.assertEqual(client.get_project_bom("p1"), self.PAGE)
+
+    def test_comment_list_compact_pages_by_cursor(self) -> None:
+        body = {"comments": [COMMENT], "nextCursor": "n1"}
+        transport = FakeTransport(body)
+        code, stdout, _stderr = run(["comment", "list", "p1", "--compact"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("limit=10", transport.calls[0]["url"])
+        self.assertEqual(stdout.splitlines()[0], "comments 1")
+        self.assertEqual(stdout.splitlines()[-1], "more: prism comment list p1 --limit 10 --cursor n1")
+
+    def test_the_other_read_commands_have_a_compact_form(self) -> None:
+        search = {"query": "R1", "revision": {"commit": "abc"}, "results": [{"kind": "component", "reference": "R1", "value": "10k", "matched": "reference"}]}
+        component = {"component": {"reference": "R1", "value": "10k", "pins": [{"pin": "1", "net": "A"}]}}
+        net = {"net": {"name": "A", "pins": [{"reference": "R1", "pin": "1", "value": "10k"}]}}
+        events = {"events": [{"id": 3, "kind": "k", "topic": "t", "createdAt": "2026-12-21T10:00:00Z", "payload": {}}], "next": 3}
+        cases = [
+            (["projects", "list", "--compact"], [{"id": "p1", "name": "board", "path": "/b"}], "projects 1"),
+            (["design", "search", "p1", "R1", "--compact"], search, "results 1"),
+            (["design", "component", "p1", "R1", "--compact"], component, "ref: R1"),
+            (["design", "net", "p1", "A", "--compact"], net, "net: A"),
+            (["events", "--compact"], events, "events 1"),
+            (["job", "j1", "--compact"], {"job_id": "j1", "status": "completed"}, "job_id: j1"),
+        ]
+        for argv, body, first in cases:
+            with self.subTest(argv=argv):
+                code, stdout, _stderr = run(argv, FakeTransport(body))
+                self.assertEqual(code, 0)
+                self.assertIn(first, stdout.splitlines())
+
+    def test_projects_limit_is_applied_here_and_says_so(self) -> None:
+        projects = [{"id": f"p{index}", "name": f"n{index}", "path": "/x"} for index in range(3)]
+        _code, stdout, _stderr = run(["projects", "list", "--limit", "2"], FakeTransport(projects))
+        self.assertEqual(len([line for line in stdout.splitlines() if line.startswith("p")]), 2)
+        self.assertEqual(stdout.splitlines()[-1], "more: prism projects list --limit 3")
+        _code, stdout, _stderr = run(["projects", "list", "--limit", "2", "--json"], FakeTransport(projects))
+        self.assertEqual(json.loads(stdout), projects[:2])
+
+    def test_a_limit_must_be_positive(self) -> None:
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["bom", "p1", "--limit", "0"])
+
+
+class JsonLayoutTests(unittest.TestCase):
+    """``--json`` is complete either way; indentation is only for a person at a terminal."""
+
+    def test_a_pipe_gets_no_indent_and_a_terminal_gets_it(self) -> None:
+        body = {"b": [1, 2], "a": {"c": 1}}
+        _code, piped, _stderr = run(["job", "j1", "--json"], FakeTransport(body))
+        self.assertEqual(piped, '{"a":{"c":1},"b":[1,2]}\n')
+        stdout = io.StringIO()
+        stdout.isatty = lambda: True  # type: ignore[method-assign]
+        client = Client("https://prism.example", token="t", transport=FakeTransport(body))
+        with patch.object(cli, "Client", lambda: client), redirect_stdout(stdout):
+            cli.main(["job", "j1", "--json"])
+        self.assertEqual(json.loads(stdout.getvalue()), body)
+        self.assertIn('\n  "a"', stdout.getvalue())
+
+
 class CommandTests(unittest.TestCase):
     def test_projects_list(self) -> None:
         body = [{"id": "p1", "name": "board", "path": "/boards/board"}]

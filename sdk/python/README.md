@@ -113,6 +113,29 @@ prism events --follow
 prism job 0f3c... --wait
 ```
 
+### Compact output (agents and logs)
+
+`--compact` (on `projects list`, `bom`, `design search|component|net`, `comment list`,
+`events` and `job`) prints the grammar of the MCP tools: `key: value` lines, `|` tables
+with `shown/total`, and one `more:` line with the command that continues a cut list.
+`PRISM_OUTPUT=compact` turns it on for every such command (the CLI reads it, the library
+does not). List commands take `--limit N` (compact mode shows a small page by default;
+without `--compact` the default stays the route's whole page) and `bom` and `comment list`
+take `--cursor`. `--json` and `--csv` win over `--compact`, and `--json` is not indented
+when stdout is not a terminal.
+
+```python
+from prism import Client, compact
+
+client = Client()
+print(compact.render("bom", client.get_project_bom("my-board", limit=25), project="my-board"))
+```
+
+`Client` methods keep returning the generated models. `prism/_compact_core.py` is the
+renderer shared with the backend (`backend/app/services/mcp/compact_core.py`); the two
+files must stay byte-identical (`test_sdk_drift` checks), so edit the backend copy and
+copy it.
+
 ## Regenerate
 
 The API document and the generated client are committed. After changing a

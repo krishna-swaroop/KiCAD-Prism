@@ -63,6 +63,30 @@ class SdkDriftTests(unittest.TestCase):
                 f"sdk/python/prism/_generated.py is stale; {REFRESH}.",
             )
 
+    def test_the_sdks_renderer_core_is_the_backends_byte_for_byte(self) -> None:
+        backend = ROOT / "backend" / "app" / "services" / "mcp" / "compact_core.py"
+        vendored = SDK / "prism" / "_compact_core.py"
+        self.assertEqual(
+            vendored.read_bytes(),
+            backend.read_bytes(),
+            f"{vendored.relative_to(ROOT)} differs from {backend.relative_to(ROOT)}; "
+            f"edit the backend file and run `cp {backend.relative_to(ROOT)} {vendored.relative_to(ROOT)}`.",
+        )
+
+    def test_the_renderer_core_needs_nothing_outside_the_standard_library(self) -> None:
+        import ast
+        import sys as _sys
+
+        tree = ast.parse((SDK / "prism" / "_compact_core.py").read_text(encoding="utf-8"))
+        modules = {
+            node.module.split(".")[0] if isinstance(node, ast.ImportFrom) else alias.name.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for alias in (node.names if isinstance(node, ast.Import) else [None])
+            if not (isinstance(node, ast.ImportFrom) and node.level)
+        }
+        self.assertLessEqual(modules, set(_sys.stdlib_module_names) | {"__future__"}, modules)
+
     def test_the_sdk_tests_pass_under_the_backend_python(self) -> None:
         process = _run(["-m", "unittest", "discover", "-s", "sdk/python/tests"])
         self.assertEqual(process.returncode, 0, process.stderr + process.stdout)

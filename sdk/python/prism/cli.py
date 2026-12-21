@@ -3,6 +3,13 @@
 Thin wrappers over :class:`prism.client.Client`: human-readable tables by
 default, the raw JSON body with ``--json``, and exit code 1 with
 ``code: detail`` on stderr when the API refuses a request.
+
+``--compact`` (or ``PRISM_OUTPUT=compact``, read by the CLI only) prints the read
+commands in the grammar of the MCP tools (``prism.compact``): ``key: value`` lines,
+``|`` tables with ``shown/total`` and one ``more:`` line holding the command that
+continues. The list commands take ``--limit`` (compact mode shows a small page unless
+told otherwise). ``--json`` stays the complete body; it is not indented when
+standard output is not a terminal.
 """
 
 from __future__ import annotations
@@ -10,6 +17,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 import time
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
@@ -25,7 +33,55 @@ __all__ = ["main"]
 
 
 def _json(data: Any) -> None:
-    print(json.dumps(data, indent=2, sort_keys=True))
+    """The body, indented for a person at a terminal and compact for a pipe (indentation is pure whitespace)."""
+
+    if sys.stdout.isatty():
+        print(json.dumps(data, indent=2, sort_keys=True))
+    else:
+        print(json.dumps(data, sort_keys=True, separators=(",", ":")))
+
+
+def _compact_mode(args: argparse.Namespace) -> bool:
+    """``--compact``, or ``PRISM_OUTPUT=compact`` when the command did not ask for ``--json`` or ``--csv``."""
+
+    if getattr(args, "json", False) or getattr(args, "csv", False):
+        return False
+    return bool(getattr(args, "compact", False)) or os.environ.get("PRISM_OUTPUT", "").strip().lower() == "compact"
+
+
+def _limit(args: argparse.Namespace, tool: str) -> int | None:
+    """The page size: ``--limit``, else the small page of compact mode, else the route's own."""
+
+    from . import compact
+
+    if getattr(args, "limit", None) is not None:
+        return int(args.limit)
+    return compact.DEFAULT_LIMITS.get(tool) if _compact_mode(args) else None
+
+
+def _compact(tool: str, data: Any, **context: Any) -> None:
+    from . import compact
+
+    print(compact.render(tool, data, **context))
+
+
+def _more(args: argparse.Namespace, tool: str, data: Any, **context: Any) -> None:
+    """After a table or CSV the user limited: the command that continues, as the compact ``more:`` line."""
+
+    from . import compact
+
+    if getattr(args, "limit", None) is None or getattr(args, "json", False):
+        return
+    command = compact.continuation(tool, data, **context)
+    if command:
+        print(f"more: {command}", file=sys.stderr if getattr(args, "csv", False) else sys.stdout)
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def _table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> None:
@@ -50,10 +106,16 @@ def _project_row(project: dict[str, Any]) -> list[Any]:
 
 def _projects_list(client: Client, args: argparse.Namespace) -> int:
     projects = client.list_projects() or []
+    limit = _limit(args, "projects")
     if args.json:
-        _json(projects)
+        _json(projects[:limit] if limit else projects)
         return 0
-    _table(["ID", "NAME", "PATH"], (_project_row(project) for project in projects))
+    if _compact_mode(args):
+        _compact("projects", projects, limit=limit)
+        return 0
+    shown = projects[:limit] if limit else projects
+    _table(["ID", "NAME", "PATH"], (_project_row(project) for project in shown))
+    _more(args, "projects", projects, limit=limit)
     return 0
 
 
@@ -86,26 +148,40 @@ def _bom_table(data: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
 
 
 def _bom(client: Client, args: argparse.Namespace) -> int:
-    data = client.get_project_bom(args.project, commit=args.revision, assembly=args.assembly)
+    limit = _limit(args, "bom")
+    paging = {"limit": limit, "cursor": args.cursor}
+    data = client.get_project_bom(args.project, commit=args.revision, assembly=args.assembly, **paging)
     data = data or {}
     if args.json:
         _json(data)
+        return 0
+    context = {"project": args.project, "revision": args.revision, "assembly": args.assembly, **paging}
+    if _compact_mode(args):
+        _compact("bom", data, **context)
         return 0
     columns, rows = _bom_table(data)
     if args.csv:
         writer = csv.writer(sys.stdout, lineterminator="\n")
         writer.writerow(columns)
         writer.writerows(rows)
+        _more(args, "bom", data, **context)
         return 0
     _table(columns, rows)
+    _more(args, "bom", data, **context)
     return 0
 
 
 def _design_search(client: Client, args: argparse.Namespace) -> int:
-    data = client.search_design(args.project, q=args.query, revision=args.revision)
+    limit = _limit(args, "search")
+    options = {"limit": limit} if limit else {}
+    data = client.search_design(args.project, q=args.query, revision=args.revision, **options)
     data = data or {}
     if args.json:
         _json(data)
+        return 0
+    context = {"project": args.project, "revision": args.revision, "query": args.query, "limit": limit}
+    if _compact_mode(args):
+        _compact("search", data, **context)
         return 0
     rows = []
     for hit in data.get("results") or []:
@@ -120,6 +196,7 @@ def _design_search(client: Client, args: argparse.Namespace) -> int:
             ]
         )
     _table(["KIND", "REFERENCE/NAME", "VALUE", "FOOTPRINT", "MATCHED", "FIELD"], rows)
+    _more(args, "search", data, **context)
     return 0
 
 
@@ -128,6 +205,9 @@ def _design_component(client: Client, args: argparse.Namespace) -> int:
     data = data or {}
     if args.json:
         _json(data)
+        return 0
+    if _compact_mode(args):
+        _compact("component", data, project=args.project, revision=args.revision)
         return 0
     component = data.get("component") or {}
     _table(
@@ -156,6 +236,9 @@ def _design_net(client: Client, args: argparse.Namespace) -> int:
     data = data or {}
     if args.json:
         _json(data)
+        return 0
+    if _compact_mode(args):
+        _compact("net", data, project=args.project, revision=args.revision)
         return 0
     net = data.get("net") or {}
     _table(
@@ -188,11 +271,17 @@ def _event_row(event: dict[str, Any]) -> list[Any]:
 
 def _events(client: Client, args: argparse.Namespace) -> int:
     if not args.follow:
-        page = client.list_events(after=args.after) or {}
+        limit = _limit(args, "events")
+        page = client.list_events(after=args.after, **({"limit": limit} if limit else {})) or {}
         if args.json:
             _json(page)
             return 0
+        context = {"after": args.after, "limit": limit}
+        if _compact_mode(args):
+            _compact("events", page, **context)
+            return 0
         _table(["ID", "KIND", "TOPIC", "PROJECT", "CREATED"], (_event_row(e) for e in page.get("events") or []))
+        _more(args, "events", page, **context)
         return 0
 
     cursor = args.after
@@ -228,6 +317,9 @@ def _job(client: Client, args: argparse.Namespace) -> int:
     job = client.wait_for_job(args.id) if args.wait else client.get_job(args.id)
     if args.json:
         _json(job)
+        return 0
+    if _compact_mode(args):
+        _compact("job", job or {})
         return 0
     _job_table(job or {}, args.id)
     return 0
@@ -298,9 +390,15 @@ def _first_line(content: str, limit: int = 80) -> str:
 
 
 def _comment_list(client: Client, args: argparse.Namespace) -> int:
-    data = client.get_comments(args.project) or {}
+    limit = _limit(args, "comments")
+    paging = {"limit": limit, "cursor": args.cursor}
+    data = client.get_comments(args.project, **paging) or {}
     if args.json:
         _json(data)
+        return 0
+    context = {"project": args.project, **paging}
+    if _compact_mode(args):
+        _compact("comments", data, **context)
         return 0
     rows = []
     for comment in data.get("comments") or []:
@@ -314,6 +412,7 @@ def _comment_list(client: Client, args: argparse.Namespace) -> int:
             ]
         )
     _table(["ID", "STATUS", "AUTHOR", "REF", "CONTENT"], rows)
+    _more(args, "comments", data, **context)
     return 0
 
 
@@ -460,6 +559,8 @@ def build_parser() -> argparse.ArgumentParser:
     project_commands = projects.add_subparsers(dest="action", required=True)
     project_list = project_commands.add_parser("list", help="List projects")
     project_list.add_argument("--json", action="store_true", help="print the raw JSON")
+    project_list.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
+    project_list.add_argument("--limit", type=_positive, metavar="N", help="show at most N projects (compact mode: a small page)")
     project_list.set_defaults(handler=_projects_list)
 
     project = commands.add_parser("project", help="One project")
@@ -473,6 +574,9 @@ def build_parser() -> argparse.ArgumentParser:
     bom.add_argument("--assembly", choices=("all", "assembly"), default="all")
     bom.add_argument("--csv", action="store_true", help="write CSV")
     bom.add_argument("--json", action="store_true", help="print the raw JSON")
+    bom.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
+    bom.add_argument("--limit", type=_positive, metavar="N", help="show at most N lines (compact mode: a small page)")
+    bom.add_argument("--cursor", metavar="C", help="the page after this cursor (printed by a cut listing)")
     bom.set_defaults(handler=_bom)
 
     design = commands.add_parser("design", help="Design queries at a revision")
@@ -483,6 +587,8 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("query")
     search.add_argument("--revision", help="commit or ref (default: HEAD)")
     search.add_argument("--json", action="store_true", help="print the raw JSON")
+    search.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
+    search.add_argument("--limit", type=_positive, metavar="N", help="show at most N results (compact mode: a small page)")
     search.set_defaults(handler=_design_search)
 
     component = design_commands.add_parser("component", help="One component")
@@ -490,6 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
     component.add_argument("ref")
     component.add_argument("--revision", help="commit or ref (default: HEAD)")
     component.add_argument("--json", action="store_true", help="print the raw JSON")
+    component.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
     component.set_defaults(handler=_design_component)
 
     net = design_commands.add_parser("net", help="One net")
@@ -497,18 +604,22 @@ def build_parser() -> argparse.ArgumentParser:
     net.add_argument("name")
     net.add_argument("--revision", help="commit or ref (default: HEAD)")
     net.add_argument("--json", action="store_true", help="print the raw JSON")
+    net.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
     net.set_defaults(handler=_design_net)
 
     events = commands.add_parser("events", help="The event log")
     events.add_argument("--after", type=int, default=0, help="start after this event id")
     events.add_argument("--follow", action="store_true", help="keep polling for new events")
     events.add_argument("--json", action="store_true", help="print the raw JSON")
+    events.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
+    events.add_argument("--limit", type=_positive, metavar="N", help="show at most N events (compact mode: a small page)")
     events.set_defaults(handler=_events)
 
     job = commands.add_parser("job", help="One job's status")
     job.add_argument("id")
     job.add_argument("--wait", action="store_true", help="poll until the job finishes")
     job.add_argument("--json", action="store_true", help="print the raw JSON")
+    job.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
     job.set_defaults(handler=_job)
 
     comment = commands.add_parser("comment", help="Review comments")
@@ -537,6 +648,9 @@ def build_parser() -> argparse.ArgumentParser:
     comment_list = comment_commands.add_parser("list", help="List a project's comment threads")
     comment_list.add_argument("project")
     comment_list.add_argument("--json", action="store_true", help="print the raw JSON")
+    comment_list.add_argument("--compact", action="store_true", help="print compact text for agents (or set PRISM_OUTPUT=compact)")
+    comment_list.add_argument("--limit", type=_positive, metavar="N", help="show at most N comments (compact mode: a small page)")
+    comment_list.add_argument("--cursor", metavar="C", help="the page after this cursor (printed by a cut listing)")
     comment_list.set_defaults(handler=_comment_list)
 
     sync = commands.add_parser("sync", help="Sync a project with its remote")

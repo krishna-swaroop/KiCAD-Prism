@@ -19,7 +19,9 @@ Run this file directly for a tiny receiver:
     PRISM_WEBHOOK_SECRET=whsec_... python verify_prism_webhook.py
 
 It listens on ``127.0.0.1:8080`` (``PRISM_WEBHOOK_PORT`` overrides the port),
-prints each accepted event, and answers 400 for an invalid delivery.
+prints each accepted event in compact text (``prism.compact.render``, when the
+``kicad-prism`` package is installed; compact JSON otherwise), and answers 400
+for an invalid delivery.
 """
 
 from __future__ import annotations
@@ -114,6 +116,16 @@ def verify(
     raise ValueError("webhook-signature does not match")
 
 
+def _describe(event: dict[str, Any]) -> str:
+    """The event as compact text for a log or an agent; a program reading it should keep the JSON."""
+
+    try:
+        from prism import compact
+    except ImportError:  # the verifier itself needs nothing but the standard library
+        return json.dumps(event, sort_keys=True, separators=(",", ":"))
+    return compact.render("data", event)
+
+
 class _Receiver(BaseHTTPRequestHandler):
     secret: str = ""
 
@@ -128,7 +140,7 @@ class _Receiver(BaseHTTPRequestHandler):
         except ValueError as error:
             self._reply(400, {"error": str(error)})
             return
-        print(json.dumps(event, indent=2, sort_keys=True), flush=True)
+        print(_describe(event), flush=True)
         self._reply(200, {"received": True})
 
     def _reply(self, status: int, document: dict[str, Any]) -> None:

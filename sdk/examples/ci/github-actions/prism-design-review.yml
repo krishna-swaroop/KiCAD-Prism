@@ -68,6 +68,15 @@ jobs:
           prism bom "$PRISM_PROJECT" --revision "$HEAD_SHA"
           --csv > bom.csv
 
+      - name: Print the head BOM in the log
+        # --json and --csv are for programs (the artifacts below); --compact is the short text
+        # for a log or an agent: the first page of lines, and the command that continues it.
+        env:
+          PRISM_URL: ${{ vars.PRISM_URL }}
+          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: prism bom "$PRISM_PROJECT" --revision "$HEAD_SHA" --compact
+
       - name: Upload the review artifacts
         uses: actions/upload-artifact@v4
         with:
