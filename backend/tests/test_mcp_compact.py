@@ -68,6 +68,13 @@ class OutputTests(unittest.TestCase):
         out = compact.Output().scalars({"a": 1, "b": None, "c": "", "d": [], "e": False, "f": True, "g": 0})
         self.assertEqual(out.render(), "a: 1\nf: 1\ng: 0")
 
+    def test_a_column_empty_in_every_printed_row_is_not_printed(self) -> None:
+        rows = [[1, "a", None, ""], [2, "b", None, ""], [3, "c", "late", ""]]
+        whole = parse(compact.Output().table("rows", ["id", "name", "note", "gone"], rows).render())
+        self.assertEqual(whole.tables["rows"].header, ["id", "name", "note"])
+        cut = compact.Output().table("rows", ["id", "name", "note"], rows, limit=2)  # the row with a note is not printed
+        self.assertEqual(parse(cut.render()).tables["rows"].header, ["id", "name"])
+
     def test_a_table_has_one_header_and_says_when_it_was_cut(self) -> None:
         out = compact.Output().table("rows", ["id", "name"], [[index, f"n{index}"] for index in range(100)])
         text = out.render(budget=300)
@@ -172,6 +179,21 @@ class ToolHandleTests(unittest.TestCase):
         self.assertEqual((parsed.tables["bom"].shown, parsed.tables["bom"].total), (1, 40))
         self.assertEqual(parsed.tables["bom"].dicts(), [{"qty": "2", "refs": "C1,C2", "Value": "1uF"}])
         self.assertEqual(parsed.more, "get_bom(cursor=abc)")
+
+    def test_bom_flags_are_columns_of_1_and_0_only_where_lines_differ(self) -> None:
+        def line(ref: str, **fields: str) -> dict:
+            return {"key": ref, "quantity": 1, "references": [ref], "fields": {"Value": "v", **fields}}
+
+        body = {"commit": COMMIT, "columns": ["Value", "DNP", "In BOM"], "totalLines": 3}
+        mixed = parse(shaped("get_bom", {**body, "lines": [line("R1", DNP="No", **{"In BOM": "Yes"}), line("R2", DNP="Yes", **{"In BOM": "Yes"}), line("TP1", DNP="No", **{"In BOM": "No"})]}, project_id="p"))
+        self.assertEqual(mixed.tables["bom"].header, ["qty", "refs", "dnp", "bom", "Value"])
+        self.assertEqual([row["dnp"] + row["bom"] for row in mixed.tables["bom"].dicts()], ["01", "11", "00"])
+        usual = parse(shaped("get_bom", {**body, "lines": [line("R1", DNP="No", **{"In BOM": "Yes"}), line("R2", **{"In BOM": "Yes"})]}, project_id="p"))
+        self.assertEqual(usual.tables["bom"].header, ["qty", "refs", "Value"])
+        self.assertNotIn("dnp", usual.scalars)
+        unusual = parse(shaped("get_bom", {**body, "lines": [line("R1", DNP="Yes"), line("R2", DNP="Yes")]}, project_id="p"))
+        self.assertEqual(unusual.scalars["dnp"], "1")
+        self.assertEqual(unusual.tables["bom"].header, ["qty", "refs", "Value"])
 
     def test_a_duplicated_reference_carries_its_id(self) -> None:
         text = shaped(

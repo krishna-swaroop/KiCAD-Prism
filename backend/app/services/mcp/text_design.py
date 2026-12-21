@@ -201,24 +201,28 @@ def _nets(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
 compact.renders("get_nets", _nets)
 
 
+#: BOM fields that are yes/no flags: ``{field: (column, default)}``; a column prints ``1``/``0``.
+_BOM_FLAGS = {"DNP": ("dnp", "0"), "In BOM": ("bom", "1")}
+_YES_NO = {"yes": "1", "true": "1", "1": "1", "no": "0", "false": "0", "0": "0"}
+
+
 def _bom_columns(lines: list[dict[str, Any]], declared: list[str]) -> list[str]:
     """The fields worth a column: in the project's column order, with a value somewhere, no bookkeeping."""
 
     present: dict[str, set[str]] = {}
     for line in lines:
         for name, value in (line.get("fields") or {}).items():
-            if not compact.empty(value) and not _bookkeeping(name, bom=True) and name not in {"Qty", "exclude_from_bom"}:
+            if not compact.empty(value) and not _bookkeeping(name, bom=True) and name not in {"Qty", "exclude_from_bom", *_BOM_FLAGS}:
                 present.setdefault(name, set()).add(str(value))
     ordered = [name for name in declared if name in present] + [name for name in present if name not in declared]
-    columns = []
-    for name in ordered:
-        values = present[name]
-        if name == "DNP" and values <= {"No"}:
-            continue  # nothing is DNP
-        if name == "In BOM" and values <= {"Yes"}:
-            continue
-        columns.append(name)
-    return columns
+    return ordered
+
+
+def _bom_flag(line: dict[str, Any], name: str) -> str:
+    """``1`` or ``0``: the line's yes/no field, and the usual value where it has none."""
+
+    value = (line.get("fields") or {}).get(name)
+    return _YES_NO.get(str(value).strip().lower(), _BOM_FLAGS[name][1]) if value is not None else _BOM_FLAGS[name][1]
 
 
 def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
@@ -227,12 +231,20 @@ def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     out.scalar("link", structured.get("link"))
     lines = [line for line in structured.get("lines") or [] if isinstance(line, dict)]
     columns = _bom_columns(lines, [str(name) for name in structured.get("columns") or []])
+    flags: list[str] = []  # the yes/no fields that differ between lines: a column of 1/0 each
+    for name, (label, default) in _BOM_FLAGS.items():
+        values = {_bom_flag(line, name) for line in lines}
+        if len(values) > 1:
+            flags.append(name)
+        elif values and values != {default}:
+            out.scalar(label, values.pop())  # every line the same, and not the usual: said once
     rows = [
         [line.get("quantity"), items(line.get("references") or [], cap=BOM_REFS_SHOWN)]
+        + [_bom_flag(line, name) for name in flags]
         + [cell((line.get("fields") or {}).get(name)) for name in columns]
         for line in lines
     ]
-    out.table("bom", ["qty", "refs", *columns], rows, total=structured.get("totalLines"))
+    out.table("bom", ["qty", "refs", *[_BOM_FLAGS[name][0] for name in flags], *columns], rows, total=structured.get("totalLines"))
     cursor = structured.get("nextCursor")
     page = arguments.get("cursor")
 

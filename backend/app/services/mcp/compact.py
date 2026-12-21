@@ -176,6 +176,18 @@ class Table:
     def row_bytes(self, row: Sequence[str]) -> int:
         return len("|".join(row).encode("utf-8")) + 1
 
+    def prune(self, count: int) -> None:
+        """Drop each column that is empty in the first ``count`` rows (a table of raw lines has no columns)."""
+
+        if not self.header or not count:
+            return
+        printed = self.rows[:count]
+        keep = [index for index in range(len(self.header)) if any(row[index] for row in printed)]
+        if len(keep) in {0, len(self.header)}:
+            return
+        self.header = [self.header[index] for index in keep]
+        self.rows = [[row[index] for index in keep] for row in self.rows]
+
     @property
     def header_bytes(self) -> int:
         return len("|".join(self.header).encode("utf-8")) + 1 if self.header else 0
@@ -236,8 +248,11 @@ class Output:
         """The text: every table cut to its share of ``budget`` bytes, then at most one ``more:`` line."""
 
         tables = [block for block in self.blocks if isinstance(block, Table)]
+        for table in tables:  # a column empty on the whole page costs nothing, so the rows share its bytes
+            table.prune(len(table.rows))
         for table, rows in zip(tables, _shares(tables, budget)):
             table.shown = rows
+            table.prune(rows)  # and one empty only where the cut falls is gone from the header too
         self.cut = {}
         lines: list[str] = []
         for block in self.blocks:
