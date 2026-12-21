@@ -8,6 +8,8 @@ pub struct ValidationError {
     pub code: &'static str,
     pub path: String,
     pub message: &'static str,
+    /// The offending value, when naming it helps find the source record.
+    pub detail: Option<String>,
 }
 
 impl fmt::Display for ValidationError {
@@ -16,7 +18,11 @@ impl fmt::Display for ValidationError {
             formatter,
             "{} at {}: {}",
             self.code, self.path, self.message
-        )
+        )?;
+        match &self.detail {
+            Some(detail) => write!(formatter, " ({detail})"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -31,5 +37,19 @@ pub(crate) fn validation_error(
         code,
         path: path.into(),
         message,
+        detail: None,
+    }
+}
+
+/// [`validation_error`] that also names the offending value.
+pub(crate) fn validation_error_detail(
+    code: &'static str,
+    path: impl Into<String>,
+    message: &'static str,
+    detail: String,
+) -> ValidationError {
+    ValidationError {
+        detail: Some(detail),
+        ..validation_error(code, path, message)
     }
 }

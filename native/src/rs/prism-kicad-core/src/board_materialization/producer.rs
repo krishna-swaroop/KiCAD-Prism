@@ -24,7 +24,7 @@ use super::technical::{
     FootprintTextFacts, PlacedGraphic, SourceGraphics, TECHNICAL_LAYERS, TechnicalBoard,
     TextContext, document_graphics, emit_copper_text, technical_graphics,
 };
-use super::zone_ids::ZoneIds;
+use super::zone_ids::{ZoneIds, unique_pad_footprint_uuids};
 use super::{MaterializationError, error};
 use crate::board_plotter_ir::BoardPlotDocument;
 use crate::board_plotter_ir::FlashInputs;
@@ -197,7 +197,8 @@ fn load<'v>(
         },
     );
     emitter.diagnostics.extend(zone_warnings);
-    let (footprints, pads, segments, arcs, vias) = families?;
+    let (mut footprints, mut pads, segments, arcs, vias) = families?;
+    unique_pad_footprint_uuids(&mut footprints, &mut pads);
     Ok(Sources {
         footprints,
         pads,
