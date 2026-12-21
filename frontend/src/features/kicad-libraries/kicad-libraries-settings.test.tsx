@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -216,10 +216,60 @@ it("adds a library once its repository answers, following a branch by default", 
     fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "https://example.org/lsf.git" } });
     const trigger = screen.getByRole("combobox", { name: "Tag or branch" }) as HTMLButtonElement;
     await waitFor(() => expect(trigger.disabled).toBe(false), LOADED);
+    expect(trigger.textContent).toBe("main");
     fireEvent.click(screen.getByRole("button", { name: "Add library" }));
     await waitFor(() => expect(mocks.createLibrary).toHaveBeenCalledTimes(1));
     expect(mocks.createLibrary.mock.calls[0][0]).toMatchObject({
         name: "lsf", variables: ["LSF_KICAD_LIB"], git: "https://example.org/lsf.git", ref: "main",
         updatePolicy: "follow", checkIntervalSeconds: 86400,
     });
+});
+
+it("picks a tag by filtering a long list, and keeps its place while the page re-reads the libraries", async () => {
+    const tags = Array.from({ length: 300 }, (_, index) => `10.0.${300 - index}`);
+    mocks.checkRemote.mockResolvedValue({ ...REFS, tags });
+    list([]);
+    mocks.createLibrary.mockResolvedValue(lsf);
+    // Only the page's 3 s poll is under test's control; the repository is read after a real pause in typing.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+        mount();
+        fireEvent.click(await screen.findByRole("button", { name: "Add library" }));
+        fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "packages3d" } });
+        fireEvent.change(screen.getByLabelText("Path variables"), { target: { value: "KICAD_3D" } });
+        fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "https://example.org/packages3d.git" } });
+        const trigger = screen.getByRole("combobox", { name: "Tag or branch" }) as HTMLButtonElement;
+        await waitFor(() => expect(trigger.disabled).toBe(false), LOADED);
+
+        fireEvent.click(trigger);
+        const listbox = await screen.findByRole("listbox");
+        listbox.scrollTop = 3200;
+        fireEvent.scroll(listbox);
+        // The list follows the scroll on the next frame, which this clock drives.
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        expect(within(listbox).queryByRole("option", { name: "main (default)" })).toBeNull();
+        const shown = within(listbox).getAllByRole("option").map((option) => option.textContent);
+
+        // A library downloading elsewhere changes the list on each poll, which re-renders the form.
+        for (const progress of [20, 40, 60]) {
+            list([{ ...lsf, state: "fetching", ready: false, progress }]);
+            await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+        }
+        expect(mocks.listLibraries.mock.calls.length).toBeGreaterThan(3);
+
+        expect(screen.getByRole("listbox")).toBe(listbox);
+        expect(listbox.scrollTop).toBe(3200);
+        expect(within(listbox).getAllByRole("option").map((option) => option.textContent)).toEqual(shown);
+
+        fireEvent.change(screen.getByRole("combobox", { name: "Filter branches and tags" }), { target: { value: "10.0.250" } });
+        fireEvent.click(screen.getByRole("option", { name: "10.0.250" }));
+        expect(screen.queryByRole("listbox")).toBeNull();
+        expect(trigger.textContent).toBe("10.0.250");
+        // A tag is pinned unless the choice says otherwise.
+        fireEvent.click(screen.getByRole("button", { name: "Add library" }));
+        await waitFor(() => expect(mocks.createLibrary).toHaveBeenCalledTimes(1));
+        expect(mocks.createLibrary.mock.calls[0][0]).toMatchObject({ ref: "10.0.250", updatePolicy: "pinned" });
+    } finally {
+        vi.useRealTimers();
+    }
 });
