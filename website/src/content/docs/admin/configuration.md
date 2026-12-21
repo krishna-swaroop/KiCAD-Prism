@@ -473,6 +473,9 @@ The general worker builds bundles in three stages: parse, board and models.
 | `PRISM_DESIGN_BUNDLE_CACHE_MAX_BYTES` | `4294967296` (4 GiB) | Cap on unpacked files across all projects. Least recently used go first. `0` turns the cap off. |
 | `PRISM_DESIGN_BUNDLE_CACHE_PROJECT_MAX_BYTES` | `1073741824` (1 GiB) | The same cap per project. |
 | `PRISM_DESIGN_BUNDLE_CACHE_GRACE_SECONDS` | `3600` | Unpacked files touched more recently than this are never removed. |
+| `PRISM_LAYOUT_QUERY_CONCURRENCY` | `4` | Layout review queries one backend process runs at once. More wait. |
+| `PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS` | `30` | Time limit of one layout review query. |
+| `PRISM_LAYOUT_CACHE_MAX_BYTES` | `536870912` (512 MiB) | Cap on kept layout review answers, in `<KICAD_PROJECTS_ROOT>/.kicad-prism/layout-cache`. Least recently used go first. `0` keeps none. |
 | `PRISM_DESIGN_BUNDLE_ROOT` | `<KICAD_PROJECTS_ROOT>/.kicad-prism/bundles` | Bundle store. |
 | `PRISM_DESIGN_BUNDLE_CLI_PATH` | empty | The `prism-kicad` binary. Empty uses `PATH`. |
 | `PRISM_DESIGN_BUNDLE_SCHEMA_DIR` | empty | Bundle schema directory. Empty uses the one shipped with Prism. |

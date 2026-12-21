@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any, Iterator
 from unittest import mock
 
+from support import layout_answers
 from support.mcp_budget import BodyFaker, Case, FakeRequest
 
 REPO = Path(__file__).resolve().parents[3]
@@ -131,6 +132,24 @@ def design_cases() -> list[Case]:
         Case("get_neighborhood", "worst", {**base, "reference": worst_part, "depth": 2}, live=_live("rs-cynthion")),
         Case("get_bom", "typical", {**base}, live=_live("rs-usb-pd")),
         Case("get_bom", "worst", {**base, "limit": 1000}, live=_live("rs-cynthion")),
+    ]
+
+
+#: The recorded answer behind each case of a layout tool; the rest of them are in ``test_mcp_layout``.
+LAYOUT = {
+    "layout_digest": ("digest", "digest-large"),
+    "measure_layout": ("near", "near-large"),
+    "trace_route": ("trace", "trace-large"),
+    "inspect_planes": ("plane", "plane-large"),
+    "render_copper": ("picture-connected", "picture-large"),
+}
+
+
+def layout_cases() -> list[Case]:
+    return [
+        Case(tool, label, {"project_id": PROJECT, "revision": COMMIT, **layout_answers.CASES[name][2]}, live=layout_answers.live(name))
+        for tool, names in LAYOUT.items()
+        for label, name in zip(("typical", "worst"), names)
     ]
 
 
@@ -448,4 +467,4 @@ def other_cases() -> list[Case]:
 
 
 def all_cases() -> list[Case]:
-    return design_cases() + other_cases()
+    return design_cases() + layout_cases() + other_cases()

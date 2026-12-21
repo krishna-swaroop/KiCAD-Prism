@@ -8,6 +8,7 @@ map, WP-K).
 - `PRISM_DESIGN_BUNDLE_*`: the `design_bundle` job, its resource slot, the
   per-stage limits it passes to `prism-kicad` (cli-spec.md §7), the store and
   its retention, and the paced backfill.
+- `PRISM_LAYOUT_*`: the layout review queries over a stored bundle.
 - `PRISM_KICAD_PYTHON`, `PRISM_ZONE_REFILL_TIMEOUT_SECONDS`: KiCad's Python
   for the zone refill and the board upgrade (cli-spec.md §9.2, §9.4).
 """
@@ -179,6 +180,24 @@ class DesignBundleSettings(BaseSettings):
         description=(
             "How many stored bundles a new revision is checked against with prism-kicad bundle reuse "
             "before it is built. 0 disables reuse."
+        ),
+    )
+
+    # ===========================================
+    # Layout review queries (cli-spec.md §5.11)
+    # ===========================================
+    PRISM_LAYOUT_QUERY_CONCURRENCY: int = Field(
+        default=4, ge=1, le=64, description="Layout review queries one backend process runs at once; more wait."
+    )
+    PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS: int = Field(
+        default=30, ge=1, le=600, description="How long one layout review query may run before it is stopped."
+    )
+    PRISM_LAYOUT_CACHE_MAX_BYTES: int = Field(
+        default=GIB // 2,
+        ge=0,
+        description=(
+            "Total bytes of kept layout review answers. Over the cap, the least recently used go first. "
+            "0 keeps none."
         ),
     )
 

@@ -367,14 +367,27 @@ def _part(graph: _Graph, key: str, reference: str, distance: int, *, start: bool
     return row
 
 
-def neighborhood(
-    index: dict[str, Any],
-    reference: str,
-    depth: int = 1,
-    exclude_power_nets: bool = True,
-    ranked: bool = False,
-) -> dict[str, Any]:
-    """The neighbourhood of ``reference`` within ``depth`` hops (``ReferenceNotFound`` if unknown)."""
+@dataclass
+class _Walk:
+    """The parts and nets within ``depth`` hops of ``start``, in full."""
+
+    graph: _Graph
+    record: dict[str, Any]
+    start: str
+    depth: int
+    #: Part keys with their hops from the start, and their references.
+    distance: dict[str, int]
+    names: dict[str, str]
+    #: Every net of the neighbourhood with more than one pin, nearest first.
+    table: dict[str, _Row]
+    #: Nets with one pin: the net and that pin.
+    single: list[tuple[_Net, dict[str, Any]]]
+    #: The start part's rails, with its pins on each.
+    power_connections: dict[str, tuple[_Net, list[dict[str, Any]]]]
+
+
+def _walk(index: dict[str, Any], reference: str, depth: int, exclude_power_nets: bool) -> _Walk:
+    """Walk outward from ``reference`` (``ReferenceNotFound`` if unknown)."""
 
     graph = _Graph(index)
     # The lookup ``get_component`` makes: ``REF[id]`` picks a component by id; a bare
@@ -428,24 +441,13 @@ def neighborhood(
                 net_hop[net.key] = hops
                 nets[net.key] = net
 
-    pin_cap = RANKED_PINS if ranked else MAX_PINS_PER_NET
-    outside_cap = RANKED_OUTSIDE if ranked else MAX_OUTSIDE_PARTS
     table: dict[str, _Row] = {}
-    floating: list[dict[str, Any]] = []
+    single: list[tuple[_Net, dict[str, Any]]] = []
     for key in sorted(nets, key=lambda k: (net_hop[k], design_index.natural_key(nets[k].name), k)):
         net = nets[key]
         members = graph.members(net)
         if len(members) == 1:
-            pin = _pin(graph, members[0])
-            floating.append(
-                {
-                    "reference": pin["reference"],
-                    "id": pin["id"],
-                    "pin": pin["pin"],
-                    "net": net.name,
-                    "_part": graph.key_of(members[0]),
-                }
-            )
+            single.append((net, members[0]))
             continue
         # The start part's own pins first, so a pin cut never drops the part asked about.
         inside = sorted(
@@ -458,6 +460,64 @@ def neighborhood(
         )
         outside = [m for m in members if graph.key_of(m) not in distance]
         table[key] = _Row(net, net_hop[key], members, inside, outside)
+    return _Walk(graph, record, start, depth, distance, names, table, single, power_connections)
+
+
+def connected_nets(
+    index: dict[str, Any], reference: str, depth: int = 1, include_power_nets: bool = False
+) -> dict[str, Any]:
+    """The nets and parts of ``reference``'s neighbourhood by name, not cut to any row cap.
+
+    The nets are those of ``neighborhood(ranked=True)`` in its priority order, its hub
+    rule included: ``netsLeftOut`` counts the nets that rule leaves out. The start
+    part's rails are never walked; ``include_power_nets`` adds them after the others,
+    else they are only named.
+    """
+
+    walk = _walk(index, reference, depth, True)
+    order, _cut = _rank_nets(walk.graph, walk.start, walk.distance, walk.table)
+    parts = sorted(
+        (key for key in walk.distance if key != walk.start),
+        key=lambda key: (walk.distance[key], design_index.natural_key(walk.names[key]), key),
+    )
+    rails = sorted((net.name for net, _pins in walk.power_connections.values()), key=design_index.natural_key)
+    return {
+        "reference": walk.names[walk.start],
+        "depth": walk.depth,
+        "nets": [walk.table[key].net.name for key in order] + (rails if include_power_nets else []),
+        "parts": [_label(walk.names[key], _id(walk.graph, key, walk.names[key])) for key in parts],
+        "powerNets": rails,
+        "netsLeftOut": len(walk.table) - len(order),
+    }
+
+
+def neighborhood(
+    index: dict[str, Any],
+    reference: str,
+    depth: int = 1,
+    exclude_power_nets: bool = True,
+    ranked: bool = False,
+) -> dict[str, Any]:
+    """The neighbourhood of ``reference`` within ``depth`` hops (``ReferenceNotFound`` if unknown)."""
+
+    walk = _walk(index, reference, depth, exclude_power_nets)
+    graph, record, start, depth = walk.graph, walk.record, walk.start, walk.depth
+    distance, names, table, power_connections = walk.distance, walk.names, walk.table, walk.power_connections
+    start_ref = names[start]
+    pin_cap = RANKED_PINS if ranked else MAX_PINS_PER_NET
+    outside_cap = RANKED_OUTSIDE if ranked else MAX_OUTSIDE_PARTS
+    floating: list[dict[str, Any]] = []
+    for net, member in walk.single:
+        pin = _pin(graph, member)
+        floating.append(
+            {
+                "reference": pin["reference"],
+                "id": pin["id"],
+                "pin": pin["pin"],
+                "net": net.name,
+                "_part": graph.key_of(member),
+            }
+        )
     floating.sort(
         key=lambda f: (
             f["_part"] != start,

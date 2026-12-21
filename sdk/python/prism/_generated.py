@@ -3628,6 +3628,617 @@ class LatencyTotals(TypedDict, total=True):
     status5xx: int
 
 
+class LayoutAdjacentLayer(TypedDict, total=False):
+    dielectric_mm: float | None
+    eps_r: float | None
+    layer: str
+
+
+class LayoutArea(TypedDict, total=True):
+    nets: list[LayoutNetArea]
+    op: str
+
+
+class LayoutAreaRequest(TypedDict, total=False):
+    layers: str | list[str] | None
+    net: str
+    op: str
+
+
+class LayoutAround(TypedDict, total=False):
+    component: str | None
+    listed: bool | None
+    net: str | None
+    pad: str | None
+    point: list[float] | None
+
+
+class LayoutAt(TypedDict, total=True):
+    copper: list[LayoutPiece]
+    holes: list[LayoutHole]
+    op: str
+    point: list[float]
+
+
+class LayoutAtRequest(TypedDict, total=False):
+    layers: str | list[str] | None
+    op: str
+    point: list[float]
+
+
+class LayoutBoardSize(TypedDict, total=False):
+    area_mm2: float
+    bbox_mm: LayoutRect
+    copper_to_copper_thickness_mm: float | None
+
+
+class LayoutBridgingPart(TypedDict, total=True):
+    at: list[float]
+    distance_mm: float
+    ref: str
+    value: str
+
+
+class LayoutConnected(TypedDict, total=False):
+    """What ``connectedTo`` resolved to."""
+    depth: int | None
+    net: str | None
+    nets: list[str]
+    netsLeftOut: int
+    onBoard: bool | None
+    parts: list[str]
+    powerNets: list[str]
+    reference: str | None
+
+
+class LayoutConnectedTo(TypedDict, total=False):
+    """Draw what a part or a net connects to in the schematic, by the walks of the design queries."""
+    component: str | None
+    depth: int | None
+    includePowerNets: bool
+    net: str | None
+
+
+class LayoutCopperLayer(TypedDict, total=False):
+    above: LayoutAdjacentLayer | None
+    below: LayoutAdjacentLayer | None
+    copper_coverage_estimate: float | None
+    layer: str
+    primitives: dict[str, int]
+    slice: str
+    thickness_mm: float | None
+
+
+class LayoutCoupling(TypedDict, total=True):
+    op: str
+    runs: list[LayoutCouplingRun]
+    runs_omitted: int
+
+
+class LayoutCouplingRequest(TypedDict, total=False):
+    against: list[str] | None
+    broadside: bool | None
+    gapBelow: float | str | None
+    limit: int | None
+    minOverlap: float | None
+    nets: list[str]
+    op: str
+
+
+class LayoutCouplingRun(TypedDict, total=False):
+    aggressor: str
+    aggressor_layer: str
+    dielectric_mm: float | None
+    diff_pair: bool
+    layer: str
+    min_gap_mm: float | None
+    net: str
+    overlap_mm: float
+    relation: str
+    witness: LayoutWitness
+
+
+class LayoutDelayInput(TypedDict, total=False):
+    inputs: dict[str, Any]
+    ps_per_mm: float | None
+    source: str
+    via_ps: float | None
+
+
+class LayoutDiffPair(TypedDict, total=False):
+    base: str
+    negative: str
+    negative_mm: float | None
+    positive: str
+    positive_mm: float | None
+
+
+class LayoutDigest(TypedDict, total=False):
+    board: LayoutBoardSize
+    components: LayoutParts
+    design_key: str | None
+    diff_pairs: list[LayoutDiffPair]
+    nets: LayoutNets
+    stackup: LayoutStackup
+    vias: int
+
+
+class LayoutDigestOut(TypedDict, total=True):
+    digest: LayoutDigest
+    revision: DesignRevisionOut
+
+
+class LayoutDigestRequest(TypedDict, total=False):
+    limit: int | None
+
+
+class LayoutDistance(TypedDict, total=False):
+    a: str
+    b: str
+    binding_a: LayoutPiece | None
+    binding_b: LayoutPiece | None
+    distance_mm: float | None
+    layer_a: str | None
+    layer_b: str | None
+    layers: str
+    mark: LayoutMark | None
+    note: str | None
+    op: str
+    point_a: list[float] | None
+    point_b: list[float] | None
+
+
+class LayoutDistanceRequest(TypedDict, total=False):
+    a: LayoutTarget
+    b: LayoutTarget
+    layers: str | None
+    op: str
+
+
+class LayoutEdgeProximity(TypedDict, total=True):
+    distance_mm: float
+    layer: str
+    net: str
+    overhangs: bool
+    reference_layer: str
+    witness: LayoutWitness
+
+
+class LayoutFade(TypedDict, total=False):
+    layersBelowTop: float | None
+    others: float | None
+
+
+class LayoutGeometryOut(TypedDict, total=True):
+    geometry: LayoutNear | LayoutDistance | LayoutAt | LayoutVias | LayoutNearest | LayoutArea | LayoutCoupling
+    revision: DesignRevisionOut
+
+
+class LayoutHole(TypedDict, total=True):
+    at: list[float]
+    drill_mm: float
+    kind: str
+    net: str
+    op_index: int
+    plated: bool
+    span: list[str]
+
+
+class LayoutIsland(TypedDict, total=True):
+    kinds: list[str]
+    layers: list[str]
+    pads: list[str]
+    region_mm: LayoutRect
+
+
+class LayoutLabelRow(TypedDict, total=False):
+    label: str
+    net: str
+    pin_name: str | None
+    placement: str
+    x_mm: float
+    y_mm: float
+
+
+class LayoutLabels(TypedDict, total=False):
+    pads: str | None
+    parts: str | None
+
+
+class LayoutLegendRow(TypedDict, total=False):
+    color: str
+    layers: list[str]
+    net: str | None
+    role: str | None
+
+
+class LayoutMark(TypedDict, total=True):
+    label: str
+    segment: list[list[float]]
+
+
+class LayoutNear(TypedDict, total=False):
+    around: str
+    components: list[LayoutNearPart] | None
+    components_omitted: int | None
+    nets: list[LayoutNearNet] | None
+    nets_omitted: int | None
+    op: str
+    pads: list[LayoutPlacedPiece] | None
+    pads_omitted: int | None
+    radius_mm: float
+    vias: list[LayoutPlacedPiece] | None
+    vias_omitted: int | None
+
+
+class LayoutNearNet(TypedDict, total=True):
+    distance_mm: float
+    nearest: LayoutPiece
+    net: str
+    role: str
+
+
+class LayoutNearPart(TypedDict, total=True):
+    at: list[float]
+    distance_mm: float
+    dnp: bool
+    ref: str
+    side: str
+    value: str
+
+
+class LayoutNearRequest(TypedDict, total=False):
+    around: LayoutTarget
+    kinds: list[str] | None
+    layers: str | list[str] | None
+    limit: int | None
+    op: str
+    radius: float
+
+
+class LayoutNearest(TypedDict, total=True):
+    metric: str
+    op: str
+    pins: list[dict[str, Any]]
+
+
+class LayoutNearestPiece(TypedDict, total=False):
+    barrel_mm: float | None
+    distance_mm: float | None
+    kind: str
+    layer: str
+    length_mm: float | None
+    net: str
+    op_index: int
+    pad: str | None
+    pin_name: str | None
+    points: list[list[float]] | None
+    pour_span_mm: float | None
+    ref: str | None
+    viaPour: bool | None
+    via_count: int | None
+
+
+class LayoutNearestTo(TypedDict, total=False):
+    netOf: str | None
+    refPattern: str | None
+
+
+class LayoutNeck(TypedDict, total=True):
+    segment: list[list[float]]
+    width_mm: float
+
+
+class LayoutNetArea(TypedDict, total=True):
+    net: str
+    per_layer_mm2: dict[str, float]
+    total_mm2: float
+
+
+class LayoutNetSummary(TypedDict, total=True):
+    net: str
+    pads: int
+    routed_layers: list[str]
+    vias: int
+    zone_fills: int
+
+
+class LayoutNets(TypedDict, total=True):
+    count: int
+    ground: list[LayoutNetSummary]
+    power: list[LayoutNetSummary]
+    power_omitted: int
+    role_rule: str
+    routed: int
+    top_signal_fanout: list[LayoutNetSummary]
+
+
+class LayoutPadVoids(TypedDict, total=True):
+    at: list[float]
+    coverage: float
+    layer: str
+    net: str
+    pad: str
+    pad_layer: str
+    voids: list[LayoutVoid]
+
+
+class LayoutPart(TypedDict, total=True):
+    at: list[float]
+    dnp: bool
+    pins: int
+    ref: str
+    side: str
+    value: str
+
+
+class LayoutParts(TypedDict, total=True):
+    back: int
+    count: int
+    densest: list[LayoutPart]
+    dnp: int
+    front: int
+
+
+class LayoutPicture(TypedDict, total=False):
+    connected: LayoutConnected | None
+    height_px: int
+    labels: list[LayoutLabelRow]
+    layers: list[str]
+    legend: list[LayoutLegendRow]
+    nets_without_copper: list[str]
+    png: str | None
+    region_mm: LayoutRect
+    scale_mm_per_px: float
+    svg: str | None
+    width_px: int
+
+
+class LayoutPictureOut(TypedDict, total=True):
+    picture: LayoutPicture
+    revision: DesignRevisionOut
+
+
+class LayoutPiece(TypedDict, total=False):
+    """One piece of copper; ``op_index`` tells it from any other of the board."""
+    kind: str
+    layer: str
+    net: str
+    op_index: int
+    pad: str | None
+    pin_name: str | None
+    ref: str | None
+
+
+class LayoutPlacedPiece(TypedDict, total=False):
+    at: list[float]
+    distance_mm: float
+    kind: str
+    layer: str
+    net: str
+    op_index: int
+    pad: str | None
+    pin_name: str | None
+    ref: str | None
+
+
+class LayoutPlaneVoids(TypedDict, total=False):
+    layers: list[LayoutRegionVoids] | None
+    pads: list[LayoutPadVoids] | None
+    pads_omitted: int | None
+    reference: list[str]
+    region_mm: LayoutRect | None
+
+
+class LayoutPlaneVoidsOut(TypedDict, total=True):
+    revision: DesignRevisionOut
+    voids: LayoutPlaneVoids
+
+
+class LayoutPlaneVoidsRequest(TypedDict, total=False):
+    layers: str | list[str] | None
+    limit: int | None
+    reference: LayoutReference
+    region: LayoutRectangle | None
+    under: LayoutUnder | None
+
+
+class LayoutRect(TypedDict, total=True):
+    height: float
+    width: float
+    x: float
+    y: float
+
+
+class LayoutRectangle(TypedDict, total=True):
+    height: float
+    width: float
+    x: float
+    y: float
+
+
+class LayoutReference(TypedDict, total=True):
+    nets: list[str]
+
+
+class LayoutReferenceLayer(TypedDict, total=False):
+    copper_net: str | None
+    layer: str
+
+
+class LayoutReferencePlane(TypedDict, total=False):
+    edgeProximity: list[LayoutEdgeProximity] | None
+    edgeProximity_omitted: int | None
+    guard_mm: float
+    layerChanges: list[dict[str, Any]] | None
+    layerChanges_omitted: int | None
+    min_length_mm: float
+    nets: list[str]
+    reference: list[str]
+    sides: str
+    splits: list[LayoutSplit] | None
+    splits_omitted: int | None
+    uncovered: list[LayoutUncovered] | None
+    uncovered_omitted: int | None
+
+
+class LayoutReferencePlaneOut(TypedDict, total=True):
+    plane: LayoutReferencePlane
+    revision: DesignRevisionOut
+
+
+class LayoutReferencePlaneRequest(TypedDict, total=False):
+    guard: float | None
+    limit: int | None
+    minLength: float | None
+    nets: list[str]
+    reference: LayoutReference
+    report: list[str] | None
+    sides: str | None
+
+
+class LayoutRegionVoids(TypedDict, total=False):
+    area_mm2: float
+    largest_void: LayoutVoid | None
+    layer: str
+    narrowest_neck: LayoutNeck | None
+    open_fraction: float | None
+    void_count: int
+
+
+class LayoutRenderRequest(TypedDict, total=False):
+    colorBy: str | None
+    connectedTo: LayoutConnectedTo | None
+    fade: LayoutFade | None
+    format: str
+    labels: LayoutLabels | None
+    layers: str | list[str] | None
+    longSide: int | None
+    marks: list[dict[str, Any]] | None
+    nets: LayoutShownNets | None
+    region: str | LayoutWindow | None
+    theme: str | None
+    width: int | None
+    zones: str | None
+
+
+class LayoutRouteMetrics(TypedDict, total=True):
+    route_length_mm: float
+    via_count: int
+
+
+class LayoutRouteTopology(TypedDict, total=True):
+    nets: list[dict[str, Any]]
+
+
+class LayoutRouteTopologyOut(TypedDict, total=True):
+    revision: DesignRevisionOut
+    topology: LayoutRouteTopology
+
+
+class LayoutShownNets(TypedDict, total=False):
+    exact: list[str] | None
+    list: list[str] | None
+    show: str | None
+
+
+class LayoutSideReference(TypedDict, total=True):
+    layer: str
+    net: str
+
+
+class LayoutSplit(TypedDict, total=True):
+    at: list[float]
+    between: list[str]
+    gap_mm: float
+    layer: str
+    net: str
+    reference_layer: str
+
+
+class LayoutStackup(TypedDict, total=True):
+    copper_layers: list[LayoutCopperLayer]
+    source: str
+
+
+class LayoutStitchingVia(TypedDict, total=True):
+    at: list[float]
+    distance_mm: float
+    kind: str
+    op_index: int
+
+
+class LayoutTarget(TypedDict, total=False):
+    """One of a part (with a pin, or a pattern of pin names), a pad ``REF.PIN``, a net or a point."""
+    component: str | None
+    net: str | None
+    pad: str | None
+    pin: str | None
+    pinName: str | None
+    point: list[float] | None
+
+
+class LayoutUncovered(TypedDict, total=False):
+    at_own_hole: bool
+    edge_only: bool
+    end: list[float] | None
+    intervals: list[list[list[float]]]
+    layer: str
+    length_mm: float
+    net: str
+    reference_layers: list[LayoutReferenceLayer]
+    region_mm: LayoutRect
+    start: list[float] | None
+
+
+class LayoutUnder(TypedDict, total=True):
+    components: list[str]
+
+
+class LayoutUnrouted(TypedDict, total=True):
+    pad: str
+    reason: str
+
+
+class LayoutViaNet(TypedDict, total=True):
+    at: list[list[float]]
+    count: int
+    net: str
+    role: str
+    size_drill_mm: dict[str, int]
+    spans: dict[str, int]
+
+
+class LayoutVias(TypedDict, total=True):
+    nets: list[LayoutViaNet]
+    op: str
+    total: int
+
+
+class LayoutViasRequest(TypedDict, total=False):
+    around: LayoutTarget | None
+    limit: int | None
+    op: str
+    radius: float | None
+    region: list[float] | None
+
+
+class LayoutVoid(TypedDict, total=True):
+    area_mm2: float
+    bbox: LayoutRect
+
+
+class LayoutWindow(TypedDict, total=False):
+    """A box, or a margin around something."""
+    around: LayoutAround | None
+    box: list[float] | None
+    margin: float | None
+
+
+class LayoutWitness(TypedDict, total=True):
+    segment: list[list[float]]
+
+
 class LeadTimeBucket(TypedDict, total=True):
     bucket: str
     parts: int
@@ -10458,6 +11069,66 @@ class GeneratedClient:
             "PUT",
             "/api/v1/supply/tracking/projects/{project_id}/build",
             path_params={"project_id": project_id},
+            body=body,
+        )
+
+    def layout_digest(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutDigestOut:
+        """The board in numbers: size, stackup, dense parts, rails and differential pairs"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/digest",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
+            body=body,
+        )
+
+    def layout_geometry(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutGeometryOut:
+        """Measure copper: what is near, distances, vias, nearest parts, area, parallel runs"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/geometry",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
+            body=body,
+        )
+
+    def layout_plane_voids(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutPlaneVoidsOut:
+        """Openings in reference copper under parts or in a region"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/plane-voids",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
+            body=body,
+        )
+
+    def layout_reference_plane(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutReferencePlaneOut:
+        """Where routes run without a reference plane, cross its splits or change it"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/reference-plane",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
+            body=body,
+        )
+
+    def layout_render_copper(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutPictureOut:
+        """Draw the board's copper as an SVG or a PNG"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/render-copper",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
+            body=body,
+        )
+
+    def layout_route_topology(self, project_id: str, *, revision: str | None = None, body: dict[str, Any] | None = None) -> LayoutRouteTopologyOut:
+        """Follow nets along their copper: paths, stubs, islands and unrouted pads"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/layout/route-topology",
+            path_params={"project_id": project_id},
+            query={"revision": revision},
             body=body,
         )
 

@@ -326,7 +326,7 @@ pub fn bench_with_twin_vias() -> Board {
 }
 
 /// The name the net `LONE` has on [`bench_with_odd_name`].
-pub const ODD_NAME: &str = "/A+ [0] {x}(y)*";
+pub const ODD_NAME: &str = "/A+ [0] {x}(y{slash}z)*";
 
 /// The board whose net `LONE` has a name full of pattern characters.
 pub fn bench_with_odd_name() -> Board {

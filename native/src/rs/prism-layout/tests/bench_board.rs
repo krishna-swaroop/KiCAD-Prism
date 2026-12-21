@@ -474,7 +474,7 @@ fn exact_names_are_no_patterns_and_may_have_no_copper() {
         let request = json!({"region": "board", "nets": {"show": "listed", "exact": names}});
         ask(&board, "render-copper", &request)
     };
-    let row = draw(&[ODD_NAME, "SI*", "/A+ [0] {x}(y)", "NOPE"]);
+    let row = draw(&[ODD_NAME, "SI*", "/A+ [0] {x}(y{slash}z)", "NOPE"]);
     let drawn: Vec<&Value> = row["legend"]
         .as_array()
         .unwrap()
@@ -482,9 +482,17 @@ fn exact_names_are_no_patterns_and_may_have_no_copper() {
         .map(|l| &l["net"])
         .collect();
     assert_eq!(drawn, [ODD_NAME]);
+    // The name as KiCad prints it finds the net too.
+    let printed = draw(&["/A+ [0] {x}(y/z)*"]);
+    assert_eq!(printed["legend"][0]["net"], ODD_NAME);
+    // An empty list draws no net, where an absent one is a mistake.
+    assert_eq!(draw(&[])["legend"], json!([]));
+    let absent = json!({"region": "board", "nets": {"show": "listed"}});
+    let error = try_ask(&board, "render-copper", &absent).unwrap_err();
+    assert_eq!(error.code, "invalid-request");
     assert_eq!(
         row["nets_without_copper"],
-        json!(["SI*", "/A+ [0] {x}(y)", "NOPE"])
+        json!(["SI*", "/A+ [0] {x}(y{slash}z)", "NOPE"])
     );
 }
 
@@ -506,8 +514,8 @@ fn a_window_frames_the_listed_nets() {
     // GND's pours cover the board; its vias and its pad do not.
     let ground = region(&["GND"], listed()).unwrap();
     near(&ground["x"], 8.7, 1e-6);
-    let error = region(&["NOPE"], listed()).unwrap_err();
-    assert_eq!(error.code, "nothing-to-draw");
+    // Nothing to frame: the board, 40 mm wide and 2 % more on each side.
+    near(&region(&["NOPE"], listed()).unwrap()["width"], 41.6, 1e-6);
 }
 
 #[test]

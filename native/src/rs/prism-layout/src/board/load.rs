@@ -457,11 +457,7 @@ impl<'a> Builder<'a> {
         }
         let grids = self.grids();
         Ok(Board {
-            net_by_name: nets
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.name.clone(), i))
-                .collect(),
+            net_by_name: net_names(&nets),
             comp_by_ref: components
                 .iter()
                 .enumerate()
@@ -515,4 +511,17 @@ pub fn rectangle_shape(extent: &BBox) -> Shape {
         ]],
         0.0,
     )
+}
+
+/// Net indexes by name. KiCad writes a `/` inside a label as `{slash}` in a
+/// net name but prints `/`; the printed form finds the net too, unless another
+/// net is really called that.
+fn net_names(nets: &[Net]) -> HashMap<String, usize> {
+    let numbered = || nets.iter().enumerate();
+    let printed = numbered()
+        .filter(|(_, net)| net.name.contains("{slash}"))
+        .map(|(i, net)| (net.name.replace("{slash}", "/"), i));
+    printed
+        .chain(numbered().map(|(i, net)| (net.name.clone(), i)))
+        .collect()
 }

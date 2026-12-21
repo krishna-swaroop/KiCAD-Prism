@@ -20,7 +20,8 @@ pub struct Around {
     pad: Option<String>,
     #[serde(default)]
     point: Option<[f64; 2]>,
-    /// Also around the copper of `nets`, pours aside.
+    /// Also around the copper of `nets`, pours aside; the board when none of
+    /// them has any.
     #[serde(default)]
     listed: bool,
     #[serde(default, alias = "margin")]
@@ -58,9 +59,10 @@ pub struct Nets {
     show: Show,
     /// Names or `*`/`?` patterns; each must match a net.
     list: Vec<String>,
-    /// Names as they are, for a list a program made: no pattern, and a name
-    /// without copper is reported instead of refused.
-    exact: Vec<String>,
+    /// Names as they are, for a list a program made: no pattern, a name
+    /// without copper is reported instead of refused, and the list may be
+    /// empty.
+    exact: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -214,6 +216,11 @@ fn nets_extent(board: &Board, nets: &BTreeSet<usize>) -> BBox {
     extent
 }
 
+fn whole_board(board: &Board) -> BBox {
+    let margin = board.outline_bbox.width().max(board.outline_bbox.height()) * 0.02;
+    board.outline_bbox.grown(margin)
+}
+
 fn window(
     board: &Board,
     region: &Window,
@@ -221,8 +228,7 @@ fn window(
 ) -> Result<(BBox, Selection), LayoutError> {
     let (around, outer) = match region {
         Window::Named(name) if name == "board" => {
-            let margin = board.outline_bbox.width().max(board.outline_bbox.height()) * 0.02;
-            return Ok((board.outline_bbox.grown(margin), Selection::default()));
+            return Ok((whole_board(board), Selection::default()));
         }
         Window::Named(_) => {
             return Err(invalid(
@@ -260,10 +266,7 @@ fn window(
         extent.include_box(&shape.bbox());
     }
     if extent.is_empty() {
-        return Err(LayoutError::request(
-            "nothing-to-draw",
-            "none of the listed nets has copper on this board",
-        ));
+        return Ok((whole_board(board), selection));
     }
     let margin = around.margin_mm.or(outer).unwrap_or(3.0);
     Ok((extent.grown(margin), selection))
@@ -300,7 +303,7 @@ fn shown_nets(
 ) -> Result<Option<BTreeSet<usize>>, LayoutError> {
     match nets.show {
         Show::All => Ok(None),
-        Show::Listed if listed.is_empty() && nets.exact.is_empty() => {
+        Show::Listed if listed.is_empty() && nets.exact.is_none() => {
             Err(invalid("show listed needs nets.list"))
         }
         Show::Listed => Ok(Some(listed.clone())),
@@ -359,7 +362,8 @@ impl Request {
     /// Resolve names and sizes against `board`.
     pub fn view(&self, board: &Board) -> Result<View, LayoutError> {
         check(self)?;
-        let (exact, without_copper) = exact_nets(board, &self.nets.exact);
+        let (exact, without_copper) =
+            exact_nets(board, self.nets.exact.as_deref().unwrap_or_default());
         let named: BTreeSet<usize> = nets_matching(board, &self.nets.list)?
             .into_iter()
             .chain(exact)
