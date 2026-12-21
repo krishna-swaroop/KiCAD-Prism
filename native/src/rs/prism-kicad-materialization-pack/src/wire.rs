@@ -209,13 +209,17 @@ fn uuid_bytes(value: &str) -> Option<[u8; 16]> {
     Some(bytes)
 }
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
 fn uuid_text(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(36);
     for (index, byte) in bytes.iter().enumerate() {
         if matches!(index, 4 | 6 | 8 | 10) {
             text.push('-');
         }
-        text.push_str(&format!("{byte:02x}"));
+        for digit in [byte >> 4, byte & 15] {
+            text.push(char::from(HEX_DIGITS[usize::from(digit)]));
+        }
     }
     text
 }

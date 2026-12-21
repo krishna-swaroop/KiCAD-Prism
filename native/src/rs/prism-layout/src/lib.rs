@@ -12,6 +12,7 @@ pub mod board;
 pub mod cache;
 pub mod error;
 pub mod geom;
+mod parallel;
 pub mod query;
 pub mod render;
 
