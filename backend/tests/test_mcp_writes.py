@@ -23,7 +23,7 @@ from app.core.config import settings  # noqa: E402
 from app.core.security import AuthenticatedUser  # noqa: E402
 from app.services.mcp import audit, governance, invoke, registry  # noqa: E402
 from app.services.mcp import tools as _tools  # noqa: E402,F401 - registers the tools
-from app.services.mcp import tools_writes  # noqa: E402
+from support.mcp_text import parse, result_text  # noqa: E402
 
 #: The design and catalog-draft write tools this module checks one by one.
 #: Rules every write tool must follow are checked over the registry instead.
@@ -156,8 +156,21 @@ class RegistryContractTests(unittest.TestCase):
             registry.presenter("get_bom")(lambda arguments, result: result)
 
     def test_a_tool_without_a_presenter_passes_results_through(self) -> None:
+        bare = registry.Tool(
+            name="bare",
+            title="Bare",
+            description="A tool with no presenter.",
+            input_schema={"type": "object"},
+            route=("get", "/api/v1/bare"),
+            args=lambda arguments: ({}, {}),
+            annotations={},
+        )
         result = {"structuredContent": {"x": 1}}
-        self.assertIs(registry.present(registry.tool_named("get_job"), {}, result), result)
+        self.assertIs(registry.present(bare, {}, result), result)
+
+    def test_every_registered_tool_is_compact(self) -> None:
+        # The token diet: a result is one text block and no structuredContent.
+        self.assertEqual([tool.name for tool in self.listed() if not tool.compact], [])
 
 
 class WriteToolDefinitionTests(unittest.TestCase):
@@ -353,8 +366,9 @@ class WriteLinkTests(unittest.TestCase):
             {"project_id": "p1"},
             {"structuredContent": {"job_id": "j1", "status": "started"}},
         )
+        self.assertNotIn("structuredContent", result)
         self.assertEqual(
-            result["structuredContent"]["link"],
+            parse(result_text(result)).scalars["link"],
             "https://prism.test/project/p1?section=history",
         )
 
@@ -364,8 +378,9 @@ class WriteLinkTests(unittest.TestCase):
             {"project_id": "p1", "commit": "a" * 40},
             {"structuredContent": {"job": {"id": "j1"}}},
         )
+        self.assertNotIn("structuredContent", result)
         self.assertEqual(
-            result["structuredContent"]["link"],
+            parse(result_text(result)).scalars["link"],
             "https://prism.test/project/p1?section=release-studio",
         )
 

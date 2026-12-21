@@ -713,3 +713,10 @@ from app.services.mcp import tools_ops_runtime as _tools_ops_runtime  # noqa: E4
 from app.services.mcp import tools_ops_profile as _tools_ops_profile  # noqa: E402, F401
 from app.services.mcp import tools_ops_requests as _tools_ops_requests  # noqa: E402, F401
 from app.services.mcp import tools_ops_actions as _tools_ops_actions  # noqa: E402, F401
+from app.services.mcp import text_design as _text_design  # noqa: E402, F401
+from app.services.mcp import text_comments as _text_comments  # noqa: E402, F401
+from app.services.mcp import text_compare as _text_compare  # noqa: E402, F401
+from app.services.mcp import text_catalog as _text_catalog  # noqa: E402, F401
+from app.services.mcp import text_projects as _text_projects  # noqa: E402, F401
+from app.services.mcp import text_supply as _text_supply  # noqa: E402, F401
+from app.services.mcp import text_ops as _text_ops  # noqa: E402, F401

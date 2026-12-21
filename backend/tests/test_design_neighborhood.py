@@ -727,7 +727,8 @@ class HttpAndMcpTests(_RouteBase):
 
         missing = compact_error_result(missing)
         self.assertEqual(missing["content"][0]["text"].splitlines()[1], "error: component-not-found Component not found")
-        self.assertEqual(missing["structuredContent"]["error"]["status"], 404)  # kept for the audit log
+        self.assertNotIn("structuredContent", missing)  # never on the wire
+        self.assertEqual(missing["_structured"]["error"]["status"], 404)  # /mcp keeps it for the audit log
 
 
 class LargePartTests(_RouteBase):

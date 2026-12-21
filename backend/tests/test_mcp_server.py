@@ -28,6 +28,7 @@ from app.core.session import SESSION_COOKIE_NAME, create_session_token  # noqa: 
 from app.services import access_service, personal_tokens, session_store_service  # noqa: E402
 from app.services.mcp import invoke, registry  # noqa: E402
 from app.services.mcp import tools as _tools  # noqa: E402,F401 - registers the tools
+from support.mcp_text import parse, result_text, rows as text_rows  # noqa: E402
 from support.postgres import seed_folder, seed_project, seed_repository  # noqa: E402
 
 DATABASE_URL = os.environ.get("PRISM_DATABASE_URL", "").strip()
@@ -381,19 +382,20 @@ class McpServerTests(unittest.TestCase):
             self.assertNotIn("outputSchema", tool)
         self.assertIn("get_project", by_name)
 
-    def test_get_project_matches_the_route_json(self) -> None:
+    def test_get_project_states_the_route_json_as_compact_text(self) -> None:
         project = self._project()
         route = self.client.get(f"/api/v1/projects/{project}", headers=self.headers)
         self.assertEqual(route.status_code, 200, route.text)
 
         result = self.mcp(call("get_project", {"project_id": project}), headers=self.headers)["result"]
         self.assertFalse(result["isError"])
-        structured = dict(result["structuredContent"])
         self.assertEqual(result["_meta"], {"source": "prism", "untrusted": True})
-        self.assertEqual(structured, route.json())
+        scalars = parse(result_text(result)).scalars
+        self.assertEqual(scalars["id"], route.json()["id"])
+        self.assertEqual(scalars["name"], route.json()["name"])
         self.assertTrue(result["content"][0]["text"].startswith(invoke.DATA_PREFIX))
 
-    def test_results_keep_structured_content_without_an_advertised_schema(self) -> None:
+    def test_results_are_one_compact_text_block_without_structured_content(self) -> None:
         project = self._project()
         for name, arguments in (
             ("get_project", {"project_id": project}),
@@ -402,7 +404,8 @@ class McpServerTests(unittest.TestCase):
             with self.subTest(tool=name):
                 result = self.mcp(call(name, arguments), headers=self.headers)["result"]
                 self.assertFalse(result["isError"], result)
-                self.assertIsInstance(result["structuredContent"], dict)
+                self.assertNotIn("structuredContent", result)
+                self.assertEqual([item["type"] for item in result["content"]], ["text"])
 
     def test_search_projects_without_a_query_lists_the_visible_projects(self) -> None:
         # Found by a real MCP client, which had to search for "a" to list projects.
@@ -410,7 +413,7 @@ class McpServerTests(unittest.TestCase):
         hidden = self._project(hidden=True)
         result = self.mcp(call("search_projects", {"limit": 500}), headers=self.headers)["result"]
         self.assertFalse(result["isError"], result)
-        ids = {row["id"] for row in result["structuredContent"]["results"]}
+        ids = {row["id"] for row in text_rows(result_text(result), "results")}
         self.assertIn(visible, ids)
         self.assertNotIn(hidden, ids)
 
@@ -418,8 +421,8 @@ class McpServerTests(unittest.TestCase):
         hidden = self._project(hidden=True)
         result = self.mcp(call("get_project", {"project_id": hidden}), headers=self.headers)["result"]
         self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["error"]["status"], 404)
-        self.assertEqual(result["content"][0]["text"], f"{invoke.DATA_PREFIX}\nnot_found: Project not found")
+        self.assertNotIn("structuredContent", result)
+        self.assertEqual(result["content"][0]["text"], f"{invoke.DATA_PREFIX}\nerror: not_found Project not found")
 
     def test_render_view_refuses_a_hidden_project(self) -> None:
         hidden = self._project(hidden=True)
@@ -428,22 +431,23 @@ class McpServerTests(unittest.TestCase):
             headers=self.headers,
         )["result"]
         self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["error"]["status"], 404)
-        self.assertIn("not_found", result["content"][0]["text"])
+        self.assertNotIn("structuredContent", result)
+        self.assertIn("error: not_found", result["content"][0]["text"])
 
     def test_a_missing_required_argument_is_a_tool_execution_error(self) -> None:
         result = self.mcp(call("get_project", {}), headers=self.headers)["result"]
         self.assertTrue(result["isError"])
         self.assertIn("project_id", result["content"][0]["text"])
-        self.assertEqual(result["structuredContent"]["error"]["code"], "invalid-arguments")
+        self.assertIn("error: invalid-arguments", result["content"][0]["text"])
+        self.assertNotIn("structuredContent", result)
 
     # --------------------------------------------------------------- writes
 
     def assert_refused(self, name: str, arguments: dict) -> None:
         result = self.mcp(call(name, arguments), headers=self.headers)["result"]
         self.assertTrue(result["isError"], result)
-        self.assertEqual(result["structuredContent"]["error"]["code"], "forbidden")
-        self.assertIn("forbidden", result["content"][0]["text"])
+        self.assertNotIn("structuredContent", result)
+        self.assertIn("error: forbidden", result["content"][0]["text"])
 
     def test_a_viewer_without_design_write_cannot_sync(self) -> None:
         self.assert_refused("sync_project", {"project_id": self._project()})
@@ -546,7 +550,7 @@ class McpServerTests(unittest.TestCase):
                 headers=self.headers,
             )["result"]
             self.assertFalse(result["isError"])
-            statuses = [comment["status"] for comment in result["structuredContent"]["comments"]]
+            statuses = [row["status"] for row in text_rows(result_text(result), "comments")]
             self.assertEqual(statuses, ["RESOLVED"])
         finally:
             with comments_connection() as conn:
@@ -564,7 +568,7 @@ class McpServerTests(unittest.TestCase):
         )["result"]["resourceTemplates"]
         self.assertEqual([template["name"] for template in templates], ["component", "net", "bom"])
         for template in templates:
-            self.assertEqual(template["mimeType"], "application/json")
+            self.assertEqual(template["mimeType"], "text/plain")
             self.assertIn("prism://project/{project_id}/rev/{commit}", template["uriTemplate"])
 
     def test_a_bad_resource_uri_is_minus_32602(self) -> None:
@@ -611,41 +615,33 @@ class McpServerTests(unittest.TestCase):
 
     # -------------------------------------------------------------- citations
 
-    def test_results_that_name_an_element_carry_a_link_and_uri(self) -> None:
-        component = registry.present(
-            registry.tool_named("get_component"),
+    def test_results_that_name_an_element_carry_one_viewer_link(self) -> None:
+        def text(name: str, arguments: dict, structured: dict) -> str:
+            shaped = registry.present(registry.tool_named(name), arguments, {"structuredContent": structured})
+            self.assertNotIn("structuredContent", shaped)
+            return result_text(shaped)
+
+        component = text(
+            "get_component",
             {"project_id": "project/one", "reference": "U1"},
-            {
-                "structuredContent": {
-                    "revision": {"commit": COMMIT},
-                    "component": {"reference": "U1", "footprint": "QFN-32"},
-                }
-            },
-        )["structuredContent"]
-        expected_uri = f"prism://project/project%2Fone/rev/{COMMIT}/component/U1"
-        self.assertEqual(component["uri"], expected_uri)
-        self.assertEqual(component["component"]["uri"], expected_uri)
-        self.assertEqual(
-            component["link"],
-            f"{BASE}/project/project%2Fone?section=visualizers&tab=pcb"
-            f"&commit={COMMIT}&sel=U1",
+            {"revision": {"commit": COMMIT}, "component": {"reference": "U1", "footprint": "QFN-32"}},
         )
-        self.assertEqual(component["component"]["link"], component["link"])
+        self.assertEqual(
+            parse(component).scalars["link"],
+            f"{BASE}/project/project%2Fone?section=visualizers&tab=pcb&commit={COMMIT}&sel=U1",
+        )
+        self.assertEqual(component.count("link:"), 1)
 
-        symbol = registry.present(
-            registry.tool_named("get_component"),
+        symbol = text(
+            "get_component",
             {"project_id": "project/one", "reference": "U2"},
-            {
-                "structuredContent": {
-                    "revision": {"commit": COMMIT},
-                    "component": {"reference": "U2", "footprint": ""},
-                }
-            },
-        )["structuredContent"]
-        self.assertIn("tab=sch", symbol["link"])
-        self.assertIn("sel=U2", symbol["link"])
+            {"revision": {"commit": COMMIT}, "component": {"reference": "U2", "footprint": ""}},
+        )
+        link = parse(symbol).scalars["link"]
+        self.assertIn("tab=sch", link)
+        self.assertIn("sel=U2", link)
 
-        # get_net is a compact tool: one text block, the viewer link as its last line, no uri.
+        # get_net is a compact tool too: the viewer link is its last line, no uri.
         net = registry.present(
             registry.tool_named("get_net"),
             {"project_id": "project/one", "net": "Power/+12V"},
@@ -660,42 +656,34 @@ class McpServerTests(unittest.TestCase):
         )
         self.assertIn("net: Power/+12V", lines)
 
-        bom = registry.present(
-            registry.tool_named("get_bom"),
+        bom = text(
+            "get_bom",
             {"project_id": "project/one", "revision": COMMIT},
-            {"structuredContent": {"commit": COMMIT, "designKey": "k", "columns": [], "lines": []}},
-        )["structuredContent"]
-        self.assertEqual(bom["uri"], f"prism://project/project%2Fone/rev/{COMMIT}/bom")
-        self.assertIn("tab=bom", bom["link"])
+            {"commit": COMMIT, "designKey": "k", "columns": [], "lines": []},
+        )
+        self.assertIn("tab=bom", parse(bom).scalars["link"])
 
-    def test_search_rows_link_to_what_they_name(self) -> None:
-        found = registry.present(
+    def test_search_results_carry_one_link_and_name_what_they_found(self) -> None:
+        shaped = registry.present(
             registry.tool_named("find_in_design"),
             {"project_id": "project/one", "query": "U"},
             {
                 "structuredContent": {
                     "revision": {"commit": COMMIT},
+                    "query": "U",
                     "results": [
-                        {"kind": "component", "reference": "U1", "footprint": "QFN-32"},
-                        {"kind": "component", "reference": "U2", "footprint": ""},
-                        {"kind": "net", "name": "Power/+12V"},
+                        {"kind": "component", "reference": "U1", "footprint": "QFN-32", "matched": "reference"},
+                        {"kind": "component", "reference": "U2", "footprint": "", "matched": "reference"},
+                        {"kind": "net", "name": "Power/+12V", "matched": "name"},
                     ],
                 }
             },
-        )["structuredContent"]
-        rows = found["results"]
-        self.assertEqual(
-            rows[0]["link"],
-            f"{BASE}/project/project%2Fone?section=visualizers&tab=pcb"
-            f"&commit={COMMIT}&sel=U1",
         )
-        self.assertIn("tab=sch", rows[1]["link"])
-        self.assertIn("sel=U2", rows[1]["link"])
-        self.assertEqual(
-            rows[2]["link"],
-            f"{BASE}/project/project%2Fone?section=visualizers&tab=pcb"
-            f"&commit={COMMIT}&nets=Power%252F%252B12V",
-        )
+        parsed = parse(result_text(shaped))
+        self.assertEqual(parsed.tables["results"].column("name"), ["U1", "U2", "Power/+12V"])
+        self.assertEqual(parsed.tables["results"].column("kind"), ["component", "component", "net"])
+        self.assertEqual(result_text(shaped).count("link:"), 1)
+        self.assertIn("sel=U1", parsed.scalars["link"])
 
 
 if __name__ == "__main__":
