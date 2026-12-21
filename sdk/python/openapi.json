@@ -2299,6 +2299,16 @@
             ],
             "title": "Nextcursor"
           },
+          "preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BomPresetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "totalLines": {
             "anyOf": [
               {
@@ -2318,6 +2328,59 @@
           "lines"
         ],
         "title": "BomOut",
+        "type": "object"
+      },
+      "BomPresetColumnOut": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "label"
+        ],
+        "title": "BomPresetColumnOut",
+        "type": "object"
+      },
+      "BomPresetOut": {
+        "description": "The organization BOM preset the project's Release Studio defaults to: what a BOM table prints.",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/BomPresetColumnOut"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "firstItem": {
+            "default": 1,
+            "title": "Firstitem",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "populated": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Populated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "columns"
+        ],
+        "title": "BomPresetOut",
         "type": "object"
       },
       "BomRead": {

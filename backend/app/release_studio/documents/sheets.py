@@ -317,6 +317,12 @@ def _title_fields(context: Mapping[str, Any], extra: Sequence[TitleBlockField] =
     return fields
 
 
+def continuation_width(size: str, title_height: float = TITLE_BLOCK_HEIGHT) -> float:
+    """How wide a table on a continuation sheet of *size* may be."""
+
+    return body_rect(size, title_height).width - 2 * _WINDOW_INSET
+
+
 def title_block_height(
     context: Mapping[str, Any], extra: Sequence[TitleBlockField] = ()
 ) -> float:

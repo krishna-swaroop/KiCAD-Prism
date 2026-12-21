@@ -15,11 +15,14 @@ preset leaves earlier builds reproducible.
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from app.core.errors import Invalid
+from app.services.mcp.compact_core import BOM_SCALED_ALIASES, bom_aliases, bom_generated, bom_name, number
 
 #: Names Release Studio already gives a meaning; an organization preset cannot take one.
 RESERVED_NAMES = frozenset(
@@ -142,15 +145,42 @@ def definition(preset: Preset) -> dict[str, Any]:
     }
 
 
-def cli_argv(snapshot: Mapping[str, Any]) -> tuple[str, ...]:
-    """``kicad-cli sch export bom`` flags for a snapshotted definition."""
+def _alias_names(field: str) -> list[str]:
+    """The other spellings (and the other mass unit) a symbol may carry ``field`` under."""
+
+    if bom_generated(field):
+        return []
+    names = list(bom_aliases(field))
+    scaled = BOM_SCALED_ALIASES.get(bom_name(field))
+    return names + [scaled[0]] if scaled else names
+
+
+def alias_columns(preset: Preset) -> list[str]:
+    """The extra fields a build exports beside the preset's columns, once each, to fill a column its field leaves empty."""
+
+    taken = {bom_name(column.field) for column in preset.columns}
+    extra: dict[str, None] = {}
+    for column in preset.columns:
+        for name in _alias_names(column.field):
+            if bom_name(name) not in taken:
+                extra.setdefault(name, None)
+    return list(extra)
+
+
+def cli_argv(snapshot: Mapping[str, Any], *, aliases: bool = False) -> tuple[str, ...]:
+    """``kicad-cli sch export bom`` flags for a snapshotted definition.
+
+    ``kicad-cli`` fills a column from the one field it names. With ``aliases`` the build also exports the
+    spellings a symbol may use instead, after the preset's columns, for :func:`fill_aliases` to read and drop.
+    """
 
     preset = validate(snapshot)
+    extra = alias_columns(preset) if aliases else []
     argv = [
         "--fields",
-        ",".join(column.field for column in preset.columns),
+        ",".join([*(column.field for column in preset.columns), *extra]),
         "--labels",
-        ",".join(column.label for column in preset.columns),
+        ",".join([*(column.label for column in preset.columns), *(f"alias {name}" for name in extra)]),
         "--group-by",
         ",".join(preset.group_by),
         "--sort-field",
@@ -161,3 +191,53 @@ def cli_argv(snapshot: Mapping[str, Any]) -> tuple[str, ...]:
     if preset.exclude_dnp:
         argv.append("--exclude-dnp")
     return tuple(argv)
+
+
+def _scaled(raw: str, factor: float) -> str:
+    try:
+        return number(float(raw) * factor)
+    except ValueError:
+        return raw
+
+
+def fill_aliases(csv_text: str, snapshot: Mapping[str, Any]) -> str:
+    """The exported CSV with each empty cell read from the first spelling that has a value, extras dropped.
+
+    A column whose field a symbol has is left as exported; ``Mass (mg)`` read from ``Mass (g)`` (and the
+    reverse) is converted. The result is the preset's columns, order and labels and nothing else.
+    """
+
+    preset = validate(snapshot)
+    extra = alias_columns(preset)
+    if not extra:
+        return csv_text
+    position = {name: index for index, name in enumerate(extra)}
+    plan: list[list[tuple[int, float]]] = []
+    for column in preset.columns:
+        sources = []
+        for name in _alias_names(column.field):
+            index = position.get(name)
+            if index is not None:
+                scaled = BOM_SCALED_ALIASES.get(bom_name(column.field))
+                sources.append((index, scaled[1] if scaled and bom_name(scaled[0]) == bom_name(name) else 1.0))
+        plan.append(sources)
+    count = len(plan)
+    rows = list(csv.reader(io.StringIO(csv_text)))
+    if not rows or len(rows[0]) != count + len(extra):
+        return csv_text
+    filled: list[Sequence[str]] = [rows[0][:count]]
+    for row in rows[1:]:
+        row = row + [""] * (count + len(extra) - len(row))
+        cells = row[:count]
+        for index, sources in enumerate(plan):
+            if cells[index].strip():
+                continue
+            for source, factor in sources:
+                value = row[count + source].strip()
+                if value:
+                    cells[index] = _scaled(value, factor) if factor != 1.0 else value
+                    break
+        filled.append(cells)
+    out = io.StringIO()
+    csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator="\n").writerows(filled)
+    return out.getvalue()

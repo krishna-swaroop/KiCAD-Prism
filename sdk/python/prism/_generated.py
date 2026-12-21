@@ -424,7 +424,21 @@ class _BomOutRequired(TypedDict, total=True):
 
 class BomOut(_BomOutRequired, total=False):
     nextCursor: str | None
+    preset: BomPresetOut | None
     totalLines: int | None
+
+
+class BomPresetColumnOut(TypedDict, total=True):
+    field: str
+    label: str
+
+
+class BomPresetOut(TypedDict, total=False):
+    """The organization BOM preset the project's Release Studio defaults to: what a BOM table prints."""
+    columns: list[BomPresetColumnOut]
+    firstItem: int
+    name: str
+    populated: list[str]
 
 
 class BomRead(TypedDict, total=False):

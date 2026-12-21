@@ -105,47 +105,18 @@ def _head(out: Output, model: Mapping[str, Any], context: Context) -> None:
 
 # --------------------------------------------------------------------- bom
 
-_BOM_SKIP = {"reference", "sheetfile", "sheetname"}
-_BOM_FLAGS = {"DNP": ("dnp", "0"), "In BOM": ("bom", "1")}
-_YES_NO = {"yes": "1", "true": "1", "1": "1", "no": "0", "false": "0", "0": "0"}
 BOM_REFS_SHOWN = 120
-
-
-def _bom_skipped(name: str) -> bool:
-    lowered = name.lower()
-    return lowered in _BOM_SKIP or lowered.startswith(("kicad_", "ki_", "_"))
-
-
-def _bom_flag(line: Mapping[str, Any], name: str) -> str:
-    value = (line.get("fields") or {}).get(name)
-    return _YES_NO.get(str(value).strip().lower(), _BOM_FLAGS[name][1]) if value is not None else _BOM_FLAGS[name][1]
 
 
 def _bom(model: Mapping[str, Any], context: Context) -> Output:
     out = Output()
     _head(out, model, context)
-    lines = _dicts(model.get("lines"))
-    declared = [str(name) for name in model.get("columns") or []]
-    present: dict[str, bool] = {}
-    for line in lines:
-        for name, value in (line.get("fields") or {}).items():
-            if not core.empty(value) and not _bom_skipped(name) and name not in {"Qty", "exclude_from_bom", *_BOM_FLAGS}:
-                present[name] = True
-    columns = [name for name in declared if name in present] + [name for name in present if name not in declared]
-    flags: list[str] = []  # the yes/no fields that differ between lines: a column of 1/0 each
-    for name, (label, default) in _BOM_FLAGS.items():
-        values = {_bom_flag(line, name) for line in lines}
-        if len(values) > 1:
-            flags.append(name)
-        elif values and values != {default}:
-            out.scalar(label, values.pop())  # every line the same, and not the usual: said once
-    rows = [
-        [line.get("quantity"), core.items(line.get("references") or [], cap=BOM_REFS_SHOWN)]
-        + [_bom_flag(line, name) for name in flags]
-        + [core.cell((line.get("fields") or {}).get(name)) for name in columns]
-        for line in lines
-    ]
-    out.table("bom", ["qty", "refs", *[_BOM_FLAGS[name][0] for name in flags], *columns], rows, total=model.get("totalLines"))
+    parts = core.bom_parts(model, refs_cap=BOM_REFS_SHOWN)
+    for key, value in parts.scalars:
+        out.scalar(key, value)
+    out.table("bom", parts.header, parts.rows, total=model.get("totalLines"), keep=parts.keep)
+    if parts.extras:
+        out.text("extra", parts.extras)
     base = ("bom", context.get("project"))
     flags_ = {"revision": context.get("revision"), "assembly": context.get("assembly") if context.get("assembly") != "all" else None}
     out.more = _page_more("bom", base, context, model.get("nextCursor"), flags=flags_)

@@ -23,10 +23,11 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
 from app.api._helpers import PINNED_CACHE_CONTROL, etag_matches, get_project_for_role_or_404
-from app.api.pagination import MAX_LIMIT, page_key, paged
+from app.api.pagination import MAX_LIMIT, decode_cursor, page_key, paged
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_viewer
-from app.services import semantic_index_bundle
+from app.services import bom_default_preset, semantic_index_bundle
+from app.services.mcp.compact_core import bom_populated
 from app.services.design_bundle.errors import DesignDataFailed
 from app.services.design_query import revision as design_revision
 from app.services.design_query.bom import build_bom
@@ -45,6 +46,22 @@ class BomLineOut(BaseModel):
     fields: dict[str, str]
 
 
+class BomPresetColumnOut(BaseModel):
+    field: str
+    label: str
+
+
+class BomPresetOut(BaseModel):
+    """The organization BOM preset the project's Release Studio defaults to: what a BOM table prints."""
+
+    name: str
+    columns: list[BomPresetColumnOut]
+    #: Labels of the columns with a value on some line of the whole BOM, whatever page ``lines`` is.
+    populated: list[str] = []
+    #: The item number of the first line in ``lines`` (``${ITEM_NUMBER}``).
+    firstItem: int = 1
+
+
 class BomOut(BaseModel):
     #: The commit read: the one requested, or the checkout's HEAD resolved to
     #: its full id, so a caller can pin later reads to it.
@@ -57,6 +74,8 @@ class BomOut(BaseModel):
     totalLines: Optional[int] = None
     #: With ``limit``: send it back as ``cursor`` for the next page; null on the last one.
     nextCursor: Optional[str] = None
+    #: The organization preset this project's BOM follows; null when its default is not one.
+    preset: Optional[BomPresetOut] = None
 
 
 def _read_index(path: Path) -> dict[str, Any]:
@@ -82,8 +101,11 @@ def _store_bom(design_key: str, generator_digest: str, assembly: str, bom: dict[
             _BOM_CACHE.popitem(last=False)
 
 
-def _bom_etag(design_key: str, generator_digest: str, resolved_commit: str, assembly: str, page: str = "") -> str:
+def _bom_etag(
+    design_key: str, generator_digest: str, resolved_commit: str, assembly: str, page: str = "", preset: str = ""
+) -> str:
     material = f"{design_key}:{generator_digest}:{resolved_commit}:{assembly}" + (f":{page}" if page else "")
+    material += f":preset={preset}" if preset else ""
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
     return f'"bom-{digest}"'
 
@@ -124,7 +146,9 @@ async def get_project_bom(
             )
         design_key = str(read.opened.revision_key)
         generator_digest = str(getattr(read.opened, "generator_digest", "") or "")
-        etag = _bom_etag(design_key, generator_digest, resolved_commit, assembly, page)
+        preset = bom_default_preset.for_project(project, resolved_commit)
+        preset_key = json.dumps(preset, sort_keys=True, separators=(",", ":")) if preset else ""
+        etag = _bom_etag(design_key, generator_digest, resolved_commit, assembly, page, preset_key)
         extra_headers = read.response_headers()
         if etag_matches(request, etag):
             return etag, None, extra_headers
@@ -133,13 +157,17 @@ async def get_project_bom(
             path, _key = semantic_index_bundle.artifact(read)
             bom = build_bom(_read_index(path).get("components") or [], assembly)
             _store_bom(design_key, generator_digest, assembly, bom)
-        if not page:
-            return etag, BomOut(commit=resolved_commit, designKey=design_key, **bom), extra_headers
-        lines, next_cursor = paged(
-            bom["lines"], limit=limit, cursor=cursor, scope=f"bom:{design_key}:{assembly}"
+        shown_preset = (
+            {**preset, "populated": bom_populated(bom["lines"], preset), "firstItem": 1} if preset else None
         )
+        if not page:
+            return etag, BomOut(commit=resolved_commit, designKey=design_key, preset=shown_preset, **bom), extra_headers
+        scope = f"bom:{design_key}:{assembly}"
+        lines, next_cursor = paged(bom["lines"], limit=limit, cursor=cursor, scope=scope)
+        if shown_preset:
+            shown_preset["firstItem"] = (decode_cursor(cursor, scope) if cursor else 0) + 1
         shown = {**bom, "lines": lines, "totalLines": len(bom["lines"]), "nextCursor": next_cursor}
-        return etag, BomOut(commit=resolved_commit, designKey=design_key, **shown), extra_headers
+        return etag, BomOut(commit=resolved_commit, designKey=design_key, preset=shown_preset, **shown), extra_headers
 
     with caller_errors((ValueError, 400), (RuntimeError, 503)):
         etag, payload, extra_headers = await asyncio.to_thread(_load)

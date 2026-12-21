@@ -119,6 +119,21 @@ class CompactOutputTests(unittest.TestCase):
         )
         self.assertIn("limit=25", transport.calls[0]["url"])  # compact mode asks for a small page
 
+    def test_bom_compact_with_an_organization_preset_prints_its_columns(self) -> None:
+        page = {
+            **self.PAGE,
+            "nextCursor": None,
+            "totalLines": 1,
+            "lines": [{"key": "value:10k", "quantity": 2, "references": ["R1", "R2"], "fields": {"Value": "10k", "Manufacturer": "Yageo"}}],
+            "preset": {
+                "name": "Thermal and sourcing",
+                "columns": [{"field": "Reference", "label": "Reference Designators"}, {"field": "Mfr", "label": "MFR"}, {"field": "${QUANTITY}", "label": "Qty"}],
+            },
+        }
+        code, stdout, _stderr = run(["bom", "p1", "--compact"], FakeTransport(page))
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout.splitlines()[1:], ["bom 1", "Reference Designators|MFR|Qty", "R1,R2|Yageo|2"])
+
     def test_limit_and_cursor_reach_the_route_in_every_mode(self) -> None:
         transport = FakeTransport(self.PAGE)
         code, stdout, _stderr = run(["bom", "p1", "--limit", "1", "--cursor", "c1"], transport)
