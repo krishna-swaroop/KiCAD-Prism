@@ -2102,6 +2102,7 @@ class DesignNeighborPart(TypedDict, total=False):
     id: str | None
     reference: str
     sheet: str | None
+    sheets: list[str]
     value: str
 
 
@@ -2157,6 +2158,7 @@ class DesignNetPin(TypedDict, total=False):
     pin: str
     pinName: str
     reference: str
+    value: str
 
 
 class DesignNetsOut(TypedDict, total=False):
@@ -2175,9 +2177,17 @@ class DesignPinOut(TypedDict, total=False):
 class DesignPowerConnection(TypedDict, total=False):
     net: str
     netClass: str
+    passiveCount: int
+    passives: list[DesignRailPassive]
     pinCount: int
     pinTypes: list[str]
     pins: list[DesignNeighborPin]
+
+
+class DesignRailPassive(TypedDict, total=False):
+    id: str | None
+    reference: str
+    value: str
 
 
 class DesignRevisionOut(TypedDict, total=False):
@@ -9412,13 +9422,13 @@ class GeneratedClient:
             query={"references": references, "revision": revision},
         )
 
-    def get_design_neighborhood(self, project_id: str, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, revision: str | None = None) -> DesignNeighborhoodOut:
+    def get_design_neighborhood(self, project_id: str, ref: str, *, depth: int = 1, exclude_power_nets: bool = True, ranked: bool = False, revision: str | None = None) -> DesignNeighborhoodOut:
         """Get Design Neighborhood"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood",
             path_params={"project_id": project_id, "ref": ref},
-            query={"depth": depth, "exclude_power_nets": exclude_power_nets, "revision": revision},
+            query={"depth": depth, "exclude_power_nets": exclude_power_nets, "ranked": ranked, "revision": revision},
         )
 
     def get_design_net(self, project_id: str, name: str, *, revision: str | None = None) -> DesignNetOut:

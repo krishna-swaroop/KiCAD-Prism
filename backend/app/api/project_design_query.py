@@ -92,6 +92,7 @@ class DesignNetPin(BaseModel):
     reference: str
     pin: str
     pinName: str = ""
+    value: str = Field(default="", description="The value of the part the pin belongs to.")
 
 
 class DesignNet(BaseModel):
@@ -118,6 +119,10 @@ class DesignNeighborPart(BaseModel):
         description="Set only when the reference is not unique in the revision: the footprint UUID, else the occurrence id, else the component id.",
     )
     sheet: Optional[str] = Field(default=None, description="The start part's sheet instance path (names form); not set on other parts.")
+    sheets: List[str] = Field(
+        default_factory=list,
+        description="Every sheet instance path the start part's symbol is drawn on (a multi-unit part spans several); not set on other parts.",
+    )
 
 
 class DesignNeighborPin(BaseModel):
@@ -146,12 +151,26 @@ class DesignBoundaryPort(BaseModel):
     outsideParts: List[str] = Field(default_factory=list, description="One entry per component: REF, or REF[id] when the reference is not unique.")
 
 
+class DesignRailPassive(BaseModel):
+    reference: str
+    id: Optional[str] = Field(default=None, description="Set only when the reference is not unique, as in the parts rows.")
+    value: str = ""
+
+
 class DesignPowerConnection(BaseModel):
     net: str
     netClass: str = ""
     pinTypes: List[str] = Field(description="The power pin types (POWER_IN, POWER_OUT) found on the net.")
     pinCount: int = Field(description="The start part's pins on the net; pins lists the first few.")
     pins: List[DesignNeighborPin] = Field(default_factory=list, description="The start part's pins on the net.")
+    passiveCount: int = Field(
+        default=0,
+        description=(
+            "Two-pin parts on this rail whose other pin is on another of the start part's own rails (its decoupling "
+            "and bulk capacitors). Each part is counted once, under the rail of the pair with fewer pins."
+        ),
+    )
+    passives: List[DesignRailPassive] = Field(default_factory=list, description="The first few: same sheet as the start part first, then reference order.")
 
 
 class DesignFloatingPin(BaseModel):
@@ -285,6 +304,14 @@ async def get_design_neighborhood(
     ref: str,
     depth: int = Query(default=1, ge=1, le=design_neighborhood.MAX_DEPTH),
     exclude_power_nets: bool = Query(default=True),
+    ranked: bool = Query(
+        default=False,
+        description=(
+            "Rows in priority order (the start part's nets, then its neighbours', then depth 2; a neighbour lists a "
+            "bounded share of its other nets) up to a pool of 300 a list, instead of the capped lists. For a client "
+            "that fills its own size budget; totals stay exact."
+        ),
+    ),
     revision: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
@@ -303,7 +330,7 @@ async def get_design_neighborhood(
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
     try:
         found = await asyncio.to_thread(
-            design_neighborhood.neighborhood, index, ref, depth, exclude_power_nets
+            design_neighborhood.neighborhood, index, ref, depth, exclude_power_nets, ranked
         )
     except design_neighborhood.ReferenceNotFound as error:
         raise NotFound("Component not found", code="component-not-found") from error
@@ -342,7 +369,8 @@ async def get_design_net(
     revision: Optional[str] = Query(default=None),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """One net's pins and connected components (net names may contain ``/``)."""
+    """One net's pins (with part values) and connected components. Net names may contain ``/``;
+    a name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``)."""
 
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
