@@ -1,8 +1,11 @@
 //! Every query on the hand-made board of `support`, against answers worked
 //! out by hand.
 
-use crate::support::{ask, bench, bench_path, bench_with_profile, bench_with_twin_vias, try_ask};
-use prism_layout::Command;
+use crate::support::{
+    ODD_NAME, ask, bench, bench_path, bench_with_odd_name, bench_with_profile,
+    bench_with_twin_vias, try_ask,
+};
+use prism_layout::{Cache, Command};
 use serde_json::{Value, json};
 
 fn near(value: &Value, expected: f64, tolerance: f64) {
@@ -374,6 +377,11 @@ fn bad_requests_say_what_is_wrong() {
             json!({"region": "board", "width": 10}),
             "invalid-request",
         ),
+        (
+            "render-copper",
+            json!({"region": "board", "longSide": 9000}),
+            "invalid-request",
+        ),
         ("digest", json!([]), "invalid-request"),
     ] {
         let error = try_ask(bench(), command, &request).unwrap_err();
@@ -381,13 +389,138 @@ fn bad_requests_say_what_is_wrong() {
     }
 }
 
+/// The pixels of a PNG file: width, height, RGB rows.
+fn decode(png: &[u8]) -> (usize, usize, Vec<u8>) {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    pixels.truncate(info.buffer_size());
+    (info.width as usize, info.height as usize, pixels)
+}
+
+fn rgb(color: &Value) -> [u8; 3] {
+    let hex = color.as_str().unwrap().trim_start_matches('#');
+    std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+}
+
+#[test]
+fn a_png_shows_copper_and_labels() {
+    // Ten pixels a millimetre, from the board's corner.
+    let request = |labels: &str, marks: Value| {
+        json!({
+            "region": {"box": [0, 0, 40, 20]}, "layers": ["F.Cu"], "zones": "off",
+            "nets": {"exact": ["SIG"], "show": "listed"}, "width": 400,
+            "labels": {"pads": labels, "parts": "none"}, "marks": marks,
+        })
+    };
+    let draw = |request: &Value| prism_layout::render::run_png(bench(), request).unwrap();
+    let (row, png) = draw(&request("none", json!([])));
+    assert!(row.get("svg").is_none());
+    let (width, height, pixels) = decode(&png);
+    assert_eq!((width, height), (400, 200));
+    let at = |pixels: &[u8], x: usize, y: usize| {
+        let start = (y * width + x) * 3;
+        [pixels[start], pixels[start + 1], pixels[start + 2]]
+    };
+    let signal = rgb(&row["legend"][0]["color"]);
+    // On the track and on the dead branch; a pad is a shade lighter.
+    for (x, y) in [(150, 50), (100, 40)] {
+        assert_eq!(at(&pixels, x, y), signal, "{x}, {y}");
+    }
+    // The other net's track is not drawn.
+    assert_eq!(at(&pixels, 150, 55), at(&pixels, 150, 120));
+    assert_eq!(png, draw(&request("none", json!([]))).1);
+    // A label's text changes pixels where nothing else is drawn.
+    let mark = |text: &str| request("none", json!([{"at": [30, 14], "label": text}]));
+    let (_, _, short) = decode(&draw(&mark("|")).1);
+    let (_, _, long) = decode(&draw(&mark("MMMM")).1);
+    let changed = short.iter().zip(&long).filter(|(a, b)| a != b).count();
+    assert!(changed > 100, "{changed}");
+}
+
+#[test]
+fn a_picture_has_a_bounded_size() {
+    let request = |size: Value| {
+        let mut request = json!({"region": {"box": [0, 0, 40, 10]}});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(size.as_object().unwrap().clone());
+        request
+    };
+    let size = |r: &Value| {
+        let row = ask(bench(), "render-copper", r);
+        (
+            row["width_px"].as_u64().unwrap(),
+            row["height_px"].as_u64().unwrap(),
+        )
+    };
+    assert_eq!(size(&request(json!({"longSide": 800}))), (800, 200));
+    let tall = json!({"region": {"box": [0, 0, 5, 20]}, "longSide": 800});
+    assert_eq!(size(&tall), (200, 800));
+    let large = request(json!({"width": 8192}));
+    assert_eq!(size(&large), (8192, 2048));
+    let error = prism_layout::render::run_png(bench(), &large).unwrap_err();
+    assert_eq!(error.code, "picture-too-large");
+}
+
+#[test]
+fn exact_names_are_no_patterns_and_may_have_no_copper() {
+    let board = bench_with_odd_name();
+    let draw = |names: &[&str]| {
+        let request = json!({"region": "board", "nets": {"show": "listed", "exact": names}});
+        ask(&board, "render-copper", &request)
+    };
+    let row = draw(&[ODD_NAME, "SI*", "/A+ [0] {x}(y)", "NOPE"]);
+    let drawn: Vec<&Value> = row["legend"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| &l["net"])
+        .collect();
+    assert_eq!(drawn, [ODD_NAME]);
+    assert_eq!(
+        row["nets_without_copper"],
+        json!(["SI*", "/A+ [0] {x}(y)", "NOPE"])
+    );
+}
+
+#[test]
+fn a_window_frames_the_listed_nets() {
+    let region = |nets: &[&str], around: Value| {
+        let request = json!({"region": {"around": around, "margin": 1}, "nets": {"show": "listed", "exact": nets}});
+        try_ask(bench(), "render-copper", &request).map(|row| row["region_mm"].clone())
+    };
+    let listed = || json!({"listed": true});
+    // AGG alone: a 0.2 mm track from (6, 5.5) to (21, 5.5).
+    let track = region(&["AGG"], listed()).unwrap();
+    near(&track["x"], 4.9, 1e-6);
+    near(&track["width"], 17.2, 1e-6);
+    // With U2, whose pad ends at x = 35.5.
+    let part = region(&["AGG"], json!({"listed": true, "component": "U2"})).unwrap();
+    near(&part["x"], 4.9, 1e-6);
+    near(&part["width"], 36.5 - 4.9, 1e-6);
+    // GND's pours cover the board; its vias and its pad do not.
+    let ground = region(&["GND"], listed()).unwrap();
+    near(&ground["x"], 8.7, 1e-6);
+    let error = region(&["NOPE"], listed()).unwrap_err();
+    assert_eq!(error.code, "nothing-to-draw");
+}
+
 #[test]
 fn the_cache_returns_the_same_answer() {
     let dir = bench_path().with_file_name("cache");
     let request = json!({"op": "area", "net": "GND"});
-    let run = || {
-        prism_layout::answer_bundle(bench_path(), Command::Geometry, &request, Some(&dir)).unwrap()
+    let ask = |build: &[u8]| {
+        let cache = Some(Cache { dir: &dir, build });
+        let answer =
+            prism_layout::answer_bundle(bench_path(), Command::Geometry, &request, false, cache);
+        answer.unwrap().document
     };
+    let run = || ask(b"one");
     let first = run();
     let entry = std::fs::read_dir(&dir)
         .unwrap()
@@ -399,7 +532,47 @@ fn the_cache_returns_the_same_answer() {
     // It is read, and a damaged entry is made again.
     std::fs::write(&entry, "{\"kept\":1}").unwrap();
     assert_eq!(run(), json!({"kept": 1}));
+    // Another build never reads it.
+    assert_eq!(first, ask(b"two"));
     std::fs::write(&entry, "{").unwrap();
     assert_eq!(first, run());
     assert_eq!(first, run());
+}
+
+#[test]
+fn a_cached_picture_is_whole_and_a_hit_renews_it() {
+    let dir = bench_path().with_file_name("cache-png");
+    let request = json!({"region": "board", "width": 200});
+    let run = |png: bool| {
+        let cache = Some(Cache {
+            dir: &dir,
+            build: b"one",
+        });
+        prism_layout::answer_bundle(bench_path(), Command::RenderCopper, &request, png, cache)
+            .unwrap()
+    };
+    let first = run(true);
+    let files = |ending: &str| -> Vec<std::path::PathBuf> {
+        let all = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path());
+        all.filter(|p| p.extension().is_some_and(|e| e == ending))
+            .collect()
+    };
+    let (documents, pictures) = (files("json"), files("png"));
+    assert_eq!((documents.len(), pictures.len()), (1, 1));
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    for path in documents.iter().chain(&pictures) {
+        let file = std::fs::File::options().append(true).open(path).unwrap();
+        file.set_modified(old).unwrap();
+    }
+    assert_eq!(first, run(true));
+    for path in documents.iter().chain(&pictures) {
+        assert!(std::fs::metadata(path).unwrap().modified().unwrap() > old);
+    }
+    // A document without its picture is no answer.
+    std::fs::remove_file(&pictures[0]).unwrap();
+    assert_eq!(first, run(true));
+    // The SVG of the same request is another entry.
+    let svg = run(false);
+    assert!(svg.png.is_none() && svg.document["svg"].is_string());
+    assert_eq!(files("json").len(), 2);
 }

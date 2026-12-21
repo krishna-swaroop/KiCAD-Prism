@@ -103,7 +103,8 @@ prism-kicad vendor run <vendor-id> --in <bundle.prism> --config <cfg.json> -o <d
 prism-kicad stroke-text (--request <runs.json> | --metrics) [COMMON]
 prism-kicad drawing-sheet --request <sheet.json> [COMMON]
 prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids | render-copper)
-            --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>] [--svg-out <file.svg>] [COMMON]
+            --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>]
+            [--svg-out <file.svg> | --png-out <file.png>] [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 ```
@@ -703,9 +704,13 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
   - `route-topology`: `{nets, from?, to?, report?: [paths, stubs, islands, unrouted], limit?}`. A delay comes from the net class's KiCad 10 tuning profile when it has one (`tuning-profile`), else from the stackup (`computed:*`, with its inputs). Copper poured between two points adds no track length: `viaPour` is set and the delay says that it leaves the pour out.
   - `reference-plane`: `{nets, reference: {nets}, sides?: nearest-both|nearest-one, guard?, minLength?, report?: [uncovered, splits, layerChanges, edgeProximity], limit?}`. The reference is always the caller's choice.
   - `plane-voids`: `{under: {components} | region: {x, y, width, height}, layers?, reference: {nets}, limit?}`.
-  - `render-copper`: `{region, layers?, nets?: {show, list}, colorBy?: net|layer|netClass, fade?, zones?: outline|fill|off, labels?: {pads, parts}, marks?, width?, theme?}`. The last layer is on top. A row of any other query is a mark.
+  - `render-copper`: `{region, layers?, nets?: {show, list, exact}, colorBy?: net|layer|netClass, fade?, zones?: outline|fill|off, labels?: {pads, parts}, marks?, width?, longSide?, theme?}`. The last layer is on top. A row of any other query is a mark.
+    - `nets.list` takes names and patterns, and each must match. `nets.exact` takes names as they are, without patterns, for a list a program made; those without copper are returned in `nets_without_copper`.
+    - `region` is `"board"`, `{box: [x, y, width, height]}` or `{around: {component, net, pad, point, listed}, margin?}`. `around.listed` also frames the tracks, pads and vias of the listed nets; none with copper is `nothing-to-draw`.
+    - `width` is the picture's width in pixels, 64 to 8192. `longSide` sets its longer side instead.
 - **Output.** One JSON document whose `schema` is `prism.layout.<query>.a0`. These documents have no contract schema yet and may change with the crate. Lists that were cut say how many rows are missing in `<list>_omitted`. `render-copper` returns the picture in `svg`, or writes it to `--svg-out` and returns `svg_path`.
-- **`--cache-dir`** keeps finished answers, keyed by the bundle's manifest, the query and the request. A cache that cannot be used is ignored.
+- **`--png-out`** writes `render-copper`'s picture as an 8-bit RGB PNG instead and returns `png_path`. It is that SVG drawn, with one built-in font, so it is the same on every host. More than 16,000,000 pixels is `picture-too-large`. With `--svg-out` it is exit 2, `option-conflict`.
+- **`--cache-dir`** keeps finished answers, keyed by the build of the binary, the bundle's manifest, the query and the request. A cache that cannot be used is ignored. Nothing is evicted: a hit renews the entry's modification time, and whoever owns the directory bounds it.
 - **Errors** are exit 3 with `argument` `request` (an unknown component, net or layer, an invalid field) or `bundle`.
 
 ## 6. Archive rules

@@ -133,6 +133,35 @@ fn a_request_file_an_svg_file_and_a_cache() {
 }
 
 #[test]
+fn a_png_file() {
+    let dir = scratch("layout-png");
+    let (png, cache) = (dir.join("board.png"), dir.join("cache"));
+    let args = [
+        "render-copper",
+        "--bundle",
+        s(bundle("usb-pd")),
+        "--png-out",
+        s(&png),
+        "--cache-dir",
+        s(&cache),
+    ];
+    let request = r#"{"region": "board", "longSide": 300}"#;
+    let (code, first) = layout(&args, request);
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(first["png_path"], s(&png));
+    assert!(first.get("svg").is_none());
+    let picture = std::fs::read(&png).unwrap();
+    assert!(picture.starts_with(b"\x89PNG\r\n\x1a\n"));
+    // The header names the size the document does.
+    let size = |at: usize| u32::from_be_bytes(picture[at..at + 4].try_into().unwrap());
+    assert_eq!(first["width_px"], size(16));
+    assert_eq!(first["height_px"], size(20));
+    std::fs::remove_file(&png).unwrap();
+    assert_eq!(layout(&args, request), (0, first));
+    assert_eq!(std::fs::read(&png).unwrap(), picture);
+}
+
+#[test]
 fn failures_are_error_documents() {
     let usb = s(bundle("usb-pd"));
     let codes = |args: &[&str], stdin: &str| {
@@ -145,6 +174,13 @@ fn failures_are_error_documents() {
     assert_eq!(
         codes(&["digest", "--bundle", usb, "--svg-out", "x"], ""),
         is(2, "usage")
+    );
+    let both = ["--svg-out", "x", "--png-out", "y"];
+    let mut args = vec!["render-copper", "--bundle", usb];
+    args.extend(both);
+    assert_eq!(
+        codes(&args, r#"{"region":"board"}"#),
+        is(2, "option-conflict")
     );
     assert_eq!(
         codes(&["digest", "--bundle", usb, "--cache-dir"], ""),

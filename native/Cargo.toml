@@ -74,8 +74,10 @@ unicode-normalization = "=0.1.24"
 geometer-client = { path = "third_party/geometer-client" }
 geo = { version = "0.33.1", default-features = false }
 harfrust = "0.13.0"
+png = "0.18.1"
 prettyplease = "0.2.37"
 read-fonts = "0.43.0"
+resvg = { version = "0.51.0", default-features = false, features = ["text"] }
 schemars = "0.8.22"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["arbitrary_precision", "preserve_order", "raw_value", "unbounded_depth"] }

@@ -9,6 +9,8 @@ pub enum ErrorKind {
     Request,
     /// The bundle cannot answer it.
     Bundle,
+    /// This program.
+    Internal,
 }
 
 /// A failure with a stable code and a message for the caller.

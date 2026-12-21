@@ -325,6 +325,16 @@ pub fn bench_with_twin_vias() -> Board {
     Source::open(&bundle).unwrap().board().unwrap()
 }
 
+/// The name the net `LONE` has on [`bench_with_odd_name`].
+pub const ODD_NAME: &str = "/A+ [0] {x}(y)*";
+
+/// The board whose net `LONE` has a name full of pattern characters.
+pub fn bench_with_odd_name() -> Board {
+    let text = bench_text().replace("\"LONE\"", &format!("\"{ODD_NAME}\""));
+    let bundle = bundle_of("bench-odd", text, false);
+    Source::open(&bundle).unwrap().board().unwrap()
+}
+
 /// Ask `board`; panic on an error.
 pub fn ask(board: &Board, command: &str, request: &Value) -> Value {
     try_ask(board, command, request).unwrap_or_else(|e| panic!("{command} {request}: {e}"))

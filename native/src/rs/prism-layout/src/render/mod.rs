@@ -5,6 +5,7 @@ mod labels;
 mod marks;
 mod palette;
 mod paths;
+mod raster;
 mod request;
 
 use crate::board::meta::Role;
@@ -268,6 +269,32 @@ impl Drawing<'_> {
     }
 }
 
+/// Run `render-copper` as a PNG: the document without its `svg`, and the
+/// file's bytes.
+pub fn run_png(board: &Board, request: &Value) -> Result<(Value, Vec<u8>), LayoutError> {
+    let size: Request = parse(request)?;
+    let view = size.view(board)?;
+    let pixels = u64::from(view.width_px) * u64::from(view.height_px);
+    if pixels > raster::MAX_PIXELS {
+        return Err(LayoutError::request(
+            "picture-too-large",
+            format!(
+                "a PNG of {} x {} pixels is over {} pixels; ask for a smaller width",
+                view.width_px,
+                view.height_px,
+                raster::MAX_PIXELS
+            ),
+        ));
+    }
+    let mut document = run(board, request)?;
+    let svg = document
+        .as_object_mut()
+        .and_then(|fields| fields.remove("svg"));
+    let svg = svg.as_ref().and_then(Value::as_str).unwrap_or_default();
+    let png = raster::png(svg, view.width_px, view.height_px)?;
+    Ok((document, png))
+}
+
 /// Run `render-copper`; the document's `svg` is the picture.
 pub fn run(board: &Board, request: &Value) -> Result<Value, LayoutError> {
     let request: Request = parse(request)?;
@@ -327,6 +354,7 @@ pub fn run(board: &Board, request: &Value) -> Result<Value, LayoutError> {
         "scale_mm_per_px": round_to(drawing.view.scale(), 9),
         "region_mm": drawing.view.window.json(),
         "layers": layers.iter().map(|s| board.layer(*s)).collect::<Vec<_>>(),
-        "legend": drawing.legend_json(), "labels": table, "svg": svg,
+        "legend": drawing.legend_json(), "labels": table,
+        "nets_without_copper": drawing.view.without_copper, "svg": svg,
     }))
 }

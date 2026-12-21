@@ -5,7 +5,7 @@ use crate::args::Args;
 use crate::output::{Diagnostic, Severity, Stderr};
 use crate::process;
 use prism_bundle::{Failure, Outcome, temp};
-use prism_layout::{Command, ErrorKind, LayoutError};
+use prism_layout::{Cache, Command, ErrorKind, LayoutError};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
@@ -22,19 +22,45 @@ pub fn run(args: &Args, query: Command, stderr: &Stderr) -> Outcome<u8> {
                 .argument("bundle"),
         );
     }
-    let cache_dir = args.option("cache-dir").map(Path::new);
-    let mut answer =
-        prism_layout::answer_bundle(bundle, query, &request, cache_dir).map_err(failure)?;
-    if let Some(path) = args.option("svg-out") {
-        move_svg(&mut answer, path)?;
+    let (svg_out, png_out) = (args.option("svg-out"), args.option("png-out"));
+    if svg_out.is_some() && png_out.is_some() {
+        return Err(Failure::usage(
+            "option-conflict",
+            "--svg-out and --png-out exclude each other",
+        ));
     }
-    write_stdout(&answer, stderr)
+    let build = build_stamp();
+    let cache = args.option("cache-dir").map(|dir| Cache {
+        dir: Path::new(dir),
+        build: build.as_bytes(),
+    });
+    let answer = prism_layout::answer_bundle(bundle, query, &request, png_out.is_some(), cache)
+        .map_err(failure)?;
+    let mut document = answer.document;
+    if let Some(path) = svg_out {
+        move_svg(&mut document, path)?;
+    }
+    if let Some((path, png)) = png_out.zip(answer.png) {
+        write_picture("--png-out", path, &png)?;
+        document["png_path"] = json!(path);
+    }
+    write_stdout(&document, stderr)
+}
+
+/// What tells this executable from another build of it: its version, size and
+/// modification time. Reading its bytes would cost more than most queries.
+fn build_stamp() -> String {
+    let file = std::env::current_exe().and_then(std::fs::metadata);
+    let (size, modified) = file.map_or((0, None), |m| (m.len(), m.modified().ok()));
+    let modified = modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok());
+    format!("{}/{size}/{modified:?}", env!("CARGO_PKG_VERSION"))
 }
 
 fn failure(error: LayoutError) -> Failure {
     let argument = match error.kind {
         ErrorKind::Request => "request",
         ErrorKind::Bundle => "bundle",
+        ErrorKind::Internal => return Failure::internal(error.message),
     };
     Failure::input(error.code, error.message).argument(argument)
 }
@@ -86,14 +112,18 @@ fn move_svg(answer: &mut Value, path: &str) -> Outcome<()> {
         .as_ref()
         .and_then(Value::as_str)
         .ok_or_else(|| Failure::internal("the layout answer has no svg"))?;
-    write_atomic(Path::new(path), svg.as_bytes()).map_err(|error| {
-        Failure::output(
-            "output-write-failed",
-            format!("--svg-out could not be written: {error}"),
-        )
-    })?;
+    write_picture("--svg-out", path, svg.as_bytes())?;
     fields.insert("svg_path".to_owned(), json!(path));
     Ok(())
+}
+
+fn write_picture(option: &str, path: &str, bytes: &[u8]) -> Outcome<()> {
+    write_atomic(Path::new(path), bytes).map_err(|error| {
+        Failure::output(
+            "output-write-failed",
+            format!("{option} could not be written: {error}"),
+        )
+    })
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

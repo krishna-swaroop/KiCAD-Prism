@@ -82,23 +82,61 @@ pub fn answer(board: &Board, command: Command, request: &Value) -> Result<Value,
     }
 }
 
-/// Answer `request` on the bundle at `path`, through the result cache in
-/// `cache_dir` when there is one.
+/// A finished answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub document: Value,
+    /// The picture of a `render-copper` asked for as a PNG; its document then
+    /// has no `svg`.
+    pub png: Option<Vec<u8>>,
+}
+
+/// Where finished answers are kept.
+#[derive(Clone, Copy, Debug)]
+pub struct Cache<'a> {
+    pub dir: &'a Path,
+    /// What names the build of this program: another build may answer
+    /// differently, so it never reads this one's answers.
+    pub build: &'a [u8],
+}
+
+fn compute(
+    board: &Board,
+    command: Command,
+    request: &Value,
+    png: bool,
+) -> Result<Answer, LayoutError> {
+    if png && command == Command::RenderCopper && request.is_object() {
+        let (document, png) = render::run_png(board, request)?;
+        return Ok(Answer {
+            document,
+            png: Some(png),
+        });
+    }
+    Ok(Answer {
+        document: answer(board, command, request)?,
+        png: None,
+    })
+}
+
+/// Answer `request` on the bundle at `path`, through `cache` when there is
+/// one. `png` asks `render-copper` for a PNG instead of its SVG.
 pub fn answer_bundle(
     path: &Path,
     command: Command,
     request: &Value,
-    cache_dir: Option<&Path>,
-) -> Result<Value, LayoutError> {
+    png: bool,
+    cache: Option<Cache<'_>>,
+) -> Result<Answer, LayoutError> {
     let source = Source::open(path)?;
-    let Some(dir) = cache_dir else {
-        return answer(&source.board()?, command, request);
+    let Some(cache) = cache else {
+        return compute(&source.board()?, command, request, png);
     };
-    let entry = cache::Entry::new(dir, &source.manifest_bytes()?, command, request);
+    let entry = cache::Entry::new(cache, &source.manifest_bytes()?, command, request, png);
     if let Some(known) = entry.read() {
         return Ok(known);
     }
-    let result = answer(&source.board()?, command, request)?;
+    let result = compute(&source.board()?, command, request, png)?;
     entry.write(&result);
     Ok(result)
 }
