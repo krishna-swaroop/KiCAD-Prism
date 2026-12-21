@@ -678,6 +678,10 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--json", action="store_true", help="print the raw JSON")
     compare.set_defaults(handler=_compare)
 
+    from . import cli_systems
+
+    cli_systems.register(commands)
+
     supply = commands.add_parser("supply", help="Push offers and stock to Supply (a push token is enough)")
     supply_commands = supply.add_subparsers(dest="action", required=True)
     push_offers = supply_commands.add_parser("push-offers", help="Push offers to a CSV, LCSC or JLCPCB connector")

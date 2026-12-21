@@ -130,8 +130,12 @@ class Client(GeneratedClient):
         path_params: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
         body: Any = None,
+        if_match: str | None = None,
     ) -> Any:
-        """Send one request; generated methods call this and return its JSON."""
+        """Send one request; generated methods call this and return its JSON.
+
+        ``if_match`` is the ETag a guarded write was read at; a stale one is refused (412).
+        """
 
         url = self.base_url + path
         for name, value in (path_params or {}).items():
@@ -153,6 +157,9 @@ class Client(GeneratedClient):
         headers = {"Accept": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
+
+        if if_match:
+            headers["If-Match"] = if_match
 
         payload: bytes | None = None
         if body is not None:

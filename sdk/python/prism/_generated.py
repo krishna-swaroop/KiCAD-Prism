@@ -305,6 +305,7 @@ class AuthConfig(TypedDict, total=False):
     password_auth_enabled: bool
     sim_studio_enabled: bool
     supply_enabled: bool
+    systems_enabled: bool
     workspace_name: str
 
 
@@ -2247,6 +2248,37 @@ class DetectedPaths(TypedDict, total=True):
     validation: PathConfigValidation
 
 
+class DeviceFinding(TypedDict, total=False):
+    code: str
+    connector: str | None
+    message: str
+    severity: str
+
+
+class DeviceInterfaceOut(TypedDict, total=True):
+    componentId: str
+    errorCount: int
+    findings: list[DeviceFinding]
+    interface: dict[str, Any] | None
+    isDevice: bool
+    parsedAt: str
+    revisionId: str
+    warningCount: int
+
+
+class DevicePage(TypedDict, total=True):
+    items: list[DeviceSummary]
+
+
+class DeviceSummary(TypedDict, total=True):
+    componentId: str
+    connectors: list[str]
+    manufacturer: str
+    mpn: str
+    name: str
+    revisionId: str
+
+
 class DismissIn(TypedDict, total=True):
     reasons: list[str]
 
@@ -2774,6 +2806,31 @@ class FollowNumberIn(TypedDict, total=False):
     rate: str | None
     threshold: int | None
     tier: int | None
+
+
+class FootprintDatumIn(TypedDict, total=True):
+    """A connector datum in the footprint's library frame, in the part datum's grammar."""
+    key: str
+    normal: str
+    origin: str
+
+
+class FootprintDatumOut(TypedDict, total=True):
+    footprint: str
+    key: str
+    normal: str
+    origin: str
+    updatedAt: str
+    updatedBy: str
+
+
+class FootprintDatumPage(TypedDict, total=True):
+    items: list[FootprintDatumOut]
+
+
+class FootprintDatumsRequest(TypedDict, total=True):
+    """Footprint datums to set or, with ``null``, remove. Others stay."""
+    datums: dict[str, FootprintDatumIn | None]
 
 
 class FootprintImportResult(TypedDict, total=False):
@@ -3807,13 +3864,22 @@ class MatchedAccepted(TypedDict, total=True):
     accepted: int
 
 
-class MateOut(TypedDict, total=True):
+class _MateOutRequired(TypedDict, total=True):
     componentId: str
     createdAt: str
     createdBy: str
     manufacturer: str
     mpn: str
     name: str
+
+
+class MateOut(_MateOutRequired, total=False):
+    keyRelation: str | None
+    matedGapMm: float | None
+    matedGapTolMm: float | None
+    pinMap: dict[str, str] | None
+    updatedAt: str | None
+    updatedBy: str | None
 
 
 class MatePage(TypedDict, total=True):
@@ -4356,6 +4422,14 @@ class PackagingSimilar(TypedDict, total=True):
     part_id: str
     saves_calls_a_day: int | float
     sku: str
+
+
+class PairDataRequest(TypedDict, total=False):
+    """How two parts mate. Omitted fields stay; ``null`` clears one."""
+    keyRelation: str | None
+    matedGapMm: float | None
+    matedGapTolMm: float | None
+    pinMap: dict[str, str] | None
 
 
 class PartAlertRules(TypedDict, total=True):
@@ -7172,6 +7246,174 @@ class SyncResult(TypedDict, total=True):
     unmatched: int
 
 
+class SystemAddable(TypedDict, total=True):
+    """Something a system can place: ``source`` is what ``add-occurrence`` pins (null: it cannot be read)."""
+    detail: str | None
+    kind: str
+    name: str
+    source: dict[str, Any] | None
+
+
+class SystemAddablePage(TypedDict, total=True):
+    items: list[SystemAddable]
+
+
+class SystemChanges(TypedDict, total=True):
+    """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
+    changes: list[dict[str, Any]]
+    etag: str
+    systemId: str
+
+
+class SystemCreate(TypedDict, total=False):
+    folderId: str | None
+    name: str
+
+
+class SystemExport(TypedDict, total=False):
+    label: str
+
+
+class SystemExported(TypedDict, total=True):
+    contains: list[str]
+    created: bool
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    systemId: str
+
+
+class SystemLatestRevision(TypedDict, total=True):
+    exportedAt: str
+    label: str
+    number: int
+
+
+class SystemOps(TypedDict, total=False):
+    dryRun: bool
+    ops: list[dict[str, Any]]
+
+
+class SystemOpsResult(TypedDict, total=False):
+    changed: bool
+    createdAt: str
+    createdBy: str
+    delta: dict[str, Any] | None
+    document: dict[str, Any]
+    dryRun: bool
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemOut(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    document: dict[str, Any]
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemPage(TypedDict, total=True):
+    items: list[SystemSummary]
+
+
+class SystemPart(TypedDict, total=True):
+    footprint: str | None
+    libId: str
+    mpn: str | None
+    pins: int
+    reference: str
+    value: str
+
+
+class SystemParts(TypedDict, total=True):
+    items: list[SystemPart]
+    occurrence: str
+    status: str
+    systemId: str
+
+
+class SystemRevision(TypedDict, total=True):
+    """An exported version of a system. It never changes."""
+    contains: list[str]
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    systemId: str
+
+
+class SystemRevisionDetail(TypedDict, total=True):
+    contains: list[str]
+    document: dict[str, Any]
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    partial: bool
+    systemId: str
+    view: SystemViewBody
+
+
+class SystemRevisionPage(TypedDict, total=True):
+    items: list[SystemRevision]
+
+
+class SystemSummary(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemView(TypedDict, total=False):
+    connections: list[dict[str, Any]]
+    counts: dict[str, int]
+    etag: str
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    occurrences: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    subportSuggestions: list[dict[str, Any]]
+    suggestions: list[dict[str, Any]]
+    systemId: str
+
+
+class SystemViewBody(TypedDict, total=False):
+    """What the engine derives: occurrences, connections, system nets, exports, suggestions and findings."""
+    connections: list[dict[str, Any]]
+    counts: dict[str, int]
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    occurrences: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    subportSuggestions: list[dict[str, Any]]
+    suggestions: list[dict[str, Any]]
+
+
 class TaskRun(TypedDict, total=True):
     every_seconds: int
     last_error: str
@@ -8121,6 +8363,16 @@ class GeneratedClient:
             body=body,
         )
 
+    def apply_system_ops(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemOpsResult:
+        """Edit a system's working copy"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/ops",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
+        )
+
     def approve_build(self, project_id: str, build_id: str, *, body: dict[str, Any] | None = None) -> ApprovalDecision:
         """Record a designer or QA approval on a build"""
         return self._request(
@@ -8629,6 +8881,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_system(self, *, body: dict[str, Any] | None = None) -> SystemOut:
+        """Create a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems",
+            body=body,
+        )
+
     def create_webhook(self, *, body: dict[str, Any] | None = None) -> CreatedWebhook:
         """Create an outbound webhook"""
         return self._request(
@@ -8846,6 +9106,15 @@ class GeneratedClient:
             path_params={"connector_id": connector_id},
         )
 
+    def delete_system(self, system_id: str, *, if_match: str | None = None) -> None:
+        """Delete a system"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+            if_match=if_match,
+        )
+
     def delete_user_password(self, email: str) -> UserPasswordDeletedResponse:
         """Remove a user's local password"""
         return self._request(
@@ -9047,6 +9316,16 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/metadata/export.csv",
             query={"field": field},
+        )
+
+    def export_system(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemExported:
+        """Export a system as its next revision"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/revisions",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
         )
 
     def fetch_library(self, name: str) -> LibraryView:
@@ -9463,6 +9742,15 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/nets",
             path_params={"project_id": project_id},
             query={"names": names, "revision": revision},
+        )
+
+    def get_device_interface(self, component_id: str, *, revision_id: str | None = None) -> DeviceInterfaceOut:
+        """Read a part's system device interface and readiness findings"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/device-interface",
+            path_params={"component_id": component_id},
+            query={"revision_id": revision_id},
         )
 
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:
@@ -10048,6 +10336,40 @@ class GeneratedClient:
             "/api/v1/settings/ssh-key",
         )
 
+    def get_system(self, system_id: str) -> SystemOut:
+        """Read a system's working copy"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+        )
+
+    def get_system_changes(self, system_id: str, *, occurrence: str | None = None) -> SystemChanges:
+        """Review a system's available changes"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/changes",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence},
+        )
+
+    def get_system_revision(self, system_id: str, number: int) -> SystemRevisionDetail:
+        """Read a revision"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/revisions/{number}",
+            path_params={"system_id": system_id, "number": number},
+        )
+
+    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
+        """Derive a system's view"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/view",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
+        )
+
     def get_validation_job(self, job_id: str) -> CatalogJob:
         """Read a validation job"""
         return self._request(
@@ -10428,6 +10750,14 @@ class GeneratedClient:
             "/api/v1/catalog/import-sources/folder-roots",
         )
 
+    def list_footprint_datums(self, component_id: str) -> FootprintDatumPage:
+        """List a part's datums per footprint"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
+        )
+
     def list_identities(self) -> list[dict[str, Any]]:
         """List Identities"""
         return self._request(
@@ -10629,6 +10959,29 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/connectors",
+        )
+
+    def list_system_parts(self, system_id: str, occurrence_id: str) -> SystemParts:
+        """List a placed board's parts"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/occurrences/{occurrence_id}/parts",
+            path_params={"system_id": system_id, "occurrence_id": occurrence_id},
+        )
+
+    def list_system_revisions(self, system_id: str) -> SystemRevisionPage:
+        """List a system's revisions"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/revisions",
+            path_params={"system_id": system_id},
+        )
+
+    def list_systems(self) -> SystemPage:
+        """List systems"""
+        return self._request(
+            "GET",
+            "/api/v1/systems",
         )
 
     def list_tokens(self, *, all_users: bool = False) -> list[AgentTokenView]:
@@ -11784,6 +12137,14 @@ class GeneratedClient:
             query={"q": q, "kind": kind, "revision": revision, "limit": limit},
         )
 
+    def search_devices(self, *, q: str = '', limit: int = 20) -> DevicePage:
+        """Search released system devices"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/devices",
+            query={"q": q, "limit": limit},
+        )
+
     def search_parts(self, *, q: str = '', limit: int = 8) -> dict[str, Any]:
         """Search Parts"""
         return self._request(
@@ -11800,6 +12161,14 @@ class GeneratedClient:
             query={"q": q, "limit": limit},
         )
 
+    def search_system_addables(self, *, q: str = '', system: str | None = None, limit: int = 20) -> SystemAddablePage:
+        """Search what a system can place: projects, ready devices, system revisions"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/addables",
+            query={"q": q, "system": system, "limit": limit},
+        )
+
     def set_connector_credentials(self, connector_id: str, *, body: dict[str, Any] | None = None) -> SupplyConnector:
         """Set Connector Credentials"""
         return self._request(
@@ -11809,12 +12178,30 @@ class GeneratedClient:
             body=body,
         )
 
+    def set_footprint_datums(self, component_id: str, *, body: dict[str, Any] | None = None) -> FootprintDatumPage:
+        """Set a part's datums per footprint"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
+            body=body,
+        )
+
     def set_model_alignment(self, component_id: str, asset_id: str, *, body: dict[str, Any] | None = None) -> ModelPage:
         """Save a model's alignment"""
         return self._request(
             "PUT",
             "/api/v1/catalog/components/{component_id}/models/{asset_id}/alignment",
             path_params={"component_id": component_id, "asset_id": asset_id},
+            body=body,
+        )
+
+    def set_pair_data(self, component_id: str, other_id: str, *, body: dict[str, Any] | None = None) -> MatePage:
+        """Set how two parts mate"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/mates-with/{other_id}",
+            path_params={"component_id": component_id, "other_id": other_id},
             body=body,
         )
 

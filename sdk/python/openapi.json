@@ -1799,6 +1799,11 @@
             "title": "Supply Enabled",
             "type": "boolean"
           },
+          "systems_enabled": {
+            "default": false,
+            "title": "Systems Enabled",
+            "type": "boolean"
+          },
           "workspace_name": {
             "title": "Workspace Name",
             "type": "string"
@@ -12511,6 +12516,160 @@
         "title": "DetectedPaths",
         "type": "object"
       },
+      "DeviceFinding": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "DeviceFinding",
+        "type": "object"
+      },
+      "DeviceInterfaceOut": {
+        "additionalProperties": true,
+        "properties": {
+          "componentId": {
+            "title": "Componentid",
+            "type": "string"
+          },
+          "errorCount": {
+            "title": "Errorcount",
+            "type": "integer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "interface": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interface"
+          },
+          "isDevice": {
+            "title": "Isdevice",
+            "type": "boolean"
+          },
+          "parsedAt": {
+            "title": "Parsedat",
+            "type": "string"
+          },
+          "revisionId": {
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "warningCount": {
+            "title": "Warningcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "componentId",
+          "revisionId",
+          "isDevice",
+          "interface",
+          "findings",
+          "errorCount",
+          "warningCount",
+          "parsedAt"
+        ],
+        "title": "DeviceInterfaceOut",
+        "type": "object"
+      },
+      "DevicePage": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DevicePage",
+        "type": "object"
+      },
+      "DeviceSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "componentId": {
+            "title": "Componentid",
+            "type": "string"
+          },
+          "connectors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connectors",
+            "type": "array"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revisionId": {
+            "title": "Revisionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "componentId",
+          "revisionId",
+          "name",
+          "mpn",
+          "manufacturer",
+          "connectors"
+        ],
+        "title": "DeviceSummary",
+        "type": "object"
+      },
       "DismissIn": {
         "additionalProperties": false,
         "properties": {
@@ -15210,6 +15369,122 @@
           "mpn"
         ],
         "title": "FollowNumberIn",
+        "type": "object"
+      },
+      "FootprintDatumIn": {
+        "additionalProperties": false,
+        "description": "A connector datum in the footprint's library frame, in the part datum's grammar.",
+        "properties": {
+          "key": {
+            "description": "Long axis towards pin 1, perpendicular to the normal",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "normal": {
+            "description": "Mating direction: an axis such as +Z or (nx, ny, nz)",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Normal",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Origin `x y z` in mm, KiCad's Y down",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "normal",
+          "key"
+        ],
+        "title": "FootprintDatumIn",
+        "type": "object"
+      },
+      "FootprintDatumOut": {
+        "additionalProperties": true,
+        "properties": {
+          "footprint": {
+            "title": "Footprint",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "normal": {
+            "title": "Normal",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "footprint",
+          "origin",
+          "normal",
+          "key",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "FootprintDatumOut",
+        "type": "object"
+      },
+      "FootprintDatumPage": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FootprintDatumOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "FootprintDatumPage",
+        "type": "object"
+      },
+      "FootprintDatumsRequest": {
+        "additionalProperties": false,
+        "description": "Footprint datums to set or, with ``null``, remove. Others stay.",
+        "properties": {
+          "datums": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FootprintDatumIn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Footprint id (`Lib:Name` as the board names it, or the name alone) to its datum; null removes it",
+            "title": "Datums",
+            "type": "object"
+          }
+        },
+        "required": [
+          "datums"
+        ],
+        "title": "FootprintDatumsRequest",
         "type": "object"
       },
       "FootprintImportResult": {
@@ -20838,9 +21113,42 @@
             "title": "Createdby",
             "type": "string"
           },
+          "keyRelation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyrelation"
+          },
           "manufacturer": {
             "title": "Manufacturer",
             "type": "string"
+          },
+          "matedGapMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matedgapmm"
+          },
+          "matedGapTolMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matedgaptolmm"
           },
           "mpn": {
             "title": "Mpn",
@@ -20849,6 +21157,42 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "pinMap": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinmap"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          },
+          "updatedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedby"
           }
         },
         "required": [
@@ -23685,6 +24029,71 @@
           "sku"
         ],
         "title": "PackagingSimilar",
+        "type": "object"
+      },
+      "PairDataRequest": {
+        "additionalProperties": false,
+        "description": "How two parts mate. Omitted fields stay; ``null`` clears one.",
+        "properties": {
+          "keyRelation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "aligned",
+                  "opposite",
+                  "either"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the two keys relate when mated",
+            "title": "Keyrelation"
+          },
+          "matedGapMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed distance between the two datums along the normal when fully mated, mm",
+            "title": "Matedgapmm"
+          },
+          "matedGapTolMm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Allowed deviation of the gap, mm",
+            "title": "Matedgaptolmm"
+          },
+          "pinMap": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the geometric pin mapping: this part's pin to the partner's pin",
+            "title": "Pinmap"
+          }
+        },
+        "title": "PairDataRequest",
         "type": "object"
       },
       "PartAlertRules": {
@@ -39815,6 +40224,911 @@
         "title": "SyncResult",
         "type": "object"
       },
+      "SystemAddable": {
+        "description": "Something a system can place: ``source`` is what ``add-occurrence`` pins (null: it cannot be read).",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "device",
+              "package"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "detail",
+          "source"
+        ],
+        "title": "SystemAddable",
+        "type": "object"
+      },
+      "SystemAddablePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemAddable"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemAddablePage",
+        "type": "object"
+      },
+      "SystemChanges": {
+        "description": "Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it.",
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "etag",
+          "changes"
+        ],
+        "title": "SystemChanges",
+        "type": "object"
+      },
+      "SystemCreate": {
+        "properties": {
+          "folderId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SystemCreate",
+        "type": "object"
+      },
+      "SystemExport": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "title": "SystemExport",
+        "type": "object"
+      },
+      "SystemExported": {
+        "properties": {
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contains",
+            "type": "array"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "exportedAt": {
+            "title": "Exportedat",
+            "type": "string"
+          },
+          "exportedBy": {
+            "title": "Exportedby",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "number",
+          "label",
+          "contains",
+          "exportedBy",
+          "exportedAt",
+          "created"
+        ],
+        "title": "SystemExported",
+        "type": "object"
+      },
+      "SystemLatestRevision": {
+        "properties": {
+          "exportedAt": {
+            "title": "Exportedat",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "label",
+          "exportedAt"
+        ],
+        "title": "SystemLatestRevision",
+        "type": "object"
+      },
+      "SystemOps": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "title": "SystemOps",
+        "type": "object"
+      },
+      "SystemOpsResult": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "dryRun": {
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latestRevision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemLatestRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unexportedChanges": {
+            "title": "Unexportedchanges",
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "etag",
+          "id",
+          "name",
+          "folderId",
+          "latestRevision",
+          "unexportedChanges",
+          "createdBy",
+          "createdAt",
+          "updatedBy",
+          "updatedAt",
+          "document",
+          "dryRun",
+          "changed"
+        ],
+        "title": "SystemOpsResult",
+        "type": "object"
+      },
+      "SystemOut": {
+        "additionalProperties": true,
+        "properties": {
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latestRevision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemLatestRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unexportedChanges": {
+            "title": "Unexportedchanges",
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "etag",
+          "id",
+          "name",
+          "folderId",
+          "latestRevision",
+          "unexportedChanges",
+          "createdBy",
+          "createdAt",
+          "updatedBy",
+          "updatedAt",
+          "document"
+        ],
+        "title": "SystemOut",
+        "type": "object"
+      },
+      "SystemPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemPage",
+        "type": "object"
+      },
+      "SystemPart": {
+        "properties": {
+          "footprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Footprint"
+          },
+          "libId": {
+            "title": "Libid",
+            "type": "string"
+          },
+          "mpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mpn"
+          },
+          "pins": {
+            "title": "Pins",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "value",
+          "mpn",
+          "libId",
+          "footprint",
+          "pins"
+        ],
+        "title": "SystemPart",
+        "type": "object"
+      },
+      "SystemParts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemPart"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending",
+              "failed",
+              "restricted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "occurrence",
+          "status",
+          "items"
+        ],
+        "title": "SystemParts",
+        "type": "object"
+      },
+      "SystemRevision": {
+        "description": "An exported version of a system. It never changes.",
+        "properties": {
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contains",
+            "type": "array"
+          },
+          "exportedAt": {
+            "title": "Exportedat",
+            "type": "string"
+          },
+          "exportedBy": {
+            "title": "Exportedby",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "number",
+          "label",
+          "contains",
+          "exportedBy",
+          "exportedAt"
+        ],
+        "title": "SystemRevision",
+        "type": "object"
+      },
+      "SystemRevisionDetail": {
+        "properties": {
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Contains",
+            "type": "array"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "exportedAt": {
+            "title": "Exportedat",
+            "type": "string"
+          },
+          "exportedBy": {
+            "title": "Exportedby",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/SystemViewBody"
+          }
+        },
+        "required": [
+          "systemId",
+          "number",
+          "label",
+          "contains",
+          "exportedBy",
+          "exportedAt",
+          "document",
+          "view",
+          "partial"
+        ],
+        "title": "SystemRevisionDetail",
+        "type": "object"
+      },
+      "SystemRevisionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemRevisionPage",
+        "type": "object"
+      },
+      "SystemSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latestRevision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemLatestRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unexportedChanges": {
+            "title": "Unexportedchanges",
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "updatedBy": {
+            "title": "Updatedby",
+            "type": "string"
+          }
+        },
+        "required": [
+          "etag",
+          "id",
+          "name",
+          "folderId",
+          "latestRevision",
+          "unexportedChanges",
+          "createdBy",
+          "createdAt",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "SystemSummary",
+        "type": "object"
+      },
+      "SystemView": {
+        "additionalProperties": true,
+        "properties": {
+          "connections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "exports": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "nets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "occurrences": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Occurrences",
+            "type": "array"
+          },
+          "retryAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafterseconds"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subportSuggestions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Subportsuggestions",
+            "type": "array"
+          },
+          "suggestions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "occurrences",
+          "connections",
+          "nets",
+          "exports",
+          "findings",
+          "counts",
+          "systemId",
+          "etag"
+        ],
+        "title": "SystemView",
+        "type": "object"
+      },
+      "SystemViewBody": {
+        "additionalProperties": true,
+        "description": "What the engine derives: occurrences, connections, system nets, exports, suggestions and findings.",
+        "properties": {
+          "connections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "exports": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "nets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "occurrences": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Occurrences",
+            "type": "array"
+          },
+          "retryAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafterseconds"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subportSuggestions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Subportsuggestions",
+            "type": "array"
+          },
+          "suggestions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "occurrences",
+          "connections",
+          "nets",
+          "exports",
+          "findings",
+          "counts"
+        ],
+        "title": "SystemViewBody",
+        "type": "object"
+      },
       "TaskRun": {
         "additionalProperties": true,
         "properties": {
@@ -46942,6 +48256,159 @@
         ]
       }
     },
+    "/api/v1/catalog/components/{component_id}/device-interface": {
+      "get": {
+        "operationId": "get_device_interface",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceInterfaceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a part's system device interface and readiness findings",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/components/{component_id}/footprint-datums": {
+      "get": {
+        "description": "The connector datums this part has per footprint; each wins over the part datum for that footprint.",
+        "operationId": "list_footprint_datums",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FootprintDatumPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a part's datums per footprint",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "patch": {
+        "description": "Set or remove (``null``) the part's datum for each footprint given; footprints left out stay. A\nboard connector placed with a footprint uses its datum (full id first, then the name), else the part\ndatum.",
+        "operationId": "set_footprint_datums",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FootprintDatumsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FootprintDatumPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set a part's datums per footprint",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
     "/api/v1/catalog/components/{component_id}/footprint-import": {
       "post": {
         "operationId": "import_footprint",
@@ -47133,6 +48600,66 @@
           }
         },
         "summary": "Remove a mating between two parts",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "patch": {
+        "description": "Set the gap, its tolerance, the key relation and pin map override of a pair, pairing the parts if\nneeded. Fields left out keep their value; ``null`` clears one.",
+        "operationId": "set_pair_data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "other_id",
+            "required": true,
+            "schema": {
+              "title": "Other Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set how two parts mate",
         "tags": [
           "catalog"
         ]
@@ -48122,6 +49649,62 @@
           }
         },
         "summary": "Read a component's validation",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/devices": {
+      "get": {
+        "operationId": "search_devices",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search released system devices",
         "tags": [
           "catalog"
         ]
@@ -70653,6 +72236,713 @@
         "summary": "Decide Work Item",
         "tags": [
           "supply"
+        ]
+      }
+    },
+    "/api/v1/systems": {
+      "get": {
+        "operationId": "list_systems",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List systems",
+        "tags": [
+          "systems"
+        ]
+      },
+      "post": {
+        "operationId": "create_system",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create a system",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/addables": {
+      "get": {
+        "operationId": "search_system_addables",
+        "parameters": [
+          {
+            "description": "Matches names; empty lists everything.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Matches names; empty lists everything.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system being edited: it and revisions containing it are left out.",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system being edited: it and revisions containing it are left out.",
+              "title": "System"
+            }
+          },
+          {
+            "description": "At most this many of each kind.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "At most this many of each kind.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemAddablePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search what a system can place: projects, ready devices, system revisions",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}": {
+      "delete": {
+        "operationId": "delete_system",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system's etag from the read the change is based on.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system's etag from the read the change is based on.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Another system places it (`system_in_use`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a system",
+        "tags": [
+          "systems"
+        ]
+      },
+      "get": {
+        "operationId": "get_system",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a system's working copy",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/changes": {
+      "get": {
+        "operationId": "get_system_changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this occurrence's change.",
+            "in": "query",
+            "name": "occurrence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this occurrence's change.",
+              "title": "Occurrence"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review a system's available changes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/occurrences/{occurrence_id}/parts": {
+      "get": {
+        "description": "Every part with pins at the board's pinned commit. Naming one in a mate, link, sub-port or export makes\nit a connector of the system. ``status`` is ``pending`` while the board's design data builds.",
+        "operationId": "list_system_parts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "occurrence_id",
+            "required": true,
+            "schema": {
+              "title": "Occurrence Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemParts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a placed board's parts",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/ops": {
+      "post": {
+        "description": "Applies the batch all or nothing and saves it. This never makes a revision.",
+        "operationId": "apply_system_ops",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system's etag from the read the change is based on.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system's etag from the read the change is based on.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemOps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemOpsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit a system's working copy",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/revisions": {
+      "get": {
+        "operationId": "list_system_revisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemRevisionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a system's revisions",
+        "tags": [
+          "systems"
+        ]
+      },
+      "post": {
+        "operationId": "export_system",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The system's etag from the read the change is based on.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The system's etag from the read the change is based on.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemExported"
+                }
+              }
+            },
+            "description": "Nothing changed since the latest revision, which is returned."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemExported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Blocked (`system_export_blocked`, with `blockers`): a source is pending, an error is open, a board is not visible to you, or a package contains the system."
+          }
+        },
+        "summary": "Export a system as its next revision",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/revisions/{number}": {
+      "get": {
+        "operationId": "get_system_revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemRevisionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board is still being prepared; the answer is partial. Retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a revision",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/view": {
+      "get": {
+        "operationId": "get_system_view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this occurrence and what touches it.",
+            "in": "query",
+            "name": "occurrence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this occurrence and what touches it.",
+              "title": "Occurrence"
+            }
+          },
+          {
+            "description": "Only this connection, its nets and findings.",
+            "in": "query",
+            "name": "connection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this connection, its nets and findings.",
+              "title": "Connection"
+            }
+          },
+          {
+            "description": "Only the system net with this id or name.",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the system net with this id or name.",
+              "title": "Net"
+            }
+          },
+          {
+            "description": "Only findings of this severity or worse.",
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings of this severity or worse.",
+              "title": "Severity"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board is still being prepared; the answer is partial. Retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Derive a system's view",
+        "tags": [
+          "systems"
         ]
       }
     },

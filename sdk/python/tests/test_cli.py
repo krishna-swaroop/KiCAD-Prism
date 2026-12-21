@@ -530,6 +530,43 @@ class CompareCommandTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 1)
 
 
+class SystemsTests(unittest.TestCase):
+    SYSTEM = {"id": "sys_1", "name": "Avionics", "etag": '"system:sys_1:4"', "latestRevision": None, "unexportedChanges": True}
+
+    def test_a_plan_is_sent_at_the_etag_read_just_before(self) -> None:
+        transport = QueueTransport(self.SYSTEM, {"dryRun": True, "changed": True, "delta": {"findings": {
+            "raised": [{"severity": "error", "message": "J1 has no pin 9"}], "cleared": ["mate.unmapped:c1"]}}})
+        with patch.object(sys, "stdin", io.StringIO('{"ops": [{"op": "disconnect", "id": "c1"}]}')):
+            code, stdout, _stderr = run(["systems", "apply", "sys_1", "-", "--dry-run"], transport)
+        self.assertEqual(code, 0)
+        sent = transport.calls[1]
+        self.assertEqual((sent["method"], sent["headers"]["If-Match"]), ("POST", self.SYSTEM["etag"]))
+        self.assertEqual(json.loads(sent["body"]), {"ops": [{"op": "disconnect", "id": "c1"}], "dryRun": True})
+        self.assertEqual(stdout.splitlines(), [
+            "dry run, nothing saved", "raises error: J1 has no pin 9", "clears mate.unmapped:c1"])
+
+    def test_export_names_the_revision_and_sends_the_etag_given(self) -> None:
+        for created, said in ((True, "revision 2"), (False, "revision 2 (nothing changed since)")):
+            transport = FakeTransport({"number": 2, "created": created})
+            code, stdout, _stderr = run(["systems", "export", "sys_1", "--etag", '"system:sys_1:4"'], transport)
+            self.assertEqual((code, stdout.strip()), (0, said))
+            self.assertEqual(len(transport.calls), 1)
+            self.assertEqual(transport.calls[0]["headers"]["If-Match"], '"system:sys_1:4"')
+
+    def test_a_pair_sends_only_the_fields_given(self) -> None:
+        transport = FakeTransport({"items": [{"componentId": "b", "mpn": "M", "matedGapMm": 1.5}]})
+        code, stdout, _stderr = run(["systems", "set-pair", "a", "b", "--gap", "1.5", "--clear", "pinMap"], transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(transport.calls[0]["body"]), {"matedGapMm": 1.5, "pinMap": None})
+        self.assertIn("1.5", stdout)
+
+    def test_list_shows_the_latest_revision(self) -> None:
+        code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [self.SYSTEM]}))
+        self.assertEqual(code, 0)
+        self.assertIn("LATEST REVISION", stdout)
+        self.assertNotIn("None", stdout)
+
+
 class ExitCodeTests(unittest.TestCase):
     def test_prism_error_exits_one_with_code_and_detail(self) -> None:
         transport = FakeTransport({"detail": "no such project", "code": "project-not-found"}, status=404)

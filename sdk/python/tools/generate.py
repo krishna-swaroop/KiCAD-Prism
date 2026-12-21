@@ -144,7 +144,7 @@ def _annotations(schemas: dict[str, Any], names: dict[str, str]) -> dict[str, st
 #: Classes whose required fields stay required when a later field is optional. Every
 #: other class with an optional field is ``total=False`` as it always was; a class
 #: goes here when it gains an optional field beside fields a caller relies on.
-_KEEP_REQUIRED = frozenset({"BomOut", "CommentsListing"})
+_KEEP_REQUIRED = frozenset({"BomOut", "CommentsListing", "MateOut"})
 
 
 def _typed_dicts(
@@ -214,6 +214,17 @@ def _parameter_annotation(
     return annotation
 
 
+def _guarded(operation: dict[str, Any]) -> bool:
+    """Whether the operation takes an ``If-Match`` header (a guarded write)."""
+
+    return any(
+        isinstance(parameter, dict)
+        and parameter.get("in") == "header"
+        and str(parameter.get("name", "")).lower() == "if-match"
+        for parameter in operation.get("parameters") or []
+    )
+
+
 def _method_signature(
     operation: dict[str, Any],
     path: str,
@@ -257,11 +268,13 @@ def _method_signature(
             f"{argument}: {annotation}" + (f" = {default}" if default is not None else "")
         )
 
-    if query_signature or has_body:
+    if query_signature or has_body or _guarded(operation):
         signature.append("*")
     signature.extend(query_signature)
     if has_body:
         signature.append("body: dict[str, Any] | None = None")
+    if _guarded(operation):
+        signature.append("if_match: str | None = None")
 
     return ", ".join(signature), path_arguments, query_arguments
 
@@ -293,6 +306,8 @@ def _method(
         lines.append(f"            query={{{', '.join(query_arguments)}}},")
     if has_body:
         lines.append("            body=body,")
+    if _guarded(operation):
+        lines.append("            if_match=if_match,")
     lines.append("        )")
     return lines
 

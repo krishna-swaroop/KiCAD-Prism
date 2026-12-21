@@ -366,9 +366,10 @@ class Case:
 
 
 def load_openapi() -> dict[str, Any]:
-    import app.main as main
+    """The committed document, which ``test_sdk_drift`` keeps current. The live one lacks the routes of a
+    module that was off when the application was first imported."""
 
-    return main.app.openapi()
+    return json.loads((Path(__file__).resolve().parents[3] / "sdk" / "python" / "openapi.json").read_text(encoding="utf-8"))
 
 
 @contextlib.contextmanager

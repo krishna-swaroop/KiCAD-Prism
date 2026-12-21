@@ -344,6 +344,7 @@ def other_cases() -> list[Case]:
         Case("import_repository", "typical", {"url": "https://git.example.test/org/hardware.git"}, overrides=_import_chain(4, imported=1)),
         Case("import_repository", "worst", {"url": "https://git.example.test/org/hardware.git"}, fill=WORST_FILL, overrides=_import_chain(120, imported=20)),
     ]
+    cases += _system_cases()
     add(_pair("sync_project", project))
     add(_pair("start_release_build", {**project, "commit": COMMIT}, sizes={"payload": 1}))
     add(_pair("request_release_approval", project, handoff=True))
@@ -387,6 +388,88 @@ def other_cases() -> list[Case]:
     add(_pair("requeue_job", {"job_id": JOB}))
     add(_pair("rebuild_bundle", project))
     add(_pair("set_debug_logging", {"minutes": 10, "loggers": ["app.services"]}))
+    return cases
+
+
+def _system_cases() -> list[Case]:
+    """Every System Builder tool on a small system and on a large one (30 boards, 60 connections)."""
+
+    system_id, etag = "sys_0123456789abcdef", '"system:sys_0123456789abcdef:42"'
+    base, one = "/api/v1/systems", "/api/v1/systems/{system_id}"
+    cases: list[Case] = []
+    for label, boards in (("typical", 4), ("worst", 30)):
+        def pin(n: int) -> dict[str, Any]:
+            return {"number": str(n), "name": f"CAN{n}_P", "type": "passive", "net": f"/Interfaces/CAN{n}_P"}
+
+        occurrences = [{"id": f"u{i}", "name": f"BOARD{i}", "kind": "board",
+                        "source": {"projectId": f"prj_{i:012x}", "commit": COMMIT, "follow": True}} for i in range(boards)]
+        ends = [({"occ": f"u{i}", "conn": f"J{j}"}, {"occ": f"u{(i + 1) % boards}", "conn": f"J{j + 2}"})
+                for i in range(boards) for j in (1, 2)]
+        connections = [{"id": f"c{n}", "kind": "mate", "a": a, "b": b} for n, (a, b) in enumerate(ends)]
+        findings = [{"key": f"mate.unpaired-pins:c{n}", "code": "mate.unpaired-pins", "severity": "warning",
+                     "message": f"BOARD{n} J1 to BOARD{n + 1} J3: 4 pins have no partner", "items": [f"c{n}"],
+                     "action": None, "accepted": None} for n in range(boards)]
+        summary = {"etag": etag, "id": system_id, "name": "Avionics", "folderId": None, "unexportedChanges": True,
+                   "latestRevision": {"number": 3, "label": "CDR", "exportedAt": "2026-12-22T00:00:00+00:00"},
+                   "createdBy": "a", "createdAt": "t", "updatedBy": "a", "updatedAt": "t"}
+        document = {"schema": "prism.system.v5", "version": 1, "occurrences": occurrences, "connections": connections,
+                    "subports": [], "exports": [{"id": "e1", "name": "PWR", "end": ends[0][0]}], "acceptedFindings": [],
+                    "layout": {}}
+        view = {"systemId": system_id, "etag": etag, "status": "ready", "retryAfterSeconds": None,
+                "occurrences": [{**o, "status": "ready", "change": None, "connectors": [
+                    {"name": f"J{j}", "pins": [pin(n) for n in range(40)]} for j in range(1, 5)]} for o in occurrences],
+                "connections": [{**c, "status": "mapped", "basis": "catalog", "unpaired": [],
+                                 "pins": [{"a": pin(n), "b": pin(n), "net": f"net:u0#CAN{n}"} for n in range(40)]}
+                                for c in connections],
+                "nets": [{"id": f"net:u0#CAN{n}", "label": f"CAN{n}_P", "pins": [],
+                          "nets": [{"occ": o["id"], "net": f"/Interfaces/CAN{n}_P"} for o in occurrences[:4]]}
+                         for n in range(boards * 10)],
+                "exports": [], "subportSuggestions": [], "suggestions": [], "findings": findings,
+                "counts": {"error": 0, "warning": boards, "info": 0}}
+        changes = [{"occurrence": o["id"], "status": "ready", "from": o["source"],
+                    "to": {**o["source"], "commit": OTHER_COMMIT}, "accept": {"op": "accept-change", "to": OTHER_COMMIT},
+                    "interface": {"connectorsAdded": ["J9"], "connectorsRemoved": [], "connectorsChanged": [{"name": "J1"}]},
+                    "connections": ["c1", "c2"], "delta": {"findings": {"raised": findings[:1], "cleared": []}}}
+                   for o in occurrences]
+        delta = {"findings": {"raised": findings, "cleared": []}, "nets": {"before": 1, "after": 2},
+                 "connections": [{"id": c["id"], "before": None, "after": "mapped"} for c in connections]}
+        revisions = [{"systemId": system_id, "number": n, "label": f"Build {n}", "contains": [system_id], "exportedBy": "a",
+                      "exportedAt": "2026-12-22T00:00:00+00:00"} for n in range(boards, 0, -1)]
+        addables = [{"kind": "board", "name": f"Board {n}", "detail": "main", "source": occurrences[0]["source"]}
+                    for n in range(boards * 2)]
+        parts = [{"reference": f"J{n}", "value": "DF40", "mpn": "DF40C-40DP", "libId": "Conn:DF40", "footprint": "Conn:DF40",
+                  "pins": 40} for n in range(boards * 10)]
+        guarded = {"system_id": system_id, "etag": etag}
+        part, component = {"component_id": COMPONENT}, "/api/v1/catalog/components/{component_id}"
+        mates = [{"componentId": f"cmp-{n}", "name": "DF40C-40DS", "mpn": "DF40C-40DS-0.4V", "manufacturer": "Hirose",
+                  "matedGapMm": 1.5, "matedGapTolMm": 0.1, "keyRelation": "aligned", "pinMap": None, "updatedBy": "a",
+                  "updatedAt": "t"} for n in range(boards // 4 or 1)]
+        datums = [{"footprint": f"Conn:DF40-{n}", "origin": "0 0 1.2", "normal": "+Z", "key": "+X", "updatedBy": "a",
+                   "updatedAt": "t"} for n in range(boards // 4 or 1)]
+        for tool, arguments, route, body in (
+            ("list_systems", {}, ("GET", base), {"items": [summary] * boards}),
+            ("get_system", {"system_id": system_id}, ("GET", one), {**summary, "document": document}),
+            ("get_system_view", {"system_id": system_id}, ("GET", one + "/view"), view),
+            ("get_system_changes", {"system_id": system_id}, ("GET", one + "/changes"),
+             {"systemId": system_id, "etag": etag, "changes": changes}),
+            ("list_system_parts", {"system_id": system_id, "occurrence_id": "u0"},
+             ("GET", one + "/occurrences/{occurrence_id}/parts"),
+             {"systemId": system_id, "occurrence": "u0", "status": "ready", "items": parts}),
+            ("list_system_revisions", {"system_id": system_id}, ("GET", one + "/revisions"), {"items": revisions}),
+            ("search_system_addables", {"q": "board"}, ("GET", base + "/addables"), {"items": addables}),
+            ("create_system", {"name": "Avionics"}, ("POST", base), {**summary, "document": document}),
+            ("apply_system_ops", {**guarded, "dry_run": True, "ops": [{"op": "rename-occurrence", "id": "u0", "name": "A"}]},
+             ("POST", one + "/ops"), {**summary, "document": document, "dryRun": True, "changed": True, "delta": delta}),
+            ("export_system", guarded, ("POST", one + "/revisions"), {**revisions[0], "created": True}),
+            ("delete_system", guarded, ("DELETE", one), None),
+            ("list_catalog_mates", part, ("GET", component + "/mates-with"), {"items": mates}),
+            ("set_catalog_pair", {**part, "other_id": "c-2", "matedGapMm": 1.5}, ("PATCH", component + "/mates-with/{other_id}"),
+             {"items": mates}),
+            ("list_catalog_footprint_datums", part, ("GET", component + "/footprint-datums"), {"items": datums}),
+            ("set_catalog_footprint_datums", {**part, "datums": {"Conn:DF40": None}}, ("PATCH", component + "/footprint-datums"),
+             {"items": datums}),
+        ):
+            cases.append(Case(tool, label, arguments, overrides={route: lambda faker, request, body=body: body}))
     return cases
 
 

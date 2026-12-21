@@ -1,0 +1,235 @@
+"""``prism systems``: System Builder systems.
+
+Registered by :func:`prism.cli.build_parser`. A write is refused when the system
+changed since ``--etag`` was read; without it, the system is read just before.
+Edits save the working copy. Only ``prism systems export`` makes a revision.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+Row = Callable[[dict[str, Any]], list[Any]]
+
+
+def _show(args: argparse.Namespace, data: Any, headers: list[str], rows: list[list[Any]]) -> int:
+    from .cli import _json, _table
+
+    if args.json:
+        _json(data)
+    else:
+        _table(headers, [["" if cell is None else cell for cell in row] for row in rows])
+    return 0
+
+
+def _etag(client: Any, args: argparse.Namespace) -> str:
+    return args.etag or client.get_system(args.system)["etag"]
+
+
+def _end(end: dict[str, Any]) -> str:
+    return f"{end['occ']}/{end['conn']}"
+
+
+def _system_row(system: dict[str, Any]) -> list[Any]:
+    latest = system.get("latestRevision") or {}
+    return [system.get("id"), system.get("name"), latest.get("number"), "yes" if system.get("unexportedChanges") else ""]
+
+
+_SYSTEM = ["ID", "NAME", "LATEST REVISION", "UNEXPORTED CHANGES"]
+
+
+def _list(client: Any, args: argparse.Namespace) -> int:
+    page = client.list_systems()
+    return _show(args, page, _SYSTEM, [_system_row(s) for s in page["items"]])
+
+
+def _get(client: Any, args: argparse.Namespace) -> int:
+    system = client.get_system(args.system)
+    return _show(args, system, ["ID", "NAME", "KIND", "SOURCE"], [
+        [o["id"], o["name"], o["kind"], " ".join(f"{k}={v}" for k, v in o["source"].items())]
+        for o in system["document"]["occurrences"]])
+
+
+def _view(client: Any, args: argparse.Namespace) -> int:
+    from .cli import _json, _table
+
+    view = client.get_system_view(args.system, occurrence=args.occurrence, connection=args.connection, net=args.net,
+                                  severity=args.severity)
+    if args.json:
+        _json(view)
+        return 0
+    print(f"{view['status']}: " + ", ".join(f"{view['counts'].get(k, 0)} {k}" for k in ("error", "warning", "info")))
+    _table(["CONNECTION", "A", "B", "STATUS", "PINS"], [
+        [c["id"], _end(c["a"]), _end(c["b"]), c["status"], len(c.get("pins") or [])] for c in view["connections"]])
+    if args.connection:
+        _table(["A PIN", "A NET", "B PIN", "B NET"], [
+            [p["a"]["number"], p["a"].get("net") or "", p["b"]["number"], p["b"].get("net") or ""]
+            for c in view["connections"] for p in c.get("pins") or []])
+    _table(["SEVERITY", "FINDING", "ACCEPTED"], [
+        [f["severity"], f["message"], "yes" if f.get("accepted") else ""] for f in view["findings"]])
+    return 0
+
+
+def _parts(client: Any, args: argparse.Namespace) -> int:
+    parts = client.list_system_parts(args.system, args.occurrence)
+    if parts["status"] != "ready":
+        print(f"{args.occurrence} is {parts['status']}", file=sys.stderr)
+    return _show(args, parts, ["REFERENCE", "VALUE", "MPN", "PINS"], [
+        [p["reference"], p["value"], p["mpn"], p["pins"]] for p in parts["items"]])
+
+
+def _changes(client: Any, args: argparse.Namespace) -> int:
+    review = client.get_system_changes(args.system, occurrence=args.occurrence)
+    return _show(args, review, ["OCCURRENCE", "STATUS", "TO", "CONNECTIONS"], [
+        [c["occurrence"], c["status"], c["accept"]["to"] if c.get("accept") else "", ", ".join(c.get("connections") or [])]
+        for c in review["changes"]])
+
+
+def _addables(client: Any, args: argparse.Namespace) -> int:
+    page = client.search_system_addables(q=args.query, system=args.system, limit=args.limit)
+    return _show(args, page, ["KIND", "NAME", "DETAIL", "SOURCE"], [
+        [a["kind"], a["name"], a["detail"], json.dumps(a["source"])] for a in page["items"]])
+
+
+def _create(client: Any, args: argparse.Namespace) -> int:
+    system = client.create_system(body={"name": args.name, "folderId": args.folder})
+    return _show(args, system, _SYSTEM, [_system_row(system)])
+
+
+def _apply(client: Any, args: argparse.Namespace) -> int:
+    from .cli import _json
+
+    text = sys.stdin.read() if args.plan == "-" else Path(args.plan).read_text(encoding="utf-8")
+    plan = json.loads(text)
+    ops = plan["ops"] if isinstance(plan, dict) else plan
+    result = client.apply_system_ops(args.system, body={"ops": ops, "dryRun": args.dry_run}, if_match=_etag(client, args))
+    if args.json:
+        _json(result)
+        return 0
+    print("dry run, nothing saved" if result["dryRun"] else "saved" if result["changed"] else "nothing to change")
+    findings = (result.get("delta") or {}).get("findings") or {}
+    for finding in findings.get("raised") or []:
+        print(f"raises {finding['severity']}: {finding['message']}")
+    for key in findings.get("cleared") or []:
+        print(f"clears {key}")
+    return 0
+
+
+def _revisions(client: Any, args: argparse.Namespace) -> int:
+    if args.number is not None:
+        found = client.get_system_revision(args.system, args.number)
+        return _show(args, found, _REVISION, [_revision_row(found)])
+    page = client.list_system_revisions(args.system)
+    return _show(args, page, _REVISION, [_revision_row(r) for r in page["items"]])
+
+
+_REVISION = ["REVISION", "LABEL", "CONTAINS", "EXPORTED BY", "EXPORTED"]
+
+
+def _revision_row(revision: dict[str, Any]) -> list[Any]:
+    return [revision["number"], revision["label"], ", ".join(revision["contains"]), revision["exportedBy"],
+            revision["exportedAt"]]
+
+
+def _export(client: Any, args: argparse.Namespace) -> int:
+    from .cli import _json
+
+    made = client.export_system(args.system, body={"label": args.label}, if_match=_etag(client, args))
+    if args.json:
+        _json(made)
+    else:
+        print(f"revision {made['number']}" + ("" if made["created"] else " (nothing changed since)"))
+    return 0
+
+
+def _delete(client: Any, args: argparse.Namespace) -> int:
+    client.delete_system(args.system, if_match=_etag(client, args))
+    print(f"deleted {args.system}")
+    return 0
+
+
+def _mates(client: Any, args: argparse.Namespace) -> int:
+    page = client.list_mates_with(args.component)
+    return _show_mates(args, page)
+
+
+def _show_mates(args: argparse.Namespace, page: dict[str, Any]) -> int:
+    return _show(args, page, ["COMPONENT", "MPN", "GAP MM", "TOLERANCE MM", "KEYS", "PIN MAP"], [
+        [m.get("componentId"), m.get("mpn"), m.get("matedGapMm"), m.get("matedGapTolMm"), m.get("keyRelation"),
+         f"{len(m['pinMap'])} pins" if m.get("pinMap") else ""] for m in page["items"]])
+
+
+def _read_json(name: str) -> Any:
+    return json.loads(sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8"))
+
+
+def _set_pair(client: Any, args: argparse.Namespace) -> int:
+    given = {"matedGapMm": args.gap, "matedGapTolMm": args.tolerance, "keyRelation": args.keys,
+             "pinMap": _read_json(args.pin_map) if args.pin_map else None}
+    body: dict[str, Any] = {key: value for key, value in given.items() if value is not None}
+    body.update(dict.fromkeys(args.clear or []))
+    return _show_mates(args, client.set_pair_data(args.component, args.other, body=body))
+
+
+def _datums(client: Any, args: argparse.Namespace) -> int:
+    page = (client.set_footprint_datums(args.component, body={"datums": _read_json(args.set)}) if args.set
+            else client.list_footprint_datums(args.component))
+    return _show(args, page, ["FOOTPRINT", "ORIGIN", "NORMAL", "KEY"], [
+        [d["footprint"], d["origin"], d["normal"], d["key"]] for d in page["items"]])
+
+
+def register(commands: Any) -> None:
+    group = commands.add_parser("systems", help="System Builder systems").add_subparsers(dest="action", required=True)
+
+    def add(name: str, help_text: str, handler: Any, *, system: bool = True, write: bool = False) -> argparse.ArgumentParser:
+        parser = group.add_parser(name, help=help_text)
+        if system:
+            parser.add_argument("system", help="system id")
+        if write:
+            parser.add_argument("--etag", metavar="E", help="refuse if the system changed since this was read")
+        if name != "delete":
+            parser.add_argument("--json", action="store_true", help="print the raw JSON")
+        parser.set_defaults(handler=handler)
+        return parser
+
+    add("list", "List systems", _list, system=False)
+    add("show", "Show what a system places", _get)
+    view = add("view", "Show a system's connections and findings", _view)
+    for name in ("occurrence", "connection", "net"):
+        view.add_argument(f"--{name}", help=f"only this {name}")
+    view.add_argument("--severity", choices=("error", "warning", "info"), help="findings this severe or worse")
+    add("parts", "List a placed board's parts", _parts).add_argument("occurrence")
+    add("changes", "Show occurrences with a newer source", _changes).add_argument("--occurrence")
+    addables = add("addables", "Search what a system can place", _addables, system=False)
+    addables.add_argument("query", nargs="?", default="")
+    addables.add_argument("--system", help="the system being edited")
+    addables.add_argument("--limit", type=int, default=20, metavar="N", help="at most N of each kind")
+    create = add("create", "Create a system", _create, system=False)
+    create.add_argument("name")
+    create.add_argument("--folder", metavar="ID")
+    apply = add("apply", "Apply ops to a system's working copy", _apply, write=True)
+    apply.add_argument("plan", help="JSON file of ops, or - for standard input")
+    apply.add_argument("--dry-run", action="store_true", help="show the effect and save nothing")
+    revisions = add("revisions", "List a system's revisions, or read one", _revisions)
+    revisions.add_argument("number", nargs="?", type=int)
+    add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
+    add("delete", "Delete a system", _delete, write=True)
+    add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")
+    pair = add("set-pair", "Set how two connectors mate", _set_pair, system=False)
+    pair.add_argument("component")
+    pair.add_argument("other", help="the mating part's component id")
+    pair.add_argument("--gap", type=float, metavar="MM", help="signed distance between the datums when mated")
+    pair.add_argument("--tolerance", type=float, metavar="MM")
+    pair.add_argument("--keys", choices=("aligned", "opposite", "either"))
+    pair.add_argument("--pin-map", metavar="FILE", help="JSON of this part's pin to the partner's, or -")
+    pair.add_argument("--clear", action="append", choices=("matedGapMm", "matedGapTolMm", "keyRelation", "pinMap"))
+    datums = add("datums", "List or set a connector's datum per footprint", _datums, system=False)
+    datums.add_argument("component")
+    datums.add_argument("--set", metavar="FILE", help="JSON of footprint to {origin, normal, key} or null, or -")
+
+
+__all__ = ["register"]

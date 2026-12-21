@@ -1,0 +1,307 @@
+"""Stored systems: edits save the working copy, only an export makes a revision, and nobody reads past their folders.
+
+Needs PostgreSQL. ``support.system_engine`` answers for the engine, or runs the real one."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import systems as systems_api
+from app.core import errors
+from app.core.security import AuthenticatedUser, require_designer, require_viewer
+from app.services import event_log
+from app.services.design_bundle.errors import DesignDataPending
+from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
+from app.systems import addables
+from app.systems.engine import Engine, OpRefused
+from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
+from support.postgres import requires_scratch_postgres, scratch_schema
+from support.system_engine import FakeWorker
+
+COMMIT_A, COMMIT_B = "a" * 40, "b" * 40
+SECRET_NET = "SECRET_RAIL"
+
+
+def _component(reference: str, nets: list[str]) -> dict:
+    return {"reference": reference, "portKey": f"/{reference}", "memberKeys": [f"/{reference}"], "libId": "Conn:C",
+            "footprint": "Conn:C", "value": "C", "mpn": None, "dnp": False, "candidate": True, "candidateReason": "refdes",
+            "pins": [{"pad": str(i + 1), "nets": [n], "pcbNets": [n], "pinNames": [f"P{i + 1}"], "pinTypes": ["passive"],
+                      "powerNet": False, "number": str(i + 1), "net": n} for i, n in enumerate(nets)],
+            "geometry": None}
+
+
+def board(occ: str, project: str, commit: str = COMMIT_A) -> dict:
+    return {"op": "add-occurrence", "id": occ, "name": occ, "kind": "board",
+            "source": {"projectId": project, "commit": commit}}
+
+
+def package(occ: str, system_id: str, number: int) -> dict:
+    return {"op": "add-occurrence", "id": occ, "name": occ, "kind": "package",
+            "source": {"systemId": system_id, "revision": number}}
+
+
+@requires_scratch_postgres("the system store tests")
+class SystemStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.schema = scratch_schema(self, "systems", ledgers=(WORKSPACE_LEDGER,))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pending: set[str] = set()
+        self.nets = {"open": ["VBAT", "GND"], "secret": [SECRET_NET, "GND"]}
+        self.worker = FakeWorker()
+        self.addCleanup(self.worker.shutdown)
+        self.store = SystemStore(self.schema.connection)
+        self.engine = Engine(read_board_paths=self._board, connect=self.schema.connection, worker=self.worker,
+                             read_catalog=lambda mpns, devices: {"parts": {}, "devices": {}, "pairs": {}})
+        with self.schema.connection() as conn:
+            conn.execute("INSERT INTO ws_folders (id, name, visibility_mode, allowed_roles, created_at, updated_at)"
+                         " VALUES ('hidden', 'Hidden', 'roles', '[\"admin\"]'::jsonb, now(), now())")
+            conn.execute("INSERT INTO ws_repositories (id, name, url, clone_path, cloned_at) VALUES ('r', 'r', 'u', 'c', now())")
+            for project, folder in (("open", None), ("secret", "hidden")):
+                conn.execute("INSERT INTO ws_projects (id, repo_id, name, relative_path, folder_id, registered_at, last_modified)"
+                             " VALUES (%s, 'r', %s, %s, %s, now(), now())", (project, project, project, folder))
+
+    def _board(self, project_id: str, commit: str) -> tuple[Path, Path]:
+        if project_id in self.pending:
+            raise DesignDataPending(["projections/system-interface.json"])
+        si, occ = self.root / f"{project_id}-{commit}.json", self.root / "occurrences.json"
+        si.write_text(json.dumps({
+            "schema": "prism.system_interface.v1", "projectId": project_id, "commit": commit,
+            "extractor": {"version": "8", "kicadMonkeyVersion": "0"}, "hasPcb": False, "boardThicknessMm": None,
+            "boardOutlineMm": None, "components": [_component("J1", self.nets[project_id])], "diagnostics": []}))
+        occ.write_text(json.dumps({"schema": "prism.occurrences.a0", "sheets": [], "symbols": []}))
+        return si, occ
+
+    def make(self, name: str = "Avionics", *, folder: str | None = None, ops: list[dict] | None = None) -> dict:
+        system = self.store.create("admin", name=name, folder_id=folder, actor="a@example.com", actor_type="session")
+        return self.apply(system, *ops) if ops else system
+
+    def apply(self, system: dict, *ops: dict, role: str = "admin", expected: int | None = None, dry_run: bool = False) -> dict:
+        return self.store.apply(role, system["id"], list(ops), expected=expected, dry_run=dry_run, engine=self.engine,
+                                actor="a@example.com", actor_type="session")
+
+    def export(self, system: dict, *, role: str = "admin", label: str = "", expected: int | None = None) -> dict:
+        return self.store.export(role, system["id"], label=label, expected=expected, engine=self.engine,
+                                 actor="a@example.com", actor_type="session", resolve_commit=lambda project, commit: commit)
+
+    def test_edits_never_make_a_revision(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        after = self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "OBC"})
+        self.assertNotEqual(after["etag"], system["etag"])
+        self.assertIsNone(after["latestRevision"])
+        self.assertTrue(after["unexportedChanges"])
+        self.assertEqual(self.store.revisions("admin", system["id"]), [])
+        first = self.export(system, label="PDR")
+        self.assertEqual((first["number"], first["label"], first["created"]), (1, "PDR", True))
+        read = self.store.read("admin", system["id"])
+        self.assertEqual(read["latestRevision"]["number"], 1)
+        self.assertFalse(read["unexportedChanges"])
+
+    def test_exporting_unchanged_gives_the_same_revision(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        self.export(system)
+        moved = self.apply(system, {"op": "set-layout", "items": {"u1": {"x": 4, "y": 2}}})
+        self.assertFalse(moved["unexportedChanges"])
+        again = self.export(system, label="ignored")
+        self.assertEqual((again["number"], again["created"], again["label"]), (1, False, ""))
+        self.assertTrue(self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "OBC"})["unexportedChanges"])
+        self.assertEqual(self.export(system)["number"], 2)
+        frozen = self.store.revision("admin", system["id"], 1, engine=self.engine)
+        self.assertEqual(frozen["document"]["occurrences"][0]["name"], "u1")
+
+    def test_an_edit_during_an_export_refuses_it(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+
+        def edit_first(project: str, commit: str) -> str:
+            self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "OBC"})
+            return commit
+
+        with self.assertRaises(StaleSystem):
+            self.store.export("admin", system["id"], label="", expected=None, engine=self.engine, actor="a", actor_type="",
+                              resolve_commit=edit_first)
+        self.assertEqual(self.store.revisions("admin", system["id"]), [])
+
+    def test_a_revision_cannot_be_changed(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        self.export(system)
+        for statement in ("UPDATE ws_system_revisions SET label = 'x'", "DELETE FROM ws_system_revisions"):
+            with self.assertRaisesRegex(Exception, "immutable"), self.schema.connection() as conn:
+                conn.execute(statement)
+
+    def test_a_stale_write_and_a_refused_op_save_nothing(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        with self.assertRaises(StaleSystem):
+            self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"}, expected=1)
+        with self.assertRaises(OpRefused) as refused:
+            self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"},
+                       {"op": "rename-occurrence", "id": "nope", "name": "Y"})
+        self.assertEqual(refused.exception.refusal["index"], 1)
+        self.assertEqual(self.store.read("admin", system["id"])["document"], system["document"])
+        dry = self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"}, dry_run=True)
+        self.assertTrue(dry["changed"] and "counts" in dry["delta"])
+        self.assertEqual(self.store.read("admin", system["id"])["etag"], system["etag"])
+
+    def test_a_pending_board_blocks_an_export(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        self.pending.add("open")
+        view = self.engine.view(system["document"], role="admin")
+        self.assertEqual(view["status"], "pending")
+        self.assertIsNotNone(view["retryAfterSeconds"])
+        with self.assertRaises(ExportBlocked) as blocked:
+            self.export(system)
+        self.assertEqual(blocked.exception.extra["blockers"][0]["reason"], "pending")
+
+    # -- access
+
+    def test_a_hidden_system_reads_as_missing(self) -> None:
+        system = self.make(folder="hidden", ops=[board("u1", "open")])
+        self.export(system)
+        self.assertEqual(self.store.list("designer"), [])
+        for call in (lambda: self.store.read("designer", system["id"]),
+                     lambda: self.store.revisions("designer", system["id"]),
+                     lambda: self.store.revision("designer", system["id"], 1, engine=self.engine),
+                     lambda: self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"}, role="designer"),
+                     lambda: self.export(system, role="designer"),
+                     lambda: self.store.delete("designer", system["id"], expected=None, actor="d", actor_type="")):
+            with self.assertRaises(SystemNotFound):
+                call()
+
+    def test_placing_a_hidden_board_reads_like_placing_a_missing_one(self) -> None:
+        system = self.make()
+        said = []
+        for project in ("secret", "no-such-project"):
+            with self.assertRaises(errors.NotFound) as refused:
+                self.apply(system, board("u1", project), role="designer")
+            said.append(str(refused.exception.detail))
+        self.assertEqual(said[0], said[1])
+        hidden = self.make("Hidden", folder="hidden", ops=[board("u1", "open")])
+        self.export(hidden)
+        with self.assertRaises(errors.NotFound):
+            self.apply(system, package("p1", hidden["id"], 1), role="designer")
+
+    def test_a_hidden_boards_nets_never_reach_a_reader_at_any_depth(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "secret"),
+                                        {"op": "export", "id": "e1", "name": "PWR", "end": {"occ": "u1", "conn": "J1"}}])
+        self.export(inner)
+        middle = self.make("Middle", ops=[package("p1", inner["id"], 1),
+                                          {"op": "export", "id": "e1", "name": "PWR", "end": {"occ": "p1", "conn": "PWR"}}])
+        self.export(middle)
+        outer = self.make("Outer", ops=[package("p1", middle["id"], 1)])
+        self.export(outer)
+        for system in (inner, middle, outer):
+            document = self.store.read("admin", system["id"])["document"]
+            self.assertIn(SECRET_NET, json.dumps(self.engine.view(document, role="admin")))
+            self.assertNotIn(SECRET_NET, json.dumps(self.engine.view(document, role="designer")))
+            whole = self.store.revision("admin", system["id"], 1, engine=self.engine)
+            self.assertFalse(whole["partial"])
+            self.assertIn(SECRET_NET, json.dumps(whole["view"]))
+            partial = self.store.revision("designer", system["id"], 1, engine=self.engine)
+            self.assertTrue(partial["partial"])
+            self.assertNotIn(SECRET_NET, json.dumps(partial))
+            with self.assertRaises(ExportBlocked) as blocked:
+                self.export(system, role="designer")
+            self.assertIn("restricted", [b["reason"] for b in blocked.exception.extra["blockers"]])
+        self.assertEqual(self.engine.parts(inner["document"], "u1", role="designer")["items"], [])
+
+    def test_events_follow_the_systems_folder(self) -> None:
+        self.make("Seen", ops=[board("u1", "open")])
+        hidden = self.make("Unseen", folder="hidden", ops=[board("u1", "open")])
+        with patch.object(event_log, "connect", self.schema.connection):
+            seen, _ = event_log.list_after(0, role="designer", is_admin=False, topics=None)
+            every, _ = event_log.list_after(0, role="admin", is_admin=True, topics=None)
+        self.assertEqual([e["kind"] for e in seen], ["system.changed"])
+        self.assertNotIn(hidden["id"], json.dumps(seen))
+        self.assertEqual(len(every), 2)
+
+    def test_the_palette_offers_only_what_the_caller_may_place(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "open")])
+        self.export(inner)
+        self.export(self.make("Hidden", folder="hidden", ops=[board("u1", "open")]))
+        outer = self.make("Outer", ops=[package("p1", inner["id"], 1)])
+        self.export(outer)
+
+        def offered(role: str, system: str | None = None) -> list[str]:
+            return [i["name"] for i in addables.search(role, system=system, connect=self.schema.connection,
+                                                       read_tip=lambda project: COMMIT_A, search_devices=lambda q, n: [])]
+
+        self.assertEqual(offered("admin"), ["open", "secret", "Hidden", "Inner", "Outer"])
+        self.assertEqual(offered("designer"), ["open", "Inner", "Outer"])
+        self.assertEqual(offered("designer", inner["id"]), ["open"])
+
+    # -- nesting
+
+    def test_a_system_cannot_contain_itself_or_be_deleted_while_placed(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "open")])
+        self.export(inner)
+        outer = self.make("Outer", folder="hidden", ops=[package("p1", inner["id"], 1)])
+        self.assertEqual(self.export(outer)["contains"], [inner["id"]])
+        with self.assertRaises(OpRefused) as cycle:
+            self.apply(inner, package("p1", outer["id"], 1))
+        self.assertEqual(cycle.exception.refusal["reason"], "cycle")
+        with self.assertRaises(SystemInUse) as used:
+            self.store.delete("admin", inner["id"], expected=None, actor="a", actor_type="")
+        self.assertIn("Outer", str(used.exception.detail))
+        with self.assertRaises(SystemInUse) as used:
+            self.store.delete("designer", inner["id"], expected=None, actor="d", actor_type="")
+        self.assertNotIn("Outer", str(used.exception.detail))
+        self.store.delete("admin", outer["id"], expected=None, actor="a", actor_type="")
+        self.store.delete("admin", inner["id"], expected=None, actor="a", actor_type="")
+        self.assertEqual(self.store.list("admin"), [])
+
+    # -- the routes
+
+    def client(self, role: str) -> TestClient:
+        app = FastAPI()
+        errors.install_error_handlers(app)
+        app.include_router(systems_api.router)
+        user = AuthenticatedUser(email=f"{role}@example.com", name=role, role=role, session_id="s", user_id=role)
+        app.dependency_overrides[require_viewer] = lambda: user
+        app.dependency_overrides[require_designer] = lambda: user
+        for name, value in (("_store", self.store), ("_engine", self.engine)):
+            patcher = patch.object(systems_api, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return TestClient(app)
+
+    def test_the_routes_edit_export_and_read_back(self) -> None:
+        client = self.client("designer")
+        made = client.post("/api/systems", json={"name": "Avionics"})
+        self.assertEqual(made.status_code, 201, made.text)
+        url, etag = f"/api/systems/{made.json()['id']}", made.headers["ETag"]
+        edited = client.post(f"{url}/ops", json={"ops": [board("u1", "open")]}, headers={"If-Match": etag})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertNotIn("revision", edited.json())
+        stale = client.post(f"{url}/ops", json={"ops": [board("u2", "open")]}, headers={"If-Match": etag})
+        self.assertEqual(stale.status_code, 412, stale.text)
+        self.assertEqual(client.get(f"{url}/view").json()["status"], "ready")
+        self.assertEqual([p["reference"] for p in client.get(f"{url}/occurrences/u1/parts").json()["items"]], ["J1"])
+        self.assertEqual(client.get(f"{url}/changes").status_code, 200)
+        now = {"If-Match": edited.headers["ETag"]}
+        self.assertEqual(client.post(f"{url}/revisions", json={"label": "PDR"}, headers=now).status_code, 201)
+        again = client.post(f"{url}/revisions", json={}, headers=now)
+        self.assertEqual((again.status_code, again.json()["number"]), (200, 1))
+        self.assertEqual(len(client.get(f"{url}/revisions").json()["items"]), 1)
+        self.assertEqual(client.get(f"{url}/revisions/1").json()["label"], "PDR")
+        self.assertEqual(client.get(f"{url}/revisions/9").status_code, 404)
+        self.pending.add("open")
+        waiting = client.get(f"{url}/view")
+        self.assertEqual(waiting.status_code, 202)
+        self.assertIn("Retry-After", waiting.headers)
+        self.assertEqual(client.delete(url, headers=now).status_code, 204)
+        self.assertEqual(client.get(url).status_code, 404)
+
+    def test_a_missing_revision(self) -> None:
+        with self.assertRaises(RevisionNotFound):
+            self.store.revision("admin", self.make()["id"], 1, engine=self.engine)
+
+
+if __name__ == "__main__":
+    unittest.main()

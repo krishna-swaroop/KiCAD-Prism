@@ -158,6 +158,11 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism compare <project> <base> <head> [--wait]` | compares two revisions; with `--wait`, prints the schematic and PCB review groups |
 | `prism supply push-offers <connector> <file> [--replace]` | pushes offers from a JSON file (or `-` for stdin) to a CSV, LCSC or JLCPCB connector; see [Push offers and stock](/KiCAD-Prism/automate/supply-push/) |
 | `prism supply push-levels <source> <file>` | pushes the whole stock of a push inventory source from a JSON file |
+| `prism systems list`, `show`, `view`, `parts`, `changes`, `addables` | read System Builder systems, when `PRISM_SYSTEMS_ENABLED` is on |
+| `prism systems mates <component>`, `set-pair`, `datums` | reads or sets how connectors mate |
+| `prism systems create <name>`, `delete <system>` | creates or deletes a system |
+| `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
+| `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |
 

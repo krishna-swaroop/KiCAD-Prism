@@ -1,0 +1,308 @@
+"""System Builder's systems. Mounted only while ``PRISM_SYSTEMS_ENABLED`` is on.
+
+Reads follow folder visibility; writes need the ``design`` action and
+``If-Match`` with the system's ETag. Every edit is a batch of ops on
+``POST /systems/{id}/ops`` that saves the working copy; ``dryRun`` shows its
+effect without saving. Only ``POST /systems/{id}/revisions``, an export, makes
+a revision.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core import policy, preconditions
+from app.core.security import AuthenticatedUser, require_designer, require_viewer
+from app.systems import addables as system_addables, engine as system_engine, store as system_store
+
+router = APIRouter(prefix="/api/systems", tags=["systems"])
+_store = system_store.SystemStore()
+_engine: system_engine.Engine | None = None
+
+
+def _engine_service() -> system_engine.Engine:
+    global _engine
+    if _engine is None:
+        _engine = system_engine.default_engine()
+    return _engine
+
+
+class SystemLatestRevision(BaseModel):
+    number: int
+    label: str
+    exportedAt: str
+
+
+class SystemSummary(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    etag: str
+    id: str
+    name: str
+    folderId: str | None
+    #: The last exported version; null until one is exported.
+    latestRevision: SystemLatestRevision | None
+    #: Whether the design differs from ``latestRevision``. Moving blocks on the sheet does not count.
+    unexportedChanges: bool
+    createdBy: str
+    createdAt: str
+    updatedBy: str
+    updatedAt: str
+
+
+class SystemOut(SystemSummary):
+    #: The working copy.
+    document: dict[str, Any]
+
+
+class SystemPage(BaseModel):
+    items: list[SystemSummary]
+
+
+class SystemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    folderId: str | None = Field(default=None, max_length=200)
+
+
+class SystemOps(BaseModel):
+    ops: list[dict[str, Any]] = Field(min_length=1, max_length=system_store.MAX_OPS)
+    dryRun: bool = False
+
+
+class SystemOpsResult(SystemOut):
+    dryRun: bool
+    changed: bool
+    #: With ``dryRun``: findings raised and cleared, connection status changes and net counts.
+    delta: dict[str, Any] | None = None
+
+
+class SystemViewBody(BaseModel):
+    """What the engine derives: occurrences, connections, system nets, exports, suggestions and findings."""
+
+    model_config = ConfigDict(extra="allow")
+
+    status: Literal["ready", "pending"]
+    retryAfterSeconds: int | None = None
+    occurrences: list[dict[str, Any]]
+    connections: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    exports: list[dict[str, Any]]
+    #: Each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``.
+    subportSuggestions: list[dict[str, Any]] = []
+    #: Mates, accepted with ``accept-suggestions``.
+    suggestions: list[dict[str, Any]] = []
+    findings: list[dict[str, Any]]
+    counts: dict[str, int]
+
+
+class SystemView(SystemViewBody):
+    systemId: str
+    etag: str
+
+
+class SystemChanges(BaseModel):
+    """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
+
+    systemId: str
+    etag: str
+    changes: list[dict[str, Any]]
+
+
+class SystemPart(BaseModel):
+    reference: str
+    value: str
+    mpn: str | None
+    libId: str
+    footprint: str | None
+    pins: int
+
+
+class SystemParts(BaseModel):
+    systemId: str
+    occurrence: str
+    status: Literal["ready", "pending", "failed", "restricted"]
+    items: list[SystemPart]
+
+
+class SystemExport(BaseModel):
+    label: str = Field(default="", max_length=system_store.MAX_LABEL)
+
+
+class SystemRevision(BaseModel):
+    """An exported version of a system. It never changes."""
+
+    systemId: str
+    number: int
+    label: str
+    #: Every system its packages contain, at any depth.
+    contains: list[str]
+    exportedBy: str
+    exportedAt: str
+
+
+class SystemRevisionPage(BaseModel):
+    items: list[SystemRevision]
+
+
+class SystemExported(SystemRevision):
+    #: False when nothing had changed since this revision, so no new one was made.
+    created: bool
+
+
+class SystemRevisionDetail(SystemRevision):
+    #: The document with every source pinned exactly.
+    document: dict[str, Any]
+    view: SystemViewBody
+    #: True when it holds a board you do not have access to, whose pins and nets are left out.
+    partial: bool
+
+
+class SystemAddable(BaseModel):
+    """Something a system can place: ``source`` is what ``add-occurrence`` pins (null: it cannot be read)."""
+
+    kind: Literal["board", "device", "package"]
+    name: str
+    detail: str | None
+    source: dict[str, Any] | None
+
+
+class SystemAddablePage(BaseModel):
+    items: list[SystemAddable]
+
+
+_IF_MATCH = Header(default=None, alias="If-Match", description="The system's etag from the read the change is based on.")
+_PENDING: dict[int | str, dict[str, Any]] = {
+    202: {"description": "A board is still being prepared; the answer is partial. Retry."}}
+
+
+def _with_etag(system: dict[str, Any], response: Response) -> dict[str, Any]:
+    response.headers["ETag"] = system["etag"]
+    return system
+
+
+def _expected(if_match: str | None, system_id: str) -> int | None:
+    return preconditions.int_version(preconditions.parse_if_match(if_match, system_store.ETAG_KIND, system_id))
+
+
+def _retry(response: Response, view: dict[str, Any]) -> None:
+    if view["status"] == "pending":
+        response.status_code = 202
+        response.headers["Retry-After"] = str(view["retryAfterSeconds"])
+
+
+@router.get("", response_model=SystemPage, summary="List systems")
+def list_systems(user: AuthenticatedUser = Depends(require_viewer)):
+    return {"items": _store.list(user.role)}
+
+
+@router.post("", response_model=SystemOut, status_code=201, summary="Create a system")
+def create_system(body: SystemCreate, response: Response, user: AuthenticatedUser = Depends(require_designer)):
+    return _with_etag(_store.create(user.role, name=body.name, folder_id=body.folderId, actor=user.email,
+                                    actor_type=user.auth_type), response)
+
+
+@router.get("/addables", response_model=SystemAddablePage,
+            summary="Search what a system can place: projects, ready devices, system revisions")
+def search_system_addables(
+    q: str = Query(default="", max_length=200, description="Matches names; empty lists everything."),
+    system: str | None = Query(default=None, max_length=200,
+                               description="The system being edited: it and revisions containing it are left out."),
+    limit: int = Query(default=20, ge=1, le=100, description="At most this many of each kind."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    return {"items": system_addables.search(user.role, q, system=system, limit=limit,
+                                            devices=policy.role_allows(user.role, "catalog_read"))}
+
+
+@router.get("/{system_id}", response_model=SystemOut, summary="Read a system's working copy")
+def get_system(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
+    return _with_etag(_store.read(user.role, system_id), response)
+
+
+@router.delete("/{system_id}", status_code=204, summary="Delete a system",
+               responses={409: {"description": "Another system places it (`system_in_use`)."}})
+def delete_system(system_id: str, if_match: str | None = _IF_MATCH,
+                  user: AuthenticatedUser = Depends(require_designer)):
+    _store.delete(user.role, system_id, expected=_expected(if_match, system_id), actor=user.email,
+                  actor_type=user.auth_type)
+    return Response(status_code=204)
+
+
+@router.post("/{system_id}/ops", response_model=SystemOpsResult, summary="Edit a system's working copy")
+def apply_system_ops(system_id: str, body: SystemOps, response: Response, if_match: str | None = _IF_MATCH,
+                     user: AuthenticatedUser = Depends(require_designer)):
+    """Applies the batch all or nothing and saves it. This never makes a revision."""
+    return _with_etag(_store.apply(user.role, system_id, body.ops, expected=_expected(if_match, system_id),
+                                   dry_run=body.dryRun, engine=_engine_service(), actor=user.email,
+                                   actor_type=user.auth_type), response)
+
+
+@router.get("/{system_id}/view", response_model=SystemView, summary="Derive a system's view", responses=_PENDING)
+def get_system_view(
+    system_id: str,
+    response: Response,
+    occurrence: str | None = Query(default=None, description="Only this occurrence and what touches it."),
+    connection: str | None = Query(default=None, description="Only this connection, its nets and findings."),
+    net: str | None = Query(default=None, description="Only the system net with this id or name."),
+    severity: Literal["error", "warning", "info"] | None = Query(
+        default=None, description="Only findings of this severity or worse."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _with_etag(_store.read(user.role, system_id), response)
+    view = _engine_service().view(system["document"], role=user.role, filter={
+        "occurrence": occurrence, "connection": connection, "net": net, "severity": severity})
+    _retry(response, view)
+    return {"systemId": system_id, "etag": system["etag"], **view}
+
+
+@router.get("/{system_id}/changes", response_model=SystemChanges, summary="Review a system's available changes")
+def get_system_changes(
+    system_id: str,
+    response: Response,
+    occurrence: str | None = Query(default=None, description="Only this occurrence's change."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    system = _with_etag(_store.read(user.role, system_id), response)
+    changes = _engine_service().changes(system["document"], role=user.role, occurrence=occurrence)
+    return {"systemId": system_id, "etag": system["etag"], "changes": changes}
+
+
+@router.get("/{system_id}/occurrences/{occurrence_id}/parts", response_model=SystemParts,
+            summary="List a placed board's parts")
+def list_system_parts(system_id: str, occurrence_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """Every part with pins at the board's pinned commit. Naming one in a mate, link, sub-port or export makes
+    it a connector of the system. ``status`` is ``pending`` while the board's design data builds."""
+    system = _store.read(user.role, system_id)
+    return {"systemId": system_id, **_engine_service().parts(system["document"], occurrence_id, role=user.role)}
+
+
+@router.get("/{system_id}/revisions", response_model=SystemRevisionPage, summary="List a system's revisions")
+def list_system_revisions(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    return {"items": _store.revisions(user.role, system_id)}
+
+
+@router.post("/{system_id}/revisions", response_model=SystemExported, status_code=201,
+             summary="Export a system as its next revision",
+             responses={200: {"model": SystemExported, "description": "Nothing changed since the latest revision, which is returned."},
+                        422: {"description": "Blocked (`system_export_blocked`, with `blockers`): a source is pending, "
+                                             "an error is open, a board is not visible to you, or a package contains "
+                                             "the system."}})
+def export_system(system_id: str, body: SystemExport, response: Response, if_match: str | None = _IF_MATCH,
+                  user: AuthenticatedUser = Depends(require_designer)):
+    exported = _store.export(user.role, system_id, label=body.label, expected=_expected(if_match, system_id),
+                             engine=_engine_service(), actor=user.email, actor_type=user.auth_type)
+    if not exported["created"]:
+        response.status_code = 200
+    return exported
+
+
+@router.get("/{system_id}/revisions/{number}", response_model=SystemRevisionDetail, summary="Read a revision",
+            responses=_PENDING)
+def get_system_revision(system_id: str, number: int, response: Response,
+                        user: AuthenticatedUser = Depends(require_viewer)):
+    revision = _store.revision(user.role, system_id, number, engine=_engine_service())
+    _retry(response, revision["view"])
+    return revision

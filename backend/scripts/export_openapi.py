@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ def live_openapi() -> dict[str, Any]:
 
     if str(_BACKEND) not in sys.path:
         sys.path.insert(0, str(_BACKEND))
+    # The SDK covers System Builder, which is off by default and mounted only while on.
+    os.environ["PRISM_SYSTEMS_ENABLED"] = "true"
     from app.main import app
 
     return app.openapi()

@@ -4,6 +4,9 @@
     "add_comment": {
       "bytes": 550
     },
+    "apply_system_ops": {
+      "bytes": 3600
+    },
     "attach_catalog_asset": {
       "bytes": 13250
     },
@@ -24,6 +27,15 @@
     },
     "create_catalog_draft": {
       "bytes": 12350
+    },
+    "create_system": {
+      "bytes": 300
+    },
+    "delete_system": {
+      "bytes": 200
+    },
+    "export_system": {
+      "bytes": 300
     },
     "find_in_design": {
       "bytes": 8900
@@ -94,11 +106,26 @@
     "get_slow_queries": {
       "bytes": 2800
     },
+    "get_system": {
+      "bytes": 5250
+    },
+    "get_system_changes": {
+      "bytes": 5100
+    },
+    "get_system_view": {
+      "bytes": 8900
+    },
     "import_repository": {
       "bytes": 4000
     },
     "list_catalog_fields": {
       "bytes": 8500
+    },
+    "list_catalog_footprint_datums": {
+      "bytes": 350
+    },
+    "list_catalog_mates": {
+      "bytes": 400
     },
     "list_comments": {
       "bytes": 8400
@@ -108,6 +135,15 @@
     },
     "list_revisions": {
       "bytes": 8750
+    },
+    "list_system_parts": {
+      "bytes": 2100
+    },
+    "list_system_revisions": {
+      "bytes": 700
+    },
+    "list_systems": {
+      "bytes": 1350
     },
     "move_catalog_component": {
       "bytes": 12450
@@ -169,6 +205,15 @@
     "search_projects": {
       "bytes": 8500
     },
+    "search_system_addables": {
+      "bytes": 8400
+    },
+    "set_catalog_footprint_datums": {
+      "bytes": 350
+    },
+    "set_catalog_pair": {
+      "bytes": 400
+    },
     "set_debug_logging": {
       "bytes": 400
     },
@@ -199,16 +244,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 38350
+      "bytes": 47850
     },
     "admin_ops": {
-      "bytes": 45850
+      "bytes": 55350
     },
     "oauth_viewer": {
-      "bytes": 19050
+      "bytes": 21850
     },
     "pat": {
-      "bytes": 16000
+      "bytes": 18800
     }
   }
 }

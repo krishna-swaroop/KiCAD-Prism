@@ -64,6 +64,7 @@ class McpTokenBudgetTests(unittest.TestCase):
             patch.object(settings, "PRISM_MCP_ENABLED", True),
             patch.object(settings, "PRISM_MCP_OPS_ENABLED", True),
             patch.object(settings, "PRISM_SUPPLY_ENABLED", True),
+            patch.object(settings, "PRISM_SYSTEMS_ENABLED", True),
         ]
         for patcher in cls._patchers:
             patcher.start()
