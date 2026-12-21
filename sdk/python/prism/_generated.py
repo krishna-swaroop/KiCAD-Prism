@@ -1998,6 +1998,67 @@ class DesignAssemblyOut(TypedDict, total=False):
     excludeFromSim: bool | None
 
 
+class DesignBoardCounts(TypedDict, total=True):
+    components: int
+    dnp: int
+    nets: int
+    placements: int
+    routeLengthMm: float
+    routedNets: int
+    vias: int
+
+
+class DesignBoardNetClass(TypedDict, total=False):
+    clearanceMm: float | None
+    name: str
+    trackWidthMm: float | None
+    viaDiameterMm: float | None
+    viaDrillMm: float | None
+
+
+class DesignBoardOutline(TypedDict, total=True):
+    heightMm: float
+    maxXMm: float
+    maxYMm: float
+    minXMm: float
+    minYMm: float
+    widthMm: float
+
+
+class DesignBoardProject(TypedDict, total=False):
+    file: str | None
+    name: str | None
+
+
+class DesignBoardStackup(TypedDict, total=False):
+    boardThicknessMm: float | None
+    copperLayerCount: int
+    copperLayers: list[str]
+    layers: list[DesignStackupLayer]
+    present: bool
+
+
+class DesignBoardSummary(TypedDict, total=False):
+    board: DesignBoardSummaryBoard
+    counts: DesignBoardCounts
+    missingNets: list[str]
+    netClasses: list[DesignBoardNetClass]
+    project: DesignBoardProject
+    routing: list[DesignNetRouting]
+    routingTotal: int
+    stackup: DesignBoardStackup
+
+
+class DesignBoardSummaryBoard(TypedDict, total=False):
+    outline: DesignBoardOutline | None
+    present: bool
+
+
+class DesignBoardSummaryOut(TypedDict, total=True):
+    revision: DesignRevisionOut
+    summary: DesignBoardSummary
+
+
 class DesignBoundaryPort(TypedDict, total=False):
     distance: int
     net: str
@@ -2034,6 +2095,7 @@ class DesignCompareRequest(TypedDict, total=False):
     base: str
     head: str
     include_unchanged: bool
+    semantic_only: bool
 
 
 class DesignCompareResult(TypedDict, total=False):
@@ -2163,6 +2225,7 @@ class DesignNet(TypedDict, total=False):
     netClass: str
     netUid: str | None
     pins: list[DesignNetPin]
+    through: list[DesignNetPath] | None
 
 
 class DesignNetOut(TypedDict, total=True):
@@ -2170,9 +2233,31 @@ class DesignNetOut(TypedDict, total=True):
     revision: DesignRevisionOut
 
 
+class DesignNetPath(TypedDict, total=False):
+    net: str
+    pinCount: int
+    pins: list[DesignNetPin]
+    power: bool
+    stop: str
+    via: list[DesignNetVia]
+
+
 class DesignNetPin(TypedDict, total=False):
     pin: str
     pinName: str
+    pinType: str | None
+    reference: str
+    value: str
+
+
+class DesignNetRouting(TypedDict, total=False):
+    layers: list[str]
+    lengthMm: float
+    net: str
+    vias: int
+
+
+class DesignNetVia(TypedDict, total=False):
     reference: str
     value: str
 
@@ -2188,6 +2273,25 @@ class DesignPinOut(TypedDict, total=False):
     netUid: str | None
     pin: str
     pinName: str
+    pinType: str | None
+
+
+class DesignPinRow(TypedDict, total=False):
+    floating: bool
+    id: str | None
+    net: str | None
+    pin: str
+    pinName: str
+    pinType: str | None
+    reference: str
+    sheet: str | None
+
+
+class DesignPinsOut(TypedDict, total=False):
+    nextCursor: str | None
+    pins: list[DesignPinRow]
+    revision: DesignRevisionOut
+    total: int
 
 
 class DesignPowerConnection(TypedDict, total=False):
@@ -2225,6 +2329,15 @@ class DesignSearchOut(TypedDict, total=True):
     query: str
     results: list[DesignSearchHit]
     revision: DesignRevisionOut
+
+
+class DesignStackupLayer(TypedDict, total=False):
+    epsilonR: float | None
+    kind: str
+    material: str
+    name: str
+    thicknessMm: float | None
+    type: str
 
 
 class DestinationBody(TypedDict, total=False):
@@ -9412,6 +9525,15 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def get_design_board_summary(self, project_id: str, *, nets: list[str] | None = None, top_nets: int = 20, revision: str | None = None) -> DesignBoardSummaryOut:
+        """Get Design Board Summary"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/board-summary",
+            path_params={"project_id": project_id},
+            query={"nets": nets, "top_nets": top_nets, "revision": revision},
+        )
+
     def get_design_bundles(self, project_id: str) -> DesignBundleStatus:
         """The project's design-bundle counts, aliases and stored size"""
         return self._request(
@@ -9447,13 +9569,13 @@ class GeneratedClient:
             query={"depth": depth, "exclude_power_nets": exclude_power_nets, "ranked": ranked, "revision": revision},
         )
 
-    def get_design_net(self, project_id: str, name: str, *, revision: str | None = None) -> DesignNetOut:
+    def get_design_net(self, project_id: str, name: str, *, revision: str | None = None, follow_passives: bool = False, follow_depth: int = 2) -> DesignNetOut:
         """Get Design Net"""
         return self._request(
             "GET",
             "/api/v1/projects/{project_id}/design/nets/{name}",
             path_params={"project_id": project_id, "name": name},
-            query={"revision": revision},
+            query={"revision": revision, "follow_passives": follow_passives, "follow_depth": follow_depth},
         )
 
     def get_design_nets(self, project_id: str, *, names: list[str], revision: str | None = None) -> DesignNetsOut:
@@ -9463,6 +9585,15 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/design/nets",
             path_params={"project_id": project_id},
             query={"names": names, "revision": revision},
+        )
+
+    def get_design_pins(self, project_id: str, *, reference: str | None = None, pin_name: str | None = None, pin_type: str | None = None, net: str | None = None, sheet: str | None = None, floating_only: bool = False, limit: int = 100, cursor: str | None = None, revision: str | None = None) -> DesignPinsOut:
+        """Get Design Pins"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/pins",
+            path_params={"project_id": project_id},
+            query={"reference": reference, "pin_name": pin_name, "pin_type": pin_type, "net": net, "sheet": sheet, "floating_only": floating_only, "limit": limit, "cursor": cursor, "revision": revision},
         )
 
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:

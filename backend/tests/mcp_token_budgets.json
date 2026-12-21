@@ -31,6 +31,9 @@
     "find_part_alternatives": {
       "bytes": 9600
     },
+    "get_board_summary": {
+      "bytes": 9100
+    },
     "get_bom": {
       "bytes": 8700
     },
@@ -71,7 +74,7 @@
       "bytes": 6500
     },
     "get_net": {
-      "bytes": 3200
+      "bytes": 3450
     },
     "get_nets": {
       "bytes": 5700
@@ -103,6 +106,9 @@
     "list_comments": {
       "bytes": 8400
     },
+    "list_pins": {
+      "bytes": 8900
+    },
     "list_recent_requests": {
       "bytes": 8750
     },
@@ -114,6 +120,12 @@
     },
     "pi_findings": {
       "bytes": 3700
+    },
+    "pi_list_runs": {
+      "bytes": 5350
+    },
+    "pi_list_setups": {
+      "bytes": 2900
     },
     "pi_power_tree": {
       "bytes": 1700
@@ -199,16 +211,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 38350
+      "bytes": 42950
     },
     "admin_ops": {
-      "bytes": 45850
+      "bytes": 50450
     },
     "oauth_viewer": {
-      "bytes": 19050
+      "bytes": 22050
     },
     "pat": {
-      "bytes": 16000
+      "bytes": 18950
     }
   }
 }

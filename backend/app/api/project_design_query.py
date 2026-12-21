@@ -15,17 +15,23 @@ followed by a component read parses the member once.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api._helpers import PINNED_CACHE_CONTROL, get_project_for_role_or_404
+from app.api._helpers import PINNED_CACHE_CONTROL, etag_matches, get_project_for_role_or_404
+from app.api.pagination import decode_cursor, encode_cursor
 from app.core.errors import BadRequest, NotFound
 from app.core.security import AuthenticatedUser, require_viewer
+from app.services.design_query import board_summary as design_board_summary
 from app.services.design_query import index as design_index
 from app.services.design_query import neighborhood as design_neighborhood
+from app.services.design_query import pins as design_pins
 from app.services.design_query import revision as design_revision
+from app.services.design_query import through as design_through
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
 
@@ -58,6 +64,7 @@ class DesignPinOut(BaseModel):
     pinName: str = ""
     net: Optional[str] = None
     netUid: Optional[str] = None
+    pinType: Optional[str] = Field(default=None, description="The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).")
 
 
 class DesignAssemblyOut(BaseModel):
@@ -92,7 +99,24 @@ class DesignNetPin(BaseModel):
     reference: str
     pin: str
     pinName: str = ""
+    pinType: Optional[str] = Field(default=None, description="The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).")
     value: str = Field(default="", description="The value of the part the pin belongs to.")
+
+
+class DesignNetVia(BaseModel):
+    reference: str
+    value: str = ""
+
+
+class DesignNetPath(BaseModel):
+    via: List[DesignNetVia] = Field(description="The series passives crossed, in order.")
+    net: str = Field(description="The net the path lands on.")
+    power: bool = Field(description="True when that net is a rail (a power pin on it, or a ground name).")
+    stop: Literal["power", "ic", "depth", "end"] = Field(
+        description="Why the path ends: a rail, a part that is not a series passive, the hop limit, or nothing further."
+    )
+    pinCount: int = Field(description="Non-passive pins on the landing net; pins lists the first few.")
+    pins: List[DesignNetPin] = Field(default_factory=list)
 
 
 class DesignNet(BaseModel):
@@ -102,6 +126,13 @@ class DesignNet(BaseModel):
     aliases: List[str] = Field(default_factory=list)
     components: List[str] = Field(default_factory=list)
     pins: List[DesignNetPin] = Field(default_factory=list)
+    through: Optional[List[DesignNetPath]] = Field(
+        default=None,
+        description=(
+            "Only with follow_passives: where the net leads through its series passives "
+            "(R, L, FB, fuse, jumper), one to two hops, stopping at a rail or a part that is not a series passive."
+        ),
+    )
 
 
 class DesignNetOut(BaseModel):
@@ -226,6 +257,104 @@ class DesignNetsOut(BaseModel):
     missing: List[str] = Field(default_factory=list)
 
 
+class DesignPinRow(BaseModel):
+    reference: str
+    id: Optional[str] = Field(default=None, description="Set only when the reference is shared by several parts: the part's component uid.")
+    pin: str
+    pinName: str = ""
+    pinType: Optional[str] = Field(default=None, description="INPUT, OUTPUT, BIDIRECTIONAL, POWER_IN, POWER_OUT, PASSIVE, NO_CONNECT, ...")
+    net: Optional[str] = None
+    sheet: Optional[str] = Field(default=None, description="The part's sheet instance path.")
+    floating: bool = Field(description="True when the pin has no net or is alone on its net.")
+
+
+class DesignPinsOut(BaseModel):
+    revision: DesignRevisionOut
+    pins: List[DesignPinRow]
+    total: int = Field(description="Pins matching every filter, across all pages.")
+    nextCursor: Optional[str] = Field(default=None, description="Send back as cursor for the next page; absent on the last.")
+
+
+class DesignBoardOutline(BaseModel):
+    minXMm: float
+    minYMm: float
+    maxXMm: float
+    maxYMm: float
+    widthMm: float
+    heightMm: float
+
+
+class DesignBoardSummaryBoard(BaseModel):
+    present: bool
+    outline: Optional[DesignBoardOutline] = None
+
+
+class DesignStackupLayer(BaseModel):
+    name: str
+    kind: str
+    type: str = ""
+    material: str = ""
+    thicknessMm: Optional[float] = None
+    epsilonR: Optional[float] = None
+
+
+class DesignBoardStackup(BaseModel):
+    present: bool
+    boardThicknessMm: Optional[float] = None
+    copperLayerCount: int
+    copperLayers: List[str] = Field(default_factory=list)
+    layers: List[DesignStackupLayer] = Field(default_factory=list, description="Copper, dielectric and solder-mask layers, top to bottom.")
+
+
+class DesignBoardCounts(BaseModel):
+    components: int
+    placements: int = Field(description="Footprints placed on the board.")
+    dnp: int = Field(description="Placed footprints marked do-not-populate.")
+    nets: int
+    routedNets: int = Field(description="Nets that have routing in the board.")
+    vias: int
+    routeLengthMm: float = Field(description="Routed copper length of every net.")
+
+
+class DesignBoardNetClass(BaseModel):
+    name: str
+    trackWidthMm: Optional[float] = None
+    clearanceMm: Optional[float] = None
+    viaDiameterMm: Optional[float] = None
+    viaDrillMm: Optional[float] = None
+
+
+class DesignNetRouting(BaseModel):
+    net: str
+    lengthMm: float
+    vias: int
+    layers: List[str] = Field(default_factory=list)
+
+
+class DesignBoardProject(BaseModel):
+    name: Optional[str] = None
+    file: Optional[str] = None
+
+
+class DesignBoardSummary(BaseModel):
+    project: DesignBoardProject
+    board: DesignBoardSummaryBoard
+    stackup: DesignBoardStackup
+    counts: DesignBoardCounts
+    netClasses: List[DesignBoardNetClass] = Field(default_factory=list)
+    routing: List[DesignNetRouting] = Field(
+        default_factory=list,
+        description="The nets asked for, else the top_nets longest routes.",
+    )
+    routingTotal: int = Field(description="Nets with routing in the board.")
+    missingNets: List[str] = Field(default_factory=list, description="Nets asked for that have no routing.")
+
+
+class DesignBoardSummaryOut(BaseModel):
+    revision: DesignRevisionOut
+    summary: DesignBoardSummary
+
+
 #: One batch is at most this many lookups, so a request line and an answer stay small.
 MAX_BATCH = 100
 #: The longest reference or net name one batch item may be; the single-item routes set none.
@@ -342,7 +471,7 @@ async def get_design_neighborhood(
     return {"revision": _revision(commit, design_key), "neighborhood": found}
 
 
-@router.get("/{project_id}/design/nets", response_model=DesignNetsOut)
+@router.get("/{project_id}/design/nets", response_model=DesignNetsOut, response_model_exclude_unset=True)
 async def get_design_nets(
     project_id: str,
     response: Response,
@@ -365,25 +494,131 @@ async def get_design_nets(
     }
 
 
-@router.get("/{project_id}/design/nets/{name:path}", response_model=DesignNetOut)
+@router.get("/{project_id}/design/nets/{name:path}", response_model=DesignNetOut, response_model_exclude_unset=True)
 async def get_design_net(
     project_id: str,
     response: Response,
     name: str,
     revision: Optional[str] = Query(default=None),
+    follow_passives: Annotated[
+        bool,
+        Query(
+            description=(
+                "Also trace the net through its series passives (R, L, FB, fuse, jumper) into ``through``: "
+                "each path stops at a rail, at a part that is not a series passive, or after follow_depth hops."
+            )
+        ),
+    ] = False,
+    follow_depth: Annotated[
+        int, Query(ge=1, le=design_through.MAX_DEPTH, description="Hops followed with follow_passives.")
+    ] = design_through.MAX_DEPTH,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """One net's pins (with part values) and connected components. Net names may contain ``/``;
+    """One net's pins (with part values and pin types) and connected components. Net names may contain ``/``;
     a name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``)."""
 
     project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
     commit = await _resolve(project, revision)
     index, design_key = await asyncio.to_thread(design_index.load, project, commit)
-    found = await asyncio.to_thread(design_index.net, index, name)
+
+    def _find() -> dict[str, Any] | None:
+        found = design_index.net(index, name)
+        if found is not None and follow_passives:
+            record = design_index.net_record(index, name)
+            found["through"] = design_through.trace(index, record, follow_depth) if record is not None else []
+        return found
+
+    found = await asyncio.to_thread(_find)
     if found is None:
         raise NotFound("Net not found", code="net-not-found")
     response.headers["Cache-Control"] = _cache_control(revision)
     return {"revision": _revision(commit, design_key), "net": found}
+
+
+@router.get("/{project_id}/design/pins", response_model=DesignPinsOut)
+async def get_design_pins(
+    project_id: str,
+    response: Response,
+    reference: Optional[str] = Query(default=None, description="A designator, or a pattern such as U* (case-insensitive)."),
+    pin_name: Optional[str] = Query(default=None, max_length=design_pins.MAX_PATTERN, description="Regular expression (a plain substring when it is not one), case-insensitive, on the pin name."),
+    pin_type: Optional[str] = Query(default=None, description="One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ..."),
+    net: Optional[str] = Query(default=None, description="One net's name."),
+    sheet: Optional[str] = Query(default=None, description="Substring of the part's sheet path."),
+    floating_only: bool = Query(default=False, description="Only pins with no net or alone on theirs (pins typed NO_CONNECT excepted unless pin_type asks for them)."),
+    limit: int = Query(default=100, ge=1, le=500),
+    cursor: Optional[str] = Query(default=None),
+    revision: Optional[str] = Query(default=None),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Every pin of the revision that matches all the filters, in reference then pin order, one page at a time.
+
+    One call answers a board-wide question such as "which input or power_in pins float".
+    """
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    commit = await _resolve(project, revision)
+    index, design_key = await asyncio.to_thread(design_index.load, project, commit)
+    try:
+        rows = await asyncio.to_thread(
+            lambda: design_pins.find(
+                index, reference=reference, pin_name=pin_name, pin_type=pin_type, net=net, sheet=sheet,
+                floating_only=floating_only,
+            )
+        )
+    except design_pins.InvalidFilter as error:
+        raise BadRequest("pin_name is too long", code="invalid-filter") from error
+    scope = design_pins.cursor_scope(
+        design_key, reference=reference, pin_name=pin_name, pin_type=pin_type, net=net, sheet=sheet, floating_only=floating_only
+    )
+    start = decode_cursor(cursor, scope) if cursor else 0
+    end = start + limit
+    response.headers["Cache-Control"] = _cache_control(revision)
+    return {
+        "revision": _revision(commit, design_key),
+        "pins": rows[start:end],
+        "total": len(rows),
+        "nextCursor": encode_cursor(scope, end) if end < len(rows) else None,
+    }
+
+
+@router.get("/{project_id}/design/board-summary", response_model=DesignBoardSummaryOut)
+async def get_design_board_summary(
+    project_id: str,
+    request: Request,
+    response: Response,
+    nets: Optional[List[BatchItem]] = Query(
+        default=None, max_length=design_board_summary.MAX_NETS, description="Nets whose routing (length, vias, layers) is wanted."
+    ),
+    top_nets: int = Query(
+        default=design_board_summary.DEFAULT_TOP_NETS, ge=0, le=design_board_summary.MAX_TOP_NETS,
+        description="Without nets: how many of the longest routes to list (0 lists none).",
+    ),
+    revision: Optional[str] = Query(default=None),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """The board at a glance: outline, stackup, component, net and via counts, net classes and per-net routing.
+
+    Read from the revision's design bundle (stackup, route metrics, placements, project members),
+    never from KiCad files. Lengths are millimetres.
+    """
+
+    project = await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+    commit = await _resolve(project, revision)
+    index, design_key = await asyncio.to_thread(design_index.load, project, commit)
+    members, headers = await asyncio.to_thread(design_board_summary.load, project, commit)
+
+    def _summarize() -> tuple[dict[str, Any], str]:
+        summary = design_board_summary.summarize(members, index, nets=nets, top_nets=top_nets)
+        # Over the answer itself: a bundle rebuilt by another generator keeps its design key.
+        encoded = json.dumps([commit, design_key, summary], sort_keys=True).encode("utf-8")
+        return summary, f'"{hashlib.sha256(encoded).hexdigest()}"'
+
+    summary, etag = await asyncio.to_thread(_summarize)
+    headers = {**headers, "ETag": etag, "Cache-Control": _cache_control(revision)}
+    if etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return {"revision": _revision(commit, design_key), "summary": summary}
 
 
 async def _resolve(project: Any, revision: Optional[str]) -> str:

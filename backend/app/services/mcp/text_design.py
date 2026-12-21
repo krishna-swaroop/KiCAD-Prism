@@ -12,6 +12,8 @@ import json
 from typing import Any, Iterable
 
 from app.api.pagination import decode_cursor, encode_cursor
+from app.core.errors import BadRequest
+from app.services.design_query import pins as design_pins
 from app.services.mcp import compact
 from app.services.mcp.compact import Output, items
 
@@ -31,6 +33,13 @@ def _bookkeeping(name: str) -> bool:
 
     lowered = name.lower()
     return lowered in _FIELD_SKIP or lowered.startswith(("kicad_", "ki_", "_"))
+
+
+def pin_type(value: Any) -> str:
+    """A pin type as text prints it: lower case, and nothing for ``passive`` (the default: ``type`` lists only what is not)."""
+
+    text = str(value or "").strip().lower()
+    return "" if text == "passive" else text
 
 
 def _revision(structured: dict[str, Any]) -> Any:
@@ -60,7 +69,7 @@ def _component_pins(components: list[dict[str, Any]], dup: set[str]) -> list[lis
         uid = component.get("componentUid") if str(reference or "") in dup else None
         for entry in component.get("pins") or []:
             if isinstance(entry, dict):
-                rows.append([compact.pin(reference, entry.get("pin"), uid), entry.get("pinName"), entry.get("net")])
+                rows.append([compact.pin(reference, entry.get("pin"), uid), entry.get("pinName"), entry.get("net"), pin_type(entry.get("pinType"))])
     return rows
 
 
@@ -143,9 +152,11 @@ def _components_output(arguments: dict[str, Any], structured: dict[str, Any], co
                     )
                 ]
         if pins:
-            out.table("pins", ["pin", "name", "net"], pins) if any(row[1] for row in pins) else out.table(
-                "pins", ["pin", "net"], [[row[0], row[2]] for row in pins]
-            )
+            # ``name`` and ``type`` print only when some pin has one (``type`` is empty for a passive's pins).
+            header = ["pin", "name", "net", "type"]
+            keep = [0, 2] + [index for index in (1, 3) if any(row[index] for row in pins)]
+            keep.sort()
+            out.table("pins", [header[index] for index in keep], [[row[index] for index in keep] for row in pins])
         elif single and arguments.get("pin_filter"):
             out.table("pins", ["pin", "net"], [])
         if single:
@@ -276,3 +287,135 @@ def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
 
 
 compact.renders("get_bom", _bom)
+
+
+# ------------------------------------------------------------------ list_pins
+
+
+_PIN_FILTERS = ("reference", "pin_name", "pin_type", "net", "sheet")
+
+
+def _pins(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
+    out = Output()
+    _head(out, arguments, structured)
+    rows = [row for row in structured.get("pins") or [] if isinstance(row, dict)]
+    total = structured.get("total")
+    out.scalar("matching", total)
+    for name in _PIN_FILTERS:
+        out.scalar(name, arguments.get(name))
+    out.scalar("floating_only", arguments.get("floating_only") is True)
+    dup = compact.duplicates(row.get("reference") for row in rows)
+    shaped = [
+        [
+            compact.pin(row.get("reference"), row.get("pin"), row.get("id") if str(row.get("reference") or "") in dup else None),
+            row.get("pinName"),
+            str(row.get("pinType") or "").lower(),
+            row.get("net"),
+            row.get("sheet"),
+            "1" if row.get("floating") and arguments.get("floating_only") is not True else "",
+        ]
+        for row in rows
+    ]
+    header, kept = _prune(["pin", "name", "type", "net", "sheet", "float"], shaped)
+    out.table("pins", header, kept, total=total if isinstance(total, int) else None, primary=True)
+    here, following = arguments.get("cursor"), structured.get("nextCursor")
+    filters = "".join(
+        f", {name}={json.dumps(arguments[name], ensure_ascii=False)}"
+        for name in (*_PIN_FILTERS, "floating_only")
+        if arguments.get(name) not in (None, "", False)
+    )
+
+    revision = structured.get("revision")
+    scope = design_pins.cursor_scope(
+        revision.get("designKey") if isinstance(revision, dict) else None,
+        floating_only=arguments.get("floating_only") is True,
+        **{name: arguments.get(name) for name in _PIN_FILTERS},
+    )
+
+    def more(shaped_out: Output) -> str | None:
+        cut = shaped_out.cut.get("pins")
+        if not cut:
+            return f"list_pins(cursor={following}{filters})" if following else None
+        # Rows cut here are still unread: the next page starts after the last one printed.
+        try:
+            start = decode_cursor(str(here), scope) if here else 0
+        except BadRequest:
+            return f"list_pins(limit={cut[0]}{filters})"
+        return f"list_pins(cursor={encode_cursor(scope, start + cut[0])}{filters})"
+
+    out.more = more
+    return out
+
+
+compact.renders("list_pins", _pins)
+
+
+# ------------------------------------------------------------ get_board_summary
+
+
+def _size(outline: Any) -> str | None:
+    if not isinstance(outline, dict):
+        return None
+    return f"{compact.number(outline['widthMm'])}x{compact.number(outline['heightMm'])}" if "widthMm" in outline else None
+
+
+def _board_summary(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
+    summary = structured.get("summary") if isinstance(structured.get("summary"), dict) else {}
+    out = Output()
+    _head(out, arguments, structured)
+    project = summary.get("project") or {}
+    out.scalar("project", project.get("name"))
+    board = summary.get("board") or {}
+    outline = board.get("outline")
+    out.scalar("board_mm", _size(outline))
+    if isinstance(outline, dict) and "minXMm" in outline:
+        out.scalar(
+            "outline_mm",
+            f"{compact.number(outline['minXMm'])},{compact.number(outline['minYMm'])} .. "
+            f"{compact.number(outline['maxXMm'])},{compact.number(outline['maxYMm'])}",
+        )
+    stackup = summary.get("stackup") or {}
+    out.scalar("thickness_mm", stackup.get("boardThicknessMm"))
+    count = stackup.get("copperLayerCount")
+    out.scalar("copper_layers", count)
+    counts = summary.get("counts") or {}
+    for key, name in (
+        ("components", "components"), ("placements", "placements"), ("dnp", "dnp"), ("nets", "nets"),
+        ("routedNets", "routed_nets"), ("vias", "vias"), ("routeLengthMm", "route_length_mm"),
+    ):
+        out.scalar(name, counts.get(key))
+    layers = [layer for layer in stackup.get("layers") or [] if isinstance(layer, dict)]
+    out.table(
+        "stackup",
+        ["layer", "type", "material", "thickness_mm", "er"],
+        [[layer.get("name"), layer.get("type"), layer.get("material"), layer.get("thicknessMm"), layer.get("epsilonR")] for layer in layers],
+    ) if layers else None
+    classes = [row for row in summary.get("netClasses") or [] if isinstance(row, dict)]
+    header, kept = _prune(
+        ["class", "track_mm", "clearance_mm", "via_mm", "drill_mm"],
+        [[row.get("name"), row.get("trackWidthMm"), row.get("clearanceMm"), row.get("viaDiameterMm"), row.get("viaDrillMm")] for row in classes],
+    )
+    out.table("net_classes", header, kept) if kept and len(header) > 1 else None
+    routing = [row for row in summary.get("routing") or [] if isinstance(row, dict)]
+    asked = arguments.get("nets")
+    total = summary.get("routingTotal")
+    shaped = [[row.get("net"), row.get("lengthMm"), row.get("vias"), row.get("layers")] for row in routing]
+    out.table(
+        "routing", ["net", "length_mm", "vias", "layers"], shaped,
+        total=None if asked or not isinstance(total, int) else total,
+        keep=("vias",),
+    ) if routing or not asked else None
+    missing = summary.get("missingNets")
+    if missing:
+        out.scalar("no_routing", items(missing, cap=50))
+    if not asked and isinstance(total, int) and total > len(routing):
+        # Printed although nothing was cut here: the route listed only the longest routes.
+        out.more = lambda shaped_out: (
+            "get_board_summary(nets=[...]) for the routing of chosen nets"
+            if shaped_out.cut.get("routing")
+            else "get_board_summary(nets=[...]) for chosen nets, or top_nets=N for more of the longest"
+        )
+    return out
+
+
+compact.renders("get_board_summary", _board_summary)

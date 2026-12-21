@@ -11124,6 +11124,312 @@
         "title": "DesignAssemblyOut",
         "type": "object"
       },
+      "DesignBoardCounts": {
+        "properties": {
+          "components": {
+            "title": "Components",
+            "type": "integer"
+          },
+          "dnp": {
+            "description": "Placed footprints marked do-not-populate.",
+            "title": "Dnp",
+            "type": "integer"
+          },
+          "nets": {
+            "title": "Nets",
+            "type": "integer"
+          },
+          "placements": {
+            "description": "Footprints placed on the board.",
+            "title": "Placements",
+            "type": "integer"
+          },
+          "routeLengthMm": {
+            "description": "Routed copper length of every net.",
+            "title": "Routelengthmm",
+            "type": "number"
+          },
+          "routedNets": {
+            "description": "Nets that have routing in the board.",
+            "title": "Routednets",
+            "type": "integer"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components",
+          "placements",
+          "dnp",
+          "nets",
+          "routedNets",
+          "vias",
+          "routeLengthMm"
+        ],
+        "title": "DesignBoardCounts",
+        "type": "object"
+      },
+      "DesignBoardNetClass": {
+        "properties": {
+          "clearanceMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearancemm"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "trackWidthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trackwidthmm"
+          },
+          "viaDiameterMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viadiametermm"
+          },
+          "viaDrillMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viadrillmm"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DesignBoardNetClass",
+        "type": "object"
+      },
+      "DesignBoardOutline": {
+        "properties": {
+          "heightMm": {
+            "title": "Heightmm",
+            "type": "number"
+          },
+          "maxXMm": {
+            "title": "Maxxmm",
+            "type": "number"
+          },
+          "maxYMm": {
+            "title": "Maxymm",
+            "type": "number"
+          },
+          "minXMm": {
+            "title": "Minxmm",
+            "type": "number"
+          },
+          "minYMm": {
+            "title": "Minymm",
+            "type": "number"
+          },
+          "widthMm": {
+            "title": "Widthmm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minXMm",
+          "minYMm",
+          "maxXMm",
+          "maxYMm",
+          "widthMm",
+          "heightMm"
+        ],
+        "title": "DesignBoardOutline",
+        "type": "object"
+      },
+      "DesignBoardProject": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "DesignBoardProject",
+        "type": "object"
+      },
+      "DesignBoardStackup": {
+        "properties": {
+          "boardThicknessMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boardthicknessmm"
+          },
+          "copperLayerCount": {
+            "title": "Copperlayercount",
+            "type": "integer"
+          },
+          "copperLayers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copperlayers",
+            "type": "array"
+          },
+          "layers": {
+            "description": "Copper, dielectric and solder-mask layers, top to bottom.",
+            "items": {
+              "$ref": "#/components/schemas/DesignStackupLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "present",
+          "copperLayerCount"
+        ],
+        "title": "DesignBoardStackup",
+        "type": "object"
+      },
+      "DesignBoardSummary": {
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/DesignBoardSummaryBoard"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DesignBoardCounts"
+          },
+          "missingNets": {
+            "description": "Nets asked for that have no routing.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missingnets",
+            "type": "array"
+          },
+          "netClasses": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBoardNetClass"
+            },
+            "title": "Netclasses",
+            "type": "array"
+          },
+          "project": {
+            "$ref": "#/components/schemas/DesignBoardProject"
+          },
+          "routing": {
+            "description": "The nets asked for, else the top_nets longest routes.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNetRouting"
+            },
+            "title": "Routing",
+            "type": "array"
+          },
+          "routingTotal": {
+            "description": "Nets with routing in the board.",
+            "title": "Routingtotal",
+            "type": "integer"
+          },
+          "stackup": {
+            "$ref": "#/components/schemas/DesignBoardStackup"
+          }
+        },
+        "required": [
+          "project",
+          "board",
+          "stackup",
+          "counts",
+          "routingTotal"
+        ],
+        "title": "DesignBoardSummary",
+        "type": "object"
+      },
+      "DesignBoardSummaryBoard": {
+        "properties": {
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignBoardOutline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "present"
+        ],
+        "title": "DesignBoardSummaryBoard",
+        "type": "object"
+      },
+      "DesignBoardSummaryOut": {
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DesignBoardSummary"
+          }
+        },
+        "required": [
+          "revision",
+          "summary"
+        ],
+        "title": "DesignBoardSummaryOut",
+        "type": "object"
+      },
       "DesignBoundaryPort": {
         "properties": {
           "distance": {
@@ -11287,6 +11593,12 @@
             "default": false,
             "description": "Include unchanged BOM rows in the comparison result",
             "title": "Include Unchanged",
+            "type": "boolean"
+          },
+          "semantic_only": {
+            "default": false,
+            "description": "Skip the fabrication (Gerber) plots and their image diff: the schematic, PCB, BOM, stackup and routing tabs only. The job completes in seconds and its fabrication domain is reported as skipped.",
+            "title": "Semantic Only",
             "type": "boolean"
           }
         },
@@ -12075,6 +12387,21 @@
             },
             "title": "Pins",
             "type": "array"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DesignNetPath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with follow_passives: where the net leads through its series passives (R, L, FB, fuse, jumper), one to two hops, stopping at a rail or a part that is not a series passive.",
+            "title": "Through"
           }
         },
         "required": [
@@ -12099,6 +12426,60 @@
         "title": "DesignNetOut",
         "type": "object"
       },
+      "DesignNetPath": {
+        "properties": {
+          "net": {
+            "description": "The net the path lands on.",
+            "title": "Net",
+            "type": "string"
+          },
+          "pinCount": {
+            "description": "Non-passive pins on the landing net; pins lists the first few.",
+            "title": "Pincount",
+            "type": "integer"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNetPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "power": {
+            "description": "True when that net is a rail (a power pin on it, or a ground name).",
+            "title": "Power",
+            "type": "boolean"
+          },
+          "stop": {
+            "description": "Why the path ends: a rail, a part that is not a series passive, the hop limit, or nothing further.",
+            "enum": [
+              "power",
+              "ic",
+              "depth",
+              "end"
+            ],
+            "title": "Stop",
+            "type": "string"
+          },
+          "via": {
+            "description": "The series passives crossed, in order.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNetVia"
+            },
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "via",
+          "net",
+          "power",
+          "stop",
+          "pinCount"
+        ],
+        "title": "DesignNetPath",
+        "type": "object"
+      },
       "DesignNetPin": {
         "properties": {
           "pin": {
@@ -12109,6 +12490,18 @@
             "default": "",
             "title": "Pinname",
             "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).",
+            "title": "Pintype"
           },
           "reference": {
             "title": "Reference",
@@ -12126,6 +12519,54 @@
           "pin"
         ],
         "title": "DesignNetPin",
+        "type": "object"
+      },
+      "DesignNetRouting": {
+        "properties": {
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "lengthMm": {
+            "title": "Lengthmm",
+            "type": "number"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "lengthMm",
+          "vias"
+        ],
+        "title": "DesignNetRouting",
+        "type": "object"
+      },
+      "DesignNetVia": {
+        "properties": {
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "DesignNetVia",
         "type": "object"
       },
       "DesignNetsOut": {
@@ -12187,12 +12628,138 @@
             "default": "",
             "title": "Pinname",
             "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).",
+            "title": "Pintype"
           }
         },
         "required": [
           "pin"
         ],
         "title": "DesignPinOut",
+        "type": "object"
+      },
+      "DesignPinRow": {
+        "properties": {
+          "floating": {
+            "description": "True when the pin has no net or is alone on its net.",
+            "title": "Floating",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is shared by several parts: the part's component uid.",
+            "title": "Id"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "pinName": {
+            "default": "",
+            "title": "Pinname",
+            "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "INPUT, OUTPUT, BIDIRECTIONAL, POWER_IN, POWER_OUT, PASSIVE, NO_CONNECT, ...",
+            "title": "Pintype"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part's sheet instance path.",
+            "title": "Sheet"
+          }
+        },
+        "required": [
+          "reference",
+          "pin",
+          "floating"
+        ],
+        "title": "DesignPinRow",
+        "type": "object"
+      },
+      "DesignPinsOut": {
+        "properties": {
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send back as cursor for the next page; absent on the last.",
+            "title": "Nextcursor"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignPinRow"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "total": {
+            "description": "Pins matching every filter, across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "pins",
+          "total"
+        ],
+        "title": "DesignPinsOut",
         "type": "object"
       },
       "DesignPowerConnection": {
@@ -12410,6 +12977,56 @@
           "results"
         ],
         "title": "DesignSearchOut",
+        "type": "object"
+      },
+      "DesignStackupLayer": {
+        "properties": {
+          "epsilonR": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epsilonr"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "material": {
+            "default": "",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "thicknessMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thicknessmm"
+          },
+          "type": {
+            "default": "",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "DesignStackupLayer",
         "type": "object"
       },
       "DestinationBody": {
@@ -55500,7 +56117,7 @@
     },
     "/api/v1/projects/{project_id}/design-compare/{job_id}/review": {
       "get": {
-        "description": "The review groups for one domain of a finished comparison.",
+        "description": "The review groups for one domain of a comparison.\n\nA finished comparison serves either domain. One still running serves a domain as soon as its\nsemantic result is published, without waiting for the fabrication plots; a domain not yet\npublished, and a failed or cancelled comparison, answer ``409 comparison-not-ready``.",
         "operationId": "get_comparison_review",
         "parameters": [
           {
@@ -55617,6 +56234,103 @@
         "summary": "Download one comparison sidecar",
         "tags": [
           "design-compare"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/board-summary": {
+      "get": {
+        "description": "The board at a glance: outline, stackup, component, net and via counts, net classes and per-net routing.\n\nRead from the revision's design bundle (stackup, route metrics, placements, project members),\nnever from KiCad files. Lengths are millimetres.",
+        "operationId": "get_design_board_summary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Nets whose routing (length, vias, layers) is wanted.",
+            "in": "query",
+            "name": "nets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nets whose routing (length, vias, layers) is wanted.",
+              "title": "Nets"
+            }
+          },
+          {
+            "description": "Without nets: how many of the longest routes to list (0 lists none).",
+            "in": "query",
+            "name": "top_nets",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Without nets: how many of the longest routes to list (0 lists none).",
+              "maximum": 200,
+              "minimum": 0,
+              "title": "Top Nets",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBoardSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Board Summary",
+        "tags": [
+          "design-query"
         ]
       }
     },
@@ -55960,7 +56674,7 @@
     },
     "/api/v1/projects/{project_id}/design/nets/{name}": {
       "get": {
-        "description": "One net's pins (with part values) and connected components. Net names may contain ``/``;\na name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``).",
+        "description": "One net's pins (with part values and pin types) and connected components. Net names may contain ``/``;\na name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``).",
         "operationId": "get_design_net",
         "parameters": [
           {
@@ -55996,6 +56710,32 @@
               ],
               "title": "Revision"
             }
+          },
+          {
+            "description": "Also trace the net through its series passives (R, L, FB, fuse, jumper) into ``through``: each path stops at a rail, at a part that is not a series passive, or after follow_depth hops.",
+            "in": "query",
+            "name": "follow_passives",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also trace the net through its series passives (R, L, FB, fuse, jumper) into ``through``: each path stops at a rail, at a part that is not a series passive, or after follow_depth hops.",
+              "title": "Follow Passives",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Hops followed with follow_passives.",
+            "in": "query",
+            "name": "follow_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "description": "Hops followed with follow_passives.",
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Follow Depth",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -56021,6 +56761,196 @@
           }
         },
         "summary": "Get Design Net",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/pins": {
+      "get": {
+        "description": "Every pin of the revision that matches all the filters, in reference then pin order, one page at a time.\n\nOne call answers a board-wide question such as \"which input or power_in pins float\".",
+        "operationId": "get_design_pins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A designator, or a pattern such as U* (case-insensitive).",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A designator, or a pattern such as U* (case-insensitive).",
+              "title": "Reference"
+            }
+          },
+          {
+            "description": "Regular expression (a plain substring when it is not one), case-insensitive, on the pin name.",
+            "in": "query",
+            "name": "pin_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Regular expression (a plain substring when it is not one), case-insensitive, on the pin name.",
+              "title": "Pin Name"
+            }
+          },
+          {
+            "description": "One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ...",
+            "in": "query",
+            "name": "pin_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ...",
+              "title": "Pin Type"
+            }
+          },
+          {
+            "description": "One net's name.",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One net's name.",
+              "title": "Net"
+            }
+          },
+          {
+            "description": "Substring of the part's sheet path.",
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Substring of the part's sheet path.",
+              "title": "Sheet"
+            }
+          },
+          {
+            "description": "Only pins with no net or alone on theirs (pins typed NO_CONNECT excepted unless pin_type asks for them).",
+            "in": "query",
+            "name": "floating_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only pins with no net or alone on theirs (pins typed NO_CONNECT excepted unless pin_type asks for them).",
+              "title": "Floating Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignPinsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Pins",
         "tags": [
           "design-query"
         ]

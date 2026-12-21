@@ -145,7 +145,7 @@ class RouteTests(_RouteHelpers, unittest.TestCase):
         net = payload["net"]
         self.assertEqual(net["name"], "Power/+12V")
         self.assertEqual(net["components"], ["J3"])
-        self.assertEqual(net["pins"], [{"reference": "J3", "pin": "1", "pinName": "Pin_1", "value": "Conn_01x03"}])
+        self.assertEqual(net["pins"], [{"reference": "J3", "pin": "1", "pinName": "Pin_1", "pinType": "PASSIVE", "value": "Conn_01x03"}])
         self.assertEqual(response.headers["cache-control"], "private, no-cache")
 
     def test_an_unknown_net_is_404(self) -> None:

@@ -44,6 +44,13 @@ class DesignCompareRequest(BaseModel):
         False,
         description="Include unchanged BOM rows in the comparison result",
     )
+    semantic_only: bool = Field(
+        False,
+        description=(
+            "Skip the fabrication (Gerber) plots and their image diff: the schematic, PCB, BOM, stackup and "
+            "routing tabs only. The job completes in seconds and its fabrication domain is reported as skipped."
+        ),
+    )
 
 
 class DesignCompareDebugEvent(BaseModel):
@@ -180,6 +187,7 @@ async def start_design_compare(
             request.head,
             include_unchanged=request.include_unchanged,
             requested_by=user.email,
+            semantic_only=request.semantic_only,
         )
 
     with caller_errors((ValueError, 400), unexpected="Comparison failed to start"):
