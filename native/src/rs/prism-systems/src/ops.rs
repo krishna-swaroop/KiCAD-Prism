@@ -5,7 +5,8 @@
 //! reused ids, ends that name nothing, an unknown kind. What the
 //! derivation can judge is left to its findings. Ids are chosen by the client
 //!, lowercase, unique in the system and never reused: every removed id
-//! goes to `retiredIds`.
+//! goes to `retiredIds`, from where only putting the same item back (`restore`)
+//! takes it.
 
 use crate::document::{
     AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
@@ -435,8 +436,10 @@ impl Batch<'_> {
             .collect()
     }
 
-    fn new_id(&self, value: Option<&Value>) -> Step<String> {
-        let Some(id) = value.and_then(Value::as_str).filter(|v| is_id(v)) else {
+    /// The id an op gives its new item. `restore: true` puts a removed item back
+    /// under the id it had, so undoing a removal keeps every reference to it.
+    fn new_id(&mut self, op: &Op) -> Step<String> {
+        let Some(id) = op.get("id").and_then(Value::as_str).filter(|v| is_id(v)) else {
             return Err(reject(
                 "invalid-id",
                 "ids are lowercase letters, digits and '-', starting with a letter",
@@ -448,11 +451,28 @@ impl Batch<'_> {
                 format!("{id} is already used in this system"),
             ));
         }
-        if self.doc.retired_ids.iter().any(|r| r == id) {
-            return Err(reject(
-                "id-retired",
-                format!("{id} was used before; ids are never reused"),
-            ));
+        let retired = self.doc.retired_ids.iter().position(|r| r == id);
+        let restore = match op.get("restore") {
+            None => false,
+            restore => flag(restore, "restore")?,
+        };
+        match (retired, restore) {
+            (Some(at), true) => {
+                self.doc.retired_ids.remove(at);
+            }
+            (Some(_), false) => {
+                return Err(reject(
+                    "id-retired",
+                    format!("{id} was used before; ids are never reused"),
+                ));
+            }
+            (None, true) => {
+                return Err(reject(
+                    "not-found",
+                    format!("nothing removed from this system had the id {id}"),
+                ));
+            }
+            (None, false) => {}
         }
         Ok(id.to_owned())
     }
@@ -554,7 +574,7 @@ fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
             ));
         }
     };
-    let id = b.new_id(op.get("id"))?;
+    let id = b.new_id(op)?;
     let name = name(op, "name")?;
     let source = source(kind, op.get("source"))?;
     if let (Some(system), Some(revision)) = (&source.system_id, source.revision) {
@@ -643,7 +663,7 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         return Err(reject("invalid", "kind must be one of mate, link"));
     };
     let is_mate = kind == "mate";
-    let id = b.new_id(op.get("id"))?;
+    let id = b.new_id(op)?;
     let a = b.end(op.get("a"), "a", is_mate)?;
     let z = b.end(op.get("b"), "b", is_mate)?;
     if (&a.occ, &a.conn) == (&z.occ, &z.conn) {
@@ -696,7 +716,7 @@ fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
 }
 
 fn add_subport(b: &mut Batch<'_>, op: &Op) -> Step {
-    let id = b.new_id(op.get("id"))?;
+    let id = b.new_id(op)?;
     let occ = b.doc.occurrences[position(&b.doc.occurrences, op.get("occ"), "occurrence")?]
         .id
         .clone();
@@ -753,7 +773,7 @@ fn delete_subport(b: &mut Batch<'_>, op: &Op) -> Step {
 }
 
 fn export(b: &mut Batch<'_>, op: &Op) -> Step {
-    let id = b.new_id(op.get("id"))?;
+    let id = b.new_id(op)?;
     let name = name(op, "name")?;
     let end = b.end(op.get("end"), "end", false)?;
     b.doc.exports.push(Export { id, name, end });
@@ -858,6 +878,7 @@ fn dismiss_subport_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
 fn restore_suggestion(b: &mut Batch<'_>, op: &Op) -> Step {
     let key = key(op)?;
     b.doc.dismissed_suggestions.retain(|k| *k != key);
+    b.doc.dismissed_subport_suggestions.retain(|k| *k != key);
     Ok(())
 }
 

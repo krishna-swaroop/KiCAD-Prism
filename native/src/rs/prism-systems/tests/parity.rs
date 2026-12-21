@@ -75,12 +75,14 @@ fn is_post_parity_finding(value: &Value) -> bool {
 }
 
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
+/// `proposed` (free pins offered on a mate too, V5) or
 /// `subportSuggestions` (P1-15) or `suggestions` (P1-14) or an export's `path` (F20), and,
 /// when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     let new_null = (["action", "mapping"].contains(&key) && value.is_null())
         || [
             "unpaired",
+            "proposed",
             "subportSuggestions",
             "suggestions",
             "path",

@@ -45,6 +45,20 @@ fn an_unmapped_link_proposes_pairs_and_joins_nothing() {
     assert!(link.pins.is_empty());
     assert!(!link.proposed.is_empty(), "the nets share names");
     assert!(view.nets.is_empty(), "a proposal is not a connection");
+    for side in ["a", "b"] {
+        assert!(
+            link.unpaired.iter().any(|u| u.side == side),
+            "{side}'s pins are free"
+        );
+    }
+    let said = view
+        .findings
+        .iter()
+        .find(|f| f.code == "mate.unmapped-pins");
+    assert_eq!(
+        said.expect("it is reported").message,
+        "l1: no pins are joined"
+    );
 }
 
 #[test]
@@ -56,9 +70,14 @@ fn a_mapped_link_joins_exactly_its_pins() {
         "mapping": { pair.a.number.clone(): pair.b.number } }]);
     let doc = apply(&doc, &sources, &batch).expect("the mapping applies");
     let view = view(&doc, &sources);
+    let left = link(&first).proposed.len() - 1;
     let link = link(&view);
     assert_eq!((link.status, link.pins.len()), ("partial", 1));
-    assert!(link.proposed.is_empty());
+    assert_eq!(
+        link.proposed.len(),
+        left,
+        "the other pairs are still offered"
+    );
     assert_eq!(view.nets.len(), 1);
     assert!(
         !view.findings.iter().any(|f| f.code == "mate.unmapped-pins"),

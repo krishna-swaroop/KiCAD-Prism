@@ -7,7 +7,9 @@ use crate::document::AuthoredMapping;
 use super::{Batch, Op, Step, position, reject};
 
 /// An authored pin mapping for a mate or link: `"by-number"`,
-/// a pin map `{a pin: b pin}`, or null to clear it.
+/// a pin map `{a pin: b pin}`, or null to clear it. The shape the document stores
+/// (`{"kind": "by-number"}`, `{"kind": "pin-map", "pinMap": {…}}`) is taken too, so what
+/// was read can be sent back.
 pub(super) fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.connections, op.get("id"), "connection")?;
     b.doc.connections[at].mapping = authored(op.get("mapping"))?;
@@ -15,6 +17,14 @@ pub(super) fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
 }
 
 pub(super) fn authored(value: Option<&Value>) -> Step<Option<AuthoredMapping>> {
+    let value = match value {
+        Some(Value::Object(stored)) => match (stored.get("kind"), stored.get("pinMap")) {
+            (Some(kind), None) if stored.len() == 1 && kind == "by-number" => Some(kind),
+            (Some(kind), Some(pins)) if kind == "pin-map" && pins.is_object() => Some(pins),
+            _ => value,
+        },
+        _ => value,
+    };
     let pairs = match value {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(kind)) if kind == "by-number" => {

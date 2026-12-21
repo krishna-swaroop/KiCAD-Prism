@@ -105,6 +105,19 @@ fn an_authored_mapping_maps_a_mate_the_catalog_cannot() {
 }
 
 #[test]
+fn a_stored_mapping_can_be_sent_back_as_it_was_read() {
+    let (doc, _, _) = case("unpaired");
+    for sent in [json!("by-number"), json!({ "A01": "A02" })] {
+        let set =
+            |mapping: &Value| json!([{ "op": "set-mapping", "id": "m1", "mapping": mapping }]);
+        let first = with_ops(&doc, set(&sent)).unwrap();
+        let stored = &first["connections"][0]["mapping"];
+        let again = with_ops(&doc, set(stored)).unwrap();
+        assert_eq!(&again["connections"][0]["mapping"], stored);
+    }
+}
+
+#[test]
 fn an_authored_mapping_that_differs_from_the_catalog_is_a_finding() {
     let (doc, sources, _) = case("pin-map");
     let catalog = view(&doc, &sources);

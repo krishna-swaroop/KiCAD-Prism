@@ -95,7 +95,16 @@ fn connection(
                 missing_pins(cid, (a, &ca), (b, &cb), &mapping, findings);
                 rows((a, &ca), (b, &cb), &mapping, &mut entry, findings, union);
             }
-            None => entry.proposed = proposed(&ca, &cb),
+            None => {
+                offer(&ca, &cb, (&HashSet::new(), &HashSet::new()), &mut entry);
+                findings.add(
+                    "mate.unmapped-pins",
+                    Severity::Warning,
+                    cid,
+                    format!("{cid}: no pins are joined"),
+                    [cid],
+                );
+            }
         }
         return entry;
     }
@@ -115,6 +124,7 @@ fn connection(
     let part_b = datum_findings(cx, &b.occ, cb, cid, authored.is_none(), findings);
     let catalog = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry);
     let Some(mapping) = decide(authored, catalog, (ca, cb), &mut entry, findings) else {
+        offer(ca, cb, (&HashSet::new(), &HashSet::new()), &mut entry);
         return entry;
     };
     if authored.is_some() {
@@ -122,6 +132,22 @@ fn connection(
     }
     rows((a, ca), (b, cb), &mapping, &mut entry, findings, union);
     entry
+}
+
+/// The free pins of both sides, and the pairs their names suggest.
+fn offer(
+    ca: &Connector,
+    cb: &Connector,
+    (mapped_a, mapped_b): (&HashSet<&str>, &HashSet<&str>),
+    entry: &mut ConnectionOut,
+) {
+    entry.unpaired = unpaired("a", ca, mapped_a)
+        .chain(unpaired("b", cb, mapped_b))
+        .collect();
+    // The catalog's own mapping is complete as it is; only the author's is still being made.
+    if entry.basis.is_none_or(|basis| basis == "system") {
+        entry.proposed = proposed((ca, mapped_a), (cb, mapped_b));
+    }
 }
 
 /// `mate.mapped-pin-missing`: the authored mapping names pins a connector no longer has, so
@@ -201,20 +227,25 @@ fn name_key(pin: &Pin) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
-/// The pairs whose names agree exactly. A name on several pins is proposed only when both
+/// The free pairs whose names agree exactly. A name on several pins is proposed only when both
 /// sides have it equally often. Nothing is proposed from partial names or pin order: a wrong
 /// guess here would be a wrong wire.
-fn proposed(ca: &Connector, cb: &Connector) -> Vec<ProposedPair> {
-    let named = |c: &Connector| {
+fn proposed(
+    (ca, mapped_a): (&Connector, &HashSet<&str>),
+    (cb, mapped_b): (&Connector, &HashSet<&str>),
+) -> Vec<ProposedPair> {
+    let named = |c: &Connector, mapped: &HashSet<&str>| {
         let mut found: HashMap<String, Vec<Pin>> = HashMap::new();
-        for pin in &c.pins {
+        let mut seen = HashSet::new();
+        let free = |p: &&Pin| seen.insert(p.number.clone()) && !mapped.contains(p.number.as_str());
+        for pin in c.pins.iter().filter(free) {
             if let Some(key) = name_key(pin) {
                 found.entry(key).or_default().push(pin.clone());
             }
         }
         found
     };
-    let (on_a, on_b) = (named(ca), named(cb));
+    let (on_a, on_b) = (named(ca, mapped_a), named(cb, mapped_b));
     let mut pairs: Vec<(&Pin, &Pin)> = on_a
         .iter()
         .filter_map(|(key, pins)| Some((pins, on_b.get(key)?)))
@@ -474,9 +505,7 @@ fn rows(
         );
     }
     let mapped_a: HashSet<&str> = rows.iter().map(|(pa, _)| pa.number.as_str()).collect();
-    entry.unpaired = unpaired("a", ca, &mapped_a)
-        .chain(unpaired("b", cb, &mapped_b))
-        .collect();
+    offer(ca, cb, (&mapped_a, &mapped_b), entry);
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
     let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {

@@ -178,3 +178,24 @@ fn kicad_auto_named_nets_are_not_compared() {
     let found = suggestions(&doc, &sources);
     assert_eq!(found[0]["nets"], json!({ "agree": 0, "compared": 0 }));
 }
+
+#[test]
+fn an_undone_removal_comes_back_under_its_own_id() {
+    let (doc, sources) = free();
+    let mate = json!({ "op": "connect", "id": "m1", "kind": "mate",
+                       "a": { "occ": "base", "conn": "J1" }, "b": { "occ": "top", "conn": "J1" } });
+    let refused = apply(&doc, json!([mate]), Some(&sources)).unwrap_err();
+    assert_eq!(refused.reason, "id-retired");
+
+    let mut back = mate.clone();
+    back["restore"] = json!(true);
+    let restored = apply(&doc, json!([back]), Some(&sources)).unwrap();
+    assert_eq!(restored["connections"][0]["id"], "m1");
+    let retired = restored.get("retiredIds").cloned().unwrap_or(json!([]));
+    assert_eq!(retired, json!([]));
+
+    // Only something this system removed can come back.
+    back["id"] = json!("m9");
+    let refused = apply(&doc, json!([back]), Some(&sources)).unwrap_err();
+    assert_eq!(refused.reason, "not-found");
+}

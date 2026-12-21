@@ -678,10 +678,10 @@ model SystemViewConnection {
   /** The mapped pairs, in natural order of A's pin. */
   pins: SystemPinRow[];
 
-  /** Pins without a partner when mapped or partial: A's, then B's, each in connector order. */
+  /** Pins without a partner: A's, then B's, each in connector order. */
   unpaired: SystemUnpairedPin[];
 
-  /** Pairs a link's net and pin names suggest while it has no mapping. In natural order of A's pin. They join no nets until the author maps them; absent when none. */
+  /** Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none. */
   proposed?: SystemProposedPair[];
 }
 

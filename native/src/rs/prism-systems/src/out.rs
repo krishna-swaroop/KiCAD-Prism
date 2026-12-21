@@ -101,10 +101,10 @@ pub struct ConnectionOut {
     pub mapping: Option<AuthoredMapping>,
     pub pair: Option<PairOut>,
     pub pins: Vec<PinRow>,
-    /// Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    /// Pins without a partner: A's, then B's, each in connector order.
     pub unpaired: Vec<Unpaired>,
-    /// Pin pairs a link's net and pin names suggest while it has no mapping. They join no
-    /// nets: only a stored mapping connects a link's pins.
+    /// Free pins whose net or pin names agree, unless the catalog maps the connection. They
+    /// join no nets until the author accepts them into the mapping.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proposed: Vec<ProposedPair>,
 }
