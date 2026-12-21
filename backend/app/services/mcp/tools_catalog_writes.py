@@ -47,23 +47,20 @@ VALIDATION_POLL_SECONDS = 1.0
 VALIDATION_TIMEOUT_SECONDS = 90.0
 _APPROVAL_MESSAGE = "Approving a catalog component needs a QA reviewer in Prism."
 
-_COMPONENT_ID = {"type": "string", "minLength": 1, "description": "The catalog component id."}
+_COMPONENT_ID = {"type": "string", "minLength": 1}
 _REVISION_ID = {
     "type": "string",
     "minLength": 1,
-    "description": (
-        "The component's current_revision_id as you last read it. The write is "
-        "refused if the component changed since; omitted, the latest revision is used."
-    ),
+    "description": "current_revision_id as last read; refused if it changed (default latest).",
 }
 _COUNTERPART = {
     "type": "string",
-    "description": "The symbol or footprint asset id this one pairs with, so they form one representation.",
+    "description": "Asset id of the symbol or footprint it pairs with.",
 }
 _CHANGE_SUMMARY = {
     "type": "string",
     "minLength": 1,
-    "description": "One line describing this change for the component's history.",
+    "description": "One-line history entry.",
 }
 _TEXT = {"type": "string"}
 
@@ -341,9 +338,8 @@ register(
         name="update_catalog_component",
         title="Update a catalog component",
         description=(
-            "Fill in or correct a catalog component's metadata. Only the fields you give "
-            "change; custom fields from list_catalog_fields go in extra_fields by key. Each "
-            "call is a new revision with change_summary in its history."
+            "Correct a catalog component's metadata. Only the fields given change; each call is a new "
+            "revision. Custom fields go in extra_fields by key."
         ),
         input_schema=_object(
             {
@@ -351,16 +347,13 @@ register(
                 "revision_id": _REVISION_ID,
                 "name": {
                     "type": "string",
-                    "description": (
-                        "The display name. An empty string makes it follow the manufacturer "
-                        "part number, or the value when there is none."
-                    ),
+                    "description": "Empty follows the manufacturer part number, else the value.",
                 },
                 **{key: dict(_TEXT) for key in _METADATA_FIELDS},
                 "extra_fields": {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
-                    "description": "Custom metadata field values, keyed by field key.",
+                    "description": "Custom field values by key.",
                 },
                 "change_summary": _CHANGE_SUMMARY,
             },
@@ -379,11 +372,8 @@ register(
         name="create_asset_upload",
         title="Open an asset upload",
         description=(
-            "Get a one-time URL to send a file Prism cannot take inline, such as a STEP "
-            "model. PUT the raw bytes to upload_url within 15 minutes (for example "
-            "`curl -T model.step \"<upload_url>\"`); when upload_url is empty, prefix "
-            "upload_path with Prism's address. Then pass upload_id to attach_catalog_asset "
-            "or check_catalog_asset."
+            "Get a one-time upload URL for a file too large to send inline (e.g. STEP): PUT the bytes "
+            "within 15 minutes, then pass upload_id to attach_catalog_asset or check_catalog_asset."
         ),
         input_schema=_object(
             {"file_name": {"type": "string", "minLength": 1, "description": "The file name, with its extension."}},
@@ -401,14 +391,9 @@ register(
         name="attach_catalog_asset",
         title="Attach an asset to a component",
         description=(
-            "Attach a symbol, footprint, 3D model (STEP) or SPICE model to a catalog "
-            "component as a new revision. Give the file as content (text) or as an "
-            "upload_id from create_asset_upload. Attach the symbol first, then the "
-            "footprint with counterpart_asset_id set to the symbol's asset id. Prism embeds "
-            "an attached 3D model in the footprint it serves. Check symbols and footprints "
-            "with check_catalog_asset first. Attaching a corrected file adds a new "
-            "representation; replace the old one with update_catalog_representation and "
-            "remove_catalog_representation."
+            "Attach a symbol, footprint, STEP or SPICE file to a component as a new revision, as "
+            "`content` or `upload_id`. Symbol first, then the footprint with counterpart_asset_id. "
+            "Run check_catalog_asset first."
         ),
         input_schema=_object(
             {
@@ -442,15 +427,14 @@ register(
         name="reuse_catalog_asset",
         title="Reuse a catalog asset",
         description=(
-            "Give a component an asset the catalog already stores, by the id "
-            "search_catalog_assets returned. The file is shared, not copied, so a standard "
-            "footprint stays one asset however many parts use it."
+            "Give a component an asset the catalog already stores (id from search_catalog_assets). "
+            "Shared, not copied."
         ),
         input_schema=_object(
             {
                 "component_id": _COMPONENT_ID,
                 "asset_type": {"type": "string", "enum": ASSET_TYPES},
-                "asset_id": {"type": "string", "minLength": 1, "description": "The asset id to reuse."},
+                "asset_id": {"type": "string", "minLength": 1},
                 "counterpart_asset_id": _COUNTERPART,
                 "revision_id": _REVISION_ID,
             },
@@ -472,9 +456,8 @@ register(
         name="validate_catalog_component",
         title="Validate a catalog component",
         description=(
-            "Run KLC validation on a component's current symbol and footprint, wait for it "
-            "(up to 90 seconds), and return the summary and each finding. A reviewer sees "
-            "the same results."
+            "Run KLC validation on a component's symbol and footprint, wait up to 90 s, return the "
+            "findings."
         ),
         input_schema=_object({"component_id": _COMPONENT_ID}, ("component_id",)),
         route=("post", "/api/v1/catalog/components/{component_id}/validate"),
@@ -492,10 +475,9 @@ register(
         name="update_catalog_representation",
         title="Update a component representation",
         description=(
-            "Point one of a component's representations (a symbol and footprint pair) at "
-            "other assets, rename it or make it the default. Use it after attaching a "
-            "corrected symbol or footprint: set the default representation to the new "
-            "asset ids, then remove_catalog_representation the one the attach added."
+            "Point a representation (symbol + footprint pair) at other assets, rename it or make it "
+            "default. After attaching a corrected file: set the new assets, then remove the old "
+            "representation."
         ),
         input_schema=_object(
             {
@@ -503,7 +485,7 @@ register(
                 "representation_id": {"type": "string", "minLength": 1, "description": "From get_catalog_component."},
                 "symbol_asset_id": {"type": "string", "minLength": 1},
                 "footprint_asset_id": {"type": "string", "minLength": 1},
-                "is_default": {"type": "boolean", "description": "true makes this the default representation."},
+                "is_default": {"type": "boolean"},
                 "label": {"type": "string", "minLength": 1},
                 "change_summary": _CHANGE_SUMMARY,
                 "revision_id": _REVISION_ID,
@@ -526,16 +508,14 @@ register(
         name="remove_catalog_representation",
         title="Remove a component representation",
         description=(
-            "Remove one representation from a component, and detach its symbol and "
-            "footprint when no other representation uses them, so superseded files stop "
-            "being validated. keep_assets leaves the assets attached. A component keeps "
-            "at least its default; the next one becomes default if you remove it."
+            "Remove a representation and detach the assets no other one uses (keep_assets keeps "
+            "them). A component keeps at least one."
         ),
         input_schema=_object(
             {
                 "component_id": _COMPONENT_ID,
                 "representation_id": {"type": "string", "minLength": 1, "description": "From get_catalog_component."},
-                "keep_assets": {"type": "boolean", "description": "true keeps the removed pair's assets attached."},
+                "keep_assets": {"type": "boolean"},
                 "revision_id": _REVISION_ID,
             },
             ("component_id", "representation_id"),
@@ -566,15 +546,14 @@ register(
         name="move_catalog_component",
         title="Move a component's workflow stage",
         description=(
-            "Move a component from Open to In progress while you work on it, then to QA "
-            "Review when its metadata and assets are complete. Approval and release are a "
-            "QA reviewer's decision in Prism; use request_catalog_approval for the link."
+            "Move a component to In progress, or to QA Review once complete. Approval and release "
+            "stay with a reviewer."
         ),
         input_schema=_object(
             {
                 "component_id": _COMPONENT_ID,
                 "stage": {"type": "string", "enum": list(AGENT_STAGES)},
-                "note": {"type": "string", "description": "An optional note for the reviewer."},
+                "note": {"type": "string", "description": "For the reviewer."},
                 "revision_id": _REVISION_ID,
             },
             ("component_id", "stage"),
@@ -592,9 +571,8 @@ register(
         name="request_catalog_approval",
         title="Request catalog approval",
         description=(
-            "Open the component's page in Prism and hand approval to a QA reviewer. "
-            "Approving or releasing a component is not something a tool may do; this tool "
-            "never calls a route."
+            "Ask a QA reviewer to approve a component: opens its page in Prism. A tool never approves "
+            "or releases."
         ),
         input_schema=_object({"component_id": _COMPONENT_ID}, ("component_id",)),
         # No route runs; the declaration only names the transition a person makes.

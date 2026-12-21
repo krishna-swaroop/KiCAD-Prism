@@ -75,7 +75,7 @@ IDEMPOTENCY_KEY_SCHEMA: dict[str, Any] = {
     "type": "string",
     "minLength": 1,
     "maxLength": 255,
-    "description": "Optional. Reuse the same key when retrying this call, so the write happens once.",
+    "description": "Reuse when retrying; the write happens once.",
 }
 
 
@@ -147,16 +147,44 @@ class Tool:
         return self.route[1].startswith("/api/v1/supply/")
 
     def advertised_input_schema(self) -> dict[str, Any]:
-        """``input_schema``, plus ``idempotencyKey`` on a write tool."""
+        """``input_schema`` as ``tools/list`` shows it: plus ``idempotencyKey`` on a write tool, minus noise."""
 
-        if not self.write:
-            return self.input_schema
-        schema = dict(self.input_schema)
-        schema["properties"] = {
-            **(schema.get("properties") or {}),
-            IDEMPOTENCY_KEY: IDEMPOTENCY_KEY_SCHEMA,
-        }
+        schema = self.input_schema
+        if self.write:
+            schema = dict(schema)
+            schema["properties"] = {
+                **(schema.get("properties") or {}),
+                IDEMPOTENCY_KEY: IDEMPOTENCY_KEY_SCHEMA,
+            }
+        return strip_schema_noise(schema)
+
+
+def strip_schema_noise(schema: Any) -> Any:
+    """``schema`` without what costs a client tokens and tells it nothing.
+
+    A ``title`` repeats the property name (``tools/list`` has the tool's name and
+    description), and an empty ``required`` list says nothing. Enums, constraints,
+    defaults and real descriptions stay. The schema the arguments are validated
+    against is not this one: it keeps everything.
+    """
+
+    if isinstance(schema, list):
+        return [strip_schema_noise(item) for item in schema]
+    if not isinstance(schema, dict):
         return schema
+    return {
+        key: strip_schema_noise(value) if key not in {"properties", "enum", "const", "default", "examples"} else _strip_names(key, value)
+        for key, value in schema.items()
+        if key != "title" and not (key == "required" and value == [])
+    }
+
+
+def _strip_names(key: str, value: Any) -> Any:
+    """A ``properties`` map keeps every name (one may be called ``title``) and cleans each schema; other keys are data."""
+
+    if key == "properties" and isinstance(value, dict):
+        return {name: strip_schema_noise(child) for name, child in value.items()}
+    return value
 
 
 _TOOLS: list[Tool] = []
@@ -221,7 +249,6 @@ def tool_definition(tool: Tool) -> dict[str, Any]:
 
     return {
         "name": tool.name,
-        "title": tool.title,
         "description": tool.description,
         "inputSchema": tool.advertised_input_schema(),
         "annotations": dict(tool.annotations),

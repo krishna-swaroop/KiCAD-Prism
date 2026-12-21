@@ -32,8 +32,8 @@ MAX_ATTENTION = 50
 _PART_FIELDS = ("status", "problem_text", "lifecycle", "tracking", "price")
 
 
-_PROJECT_ID = {"type": "string", "minLength": 1, "description": "The Prism project id."}
-_COMPONENT_ID = {"type": "string", "minLength": 1, "description": "The catalog component id (search_catalog finds it)."}
+_PROJECT_ID = {"type": "string", "minLength": 1}
+_COMPONENT_ID = {"type": "string", "minLength": 1}
 _SUPPLY = "/api/v1/supply"
 
 
@@ -137,15 +137,14 @@ register(
         name="get_project_supply",
         title="Get a project's supply",
         description=(
-            "Whether a project's BOM can be built and what stops it: the cost for a build, how many boards the stock covers, "
-            "and the lines that need a look (error or fatal status, short of stock, or not in the Component Database). A line "
-            "counts its component's approved alternates. Reads the BOM Prism stored, calls no distributor. Then "
-            "get_component_supply for one line's component."
+            "Whether a project's BOM can be built: cost, buildable boards, and the lines needing "
+            "attention (bad status, short stock, not in the Component Database). Reads stored data; "
+            "calls no distributor."
         ),
         input_schema=_object({
             "project_id": _PROJECT_ID,
-            "variant": {"type": "string", "maxLength": 120, "description": "A design variant; omit for the base design."},
-            "build_quantity": {"type": "integer", "minimum": 1, "maximum": 1_000_000, "description": "Boards to build; omit for the project's usual build."},
+            "variant": {"type": "string", "maxLength": 120, "description": "Default: base design."},
+            "build_quantity": {"type": "integer", "minimum": 1, "maximum": 1_000_000, "description": "Default: the usual build."},
         }, ("project_id",)),
         route=("get", f"{_SUPPLY}/projects/{{project_id}}/supply"),
         args=lambda arguments: ({"project_id": arguments["project_id"]}, {"variant": arguments.get("variant"), "build_quantity": arguments.get("build_quantity")}),
@@ -158,9 +157,9 @@ register(
         name="get_component_supply",
         title="Get a component's supply",
         description=(
-            "How a library component stands: for its main part and each approved alternate, the status, distributor stock, "
-            "lifecycle, price and how Prism follows it; then the local inventory (available, held, at a vendor) and its "
-            "watch. Calls no distributor; refresh_component_supply asks for a fresh read."
+            "A library component's supply: main part and approved alternates (status, stock, "
+            "lifecycle, price), local inventory, watch. Stored data; refresh_component_supply reads "
+            "fresh."
         ),
         input_schema=_object({"component_id": _COMPONENT_ID}, ("component_id",)),
         route=("get", f"{_SUPPLY}/components/{{component_id}}/parts"),
@@ -176,9 +175,8 @@ register(
         name="find_part_alternatives",
         title="Find alternatives to a component's part",
         description=(
-            "Parts distributors list as alternatives to a component's main part, closest first (direct, same form-fit-function, "
-            "functional), and the alternates QA already approved. Footprint and pins are not compared. Proposing an alternate "
-            "and approving it are people's steps in Prism."
+            "Distributor-listed alternatives to a component's main part, closest first, plus the "
+            "alternates already approved. Footprint and pins are not compared."
         ),
         input_schema=_object({"component_id": _COMPONENT_ID}, ("component_id",)),
         route=("get", f"{_SUPPLY}/components/{{component_id}}/parts"),
@@ -194,14 +192,14 @@ register(
         name="watch_component",
         title="Watch a component's part",
         description=(
-            "Put a library component's part on watch, so Prism reads its stock and price on a schedule and alerts on changes. "
-            "Watching again changes only the packaging. Then get_component_supply."
+            "Put a library component's part on watch: Prism polls its stock and price and alerts on "
+            "change. Watching again only changes packaging."
         ),
         input_schema=_object({
             "component_id": _COMPONENT_ID,
             "packaging": {
                 "type": "string", "enum": ["any", "cut_tape", "custom_reel", "tape_reel", "tray", "tube", "bulk"],
-                "description": "The packaging to count stock in (default any).",
+                "description": "Default any.",
             },
         }, ("component_id",)),
         route=("put", f"{_SUPPLY}/tracking/components/{{component_id}}"),
@@ -216,8 +214,8 @@ register(
         name="refresh_component_supply",
         title="Refresh a component's supply",
         description=(
-            "Read a library component's main part from its distributors now, from the interactive reserve. Allowed once every "
-            "15 minutes per person and part; a refused read says when. Then get_component_supply."
+            "Read a component's main part from its distributors now. Once per 15 minutes per person "
+            "and part."
         ),
         input_schema=_object({"component_id": _COMPONENT_ID}, ("component_id",)),
         route=("get", f"{_SUPPLY}/components/{{component_id}}/parts"),

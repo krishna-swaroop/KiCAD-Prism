@@ -24,14 +24,14 @@ DRAFT_TYPES = ["symbol", "footprint"]
 CONTENT = {
     "type": "string",
     "minLength": 1,
-    "description": "The file's text, for a symbol or footprint you hold in full. Use upload_id for anything large.",
+    "description": "File text; use upload_id for large files.",
 }
 UPLOAD_ID = {
     "type": "string",
     "pattern": "^upl_[0-9a-f]{32}$",
-    "description": "A file sent with create_asset_upload. Give this or content, not both.",
+    "description": "From create_asset_upload; give this or content.",
 }
-FILE_NAME = {"type": "string", "description": "The file name, with its extension (optional)."}
+FILE_NAME = {"type": "string", "description": "With extension."}
 
 
 def draft_source(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -91,10 +91,8 @@ register(
         name="list_catalog_fields",
         title="List catalog metadata fields",
         description=(
-            "The metadata fields this Prism's component catalog defines: built-in ones "
-            "and the custom fields an administrator added, with their type, unit, allowed "
-            "values and whether they are required. Read this before filling a component, "
-            "and put custom field values in extra_fields under each field's key."
+            "The catalog's metadata fields, built-in and custom: type, unit, allowed values, "
+            "required. Read before filling a component; custom values go in extra_fields by key."
         ),
         input_schema=_object({}),
         route=("get", "/api/v1/catalog/metadata/fields"),
@@ -108,14 +106,13 @@ register(
         name="search_catalog_assets",
         title="Search catalog assets",
         description=(
-            "Find symbols, footprints or 3D models the catalog already stores, by name or "
-            "library, most used first. Reuse one with reuse_catalog_asset instead of making "
-            "a new file when the part comes in a standard package."
+            "Find stored symbols, footprints or 3D models by name or library, most used first. Reuse "
+            "one with reuse_catalog_asset instead of making a new file."
         ),
         input_schema=_object(
             {
                 "asset_type": {"type": "string", "enum": ASSET_TYPES, "description": "Default footprint."},
-                "query": {"type": "string", "description": "Text to match in the name or library, e.g. LQFP-64."},
+                "query": {"type": "string", "description": "Name or library text, e.g. LQFP-64."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
             }
         ),
@@ -137,11 +134,8 @@ register(
         name="check_catalog_asset",
         title="Check a draft symbol or footprint",
         description=(
-            "Check a symbol or footprint file before attaching it: whether KiCad can read "
-            "it (with KiCad's own error when not), the KLC library-convention findings, and "
-            "a PNG of each symbol unit or of the footprint. Nothing is stored, so fix the "
-            "file and check again until it is clean, then attach it with "
-            "attach_catalog_asset."
+            "Check a symbol or footprint file before attaching it: KiCad read errors, KLC findings, a "
+            "preview PNG per unit. Stores nothing."
         ),
         input_schema=_object(
             {

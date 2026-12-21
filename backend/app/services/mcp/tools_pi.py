@@ -21,17 +21,17 @@ from app.services.mcp.schema import object_schema as _object
 
 _SETUP = "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}"
 _RESULT = "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/result"
-_PROJECT_ID = {"type": "string", "minLength": 1, "description": "The Prism project id."}
-_SETUP_ID = {"type": "string", "minLength": 1, "description": "The power tree setup id (Simulation Studio setup)."}
-_RUN_ID = {"type": "string", "minLength": 1, "description": "A pi-ac run id, from pi_run or the workspace."}
+_PROJECT_ID = {"type": "string", "minLength": 1}
+_SETUP_ID = {"type": "string", "minLength": 1}
+_RUN_ID = {"type": "string", "minLength": 1, "description": "From pi_run."}
 _OPERATIONS = {
     "type": "array",
     "minItems": 1,
     "maxItems": 500,
     "items": {"type": "object"},
     "description": (
-        "RFC 6902 JSON Patch operations on the setup document, for example "
-        '{"op": "replace", "path": "/components/main:C12/model/ac/capacitance_f", "value": 2.2e-6}.'
+        'RFC 6902 ops on the setup, e.g. {"op":"replace","path":"/components/main:C12/model/ac/capacitance_f",'
+        '"value":2.2e-6}.'
     ),
 }
 #: Parts listed per load in a result, the ones whose removal costs the most first.
@@ -94,9 +94,8 @@ register(
         name="pi_power_tree",
         title="Read a power tree's PI fields",
         description=(
-            "The power tree a PI check runs on: rails, sources, loads and converters, each part's AC "
-            "model and derating, impedance targets, and the impedance checks (one pi-ac analysis per "
-            "rail). Returns the revision pi_update_power_tree needs. Next: pi_run."
+            "A setup's power tree for PI: rails, sources, loads, converters, part AC models, targets, "
+            "impedance checks. Gives the revision pi_update_power_tree needs."
         ),
         input_schema=_object({"project_id": _PROJECT_ID, "setup_id": _SETUP_ID}, ("project_id", "setup_id")),
         route=("get", _SETUP),
@@ -154,9 +153,8 @@ register(
         name="pi_results",
         title="Read a PI run's results",
         description=(
-            "A finished pi-ac run: per load the worst margin to its target (dB, negative fails), where, "
-            "the verdict, and the parts whose removal costs most; plane modes and the coupling between "
-            "loads; the number of findings. Never the curves. Next: pi_findings, pi_what_if."
+            "A finished pi-ac run: per load worst margin (dB, negative fails), verdict and costliest "
+            "parts; modes, couplings, finding count. No curves."
         ),
         input_schema=_object({"project_id": _PROJECT_ID, "run_id": _RUN_ID}, ("project_id", "run_id")),
         route=("get", _RESULT),
@@ -186,16 +184,15 @@ register(
         name="pi_findings",
         title="List a PI run's findings",
         description=(
-            "Findings of a pi-ac run: over target, anti-resonances between named parts, the regulator's "
-            "peak, redundant parts, parts above their model's validity, plane noise. Each names the load, "
-            "frequency, margin and the parts involved. Filter by load or severity."
+            "Findings of a pi-ac run (over target, anti-resonance, peaks, redundant or "
+            "out-of-validity parts), filterable by load or severity."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "run_id": _RUN_ID,
-                "load": {"type": "string", "minLength": 1, "description": "Only this load's findings (its id)."},
-                "severity": {"type": "string", "enum": ["fail", "warn", "info"], "description": "Only this severity."},
+                "load": {"type": "string", "minLength": 1, "description": "From pi_results."},
+                "severity": {"type": "string", "enum": ["fail", "warn", "info"]},
             },
             ("project_id", "run_id"),
         ),
@@ -226,15 +223,15 @@ register(
         name="pi_update_power_tree",
         title="Change a power tree's PI fields",
         description=(
-            "Apply a JSON Patch to the setup at `revision` (from pi_power_tree): a part's AC model or "
-            "derating under /components, a target under /targets, a check's settings under /analyses. "
-            "Refused when someone saved a newer revision. Returns the new revision."
+            "Apply a JSON Patch to a setup at `revision` (from pi_power_tree): part AC models and "
+            "derating, targets, check settings. Refused if a newer revision exists; returns the new "
+            "revision."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "setup_id": _SETUP_ID,
-                "revision": {"type": "integer", "minimum": 1, "description": "The revision the patch is based on."},
+                "revision": {"type": "integer", "minimum": 1, "description": "From pi_power_tree."},
                 "operations": _OPERATIONS,
             },
             ("project_id", "setup_id", "revision", "operations"),
@@ -283,17 +280,15 @@ register(
         name="pi_run",
         title="Run the PI checks",
         description=(
-            "Rebuild the setup's impedance checks from its power tree (one per rail with loads, keeping "
-            "targets and settings) and queue them, for every rail or the ones named. A board already "
-            "extracted with the same ports is reused, so a change of parts runs in seconds. Returns run "
-            "ids; read them with pi_results once they succeed."
+            "Rebuild a setup's impedance checks from its power tree and queue one per rail (or the "
+            "rails named); returns run ids for pi_results."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "setup_id": _SETUP_ID,
                 "rails": {"type": "array", "items": {"type": "string", "minLength": 1},
-                          "description": "Rail ids to run; omitted runs every rail with loads."},
+                          "description": "Default: every rail with loads."},
             },
             ("project_id", "setup_id"),
         ),
@@ -318,9 +313,8 @@ register(
         name="pi_what_if",
         title="Try a change on a PI run",
         description=(
-            "Queue a finished pi-ac run again with a JSON Patch on its frozen setup (swap or remove a "
-            "part's model, change a target or derating). The saved power tree is not changed; the "
-            "board's extraction is reused. Returns the new run id for pi_results."
+            "Re-queue a finished pi-ac run with a JSON Patch on its frozen setup (swap or remove "
+            "parts, change targets); the saved tree is unchanged. Returns the new run id."
         ),
         input_schema=_object(
             {"project_id": _PROJECT_ID, "run_id": _RUN_ID, "operations": _OPERATIONS},

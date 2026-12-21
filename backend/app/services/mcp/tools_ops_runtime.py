@@ -18,9 +18,8 @@ register(
         name="get_pool_and_workers",
         title="Get pool and workers",
         description=(
-            "This API process's PostgreSQL pool, every worker's heartbeat (with stale "
-            "flags), resource slot usage, queue depth by pool, kind and status, and the "
-            "oldest queued job's age."
+            "The API's PostgreSQL pool, worker heartbeats (with stale flags), resource slots, queue "
+            "depth and the oldest queued job's age."
         ),
         input_schema=_object({}),
         route=("get", "/api/v1/ops/pool-and-workers"),
@@ -35,9 +34,8 @@ register(
         name="get_cache_stats",
         title="Get cache stats",
         description=(
-            "Cache hit and miss counts and hit rates over a window, the git read cache's "
-            "rows and payload bytes, and bounded on-disk bytes and file counts for each "
-            "cache directory. Directory names are relative labels, never host paths."
+            "Cache hit/miss counts and rates over a window, git read cache size, on-disk bytes per "
+            "cache directory."
         ),
         input_schema=_object(
             {
@@ -46,7 +44,6 @@ register(
                     "minimum": 1,
                     "maximum": 7 * 24 * 60,
                     "default": 60,
-                    "description": "Minutes of hit/miss counters to aggregate.",
                 }
             }
         ),
@@ -62,9 +59,8 @@ register(
         name="get_event_and_webhook_health",
         title="Get event and webhook health",
         description=(
-            "The event log's head cursor, oldest retained event, retention and the last "
-            "hour's events by kind; per webhook, only the URL's host, its cursor lag, "
-            "retry state and the last 24 hours' delivery error rate."
+            "Event log head, retention and the last hour's events by kind; per webhook host: cursor "
+            "lag, retries, 24 h error rate."
         ),
         input_schema=_object({}),
         route=("get", "/api/v1/ops/event-health"),

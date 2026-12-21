@@ -43,19 +43,17 @@ _MAX_LIMIT = 200
 
 
 
-_PROJECT_ID = {"type": "string", "description": "The Prism project id."}
-_JOB_ID = {"type": "string", "description": "The design-comparison job id."}
+_PROJECT_ID = {"type": "string"}
+_JOB_ID = {"type": "string", "description": "From compare_revisions."}
 _DOMAIN = {
     "type": "string",
     "enum": ["schematic", "pcb"],
-    "description": "Schematic or PCB review rows.",
 }
 _LIMIT = {
     "type": "integer",
     "minimum": 1,
     "maximum": _MAX_LIMIT,
     "default": _DEFAULT_LIMIT,
-    "description": "Rows in this page; at most 200.",
 }
 
 _ROW_SCHEMA = _object(
@@ -136,10 +134,8 @@ register(
         name="compare_revisions",
         title="Compare two revisions",
         description=(
-            "Start a design comparison between two commits. It starts a Prism job and "
-            "changes no design. Without the tasks extension it returns at once with a "
-            "job handle: poll get_job until the job is completed, then call get_changes "
-            "with the same job id."
+            "Start a design comparison of two commits (a job; changes no design). Poll get_job until "
+            "completed, then get_changes."
         ),
         input_schema=_object(
             {
@@ -147,17 +143,17 @@ register(
                 "base": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The base commit, branch or tag.",
+                    "description": "Commit, branch or tag.",
                 },
                 "head": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The commit, branch or tag to compare against base.",
+                    "description": "Commit, branch or tag.",
                 },
                 "include_unchanged": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Include unchanged BOM rows in the comparison result.",
+                    "description": "Include unchanged BOM rows.",
                 },
             },
             ("project_id", "base", "head"),
@@ -178,9 +174,8 @@ register(
         name="get_changes",
         title="Get a comparison's changes",
         description=(
-            "The review rows of a finished design comparison, one row per review group "
-            "in the queue's own order. Filter by kind, impact or an exact reference "
-            "designator; page with next's opaque cursor."
+            "Review rows of a finished comparison in queue order; filter by kind, impact or "
+            "reference; page with `next`."
         ),
         input_schema=_object(
             {
@@ -190,22 +185,20 @@ register(
                 "kind": {
                     "type": "string",
                     "enum": list(_KINDS),
-                    "description": "Only rows whose group adds, changes or removes.",
                 },
                 "impact": {
                     "type": "string",
                     "enum": list(_IMPACTS),
-                    "description": "Only rows owned by this discipline.",
                 },
                 "reference": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Only rows whose references include this designator.",
+                    "description": "Exact designator.",
                 },
                 "cursor": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The previous page's next value.",
+                    "description": "Previous result's `next`.",
                 },
                 "limit": _LIMIT,
             },

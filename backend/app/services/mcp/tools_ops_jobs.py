@@ -14,13 +14,13 @@ from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, Tool, register
 from app.services.mcp.schema import object_schema as _object
 
 
-_PROJECT_ID = {"type": "string", "description": "The Prism project id."}
-_JOB_ID = {"type": "string", "description": "The Prism job id."}
+_PROJECT_ID = {"type": "string"}
+_JOB_ID = {"type": "string"}
 _LOG_LINES = {
     "type": "integer",
     "minimum": 1,
     "maximum": 200,
-    "description": "Lines of the redacted log tail to return (default 50).",
+    "description": "Default 50.",
 }
 
 
@@ -29,11 +29,8 @@ register(
         name="get_job_timeline",
         title="Get a job timeline",
         description=(
-            "One Prism job's timeline: status, queue wait, every worker claim with how "
-            "long it held the job, per-stage durations, the resource slots and locks it "
-            "holds, and its redacted error and log tail. Use it to explain why a job was "
-            "slow, retried or failed; it never returns the payload or result, which may "
-            "hold design data."
+            "A job's timeline: queue wait, worker claims, stage durations, slots, locks, redacted "
+            "error and log tail. Explains slow, retried or failed jobs; never the payload or result."
         ),
         input_schema=_object({"job_id": _JOB_ID, "log_lines": _LOG_LINES}, ("job_id",)),
         route=("get", "/api/v1/ops/jobs/{job_id}/timeline"),
@@ -51,21 +48,19 @@ register(
         name="get_bundle_build_profile",
         title="Get a bundle build profile",
         description=(
-            "How a design bundle build spent its time: each prism-kicad invocation and "
-            "KiCad step with its exit, elapsed time and peak memory, the upgrade, refill "
-            "and GLB cache hits, stage statuses, the failed or partial stages and the "
-            "slowest step. It reports counts, timings and sizes, never design content."
+            "Where a design bundle build spent its time: each prism-kicad and KiCad step (exit, time, "
+            "memory), cache hits, stage statuses, the slowest step. No design content."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "commit": {
                     "type": "string",
-                    "description": "A full commit sha, branch or tag; omitted, the project's head.",
+                    "description": "Commit sha, branch or tag (default head).",
                 },
                 "job_id": {
                     "type": "string",
-                    "description": "A specific bundle job; its bundle is profiled whatever the commit.",
+                    "description": "Profile this job's bundle, whatever the commit.",
                 },
             },
             ("project_id",),

@@ -33,49 +33,45 @@ _DOMAIN = {"schematic": "SCH", "pcb": "PCB"}
 _RESOLVE_MESSAGE = "Resolving a comment needs a person in Prism."
 
 
-_PROJECT_ID = {"type": "string", "minLength": 1, "description": "The Prism project id."}
-_COMMENT_ID = {"type": "string", "minLength": 1, "description": "The Prism comment id."}
+_PROJECT_ID = {"type": "string", "minLength": 1}
+_COMMENT_ID = {"type": "string", "minLength": 1}
 _CONTENT = {
     "type": "string",
     "minLength": 1,
     "maxLength": 16_000,
-    "description": "The comment body, as Markdown or plain text.",
+    "description": "Markdown or plain text.",
 }
 _COMMIT = {
     "type": "string",
-    "description": (
-        "The revision to anchor to: a full commit sha, branch or tag; omitted "
-        "reads the project's default branch head."
-    ),
+    "description": "Commit sha, branch or tag (default head).",
 }
 _COMMENT_CLASS = {
     "type": "string",
     "enum": list(COMMENT_CLASSES),
-    "description": "What kind of note this is (default general).",
+    "description": "Default general.",
 }
 _SEVERITY = {
     "type": "string",
     "enum": list(COMMENT_SEVERITIES),
-    "description": "How urgent the note is (default info).",
+    "description": "Default info.",
 }
 _CHANGE = _object(
     {
         "jobId": {
             "type": "string",
             "minLength": 1,
-            "description": "The finished design-comparison job; its base and head are read from it.",
+            "description": "Finished comparison; its base and head are used.",
         },
-        "baseCommit": {"type": "string", "minLength": 1, "description": "The comparison's base commit."},
-        "compareCommit": {"type": "string", "minLength": 1, "description": "The comparison's compared commit."},
+        "baseCommit": {"type": "string", "minLength": 1},
+        "compareCommit": {"type": "string", "minLength": 1},
         "domain": {
             "type": "string",
             "enum": ["schematic", "pcb"],
-            "description": "Schematic or PCB review change.",
         },
         "semanticItemId": {
             "type": "string",
             "minLength": 1,
-            "description": "The comparison change id the review row names.",
+            "description": "Change id from get_changes.",
         },
     },
     ("domain", "semanticItemId"),
@@ -323,10 +319,8 @@ register(
         name="add_comment",
         title="Add a review comment",
         description=(
-            "Post a review comment anchored by design identity: a component reference, a "
-            "net name, a schematic sheet, or one comparison change. Prism resolves the "
-            "position from the revision's design bundle, and shows the comment as "
-            "agent-authored."
+            "Post an agent-authored review comment anchored to a component, net, sheet or comparison "
+            "change."
         ),
         input_schema=_object(
             {
@@ -335,19 +329,19 @@ register(
                 "component": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Reference designator, for example R12.",
+                    "description": "For example R12.",
                 },
-                "net": {"type": "string", "minLength": 1, "description": "The net name."},
+                "net": {"type": "string", "minLength": 1},
                 "sheet": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Schematic sheet instance path, sheet path, page or name.",
+                    "description": "Sheet path, page or name.",
                 },
                 "change": {**_CHANGE, "description": "One comparison review change."},
                 "view": {
                     "type": "string",
                     "enum": ["pcb", "sch"],
-                    "description": "Board or schematic view (default: pcb for component and net, sch for sheet).",
+                    "description": "Default pcb for component and net, sch for sheet.",
                 },
                 "commit": _COMMIT,
                 "commentClass": _COMMENT_CLASS,
@@ -368,8 +362,7 @@ register(
         name="reply_to_comment",
         title="Reply to a comment",
         description=(
-            "Reply in an existing comment thread. The reply is shown as "
-            "agent-authored; resolving the thread stays a person's action in Prism."
+            "Reply in a comment thread, as agent-authored."
         ),
         input_schema=_object(
             {"project_id": _PROJECT_ID, "comment_id": _COMMENT_ID, "content": _CONTENT},
@@ -392,8 +385,7 @@ register(
         name="resolve_comment",
         title="Resolve a comment",
         description=(
-            "Resolving or reopening a comment needs a person in Prism. This tool never "
-            "changes the thread: it returns the Prism page where the user resolves it."
+            "Hand comment resolution to a person: opens the thread in Prism. Never changes it."
         ),
         input_schema=_object(
             {"project_id": _PROJECT_ID, "comment_id": _COMMENT_ID},

@@ -5,7 +5,7 @@
       "bytes": 58650
     },
     "attach_catalog_asset": {
-      "bytes": 29850
+      "bytes": 29900
     },
     "cancel_job": {
       "bytes": 350
@@ -29,7 +29,7 @@
       "bytes": 83900
     },
     "find_part_alternatives": {
-      "bytes": 29000
+      "bytes": 29050
     },
     "get_bom": {
       "bytes": 96800
@@ -44,7 +44,7 @@
       "bytes": 45500
     },
     "get_changes": {
-      "bytes": 110150
+      "bytes": 110200
     },
     "get_comparison_review": {
       "bytes": 124200
@@ -53,7 +53,7 @@
       "bytes": 29400
     },
     "get_component_supply": {
-      "bytes": 29400
+      "bytes": 29450
     },
     "get_components": {
       "bytes": 188050
@@ -134,10 +134,10 @@
       "bytes": 600
     },
     "refresh_component_supply": {
-      "bytes": 3300
+      "bytes": 3350
     },
     "remove_catalog_representation": {
-      "bytes": 29350
+      "bytes": 29400
     },
     "render_view": {
       "bytes": 2850
@@ -158,7 +158,7 @@
       "bytes": 400
     },
     "reuse_catalog_asset": {
-      "bytes": 29150
+      "bytes": 29200
     },
     "search_catalog": {
       "bytes": 1125850
@@ -182,10 +182,10 @@
       "bytes": 26600
     },
     "update_catalog_component": {
-      "bytes": 57800
+      "bytes": 57850
     },
     "update_catalog_representation": {
-      "bytes": 58050
+      "bytes": 58100
     },
     "update_import_proposal": {
       "bytes": 250
@@ -199,16 +199,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 54600
+      "bytes": 38850
     },
     "admin_ops": {
-      "bytes": 65650
+      "bytes": 46350
     },
     "oauth_viewer": {
-      "bytes": 27500
+      "bytes": 19550
     },
     "pat": {
-      "bytes": 23250
+      "bytes": 16500
     }
   }
 }
