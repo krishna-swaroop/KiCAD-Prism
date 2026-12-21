@@ -90,6 +90,9 @@ These tools change nothing in Prism.
 | `get_release_status` | a project's Release Studio candidates and their builds |
 | `compare_revisions` | starts a comparison of two commits, branches or tags and returns its job id; it changes no design |
 | `get_changes` | the review rows of a finished comparison, filtered by kind (`added`, `changed`, `removed`), impact or reference, one page at a time |
+| `run_design_checks` | KiCad ERC and DRC, with schematic parity, on a revision, without a release build: counts by rule and the first violations, or a job id while it runs (call it again). The reports are kept per commit, KiCad version and custom design rules, and a release build of the same commit and KiCad version answers without a run. It changes no design. |
+| `get_design_checks` | the violations of those checks, filtered by kind (`erc`, `drc`, `unconnected`, `parity`), severity, rule, reference or net, one page at a time |
+| `get_3d_model_diagnostics` | each footprint 3D model that does not resolve, with the path as written and the reason: an undefined variable, not in the library, a bare file name, an unsupported format, or an absolute path. Prism never looks up an absolute path on the server, so it says neither that the file exists nor that it is missing. |
 | `get_project_supply` | whether a project's BOM can be built, for a variant and a build size you choose (the project's usual build when left out): the cost for the build, the boards the stock covers, the lines that need a look (at risk, short, or not in the Component Database) and the health of its release snapshots. Lines count their components' approved alternates. It reads what Prism holds and calls no distributor. |
 | `get_component_supply` | a library component's main part and approved alternates with their status, distributor stock, lifecycle and price, plus its local stock and watch. It calls no distributor. |
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
@@ -98,6 +101,8 @@ These tools change nothing in Prism.
 | `pi_findings` | an impedance run's findings, such as over target or an anti-resonance between two parts, for one load or severity if you choose |
 
 To review a change, an assistant calls `compare_revisions`, polls `get_job` until the job is completed, then reads `get_changes`. A client that supports the MCP tasks extension gets a task for `compare_revisions` instead, and follows it with `tasks/get`.
+
+To check a revision before a release, an assistant calls `run_design_checks` and `get_3d_model_diagnostics`, then pages through `get_design_checks`. The same answers are on the REST API: `POST` and `GET /api/v1/projects/{project_id}/design/checks`, and `GET .../design/3d-models` (add `format=csv` for a spreadsheet).
 
 ## Write tools
 

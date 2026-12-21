@@ -28,6 +28,8 @@ from app.api.mcp import router as mcp_router
 from app.api.fabrication_view import router as fabrication_view_router
 from app.api.projects import router as projects_router
 from app.api.project_bom import router as project_bom_router
+from app.api.project_design_checks import router as project_design_checks_router
+from app.api.project_model_diagnostics import router as project_model_diagnostics_router
 from app.api.project_semantic_index import router as project_semantic_index_router
 from app.api.project_viewer_3d import router as project_viewer_3d_router
 from app.api.project_properties import router as project_properties_router
@@ -433,6 +435,8 @@ app.include_router(comment_live_router, prefix="/api/projects", tags=["comments-
 app.include_router(project_variants_router, prefix="/api/projects", tags=["variants"])
 app.include_router(project_design_query_router, prefix="/api/projects", tags=["design-query"])
 app.include_router(project_renders_router, prefix="/api/projects", tags=["renders"])
+app.include_router(project_design_checks_router, prefix="/api/projects", tags=["design-checks"])
+app.include_router(project_model_diagnostics_router, prefix="/api/projects", tags=["design-query"])
 app.include_router(project_catalog_usage_router, prefix="/api/projects", tags=["catalog-usage"])
 app.include_router(design_bundles_router)
 app.include_router(design_compare_router, prefix="/api/projects", tags=["design-compare"])
