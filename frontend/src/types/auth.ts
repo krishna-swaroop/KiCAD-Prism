@@ -21,6 +21,8 @@ export interface AuthConfig {
     comment_live_enabled?: boolean;
     /** Whether Supply is on (PRISM_SUPPLY_ENABLED); absent from an older backend, which always had it. */
     supply_enabled?: boolean;
+    /** System Builder is served; off unless the server says so. */
+    systems_enabled?: boolean;
 }
 
 export interface PasswordLoginResult extends User {

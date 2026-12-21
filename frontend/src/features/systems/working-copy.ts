@@ -1,0 +1,373 @@
+/**
+ * A system as its editor sees it: the server's document with the edits still on their way applied on top.
+ *
+ * An edit shows at once and is sent in order. It leaves the queue only when the server has stored it, or when
+ * the author discards it: a failed save keeps it on screen and says so. Someone else's save in between is read
+ * and the edit sent again on top of it.
+ *
+ * Undo puts back only what this author's edit changed, and refuses once someone else has changed it since.
+ */
+import { ApiHttpError } from "@/lib/api";
+
+import { applyOps, nextId, readSystem, usedIds, type Op, type SystemDocument, type SystemRecord } from "./api";
+
+type ListName = "occurrences" | "connections" | "subports" | "exports";
+type Item = { id: string } & Record<string, unknown>;
+
+/** One thing an edit changed: an item, its layout, or a remembered key. */
+interface Change {
+  list: ListName | "layout" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
+  id: string;
+  before: unknown;
+  after: unknown;
+}
+
+const LISTS: ListName[] = ["occurrences", "subports", "connections", "exports"];
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v)) ?? "undefined";
+}
+
+/** Every changeable thing in the document, by list and id. */
+function parts(document: SystemDocument): Map<string, { list: Change["list"]; id: string; value: unknown }> {
+  const out = new Map<string, { list: Change["list"]; id: string; value: unknown }>();
+  const add = (list: Change["list"], id: string, value: unknown) => out.set(`${list}\u0000${id}`, { list, id, value });
+  for (const list of LISTS) for (const item of document[list] ?? []) add(list, item.id, item);
+  for (const [id, value] of Object.entries(document.layout ?? {})) add("layout", id, value);
+  for (const f of document.acceptedFindings ?? []) add("acceptedFindings", f.key, { note: f.note, fingerprint: f.fingerprint });
+  for (const key of document.dismissedSuggestions ?? []) add("dismissedSuggestions", key, true);
+  for (const key of document.dismissedSubportSuggestions ?? []) add("dismissedSubportSuggestions", key, true);
+  return out;
+}
+
+export function changesBetween(before: SystemDocument, after: SystemDocument): Change[] {
+  const [a, b] = [parts(before), parts(after)];
+  return [...new Set([...a.keys(), ...b.keys()])].flatMap((key) => {
+    const [was, now] = [a.get(key), b.get(key)];
+    const { list, id } = (was ?? now)!;
+    return same(was?.value, now?.value) ? [] : [{ list, id, before: was?.value, after: now?.value }];
+  });
+}
+
+const without = (value: Item, ...keys: string[]) => Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k)));
+
+const ADD: Record<ListName, string> = {
+  occurrences: "add-occurrence", connections: "connect", subports: "add-subport", exports: "export",
+};
+const REMOVE: Record<ListName, string> = {
+  occurrences: "remove-occurrence", connections: "disconnect", subports: "delete-subport", exports: "unexport",
+};
+
+/** The ops that turn an item from `from` into `to`, both present. */
+function editOps(list: ListName, id: string, from: Item, to: Item): Op[] | null {
+  const ops: Op[] = [];
+  let left = Object.keys({ ...from, ...to }).filter((k) => !same(from[k], to[k]));
+  const take = (key: string, op: Op) => {
+    if (left.includes(key)) ops.push(op);
+    left = left.filter((k) => k !== key);
+  };
+  if (list === "occurrences") {
+    take("name", { op: "rename-occurrence", id, name: to.name });
+    const [was, now] = [from.source, to.source] as Record<string, unknown>[];
+    if (left.includes("source") && same({ ...was, follow: null }, { ...now, follow: null })) {
+      take("source", { op: "set-follow", id, follow: now.follow === true });
+    } else if (left.includes("source")) {
+      take("source", { op: "accept-change", id, to: now.commit ?? now.revisionId ?? now.revision });
+    }
+  }
+  if (list === "connections") take("mapping", { op: "set-mapping", id, mapping: to.mapping ?? null });
+  if (list === "subports") {
+    take("name", { op: "rename-subport", id, name: to.name });
+    take("pins", { op: "set-subport-pins", id, pins: to.pins });
+  }
+  if (list === "exports") take("name", { op: "rename-export", id, name: to.name });
+  return left.length ? null : ops;
+}
+
+/** The ops that put back what `changes` changed, or null when `document` no longer holds what they left. */
+export function undoOps(document: SystemDocument, changes: Change[]): Op[] | null {
+  const now = parts(document);
+  const ops: Op[] = [];
+  const layout: Record<string, unknown> = {};
+  const gone = new Set<string>();
+  const ordered = (lists: ListName[], pick: (c: Change) => boolean) =>
+    lists.flatMap((list) => changes.filter((c) => c.list === list && pick(c)));
+  for (const c of changes) if (!same(now.get(`${c.list}\u0000${c.id}`)?.value, c.after)) return null;
+
+  // Take out what depends on something before it, then put things back in the opposite order.
+  for (const c of ordered(["connections", "exports", "subports", "occurrences"], (x) => x.before === undefined)) {
+    gone.add(c.id);
+    ops.push({ op: REMOVE[c.list as ListName], id: c.id });
+  }
+  for (const c of ordered(LISTS, (x) => x.after === undefined)) {
+    ops.push({ op: ADD[c.list as ListName], ...(c.before as Item), restore: true });
+  }
+  for (const c of ordered(LISTS, (x) => x.before !== undefined && x.after !== undefined)) {
+    const edits = editOps(c.list as ListName, c.id, c.after as Item, c.before as Item);
+    if (!edits) return null;
+    ops.push(...edits);
+  }
+  for (const c of changes) {
+    if (c.list === "layout" && !gone.has(c.id)) layout[c.id] = c.before ?? null;
+    if (c.list === "acceptedFindings") {
+      ops.push(c.before ? { op: "accept-finding", key: c.id, ...(c.before as object) } : { op: "unaccept-finding", key: c.id });
+    }
+    if (c.list === "dismissedSuggestions") ops.push({ op: c.before ? "dismiss-suggestion" : "restore-suggestion", key: c.id });
+    if (c.list === "dismissedSubportSuggestions") {
+      ops.push({ op: c.before ? "dismiss-subport-suggestion" : "restore-suggestion", key: c.id });
+    }
+  }
+  if (Object.keys(layout).length) ops.push({ op: "set-layout", items: layout });
+  return ops;
+}
+
+/**
+ * What `ops` will do to the document, for showing before the server has answered. It judges nothing: the server's
+ * document replaces it. Ops only the engine can work out (accept-suggestions) show when they are stored.
+ */
+export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
+  const doc: SystemDocument = { ...document };
+  const edit = (list: ListName, id: unknown, patch: (item: Item) => Item | null) => {
+    const items = (doc[list] ?? []) as unknown as Item[];
+    Object.assign(doc, { [list]: items.flatMap((x) => (x.id === id ? patch(x) ?? [] : [x])) });
+  };
+  const add = (list: ListName, item: Record<string, unknown>) => Object.assign(doc, { [list]: [...(doc[list] ?? []), item] });
+  const drop = (id: unknown) => {
+    doc.layout = Object.fromEntries(Object.entries(doc.layout ?? {}).filter(([key]) => key !== id));
+    doc.retiredIds = [...(doc.retiredIds ?? []), String(id)];
+  };
+  for (const { op, ...given } of ops) {
+    const args = without(given as Item, "restore", "key");
+    const { id } = given as { id?: string };
+    switch (op) {
+      case "add-occurrence": add("occurrences", args); break;
+      case "connect": add("connections", args); break;
+      case "add-subport": case "accept-subport-suggestion": add("subports", args); break;
+      case "export": add("exports", args); break;
+      case "remove-occurrence": {
+        for (const s of doc.subports ?? []) if (s.occ === id) drop(s.id);
+        doc.subports = (doc.subports ?? []).filter((s) => s.occ !== id);
+        edit("occurrences", id, () => null); drop(id); break;
+      }
+      case "disconnect": edit("connections", id, () => null); drop(id); break;
+      case "delete-subport": edit("subports", id, () => null); drop(id); break;
+      case "unexport": edit("exports", id, () => null); drop(id); break;
+      case "rename-occurrence": edit("occurrences", id, (x) => ({ ...x, name: given.name })); break;
+      case "rename-subport": edit("subports", id, (x) => ({ ...x, name: given.name })); break;
+      case "rename-export": edit("exports", id, (x) => ({ ...x, name: given.name })); break;
+      case "set-subport-pins": edit("subports", id, (x) => ({ ...x, pins: given.pins })); break;
+      case "set-mapping": edit("connections", id, (x) => ({ ...x, mapping: given.mapping ?? undefined })); break;
+      case "set-follow": edit("occurrences", id, (x) => ({ ...x, source: { ...(x.source as object), follow: given.follow } })); break;
+      case "set-layout": {
+        const layout = { ...doc.layout };
+        for (const [key, value] of Object.entries(given.items as Record<string, object | null>)) {
+          if (value) layout[key] = value; else delete layout[key];
+        }
+        doc.layout = layout; break;
+      }
+      case "dismiss-suggestion": doc.dismissedSuggestions = [...(doc.dismissedSuggestions ?? []), String(given.key)]; break;
+      default: break;
+    }
+  }
+  return doc;
+}
+
+const LIST_OF = new Map(LISTS.map((list) => [ADD[list], list]));
+
+/** `op` with the ids in `names` replaced, wherever an op holds an id. */
+function renamed(op: Op, names: ReadonlyMap<string, string>): Op {
+  const walk = (value: unknown, key: string): unknown => {
+    if (typeof value === "string") return ["id", "ids", "occ", "subport"].includes(key) ? names.get(value) ?? value : value;
+    if (Array.isArray(value)) return value.map((v) => walk(v, key));
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [key === "items" ? names.get(k) ?? k : k, walk(v, k)]));
+  };
+  return walk(op, "") as Op;
+}
+
+/**
+ * Unsaved edits, ready to send on top of a document someone else has saved: an id they took meanwhile is
+ * replaced with a free one, and an item already stored (the answer to its save was lost) is not added twice.
+ */
+export function rebase(edits: Op[][], document: SystemDocument): Op[][] {
+  const used = new Set(usedIds(document));
+  const taken = new Set(used);
+  for (const op of edits.flat()) if (LIST_OF.has(op.op)) used.add(String(op.id));
+  const names = new Map<string, string>();
+  return edits.map((ops) => ops.flatMap((op) => {
+    const list = LIST_OF.get(op.op);
+    const id = String(op.id);
+    if (list && taken.has(id)) {
+      const stored = document[list]?.find((x) => x.id === id);
+      if (stored && same(stored, without(op as unknown as Item, "op"))) return [];
+      const free = nextId(id.replace(/\d+$/, ""), used);
+      used.add(free);
+      names.set(id, free);
+    }
+    return [renamed(op, names)];
+  }));
+}
+
+type Edit = { ops: Op[]; step?: undefined } | { step: "undo" | "redo"; ops?: undefined };
+
+export interface WorkingCopyState {
+  /** What to show: the server's record with unsaved edits on top. */
+  record: SystemRecord | null;
+  saving: boolean;
+  /** Why the oldest unsaved edit is not stored; `refused` when sending it again cannot help. */
+  failure: { message: string; refused: boolean } | null;
+  /** Why the last undo or redo did nothing. */
+  notice: { message: string } | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+interface Server {
+  apply: (id: string, etag: string, ops: Op[]) => Promise<SystemRecord>;
+  read: (id: string) => Promise<SystemRecord>;
+}
+
+const RETRY_MS = 5000;
+
+export class WorkingCopy {
+  private server: SystemRecord | null = null;
+  private queue: Edit[] = [];
+  private undoable: Change[][] = [];
+  private redoable: Change[][] = [];
+  private busy = false;
+  private failure: WorkingCopyState["failure"] = null;
+  private notice: WorkingCopyState["notice"] = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private listeners = new Set<() => void>();
+  private state: WorkingCopyState = { record: null, saving: false, failure: null, notice: null, canUndo: false, canRedo: false };
+
+  constructor(readonly id: string, private readonly api: Server = { apply: applyOps, read: readSystem }) {}
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  snapshot = () => this.state;
+
+  /** A fresh read. Ignored while an edit is on its way: that answer is newer. */
+  load(record: SystemRecord) {
+    // An export changes the record but not the document's etag.
+    if (this.busy || (this.server && same(this.server, record))) return;
+    this.server = record;
+    this.publish();
+  }
+
+  apply = (ops: Op[]) => this.push({ ops });
+  undo = () => { if (this.state.canUndo) this.push({ step: "undo" }); };
+  redo = () => { if (this.state.canRedo) this.push({ step: "redo" }); };
+
+  /** Send the kept edits again. */
+  retry = () => {
+    this.failure = null;
+    void this.run();
+  };
+
+  /** Give up the edit that cannot be stored, and send what came after it. */
+  discard = () => {
+    this.queue.shift();
+    this.retry();
+  };
+
+  private push(edit: Edit) {
+    this.queue.push(edit);
+    if (this.failure) this.publish(); else void this.run();
+  }
+
+  private publish() {
+    const pending = this.queue.flatMap((e) => e.ops ?? []);
+    const steps = this.queue.filter((e) => e.step);
+    this.state = {
+      record: this.server && { ...this.server, document: pending.length ? preview(this.server.document, pending) : this.server.document },
+      saving: this.busy,
+      failure: this.failure,
+      notice: this.notice,
+      canUndo: this.undoable.length + this.queue.filter((e) => e.ops).length > steps.length,
+      canRedo: this.redoable.length > 0 && this.queue.length === 0,
+    };
+    for (const listener of this.listeners) listener();
+  }
+
+  private async run() {
+    if (this.busy || !this.server) return this.publish();
+    clearTimeout(this.timer);
+    this.busy = true;
+    this.publish();
+    while (this.queue.length && !this.failure) await this.send(this.queue[0]);
+    this.busy = false;
+    this.publish();
+  }
+
+  private async send(edit: Edit) {
+    const server = this.server!;
+    const from = edit.step === "redo" ? this.redoable : this.undoable;
+    const ops = edit.ops ?? undoOps(server.document, from.at(-1) ?? []);
+    if (!ops) {
+      this.giveUp(from, "Someone else has changed this since");
+      return;
+    }
+    try {
+      const { document, ...rest } = ops.length ? await this.api.apply(this.id, server.etag, ops) : server;
+      this.server = { ...rest, document };
+      const changes = changesBetween(server.document, document);
+      if (edit.step) from.pop(); else this.redoable = [];
+      if (changes.length) (edit.step === "undo" ? this.redoable : this.undoable).push(changes);
+      this.queue.shift();
+      this.publish();
+    } catch (error) {
+      const status = error instanceof ApiHttpError ? error.status : 0;
+      if (status === 412) {
+        try {
+          this.server = await this.api.read(this.id);
+          const waiting = this.queue.flatMap((e) => (e.ops ? [e.ops] : []));
+          const next = rebase(waiting, this.server.document);
+          this.queue = this.queue.map((e) => (e.ops ? { ops: next.shift()! } : e));
+          this.publish();
+          return;
+        } catch (caught) {
+          this.fail(messageOf(caught), false);
+          return;
+        }
+      }
+      const refused = status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+      if (edit.step && refused) this.giveUp(from, messageOf(error)); else this.fail(messageOf(error), refused);
+    }
+  }
+
+  /** An undo or redo that cannot be done is dropped: nothing the author made is lost with it. */
+  private giveUp(from: Change[][], message: string) {
+    from.pop();
+    this.queue.shift();
+    this.notice = { message };
+  }
+
+  private fail(message: string, refused: boolean) {
+    this.failure = { message, refused };
+    if (!refused) this.timer = setTimeout(this.retry, RETRY_MS);
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const open = new Map<string, WorkingCopy>();
+
+/** The working copy of a system, kept while the app is open so leaving its page never drops an edit. */
+export function workingCopy(id: string): WorkingCopy {
+  let copy = open.get(id);
+  if (!copy) open.set(id, copy = new WorkingCopy(id));
+  return copy;
+}
+
+/** Whether any system still has an edit the server has not stored. */
+export function hasUnsaved(): boolean {
+  return [...open.values()].some((copy) => copy.snapshot().saving || copy.snapshot().failure !== null);
+}

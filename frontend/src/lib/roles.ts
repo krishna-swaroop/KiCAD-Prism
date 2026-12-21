@@ -158,6 +158,17 @@ export function supplyAvailable(): boolean {
   return supplyOn;
 }
 
+let systemsOn = false;
+
+/** Whether the deployment runs System Builder (PRISM_SYSTEMS_ENABLED); off until the app configuration says so. */
+export function setSystemsEnabled(enabled: boolean): void {
+  systemsOn = enabled;
+}
+
+export function systemsAvailable(): boolean {
+  return systemsOn;
+}
+
 /** An authority this deployment has at all: Supply's only while Supply is on. */
 export function authorityAvailable(authority: RoleAuthorityKey): boolean {
   return supplyOn || !SUPPLY_AUTHORITIES.has(authority);

@@ -1,0 +1,268 @@
+import { fetchChecked, fetchJson } from "@/lib/api";
+
+export type OccurrenceKind = "board" | "device" | "package";
+/** A mate joins two boards directly; a link is what a harness will carry. */
+export type ConnectionKind = "mate" | "link";
+
+/** One edit to a system's document, as `POST /systems/{id}/ops` takes it. */
+export type Op = { op: string } & Record<string, unknown>;
+
+export interface LatestRevision { number: number; label: string; exportedAt: string }
+
+export interface SystemSummary {
+  id: string;
+  etag: string;
+  name: string;
+  folderId: string | null;
+  latestRevision: LatestRevision | null;
+  /** The design differs from `latestRevision`; moving blocks does not count. */
+  unexportedChanges: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface Source {
+  projectId?: string;
+  commit?: string;
+  follow?: boolean;
+  componentId?: string;
+  revisionId?: string;
+  systemId?: string;
+  revision?: number;
+}
+
+export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source }
+
+/** One end of a connection: a connector, or a named group of its pins. */
+export interface ConnectionEnd { occ: string; conn: string; subport?: string | null }
+
+export type Mapping = { kind: "by-number" } | { kind: "pin-map"; pinMap: Record<string, string> };
+
+export interface DocumentConnection {
+  id: string;
+  kind: ConnectionKind;
+  a: ConnectionEnd;
+  b: ConnectionEnd;
+  mapping?: Mapping;
+}
+
+export interface DocumentSubport { id: string; occ: string; conn: string; name: string; pins: string[] }
+export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
+export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
+
+/** Where a block sits on the sheet, and its connectors drawn pin by pin. */
+export interface ItemLayout { x?: number; y?: number; unfolded?: string[] }
+
+/** Lists the server leaves out while empty. */
+export interface SystemDocument {
+  occurrences?: DocumentOccurrence[];
+  connections?: DocumentConnection[];
+  subports?: DocumentSubport[];
+  exports?: DocumentExport[];
+  dismissedSuggestions?: string[];
+  dismissedSubportSuggestions?: string[];
+  acceptedFindings?: AcceptedFinding[];
+  layout?: Record<string, ItemLayout>;
+  retiredIds?: string[];
+}
+
+export interface SystemRecord extends SystemSummary { document: SystemDocument }
+
+export interface ViewPin { number: string; name: string | null; type: string | null; net: string | null }
+
+export interface ViewPart { componentId: string; mpn: string; name: string | null; manufacturer: string | null }
+
+export interface ViewConnector {
+  name: string;
+  mpn: string | null;
+  mount: string | null;
+  pinCount: number;
+  part: ViewPart | null;
+  pins: ViewPin[];
+}
+
+export interface ViewOccurrence extends DocumentOccurrence { status: string; connectors: ViewConnector[] }
+
+export interface PairData {
+  matedGapMm: number | null;
+  matedGapTolMm: number | null;
+  keyRelation: string | null;
+}
+
+export interface ViewConnection extends Omit<DocumentConnection, "mapping"> {
+  /** `mapped`, `partial`, `unmapped`, or `pending` until the engine has derived it. */
+  status: string;
+  basis: string | null;
+  pair: PairData | null;
+  pins: { a: ViewPin; b: ViewPin; net: string }[];
+  unpaired: { side: "a" | "b"; pin: ViewPin }[];
+  /** Free pins whose nets have the same name on both sides, for the author to accept. */
+  proposed: { a: ViewPin; b: ViewPin }[];
+}
+
+export interface ViewFinding {
+  key: string;
+  code: string;
+  severity: "error" | "warning" | "info";
+  message: string;
+  items: string[];
+  accepted: unknown;
+  fingerprint?: string | null;
+  /** What resolves it, when one step does. */
+  action?: { kind: string } | null;
+}
+
+export interface MateSuggestion {
+  key: string;
+  a: ConnectionEnd;
+  b: ConnectionEnd;
+  ambiguous: boolean;
+  /** How many compared nets have the same name on both sides. */
+  nets: { agree: number; compared: number };
+}
+
+export interface SubportSuggestion {
+  key: string;
+  occ: string;
+  conn: string;
+  name: string;
+  pins: string[];
+  accept: Op;
+}
+
+export interface SystemView {
+  etag: string;
+  status: "ready" | "pending";
+  retryAfterSeconds: number | null;
+  occurrences: ViewOccurrence[];
+  connections: ViewConnection[];
+  exports: unknown[];
+  subportSuggestions: SubportSuggestion[];
+  suggestions: MateSuggestion[];
+  findings: ViewFinding[];
+  counts: Record<string, number>;
+}
+
+export interface SystemPart { reference: string; value: string; mpn: string | null; pins: number }
+export interface SystemAddable { kind: OccurrenceKind; name: string; detail: string | null; source: Source | null }
+export interface SystemRevision { number: number; label: string; exportedBy: string; exportedAt: string }
+
+export interface PinChange { pin: string; from: string | null; to: string | null }
+
+export interface ConnectorChange {
+  name: string;
+  pinsAdded: string[];
+  pinsRemoved: string[];
+  pinsRenamed: PinChange[];
+  netsChanged: PinChange[];
+  mpnChanged: { from: string | null; to: string | null } | null;
+  datumMoved: boolean;
+}
+
+/** A newer version of something placed: what it changes, what that touches, and the op that takes it. */
+export interface SystemChange {
+  occurrence: string;
+  name: string;
+  kind: OccurrenceKind;
+  from: Source;
+  to: Source;
+  status: string;
+  detail: string | null;
+  interface: { connectorsAdded: string[]; connectorsRemoved: string[]; connectorsChanged: ConnectorChange[] };
+  connections: string[];
+  exports: string[];
+  delta: {
+    findings: { raised: ViewFinding[]; cleared: string[] };
+    connections: { id: string; before: string | null; after: string | null }[];
+    counts: { before: Record<string, number>; after: Record<string, number> };
+  };
+  accept: Op;
+}
+
+const at = (id: string, path = "") => `/api/systems/${encodeURIComponent(id)}${path}`;
+const send = (method: string, body?: unknown, etag?: string): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json", ...(etag ? { "If-Match": etag } : {}) },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+
+export const SYSTEMS_KEY = ["systems", "list"] as const;
+
+export function listSystems(signal?: AbortSignal): Promise<{ items: SystemSummary[] }> {
+  return fetchJson("/api/systems", { signal }, "Could not load systems");
+}
+
+export function createSystem(name: string, folderId: string | null): Promise<SystemRecord> {
+  return fetchJson("/api/systems", send("POST", { name, folderId }), "Could not create the system");
+}
+
+export function readSystem(id: string, signal?: AbortSignal): Promise<SystemRecord> {
+  return fetchJson(at(id), { signal }, "Could not load the system");
+}
+
+export async function deleteSystem(id: string, etag: string): Promise<void> {
+  await fetchChecked(at(id), send("DELETE", undefined, etag), "Could not delete the system");
+}
+
+export function applyOps(id: string, etag: string, ops: Op[]): Promise<SystemRecord> {
+  return fetchJson(at(id, "/ops"), send("POST", { ops }, etag), "Could not save");
+}
+
+export function readView(id: string, signal?: AbortSignal): Promise<SystemView> {
+  return fetchJson(at(id, "/view"), { signal }, "Could not load the boards");
+}
+
+export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes: SystemChange[] }> {
+  return fetchJson(at(id, "/changes"), { signal }, "Could not check for changes");
+}
+
+export function listParts(id: string, occ: string, signal?: AbortSignal): Promise<{ status: string; items: SystemPart[] }> {
+  return fetchJson(at(id, `/occurrences/${encodeURIComponent(occ)}/parts`), { signal }, "Could not load parts");
+}
+
+export function listRevisions(id: string, signal?: AbortSignal): Promise<{ items: SystemRevision[] }> {
+  return fetchJson(at(id, "/revisions"), { signal }, "Could not load revisions");
+}
+
+export function exportSystem(id: string, etag: string, label: string): Promise<SystemRevision & { created: boolean }> {
+  return fetchJson(at(id, "/revisions"), send("POST", { label }, etag), "Could not export");
+}
+
+export function searchAddables(query: string, system: string, signal?: AbortSignal): Promise<{ items: SystemAddable[] }> {
+  return fetchJson(`/api/systems/addables?${new URLSearchParams({ q: query, system })}`, { signal }, "Could not search");
+}
+
+export function connectorKey(occ: string, conn: string): string {
+  return `${occ}/${conn}`;
+}
+
+/** Sheet positions sit on KiCad's 50 mil grid. */
+export function snap(value: number): number {
+  return Math.round((Math.round(value / 1.27) * 1.27) * 1000) / 1000;
+}
+
+/** Every id the system uses or has used. */
+export function usedIds(document: SystemDocument): Set<string> {
+  return new Set([
+    ...[document.occurrences, document.connections, document.subports, document.exports].flatMap((l) => (l ?? []).map((x) => x.id)),
+    ...(document.retiredIds ?? []),
+  ]);
+}
+
+export function nextId(prefix: string, used: ReadonlySet<string>): string {
+  for (let n = 1; ; n += 1) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
+}
+
+/** `name`, or `name 2`, `name 3`… when it is taken. */
+export function freeName(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  if (!used.has(name)) return name;
+  for (let n = 2; ; n += 1) if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
+}
+
+/** A mate or link as people see it: M3, L12. */
+export function connectionName(id: string): string {
+  return id.toUpperCase();
+}

@@ -1,0 +1,470 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ArrowRightFromLine, Link2, Maximize, Minus, MousePointer2, Plus, Unplug } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+
+import {
+  connectorKey, snap, type ConnectionEnd, type ConnectionKind, type SystemDocument, type SystemView,
+} from "./api";
+import { focusSoon } from "./focus";
+import { PartPicker } from "./part-picker";
+import {
+  annotationAt, contentBounds, itemAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
+} from "./sheet/geometry";
+import { connectorOf, refusal } from "./sheet/rules";
+import { SheetSvg } from "./sheet/sheet-svg";
+import { SCH } from "./sheet/theme";
+import { useSubportPick } from "./sheet/use-subport-pick";
+import { useSvgViewport, type SvgCamera } from "./use-svg-viewport";
+
+export type SheetTool = "select" | "link" | "mate" | "export";
+
+const TOOLS: { tool: SheetTool; label: string; key: string; icon: typeof Plus }[] = [
+  { tool: "select", label: "Select", key: "V", icon: MousePointer2 },
+  { tool: "link", label: "Link", key: "W", icon: Link2 },
+  { tool: "mate", label: "Mate", key: "B", icon: Unplug },
+  { tool: "export", label: "Export", key: "E", icon: ArrowRightFromLine },
+];
+
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 40;
+/** Screen pixels a press may wander and still count as a click. */
+const CLICK_SLOP = 4;
+/** Screen pixels round a pin's end that still grab it, up to one pin pitch on the sheet. */
+const GRAB = 12;
+
+/** A wire being drawn. A part not on the sheet yet starts at its board's edge. */
+interface Draft { kind: ConnectionKind; from: ConnectionEnd; port: Port }
+
+type Gesture =
+  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean; clear: boolean }
+  | { kind: "move"; id: string; from: Point; origin: Point; moved: boolean }
+  | { kind: "wire"; from: Point; source: Source; moved: boolean };
+
+export interface SystemSheetProps {
+  systemId: string;
+  name: string;
+  revision: string;
+  document: SystemDocument;
+  view: SystemView;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  tool: SheetTool;
+  onTool: (tool: SheetTool) => void;
+  canEdit: boolean;
+  /** What the next click places. */
+  placing: string | null;
+  onPlace: (at: Point) => void;
+  onAdd: () => void;
+  onMove: (id: string, at: Point) => void;
+  onConnect: (kind: ConnectionKind, a: ConnectionEnd, b: ConnectionEnd) => void;
+  onUnfold: (occ: string, conn: string) => void;
+  onGroup: (occ: string, conn: string, pins: string[], name: string) => void;
+  onSetSubportPins: (id: string, pins: string[]) => void;
+  onExport: (end: ConnectionEnd, name: string) => void;
+  onOpen: (id: string) => void;
+  onDelete: (id: string) => void;
+  /** Bumped to drop whatever is in progress. */
+  cancelled: number;
+  /** Bumped to fit everything, or to bring the selection into view. */
+  fitRequest: number;
+  zoomRequest: number;
+  onFit: () => void;
+}
+
+/** An end's id on the sheet: its sub-port, else `occ/conn`. */
+const endKey = (end: ConnectionEnd) => end.subport ?? connectorKey(end.occ, end.conn);
+const plainEnd = ({ occ, conn, subport }: ConnectionEnd): ConnectionEnd => ({ occ, conn, ...(subport ? { subport } : {}) });
+
+/** The system sheet: blocks, mates and links drawn as a KiCad schematic. */
+export function SystemSheet(props: SystemSheetProps) {
+  const { systemId, document: stored, view, selected, onSelect, tool, onTool, canEdit, placing } = props;
+  const gesture = useRef<Gesture | null>(null);
+  const [cursor, setCursor] = useState<Point | null>(null);
+  const [dragged, setDragged] = useState<{ id: string; at: Point } | null>(null);
+  const [heldDraft, setDraft] = useState<Draft | null>(null);
+  const [partsOf, setPartsOf] = useState<{ occ: string; at: Point } | null>(null);
+  const [exporting, setExporting] = useState<{ end: ConnectionEnd; name: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [said, setSaid] = useState<{ text: string; at: Point } | null>(null);
+  // A wire in progress belongs to its tool; dragging one from a pin works in Select.
+  const draft = heldDraft && (tool === "select" || tool === heldDraft.kind) ? heldDraft : null;
+
+  const subports = useMemo(() => stored.subports ?? [], [stored.subports]);
+  const grouping = useSubportPick(canEdit, subports, selected, onSelect, props.onSetSubportPins);
+  const picked = tool === "select" ? grouping.picked : null;
+
+  const document = useMemo(() => (dragged
+    ? { ...stored, layout: { ...stored.layout, [dragged.id]: { ...stored.layout?.[dragged.id], ...dragged.at } } }
+    : stored), [stored, dragged]);
+  const geometry = useMemo(() => sheetGeometry(document, view), [document, view]);
+
+  // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
+  const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);
+  const frameKey = `${props.fitRequest}:${loaded}`;
+  const [frame, setFrame] = useState({ key: frameKey, bounds: contentBounds(geometry) });
+  if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: contentBounds(geometry) });
+  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(frame.bounds, {
+    fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9,
+  });
+
+  const [dropped, setDropped] = useState(props.cancelled);
+  if (dropped !== props.cancelled) {
+    setDropped(props.cancelled);
+    setDraft(null);
+    setPartsOf(null);
+    setExporting(null);
+    grouping.clear();
+  }
+
+  const [zoomed, setZoomed] = useState(props.zoomRequest);
+  if (zoomed !== props.zoomRequest) {
+    setZoomed(props.zoomRequest);
+    const box = selectionBox(geometry, selected);
+    if (box && size.w) {
+      setCamera({
+        cx: box.x + box.w / 2, cy: box.y + box.h / 2,
+        zoom: Math.max(MIN_ZOOM, Math.min(6, (size.w / (box.w + 50)) * 0.9, (size.h / (box.h + 50)) * 0.9)),
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => setSaid(null), 2200);
+    return () => clearTimeout(timer);
+  }, [said]);
+
+  const rules = { document, occurrences: view.occurrences };
+  const grab = camera ? Math.min(2.54, Math.max(1.27, GRAB / camera.zoom)) : 1.27;
+  const wiring = canEdit && !placing && (tool === "link" || tool === "mate") ? tool : null;
+  const drawKind = draft?.kind ?? wiring;
+  const hover = cursor && !placing ? sourceAt(geometry, cursor, grab) : null;
+  const hoverRefusal = hover && drawKind ? refusal(drawKind, hover, draft?.from ?? null, rules) : null;
+  const targets = drawKind
+    ? endsOf(geometry).filter((e) => refusal(drawKind, e, draft?.from ?? null, rules) === null).map((e) => ({ id: endKey(e), at: e.end }))
+    : [];
+
+  /** A pair the engine suggests as a mate is one; anything else drawn by hand is a link. */
+  const kindOf = (a: ConnectionEnd, b: ConnectionEnd): ConnectionKind => {
+    const is = (e: ConnectionEnd, f: ConnectionEnd) => e.occ === f.occ && e.conn === f.conn && !f.subport;
+    return view.suggestions.some((s) => (is(s.a, a) && is(s.b, b)) || (is(s.a, b) && is(s.b, a))) ? "mate" : "link";
+  };
+
+  const finish = (end: ConnectionEnd, at: Point) => {
+    if (!draft) return;
+    const kind = tool === "select" ? kindOf(draft.from, end) : draft.kind;
+    const why = refusal(kind, end, draft.from, rules);
+    if (why) {
+      setSaid({ text: why, at });
+      return;
+    }
+    setDraft(null);
+    onTool("select");
+    props.onConnect(kind, plainEnd(draft.from), plainEnd(end));
+  };
+
+  /** A press with the Link, Mate or Export tool on an end, or on a part picked from a board. */
+  const pressEnd = (end: ConnectionEnd, port: Port, at: Point) => {
+    if (tool === "export") {
+      const taken = stored.exports?.find((x) => endKey(x.end) === endKey(end));
+      if (taken) setSaid({ text: `Exported as ${taken.name}`, at });
+      else setExporting({ end: plainEnd(end), name: subports.find((s) => s.id === end.subport)?.name ?? end.conn });
+      return;
+    }
+    if (draft) {
+      finish(end, at);
+      return;
+    }
+    const kind = tool as ConnectionKind;
+    const why = refusal(kind, end, null, rules);
+    if (why) setSaid({ text: why, at });
+    else setDraft({ kind, from: plainEnd(end), port });
+  };
+
+  const down = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const at = world(event);
+    if (!at || !camera || (event.target as Element).closest("[data-overlay]")) return;
+    setMenu(null);
+    setPartsOf(null);
+    setExporting(null);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const screen = { x: event.clientX, y: event.clientY };
+    if (event.button === 1) gesture.current = { kind: "pan", from: screen, camera, moved: true, clear: false };
+    if (event.button !== 0) return;
+    if (placing) {
+      props.onPlace({ x: snap(at.x), y: snap(at.y) });
+      return;
+    }
+    const source = sourceAt(geometry, at, grab);
+    if (tool !== "select" && canEdit) {
+      if (source) {
+        pressEnd(source, source, at);
+        return;
+      }
+      const block = geometry.items.find((i) => i.id === itemAt(geometry, at));
+      if (block) {
+        if (view.occurrences.find((o) => o.id === block.id)?.kind === "board") setPartsOf({ occ: block.id, at });
+        else setSaid({ text: "Pick a connector", at });
+        return;
+      }
+    } else if (grouping.press(geometry, at, { add: event.metaKey || event.ctrlKey, range: event.shiftKey })) {
+      return;
+    } else {
+      grouping.clear();
+      const note = annotationAt(geometry, at);
+      if (source) {
+        onSelect(note ?? endKey(source));
+        if (canEdit) gesture.current = { kind: "wire", from: at, source, moved: false };
+        return;
+      }
+      const hit = itemAt(geometry, at);
+      const block = geometry.items.find((i) => i.id === hit);
+      if (hit) onSelect(hit);
+      if (block && canEdit) {
+        gesture.current = { kind: "move", id: block.id, from: at, origin: { x: block.x, y: block.y }, moved: false };
+        return;
+      }
+      gesture.current = { kind: "pan", from: screen, camera, moved: false, clear: hit === null };
+      return;
+    }
+    gesture.current = { kind: "pan", from: screen, camera, moved: false, clear: false };
+  };
+
+  const move = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const at = world(event);
+    setCursor(at);
+    if (at && grouping.dragging) grouping.move(geometry, at);
+    const g = gesture.current;
+    if (!g || !at || !camera) return;
+    if (g.kind === "pan") {
+      const [dx, dy] = [event.clientX - g.from.x, event.clientY - g.from.y];
+      if (!g.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
+      g.moved = true;
+      setCamera({ ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom });
+      return;
+    }
+    const [dx, dy] = [at.x - g.from.x, at.y - g.from.y];
+    if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
+    if (g.kind === "move") {
+      g.moved = true;
+      setDragged({ id: g.id, at: { x: snap(g.origin.x + dx), y: snap(g.origin.y + dy) } });
+    } else if (!g.moved) {
+      g.moved = true;
+      const why = refusal("link", g.source, null, rules);
+      if (why) {
+        setSaid({ text: why, at });
+        gesture.current = null;
+      } else setDraft({ kind: "link", from: plainEnd(g.source), port: g.source });
+    }
+  };
+
+  const up = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const at = world(event);
+    grouping.release();
+    const g = gesture.current;
+    gesture.current = null;
+    if (g?.kind === "pan" && g.clear && !g.moved) onSelect(null);
+    if (g?.kind === "move" && dragged) {
+      props.onMove(g.id, dragged.at);
+      setDragged(null);
+    }
+    if (g?.kind === "wire" && g.moved && at) {
+      const end = sourceAt(geometry, at, grab);
+      if (end) finish(end, at);
+      setDraft(null);
+    } else if (!g && draft && at && drawKind) {
+      // Dragging with the tool, rather than click and click.
+      const end = sourceAt(geometry, at, grab);
+      if (end && endKey(end) !== endKey(draft.from)) finish(end, at);
+    }
+  };
+
+  const openMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const at = world(event);
+    const box = host.current?.getBoundingClientRect();
+    if (!at || !box || (event.target as Element).closest("[data-overlay]")) return;
+    const source = sourceAt(geometry, at, grab);
+    const id = annotationAt(geometry, at) ?? (source ? endKey(source) : itemAt(geometry, at));
+    if (!id) return;
+    onSelect(id);
+    setMenu({ x: event.clientX - box.left, y: event.clientY - box.top, id });
+  };
+
+  const screenAt = (p: Point) => (camera
+    ? { left: (p.x - camera.cx) * camera.zoom + size.w / 2, top: (p.y - camera.cy) * camera.zoom + size.h / 2 }
+    : { left: 0, top: 0 });
+  const reason = hoverRefusal && draft && cursor ? { text: hoverRefusal, at: cursor } : said;
+  const zoomBy = (factor: number) => {
+    if (camera) setCamera({ ...camera, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camera.zoom * factor)) });
+  };
+  const drawing = draft && cursor ? {
+    points: route(draft.port, hover ?? { end: cursor, side: cursor.x >= draft.port.end.x ? "left" : "right" }),
+    ok: Boolean(hover && !hoverRefusal),
+  } : null;
+
+  return (
+    <div ref={host} role="application" aria-label="Sheet" data-testid="system-sheet"
+      className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden outline-none"
+      style={{ background: SCH.background, cursor: placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : "default" }}
+      // The second press of a double-click would select text beside the sheet.
+      onMouseDown={(event) => { if (event.detail > 1 && !(event.target as Element).closest("[data-overlay]")) event.preventDefault(); }}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCursor(null)}
+      onPointerCancel={() => { gesture.current = null; setDragged(null); setDraft(null); }}
+      onDoubleClick={(event) => {
+        const at = world(event);
+        if (!at || tool !== "select" || placing || (event.target as Element).closest("[data-overlay]")) return;
+        const source = sourceAt(geometry, at, grab);
+        if (source) { if (canEdit) props.onUnfold(source.occ, source.conn); return; }
+        const id = itemAt(geometry, at);
+        if (geometry.items.some((i) => i.id === id)) props.onOpen(id!);
+      }}
+      onContextMenu={openMenu}>
+      <svg width="100%" height="100%" viewBox={viewBox} className="block">
+        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={selected}
+          hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
+          picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
+        {placing && cursor ? <PlaceGhost at={cursor} label={placing} /> : null}
+      </svg>
+
+      <div data-overlay className="absolute left-3 top-3 flex gap-1 rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label="Tools">
+        {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
+          <Button key={t} size="sm" variant={tool === t && !placing ? "default" : "ghost"} title={key} aria-pressed={tool === t}
+            disabled={t !== "select" && !canEdit} onClick={() => { setDraft(null); onTool(t); }}>
+            <Icon /> {label}
+          </Button>
+        ))}
+        <Button size="sm" variant={placing ? "default" : "ghost"} title="A" disabled={!canEdit} onClick={props.onAdd}><Plus /> Add</Button>
+      </div>
+      <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
+        <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
+        <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
+        <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={props.onFit}><Maximize /></Button>
+      </div>
+
+      {view.occurrences.length === 0 && canEdit && !placing ? (
+        <div data-overlay className="absolute inset-0 m-auto h-fit w-fit">
+          <Button onClick={props.onAdd}><Plus /> Add</Button>
+        </div>
+      ) : null}
+      {reason ? (
+        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md"
+          style={{ left: Math.min(screenAt(reason.at).left + 14, size.w - 220), top: screenAt(reason.at).top + 14 }}>
+          {reason.text}
+        </div>
+      ) : null}
+      {picked && !grouping.dragging && canEdit ? (
+        <NameBox key={picked.pins.join()} label="Sub-port" action={`Group ${picked.pins.length}`} initial="" at={screenAt(rowEnd(geometry, picked))} size={size}
+          onClose={grouping.clear} onSubmit={(name) => { grouping.clear(); props.onGroup(picked.occ, picked.conn, picked.pins, name); }} />
+      ) : null}
+      {exporting ? (
+        <NameBox key={endKey(exporting.end)} label="Export name" action="Export" initial={exporting.name} size={size} focus
+          at={screenAt(endsOf(geometry).find((e) => endKey(e) === endKey(exporting.end))?.end ?? cursor ?? { x: 0, y: 0 })}
+          onClose={() => setExporting(null)}
+          onSubmit={(name) => { setExporting(null); onTool("select"); props.onExport(exporting.end, name); }} />
+      ) : null}
+      {partsOf ? (
+        <PartPicker systemId={systemId} occ={partsOf.occ} at={screenAt(partsOf.at)} size={size}
+          connectors={view.occurrences.find((o) => o.id === partsOf.occ)?.connectors ?? []} onClose={() => setPartsOf(null)}
+          onPick={(conn) => {
+            setPartsOf(null);
+            const end = { occ: partsOf.occ, conn };
+            const drawn = endsOf(geometry).find((e) => endKey(e) === endKey(end));
+            pressEnd(end, drawn ?? { end: { x: snap(partsOf.at.x), y: snap(partsOf.at.y) }, side: "right" }, partsOf.at);
+          }} />
+      ) : null}
+      {menu ? (
+        <DropdownMenu open onOpenChange={(open) => { if (!open) setMenu(null); }}>
+          <DropdownMenuTrigger asChild><span data-overlay className="absolute size-0" style={{ left: menu.x, top: menu.y }} /></DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {menuActions(menu.id, props, setExporting).map((a) => (
+              <DropdownMenuItem key={a.label} variant={a.destructive ? "destructive" : "default"} onSelect={a.run}>{a.label}</DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </div>
+  );
+}
+
+function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: ConnectionEnd; name: string }) => void) {
+  const { document, canEdit } = props;
+  const connector = connectorOf(id);
+  const subport = document.subports?.find((s) => s.id === id);
+  const occurrence = document.occurrences?.find((o) => o.id === id);
+  const actions: { label: string; destructive?: boolean; run: () => void }[] = [];
+  if (occurrence && occurrence.kind !== "device") actions.push({ label: "Open", run: () => props.onOpen(id) });
+  if (!canEdit) return actions;
+  const end = connector ?? (subport && { occ: subport.occ, conn: subport.conn, subport: subport.id });
+  if (connector) {
+    const open = document.layout?.[connector.occ]?.unfolded?.includes(connector.conn);
+    actions.push({ label: open ? "Hide pins" : "Show pins", run: () => props.onUnfold(connector.occ, connector.conn) });
+  }
+  if (end && !document.exports?.some((x) => endKey(x.end) === id)) {
+    actions.push({ label: "Export", run: () => exportEnd({ end, name: subport?.name ?? end.conn }) });
+  }
+  if (!connector && !id.startsWith("sug:")) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete(id) });
+  return actions;
+}
+
+/** Every end a wire can take: connector pins, and sub-ports. */
+function endsOf(geometry: SheetGeometry): Source[] {
+  return [
+    ...geometry.items.flatMap((i) => i.pins.map((p) => ({ occ: p.occ, conn: p.conn, end: p.end, side: p.side }))),
+    ...geometry.groups.map((g) => ({ occ: g.occ, conn: g.conn, subport: g.id, end: g.tip, side: g.side })),
+  ];
+}
+
+function selectionBox(geometry: SheetGeometry, id: string | null) {
+  const item = geometry.items.find((i) => i.id === id || i.pins.some((p) => connectorKey(p.occ, p.conn) === id));
+  if (item) return item;
+  const wire = geometry.wires.find((w) => w.id === id) ?? geometry.ghosts.find((g) => g.key === id);
+  const group = geometry.groups.find((g) => g.id === id);
+  const label = geometry.labels.find((l) => l.id === id);
+  const points = wire?.points ?? (group ? [group.at, group.tip] : label ? [label.at] : []);
+  if (!points.length) return null;
+  const [x, y] = [Math.min(...points.map((p) => p.x)), Math.min(...points.map((p) => p.y))];
+  return { x, y, w: Math.max(...points.map((p) => p.x)) - x, h: Math.max(...points.map((p) => p.y)) - y };
+}
+
+/** Beside the first picked pin, past the connector's labels. */
+function rowEnd(geometry: SheetGeometry, picked: { occ: string; conn: string; pins: string[] }): Point {
+  const bus = geometry.buses.find((b) => b.occ === picked.occ && b.conn === picked.conn);
+  const row = bus?.entries.find((e) => e.pin === picked.pins[0]);
+  if (!bus || !row) return { x: 0, y: 0 };
+  const ends = bus.entries.map((e) => e.outer);
+  return { x: bus.side === "right" ? Math.max(...ends) + 1.5 : Math.min(...ends) - 1.5, y: row.y };
+}
+
+function NameBox({ label, action, initial, at, size, focus = false, onSubmit, onClose }: {
+  label: string; action: string; initial: string; at: { left: number; top: number }; size: { w: number; h: number }; focus?: boolean;
+  onSubmit: (name: string) => void; onClose: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const submit = () => { if (name.trim()) onSubmit(name.trim()); };
+  return (
+    <div data-overlay className="absolute z-10 flex w-64 gap-1.5 rounded-lg border bg-popover p-1.5 shadow-md"
+      style={{ left: Math.max(8, Math.min(at.left + 8, size.w - 264)), top: Math.max(8, Math.min(at.top - 18, size.h - 48)) }}>
+      <Input ref={focus ? focusSoon : undefined} className="h-7" aria-label={label} placeholder={label} value={name} maxLength={120}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+          if (event.key === "Enter") submit();
+        }} />
+      <Button size="sm" disabled={!name.trim()} onClick={submit}>{action}</Button>
+    </div>
+  );
+}
+
+function PlaceGhost({ at, label }: { at: Point; label: string }) {
+  return (
+    <g pointerEvents="none">
+      <rect x={snap(at.x)} y={snap(at.y)} width={30.48} height={20.32} fill={SCH.componentBody} fillOpacity={0.6} stroke={SCH.componentOutline}
+        strokeWidth={0.25} strokeDasharray="1 0.6" />
+      <text x={snap(at.x)} y={snap(at.y) - 0.8} fontSize={1.6} fill={SCH.reference}>{label}</text>
+    </g>
+  );
+}

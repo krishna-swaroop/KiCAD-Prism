@@ -1,0 +1,464 @@
+/**
+ * Where everything on the system sheet goes, in sheet millimetres.
+ *
+ * A board or device is a symbol whose pins are its connectors (name = refdes,
+ * number = pin count); a package is a hierarchical sheet whose sheet pins are
+ * its ports. A b2b connection is an orthogonal wire between two pin ends with
+ * the mate mark at its middle. Pure: the renderer and the hit tests share it.
+ */
+import { connectorKey, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
+import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
+import { MARGIN, markUsed, routeAround, type Box, type Used } from "./router";
+
+/** Search windows round a wire's ends, tried in turn. */
+const WINDOWS = [MARGIN, 2 * MARGIN, 4 * MARGIN];
+
+export type { SheetBus, SheetEntry, SheetGroup };
+
+export const GRID = 1.27;
+export const PITCH = 2.54;
+export const PIN_LENGTH = 2.54;
+export const TEXT = 1.27;
+/** Rough advance of one character at `TEXT`: enough to size bodies around their names. */
+const CHAR = 0.8;
+
+export type Side = "left" | "right";
+
+/** Where a wire attaches, and the side it leaves from. */
+export interface Port {
+  end: Point;
+  side: Side;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface SheetPin {
+  occ: string;
+  conn: string;
+  side: Side;
+  /** Where a wire attaches: the pin's outer end (a sheet pin's edge). */
+  end: Point;
+  name: string;
+  number: string;
+  mount: string | null;
+}
+
+export interface SheetItem {
+  id: string;
+  kind: "symbol" | "sheet";
+  name: string;
+  value: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pins: SheetPin[];
+}
+
+export interface SheetWire {
+  id: string;
+  kind: ConnectionKind;
+  points: Point[];
+  mark: Point;
+  status: string;
+  /** Joined pin count. */
+  pinCount: number;
+  /** No path round the bodies: drawn on its lane, marked. */
+  blocked?: boolean;
+}
+
+/** A suggested mate, drawn as a ghosted wire until accepted or dismissed. */
+export interface SheetGhost {
+  key: string;
+  points: Point[];
+  mark: Point;
+  ambiguous: boolean;
+}
+
+export interface SheetMarker {
+  item: string;
+  at: Point;
+  severity: "error" | "warning";
+}
+
+/** An export: a hierarchical label on a pin or a sub-port branch. */
+export interface SheetLabel {
+  id: string;
+  name: string;
+  side: Side;
+  /** The label's point, where it touches its pin or branch. */
+  at: Point;
+  w: number;
+  /** What the export names. */
+  end: ConnectionEnd;
+}
+
+export interface SheetGeometry {
+  items: SheetItem[];
+  wires: SheetWire[];
+  ghosts: SheetGhost[];
+  buses: SheetBus[];
+  groups: SheetGroup[];
+  labels: SheetLabel[];
+  markers: SheetMarker[];
+  /** The worksheet: at least A3 landscape, grown to hold everything. */
+  page: { w: number; h: number };
+}
+
+export { snap };
+
+function up(value: number, step = PITCH): number {
+  return Math.ceil(value / step - 1e-9) * step;
+}
+
+/** The line under a block: the part, the board's commit or the package's revision. */
+function valueText(occurrence: ViewOccurrence): string {
+  const { source } = occurrence;
+  if (occurrence.kind === "board") return String(source.commit ?? "").slice(0, 7);
+  if (occurrence.kind === "package") return `revision ${source.revision}`;
+  return occurrence.connectors[0]?.mpn ?? "";
+}
+
+/** Where an occurrence sits: its layout, or a slot in a grid for one never placed. */
+function origin(document: SystemDocument, id: string, index: number): Point {
+  const at = document.layout?.[id];
+  if (at && typeof at.x === "number" && typeof at.y === "number") return { x: at.x, y: at.y };
+  return { x: 25.4 + (index % 4) * 76.2, y: 25.4 + Math.floor(index / 4) * 50.8 };
+}
+
+/**
+ * Each connector's side: towards the partner of its first connection, else alternating
+ * right then left in connector order. The order counts connected ones too, so connecting
+ * one connector never moves another across.
+ */
+function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connections: ViewConnection[]): Map<string, Side> {
+  const out = new Map<string, Side>();
+  const here = centres.get(occurrence.id) ?? 0;
+  for (const [index, connector] of occurrence.connectors.entries()) {
+    const link = connections.find((c) => (c.a.occ === occurrence.id && c.a.conn === connector.name)
+      || (c.b.occ === occurrence.id && c.b.conn === connector.name));
+    if (link) {
+      const other = link.a.occ === occurrence.id && link.a.conn === connector.name ? link.b.occ : link.a.occ;
+      out.set(connector.name, (centres.get(other) ?? here) >= here ? "right" : "left");
+    } else {
+      out.set(connector.name, index % 2 === 0 ? "right" : "left");
+    }
+  }
+  return out;
+}
+
+function widthOf(occurrence: ViewOccurrence, side: Map<string, Side>): number {
+  const longest = (wanted: Side) => {
+    let most = 0;
+    for (const c of occurrence.connectors) if (side.get(c.name) === wanted) most = Math.max(most, c.name.length);
+    return most;
+  };
+  const pins = (longest("left") + longest("right")) * CHAR + 2 * PITCH;
+  return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
+}
+
+function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
+  const isSheet = occurrence.kind === "package";
+  const side = given;
+  const ordered = occurrence.connectors;
+  const w = widthOf(occurrence, side);
+  const left = ordered.filter((c) => side.get(c.name) === "left");
+  const right = ordered.filter((c) => side.get(c.name) === "right");
+  // A connector takes a row for itself and one per row hung under it, so its entries never cross the next pin.
+  const span = (c: ViewOccurrence["connectors"][number]) => 1 + under(c.name, c.pins);
+  const height = (list: typeof left) => list.reduce((sum, c) => sum + span(c), 0);
+  const rows = Math.max(1, height(left), height(right));
+  const h = PITCH * (rows + 1);
+  const pins: SheetPin[] = [];
+  for (const [list, s] of [[left, "left"], [right, "right"]] as const) {
+    let row = 0;
+    list.forEach((connector) => {
+      row += 1;
+      const y = at.y + PITCH * row;
+      row += span(connector) - 1;
+      const edge = s === "left" ? at.x : at.x + w;
+      const stub = isSheet ? 0 : PIN_LENGTH;
+      pins.push({
+        occ: occurrence.id, conn: connector.name, side: s, name: connector.name, number: String(connector.pinCount),
+        mount: connector.mount, end: { x: s === "left" ? edge - stub : edge + stub, y },
+      });
+    });
+  }
+  return {
+    id: occurrence.id, kind: isSheet ? "sheet" : "symbol", name: occurrence.name, value: valueText(occurrence),
+    x: at.x, y: at.y, w, h, pins,
+  };
+}
+
+/** An orthogonal route out of each pin's side and across at the middle. */
+export function route(a: Port, b: Port, turnX?: number): Point[] {
+  const p1 = stubOf(a);
+  const p2 = stubOf(b);
+  const mx = turnX ?? snap((p1.x + p2.x) / 2);
+  const points = [a.end, p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2, b.end];
+  return points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+}
+
+function stubOf(pin: Port): Point {
+  return { x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y };
+}
+
+/** Lanes for pin pairs with no way round the bodies: two vertical runs never share a line. */
+export function laneRoutes(pairs: [Port, Port][]): Point[][] {
+  const taken: { x: number; lo: number; hi: number }[] = [];
+  return pairs.map(([a, b]) => {
+    const [p1, p2] = [stubOf(a), stubOf(b)];
+    const [lo, hi] = [Math.min(p1.y, p2.y), Math.max(p1.y, p2.y)];
+    const mid = snap((p1.x + p2.x) / 2);
+    const clashes = (x: number) => taken.some((t) => Math.abs(t.x - x) < GRID && t.lo <= hi + GRID && lo <= t.hi + GRID);
+    let x = mid;
+    for (let step = 1; lo !== hi && clashes(x); step += 1) x = snap(mid + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * PITCH);
+    if (lo !== hi) taken.push({ x, lo, hi });
+    return route(a, b, x);
+  });
+}
+
+/**
+ * Each wire takes the cheapest orthogonal path that keeps off bodies and other wires' lines, searching a
+ * window round its ends that doubles twice when it finds none. One with no way round takes a lane, `blocked`.
+ */
+function routeAll(pairs: [Port, Port][], walls: Box[]): { points: Point[]; blocked?: boolean }[] {
+  const lanes = laneRoutes(pairs);
+  const used: Used = new Map();
+  return pairs.map(([a, b], i) => {
+    for (const margin of WINDOWS) {
+      const points = routeAround(a, b, walls, used, margin);
+      if (points) return { points };
+    }
+    markUsed(lanes[i], used);
+    return { points: lanes[i], blocked: true };
+  });
+}
+
+/** The middle of the longest horizontal run: where the mate mark and the id go. */
+function markOf(points: Point[]): Point {
+  let best = { length: -1, at: points[0] };
+  for (let i = 1; i < points.length; i += 1) {
+    const [p, q] = [points[i - 1], points[i]];
+    const length = p.y === q.y ? Math.abs(q.x - p.x) : -1;
+    if (length > best.length) best = { length, at: { x: (p.x + q.x) / 2, y: p.y } };
+  }
+  return best.at;
+}
+
+/** Each export's hierarchical label: on its sub-port's tag tip when drawn, else on its connector's pin end. */
+function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches: SheetGroup[]): SheetLabel[] {
+  const out: SheetLabel[] = [];
+  const byId = new Map(branches.map((g) => [g.id, g]));
+  for (const e of document.exports ?? []) {
+    const branch = e.end.subport ? byId.get(e.end.subport) : undefined;
+    const pin = pins.get(connectorKey(e.end.occ, e.end.conn));
+    const w = e.name.length * CHAR + 2.5;
+    if (branch) {
+      out.push({ id: e.id, name: e.name, side: branch.side, w, end: e.end, at: branch.tip });
+    } else if (pin) {
+      out.push({ id: e.id, name: e.name, side: pin.side, w, end: e.end, at: pin.end });
+    }
+  }
+  return out;
+}
+
+export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
+  const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
+  const connections = view?.connections ?? [];
+  const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
+  const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
+  const isOpen = (occ: string, conn: string) => (document.layout?.[occ]?.unfolded ?? []).includes(conn);
+  const subportsOf = new Map<string, DocumentSubport[]>();
+  for (const sp of document.subports ?? []) {
+    const key = connectorKey(sp.occ, sp.conn);
+    subportsOf.set(key, [...(subportsOf.get(key) ?? []), sp]);
+  }
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections),
+    (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn))));
+  const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
+  const buses: SheetBus[] = [];
+  const branches: SheetGroup[] = [];
+  // Bodies with their name above and value below: wires keep off the text too.
+  const body = (b: { x: number; y: number; w: number; h: number; name: string; value: string }): Box => ({
+    x: b.x, y: b.y - PITCH, w: Math.max(b.w, Math.max(b.name.length, b.value.length) * CHAR), h: b.h + 2 * PITCH,
+  });
+  const walls: Box[] = items.map(body);
+  for (const o of occurrences) {
+    for (const c of o.connectors) {
+      const pin = pins.get(connectorKey(o.id, c.name));
+      const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(connectorKey(o.id, c.name)) ?? [], isOpen(o.id, c.name));
+      if (!drawn) continue;
+      buses.push(drawn.bus);
+      branches.push(...drawn.groups);
+      walls.push(...busBox(drawn.bus, drawn.groups));
+    }
+  }
+  const hierLabels = labels(document, pins, branches);
+  for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
+
+  const portOf = (end: ConnectionEnd): Port | undefined => {
+    const at = attachment(end, pins, branches, hierLabels);
+    return at ?? undefined;
+  };
+
+  const placed = [
+    ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
+    ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
+  ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
+  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls);
+
+  const wires: SheetWire[] = [];
+  const ghosts: SheetGhost[] = [];
+  placed.forEach((p, i) => {
+    const { points, blocked } = routes[i];
+    if (p.kind === "wire") {
+      wires.push({
+        id: p.c.id,
+        kind: p.c.kind,
+        points,
+        mark: markOf(points),
+        status: p.c.status,
+        pinCount: p.c.pins.length,
+        blocked,
+      });
+    } else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
+  });
+
+  const worst = new Map<string, "error" | "warning">();
+  for (const finding of view?.findings ?? []) {
+    if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
+    for (const id of finding.items) {
+      if (worst.get(id) !== "error") worst.set(id, finding.severity);
+    }
+  }
+  const markers: SheetMarker[] = [];
+  for (const i of items) {
+    const severity = worst.get(i.id);
+    if (severity) markers.push({ item: i.id, severity, at: { x: i.x + i.w, y: i.y } });
+  }
+  for (const wire of wires) {
+    const severity = worst.get(wire.id);
+    if (severity) markers.push({ item: wire.id, severity, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
+  }
+
+  const boxes = items;
+  const xs = [...boxes.map((i) => i.x + i.w + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.x + 12.7)),
+    ...branches.map((g) => Math.max(g.tip.x, g.at.x) + 12.7), ...buses.flatMap((b) => b.entries.map((e) => e.outer + 12.7)), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
+  const ys = [...boxes.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
+  return {
+    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers,
+    page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
+  };
+}
+
+/** The bus entry under `at`: its connector, pin and sub-port. */
+export function entryAt(geometry: SheetGeometry, at: Point): { occ: string; conn: string; pin: string; subport: string | null } | null {
+  for (const b of geometry.buses) {
+    for (const e of b.entries) {
+      const [lo, hi] = [Math.min(b.trunk[1].x, e.outer), Math.max(b.trunk[1].x, e.outer)];
+      if (Math.abs(at.y - e.y) < PITCH / 2 && at.x >= lo && at.x <= hi) return { occ: b.occ, conn: b.conn, pin: e.pin, subport: e.subport };
+    }
+  }
+  return null;
+}
+
+/** The sub-port tag or column, or export label, under `at`, by id. */
+export function annotationAt(geometry: SheetGeometry, at: Point): string | null {
+  for (const l of geometry.labels) {
+    const { x, y } = l.at;
+    const [lo, hi] = l.side === "right" ? [x, x + l.w] : [x - l.w, x];
+    if (Math.abs(at.y - y) <= GRID && at.x >= lo && at.x <= hi) return l.id;
+  }
+  for (const g of geometry.groups) {
+    const [lo, hi] = [Math.min(g.at.x, g.tip.x), Math.max(g.at.x, g.tip.x)];
+    if (Math.abs(at.y - g.at.y) <= GRID && at.x >= lo - 0.8 && at.x <= hi) return g.id;
+    const c = g.column;
+    if (c && Math.abs(at.x - c.x) <= 0.8 && at.y >= c.top - 0.8 && at.y <= c.bottom + 0.8) return g.id;
+  }
+  return null;
+}
+
+/** A connection end drawn on the sheet, and where its wire attaches. */
+export interface Source extends Port {
+  occ: string;
+  conn: string;
+  subport?: string | null;
+}
+
+function labelTip(label: SheetLabel): Point {
+  return { x: label.at.x + (label.side === "right" ? label.w : -label.w), y: label.at.y };
+}
+
+/** Where a wire to `end` attaches: its export's label tip, else its sub-port branch, else its pin. */
+function attachment(end: ConnectionEnd, pins: Map<string, SheetPin>, branches: SheetGroup[], hier: SheetLabel[]): Port | null {
+  const label = hier.find((l) => l.end.occ === end.occ && l.end.conn === end.conn && (l.end.subport ?? null) === (end.subport ?? null));
+  if (label) return { end: labelTip(label), side: label.side };
+  const branch = end.subport ? branches.find((g) => g.id === end.subport) : undefined;
+  if (branch) return { end: branch.tip, side: branch.side };
+  return pins.get(connectorKey(end.occ, end.conn)) ?? null;
+}
+
+/** What a wire can start or end on under `at`: an export label, a sub-port, else a connector pin. */
+export function sourceAt(geometry: SheetGeometry, at: Point, radius?: number): Source | null {
+  const id = annotationAt(geometry, at);
+  const label = geometry.labels.find((l) => l.id === id);
+  if (label) return { ...label.end, end: labelTip(label), side: label.side };
+  const group = geometry.groups.find((g) => g.id === id);
+  if (group) return { occ: group.occ, conn: group.conn, subport: group.id, end: group.tip, side: group.side };
+  const pin = pinAt(geometry, at, radius);
+  return pin ? { occ: pin.occ, conn: pin.conn, end: pin.end, side: pin.side } : null;
+}
+
+/** The pin whose end is within `radius` of `at`, if any. */
+export function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetPin | null {
+  let best: SheetPin | null = null;
+  let distance = radius;
+  for (const item of geometry.items) {
+    for (const pin of item.pins) {
+      const d = Math.hypot(pin.end.x - at.x, pin.end.y - at.y);
+      if (d <= distance) {
+        best = pin;
+        distance = d;
+      }
+    }
+  }
+  return best;
+}
+
+/** Whether `at` is within 1.1 mm of an orthogonal polyline (less than half a lane pitch). */
+function onPolyline(points: Point[], at: Point): boolean {
+  const tol = 1.1;
+  for (let i = 1; i < points.length; i += 1) {
+    const [p, q] = [points[i - 1], points[i]];
+    const near = p.y === q.y
+      ? Math.abs(at.y - p.y) <= tol && at.x >= Math.min(p.x, q.x) - tol && at.x <= Math.max(p.x, q.x) + tol
+      : Math.abs(at.x - p.x) <= tol && at.y >= Math.min(p.y, q.y) - tol && at.y <= Math.max(p.y, q.y) + tol;
+    if (near) return true;
+  }
+  return false;
+}
+
+/** The topmost item or wire under `at`: the occurrence body, else a wire's mate mark or run. */
+export function itemAt(geometry: SheetGeometry, at: Point): string | null {
+  for (const item of [...geometry.items].reverse()) {
+    if (at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h) return item.id;
+  }
+  for (const wire of [...geometry.wires, ...geometry.ghosts]) {
+    if (onPolyline(wire.points, at)) return "id" in wire ? wire.id : wire.key;
+  }
+  return null;
+}
+
+/** What the sheet holds, with room round it: the frame Fit shows. */
+export function contentBounds(geometry: SheetGeometry): Box {
+  const xs = [...geometry.items.flatMap((i) => [i.x, i.x + i.w]), ...geometry.items.flatMap((i) => i.pins.map((p) => p.end.x)),
+    ...geometry.buses.flatMap((b) => b.entries.map((e) => e.outer)), ...geometry.groups.map((g) => g.tip.x), ...geometry.wires.flatMap((w) => w.points.map((p) => p.x))];
+  const ys = [...geometry.items.flatMap((i) => [i.y - PITCH, i.y + i.h + PITCH]), ...geometry.wires.flatMap((w) => w.points.map((p) => p.y))];
+  if (!xs.length) return { x: 0, y: 0, w: geometry.page.w, h: geometry.page.h };
+  const [x, y] = [Math.min(...xs) - 2 * PITCH, Math.min(...ys) - PITCH];
+  return { x, y, w: Math.max(...xs) + 2 * PITCH - x, h: Math.max(...ys) + PITCH - y };
+}

@@ -1,0 +1,88 @@
+import { useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+import { connectionName, type Op, type ViewFinding } from "./api";
+
+type Severity = ViewFinding["severity"];
+
+const GROUPS: { severity: Severity; one: string; many: string; variant: "destructive" | "warning" | "info" }[] = [
+  { severity: "error", one: "error", many: "errors", variant: "destructive" },
+  { severity: "warning", one: "warning", many: "warnings", variant: "warning" },
+  { severity: "info", one: "note", many: "notes", variant: "info" },
+];
+
+/** The engine names connections by id; people read M3, L12. */
+const readable = (f: ViewFinding) => f.message.replace(/^([ml]\d+)(?=:)/, connectionName);
+
+/** Everything the engine found, worst first. A row selects what it is about and brings it into view. */
+export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
+  findings: ViewFinding[]; canEdit: boolean; onShow: (id: string) => void; onApply: (ops: Op[]) => void;
+}) {
+  const [shown, setShown] = useState<Severity | "accepted" | null>(null);
+  const [accepting, setAccepting] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const open = findings.filter((f) => !f.accepted);
+  const accepted = findings.filter((f) => f.accepted);
+  const rows = shown === "accepted" ? accepted : open.filter((f) => f.severity === shown);
+  const toggle = (value: typeof shown) => setShown(shown === value ? null : value);
+  const accept = (finding: ViewFinding) => {
+    if (!note.trim()) return;
+    onApply([{ op: "accept-finding", key: finding.key, note: note.trim(), ...(finding.fingerprint ? { fingerprint: finding.fingerprint } : {}) }]);
+    setAccepting(null);
+  };
+  return (
+    <section aria-label="Problems" className="shrink-0 border-t bg-card">
+      <div className="flex h-9 items-center gap-1 px-2 text-xs">
+        {GROUPS.map(({ severity, one, many, variant }) => {
+          const count = open.filter((f) => f.severity === severity).length;
+          return (
+            <Button key={severity} variant={shown === severity ? "secondary" : "ghost"} size="xs" aria-pressed={shown === severity} disabled={count === 0}
+              onClick={() => toggle(severity)}>
+              <Badge variant={count ? variant : "outline"} className="h-4 px-1.5 tabular-nums">{count}</Badge>
+              {count === 1 ? one : many}
+            </Button>
+          );
+        })}
+        {accepted.length > 0 ? (
+          <Button variant={shown === "accepted" ? "secondary" : "ghost"} size="xs" aria-pressed={shown === "accepted"} onClick={() => toggle("accepted")}>
+            {`${accepted.length} accepted`}
+          </Button>
+        ) : null}
+        {shown && rows.length > 0 ? (
+          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Close problems" onClick={() => setShown(null)}><ChevronDown /></Button>
+        ) : open.length > 0 ? (
+          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Open problems"
+            onClick={() => setShown(GROUPS.find((g) => open.some((f) => f.severity === g.severity))!.severity)}><ChevronUp /></Button>
+        ) : null}
+      </div>
+      {shown && rows.length > 0 ? (
+        <ul className="max-h-56 overflow-y-auto border-t py-1">
+          {rows.map((f) => (
+            <li key={f.key} className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
+              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items[0])} className="min-w-0 flex-1 truncate py-1 text-left" title={readable(f)}>
+                {readable(f)}
+                {f.accepted ? <span className="ml-2 text-muted-foreground">{(f.accepted as { note?: string }).note}</span> : null}
+              </button>
+              {accepting === f.key ? (
+                <Input autoFocus className="h-6 w-64" aria-label="Reason" placeholder="Reason" value={note} onChange={(event) => setNote(event.target.value)}
+                  onBlur={() => { if (!note.trim()) setAccepting(null); }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") accept(f);
+                    if (event.key === "Escape") setAccepting(null);
+                  }} />
+              ) : canEdit && f.accepted ? (
+                <Button size="xs" variant="ghost" onClick={() => onApply([{ op: "unaccept-finding", key: f.key }])}>Reopen</Button>
+              ) : canEdit && f.severity === "warning" ? (
+                <Button size="xs" variant="ghost" onClick={() => { setNote(""); setAccepting(f.key); }}>Accept</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
