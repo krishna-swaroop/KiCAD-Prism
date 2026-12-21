@@ -19,6 +19,8 @@ from app.services.mcp import invoke
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, presenter, register, write_annotations
 from app.services.mcp.schema import object_schema as _object
 
+_SETUPS = "/api/v1/projects/{project_id}/sim/a0/setups"
+_RUNS = "/api/v1/projects/{project_id}/sim/a0/runs"
 _SETUP = "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}"
 _RESULT = "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/result"
 _PROJECT_ID = {"type": "string", "minLength": 1}
@@ -36,6 +38,9 @@ _OPERATIONS = {
 }
 #: Parts listed per load in a result, the ones whose removal costs the most first.
 MAX_PARTS = 15
+#: Runs in one ``pi_list_runs`` page (the route lists a project's newest 50).
+DEFAULT_RUN_ROWS = 25
+MAX_RUN_ROWS = 50
 
 
 def _path(template: str, **params: str) -> str:
@@ -58,6 +63,82 @@ def _etag(setup_id: str, revision: Any) -> str:
 
 
 # ---------------------------------------------------------------- reads
+
+
+async def pi_list_setups(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
+    """The project's setups, each with its newest run: the ids ``pi_power_tree``, ``pi_run`` and ``pi_results`` take."""
+
+    project_id = str(arguments["project_id"])
+    setups, failed = _ok(*await request(app, "get", _path(_SETUPS, project_id=project_id), "", authorization, None))
+    if failed:
+        return failed
+    runs, failed = _ok(*await request(app, "get", _path(_RUNS, project_id=project_id), "", authorization, None))
+    if failed:
+        runs = []  # a setup list without run status is still the answer
+    newest: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {}
+    for run in runs if isinstance(runs, list) else []:  # newest first, as the route lists them
+        key = str(run.get("setup_id") or "")
+        counts[key] = counts.get(key, 0) + 1
+        newest.setdefault(key, run)
+    shaped: dict[str, Any] = {
+        "setups": [
+            {
+                **{key: item.get(key) for key in ("setup_id", "name", "kind", "revision", "updated_at")},
+                "commit": (item.get("source") or {}).get("commit"),
+                "runs": counts.get(str(item.get("setup_id")), 0),
+                "latest_run": (
+                    {key: newest[str(item.get("setup_id"))].get(key) for key in ("run_id", "analysis_id", "status", "setup_revision", "created_at")}
+                    if str(item.get("setup_id")) in newest else None
+                ),
+            }
+            for item in (setups if isinstance(setups, list) else [])
+        ]
+    }
+    if link := _link(project_id, "impedance"):
+        shaped["link"] = link
+    return invoke.success_result(shaped)
+
+
+register(
+    Tool(
+        name="pi_list_setups",
+        title="List a project's PI setups",
+        description=(
+            "A project's Simulation Studio setups: id, name, revision, and each one's newest run and its status. "
+            "Start here for the setup_id that pi_power_tree and pi_run need."
+        ),
+        input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
+        route=("get", _SETUPS),
+        args=lambda arguments: ({"project_id": arguments["project_id"]}, {}),
+        execute=pi_list_setups,
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="pi_list_runs",
+        title="List a project's PI runs",
+        description=(
+            "A project's newest 50 simulation runs: run_id, setup, status, analysis. Filter by setup or status; "
+            "page with cursor. The run_id feeds pi_results and pi_findings."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "setup_id": {"type": "string", "minLength": 1, "description": "Only this setup's runs (from pi_list_setups)."},
+                "status": {"type": "string", "minLength": 1, "description": "Only runs in this state: queued, running, succeeded, failed or cancelled."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_RUN_ROWS, "description": "Rows per page (default 25)."},
+                "cursor": {"type": "string", "description": "Previous page's cursor."},
+            },
+            ("project_id",),
+        ),
+        route=("get", _RUNS),
+        args=lambda arguments: ({"project_id": arguments["project_id"]}, {}),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
 
 
 def _present_tree(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:

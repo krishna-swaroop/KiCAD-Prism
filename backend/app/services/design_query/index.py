@@ -497,6 +497,7 @@ def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[di
                     "pinName": str(terminal.get("pinName") or ""),
                     "net": terminal.get("netName") or terminal.get("schematicNetName"),
                     "netUid": terminal.get("netUid"),
+                    "pinType": terminal.get("pinType") or None,
                 }
             )
     else:
@@ -512,6 +513,7 @@ def _component_pins(index: dict[str, Any], component: dict[str, Any]) -> list[di
                     "pinName": str(terminal.get("pinName") or ""),
                     "net": terminal.get("netName") or terminal.get("schematicNetName"),
                     "netUid": terminal.get("netUid"),
+                    "pinType": terminal.get("pinType") or None,
                 }
             )
     pins.sort(key=lambda pin: (natural_key(pin["pin"]), pin["pinName"]))
@@ -578,6 +580,7 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
                     "reference": reference,
                     "pin": pin,
                     "pinName": str(terminal.get("pinName") or ""),
+                    "pinType": terminal.get("pinType") or None,
                     "value": _terminal_value(values, terminal),
                 }
             )
@@ -600,6 +603,7 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
                     "reference": reference,
                     "pin": pin,
                     "pinName": str(terminal.get("pinName") or ""),
+                    "pinType": terminal.get("pinType") or None,
                     "value": _terminal_value(values, terminal),
                 }
             )

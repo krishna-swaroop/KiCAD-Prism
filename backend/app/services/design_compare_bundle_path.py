@@ -29,6 +29,7 @@ import shutil
 import tempfile
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
@@ -147,6 +148,8 @@ class ComparisonInputs:
     head: str
     include_unchanged: bool
     requested_by: str = ""
+    #: Skip the Gerber plots and their image diff: the semantic tabs only, so the job ends in seconds.
+    semantic_only: bool = False
 
 
 class BundlePathStages:
@@ -224,7 +227,7 @@ class BundlePathStages:
 def _readiness(fabrication: str) -> Dict[str, Any]:
     domains: Dict[str, str] = {domain: "ready" for domain in _DOMAINS}
     domains["fabrication"] = fabrication
-    stage = "complete" if fabrication == "ready" else "background-fabrication"
+    stage = "complete" if fabrication in ("ready", "skipped") else "background-fabrication"
     return {"stage": stage, "domains": domains}
 
 
@@ -345,7 +348,9 @@ def run_comparison(
     """Compare, publish every tab but fabrication, then add fabrication; return the complete result.
 
     The two sides are read at once, and their Gerbers are plotted while
-    ``compare`` runs, so fabrication is not on the first result's path.
+    ``compare`` runs, so fabrication is not on the first result's path. With
+    ``inputs.semantic_only`` nothing is plotted: the fabrication domain is
+    ``skipped`` and the job's only result is the complete one.
     """
 
     stages = stages or BundlePathStages()
@@ -363,8 +368,11 @@ def run_comparison(
     check_cancelled()
 
     logs: Dict[str, List[str]] = {name: [] for name in sides}
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-fabrication") as plotting:
-        plots = _start_fabrication(plotting, stages, sides, work, logs, benchmark)
+    with ExitStack() as scope:
+        plots: Dict[str, Future] = {}
+        if not inputs.semantic_only:
+            plotting = scope.enter_context(ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-fabrication"))
+            plots = _start_fabrication(plotting, stages, sides, work, logs, benchmark)
         heartbeat("Comparing revisions…", 30)
         output = work / "result.json"
         review_output = work / "review.json"
@@ -387,19 +395,22 @@ def run_comparison(
         if result.get("schema") != RESULT_SCHEMA:
             raise PermanentJobError(f"prism-kicad compare wrote {result.get('schema')!r}", code="result-schema")
         review = _read_precomputed_review(review_output)
-        result["readiness"] = _readiness("building")
-        publisher.publish_partial(result, _details(result, inputs, modes, version=1))
+        if inputs.semantic_only:
+            fabrication, state = None, "skipped"
+        else:
+            result["readiness"] = _readiness("building")
+            publisher.publish_partial(result, _details(result, inputs, modes, version=1))
 
-        check_cancelled()
-        heartbeat("Plotting fabrication output…", 75)
-        with benchmark.span("fabrication"):
-            try:
-                exports = {name: {"fabrication": plots[name].result()} for name in sides}
-                fabrication = _diff_fabrication(exports["base"], exports["head"], render_dir)
-                state = "ready"
-            except Exception:  # noqa: BLE001 - fabrication degrades its own domain only, as on the legacy path
-                logger.exception("Fabrication comparison failed")
-                fabrication, state = None, "failed"
+            check_cancelled()
+            heartbeat("Plotting fabrication output…", 75)
+            with benchmark.span("fabrication"):
+                try:
+                    exports = {name: {"fabrication": plots[name].result()} for name in sides}
+                    fabrication = _diff_fabrication(exports["base"], exports["head"], render_dir)
+                    state = "ready"
+                except Exception:  # noqa: BLE001 - fabrication degrades its own domain only, as on the legacy path
+                    logger.exception("Fabrication comparison failed")
+                    fabrication, state = None, "failed"
     plotted = [message for name in sides for message in logs[name]]
     for message in plotted:
         print(f"[fabrication] {message}", flush=True)
@@ -500,6 +511,7 @@ def run_job(context: JobContext, *, base: str, head: str) -> JobResult:
     inputs = ComparisonInputs(
         project_id=project_id, repo_path=location.repo_root, base=base, head=head,
         include_unchanged=bool(payload.get("include_unchanged")), requested_by=str(payload.get("requested_by") or ""),
+        semantic_only=bool(payload.get("semantic_only")),
     )
     generator = cli.generator()
     started = time.perf_counter()

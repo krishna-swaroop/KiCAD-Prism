@@ -72,8 +72,40 @@ def _component_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str
 def _net_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return (
         {"project_id": arguments["project_id"], "name": arguments["net"]},
-        {"revision": arguments.get("revision")},
+        {
+            "revision": arguments.get("revision"),
+            "follow_passives": arguments.get("follow_passives"),
+            "follow_depth": arguments.get("follow_depth"),
+        },
     )
+
+
+#: Pins in one ``list_pins`` page. A row is about 70 bytes and the text renderer cuts a page to its
+#: byte budget (and says how to ask for the rest), so a larger page only costs what it prints.
+DEFAULT_PIN_ROWS = 100
+MAX_PIN_ROWS = 500
+
+
+def _pins_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"project_id": arguments["project_id"]}, {
+        "reference": arguments.get("reference"),
+        "pin_name": arguments.get("pin_name"),
+        "pin_type": arguments.get("pin_type"),
+        "net": arguments.get("net"),
+        "sheet": arguments.get("sheet"),
+        "floating_only": arguments.get("floating_only"),
+        "limit": arguments.get("limit", DEFAULT_PIN_ROWS),
+        "cursor": arguments.get("cursor"),
+        "revision": arguments.get("revision"),
+    }
+
+
+def _board_summary_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"project_id": arguments["project_id"]}, {
+        "nets": arguments.get("nets"),
+        "top_nets": arguments.get("top_nets"),
+        "revision": arguments.get("revision"),
+    }
 
 
 #: A tool result's text block is cut past 20 kB (``invoke.MAX_TEXT_BYTES``), and a
@@ -251,12 +283,23 @@ register(
         title="Get a net",
         description=(
             "One net: its parts with their pins on it, value, class and aliases. A name matches "
-            "a/b or a{slash}b. A long net (GND) lists the first parts and says shown/total."
+            "a/b or a{slash}b. A long net (GND) lists the first parts and says shown/total. "
+            "follow_passives also traces through series R/L/FB."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
                 "net": {"type": "string", "minLength": 1},
+                "follow_passives": {
+                    "type": "boolean",
+                    "description": "Add a through table: where the net leads across series R, L, FB, fuses and jumpers, to a rail or a part.",
+                },
+                "follow_depth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2,
+                    "description": "Passives crossed in a row with follow_passives (default 2).",
+                },
                 "revision": _REVISION,
             },
             ("project_id", "net"),
@@ -356,6 +399,73 @@ register(
                 "revision": arguments.get("revision"),
             },
         ),
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="list_pins",
+        title="List pins board-wide",
+        description=(
+            "Pins across the whole design, filtered by part, pin name, type (input, power_in ...), net, sheet "
+            "or floating_only. One call finds every unconnected input. Paged with cursor."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "reference": {"type": "string", "minLength": 1, "description": "Designator or pattern, for example U3 or U*."},
+                "pin_name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Text in the pin name, for example EN|RESET; takes * ? ^ $."},
+                "pin_type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "One or more comma-separated: input, output, bidirectional, power_in, power_out, passive, no_connect.",
+                },
+                "net": {"type": "string", "minLength": 1, "description": "Exact net name."},
+                "sheet": {"type": "string", "minLength": 1, "description": "Substring of the sheet path."},
+                "floating_only": {
+                    "type": "boolean",
+                    "description": "Only pins with no net or alone on theirs; no_connect pins are left out unless pin_type names them.",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PIN_ROWS, "description": "Rows per page (default 100)."},
+                "cursor": {"type": "string", "description": "Previous page's cursor."},
+                "revision": _REVISION,
+            },
+            ("project_id",),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/pins"),
+        compact=True,
+        args=_pins_args,
+        annotations=dict(READ_ONLY_ANNOTATIONS),
+    )
+)
+
+register(
+    Tool(
+        name="get_board_summary",
+        title="Get a board summary",
+        description=(
+            "A revision's board at a glance: outline size, layer count and stackup, part, net and via counts, "
+            "net classes, and routed length, vias and layers per net."
+        ),
+        input_schema=_object(
+            {
+                "project_id": _PROJECT_ID,
+                "nets": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_BATCH_ITEM},
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "Nets to give routing for. Default: the longest routes.",
+                },
+                "top_nets": {"type": "integer", "minimum": 0, "maximum": 200, "description": "Longest routes listed without nets (default 20)."},
+                "revision": _REVISION,
+            },
+            ("project_id",),
+        ),
+        route=("get", "/api/v1/projects/{project_id}/design/board-summary"),
+        compact=True,
+        args=_board_summary_args,
         annotations=dict(READ_ONLY_ANNOTATIONS),
     )
 )
@@ -738,6 +848,7 @@ from app.services.mcp import tools_ops_profile as _tools_ops_profile  # noqa: E4
 from app.services.mcp import tools_ops_requests as _tools_ops_requests  # noqa: E402, F401
 from app.services.mcp import tools_ops_actions as _tools_ops_actions  # noqa: E402, F401
 from app.services.mcp import text_design as _text_design  # noqa: E402, F401
+from app.services.mcp import text_pi as _text_pi  # noqa: E402, F401
 from app.services.mcp import text_comments as _text_comments  # noqa: E402, F401
 from app.services.mcp import text_compare as _text_compare  # noqa: E402, F401
 from app.services.mcp import text_catalog as _text_catalog  # noqa: E402, F401

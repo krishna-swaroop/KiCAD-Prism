@@ -41,6 +41,12 @@ V1_MANIFEST_SCHEMA = "prism.design_compare_bundle_v1"
 REVIEW_SIDECARS = ("schematic", "pcb", "bom")
 REVIEW_PRECOMPUTED_SIDECAR = {"sch": "reviewSch", "pcb": "reviewPcb"}
 REVIEW_CACHE_CONTROL = "private, max-age=300"
+#: A domain served while its job still runs: the finished job may group it by another route (a
+#: precomputed sidecar), so it revalidates.
+IN_PROGRESS_CACHE_CONTROL = "private, no-cache"
+#: Only a job that is running has a published partial result worth serving (a queued job has none,
+#: and a failed or cancelled one keeps answering ``comparison-not-ready``).
+SERVES_PARTIAL = frozenset({"running"})
 
 
 class ReviewGroupOut(BaseModel):
@@ -165,6 +171,27 @@ def _payload_etag(job_id: str, domain: str, groups: list[dict[str, Any]]) -> str
     return f'"{hashlib.sha256(encoded).hexdigest()}"'
 
 
+def _serve_partial(
+    request: Request, job_id: str, domain: str, published: dict[str, Any]
+) -> tuple[Optional[ComparisonReviewOut], str, str]:
+    """One domain of a comparison that is still running, from its partial result.
+
+    The partial result (``prism.design_compare.result.a1``, published before fabrication is
+    plotted) carries the tabs inline, so the review groups come from the same port that serves
+    historical jobs. A domain the partial result does not mark ``ready`` is not served: that is the
+    same ``comparison-not-ready`` a caller got before.
+    """
+
+    ready = ((published.get("readiness") or {}).get("domains") or {}).get(_DOMAIN_TABS[domain]) == "ready"
+    if not ready or published.get("schema") != RESULT_SCHEMA or not isinstance(published.get(_DOMAIN_TABS[domain]), dict):
+        raise HTTPException(status_code=409, detail="comparison-not-ready")
+    groups = with_references(review_groups(published, domain), published, domain)
+    etag = _payload_etag(job_id, domain, groups)
+    if etag_matches(request, etag):
+        return None, etag, IN_PROGRESS_CACHE_CONTROL
+    return ComparisonReviewOut(jobId=job_id, domain=domain, groups=groups), etag, IN_PROGRESS_CACHE_CONTROL
+
+
 @router.get(
     "/{project_id}/design-compare/{job_id}/review",
     response_model=ComparisonReviewOut,
@@ -177,20 +204,31 @@ async def get_comparison_review(
     domain: Literal["sch", "pcb"] = Query(...),
     user: AuthenticatedUser = Depends(require_viewer),
 ) -> ComparisonReviewOut | Response:
-    """The review groups for one domain of a finished comparison."""
+    """The review groups for one domain of a comparison.
 
-    def _resolve() -> tuple[Optional[ComparisonReviewOut], str]:
+    A finished comparison serves either domain. One still running serves a domain as soon as its
+    semantic result is published, without waiting for the fabrication plots; a domain not yet
+    published, and a failed or cancelled comparison, answer ``409 comparison-not-ready``.
+    """
+
+    def _resolve() -> tuple[Optional[ComparisonReviewOut], str, str]:
         # Auth and readiness checks strictly precede ETag / 304 short-circuiting.
         get_project_for_role_or_404(project_id, user.role)
         status = design_compare_service.get_job_status(job_id)
         if not status or status.get("project_id") != project_id:
             raise HTTPException(status_code=404, detail="Job not found")
-        if status.get("status") != "completed":
+        running = status.get("status") != "completed"
+        if running and status.get("status") not in SERVES_PARTIAL:
             raise HTTPException(status_code=409, detail="comparison-not-ready")
 
         published = design_compare_service.get_job_result(job_id)
         if not published:
             raise HTTPException(status_code=409, detail="comparison-not-ready")
+
+        if running:
+            # The job is still plotting fabrication, but the semantic tabs were published with the
+            # partial result: serve a domain whose tab is ready now, instead of waiting for the plots.
+            return _serve_partial(request, job_id, domain, published)
 
         if published.get("schema") in (V2_MANIFEST_SCHEMA, V1_MANIFEST_SCHEMA):
             metadata = (published.get("sidecars") or {}).get(REVIEW_PRECOMPUTED_SIDECAR[domain])
@@ -215,8 +253,8 @@ async def get_comparison_review(
                         if validated is not None:
                             etag = f'"{digest}"'
                             if etag_matches(request, etag):
-                                return None, etag
-                            return validated, etag
+                                return None, etag, REVIEW_CACHE_CONTROL
+                            return validated, etag, REVIEW_CACHE_CONTROL
 
         result = _assemble_comparison_result(job_id, published)
         if not result:
@@ -225,11 +263,11 @@ async def get_comparison_review(
         validated = ComparisonReviewOut(jobId=job_id, domain=domain, groups=groups)
         etag = _payload_etag(job_id, domain, groups)
         if etag_matches(request, etag):
-            return None, etag
-        return validated, etag
+            return None, etag, REVIEW_CACHE_CONTROL
+        return validated, etag, REVIEW_CACHE_CONTROL
 
-    model, etag = await asyncio.to_thread(_resolve)
-    headers = {"ETag": etag, "Cache-Control": REVIEW_CACHE_CONTROL}
+    model, etag, cache_control = await asyncio.to_thread(_resolve)
+    headers = {"ETag": etag, "Cache-Control": cache_control}
     if model is None:
         return Response(status_code=304, headers=headers)
     response.headers.update(headers)
