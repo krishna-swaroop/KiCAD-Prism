@@ -132,6 +132,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
   - `search_catalog`, `get_catalog_component`;
   - `get_release_status`;
   - added for automated design review: `list_pins` (every pin matching filters, board-wide) and `get_board_summary` (outline, stackup, counts and per-net routing), plus `follow_passives` on `get_net`;
+  - added for layout review, over the `/layout` routes that run `prism-kicad layout` on the bundle: `layout_digest`, `measure_layout`, `trace_route`, `inspect_planes` and `render_copper` (a PNG of the copper alone, or with `connected_to` of what one part or net connects to). They return measurements, never a verdict;
   - `run_design_checks`, `get_design_checks`, `get_3d_model_diagnostics` (release-gate reads);
   - `render_view` (D9): a PNG of a schematic region, PCB area or 3D view at a revision, with given components or nets highlighted. Schematic and PCB views are kicad-cli SVG plots cropped to the region, with the highlight drawn as an SVG overlay above the artwork, then rasterised with CairoSVG. A 3D view is kicad-cli's own render and carries no highlight overlay.
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.

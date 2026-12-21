@@ -43,7 +43,7 @@ usage:
   prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids)
               --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>] [COMMON]
   prism-kicad layout render-copper --bundle <path.prism> [--request <req.json>]
-              [--cache-dir <dir>] [--svg-out <file.svg>] [COMMON]
+              [--cache-dir <dir>] [--svg-out <file.svg> | --png-out <file.png>] [COMMON]
               (without --request, layout reads the request from stdin)
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]

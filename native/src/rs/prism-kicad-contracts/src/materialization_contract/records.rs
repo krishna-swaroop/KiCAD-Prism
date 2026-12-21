@@ -47,7 +47,9 @@ pub(super) fn validate_binding_records(
     keys: &Keys<'_>,
 ) -> Result<(), ValidationError> {
     for (position, entry) in document.binding.iter().enumerate() {
-        let path = format!("$.binding[{position}]");
+        // A board has a binding per operation, so a path is only spelled out
+        // for a record that has something to check.
+        let path = || format!("$.binding[{position}]");
         let known = entry
             .tied_net_keys
             .iter()
@@ -55,21 +57,23 @@ pub(super) fn validate_binding_records(
         if !known || !strictly_ascending(&entry.tied_net_keys) {
             return Err(validation_error(
                 "invalid_tied_nets",
-                format!("{path}.tied_net_keys"),
+                format!("{}.tied_net_keys", path()),
                 "tied nets are known nets, sorted and distinct",
             ));
         }
-        check_optional_length(
-            entry.die_length_nm.as_ref(),
-            &format!("{path}.die_length_nm"),
-        )?;
+        if entry.die_length_nm.is_some() {
+            check_optional_length(
+                entry.die_length_nm.as_ref(),
+                &format!("{}.die_length_nm", path()),
+            )?;
+        }
         if entry
             .die_delay_ps
             .is_some_and(|delay| !delay.is_finite() || delay < 0.0)
         {
             return Err(validation_error(
                 "invalid_die_delay",
-                format!("{path}.die_delay_ps"),
+                format!("{}.die_delay_ps", path()),
                 "a die delay is a finite, non-negative number of picoseconds",
             ));
         }

@@ -10,8 +10,9 @@ use super::{Barrel, Board, Component, Kind, Net, Piece};
 use crate::error::LayoutError;
 use crate::geom::grid::Grid;
 use crate::geom::poly;
-use crate::geom::shape::Core;
+use crate::geom::shape::{Core, Shape};
 use crate::geom::{BBox, Pt};
+use crate::parallel;
 use geo::MultiPolygon;
 use prism_bundle::zip::FileSource;
 use prism_bundle::{BundleReader, Limits, Work};
@@ -24,9 +25,6 @@ use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::Path;
-
-/// Threads that decode copper.
-const DECODERS: usize = 4;
 
 /// An opened bundle.
 pub struct Source {
@@ -108,10 +106,8 @@ impl Source {
             let pack_bytes = self.required("materialization/board.kmpack")?;
             let pack = PackReader::open(&pack_bytes, PackLimits::default()).map_err(pack_error)?;
             let mut builder = Builder::new(pack.header());
-            for operations in decode(&pack, &builder)? {
-                for operation in &operations {
-                    builder.add(operation);
-                }
+            for lowered in decode(&pack, &builder)? {
+                builder.add(lowered);
             }
             let projections = projections
                 .join()
@@ -125,36 +121,35 @@ fn pack_error(error: PackError) -> LayoutError {
     LayoutError::bundle("bundle-invalid", format!("board.kmpack: {error}"))
 }
 
-/// The operations of every chunk a query reads, in pack order, decoded on a
-/// few threads.
-fn decode(
-    pack: &PackReader<'_>,
-    builder: &Builder<'_>,
-) -> Result<Vec<Vec<MaterialOperation>>, LayoutError> {
+/// What the chunks a query reads hold, in pack order, decoded and lowered on
+/// a few threads.
+fn decode(pack: &PackReader<'_>, builder: &Builder<'_>) -> Result<Vec<Lowered>, LayoutError> {
     let chunks = &pack.header().chunks;
     let wanted: Vec<usize> = (0..chunks.len())
         .filter(|i| builder.wants(&chunks[*i].slice_key))
         .collect();
-    let share = wanted.len().div_ceil(DECODERS).max(1);
-    let decoded: Vec<Result<Vec<_>, PackError>> = std::thread::scope(|scope| {
-        let workers: Vec<_> = wanted
-            .chunks(share)
-            .map(|part| scope.spawn(|| part.iter().map(|i| pack.chunk(*i)).collect()))
-            .collect();
-        workers
-            .into_iter()
-            .map(|worker| {
-                worker
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .collect()
+    let parts = parallel::map(&wanted, |chunk| {
+        let operations = pack.chunk(*chunk)?;
+        Ok(operations
+            .iter()
+            .filter_map(|o| builder.lower(o))
+            .collect::<Vec<_>>())
     });
-    let mut operations = Vec::with_capacity(wanted.len());
-    for part in decoded {
-        operations.extend(part.map_err(pack_error)?);
+    let mut lowered = Vec::new();
+    for part in parts {
+        lowered.extend(part.map_err(pack_error)?);
     }
-    Ok(operations)
+    Ok(lowered)
+}
+
+/// One operation in board millimetres.
+enum Lowered {
+    Piece(Piece),
+    Barrel(Barrel),
+    /// Board area.
+    Added(Shape),
+    /// A cutout of it.
+    Cut(Shape),
 }
 
 struct Projections {
@@ -176,8 +171,8 @@ struct Builder<'a> {
     comp_of: HashMap<&'a str, usize>,
     pieces: Vec<Piece>,
     barrels: Vec<Barrel>,
-    added: Vec<crate::geom::shape::Shape>,
-    cut: Vec<crate::geom::shape::Shape>,
+    added: Vec<Shape>,
+    cut: Vec<Shape>,
 }
 
 impl<'a> Builder<'a> {
@@ -259,45 +254,48 @@ impl<'a> Builder<'a> {
         self.binding.get(op as usize).copied().flatten()
     }
 
-    fn add(&mut self, operation: &MaterialOperation) {
+    fn add(&mut self, lowered: Lowered) {
+        match lowered {
+            Lowered::Piece(piece) => self.pieces.push(piece),
+            Lowered::Barrel(barrel) => self.barrels.push(barrel),
+            Lowered::Added(shape) => self.added.push(shape),
+            Lowered::Cut(shape) => self.cut.push(shape),
+        }
+    }
+
+    /// `operation` in board millimetres, when a query reads it.
+    fn lower(&self, operation: &MaterialOperation) -> Option<Lowered> {
         match operation {
             MaterialOperation::SurfaceOperation(surface) => self.surface(surface),
             MaterialOperation::HoleOperation(hole) => self.hole(hole),
         }
     }
 
-    fn outline_part(&mut self, surface: &SurfaceOperation) {
+    fn outline_part(&self, surface: &SurfaceOperation) -> Option<Lowered> {
         let is_profile = self
             .bound(surface.index)
             .is_some_and(|b| b.source_kind == BindingSourceKind::Profile);
         if !is_profile {
-            return;
+            return None;
         }
         let offset = surface.offset_nm.as_ref().map_or(0, |n| i64::from(n.0));
-        let Some(shape) = lower(&surface.shape, &surface.affine, offset) else {
-            return;
-        };
-        match surface.action {
-            MaterialAction::Add => self.added.push(shape),
-            MaterialAction::Subtract => self.cut.push(shape),
-        }
+        let shape = lower(&surface.shape, &surface.affine, offset)?;
+        Some(match surface.action {
+            MaterialAction::Add => Lowered::Added(shape),
+            MaterialAction::Subtract => Lowered::Cut(shape),
+        })
     }
 
-    fn surface(&mut self, surface: &SurfaceOperation) {
+    fn surface(&self, surface: &SurfaceOperation) -> Option<Lowered> {
         if Some(surface.slice_key.as_str()) == self.profile_slice {
-            self.outline_part(surface);
-            return;
+            return self.outline_part(surface);
         }
-        let Some(&slice) = self.slice_of.get(surface.slice_key.as_str()) else {
-            return;
-        };
+        let slice = *self.slice_of.get(surface.slice_key.as_str())?;
         if surface.material != SurfaceMaterial::Copper || surface.action != MaterialAction::Add {
-            return;
+            return None;
         }
         let offset = surface.offset_nm.as_ref().map_or(0, |n| i64::from(n.0));
-        let Some(shape) = lower(&surface.shape, &surface.affine, offset) else {
-            return;
-        };
+        let shape = lower(&surface.shape, &surface.affine, offset)?;
         let bound = self.bound(surface.index);
         let kind = match bound.map(|b| &b.source_kind) {
             Some(BindingSourceKind::Track) => Kind::Track,
@@ -314,7 +312,7 @@ impl<'a> Builder<'a> {
             .and_then(|k| self.net_of.get(k).copied())
             .unwrap_or(0);
         let bbox = shape.bbox();
-        self.pieces.push(Piece {
+        Some(Lowered::Piece(Piece {
             op: surface.index,
             slice,
             net,
@@ -326,19 +324,13 @@ impl<'a> Builder<'a> {
             uid: bound.map(|b| b.source_uid.clone()).unwrap_or_default(),
             shape,
             bbox,
-        });
+        }))
     }
 
-    fn hole(&mut self, hole: &HoleOperation) {
-        let (Some(&start), Some(&end)) = (
-            self.slice_of.get(hole.start_slice_key.as_str()),
-            self.slice_of.get(hole.end_slice_key.as_str()),
-        ) else {
-            return;
-        };
-        let Some(drill) = lower(&hole.shape, &hole.affine, 0) else {
-            return;
-        };
+    fn hole(&self, hole: &HoleOperation) -> Option<Lowered> {
+        let start = *self.slice_of.get(hole.start_slice_key.as_str())?;
+        let end = *self.slice_of.get(hole.end_slice_key.as_str())?;
+        let drill = lower(&hole.shape, &hole.affine, 0)?;
         let bound = self.bound(hole.index);
         let net = hole
             .net_key
@@ -350,7 +342,7 @@ impl<'a> Builder<'a> {
             Core::Point(p) => *p,
             _ => drill.bbox().center(),
         };
-        self.barrels.push(Barrel {
+        Some(Lowered::Barrel(Barrel {
             op: hole.index,
             net,
             via: bound.is_some_and(|b| b.source_kind == BindingSourceKind::Via),
@@ -364,7 +356,7 @@ impl<'a> Builder<'a> {
             plated: hole.plating == HolePlating::Plated,
             center,
             drill,
-        });
+        }))
     }
 
     fn components(&self, data: &Projections) -> Vec<Component> {
@@ -465,11 +457,7 @@ impl<'a> Builder<'a> {
         }
         let grids = self.grids();
         Ok(Board {
-            net_by_name: nets
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.name.clone(), i))
-                .collect(),
+            net_by_name: net_names(&nets),
             comp_by_ref: components
                 .iter()
                 .enumerate()
@@ -513,7 +501,7 @@ impl<'a> Builder<'a> {
 
 /// A region shape over plain points, for callers building test boards.
 #[must_use]
-pub fn rectangle_shape(extent: &BBox) -> crate::geom::shape::Shape {
+pub fn rectangle_shape(extent: &BBox) -> Shape {
     region_shape(
         vec![vec![
             Pt::new(extent.min_x, extent.min_y),
@@ -523,4 +511,17 @@ pub fn rectangle_shape(extent: &BBox) -> crate::geom::shape::Shape {
         ]],
         0.0,
     )
+}
+
+/// Net indexes by name. KiCad writes a `/` inside a label as `{slash}` in a
+/// net name but prints `/`; the printed form finds the net too, unless another
+/// net is really called that.
+fn net_names(nets: &[Net]) -> HashMap<String, usize> {
+    let numbered = || nets.iter().enumerate();
+    let printed = numbered()
+        .filter(|(_, net)| net.name.contains("{slash}"))
+        .map(|(i, net)| (net.name.replace("{slash}", "/"), i));
+    printed
+        .chain(numbered().map(|(i, net)| (net.name.clone(), i)))
+        .collect()
 }

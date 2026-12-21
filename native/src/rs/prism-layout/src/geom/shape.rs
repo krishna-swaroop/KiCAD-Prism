@@ -3,7 +3,7 @@
 use super::curve::Seg;
 use super::grid::Grid;
 use super::{BBox, EPS, Pt, closest_on_segment, ring_area2};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Regions with more edges than this get an edge index.
 const INDEXED_EDGES: usize = 48;
@@ -14,7 +14,15 @@ pub struct Region {
     rings: Vec<Vec<Pt>>,
     edges: Vec<(Pt, Pt)>,
     bbox: BBox,
-    index: Option<Grid>,
+    /// The edge indexes of a region with many edges, built when first asked
+    /// for: a query measures against few of a board's pours.
+    index: OnceLock<EdgeIndex>,
+}
+
+#[derive(Debug)]
+struct EdgeIndex {
+    grid: Grid,
+    /// Edges by the horizontal band they cross.
     rows: Vec<Vec<u32>>,
     row_height: f64,
 }
@@ -31,21 +39,19 @@ impl Region {
                 edges.push((*point, ring[(position + 1) % ring.len()]));
             }
         }
-        let mut region = Self {
+        Self {
             rings,
             edges,
             bbox,
-            index: None,
-            rows: Vec::new(),
-            row_height: 0.0,
-        };
-        if region.edges.len() > INDEXED_EDGES {
-            region.build_indexes();
+            index: OnceLock::new(),
         }
-        region
     }
 
-    fn build_indexes(&mut self) {
+    fn index(&self) -> Option<&EdgeIndex> {
+        (self.edges.len() > INDEXED_EDGES).then(|| self.index.get_or_init(|| self.edge_index()))
+    }
+
+    fn edge_index(&self) -> EdgeIndex {
         let count = (self.edges.len() as f64).sqrt().ceil().clamp(4.0, 512.0) as usize;
         let row_height = (self.bbox.height() / count as f64).max(1.0e-6);
         let mut rows = vec![Vec::new(); count];
@@ -57,15 +63,17 @@ impl Region {
                 entry.push(position as u32);
             }
         }
-        self.rows = rows;
-        self.row_height = row_height;
-        self.index = Some(Grid::build(
-            self.edges
-                .iter()
-                .enumerate()
+        let extents = self.edges.iter().enumerate();
+        let grid = Grid::build(
+            extents
                 .map(|(position, (a, b))| (position as u32, BBox::of_segment(*a, *b)))
                 .collect(),
-        ));
+        );
+        EdgeIndex {
+            grid,
+            rows,
+            row_height,
+        }
     }
 
     /// The rings, outer first.
@@ -102,19 +110,19 @@ impl Region {
         if !self.bbox.contains(point) {
             return false;
         }
-        let crossings = if self.rows.is_empty() {
+        let crossings = if let Some(index) = self.index() {
+            let row = (((point.y - self.bbox.min_y) / index.row_height)
+                .floor()
+                .max(0.0) as usize)
+                .min(index.rows.len() - 1);
+            index.rows[row]
+                .iter()
+                .filter(|e| Self::crossing(point, self.edges[**e as usize]))
+                .count()
+        } else {
             self.edges
                 .iter()
                 .filter(|edge| Self::crossing(point, **edge))
-                .count()
-        } else {
-            let row = (((point.y - self.bbox.min_y) / self.row_height)
-                .floor()
-                .max(0.0) as usize)
-                .min(self.rows.len() - 1);
-            self.rows[row]
-                .iter()
-                .filter(|e| Self::crossing(point, self.edges[**e as usize]))
                 .count()
         };
         crossings % 2 == 1
@@ -122,9 +130,10 @@ impl Region {
 
     /// The edges whose extent meets `window`.
     pub fn edges_in<'a>(&'a self, window: &BBox) -> Box<dyn Iterator<Item = (Pt, Pt)> + 'a> {
-        match &self.index {
+        match self.index() {
             Some(index) => Box::new(
                 index
+                    .grid
                     .query(window)
                     .into_iter()
                     .map(|position| self.edges[position as usize]),

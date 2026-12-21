@@ -25,6 +25,8 @@ pub struct Labeler<'a> {
     ink: String,
     halo: String,
     taken: Vec<BBox>,
+    /// Texts written inside pads: a front and a back pad can share a place.
+    inside: Vec<BBox>,
     pub table: Vec<Value>,
 }
 
@@ -46,6 +48,7 @@ impl<'a> Labeler<'a> {
             ink,
             halo,
             taken: Vec::new(),
+            inside: Vec::new(),
             table: Vec::new(),
         }
     }
@@ -129,7 +132,16 @@ impl<'a> Labeler<'a> {
         let middle = pad
             .comp
             .map_or_else(Pt::default, |c| self.part_extent(c).center());
-        let placement = if let Some((size, upright)) = self.fitting(name, &pad.bbox) {
+        let fitting = self.fitting(name, &pad.bbox).and_then(|(size, upright)| {
+            let long = name.chars().count() as f64 * ADVANCE * size;
+            let (w, h) = if upright { (size, long) } else { (long, size) };
+            let at = pad.bbox.center();
+            let area = BBox::from_xywh(at.x - w / 2.0, at.y - h / 2.0, w, h);
+            let free = self.inside.iter().all(|t| !t.intersects(&area));
+            free.then_some((size, upright, area))
+        });
+        let placement = if let Some((size, upright, area)) = fitting {
+            self.inside.push(area);
             self.text(
                 out,
                 &Text {

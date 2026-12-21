@@ -37,6 +37,7 @@ from app.api.project_viewer_sources import router as project_viewer_sources_rout
 from app.api.repository_models import router as repository_models_router
 from app.api.project_variants import router as project_variants_router
 from app.api.project_design_query import router as project_design_query_router
+from app.api.project_layout import router as project_layout_router
 from app.api.project_renders import router as project_renders_router
 from app.api.project_catalog_usage import router as project_catalog_usage_router
 from app.api.project_import_followups import router as project_import_followups_router
@@ -434,6 +435,7 @@ app.include_router(comments_anchored_router, prefix="/api/projects", tags=["comm
 app.include_router(comment_live_router, prefix="/api/projects", tags=["comments-live"])
 app.include_router(project_variants_router, prefix="/api/projects", tags=["variants"])
 app.include_router(project_design_query_router, prefix="/api/projects", tags=["design-query"])
+app.include_router(project_layout_router, prefix="/api/projects", tags=["layout-review"])
 app.include_router(project_renders_router, prefix="/api/projects", tags=["renders"])
 app.include_router(project_design_checks_router, prefix="/api/projects", tags=["design-checks"])
 app.include_router(project_model_diagnostics_router, prefix="/api/projects", tags=["design-query"])

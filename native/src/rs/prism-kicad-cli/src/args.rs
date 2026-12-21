@@ -128,7 +128,7 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 42] = [
+const VALUE_OPTIONS: [&str; 43] = [
     "output",
     "review-out",
     "in",
@@ -171,6 +171,7 @@ const VALUE_OPTIONS: [&str; 42] = [
     "bundle",
     "cache-dir",
     "svg-out",
+    "png-out",
 ];
 
 fn allowed(command: Command, option: &str) -> bool {
@@ -235,7 +236,7 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::PlacementEmbedModel => &["request", "output"],
         Command::PlacementMaterializeBatch => &["request"],
         Command::Layout(prism_layout::Command::RenderCopper) => {
-            &["bundle", "request", "cache-dir", "svg-out"]
+            &["bundle", "request", "cache-dir", "svg-out", "png-out"]
         }
         Command::Layout(_) => &["bundle", "request", "cache-dir"],
         _ => &[],
@@ -361,7 +362,9 @@ fn static_name(name: &str) -> Option<&'static str> {
 /// then only the message does.
 fn name_argument(failure: Failure, name: &'static str) -> Failure {
     match name {
-        "models" | "render-dir" | "layer" | "review-out" | "cache-dir" | "svg-out" => failure,
+        "models" | "render-dir" | "layer" | "review-out" | "cache-dir" | "svg-out" | "png-out" => {
+            failure
+        }
         _ => failure.argument(name),
     }
 }

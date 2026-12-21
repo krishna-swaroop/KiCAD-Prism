@@ -8,6 +8,7 @@ use crate::board::{Board, Kind};
 use crate::error::LayoutError;
 use crate::geom::shape::{Region, Shape};
 use crate::geom::{BBox, Pt, poly, round_mm, segment_distance};
+use crate::parallel;
 use geo::{MultiPolygon, Polygon};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -559,8 +560,14 @@ pub fn run(board: &Board, request: &Value) -> Result<Value, LayoutError> {
         nearest_one,
     };
     let mut rows = Rows::default();
-    for route in routes(board, &nets) {
-        check.route(&route, &mut rows);
+    for part in parallel::map(&routes(board, &nets), |route| {
+        let mut rows = Rows::default();
+        check.route(route, &mut rows);
+        rows
+    }) {
+        rows.uncovered.extend(part.uncovered);
+        rows.splits.extend(part.splits);
+        rows.edges.extend(part.edges);
     }
     let names = |list: &[usize]| -> Vec<String> {
         list.iter().map(|n| board.net_name(*n).to_owned()).collect()
@@ -587,10 +594,8 @@ pub fn run(board: &Board, request: &Value) -> Result<Value, LayoutError> {
         put("splits", rows.splits);
     }
     if check.has("layerChanges") {
-        let changes = nets
-            .iter()
-            .flat_map(|n| layer_changes(board, *n, &check.reference));
-        put("layerChanges", changes.collect());
+        let changes = parallel::map(&nets, |n| layer_changes(board, *n, &check.reference));
+        put("layerChanges", changes.into_iter().flatten().collect());
     }
     if check.has("edgeProximity") {
         put("edgeProximity", rows.edges);

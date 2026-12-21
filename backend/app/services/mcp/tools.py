@@ -373,7 +373,7 @@ register(
         description=(
             "The parts and nets around one part, filled by priority within a size budget: its rails "
             "(decoupling), own nets, neighbours, then depth 2. d = hops, out = parts beyond the "
-            "radius, +N = cut. For every pin use get_component."
+            "radius, +N = cut. Every pin: get_component. Copper: render_copper connected_to."
         ),
         input_schema=_object(
             {
@@ -834,6 +834,7 @@ __all__: list[str] = []
 # The other tool modules. The registry groups reads, writes and ops tools
 # itself; this order is only the order within each group, which clients see.
 from app.services.mcp import tools_compare as _tools_compare  # noqa: E402, F401
+from app.services.mcp import tools_layout as _tools_layout  # noqa: E402, F401
 from app.services.mcp import tools_review as _tools_review  # noqa: E402, F401
 from app.services.mcp import tools_catalog_reads as _tools_catalog_reads  # noqa: E402, F401
 from app.services.mcp import tools_writes as _tools_writes  # noqa: E402, F401
@@ -848,6 +849,7 @@ from app.services.mcp import tools_ops_profile as _tools_ops_profile  # noqa: E4
 from app.services.mcp import tools_ops_requests as _tools_ops_requests  # noqa: E402, F401
 from app.services.mcp import tools_ops_actions as _tools_ops_actions  # noqa: E402, F401
 from app.services.mcp import text_design as _text_design  # noqa: E402, F401
+from app.services.mcp import text_layout as _text_layout  # noqa: E402, F401
 from app.services.mcp import text_pi as _text_pi  # noqa: E402, F401
 from app.services.mcp import text_comments as _text_comments  # noqa: E402, F401
 from app.services.mcp import text_compare as _text_compare  # noqa: E402, F401

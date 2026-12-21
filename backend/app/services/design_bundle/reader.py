@@ -69,6 +69,11 @@ class OpenedRevision:
             rows.touch_alias(self.project_id, self.revision_key, self.generator_digest)
         return self.archive
 
+    def archive_file(self) -> Path:
+        """The stored archive itself, for a program that reads the bundle format; this counts as a read."""
+
+        return self._need().path
+
     def read(self, path: str) -> bytes:
         """A member's bytes, checked for size, SHA-256 and schema (§9 steps 6-7)."""
 

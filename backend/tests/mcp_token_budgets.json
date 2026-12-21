@@ -106,6 +106,12 @@
     "import_repository": {
       "bytes": 4000
     },
+    "inspect_planes": {
+      "bytes": 6700
+    },
+    "layout_digest": {
+      "bytes": 2550
+    },
     "list_catalog_fields": {
       "bytes": 8500
     },
@@ -120,6 +126,9 @@
     },
     "list_revisions": {
       "bytes": 8750
+    },
+    "measure_layout": {
+      "bytes": 6750
     },
     "move_catalog_component": {
       "bytes": 12450
@@ -156,6 +165,9 @@
     },
     "remove_catalog_representation": {
       "bytes": 13050
+    },
+    "render_copper": {
+      "bytes": 4750
     },
     "render_view": {
       "bytes": 1550
@@ -202,6 +214,9 @@
     "trace_request": {
       "bytes": 5750
     },
+    "trace_route": {
+      "bytes": 2300
+    },
     "update_catalog_component": {
       "bytes": 12400
     },
@@ -220,16 +235,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 45600
+      "bytes": 51800
     },
     "admin_ops": {
-      "bytes": 53100
+      "bytes": 59300
     },
     "oauth_viewer": {
-      "bytes": 23400
+      "bytes": 30900
     },
     "pat": {
-      "bytes": 20450
+      "bytes": 27800
     }
   }
 }

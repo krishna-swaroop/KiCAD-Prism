@@ -124,7 +124,9 @@ def _pin_row(tracer: _Tracer, terminal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def trace(index: dict[str, Any], net_record: dict[str, Any], depth: int = MAX_DEPTH) -> list[dict[str, Any]]:
+def trace(
+    index: dict[str, Any], net_record: dict[str, Any], depth: int = MAX_DEPTH, limit: int | None = MAX_ROWS
+) -> list[dict[str, Any]]:
     """The paths from ``net_record`` through series passives, nearest first.
 
     Each path is ``{via, net, power, stop, pinCount, pins}``: ``via`` the passives
@@ -132,6 +134,7 @@ def trace(index: dict[str, Any], net_record: dict[str, Any], depth: int = MAX_DE
     whether it is a rail, ``stop`` why it ends (``power``, ``ic``, ``depth`` or ``end``)
     and ``pins`` the non-passive pins on that net (at most ``MAX_PINS``; ``pinCount``
     counts them all). A net reached twice is listed once, by its shortest path.
+    At most ``limit`` paths; ``None`` returns them all.
     """
 
     depth = max(0, min(int(depth), MAX_DEPTH))
@@ -200,7 +203,33 @@ def trace(index: dict[str, Any], net_record: dict[str, Any], depth: int = MAX_DE
                 )
                 if not rail and hop < depth:
                     following.append((far_record, path, {*crossed, part}))
-                if len(rows) >= MAX_ROWS:
+                if limit is not None and len(rows) >= limit:
                     return rows
         frontier = following
     return rows
+
+
+def connected_nets(index: dict[str, Any], net_record: dict[str, Any], include_power_nets: bool = False) -> dict[str, Any]:
+    """The net and every net its series passives reach (``trace``, not cut), with the parts on them.
+
+    A rail a path ends on is named in ``powerNets`` and, with ``include_power_nets``,
+    is one of ``nets``; its parts are not listed.
+    """
+
+    tracer = _Tracer(index)
+    paths = trace(index, net_record, limit=None)
+    name = str(net_record.get("name") or "")
+    rails = [path["net"] for path in paths if path["power"]]
+    signals = [name, *(path["net"] for path in paths if not path["power"])]
+    parts: set[str] = set()
+    if not tracer.is_rail(net_record):
+        for signal in signals:
+            record = design_index.net_record(tracer.doc, signal) or {"name": signal}
+            parts.update(str(t.get("reference") or "") for t in tracer.members(record))
+    return {
+        "net": name,
+        "nets": signals + (rails if include_power_nets else []),
+        "parts": sorted(parts - {""}, key=design_index.natural_key),
+        "powerNets": rails,
+        "netsLeftOut": 0,
+    }
