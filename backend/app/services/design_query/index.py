@@ -51,6 +51,8 @@ class _IndexedDocument(dict):
         "_terminals_by_ref",
         "_terminals_by_net_uid",
         "_terminals_by_net_name",
+        "_value_by_uid",
+        "_value_by_ref",
     )
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -79,6 +81,20 @@ class _IndexedDocument(dict):
         self._terminals_by_ref = by_ref
         self._terminals_by_net_uid = by_net_uid
         self._terminals_by_net_name = by_net_name
+        self._value_by_uid, self._value_by_ref = _values(data)
+
+
+def _values(data: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """Part values by ``componentUid`` and by reference (the first part wins a shared reference)."""
+
+    by_uid: dict[str, str] = {}
+    by_ref: dict[str, str] = {}
+    for component in data.get("components") or []:
+        value = str(component.get("value") or "")
+        if component.get("componentUid"):
+            by_uid[str(component["componentUid"])] = value
+        by_ref.setdefault(str(component.get("reference") or ""), value)
+    return by_uid, by_ref
 
 
 _CACHE: "OrderedDict[tuple[str, str], tuple[_IndexedDocument, int]]" = OrderedDict()
@@ -176,6 +192,37 @@ def natural_key(text: str) -> tuple[tuple[int, Any], ...]:
     return tuple((1, int(part)) if part.isdigit() else (0, part) for part in parts if part)
 
 
+#: KiCad escapes characters in a net name with ``{token}`` (``UnescapeString`` in
+#: ``common/string_utils.cpp``). Net names are only ever written with ``{slash}``
+#: (``/`` is the sheet separator); the semantic index keeps that spelling, while
+#: the netlist and the PCB print ``/``. The other tokens are KiCad's complete
+#: list; none occurs in the public boards (cynthion, ThunderScope, vme-wren,
+#: usb-pd), and an overbar such as ``~{RST}`` is not one (``RST`` is no token).
+_NET_ESCAPES = {
+    "slash": "/",
+    "backslash": "\\",
+    "dblquote": '"',
+    "quote": "'",
+    "lt": "<",
+    "gt": ">",
+    "bar": "|",
+    "comma": ",",
+    "colon": ":",
+    "space": " ",
+    "dollar": "$",
+    "tab": "\t",
+    "return": "\n",
+    "brace": "{",
+}
+_NET_ESCAPE = re.compile(r"\{(" + "|".join(_NET_ESCAPES) + r")\}")
+
+
+def unescape_net_name(name: str) -> str:
+    """A net name as KiCad's netlist spells it (``{slash}`` is ``/``); other names are unchanged."""
+
+    return _NET_ESCAPE.sub(lambda match: _NET_ESCAPES[match.group(1)], name) if "{" in name else name
+
+
 def _ordered(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Best match first, then natural reference or name order.
 
@@ -265,7 +312,8 @@ def _net_hits(index: dict[str, Any], needle: str) -> list[dict[str, Any]]:
     for net in _nets(index):
         name = str(net.get("name") or "")
         folded = name.casefold()
-        if needle not in folded:
+        # ``a/b`` finds ``a{slash}b``: either spelling matches.
+        if needle not in folded and needle not in unescape_net_name(folded):
             continue
         hits.append(
             {
@@ -423,6 +471,8 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     net_uid = found.get("netUid")
     net_name = str(found.get("name") or "")
     names = {net_name, *(str(alias) for alias in (found.get("aliases") or []))}
+    document = indexed(index)
+    values = (document._value_by_uid, document._value_by_ref)
     pins: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     if isinstance(index, _IndexedDocument):
@@ -444,6 +494,7 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
                     "reference": reference,
                     "pin": pin,
                     "pinName": str(terminal.get("pinName") or ""),
+                    "value": _terminal_value(values, terminal),
                 }
             )
     else:
@@ -465,6 +516,7 @@ def net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
                     "reference": reference,
                     "pin": pin,
                     "pinName": str(terminal.get("pinName") or ""),
+                    "value": _terminal_value(values, terminal),
                 }
             )
     pins.sort(key=lambda pin: (natural_key(pin["reference"]), natural_key(pin["pin"])))
@@ -488,11 +540,28 @@ def _net(index: dict[str, Any], name: str) -> dict[str, Any] | None:
     for candidate in nets:
         if candidate.get("name") == name or name in (candidate.get("aliases") or []):
             return candidate
-    folded = name.casefold()
+    # The same net spelled the other way (``a/b`` for ``a{slash}b``, or the reverse).
+    plain = unescape_net_name(name)
     for candidate in nets:
-        if str(candidate.get("name") or "").casefold() == folded:
+        if unescape_net_name(str(candidate.get("name") or "")) == plain or plain in (
+            unescape_net_name(str(alias)) for alias in (candidate.get("aliases") or [])
+        ):
+            return candidate
+    folded = plain.casefold()
+    for candidate in nets:
+        if unescape_net_name(str(candidate.get("name") or "")).casefold() == folded:
             return candidate
     return None
+
+
+def _terminal_value(values: tuple[dict[str, str], dict[str, str]], terminal: dict[str, Any]) -> str:
+    """The value of the part a terminal belongs to (by component, else by reference)."""
+
+    by_uid, by_ref = values
+    uid = terminal.get("componentUid")
+    if uid and str(uid) in by_uid:
+        return by_uid[str(uid)]
+    return by_ref.get(str(terminal.get("reference") or ""), "")
 
 
 # ---------------------------------------------------------------------------
@@ -551,11 +620,46 @@ def find_component(index: dict[str, Any], ref: str, component_id: str | None = N
         if found is not None:
             return found
     if component_id is None:
-        return _component(index, ref)
+        return _component(index, ref) or _occurrence_component(index, ref)
     folded = ref.casefold()
     for candidate in _components(index):
         if str(candidate.get("reference") or "").casefold() == folded and component_id in component_ids(candidate):
             return candidate
+    return None
+
+
+def _occurrence_component(index: dict[str, Any], ref: str) -> dict[str, Any] | None:
+    """A part the index lists only as an assembly occurrence (no component, no pin), or ``None``.
+
+    A symbol that is off the board and out of the BOM and has no pin to wire (a
+    shield, a mounting hole, a logo) gets no ``components[]`` entry, but the
+    default assembly still names it by reference and sheet. The answer for it is
+    minimal: its reference, its sheet and its assembly flags; no value, no
+    footprint, no pins.
+    """
+
+    folded = ref.casefold()
+    occurrences = ((index.get("assembly") or {}).get("default") or {}).get("occurrences") or {}
+    for path, entry in occurrences.items():
+        if not isinstance(entry, dict) or str(entry.get("reference") or "").casefold() != folded:
+            continue
+        sheet_paths = {
+            str(sheet.get("sheetInstancePath")): sheet.get("sheetPath")
+            for sheet in index.get("sheetInstances") or []
+        }
+        parent = str(path).rsplit("/", 1)[0]
+        return {
+            "reference": str(entry["reference"]),
+            "componentUid": None,
+            "value": "",
+            "footprint": "",
+            "libraryRef": None,
+            "fields": {},
+            "schematicRefs": [
+                {"sheetInstancePath": sheet_paths.get(parent) or None, "page": None, "occurrenceId": str(path)}
+            ],
+            "pcbRefs": [],
+        }
     return None
 
 
