@@ -1,4 +1,4 @@
-"""Part-to-part relations in the catalog: "mates with" and 3D model alignment.
+"""Part-to-part relations in the catalog: "mates with", 3D model alignment and system devices.
 
 A facade beside the compatibility facade (``component_catalog_domain``), which
 exposes it as ``catalog_service.part_relations``. It owns its transactions, like
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import mates as catalog_mates, models as catalog_models
+from app.services.catalog import device_store, footprint_datums, mates as catalog_mates, models as catalog_models, system_parts
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -53,6 +53,53 @@ class CatalogPartRelationsFacade:
             conn.commit()
             return catalog_mates.list_mates(conn, component_id)
 
+    def set_pair_data(self, component_id: str, other_id: str, changes: dict[str, Any], *,
+                      actor: str = "") -> list[dict[str, Any]]:
+        """Set how the two parts mate (gap, tolerance, key relation, pin map), pairing them if needed.
+
+        ``changes`` is seen from ``component_id``; a ``None`` value clears a field. Audited on both parts.
+        """
+        checked = catalog_mates.validate_pair_data(changes)
+        self._initialize()
+        with self._connect() as conn:
+            for part in (component_id, other_id):
+                catalog_mates.require_part(conn, part)
+            created = catalog_mates.set_pair_data(conn, component_id, other_id, checked, actor=actor,
+                                                  now=utc_now_iso())
+            for part, partner in ((component_id, other_id), (other_id, component_id)):
+                _component, revision = self._revision_kernel.active_revision_row(conn, part)
+                self._revision_kernel.append_audit_event(
+                    conn, component_id=part, revision_id=str((revision or {}).get("id") or ""),
+                    event_type="component.mates_with_added" if created else "component.mates_with_updated",
+                    actor=actor, details={"partner": partner, "fields": sorted(checked)})
+            conn.commit()
+            return catalog_mates.list_mates(conn, component_id)
+
+    # Footprint datums ------------------------------------------------------------
+
+    def list_footprint_datums(self, component_id: str) -> list[dict[str, Any]]:
+        self._initialize()
+        with self._connect() as conn:
+            catalog_mates.require_part(conn, component_id, "only parts carry connector datums")
+            return footprint_datums.list_datums(conn, component_id)
+
+    def set_footprint_datums(self, component_id: str, changes: dict[str, Any], *,
+                             actor: str = "") -> list[dict[str, Any]]:
+        """Set or remove (``None``) the part's datum per footprint; audited when something changed."""
+        checked = footprint_datums.validate_changes(changes)
+        self._initialize()
+        with self._connect() as conn:
+            catalog_mates.require_part(conn, component_id, "only parts carry connector datums")
+            changed = footprint_datums.apply(conn, component_id, checked, actor=actor, now=utc_now_iso())
+            if changed:
+                _component, revision = self._revision_kernel.active_revision_row(conn, component_id)
+                self._revision_kernel.append_audit_event(
+                    conn, component_id=component_id, revision_id=str((revision or {}).get("id") or ""),
+                    event_type="component.footprint_datums_updated", actor=actor,
+                    details={"footprints": changed})
+            conn.commit()
+            return footprint_datums.list_datums(conn, component_id)
+
     def parts_by_mpn(self, mpns: list[str]) -> dict[str, dict[str, Any]]:
         self._initialize()
         with self._connect() as conn:
@@ -62,6 +109,38 @@ class CatalogPartRelationsFacade:
         self._initialize()
         with self._connect() as conn:
             return catalog_mates.pairs_among(conn, component_ids)
+
+    # System devices ---------------------------------------------------------------------
+
+    def device_interface(self, component_id: str, revision_id: str | None = None) -> dict[str, Any]:
+        """The part's device interface and findings at ``revision_id`` (default: the current revision)."""
+        self._initialize()
+        with self._connect() as conn:
+            part = catalog_mates.require_part(conn, component_id, "only parts are system devices")
+            revision = revision_id or str(part["current_revision_id"] or "")
+            owned = conn.execute("SELECT 1 FROM component_revisions WHERE id = %s AND component_id = %s",
+                                 (revision, component_id)).fetchone()
+            if not owned:
+                raise LookupError("Revision not found on this part")
+            result = device_store.readiness(conn, component_id, revision)
+            conn.commit()
+            return result
+
+    def search_devices(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+        """Released parts that are system devices with no interface errors."""
+        self._initialize()
+        with self._connect() as conn:
+            items = device_store.search(conn, query, limit=limit)
+            conn.commit()
+            return items
+
+    def system_parts(self, mpns: list[str], device_sources: list[tuple[str, str]]) -> dict[str, Any]:
+        """The catalog facts a System Builder view needs (``system_parts.gather``)."""
+        self._initialize()
+        with self._connect() as conn:
+            facts = system_parts.gather(conn, mpns=mpns, device_sources=device_sources)
+            conn.commit()  # ensure() may have parsed a revision saved before migration 26
+            return facts
 
     # Models and alignment -------------------------------------------------------------
 

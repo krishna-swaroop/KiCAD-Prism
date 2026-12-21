@@ -13,7 +13,7 @@ import stat
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -129,6 +129,12 @@ class MateOut(BaseModel):
     manufacturer: str
     createdBy: str
     createdAt: str
+    matedGapMm: float | None = None
+    matedGapTolMm: float | None = None
+    keyRelation: str | None = None
+    pinMap: dict[str, str] | None = None
+    updatedBy: str | None = None
+    updatedAt: str | None = None
 
 
 class MatePage(BaseModel):
@@ -206,6 +212,86 @@ def add_mate(component_id: str, body: MateRequest, user: AuthenticatedUser = Dep
                response_model_exclude_unset=True, summary="Remove a mating between two parts")
 def remove_mate(component_id: str, other_id: str, user: AuthenticatedUser = Depends(require_catalog_writer)):
     return _mates_call(lambda: catalog_service.part_relations.set_mate(component_id, other_id, mates=False, actor=user.email))
+
+
+class PairDataRequest(BaseModel):
+    """How two parts mate. Omitted fields stay; ``null`` clears one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    matedGapMm: float | None = Field(
+        default=None, description="Signed distance between the two datums along the normal when fully mated, mm")
+    matedGapTolMm: float | None = Field(default=None, ge=0, description="Allowed deviation of the gap, mm")
+    keyRelation: Literal["aligned", "opposite", "either"] | None = Field(
+        default=None, description="How the two keys relate when mated")
+    pinMap: dict[str, str] | None = Field(
+        default=None, description="Overrides the geometric pin mapping: this part's pin to the partner's pin")
+
+
+@router.patch("/components/{component_id}/mates-with/{other_id}", response_model=MatePage,
+              response_model_exclude_unset=True, summary="Set how two parts mate")
+def set_pair_data(component_id: str, other_id: str, body: PairDataRequest,
+                  user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Set the gap, its tolerance, the key relation and pin map override of a pair, pairing the parts if
+    needed. Fields left out keep their value; ``null`` clears one."""
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    return _mates_call(lambda: catalog_service.part_relations.set_pair_data(
+        component_id, other_id, changes, actor=user.email))
+
+
+class FootprintDatumOut(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    footprint: str
+    origin: str
+    normal: str
+    key: str
+    updatedBy: str
+    updatedAt: str
+
+
+class FootprintDatumPage(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    items: list[FootprintDatumOut]
+
+
+class FootprintDatumIn(BaseModel):
+    """A connector datum in the footprint's library frame, in the part datum's grammar."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origin: str = Field(min_length=1, max_length=200, description="Origin `x y z` in mm, KiCad's Y down")
+    normal: str = Field(min_length=1, max_length=200, description="Mating direction: an axis such as +Z or (nx, ny, nz)")
+    key: str = Field(min_length=1, max_length=200, description="Long axis towards pin 1, perpendicular to the normal")
+
+
+class FootprintDatumsRequest(BaseModel):
+    """Footprint datums to set or, with ``null``, remove. Others stay."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datums: dict[str, FootprintDatumIn | None] = Field(
+        description="Footprint id (`Lib:Name` as the board names it, or the name alone) to its datum; null removes it")
+
+
+@router.get("/components/{component_id}/footprint-datums", response_model=FootprintDatumPage,
+            response_model_exclude_unset=True, summary="List a part's datums per footprint")
+def list_footprint_datums(component_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+    """The connector datums this part has per footprint; each wins over the part datum for that footprint."""
+    return _mates_call(lambda: catalog_service.part_relations.list_footprint_datums(component_id))
+
+
+@router.patch("/components/{component_id}/footprint-datums", response_model=FootprintDatumPage,
+              response_model_exclude_unset=True, summary="Set a part's datums per footprint")
+def set_footprint_datums(component_id: str, body: FootprintDatumsRequest,
+                         user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Set or remove (``null``) the part's datum for each footprint given; footprints left out stay. A
+    board connector placed with a footprint uses its datum (full id first, then the name), else the part
+    datum."""
+    changes = {name: (value.model_dump() if value is not None else None) for name, value in body.datums.items()}
+    return _mates_call(lambda: catalog_service.part_relations.set_footprint_datums(
+        component_id, changes, actor=user.email))
 
 
 class AlignmentRequest(BaseModel):

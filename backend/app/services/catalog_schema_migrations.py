@@ -37,6 +37,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from app.services.catalog import system_builder_migration
 from app.services.catalog.harness_fields import GROUP as HARNESS_GROUP, HARNESS_FIELDS
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
 from app.services.catalog.normalization import utc_now_iso
@@ -781,6 +782,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (23, "presence_lookup_indexes", _presence_lookup_indexes),
     (24, "perf_indexes", _perf_indexes),
     (25, "supply_scoped_catalog_marks", _supply_scoped_catalog_marks),
+    (26, "system_builder", system_builder_migration.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.
