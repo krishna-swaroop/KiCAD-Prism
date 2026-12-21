@@ -212,8 +212,12 @@ fn name_key(pin: &Pin) -> Option<String> {
         .as_deref()
         .filter(|n| connected(Some(n)))
         .map(short)
-        .or_else(|| pin.name.as_deref().filter(|n| !n.trim().is_empty()))?
+        .or(pin.name.as_deref())?
         .trim();
+    // Many symbols name each pin after its number, which says nothing about the signal.
+    if raw.is_empty() || raw == pin.number {
+        return None;
+    }
     let (stem, sign) = match raw.strip_suffix('+') {
         Some(stem) => (stem, "P"),
         None => raw.strip_suffix('-').map_or((raw, ""), |stem| (stem, "N")),
@@ -658,4 +662,33 @@ fn pin_findings(
         return Some(Grouped::Renamed);
     }
     (on_a != on_b && !(pa.device || pb.device)).then_some(Grouped::OneSided)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pin, name_key};
+
+    fn pin(net: Option<&str>, name: &str) -> Pin {
+        Pin {
+            number: "23".into(),
+            name: Some(name.into()),
+            net: net.map(Into::into),
+            kind: None,
+            device: false,
+            pcb_nets: None,
+            net_ambiguous: false,
+            power_net: false,
+        }
+    }
+
+    #[test]
+    fn a_pin_named_after_its_number_has_no_name_to_match() {
+        assert_eq!(name_key(&pin(None, "23")), None);
+        assert_eq!(name_key(&pin(None, "")), None);
+        assert_eq!(name_key(&pin(None, "CAN_H")).as_deref(), Some("CANH"));
+        assert_eq!(
+            name_key(&pin(Some("/Bus/TX+"), "23")).as_deref(),
+            Some("TXP")
+        );
+    }
 }
