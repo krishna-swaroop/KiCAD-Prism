@@ -56799,7 +56799,7 @@
             }
           },
           {
-            "description": "Regular expression (a plain substring when it is not one), case-insensitive, on the pin name.",
+            "description": "Text the pin name holds, case-insensitive; | separates alternatives, * and ? are wildcards, ^ and $ tie it to the start and end.",
             "in": "query",
             "name": "pin_name",
             "required": false,
@@ -56813,7 +56813,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Regular expression (a plain substring when it is not one), case-insensitive, on the pin name.",
+              "description": "Text the pin name holds, case-insensitive; | separates alternatives, * and ? are wildcards, ^ and $ tie it to the start and end.",
               "title": "Pin Name"
             }
           },

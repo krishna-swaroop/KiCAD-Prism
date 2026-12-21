@@ -121,7 +121,7 @@ register(
         name="pi_list_runs",
         title="List a project's PI runs",
         description=(
-            "A project's simulation runs, newest first: run_id, setup, status, analysis. Filter by setup or status; "
+            "A project's newest 50 simulation runs: run_id, setup, status, analysis. Filter by setup or status; "
             "page with cursor. The run_id feeds pi_results and pi_findings."
         ),
         input_schema=_object(

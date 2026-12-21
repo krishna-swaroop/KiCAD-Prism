@@ -540,7 +540,7 @@ async def get_design_pins(
     project_id: str,
     response: Response,
     reference: Optional[str] = Query(default=None, description="A designator, or a pattern such as U* (case-insensitive)."),
-    pin_name: Optional[str] = Query(default=None, max_length=design_pins.MAX_PATTERN, description="Regular expression (a plain substring when it is not one), case-insensitive, on the pin name."),
+    pin_name: Optional[str] = Query(default=None, max_length=design_pins.MAX_PATTERN, description="Text the pin name holds, case-insensitive; | separates alternatives, * and ? are wildcards, ^ and $ tie it to the start and end."),
     pin_type: Optional[str] = Query(default=None, description="One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ..."),
     net: Optional[str] = Query(default=None, description="One net's name."),
     sheet: Optional[str] = Query(default=None, description="Substring of the part's sheet path."),

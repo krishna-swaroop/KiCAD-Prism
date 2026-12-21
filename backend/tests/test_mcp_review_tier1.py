@@ -167,7 +167,20 @@ def test_pin_filters_combine() -> None:
     assert pins.find(index, net="NOT_A_NET") == []
 
 
-def test_a_pin_name_that_is_not_a_regex_is_a_substring_and_a_long_one_is_refused() -> None:
+def test_a_pin_name_filter_takes_alternatives_wildcards_and_anchors_but_no_regex() -> None:
+    def matches(pattern: str, *names: str) -> list[str]:
+        found = pins._name_matcher(pattern)
+        assert found is not None
+        return [name for name in names if found(name)]
+
+    assert matches("en|reset", "EN", "~{RESET}", "OUT") == ["EN", "~{RESET}"]
+    assert matches("^en$|v*n", "EN", "ENA", "VIN", "VOUT") == ["EN", "VIN"]
+    assert matches("D[0]", "D[0]", "D0") == ["D[0]"]
+    # As a regular expression this would backtrack without end on the name.
+    assert matches("(.+)+!", "A" * 200) == []
+
+
+def test_a_pin_name_with_regex_syntax_is_plain_text_and_a_long_one_is_refused() -> None:
     assert pins.find(_index(), pin_name="Pin_(") == []
     with pytest.raises(pins.InvalidFilter):
         pins.find(_index(), pin_name="a" * (pins.MAX_PATTERN + 1))

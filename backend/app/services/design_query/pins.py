@@ -25,7 +25,7 @@ from typing import Any, Iterable
 
 from app.services.design_query import index as design_index
 
-#: Longest ``pin_name`` pattern accepted: it is a user-written regular expression.
+#: Longest ``pin_name`` filter accepted.
 MAX_PATTERN = 100
 _NO_CONNECT = "NO_CONNECT"
 
@@ -66,19 +66,26 @@ def cursor_scope(
 
 
 def _name_matcher(pattern: str | None):
-    """A predicate for ``pin_name``: a case-insensitive regular expression search, or a substring when it is not one."""
+    """A predicate for ``pin_name``: ``|``-separated texts, any of which the name holds, without case.
+
+    ``*`` and ``?`` are wildcards, and ``^`` / ``$`` tie a text to the name's start / end.
+    It is not a regular expression: a caller's own one can backtrack for minutes on a
+    single pin name, and ``re`` holds the interpreter lock while it does.
+    """
 
     text = (pattern or "").strip()
     if not text:
         return None
     if len(text) > MAX_PATTERN:
         raise InvalidFilter(f"pin_name is longer than {MAX_PATTERN} characters")
-    try:
-        compiled = re.compile(text, re.IGNORECASE)
-    except re.error:
-        needle = text.casefold()
-        return lambda name: needle in name.casefold()
-    return lambda name: compiled.search(name) is not None
+    globs = []
+    for part in text.casefold().split("|"):
+        body = part.strip()
+        head, tail = body.startswith("^"), body.endswith("$")
+        body = body.removeprefix("^").removesuffix("$").replace(".*", "*").replace("[", "[[]")
+        if body:
+            globs.append(f"{'' if head else '*'}{body}{'' if tail else '*'}")
+    return lambda name: any(fnmatch.fnmatchcase(name.casefold(), glob) for glob in globs)
 
 
 def _net_name(terminal: dict[str, Any]) -> str | None:

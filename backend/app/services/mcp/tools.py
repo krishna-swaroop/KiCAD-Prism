@@ -415,7 +415,7 @@ register(
             {
                 "project_id": _PROJECT_ID,
                 "reference": {"type": "string", "minLength": 1, "description": "Designator or pattern, for example U3 or U*."},
-                "pin_name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Regex or substring on the pin name, for example EN|RESET."},
+                "pin_name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Text in the pin name, for example EN|RESET; takes * ? ^ $."},
                 "pin_type": {
                     "type": "string",
                     "minLength": 1,
