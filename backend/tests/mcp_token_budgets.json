@@ -68,13 +68,13 @@
       "bytes": 25200
     },
     "get_neighborhood": {
-      "bytes": 2850
+      "bytes": 6500
     },
     "get_net": {
-      "bytes": 30100
+      "bytes": 3200
     },
     "get_nets": {
-      "bytes": 76550
+      "bytes": 90150
     },
     "get_pool_and_workers": {
       "bytes": 26150
@@ -199,16 +199,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 38850
+      "bytes": 38350
     },
     "admin_ops": {
-      "bytes": 46350
+      "bytes": 45850
     },
     "oauth_viewer": {
-      "bytes": 19550
+      "bytes": 19050
     },
     "pat": {
-      "bytes": 16500
+      "bytes": 16000
     }
   }
 }

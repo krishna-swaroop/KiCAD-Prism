@@ -20,8 +20,6 @@ from app.core.config import settings  # noqa: E402
 from app.services.mcp import registry  # noqa: E402
 from app.services.mcp import tools as _tools  # noqa: E402,F401 - registers the tools
 
-#: Their descriptions are being reworked on ``feat/neighborhood-priority-fill``; this change leaves them alone.
-DESCRIPTION_EXEMPT = frozenset({"get_net", "get_neighborhood"})
 MAX_TOOL_DESCRIPTION = 250
 MAX_PARAMETER_DESCRIPTION = 130
 _FILLER = frozenset({"the", "a", "an", "of", "to", "for", "this", "that", "prism", "id", "name", "in", "is"})
@@ -67,16 +65,12 @@ class ToolListingTests(unittest.TestCase):
 
     def test_a_tool_description_is_one_or_two_short_lines(self) -> None:
         for definition in self.definitions():
-            if definition["name"] in DESCRIPTION_EXEMPT:
-                continue
             with self.subTest(tool=definition["name"]):
                 self.assertLessEqual(len(definition["description"]), MAX_TOOL_DESCRIPTION)
                 self.assertNotIn("\n", definition["description"])
 
     def test_a_parameter_description_says_more_than_its_name(self) -> None:
         for definition in self.definitions():
-            if definition["name"] in DESCRIPTION_EXEMPT:
-                continue
             for path, name, child in _property_schemas(definition["inputSchema"]):
                 description = child.get("description")
                 if not description:

@@ -243,15 +243,13 @@ register(
         name="get_net",
         title="Get a net",
         description=(
-            "One net at a revision: its parts, each with its pins on the net and its value, class "
-            "and aliases. A name is found spelled either way (a/b or KiCad's a{slash}b) and is "
-            "printed with /. A net with more parts than fit (GND) lists the first parts in "
-            "reference order and says shown/total. Results are pinned to the revision named in revision."
+            "One net: its parts with their pins on it, value, class and aliases. A name matches "
+            "a/b or a{slash}b. A long net (GND) lists the first parts and says shown/total."
         ),
         input_schema=_object(
             {
                 "project_id": _PROJECT_ID,
-                "net": {"type": "string", "minLength": 1, "description": "The net name."},
+                "net": {"type": "string", "minLength": 1},
                 "revision": _REVISION,
             },
             ("project_id", "net"),
@@ -323,14 +321,9 @@ register(
         name="get_neighborhood",
         title="Get a part's circuit neighbourhood",
         description=(
-            "The blast radius of one part at a revision, filled by priority up to a size budget: "
-            "the part's rails (power: its pins and the passives on the rail, i.e. its decoupling), "
-            "its own nets and unconnected pins, its direct neighbours (parts, with values) and their "
-            "other nets (a bounded share each, so a big IC next to the part adds a few of its nets), "
-            "then depth 2. A power net (a power_in or power_out pin on it) is listed under power and "
-            "not walked unless exclude_power_nets is false. Columns: d = hops from the part, out = "
-            "parts outside the radius on the net (empty: none); +N = N more cut from a cell or section. "
-            "For every pin of one part use get_component. Results are pinned to the revision named in revision."
+            "The parts and nets around one part, filled by priority within a size budget: its rails "
+            "(decoupling), own nets, neighbours, then depth 2. d = hops, out = parts beyond the "
+            "radius, +N = cut. For every pin use get_component."
         ),
         input_schema=_object(
             {
