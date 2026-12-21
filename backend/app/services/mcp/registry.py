@@ -218,6 +218,32 @@ def presenter(name: str) -> Callable[[Presenter], Presenter]:
     return bind
 
 
+def _chain(prior: Presenter, shape: Presenter) -> Presenter:
+    """``shape`` applied to what ``prior`` returned."""
+
+    def chained(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+        return shape(arguments, prior(arguments, result))
+
+    return chained
+
+
+def compact(name: str, shape: Presenter) -> None:
+    """Make the registered tool ``name`` compact: ``shape`` runs after any presenter it already has.
+
+    ``shape`` turns the route's result (still with ``structuredContent``) into the
+    one-text-block result (``services.mcp.compact``); the tool is marked ``compact`` so
+    ``/mcp`` keeps the structured result for its audit and refusals read ``error: <code> <detail>``.
+    """
+
+    for index, tool in enumerate(_TOOLS):
+        if tool.name == name:
+            prior = tool.present
+            chained: Presenter = shape if prior is None else _chain(prior, shape)
+            _TOOLS[index] = replace(tool, present=chained, compact=True)
+            return
+    raise ValueError(f"no tool named {name!r} is registered")
+
+
 def present(tool: Tool, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """``result`` shaped by ``tool``'s hook, or unchanged when it has none."""
 
@@ -263,6 +289,7 @@ __all__ = [
     "GROUP_ORDER",
     "IDEMPOTENCY_KEY",
     "Presenter",
+    "compact",
     "READ_ONLY_ANNOTATIONS",
     "Tool",
     "present",

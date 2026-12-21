@@ -2,70 +2,70 @@
   "_about": "Per-tool result ceiling in bytes (tokens = bytes / 4): the worst case on the golden boards and route fixtures plus 5%. See tests/test_mcp_token_budget.py.",
   "tools": {
     "add_comment": {
-      "bytes": 58650
+      "bytes": 550
     },
     "attach_catalog_asset": {
-      "bytes": 29900
+      "bytes": 13250
     },
     "cancel_job": {
-      "bytes": 350
+      "bytes": 250
     },
     "capture_profile": {
-      "bytes": 19150
+      "bytes": 4900
     },
     "check_catalog_asset": {
-      "bytes": 42800
+      "bytes": 9250
     },
     "compare_revisions": {
-      "bytes": 850
+      "bytes": 450
     },
     "create_asset_upload": {
-      "bytes": 650
+      "bytes": 400
     },
     "create_catalog_draft": {
-      "bytes": 57700
+      "bytes": 12350
     },
     "find_in_design": {
-      "bytes": 83900
+      "bytes": 8900
     },
     "find_part_alternatives": {
-      "bytes": 29050
+      "bytes": 9600
     },
     "get_bom": {
-      "bytes": 96800
+      "bytes": 8700
     },
     "get_bundle_build_profile": {
-      "bytes": 23850
+      "bytes": 5700
     },
     "get_cache_stats": {
-      "bytes": 15050
+      "bytes": 2700
     },
     "get_catalog_component": {
-      "bytes": 45500
+      "bytes": 11350
     },
     "get_changes": {
-      "bytes": 110200
+      "bytes": 8650
     },
     "get_comparison_review": {
-      "bytes": 124200
+      "bytes": 8400
     },
     "get_component": {
-      "bytes": 29400
+      "bytes": 9100
     },
     "get_component_supply": {
-      "bytes": 29450
+      "bytes": 6550
     },
     "get_components": {
-      "bytes": 188050
+      "bytes": 8900
     },
     "get_event_and_webhook_health": {
-      "bytes": 17000
+      "bytes": 4600
     },
     "get_job": {
-      "bytes": 2300
+      "bytes": 700
     },
     "get_job_timeline": {
-      "bytes": 25200
+      "bytes": 6750
     },
     "get_neighborhood": {
       "bytes": 6500
@@ -74,76 +74,76 @@
       "bytes": 3200
     },
     "get_nets": {
-      "bytes": 90150
+      "bytes": 5700
     },
     "get_pool_and_workers": {
-      "bytes": 26150
+      "bytes": 9150
     },
     "get_project": {
-      "bytes": 2150
+      "bytes": 750
     },
     "get_project_supply": {
-      "bytes": 50850
+      "bytes": 9600
     },
     "get_release_status": {
-      "bytes": 86800
+      "bytes": 9000
     },
     "get_route_latency": {
-      "bytes": 46000
+      "bytes": 8600
     },
     "get_slow_queries": {
-      "bytes": 15300
+      "bytes": 2800
     },
     "import_repository": {
       "bytes": 4000
     },
     "list_catalog_fields": {
-      "bytes": 80700
+      "bytes": 8500
     },
     "list_comments": {
-      "bytes": 1566400
+      "bytes": 8400
     },
     "list_recent_requests": {
-      "bytes": 81750
+      "bytes": 8750
     },
     "list_revisions": {
-      "bytes": 109200
+      "bytes": 8750
     },
     "move_catalog_component": {
-      "bytes": 58000
+      "bytes": 12450
     },
     "pi_findings": {
-      "bytes": 15150
+      "bytes": 3700
     },
     "pi_power_tree": {
-      "bytes": 15200
+      "bytes": 1700
     },
     "pi_results": {
-      "bytes": 30600
+      "bytes": 4300
     },
     "pi_run": {
-      "bytes": 1350
+      "bytes": 550
     },
     "pi_update_power_tree": {
-      "bytes": 300
+      "bytes": 200
     },
     "pi_what_if": {
-      "bytes": 350
+      "bytes": 250
     },
     "rebuild_bundle": {
-      "bytes": 600
+      "bytes": 350
     },
     "refresh_component_supply": {
-      "bytes": 3350
+      "bytes": 1450
     },
     "remove_catalog_representation": {
-      "bytes": 29400
+      "bytes": 13050
     },
     "render_view": {
-      "bytes": 2850
+      "bytes": 1550
     },
     "reply_to_comment": {
-      "bytes": 45050
+      "bytes": 600
     },
     "request_catalog_approval": {
       "bytes": 450
@@ -152,49 +152,49 @@
       "bytes": 350
     },
     "requeue_job": {
-      "bytes": 600
+      "bytes": 300
     },
     "resolve_comment": {
       "bytes": 400
     },
     "reuse_catalog_asset": {
-      "bytes": 29200
+      "bytes": 12950
     },
     "search_catalog": {
-      "bytes": 1125850
+      "bytes": 8700
     },
     "search_catalog_assets": {
-      "bytes": 52600
+      "bytes": 8600
     },
     "search_projects": {
-      "bytes": 85350
+      "bytes": 8500
     },
     "set_debug_logging": {
-      "bytes": 700
+      "bytes": 400
     },
     "start_release_build": {
-      "bytes": 3600
+      "bytes": 750
     },
     "sync_project": {
-      "bytes": 700
+      "bytes": 400
     },
     "trace_request": {
-      "bytes": 26600
+      "bytes": 5750
     },
     "update_catalog_component": {
-      "bytes": 57850
+      "bytes": 12400
     },
     "update_catalog_representation": {
-      "bytes": 58100
+      "bytes": 12500
     },
     "update_import_proposal": {
-      "bytes": 250
+      "bytes": 200
     },
     "validate_catalog_component": {
-      "bytes": 143250
+      "bytes": 9250
     },
     "watch_component": {
-      "bytes": 550
+      "bytes": 350
     }
   },
   "tools_list": {

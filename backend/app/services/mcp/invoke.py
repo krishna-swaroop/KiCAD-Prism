@@ -6,7 +6,10 @@ serves the browser, so the bearer token, ``policy.authorize``, folder
 visibility and the response model are exactly the API's. That is the point of
 D1: MCP adds no permission and no shape of its own.
 
-A ``2xx`` JSON body becomes ``structuredContent`` plus one compact text block.
+A ``2xx`` JSON body becomes ``structuredContent`` plus one text block: JSON, cut to
+``MAX_TEXT_BYTES``, for a tool without a compact presenter (none is registered today, the
+path is kept for one added without), and nothing for a compact tool, whose presenter
+(``services.mcp.compact``) replaces the result with its own text and drops the JSON.
 A refused or failed request (``4xx``/``5xx``) becomes a tool execution error:
 ``isError`` with the API's ``{code, detail}`` as text, never a JSON-RPC error,
 so the model can read the refusal and act on it. Every result is marked as
@@ -448,7 +451,8 @@ async def call_tool(
         return error_result("invalid-response", f"Prism answered {status} with a body that is not JSON")
 
     structured = _structured(payload)
-    return _result(structured, text_block(structured), is_error=False)
+    # A compact tool's presenter writes the text; the JSON block (and its cut) is for a tool without one.
+    return _result(structured, "" if tool.compact else text_block(structured), is_error=False)
 
 
 __all__ = [

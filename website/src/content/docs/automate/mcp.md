@@ -78,11 +78,11 @@ These tools change nothing in Prism.
 | `get_components` | up to 100 components at a revision in one call, the same records `get_component` returns, without its viewer link, plus the references with no component |
 | `get_nets` | up to 100 nets at a revision in one call, the same records `get_net` returns, without its viewer link, plus the names with no net |
 | `get_neighborhood` | the circuit neighbourhood of one part at a revision (1 or 2 hops), filled by priority up to a 6 kB budget: the part's rails (its pins on each and the two-pin parts on the rail/ground pair, its decoupling), its own nets and unconnected pins, its direct neighbours (parts with values) and their other nets, then depth 2. A neighbour with many pins adds only the nets that tie it to the part, not its own fan-out. Each net row ends with the parts outside the neighbourhood on it (`out`). A net with a `power_in` or `power_out` pin is a power net, listed under `power` and not walked unless `exclude_power_nets` is false; an unconnected power pin is a floating pin. A part with no pin (a shield) answers with its sheet only. Every `shown/total` is exact and `more:` appears only when something was cut. The result is one compact text block (rows separated by `\|`, pins as `REF.PIN`, a duplicated reference as `REF[id]`, net names as KiCad's netlist spells them), not JSON. For every pin of one part use `get_component` |
-| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only, 25 lines to a page (`limit`, then `cursor` from `nextCursor`) |
+| `get_bom` | the engineering BOM at a revision, grouped as the UI groups it, all lines or assembly only, 25 lines to a page (`limit`, then the `cursor` in the `more:` line) |
 | `get_comparison_review` | the review groups of a finished comparison for the schematic or the PCB |
 | `get_job` | a job's status, stage and message |
-| `list_comments` | a project's comment threads, optionally only open or resolved ones, 10 to a page (`limit`, then `cursor` from `nextCursor`) |
-| `search_catalog` | catalog components matching a part number, manufacturer or description, 5 to a page (`limit`, then `page` while the result's `page` is below its `pages`) |
+| `list_comments` | a project's comment threads, optionally only open or resolved ones, 10 to a page (`limit`, then the `cursor` in the `more:` line) |
+| `search_catalog` | catalog components matching a part number, manufacturer or description, 5 to a page (`limit`, then `page` while the result's `page` is below its `pages`; the `more:` line names the next page) |
 | `get_catalog_component` | one catalog component with its assets, workflow stage and release state |
 | `list_catalog_fields` | the catalog's metadata fields, including custom ones |
 | `search_catalog_assets` | symbols, footprints and 3D models the catalog already stores |
@@ -139,10 +139,20 @@ Every write tool takes an optional `idempotencyKey`. A client that retries a wri
 
 ## What results contain
 
-- Each design result names the full commit it read. Pass that commit as `revision` to keep later calls on the same design.
-- Results cite a Prism link that opens the viewer on exactly that component or net (see [Links to a view](/KiCAD-Prism/automate/view-links/)) and a `prism://` resource URI.
-- The server also offers components, nets and BOMs as resources, at `prism://project/{project_id}/rev/{commit}/component/{key}`, `.../net/{key}` and `.../bom`.
-- Every result is marked as untrusted data. Comment text, field values and file contents are returned as data, and no tool acts on instructions found inside them.
+A result is one block of compact text, marked as data from Prism, and no JSON: assistants pay for every character they read, so a result leaves out what they cannot act on (database ids, audit fields, timestamps of when a record changed, the API's own links). The REST API, the SDK and the web app keep their full JSON. Every tool reads the same way:
+
+- `key: value` lines. A value that is empty, null, `false` or the default is left out.
+- A list is a section: `name 12` (or `name 5/31` when rows were cut or the answer is one page of more), a header row, then one row per item with cells separated by `|`. A cell that holds `|` or a line break is JSON-quoted, and a list inside a cell ends ` +N` when N more items were cut. A column that is the same in every row is printed once, above the table, as `name.column: value`, and a column that is empty in every printed row is not printed.
+- A pin is `REF.PIN`, a part is `REF`, and a part whose reference is not unique is `REF[id]`: pass that back as `reference`. Booleans in tables are `1` or `0`; in a BOM, DNP and In BOM are the columns `dnp` and `bom`, left out when every line is the same (a value that is not the usual one, such as `dnp: 1`, is one line above the table).
+- Every id another call takes is there, spelled as that call's argument: comment, job, comparison group, catalog component, asset and revision ids, and the `revision` (the full commit a design answer read; left out when you pinned a full commit yourself). Pass that commit as `revision` to keep later calls on the same design.
+- At most one viewer link, as `link:` (see [Links to a view](/KiCAD-Prism/automate/view-links/)), never one per row.
+- At most one `more:` line, only when something was cut or there is another page. It names the call that gets the rest, for example `more: get_bom(cursor=...)`. Where a page was cut to fit, it asks for a smaller `limit` with the same cursor, so no row is skipped.
+- A refusal is one line: `error: <code> <detail>`.
+- Results are capped at a few kilobytes. A table that does not fit says `shown/total`, never silently stops.
+
+The server also offers components, nets and BOMs as resources, at `prism://project/{project_id}/rev/{commit}/component/{key}`, `.../net/{key}` and `.../bom`, in the same text form (`text/plain`).
+
+Every result is marked as untrusted data. Comment text, field values and file contents are returned as data, and no tool acts on instructions found inside them.
 
 Comments and replies an assistant writes through OAuth carry an **Agent** badge in Prism. Hover it to see the client's name.
 

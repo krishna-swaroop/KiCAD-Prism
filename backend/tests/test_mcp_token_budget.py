@@ -9,7 +9,8 @@ with ops, an OAuth viewer, a personal access token).
 A result that grew fails here; one that shrank past half its budget fails too, so
 the table stays a ceiling and not a guess. After a deliberate change, refresh the
 table with ``MCP_BUDGET_WRITE=1`` and review the diff; ``MCP_BUDGET_REPORT=<file>``
-writes every measurement (typical and worst) as JSON for a before/after table.
+writes every measurement (typical and worst) as JSON for a before/after table;
+``MCP_BUDGET_DUMP=<dir>`` writes every raw result there, one file per case.
 """
 
 from __future__ import annotations
@@ -128,6 +129,11 @@ class McpTokenBudgetTests(unittest.TestCase):
             raise AssertionError(f"HTTP {status}: {str(body)[:300]}")
         result = body["result"]
         measured = budget.measure(result)
+        dump = os.environ.get("MCP_BUDGET_DUMP")
+        if dump:
+            Path(dump).mkdir(parents=True, exist_ok=True)
+            name = case.key.replace("/", ".")
+            (Path(dump) / f"{name}.json").write_text(json.dumps({"arguments": case.arguments, "result": result}, indent=1, sort_keys=True)[:4_000_000], encoding="utf-8")
         if measured.is_error:
             raise AssertionError(f"the tool answered an error: {measured.text[:300]}")
         if re.search(r"is still (running|queued)|still running", measured.text):

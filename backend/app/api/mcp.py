@@ -48,7 +48,7 @@ from app.core.session import SESSION_COOKIE_NAME
 # First: importing ``tools`` registers every tool in its order (tools/list
 # follows it). A tool module imported before it would register its tools first.
 from app.services.mcp import tools as _tools  # noqa: F401
-from app.services.mcp import audit, governance, invoke, registry, tools_compare
+from app.services.mcp import audit, compact, governance, invoke, registry, tools_compare
 
 router = APIRouter()
 
@@ -268,7 +268,7 @@ async def _job_status(
     )
     if result.get("isError"):
         return None
-    structured = result.get("structuredContent") or {}
+    structured = _structured(result) or {}
     return structured if isinstance(structured, dict) else None
 
 
@@ -286,7 +286,7 @@ async def _review_domain(
     )
     if result.get("isError"):
         return None
-    structured = result.get("structuredContent") or {}
+    structured = _structured(result) or {}
     return structured if isinstance(structured, dict) else None
 
 
@@ -454,7 +454,7 @@ async def _refine_tool_result(
 
     if tool_name != "get_changes" or not result.get("isError"):
         return result
-    error = (result.get("structuredContent") or {}).get("error") or {}
+    error = (_structured(result) or {}).get("error") or {}
     if error.get("status") != 409:
         return result
 
@@ -470,22 +470,46 @@ async def _refine_tool_result(
 def _resource_templates() -> dict[str, Any]:
     return {
         "resourceTemplates": [
-            {**template, "mimeType": "application/json"}
+            {**template, "mimeType": "text/plain"}
             for template in _RESOURCE_TEMPLATES
         ]
     }
 
 
+#: Where a compact tool's route result travels beside its text, for ``/mcp`` itself:
+#: the audit, a task handle, a refusal that is refined. It never reaches the wire.
+_PRIVATE = "_structured"
+
+
+def _structured(result: dict[str, Any]) -> dict[str, Any] | None:
+    """The route's structured result of ``result``: its ``structuredContent``, or a compact tool's private copy."""
+
+    structured = result.get("structuredContent") or result.get(_PRIVATE)
+    return structured if isinstance(structured, dict) else None
+
+
+def _on_the_wire(result: dict[str, Any]) -> dict[str, Any]:
+    """``result`` as the client sees it: a compact tool's text, never its private structured copy."""
+
+    if _PRIVATE not in result:
+        return result
+    return {key: value for key, value in result.items() if key != _PRIVATE}
+
+
 def compact_error_result(result: dict[str, Any]) -> dict[str, Any]:
-    """A refused compact tool reads ``error: <code> <detail>``; the error object stays for the audit."""
+    """A refused compact tool reads ``error: <code> <detail>`` and carries no ``structuredContent``.
+
+    The error object moves to the private copy, for the audit and for ``_refine_tool_result``.
+    """
 
     structured = result.get("structuredContent")
     error = structured.get("error") if isinstance(structured, dict) else None
     if isinstance(error, dict):
         code = error.get("code") or f"http-{error.get('status')}"
         detail = error.get("detail") if isinstance(error.get("detail"), str) else ""
-        text = f"{invoke.DATA_PREFIX}\nerror: {code} {detail}".rstrip()
-        result = {**result, "content": [{"type": "text", "text": text}]}
+        text = f"{invoke.DATA_PREFIX}\n{compact.error_line(code, detail)}"
+        shaped = {key: value for key, value in result.items() if key != "structuredContent"}
+        return {**shaped, "content": [{"type": "text", "text": text}], _PRIVATE: structured}
     return result
 
 
@@ -543,20 +567,22 @@ async def _execute_tool(
         except invoke.HandoffRequired:
             await record("refused", "handoff", None)
             raise
+        if not result.get("isError"):
+            governance.filter_search_projects(state, result)  # before a compact presenter drops it
         audited = result.get("structuredContent")  # a compact tool's presenter drops it
         result = registry.present(tool, arguments, result)
-        if not result.get("isError"):
-            governance.filter_search_projects(state, result)
 
     if tool.compact and result.get("isError"):
         result = compact_error_result(result)
-    structured = result.get("structuredContent") or audited
+    structured = _structured(result) or audited
     error = structured.get("error") if isinstance(structured, dict) else None
     code = error.get("code") if isinstance(error, dict) else None
     outcome = "refused" if refused is not None else (
         "ok" if not result.get("isError") else "error"
     )
     await record(outcome, code, structured)
+    if tool.compact and isinstance(structured, dict):
+        result = {**result, _PRIVATE: structured}
     return result
 
 
@@ -608,19 +634,12 @@ async def _read_resource(
     if result.get("isError"):
         text = (result.get("content") or [{}])[0].get("text", "resource read failed")
         return _rpc_error(request_id, -32602, text)
-    structured = result.get("structuredContent") or {}
-    return _rpc_result(
-        request_id,
-        {
-            "contents": [
-                {
-                    "uri": uri,
-                    "mimeType": "application/json",
-                    "text": json.dumps(structured, ensure_ascii=False, separators=(",", ":"), default=str),
-                }
-            ]
-        },
-    )
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        mime, text = "application/json", json.dumps(structured, ensure_ascii=False, separators=(",", ":"), default=str)
+    else:  # a compact tool's text
+        mime, text = "text/plain", (result.get("content") or [{}])[0].get("text", "")
+    return _rpc_result(request_id, {"contents": [{"uri": uri, "mimeType": mime, "text": text}]})
 
 
 async def _handle(
@@ -683,15 +702,18 @@ async def _handle(
             result = await _refine_tool_result(
                 request, tool.name, arguments, result, authorization
             )
+            if tool.compact and result.get("isError") and "structuredContent" in result:
+                result = compact_error_result(result)
         if (
             tool.name == "compare_revisions"
             and _declares_tasks(params)
             and not result.get("isError")
         ):
-            structured = result.get("structuredContent") or {}
+            structured = _structured(result) or {}
             job_id = structured.get("jobId")
             if isinstance(job_id, str) and job_id:
                 return _rpc_result(request_id, _task_handle(job_id))
+        result = _on_the_wire(result)
         structured = result.get("structuredContent")
         content = result.get("content") or []
         has_image = any(item.get("type") == "image" for item in content if isinstance(item, dict))

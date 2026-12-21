@@ -135,8 +135,8 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.
 - **Long work.** Comparisons and bundle builds run as Prism jobs, exposed through the tasks extension (`io.modelcontextprotocol/tasks`). The task handle is the job id.
 - **Results.**
-  - Every result has a compact text rendering and the same data as `structuredContent`. `tools/list` advertises no `outputSchema`: a model reads the text, and the schemas were most of the listing's size.
-  - Large payloads (a full BOM, netlist, comparison) come back as resource links, not inline text.
+  - A result is one compact text block (D40): `key: value` lines and `|`-separated tables, no JSON and no `structuredContent`. `tools/list` advertises no `outputSchema`: a model reads the text, and the schemas were most of the listing's size. The REST API, the SDK and the web app keep their JSON shapes; the rendering is MCP-only (`services/mcp/compact.py`).
+  - Large payloads (a full BOM, netlist, comparison) come back as pages with a cursor, cut to a byte budget with `shown/total`, never as unbounded inline text.
   - Lists have cursors and a deterministic order.
 - **Errors.** Validation and policy failures are tool execution errors carrying the existing `{code, detail}`, so the model can act on them. They aren't protocol errors.
 - **Untrusted content.** Comment bodies, field values, datasheet text and file contents are returned as data, marked with their source. No tool takes instructions from them: every write needs explicit arguments.
@@ -444,6 +444,7 @@ Bulk import from a Gitea or GitLab organization (#1393) is not a Prism screen. A
 | # | Decision |
 | --- | --- |
 | D39 | **One tool runs the dialog's two steps.** `import_repository` calls `POST /projects/analyze`, waits for the job, picks the projects (default: every one not yet imported; `projects` takes keys or directories), calls `POST /projects/import` for them and waits for that job. The wait is bounded (90 s for both jobs together, as `validate_catalog_component` bounds its own). A job that outlives it is returned as a handle for `get_job`, and a second call finishes the work. The tool never sends the import route an empty selection, which it refuses: a repository whose projects are all registered answers `already-imported` and starts no job. It is a `design` write (designer or admin, `design:write`), the roles that see **Import** in the UI, and governance cannot scope it to a project because it names none. It takes no credential: Prism clones over its own SSH key or the `PRISM_GIT_CREDENTIALS` an administrator configured, and a clone Prism may not read fails with `git_access` and the guidance `POST /projects/access-help` gives the dialog. |
+| D40 | **MCP results are compact text only.** Every tool answers with one text block after the untrusted-data prefix, no `structuredContent` and no `outputSchema` (the token-diet conventions: scalars as `key: value`, tables with `|`, `shown/total`, ` +N`, one `more:` line, `REF.PIN`, `REF[id]`, errors as `error: <code> <detail>`). A presenter per tool (`text_*.py`, on the shared `compact` layer) keeps every id a follow-up call takes and drops bookkeeping; tables fill a byte budget, and a cut page never skips rows (the `more:` line asks for a smaller `limit`). `/mcp` keeps the route's structured result privately for the audit, task handles and refused-call refinement, and never sends it. A per-tool byte budget is checked in CI by `tests/test_mcp_token_budget.py`. |
 
 ### 15.2 Tools
 

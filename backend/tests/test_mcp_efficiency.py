@@ -31,9 +31,10 @@ from app.core.config import settings  # noqa: E402
 from app.core.errors import BadRequest, install_error_handlers  # noqa: E402
 from app.core.security import AuthenticatedUser, require_viewer  # noqa: E402
 from app.services import mcp_auth_service, semantic_index_bundle  # noqa: E402
-from app.services.mcp import invoke, registry  # noqa: E402
+from app.services.mcp import compact, invoke, registry  # noqa: E402
 from app.services.mcp import tools as mcp_tools  # noqa: E402
 from app.services.postgres_database import PostgresDatabase  # noqa: E402
+from support.mcp_text import parse, result_text  # noqa: E402
 from support.postgres import seed_comment, seed_project, seed_reply, seed_repository  # noqa: E402
 from test_mcp_server import (  # noqa: E402
     BASE,
@@ -383,7 +384,8 @@ class McpClientTests(unittest.TestCase):
         refused = self.rpc(read_only, "tools/call", {"name": "add_comment", "arguments": {
             "project_id": "x", "content": "hi", "component": "R1"}})["result"]
         self.assertTrue(refused["isError"])
-        self.assertIn("comments:write", refused["structuredContent"]["error"]["detail"])
+        self.assertIn("comments:write", refused["content"][0]["text"])
+        self.assertIn("error: forbidden", refused["content"][0]["text"])
 
     def test_an_oauth_client_is_still_listed_the_writes_it_can_ask_consent_for(self) -> None:
         # Incremental consent (ADR D14): the 403 challenge is how a client learns it
@@ -521,36 +523,41 @@ class McpClientTests(unittest.TestCase):
         self.comments(project, mcp_tools.DEFAULT_COMMENTS + 5)
         token = mcp_bearer("viewer", "api:read")
         first = self.rpc(token, "tools/call", {"name": "list_comments", "arguments": {"project_id": project}})["result"]
-        body = first["structuredContent"]
-        self.assertEqual(len(body["comments"]), mcp_tools.DEFAULT_COMMENTS)
-        self.assertTrue(body["nextCursor"])
-        rest = self.rpc(
+        page = parse(result_text(first))
+        self.assertEqual(len(page.tables["comments"].rows), mcp_tools.DEFAULT_COMMENTS)
+        cursor = page.more.removeprefix("list_comments(cursor=").removesuffix(")")
+        self.assertTrue(cursor, page.more)
+        rest = parse(result_text(self.rpc(
             token,
             "tools/call",
-            {"name": "list_comments", "arguments": {"project_id": project, "cursor": body["nextCursor"]}},
-        )["result"]["structuredContent"]
-        self.assertEqual(len(rest["comments"]), 5)
-        self.assertNotIn("nextCursor", rest)
+            {"name": "list_comments", "arguments": {"project_id": project, "cursor": cursor}},
+        )["result"]))
+        self.assertEqual(len(rest.tables["comments"].rows), 5)
+        self.assertIsNone(rest.more)
 
-        resolved = self.rpc(
+        resolved = parse(result_text(self.rpc(
             token,
             "tools/call",
             {"name": "list_comments", "arguments": {"project_id": project, "status": "RESOLVED", "limit": 100}},
-        )["result"]["structuredContent"]
-        self.assertTrue(resolved["comments"])
-        self.assertEqual({c["status"] for c in resolved["comments"]}, {"RESOLVED"})
+        )["result"]))
+        self.assertTrue(resolved.tables["comments"].rows)
+        self.assertEqual(set(resolved.tables["comments"].column("status")), {"RESOLVED"})
 
 
     # ------------------------------------------------- default pages fit the text block
 
-    def _text_of(self, token: str, tool: str, arguments: dict) -> tuple[dict, str]:
+    def _text_of(self, token: str, tool: str, arguments: dict):
         result = self.rpc(token, "tools/call", {"name": tool, "arguments": arguments})["result"]
         self.assertFalse(result["isError"], result)
-        return result["structuredContent"], result["content"][0]["text"]
+        self.assertNotIn("structuredContent", result)
+        return parse(result_text(result)), result["content"][0]["text"]
 
-    def _assert_whole(self, text: str) -> None:
-        self.assertLessEqual(len(text.encode("utf-8")), invoke.MAX_TEXT_BYTES)
-        self.assertNotIn('"truncated"', text[:200])
+    def _assert_whole(self, parsed, section: str, text: str) -> None:
+        """The whole page the route returned is printed (``shown`` is every row of it), inside the byte budget."""
+
+        table = parsed.tables[section]
+        self.assertEqual(table.shown, len(table.rows))
+        self.assertLessEqual(len(text.encode("utf-8")), compact.DEFAULT_BUDGET)
 
     def test_the_default_comment_page_fits_the_text_block_whole(self) -> None:
         project = self.project()
@@ -571,11 +578,10 @@ class McpClientTests(unittest.TestCase):
                     seed_reply(conn, f"{comment}-r{reply}", comment, project, content=f"Reply {reply} to note {index}")
             conn.commit()
         token = mcp_bearer("viewer", "api:read")
-        body, text = self._text_of(token, "list_comments", {"project_id": project})
-        self.assertEqual(len(body["comments"]), mcp_tools.DEFAULT_COMMENTS)
-        self.assertTrue(body["nextCursor"])
-        self._assert_whole(text)
-        self.assertIn(body["nextCursor"], text)
+        page, text = self._text_of(token, "list_comments", {"project_id": project})
+        self.assertEqual(len(page.tables["comments"].rows), mcp_tools.DEFAULT_COMMENTS)
+        self._assert_whole(page, "comments", text)
+        self.assertTrue(page.more.startswith("list_comments(cursor="), page.more)
 
     def test_the_default_bom_page_fits_the_text_block_whole(self) -> None:
         project = self.project()
@@ -611,12 +617,11 @@ class McpClientTests(unittest.TestCase):
                 patch.object(bom_api.semantic_index_bundle, "artifact", return_value=artifact),
             ):
                 token = mcp_bearer("viewer", "api:read")
-                body, text = self._text_of(token, "get_bom", {"project_id": project, "revision": commit})
-        self.assertEqual(len(body["lines"]), mcp_tools.DEFAULT_BOM_LINES)
-        self.assertGreater(body["totalLines"], len(body["lines"]))
-        self.assertTrue(body["nextCursor"])
-        self._assert_whole(text)
-        self.assertIn(body["nextCursor"], text)
+                page, text = self._text_of(token, "get_bom", {"project_id": project, "revision": commit})
+        self.assertEqual(len(page.tables["bom"].rows), mcp_tools.DEFAULT_BOM_LINES)
+        self.assertGreater(page.tables["bom"].total, 0)
+        self._assert_whole(page, "bom", text)
+        self.assertTrue(page.more.startswith("get_bom(cursor="), page.more)
 
     def test_the_default_catalog_page_fits_the_text_block_whole_and_says_there_is_more(self) -> None:
         from app.services.component_catalog_service import catalog_service
@@ -638,13 +643,13 @@ class McpClientTests(unittest.TestCase):
             made.append(component["id"])
         self.addCleanup(lambda: [catalog_service.deactivate_component(cid, actor="tests", reason="test") for cid in made])
         token = mcp_bearer("viewer", "api:read")
-        body, text = self._text_of(token, "search_catalog", {"query": tag})
-        self.assertEqual(len(body["items"]), mcp_tools.DEFAULT_CATALOG_HITS)
-        # No nextCursor: the result's own total and pages say there is more, and the
-        # tool's description names them.
-        self.assertEqual((body["total"], body["page"], body["pages"]), (len(made), 1, 3))
-        self._assert_whole(text)
-        self.assertIn('"pages"', text)
+        page, text = self._text_of(token, "search_catalog", {"query": tag})
+        self.assertEqual(len(page.tables["items"].rows), mcp_tools.DEFAULT_CATALOG_HITS)
+        # No cursor: the result's own total, page and pages say there is more, and
+        # the tool's description names them; the more line names the next page.
+        self.assertEqual((page.scalars["total"], page.scalars["page"], page.scalars["pages"]), (str(len(made)), "1", "3"))
+        self._assert_whole(page, "items", text)
+        self.assertEqual(page.more, "search_catalog(page=2)")
         description = registry.tool_named("search_catalog").description
         self.assertIn("total", description)
         self.assertIn("pages", description)
