@@ -1,0 +1,303 @@
+//! The derived view's documents, field for field as the Python engine wrote them
+//! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
+
+use crate::connector::{Datum, Pad, Pin};
+use crate::document::{AuthoredMapping, End, Source};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// A pin as the view shows it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PinOut {
+    pub number: String,
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub net: Option<String>,
+}
+
+impl From<&Pin> for PinOut {
+    fn from(pin: &Pin) -> Self {
+        Self {
+            number: pin.number.clone(),
+            name: pin.name.clone(),
+            kind: pin.kind.clone(),
+            net: pin.net.clone(),
+        }
+    }
+}
+
+/// A catalog part as a connector names it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PartRef {
+    pub component_id: String,
+    pub mpn: String,
+    pub name: Option<String>,
+    pub manufacturer: Option<String>,
+}
+
+/// A connector of an occurrence.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorOut {
+    pub name: String,
+    pub mpn: Option<String>,
+    pub part: Option<PartRef>,
+    pub mount: Option<String>,
+    pub has_datum: bool,
+    pub pin_count: usize,
+    pub pins: Vec<PinOut>,
+}
+
+/// An occurrence with its source status, its change candidate and its connectors.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OccurrenceOut {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub source: Source,
+    pub status: &'static str,
+    pub change: Option<Source>,
+    pub connectors: Vec<ConnectorOut>,
+}
+
+/// The pair data a connection used.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairOut {
+    pub mated_gap_mm: Option<f64>,
+    pub mated_gap_tol_mm: Option<f64>,
+    pub key_relation: Option<String>,
+    pub pin_map: Option<Map<String, Value>>,
+}
+
+/// One mapped pin pair of a connection and the system net it joins.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PinRow {
+    pub a: PinOut,
+    pub b: PinOut,
+    pub net: String,
+}
+
+/// A pin of one end that the mapping gives no partner.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Unpaired {
+    /// `a` or `b`.
+    pub side: &'static str,
+    pub pin: PinOut,
+}
+
+/// A connection with its pin mapping.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ConnectionOut {
+    pub id: String,
+    pub kind: String,
+    pub a: End,
+    pub b: End,
+    pub status: &'static str,
+    pub basis: Option<&'static str>,
+    /// The authored mapping; null when the catalog decides.
+    pub mapping: Option<AuthoredMapping>,
+    pub pair: Option<PairOut>,
+    pub pins: Vec<PinRow>,
+    /// Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    pub unpaired: Vec<Unpaired>,
+    /// Pin pairs a link's net and pin names suggest while it has no mapping. They join no
+    /// nets: only a stored mapping connects a link's pins.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proposed: Vec<ProposedPair>,
+}
+
+/// A pin pair a link could join, for the author to accept.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ProposedPair {
+    pub a: PinOut,
+    pub b: PinOut,
+}
+
+/// One board-local net in a system net.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct LocalNet {
+    pub occ: String,
+    pub net: String,
+}
+
+/// A system net: board nets joined through mapped mates, and net-less pins.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Net {
+    pub id: String,
+    pub name: Option<String>,
+    pub label: String,
+    pub nets: Vec<LocalNet>,
+    pub pins: Vec<String>,
+}
+
+/// What a release freezes for a package port.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Exported {
+    pub mpn: Option<String>,
+    pub mount: Option<String>,
+    pub datum: Option<Datum>,
+    pub pads: Vec<Pad>,
+}
+
+/// An export with the pins it exposes.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ExportOut {
+    pub id: String,
+    pub name: String,
+    pub end: End,
+    pub pins: Vec<PinOut>,
+    pub connector: Option<Exported>,
+    /// The occurrence names the port comes from, outermost first: its end's occurrence,
+    /// then that connector's own path when the end is a nested package's port.
+    pub path: Vec<String>,
+}
+
+/// A finding's severity, worst first.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl Severity {
+    /// The severity named `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "error" => Some(Self::Error),
+            "warning" => Some(Self::Warning),
+            "info" => Some(Self::Info),
+            _ => None,
+        }
+    }
+}
+
+/// Who accepted a finding, when, and why.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Acceptance {
+    pub note: String,
+    pub by: String,
+    pub at: String,
+}
+
+/// A finding with its stable key.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Finding {
+    pub key: String,
+    pub code: &'static str,
+    pub severity: Severity,
+    pub message: String,
+    pub items: Vec<String>,
+    /// What resolves it, when Prism can do it for the user.
+    pub action: Option<Action>,
+    pub accepted: Option<Acceptance>,
+    /// Canonical digest of the finding's failing payload so acceptances reopen if faults change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+}
+
+/// What resolves a finding: a catalog import, or one op the client applies as it is.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Action {
+    Import(ImportAction),
+    Op(OpAction),
+}
+
+/// One op that resolves a finding; `kind` names the op.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OpAction {
+    pub kind: &'static str,
+    pub op: serde_json::Value,
+}
+
+/// The catalog's project import of one component (`POST /api/catalog/import-sessions/projects`,
+/// scope `component`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAction {
+    pub kind: &'static str,
+    pub scope: &'static str,
+    pub project_id: String,
+    pub source_revision: String,
+    pub selection: Selection,
+}
+
+/// Which component an import takes.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Selection {
+    pub reference: String,
+}
+
+/// Open findings per severity, and how many are accepted.
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Counts {
+    pub error: usize,
+    pub warning: usize,
+    pub info: usize,
+    pub accepted: usize,
+}
+
+/// The derived view of a system.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct View {
+    /// `pending` while a board is still being prepared: the view is partial.
+    pub status: &'static str,
+    pub occurrences: Vec<OccurrenceOut>,
+    pub connections: Vec<ConnectionOut>,
+    pub nets: Vec<Net>,
+    pub exports: Vec<ExportOut>,
+    /// Sub-ports the boards' nets suggest, never stored until accepted.
+    #[serde(rename = "subportSuggestions")]
+    pub subport_suggestions: Vec<SubportSuggestion>,
+    /// mates the catalog suggests, never stored until accepted.
+    pub suggestions: Vec<MateSuggestion>,
+    pub findings: Vec<Finding>,
+    pub counts: Counts,
+}
+
+/// A suggested sub-port: `accept` is the op that stores it, once the client adds an `id`.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct SubportSuggestion {
+    pub key: String,
+    pub occ: String,
+    pub conn: String,
+    pub name: String,
+    /// `sheet` or `net-family`.
+    pub basis: &'static str,
+    pub pins: Vec<String>,
+    pub nets: Vec<String>,
+    pub accept: Value,
+}
+
+/// A suggested mate between two free rigid connectors whose parts mate.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MateSuggestion {
+    /// `sug:<occA>/<connA>~<occB>/<connB>`, sides sorted.
+    pub key: String,
+    pub a: End,
+    pub b: End,
+    /// `catalog-pair` or `mating-part`.
+    pub basis: &'static str,
+    /// Its group of competing candidates, numbered from 1 in key order.
+    pub group: usize,
+    /// False when it is the only candidate of both its connectors: `accept-suggestions` with `all` takes it.
+    pub ambiguous: bool,
+    /// The pair has a mated gap and key relation, so the mate will map.
+    pub complete: bool,
+    /// How well the two boards' nets agree across the pins, to choose between rivals.
+    pub nets: NetAgreement,
+}
+
+/// Pins whose nets agree across a suggested mate: through the pair's pin map, else pin n to pin n.
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
+pub struct NetAgreement {
+    /// Pin pairs with a net on both sides and the same name without its sheet path.
+    pub agree: usize,
+    /// Pin pairs with a net on both sides.
+    pub compared: usize,
+}

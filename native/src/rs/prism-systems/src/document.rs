@@ -1,0 +1,198 @@
+//! The stored `prism.system.v5` document: authored decisions only.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The document's schema id.
+pub const SCHEMA: &str = "prism.system.v5";
+/// The document's schema version.
+pub const VERSION: u32 = 1;
+
+/// A system document. Absent groups read as empty.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    #[serde(default = "schema")]
+    pub schema: String,
+    #[serde(default = "version")]
+    pub version: u32,
+    #[serde(default)]
+    pub occurrences: Vec<Occurrence>,
+    #[serde(default)]
+    pub connections: Vec<Connection>,
+    #[serde(default)]
+    pub subports: Vec<Subport>,
+    #[serde(default)]
+    pub exports: Vec<Export>,
+    #[serde(default)]
+    pub dismissed_subport_suggestions: Vec<String>,
+    #[serde(default)]
+    pub dismissed_suggestions: Vec<String>,
+    #[serde(default)]
+    pub accepted_findings: Vec<AcceptedFinding>,
+    /// Sheet layout: item id → layout object. The engine never reads it.
+    #[serde(default)]
+    pub layout: Map<String, Value>,
+    #[serde(default)]
+    pub retired_ids: Vec<String>,
+}
+
+fn schema() -> String {
+    SCHEMA.to_owned()
+}
+
+fn version() -> u32 {
+    VERSION
+}
+
+impl Document {
+    /// A new, empty system.
+    pub fn empty() -> Self {
+        Self {
+            schema: schema(),
+            version: VERSION,
+            ..Self::default()
+        }
+    }
+
+    /// The occurrence with this id.
+    pub fn occurrence(&self, id: &str) -> Option<&Occurrence> {
+        self.occurrences.iter().find(|o| o.id == id)
+    }
+}
+
+/// What an occurrence places.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Board,
+    Device,
+    Package,
+}
+
+impl Kind {
+    /// The kind's name as the document spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Board => "board",
+            Kind::Device => "device",
+            Kind::Package => "package",
+        }
+    }
+}
+
+/// One placed board, device or package.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Occurrence {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub source: Source,
+}
+
+/// A pinned source. A board names `projectId`, `commit` and `follow`; a device
+/// `componentId` and `revisionId`; a package `systemId` and `release`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<i64>,
+}
+
+/// One end of a connection, sub-port or export: an occurrence's connector, maybe one sub-port of it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct End {
+    pub occ: String,
+    pub conn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subport: Option<String>,
+}
+
+/// A connection between two connectors or sub-ports (a `mate`, board to board, or a `link` that a harness will carry).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Connection {
+    pub id: String,
+    pub kind: String,
+    pub a: End,
+    pub b: End,
+    /// The authored pin mapping; absent when the catalog decides (a mate) or nobody has yet (a link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<AuthoredMapping>,
+}
+
+/// A pin mapping the system's author decided: pin number to pin number,
+/// or an explicit pin map in the author's order.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum AuthoredMapping {
+    /// Each pin meets the pin with the same number.
+    ByNumber,
+    /// `a pin → b pin`.
+    PinMap {
+        #[serde(rename = "pinMap")]
+        pin_map: serde_json::Map<String, serde_json::Value>,
+    },
+}
+
+impl Document {
+    /// The connector names each occurrence's connections, sub-ports and exports name.
+    #[must_use]
+    pub fn named_ends(&self, occ: &str) -> Vec<String> {
+        let ends = self
+            .connections
+            .iter()
+            .flat_map(|c| [(&c.a.occ, &c.a.conn), (&c.b.occ, &c.b.conn)])
+            .chain(self.subports.iter().map(|s| (&s.occ, &s.conn)))
+            .chain(self.exports.iter().map(|e| (&e.end.occ, &e.end.conn)));
+        let mut names: Vec<String> = ends
+            .filter(|(o, _)| o.as_str() == occ)
+            .map(|(_, c)| c.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
+/// A named, ordered set of one connector's pins.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Subport {
+    pub id: String,
+    pub occ: String,
+    pub conn: String,
+    pub name: String,
+    pub pins: Vec<String>,
+}
+
+/// One connector or sub-port the system offers as its interface.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Export {
+    pub id: String,
+    pub name: String,
+    pub end: End,
+}
+
+/// A finding someone accepted, with the note it requires.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct AcceptedFinding {
+    pub key: String,
+    pub note: String,
+    pub by: String,
+    pub at: String,
+    /// Canonical payload digest of the accepted finding; when present, acceptance only
+    /// applies while the newly derived finding has the same fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+}
