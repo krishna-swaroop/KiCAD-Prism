@@ -1563,6 +1563,29 @@
         "title": "AssetSearchPage",
         "type": "object"
       },
+      "AuditCountsOut": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "info": {
+            "title": "Info",
+            "type": "integer"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "error",
+          "warning",
+          "info"
+        ],
+        "title": "AuditCountsOut",
+        "type": "object"
+      },
       "AuditEvent": {
         "additionalProperties": true,
         "properties": {
@@ -1643,6 +1666,146 @@
           "items"
         ],
         "title": "AuditEventPage",
+        "type": "object"
+      },
+      "AuditFindingOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message",
+          "references"
+        ],
+        "title": "AuditFindingOut",
+        "type": "object"
+      },
+      "AuditGroupOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "findings": {
+            "title": "Findings",
+            "type": "integer"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "findings",
+          "parts"
+        ],
+        "title": "AuditGroupOut",
+        "type": "object"
+      },
+      "AuditLimitsOut": {
+        "properties": {
+          "maxTempC": {
+            "title": "Maxtempc",
+            "type": "number"
+          },
+          "minTempC": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mintempc"
+          }
+        },
+        "required": [
+          "maxTempC"
+        ],
+        "title": "AuditLimitsOut",
+        "type": "object"
+      },
+      "AuditStatsOut": {
+        "properties": {
+          "bomLines": {
+            "title": "Bomlines",
+            "type": "integer"
+          },
+          "components": {
+            "title": "Components",
+            "type": "integer"
+          },
+          "placed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Footprints with a reference; null without a board.",
+            "title": "Placed"
+          },
+          "ratedParts": {
+            "description": "Assembled parts that state a temperature rating.",
+            "title": "Ratedparts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components",
+          "bomLines",
+          "ratedParts"
+        ],
+        "title": "AuditStatsOut",
         "type": "object"
       },
       "AuditVerification": {
@@ -2221,6 +2384,66 @@
           "file"
         ],
         "title": "Body_upload_project_thumbnail",
+        "type": "object"
+      },
+      "BomAuditOut": {
+        "properties": {
+          "assembly": {
+            "enum": [
+              "all",
+              "assembly"
+            ],
+            "title": "Assembly",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AuditCountsOut"
+          },
+          "designKey": {
+            "title": "Designkey",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AuditFindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AuditGroupOut"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/AuditLimitsOut"
+          },
+          "placementsAvailable": {
+            "title": "Placementsavailable",
+            "type": "boolean"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/AuditStatsOut"
+          }
+        },
+        "required": [
+          "commit",
+          "designKey",
+          "assembly",
+          "placementsAvailable",
+          "limits",
+          "counts",
+          "stats",
+          "groups",
+          "findings"
+        ],
+        "title": "BomAuditOut",
         "type": "object"
       },
       "BomLineOut": {
@@ -6076,6 +6299,251 @@
           "progress"
         ],
         "title": "CheckStarted",
+        "type": "object"
+      },
+      "ChecksOut": {
+        "properties": {
+          "buildId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buildid"
+          },
+          "checksId": {
+            "title": "Checksid",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "druHash": {
+            "title": "Druhash",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "kicadVersion": {
+            "title": "Kicadversion",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "matched": {
+            "description": "How many violations match the filters.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ChecksSummaryOut",
+            "description": "Counts over every violation of the run, whatever the filters."
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/ViolationOut"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checksId",
+          "status",
+          "commit",
+          "kicadVersion",
+          "druHash",
+          "kinds",
+          "sources",
+          "summary",
+          "matched",
+          "violations"
+        ],
+        "title": "ChecksOut",
+        "type": "object"
+      },
+      "ChecksStartOut": {
+        "properties": {
+          "cached": {
+            "description": "True when the answer needed no run.",
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "checksId": {
+            "title": "Checksid",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "kinds": {
+            "description": "The kinds that have a report now.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Per kind, `job` (run here) or `release` (a release build's evidence).",
+            "title": "Sources",
+            "type": "object"
+          },
+          "status": {
+            "description": "`completed` when every requested kind has a report; else the job's status.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checksId",
+          "status",
+          "commit",
+          "kinds",
+          "sources",
+          "cached"
+        ],
+        "title": "ChecksStartOut",
+        "type": "object"
+      },
+      "ChecksStartRequest": {
+        "properties": {
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "erc",
+                    "drc"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which checks to run; omitted runs every one the revision has a source for.",
+            "title": "Kinds"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "title": "Revision"
+          }
+        },
+        "title": "ChecksStartRequest",
+        "type": "object"
+      },
+      "ChecksSummaryOut": {
+        "properties": {
+          "byKind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bykind",
+            "type": "object"
+          },
+          "byRule": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCountOut"
+            },
+            "title": "Byrule",
+            "type": "array"
+          },
+          "bySeverity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Byseverity",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "byKind",
+          "bySeverity",
+          "byRule"
+        ],
+        "title": "ChecksSummaryOut",
         "type": "object"
       },
       "ChoiceRequest": {
@@ -22067,6 +22535,130 @@
         "title": "ModelConversionJob",
         "type": "object"
       },
+      "ModelDiagnosticOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "raw_path": {
+            "description": "The model path as the footprint writes it.",
+            "title": "Raw Path",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "undefined_variable",
+              "missing_in_library",
+              "absolute_path",
+              "bare_filename",
+              "conversion_failed"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "status": {
+            "description": "`not_checked`: an absolute path, which the server does not look up.",
+            "enum": [
+              "unresolved",
+              "not_checked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variable"
+          }
+        },
+        "required": [
+          "reference",
+          "raw_path",
+          "status",
+          "reason",
+          "detail"
+        ],
+        "title": "ModelDiagnosticOut",
+        "type": "object"
+      },
+      "ModelDiagnosticsOut": {
+        "properties": {
+          "boardAvailable": {
+            "title": "Boardavailable",
+            "type": "boolean"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Entries per reason, over the whole board.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ModelDiagnosticOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "matched": {
+            "description": "Entries matching the `status` filter.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "models": {
+            "description": "Every footprint model reference on the board, the healthy ones included.",
+            "title": "Models",
+            "type": "integer"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "source": {
+            "enum": [
+              "recorded",
+              "computed"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "models",
+          "source",
+          "boardAvailable",
+          "counts",
+          "matched",
+          "entries"
+        ],
+        "title": "ModelDiagnosticsOut",
+        "type": "object"
+      },
       "ModelGlb": {
         "additionalProperties": true,
         "properties": {
@@ -32169,6 +32761,43 @@
           "made_on"
         ],
         "title": "RowForecast",
+        "type": "object"
+      },
+      "RuleCountOut": {
+        "properties": {
+          "bySeverity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Byseverity",
+            "type": "object"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "erc",
+              "drc",
+              "unconnected",
+              "parity"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "rule",
+          "count",
+          "bySeverity"
+        ],
+        "title": "RuleCountOut",
         "type": "object"
       },
       "RulesRequest": {
@@ -42915,6 +43544,143 @@
         "title": "ViewerSupportFiles",
         "type": "object"
       },
+      "ViolationItemOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "ViolationItemOut",
+        "type": "object"
+      },
+      "ViolationOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "itemCount": {
+            "title": "Itemcount",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ViolationItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "erc",
+              "drc",
+              "unconnected",
+              "parity"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "nets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position of the first located item, mm.",
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "rule",
+          "severity",
+          "description",
+          "references",
+          "nets",
+          "items",
+          "itemCount"
+        ],
+        "title": "ViolationOut",
+        "type": "object"
+      },
       "Wait": {
         "additionalProperties": true,
         "properties": {
@@ -52642,6 +53408,122 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/bom/audit": {
+      "get": {
+        "operationId": "get_bom_audit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+              "title": "Commit"
+            }
+          },
+          {
+            "description": "Which BOM the line checks read; `assembly` is what gets built.",
+            "in": "query",
+            "name": "assembly",
+            "required": false,
+            "schema": {
+              "default": "assembly",
+              "description": "Which BOM the line checks read; `assembly` is what gets built.",
+              "enum": [
+                "all",
+                "assembly"
+              ],
+              "title": "Assembly",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Flag parts whose Temp_min rating is above this.",
+            "in": "query",
+            "name": "min_temp_c",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": -273,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flag parts whose Temp_min rating is above this.",
+              "title": "Min Temp C"
+            }
+          },
+          {
+            "description": "Flag parts whose Temp_max rating is below this (default 85).",
+            "in": "query",
+            "name": "max_temp_c",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": -273,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flag parts whose Temp_max rating is below this (default 85).",
+              "title": "Max Temp C"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BomAuditOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "BOM and schematic-to-PCB hygiene findings of a revision",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/branches": {
       "get": {
         "description": "List branch refs that can be viewed without switching the working checkout.",
@@ -55617,6 +56499,373 @@
         "summary": "Download one comparison sidecar",
         "tags": [
           "design-compare"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/3d-models": {
+      "get": {
+        "operationId": "get_model_diagnostics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unresolved",
+                    "not_checked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "JSON only; CSV is the whole list.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "JSON only; CSV is the whole list.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDiagnosticsOut"
+                }
+              },
+              "text/csv": {}
+            },
+            "description": "Diagnostics as JSON, or CSV with `format=csv`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Footprint 3D model paths that do not resolve, and why",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/checks": {
+      "get": {
+        "operationId": "get_design_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+              "title": "Revision"
+            }
+          },
+          {
+            "description": "`unconnected` and `parity` are DRC's own lists.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "erc",
+                    "drc",
+                    "unconnected",
+                    "parity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`unconnected` and `parity` are DRC's own lists.",
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "error",
+                    "warning",
+                    "exclusion"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "description": "KiCad's violation type, e.g. `clearance`.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "KiCad's violation type, e.g. `clearance`.",
+              "title": "Rule"
+            }
+          },
+          {
+            "description": "A designator the violation names.",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A designator the violation names.",
+              "title": "Reference"
+            }
+          },
+          {
+            "description": "A net the violation names (DRC lists).",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A net the violation names (DRC lists).",
+              "title": "Net"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "ERC and DRC violations of a revision: counts, and the violations filtered and paged",
+        "tags": [
+          "design-checks"
+        ]
+      },
+      "post": {
+        "operationId": "start_design_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChecksStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksStartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start ERC and DRC of a revision, or answer from the stored checks",
+        "tags": [
+          "design-checks"
         ]
       }
     },

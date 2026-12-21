@@ -98,6 +98,13 @@ def missing_models(archive: Archive, libraries: kicad_libraries.Snapshot) -> dic
     return kicad_variables.missing_models(placements, kicad_variables.project_text_variables(project), libraries.folder_of)
 
 
+def model_diagnostics(archive: Archive, libraries: kicad_libraries.Snapshot) -> dict[str, Any]:
+    """Per footprint, the model paths that do not resolve and why (``kicad_variables.model_diagnostics``)."""
+
+    placements, project = _documents(archive)
+    return kicad_variables.model_diagnostics(placements, kicad_variables.project_text_variables(project), libraries.folder_of)
+
+
 def _gltfpack_bin() -> str | None:
     # Opt-in only until validated against real boards in the container image;
     # enabling changes the cached GLB contents and byte layout.

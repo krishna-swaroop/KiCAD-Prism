@@ -749,6 +749,11 @@
     "path": "/api/v1/auth/config",
     "typed": true
   },
+  "get_bom_audit": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/bom/audit",
+    "typed": true
+  },
   "get_build": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/release-studio/builds/{build_id}",
@@ -879,6 +884,11 @@
     "path": "/api/v1/projects/{project_id}/design-bundles",
     "typed": true
   },
+  "get_design_checks": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/checks",
+    "typed": true
+  },
   "get_design_component": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design/components/{ref}",
@@ -997,6 +1007,11 @@
   "get_metadata_job": {
     "method": "GET",
     "path": "/api/v1/catalog/metadata/jobs/{job_id}",
+    "typed": true
+  },
+  "get_model_diagnostics": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/3d-models",
     "typed": true
   },
   "get_monorepo_structure": {
@@ -2377,6 +2392,11 @@
   "start": {
     "method": "POST",
     "path": "/api/v1/supply/checks",
+    "typed": true
+  },
+  "start_design_checks": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/design/checks",
     "typed": true
   },
   "start_design_compare": {

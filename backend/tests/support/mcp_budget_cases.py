@@ -58,6 +58,7 @@ def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterato
     """
 
     from app.api import project_bom as bom_api
+    from app.api import project_bom_audit as audit_api
     from app.api import project_design_query as design_api
     from app.services import semantic_index_bundle
     from app.services.design_query import index as design_index
@@ -68,6 +69,8 @@ def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterato
     ready.opened = SimpleNamespace(revision_key="e" * 64, generator_digest="f" * 64)
     ready.response_headers.return_value = {}
     project = SimpleNamespace(id=PROJECT, path="/repo/project")
+    placements = GOLDENS / board / "placements.json"
+    footprints = json.loads(placements.read_text(encoding="utf-8")) if placements.is_file() else None
     design_index.clear_cache()
     bom_api.clear_bom_cache()
     with contextlib.ExitStack() as stack:
@@ -77,6 +80,8 @@ def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterato
             (design_index.semantic_index_service, "artifact_file", mock.Mock(return_value=artifact)),
             (design_api, "get_project_for_role_or_404", mock.Mock(return_value=project)),
             (bom_api, "get_project_for_role_or_404", mock.Mock(return_value=project)),
+            (audit_api, "get_project_for_role_or_404", mock.Mock(return_value=project)),
+            (audit_api, "_placements", mock.Mock(return_value=footprints)),
             (design_api.design_revision, "resolve", mock.Mock(return_value=COMMIT)),
             (bom_api.semantic_index_bundle, "ready", mock.Mock(return_value=ready)),
             (bom_api.semantic_index_bundle, "artifact", mock.Mock(return_value=artifact)),
@@ -114,6 +119,8 @@ def design_cases() -> list[Case]:
         Case("get_neighborhood", "worst", {**base, "reference": worst_part, "depth": 2}, live=_live("rs-cynthion")),
         Case("get_bom", "typical", {**base}, live=_live("rs-usb-pd")),
         Case("get_bom", "worst", {**base, "limit": 1000}, live=_live("rs-cynthion")),
+        Case("audit_bom", "typical", {**base}, live=_live("rs-usb-pd")),
+        Case("audit_bom", "worst", {**base, "assembly": "all", "max_temp_c": 125}, live=_live("rs-cynthion")),
     ]
 
 
@@ -315,6 +322,10 @@ def other_cases() -> list[Case]:
     add(_pair("get_catalog_component", {"component_id": COMPONENT}, sizes={"assets": 3, "previews": 2, "representations": 1}, worst_sizes={"assets": 6, "previews": 6, "representations": 4}))
     add(_pair("get_release_status", project, sizes={"candidates": 3, "builds": 2}, worst_sizes={"candidates": 10, "builds": 4}))
     add(_pair("compare_revisions", {**project, "base": COMMIT, "head": OTHER_COMMIT}))
+    checks = {"violations": 10, "byRule": 6, "references": 2, "nets": 2, "items": 3, "kinds": 2}
+    add(_pair("run_design_checks", project, sizes=checks, worst_sizes={**checks, "byRule": 40, "references": 12, "nets": 12}))
+    add(_pair("get_design_checks", project, {"limit": 500}, sizes={**checks, "violations": 25}, worst_sizes={**checks, "violations": 500, "byRule": 40, "references": 12, "nets": 12, "items": 6}))
+    add(_pair("get_3d_model_diagnostics", project, {"limit": 1000}, sizes={"entries": 30}, worst_sizes={"entries": 1000}))
     add(_pair("get_changes", {**project, "job_id": JOB, "domain": "pcb"}, {"limit": 200}, sizes=review_groups, worst_sizes={**review_groups, "groups": 200}))
     add(_pair("list_catalog_fields", {}, sizes={"items": 24, "enum_values": 3}, worst_sizes={"items": 60, "enum_values": 12}))
     add(_pair("search_catalog_assets", {"query": "LQFP"}, {"limit": 100}, sizes={"items": 20}, worst_sizes={"items": 100}))

@@ -1,4 +1,5 @@
-"""Compact text for the design reads: ``get_component``, ``get_components``, ``find_in_design``, ``get_nets``, ``get_bom``.
+"""Compact text for the design reads: ``get_component``, ``get_components``, ``find_in_design``, ``get_nets``, ``get_bom``,
+``run_design_checks``, ``get_design_checks``, ``audit_bom``, ``get_3d_model_diagnostics``.
 
 Identity (CONVENTIONS): a part is ``REF``, and ``REF[id]`` when the reference is
 not unique in the result; a pin is ``REF.PIN``; a net is its name. A viewer link
@@ -276,3 +277,154 @@ def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
 
 
 compact.renders("get_bom", _bom)
+
+
+# ------------------------------------------------------------ release gates
+
+#: References in one audit finding.
+AUDIT_REFS_SHOWN = 40
+#: References and nets in one violation row.
+VIOLATION_NAMES_SHOWN = 8
+
+
+def _pending(out: Output, structured: dict[str, Any]) -> bool:
+    """A revision whose design data is still being built answers with that, not with an empty result."""
+
+    if structured.get("status") != "pending" or "retryAfterSeconds" not in structured:
+        return False
+    out.scalar("status", "pending")
+    out.line("The design data of this revision is being prepared; call again shortly.")
+    return True
+
+
+def _counts(values: dict[str, Any]) -> str:
+    return " ".join(f"{key}={value}" for key, value in values.items())
+
+
+def _checks(arguments: dict[str, Any], structured: dict[str, Any], tool: str) -> Output:
+    out = Output()
+    if _pending(out, structured):
+        return out
+    _head(out, arguments, structured)
+    out.scalar("status", structured.get("status"))
+    out.scalar("job_id", structured.get("jobId") if structured.get("status") != "completed" else None)
+    out.scalar("error", structured.get("error"))
+    out.scalar("sources", _counts(structured.get("sources") or {}))
+    summary = structured.get("summary")
+    if not isinstance(summary, dict):
+        if structured.get("status") != "completed":
+            out.line("Checks are running; call run_design_checks again, or get_design_checks when done.")
+        return out
+    if structured.get("status") != "completed" and not structured.get("kinds"):
+        out.line("Checks are running; call run_design_checks again, or get_design_checks when done.")
+        return out
+    out.scalar("total", summary.get("total"), keep=True)
+    out.scalar("by_kind", _counts(summary.get("byKind") or {}))
+    out.scalar("by_severity", _counts(summary.get("bySeverity") or {}))
+    rules = [
+        [row.get("kind"), row.get("rule"), *((row.get("bySeverity") or {}).get(name, 0) for name in ("error", "warning", "exclusion"))]
+        for row in summary.get("byRule") or []
+        if isinstance(row, dict)
+    ]
+    if rules:
+        out.table("rules", ["kind", "rule", "error", "warning", "excluded"], rules, limit=20)
+    matched = structured.get("matched")
+    if matched is not None and matched != summary.get("total"):
+        out.scalar("matched", matched, keep=True)
+    rows = []
+    for violation in structured.get("violations") or []:
+        if not isinstance(violation, dict):
+            continue
+        x, y = violation.get("x"), violation.get("y")
+        rows.append(
+            [
+                violation.get("kind"),
+                violation.get("severity"),
+                violation.get("rule"),
+                items(violation.get("references") or [], cap=VIOLATION_NAMES_SHOWN),
+                items(violation.get("nets") or [], cap=VIOLATION_NAMES_SHOWN),
+                f"{compact.number(x)},{compact.number(y)}" if x is not None and y is not None else None,
+                violation.get("sheet"),
+                violation.get("description"),
+            ]
+        )
+    header, shaped = _prune(["kind", "severity", "rule", "refs", "nets", "at_mm", "sheet", "description"], rows)
+    out.table("violations", header, shaped, total=matched, primary=False)
+    cursor = structured.get("nextCursor")
+    if tool == "get_design_checks":
+        out.more = compact.page_more(tool, "violations", arguments, cursor)
+    else:
+        out.more = lambda shaped_output: "get_design_checks(project_id, severity=…, rule=…, cursor=…)" if cursor or shaped_output.cut else None
+    return out
+
+
+compact.renders("run_design_checks", lambda arguments, structured: _checks(arguments, structured, "run_design_checks"))
+compact.renders("get_design_checks", lambda arguments, structured: _checks(arguments, structured, "get_design_checks"))
+
+
+def _audit(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
+    out = Output()
+    if _pending(out, structured):
+        return out
+    _head(out, arguments, structured)
+    out.scalar("assembly", structured.get("assembly"))
+    limits = structured.get("limits") or {}
+    out.scalar("temp_required_c", _counts({key: compact.number(value) for key, value in limits.items() if value is not None}))
+    if not structured.get("placementsAvailable"):
+        out.line("No board placements: schematic-to-PCB checks were skipped.")
+    out.scalar("counts", _counts(structured.get("counts") or {}))
+    out.scalar("stats", _counts({key: value for key, value in (structured.get("stats") or {}).items() if value is not None}))
+    out.table(
+        "groups",
+        ["code", "severity", "findings", "parts"],
+        [[row.get("code"), row.get("severity"), row.get("findings"), row.get("parts")] for row in structured.get("groups") or []],
+    )
+    wanted = str(arguments.get("severity") or "")
+    findings = [
+        finding
+        for finding in structured.get("findings") or []
+        if isinstance(finding, dict) and (not wanted or finding.get("severity") == wanted)
+    ]
+    header, rows = _prune(
+        ["severity", "code", "refs", "value", "message"],
+        [
+            [
+                finding.get("severity"),
+                finding.get("code"),
+                items(finding.get("references") or [], cap=AUDIT_REFS_SHOWN),
+                finding.get("value"),
+                finding.get("message"),
+            ]
+            for finding in findings
+        ],
+    )
+    out.table("findings", header, rows)
+    hint = "GET /bom/audit holds every finding" if wanted else "audit_bom(project_id, severity=error)"
+    out.more = lambda shaped: hint if shaped.cut else None
+    return out
+
+
+compact.renders("audit_bom", _audit)
+
+
+def _model_diagnostics(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
+    out = Output()
+    if _pending(out, structured):
+        return out
+    _head(out, arguments, structured)
+    if not structured.get("boardAvailable"):
+        out.line("This revision has no board.")
+    out.scalar("models", structured.get("models"), keep=True)
+    out.scalar("issues", sum((structured.get("counts") or {}).values()), keep=True)
+    out.scalar("by_reason", _counts(structured.get("counts") or {}))
+    entries = [entry for entry in structured.get("entries") or [] if isinstance(entry, dict)]
+    header, rows = _prune(
+        ["ref", "reason", "path", "detail"],
+        [[entry.get("reference"), entry.get("reason"), entry.get("raw_path"), entry.get("detail")] for entry in entries],
+    )
+    out.table("models", header, rows, total=structured.get("matched"))
+    out.more = compact.page_more("get_3d_model_diagnostics", "models", arguments, structured.get("nextCursor"))
+    return out
+
+
+compact.renders("get_3d_model_diagnostics", _model_diagnostics)

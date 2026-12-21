@@ -131,6 +131,7 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
   - `list_comments`;
   - `search_catalog`, `get_catalog_component`;
   - `get_release_status`;
+  - `run_design_checks`, `get_design_checks`, `audit_bom`, `get_3d_model_diagnostics` (release-gate reads);
   - `render_view` (D9): a PNG of a schematic region, PCB area or 3D view at a revision, with given components or nets highlighted. Schematic and PCB views are kicad-cli SVG plots cropped to the region, with the highlight drawn as an SVG overlay above the artwork, then rasterised with CairoSVG. A 3D view is kicad-cli's own render and carries no highlight overlay.
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.
 - **Long work.** Comparisons and bundle builds run as Prism jobs, exposed through the tasks extension (`io.modelcontextprotocol/tasks`). The task handle is the job id.

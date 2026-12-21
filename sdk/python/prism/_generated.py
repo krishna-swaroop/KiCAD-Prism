@@ -261,6 +261,12 @@ class AssetSearchPage(TypedDict, total=True):
     items: list[AssetSearchItem]
 
 
+class AuditCountsOut(TypedDict, total=True):
+    error: int
+    info: int
+    warning: int
+
+
 class AuditEvent(TypedDict, total=True):
     actor: str
     component_id: str
@@ -277,6 +283,33 @@ class AuditEvent(TypedDict, total=True):
 
 class AuditEventPage(TypedDict, total=True):
     items: list[AuditEvent]
+
+
+class AuditFindingOut(TypedDict, total=False):
+    code: str
+    message: str
+    references: list[str]
+    severity: str
+    value: str | None
+
+
+class AuditGroupOut(TypedDict, total=True):
+    code: str
+    findings: int
+    parts: int
+    severity: str
+
+
+class AuditLimitsOut(TypedDict, total=False):
+    maxTempC: float
+    minTempC: float | None
+
+
+class AuditStatsOut(TypedDict, total=False):
+    bomLines: int
+    components: int
+    placed: int | None
+    ratedParts: int
 
 
 class AuditVerification(TypedDict, total=False):
@@ -406,6 +439,18 @@ class Body_upload_model_file(TypedDict, total=True):
 
 class Body_upload_project_thumbnail(TypedDict, total=True):
     file: str
+
+
+class BomAuditOut(TypedDict, total=True):
+    assembly: str
+    commit: str
+    counts: AuditCountsOut
+    designKey: str
+    findings: list[AuditFindingOut]
+    groups: list[AuditGroupOut]
+    limits: AuditLimitsOut
+    placementsAvailable: bool
+    stats: AuditStatsOut
 
 
 class BomLineOut(TypedDict, total=True):
@@ -1061,6 +1106,45 @@ class CheckStarted(TypedDict, total=True):
     parts: int
     progress: CheckProgress
     skipped: list[SkippedLine]
+
+
+class ChecksOut(TypedDict, total=False):
+    buildId: str | None
+    checksId: str
+    commit: str
+    druHash: str
+    error: str | None
+    jobId: str | None
+    kicadVersion: str
+    kinds: list[str]
+    matched: int
+    nextCursor: str | None
+    sources: dict[str, str]
+    status: str
+    summary: ChecksSummaryOut
+    violations: list[ViolationOut]
+
+
+class ChecksStartOut(TypedDict, total=False):
+    cached: bool
+    checksId: str
+    commit: str
+    jobId: str | None
+    kinds: list[str]
+    sources: dict[str, str]
+    status: str
+
+
+class ChecksStartRequest(TypedDict, total=False):
+    kinds: list[str] | None
+    revision: str | None
+
+
+class ChecksSummaryOut(TypedDict, total=True):
+    byKind: dict[str, int]
+    byRule: list[RuleCountOut]
+    bySeverity: dict[str, int]
+    total: int
 
 
 class ChoiceRequest(TypedDict, total=True):
@@ -4054,6 +4138,26 @@ class ModelConversionJob(TypedDict, total=True):
     status: str | None
 
 
+class ModelDiagnosticOut(TypedDict, total=False):
+    detail: str
+    raw_path: str
+    reason: str
+    reference: str
+    status: str
+    variable: str | None
+
+
+class ModelDiagnosticsOut(TypedDict, total=False):
+    boardAvailable: bool
+    commit: str
+    counts: dict[str, int]
+    entries: list[ModelDiagnosticOut]
+    matched: int
+    models: int
+    nextCursor: str | None
+    source: str
+
+
 class ModelGlb(TypedDict, total=True):
     bounds: dict[str, Any]
     converter: str
@@ -5886,6 +5990,13 @@ class RowForecast(TypedDict, total=False):
     runout: RunoutForecast | None
 
 
+class RuleCountOut(TypedDict, total=True):
+    bySeverity: dict[str, int]
+    count: int
+    kind: str
+    rule: str
+
+
 class RulesRequest(TypedDict, total=False):
     likely_out_percent: int | None
     muted: list[str]
@@ -7703,6 +7814,27 @@ class ViewerSupportFiles(TypedDict, total=True):
     files: list[ViewerSupportFile]
 
 
+class ViolationItemOut(TypedDict, total=False):
+    description: str
+    x: float | None
+    y: float | None
+
+
+class ViolationOut(TypedDict, total=False):
+    description: str
+    id: str
+    itemCount: int
+    items: list[ViolationItemOut]
+    kind: str
+    nets: list[str]
+    references: list[str]
+    rule: str
+    severity: str
+    sheet: str | None
+    x: float | None
+    y: float | None
+
+
 class Wait(TypedDict, total=True):
     n: int
     quoted_days: float | None
@@ -9194,6 +9326,15 @@ class GeneratedClient:
             "/api/v1/auth/config",
         )
 
+    def get_bom_audit(self, project_id: str, *, commit: str | None = None, assembly: str = 'assembly', min_temp_c: float | None = None, max_temp_c: float | None = None) -> BomAuditOut:
+        """BOM and schematic-to-PCB hygiene findings of a revision"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/bom/audit",
+            path_params={"project_id": project_id},
+            query={"commit": commit, "assembly": assembly, "min_temp_c": min_temp_c, "max_temp_c": max_temp_c},
+        )
+
     def get_build(self, project_id: str, build_id: str) -> BuildDetail:
         """A build with its configuration, readiness and sign-offs"""
         return self._request(
@@ -9420,6 +9561,15 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
+    def get_design_checks(self, project_id: str, *, revision: str | None = None, kind: str | None = None, severity: str | None = None, rule: str | None = None, reference: str | None = None, net: str | None = None, limit: int = 50, cursor: str | None = None) -> ChecksOut:
+        """ERC and DRC violations of a revision: counts, and the violations filtered and paged"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/checks",
+            path_params={"project_id": project_id},
+            query={"revision": revision, "kind": kind, "severity": severity, "rule": rule, "reference": reference, "net": net, "limit": limit, "cursor": cursor},
+        )
+
     def get_design_component(self, project_id: str, ref: str, *, revision: str | None = None, id: str | None = None) -> DesignComponentOut:
         """Get Design Component"""
         return self._request(
@@ -9624,6 +9774,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/metadata/jobs/{job_id}",
             path_params={"job_id": job_id},
+        )
+
+    def get_model_diagnostics(self, project_id: str, *, revision: str | None = None, status: str | None = None, format: str = 'json', limit: int = 100, cursor: str | None = None) -> ModelDiagnosticsOut:
+        """Footprint 3D model paths that do not resolve, and why"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/design/3d-models",
+            path_params={"project_id": project_id},
+            query={"revision": revision, "status": status, "format": format, "limit": limit, "cursor": cursor},
         )
 
     def get_monorepo_structure(self, repo_name: str, *, subpath: str = '') -> MonorepoStructure:
@@ -11901,6 +12060,15 @@ class GeneratedClient:
         return self._request(
             "POST",
             "/api/v1/supply/checks",
+            body=body,
+        )
+
+    def start_design_checks(self, project_id: str, *, body: dict[str, Any] | None = None) -> ChecksStartOut:
+        """Start ERC and DRC of a revision, or answer from the stored checks"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/design/checks",
+            path_params={"project_id": project_id},
             body=body,
         )
 
