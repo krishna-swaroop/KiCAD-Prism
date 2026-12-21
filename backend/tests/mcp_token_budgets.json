@@ -31,6 +31,9 @@
     "find_part_alternatives": {
       "bytes": 9600
     },
+    "get_3d_model_diagnostics": {
+      "bytes": 8800
+    },
     "get_board_summary": {
       "bytes": 9100
     },
@@ -59,6 +62,9 @@
       "bytes": 6550
     },
     "get_components": {
+      "bytes": 8900
+    },
+    "get_design_checks": {
       "bytes": 8900
     },
     "get_event_and_webhook_health": {
@@ -172,6 +178,9 @@
     "reuse_catalog_asset": {
       "bytes": 12950
     },
+    "run_design_checks": {
+      "bytes": 5700
+    },
     "search_catalog": {
       "bytes": 8700
     },
@@ -211,16 +220,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 42950
+      "bytes": 45600
     },
     "admin_ops": {
-      "bytes": 50450
+      "bytes": 53100
     },
     "oauth_viewer": {
-      "bytes": 22050
+      "bytes": 23400
     },
     "pat": {
-      "bytes": 18950
+      "bytes": 20450
     }
   }
 }

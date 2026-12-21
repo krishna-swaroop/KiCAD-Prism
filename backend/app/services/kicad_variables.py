@@ -232,6 +232,110 @@ def missing_models(
     return counts
 
 
+#: Model formats KiCad's GLB/STEP export reads; anything else cannot be converted.
+MODEL_SUFFIXES = frozenset({".step", ".stp", ".stpz", ".wrl", ".wrz", ".igs", ".iges"})
+#: A path that names a place on one machine: POSIX or home-relative, a Windows drive, a UNC share or a file URI.
+_ABSOLUTE = re.compile(r"^(?:[\\/~]|[A-Za-z]:|file:)", re.IGNORECASE)
+_SEPARATOR = re.compile(r"[\\/]")
+
+
+def _problem(status: str, reason: str, detail: str, variable: str | None = None) -> dict[str, Any]:
+    return {"status": status, "reason": reason, "detail": detail, "variable": variable}
+
+
+def _unsupported(path: str) -> dict[str, Any] | None:
+    name = _SEPARATOR.split(path)[-1]
+    suffix = ("." + name.rsplit(".", 1)[1].lower()) if "." in name else ""
+    if suffix in MODEL_SUFFIXES:
+        return None
+    what = f"unsupported model format {suffix}" if suffix else "the file name has no model extension"
+    return _problem("unresolved", "conversion_failed", what)
+
+
+def _not_looked_up() -> dict[str, Any]:
+    return _problem("not_checked", "absolute_path", "absolute path, not looked up")
+
+
+def model_problem(
+    path: str, text_variables: Mapping[str, str], folder_of: Callable[[str], Path | None]
+) -> dict[str, Any] | None:
+    """Why one footprint model path does not resolve, or ``None`` when nothing is wrong with it.
+
+    An absolute path is never looked at, so a board cannot learn which files the
+    server has: it is ``not_checked``, neither found nor missing. Only files
+    under a variable's own folder are looked at, as ``missing_models`` does. A
+    path relative to the project (``${KIPRJMOD}/...``, ``models/x.step``) is the
+    repository's own and only its format is judged.
+    """
+
+    if path.startswith("kicad-embed://"):
+        return None
+    if _ABSOLUTE.match(path):
+        return _not_looked_up()
+    named = variables_in(path, text_variables)
+    if not named:
+        # Only the project's own text variables are left to expand.
+        expanded = expand(path, text_variables, lambda _name: None)
+        if expanded is None:
+            return None
+        if _ABSOLUTE.match(expanded):
+            return _not_looked_up()
+        if not _SEPARATOR.search(expanded) and not _ALIAS.match(path):
+            return _problem("unresolved", "bare_filename", "a file name with no folder or path variable")
+        return _unsupported(expanded)
+    undefined = sorted(name for name in named if folder_of(name) is None)
+    if undefined:
+        return _problem(
+            "unresolved",
+            "undefined_variable",
+            f"{', '.join(undefined)} is not defined on this server",
+            ", ".join(undefined),
+        )
+    expanded = expand(path, text_variables, folder_of)
+    if expanded is None or "${" in expanded:
+        return None  # it also goes through ${KIPRJMOD}, which is not this server's to know
+    expanded = expanded.replace("\\", "/")
+    variable = ", ".join(sorted(named))
+    if not _inside(expanded, (folder_of(name) for name in named)) or not _model_file(expanded):
+        return _problem("unresolved", "missing_in_library", f"not in the library behind {variable}", variable)
+    unsupported = _unsupported(expanded)
+    return {**unsupported, "variable": variable} if unsupported else None
+
+
+def model_diagnostics(
+    placements: Mapping[str, Any] | None,
+    text_variables: Mapping[str, str],
+    folder_of: Callable[[str], Path | None],
+) -> dict[str, Any]:
+    """``{"models": n, "entries": [...]}``: every model reference that needs attention, per footprint.
+
+    An entry is ``reference``, ``raw_path`` (as the board writes it), ``status``
+    (``unresolved`` or ``not_checked``), ``reason``, ``detail`` and ``variable``.
+    ``models`` counts every model reference looked at, the healthy ones included.
+    """
+
+    total = 0
+    entries: list[dict[str, Any]] = []
+    footprints = placements.get("footprints") if isinstance(placements, Mapping) else None
+    for footprint in footprints or []:
+        if not isinstance(footprint, Mapping):
+            continue
+        for model in footprint.get("models") or []:
+            path = model.get("path") if isinstance(model, Mapping) else None
+            if not isinstance(path, str) or not path:
+                continue
+            total += 1
+            problem = model_problem(path, text_variables, folder_of)
+            if problem is not None:
+                entries.append({"reference": str(footprint.get("reference") or ""), "raw_path": path, **problem})
+    entries.sort(key=lambda entry: (_natural(entry["reference"]), entry["raw_path"]))
+    return {"models": total, "entries": entries}
+
+
+def _natural(text: str) -> list[Any]:
+    return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", text)]
+
+
 def merge(counts: Iterable[Mapping[str, int]]) -> dict[str, int]:
     total: dict[str, int] = {}
     for part in counts:

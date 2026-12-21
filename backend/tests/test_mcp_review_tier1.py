@@ -530,3 +530,12 @@ def test_the_route_and_the_tool_pass_semantic_only(monkeypatch: pytest.MonkeyPat
     tool = registry.tool_named("compare_revisions")
     assert tool.args({"project_id": "p1", "base": BASE, "head": HEAD})[2]["semantic_only"] is False
     assert tool.args({"project_id": "p1", "base": BASE, "head": HEAD, "semantic_only": True})[2]["semantic_only"] is True
+
+
+@pytest.mark.parametrize("tool", ["list_pins", "get_board_summary"])
+def test_a_revision_still_being_built_says_so_instead_of_an_empty_result(tool: str) -> None:
+    from app.services.mcp import text_design
+
+    render = {"list_pins": text_design._pins, "get_board_summary": text_design._board_summary}[tool]
+    out = render({"project_id": "p1"}, {"status": "pending", "retryAfterSeconds": 5})
+    assert "being prepared" in str(vars(out))

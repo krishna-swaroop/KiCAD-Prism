@@ -834,6 +834,7 @@ __all__: list[str] = []
 # The other tool modules. The registry groups reads, writes and ops tools
 # itself; this order is only the order within each group, which clients see.
 from app.services.mcp import tools_compare as _tools_compare  # noqa: E402, F401
+from app.services.mcp import tools_review as _tools_review  # noqa: E402, F401
 from app.services.mcp import tools_catalog_reads as _tools_catalog_reads  # noqa: E402, F401
 from app.services.mcp import tools_writes as _tools_writes  # noqa: E402, F401
 from app.services.mcp import tools_import as _tools_import  # noqa: E402, F401

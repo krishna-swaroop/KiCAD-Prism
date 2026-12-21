@@ -16,6 +16,7 @@ as Git left it.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -26,8 +27,9 @@ import shutil
 import stat
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from app.core import errors
 from app.core.config import settings
@@ -435,10 +437,86 @@ def prune_renders(
     return removed
 
 
+# -- design checks -----------------------------------------------------------
+#
+# The canonical ERC and DRC reports of one revision, keyed by the hash of
+# (project, commit, KiCad version, design-rules hash): a JSON record per
+# key, written atomically. ``design_checks`` owns the contents.
+
+CHECKS_BUDGET = 60
+
+
+def checks_dir(project_path: str | Path, anchor: Optional[str] = None) -> Path:
+    """The directory holding one project's design-check records."""
+
+    return derived_root() / "checks" / _project_key(project_path, anchor)
+
+
+def checks_path(project_path: str | Path, checks_id: str, anchor: Optional[str] = None) -> Path:
+    """The record path for one check id; nothing is created."""
+
+    if not _HEX64_RE.fullmatch(checks_id):
+        raise ValueError("a checks id is 64 lowercase hex digits")
+    return checks_dir(project_path, anchor) / f"{checks_id}.json"
+
+
+@contextmanager
+def checks_lock(project_path: str | Path, *, anchor: Optional[str] = None) -> Iterator[None]:
+    """Serialize read-modify-write of one project's check records across processes."""
+
+    directory = checks_dir(project_path, anchor)
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / ".lock", "a+b") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def write_checks_record(
+    project_path: str | Path, checks_id: str, record: dict, *, anchor: Optional[str] = None
+) -> Path:
+    """Write one design-check record (status, job, canonical reports)."""
+
+    path = checks_path(project_path, checks_id, anchor)
+    _write_atomic(path, json.dumps(record, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    return path
+
+
+def find_checks(project_path: str | Path, checks_id: str, *, anchor: Optional[str] = None) -> Optional[dict]:
+    """A design-check record, or ``None`` when there is none."""
+
+    try:
+        return json.loads(checks_path(project_path, checks_id, anchor).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def prune_checks(project_path: str | Path, *, keep: int = CHECKS_BUDGET, anchor: Optional[str] = None) -> int:
+    """Drop the oldest design-check records past ``keep``; returns how many were removed."""
+
+    directory = checks_dir(project_path, anchor)
+    if not directory.is_dir():
+        return 0
+    entries: list[tuple[float, Path]] = []
+    for path in directory.glob("*.json"):
+        try:
+            entries.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    removed = 0
+    for _, path in sorted(entries, key=lambda item: item[0])[: max(0, len(entries) - keep)]:
+        path.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
 def discard(project_path: str | Path, anchor: Optional[str] = None) -> None:
     """Drop every derived asset for a project checkout."""
     shutil.rmtree(thumbnail_dir(project_path, anchor), ignore_errors=True)
     shutil.rmtree(render_dir(project_path, anchor), ignore_errors=True)
+    shutil.rmtree(checks_dir(project_path, anchor), ignore_errors=True)
 
 
 # -- release studio cached members -------------------------------------------
