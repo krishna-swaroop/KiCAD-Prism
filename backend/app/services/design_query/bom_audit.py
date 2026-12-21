@@ -59,8 +59,9 @@ _IMPERIAL = "|".join(_PACKAGES)
 #: ``R_0603_1608Metric``, ``C_0402``: the code stands alone between separators.
 _FOOTPRINT_CODE = re.compile(rf"(?<![0-9])({_IMPERIAL})(?![0-9])")
 _FOOTPRINT_METRIC = re.compile(r"(?<![0-9])(\d{4})Metric")
-#: ``CRCW0603100KFKEA``, ``RC0402FR``, ``C0805C104K``: the code follows letters; digits may follow it.
-_MPN_CODE = re.compile(rf"(?<![0-9])({_IMPERIAL})")
+#: ``CRCW0603100KFKEA``, ``RC0402FR``, ``C0805C104K``: the code follows the series letters the part number
+#: starts with. Later digits are the value (``ERJ3EKF1210V`` is a 121 ohm 0603).
+_MPN_CODE = re.compile(rf"^[A-Z]{{1,6}}[-_ ]?({_IMPERIAL})")
 #: A footprint of a chip passive: only these are held to the package size of a part number.
 _PASSIVE = re.compile(r"^(?:Resistor|Capacitor|Inductor)_SMD:|(?:^|:)(?:R|C|L|FB)_", re.IGNORECASE)
 
@@ -79,9 +80,9 @@ def footprint_package(footprint: str) -> str | None:
 
 
 def mpn_package(mpn: str) -> str | None:
-    """The first imperial chip size a part number names (``CRCW0603100KFKEA`` -> ``0603``)."""
+    """The imperial chip size a part number names after its series letters (``CRCW0603100KFKEA`` -> ``0603``)."""
 
-    match = _MPN_CODE.search(mpn.upper())
+    match = _MPN_CODE.search(mpn.strip().upper())
     return match.group(1) if match else None
 
 
@@ -201,7 +202,8 @@ def _packages(components: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         mpn = bom_field(component.get("fields") or {}, MPN)
         wanted = footprint_package(footprint) if footprint else None
         named = mpn_package(mpn) if mpn else None
-        if wanted and named and wanted != named:
+        # ``C0603X5R`` is a metric 0603 (an imperial 0201) from some makers: not a mismatch on 0201.
+        if wanted and named and named not in (wanted, _PACKAGES[wanted]):
             grouped.setdefault((wanted, named, mpn), []).append(str(component.get("reference") or ""))
     return [
         _finding(

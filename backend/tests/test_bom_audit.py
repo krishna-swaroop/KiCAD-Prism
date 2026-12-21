@@ -118,6 +118,15 @@ class FindingTests(unittest.TestCase):
         self.assertIsNone(bom_audit.footprint_package("Package_SO:SOIC-8_0402"))
         self.assertEqual(bom_audit.mpn_package("c0402c104k4ractu"), "0402")
         self.assertIsNone(bom_audit.mpn_package("GRM155R71C104KA88D"))
+        self.assertIsNone(bom_audit.mpn_package("ERJ3EKF1210V"))
+
+    def test_a_metric_size_code_on_its_own_imperial_footprint_is_not_a_mismatch(self):
+        def codes(footprint):
+            part = _part("C1", footprint=footprint, **{"Manufacturer Part Number": "C0603X5R1A104K030BC"})
+            return _codes(bom_audit.audit([part], None))
+
+        self.assertNotIn("package_mismatch", codes("Capacitor_SMD:C_0201_0603Metric"))
+        self.assertIn("package_mismatch", codes("Capacitor_SMD:C_0402_1005Metric"))
 
     def test_temperature_ratings_are_held_to_the_range(self):
         parts = [

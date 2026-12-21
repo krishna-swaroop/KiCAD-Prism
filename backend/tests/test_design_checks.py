@@ -365,6 +365,15 @@ class RouteAndToolTests(_Checks):
         self.assertIn("total: 5", text)
         self.assertIn("pin_not_connected", text)
 
+    def test_run_tool_answers_a_cached_kind_after_another_kind_failed(self):
+        self.work(self.start(["drc"])["jobId"])
+        self.start(["erc"])
+        with mock.patch.object(service, "_refresh", side_effect=lambda _path, record, _anchor: {**record, "status": "failed", "error": "erc-failed"}):
+            result = self._execute(kinds=["drc"])
+        self.assertFalse(result.get("isError"))
+        self.assertEqual(result["structuredContent"]["status"], "completed")
+        self.assertEqual(result["structuredContent"]["kinds"], ["drc"])
+
     def _text(self, structured: dict) -> str:
         return text_design._checks({"project_id": "p1"}, structured, "run_design_checks").render(8000)
 

@@ -72,6 +72,9 @@ async def execute_run(
         if record is None:
             return invoke.error_result("invalid-response", "Prism answered without a checks record")
         state = str(record.get("status") or "")
+        if started.get("status") == "completed":
+            # Every kind asked for has its report; a failure on the record is another kind's.
+            return invoke.success_result({**record, "status": "completed", "error": None})
         if state == "failed":
             return invoke.error_result("checks-failed", f"The checks failed: {record.get('error') or 'unknown'}", status=422)
         if state == "cancelled":
