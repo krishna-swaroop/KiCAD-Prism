@@ -420,6 +420,21 @@ project's last release chose another. A project preset with the same name as an
 organization preset is hidden. The build exports with explicit `kicad-cli`
 flags, so the schematic does not need the preset saved in it.
 
+An organization preset is printed in full wherever the release BOM appears. The
+CSV has the preset's columns, order and headers. A column whose field a symbol
+spells another way is filled from that spelling (`Manufacturer` or `MFR`,
+`Datasheet` or `Datasheet link`, `RQjC (C/W)` or `RQjC_bottom (C/W)`,
+`Mass (g)` or `Mass (mg)`, converted), and generated columns (`#`, quantity,
+DNP) are written by KiCad. The BOM sheet in the release documents prints the same
+columns across the sheet's width, with every header whole.
+
+`get_bom` and `prism bom --compact` print the same columns, order and headers
+when the preset Release Studio would pick for the project is an organization
+preset. A column that has a value on any line is always printed, however few
+lines have it; a column empty on every line is left out. The compact BOM keeps
+the engineering BOM's lines (one per value), so the preset sets what is printed,
+not how lines group.
+
 When a build is requested, Prism copies the preset's layout into the release
 configuration (`bom_definition`), which is part of the technical digest. Editing
 or deleting a preset changes later releases only; a release already built keeps

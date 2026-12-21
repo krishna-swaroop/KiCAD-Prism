@@ -19,12 +19,12 @@ logger = logging.getLogger(__name__)
 #: as one, but the Source step always offers it explicitly.
 DEFAULT_VARIANT = "default"
 
-_BUILTIN_BOM_PRESETS: tuple[str, ...] = (
+BUILTIN_BOM_PRESETS: tuple[str, ...] = (
     "Grouped By Value",
     "Grouped By Value and Footprint",
     "Attributes",
 )
-_CURRENT_SETTINGS = "Current project settings"
+CURRENT_SETTINGS = "Current project settings"
 SOURCE_DEFAULT_KEYS: tuple[str, ...] = (
     "board",
     "schematic",
@@ -115,11 +115,11 @@ def discover_source(
     schematic = _sibling(board, schematics, ".kicad_sch") if board else (_preferred(schematics) or "")
     project = _sibling(board, projects, ".kicad_pro") if board else (_preferred(projects) or "")
 
-    presets = list(_BUILTIN_BOM_PRESETS)
+    presets = list(BUILTIN_BOM_PRESETS)
     if project:
         presets = _bom_presets(root, commit_sha, project) + presets
-        if _CURRENT_SETTINGS not in presets:
-            presets.insert(0, _CURRENT_SETTINGS)
+        if CURRENT_SETTINGS not in presets:
+            presets.insert(0, CURRENT_SETTINGS)
 
     discovered = {
         "boards": boards,
@@ -131,7 +131,7 @@ def discover_source(
             root, commit_sha, relative_path, project or board or schematic, project_id
         ),
         "bom_presets": presets,
-        "default_bom_preset": presets[0] if presets else _CURRENT_SETTINGS,
+        "default_bom_preset": presets[0] if presets else CURRENT_SETTINGS,
         "variant": "",
     }
     return apply_source_defaults(discovered)

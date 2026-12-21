@@ -26,8 +26,8 @@ from supply_api_helpers import request  # noqa: E402
 
 ROOT = "/api/settings/bom-presets"
 
-PIXXEL = {
-    "name": "Pixxel BoM V1.0",
+HOUSE = {
+    "name": "House BoM V1.0",
     "description": "Official release BoM format",
     "columns": [
         {"field": "ITEM_NUMBER", "label": "#"},
@@ -48,7 +48,7 @@ def user(role: str) -> AuthenticatedUser:
 
 class LayoutTests(unittest.TestCase):
     def test_generated_fields_are_written_one_way_and_duplicates_dropped(self) -> None:
-        preset = bom_presets.validate(PIXXEL)
+        preset = bom_presets.validate(HOUSE)
         self.assertEqual(preset.columns[0].field, "${ITEM_NUMBER}")
         self.assertEqual(preset.columns[2].field, "${QUANTITY}")
         self.assertEqual(preset.columns[4].field, "${DNP}")
@@ -56,7 +56,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(preset.sort_field, "Reference")
 
     def test_the_flags_carry_every_column_in_order(self) -> None:
-        argv = bom_presets.cli_argv(bom_presets.definition(bom_presets.validate(PIXXEL)))
+        argv = bom_presets.cli_argv(bom_presets.definition(bom_presets.validate(HOUSE)))
         self.assertEqual(
             argv,
             (
@@ -72,7 +72,7 @@ class LayoutTests(unittest.TestCase):
         )
 
     def test_filter_and_dnp_exclusion_become_flags(self) -> None:
-        argv = bom_presets.cli_argv({**PIXXEL, "filter": "Value=TP", "exclude_dnp": True})
+        argv = bom_presets.cli_argv({**HOUSE, "filter": "Value=TP", "exclude_dnp": True})
         self.assertIn("--exclude-dnp", argv)
         self.assertEqual(argv[argv.index("--filter") + 1], "Value=TP")
         # KiCad 10.0's --sort-asc crashes on any value; the default (ascending) is used.
@@ -84,14 +84,14 @@ class LayoutTests(unittest.TestCase):
 
     def test_invalid_layouts_are_refused(self) -> None:
         cases = {
-            "no name": {**PIXXEL, "name": " "},
-            "built-in name": {**PIXXEL, "name": "Grouped By Value"},
-            "no columns": {**PIXXEL, "columns": []},
-            "comma in a label": {**PIXXEL, "columns": [{"field": "Value", "label": "Value, nominal"}]},
-            "comma in a field": {**PIXXEL, "columns": [{"field": "A,B", "label": "AB"}]},
-            "duplicate label": {**PIXXEL, "columns": [{"field": "A", "label": "X"}, {"field": "B", "label": "x"}]},
-            "not a boolean": {**PIXXEL, "exclude_dnp": "yes"},
-            "too many columns": {**PIXXEL, "columns": [{"field": f"F{i}", "label": f"L{i}"} for i in range(61)]},
+            "no name": {**HOUSE, "name": " "},
+            "built-in name": {**HOUSE, "name": "Grouped By Value"},
+            "no columns": {**HOUSE, "columns": []},
+            "comma in a label": {**HOUSE, "columns": [{"field": "Value", "label": "Value, nominal"}]},
+            "comma in a field": {**HOUSE, "columns": [{"field": "A,B", "label": "AB"}]},
+            "duplicate label": {**HOUSE, "columns": [{"field": "A", "label": "X"}, {"field": "B", "label": "x"}]},
+            "not a boolean": {**HOUSE, "exclude_dnp": "yes"},
+            "too many columns": {**HOUSE, "columns": [{"field": f"F{i}", "label": f"L{i}"} for i in range(61)]},
         }
         for case, raw in cases.items():
             with self.subTest(case=case), self.assertRaises(Invalid):
@@ -100,14 +100,14 @@ class LayoutTests(unittest.TestCase):
 
 class BuildTests(unittest.TestCase):
     def test_a_snapshot_wins_over_the_preset_name(self) -> None:
-        definition = bom_presets.definition(bom_presets.validate(PIXXEL))
-        self.assertEqual(_bom_extra_argv("Pixxel BoM V1.0", definition), bom_presets.cli_argv(definition))
-        self.assertEqual(_bom_extra_argv("Pixxel BoM V1.0"), ("--preset", "Pixxel BoM V1.0"))
+        definition = bom_presets.definition(bom_presets.validate(HOUSE))
+        self.assertEqual(_bom_extra_argv("House BoM V1.0", definition), bom_presets.cli_argv(definition, aliases=True))
+        self.assertEqual(_bom_extra_argv("House BoM V1.0"), ("--preset", "House BoM V1.0"))
         self.assertEqual(_bom_extra_argv("Current project settings"), ())
 
     def test_the_configuration_keeps_the_snapshot_and_its_digest_depends_on_it(self) -> None:
-        definition = bom_presets.definition(bom_presets.validate(PIXXEL))
-        common = {"board": "a.kicad_pcb", "schematic": "a.kicad_sch", "bom_preset": "Pixxel BoM V1.0"}
+        definition = bom_presets.definition(bom_presets.validate(HOUSE))
+        common = {"board": "a.kicad_pcb", "schematic": "a.kicad_sch", "bom_preset": "House BoM V1.0"}
         config = synthesize_configuration(**common, bom_definition=definition)
         self.assertEqual(config["bom_definition"], definition)
         edited = {**definition, "group_by": ["Value"]}
@@ -151,22 +151,22 @@ class DossierTableTests(unittest.TestCase):
 
 class SourceTests(unittest.TestCase):
     DISCOVERED = {
-        "bom_presets": ["Current project settings", "Pixxel BoM V1.0", "Fab", "Grouped By Value"],
+        "bom_presets": ["Current project settings", "House BoM V1.0", "Fab", "Grouped By Value"],
         "default_bom_preset": "Current project settings",
         "variants": ["default"],
     }
 
     def test_organization_presets_come_first_and_become_the_default(self) -> None:
-        result = with_organization_presets(self.DISCOVERED, ["Pixxel BoM V1.0"])
+        result = with_organization_presets(self.DISCOVERED, ["House BoM V1.0"])
         self.assertEqual(
-            result["bom_presets"], ["Pixxel BoM V1.0", "Current project settings", "Fab", "Grouped By Value"]
+            result["bom_presets"], ["House BoM V1.0", "Current project settings", "Fab", "Grouped By Value"]
         )
-        self.assertEqual(result["organization_bom_presets"], ["Pixxel BoM V1.0"])
-        self.assertEqual(result["default_bom_preset"], "Pixxel BoM V1.0")
+        self.assertEqual(result["organization_bom_presets"], ["House BoM V1.0"])
+        self.assertEqual(result["default_bom_preset"], "House BoM V1.0")
 
     def test_a_saved_pick_still_beats_the_organization_default(self) -> None:
         result = apply_source_defaults(
-            with_organization_presets(self.DISCOVERED, ["Pixxel BoM V1.0"]), {"bom_preset": "Fab"}
+            with_organization_presets(self.DISCOVERED, ["House BoM V1.0"]), {"bom_preset": "Fab"}
         )
         self.assertEqual(result["default_bom_preset"], "Fab")
 
@@ -176,8 +176,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result["default_bom_preset"], "Current project settings")
 
 
-def _view(name: str = "Pixxel BoM V1.0") -> dict:
-    preset = bom_presets.validate({**PIXXEL, "name": name})
+def _view(name: str = "House BoM V1.0") -> dict:
+    preset = bom_presets.validate({**HOUSE, "name": name})
     return {
         **bom_presets.definition(preset),
         "description": preset.description,
@@ -189,7 +189,7 @@ def _view(name: str = "Pixxel BoM V1.0") -> dict:
 
 
 class RouteTests(unittest.TestCase):
-    ROUTES = (("GET", ""), ("POST", ""), ("GET", "/Pixxel"), ("PUT", "/Pixxel"), ("DELETE", "/Pixxel"))
+    ROUTES = (("GET", ""), ("POST", ""), ("GET", "/House"), ("PUT", "/House"), ("DELETE", "/House"))
 
     def setUp(self) -> None:
         import app.main as main
@@ -206,26 +206,26 @@ class RouteTests(unittest.TestCase):
         for role in ("viewer", "designer"):
             for method, path in self.ROUTES:
                 with self.subTest(role=role, route=f"{method} {path}"):
-                    body = PIXXEL if method in ("POST", "PUT") else None
+                    body = HOUSE if method in ("POST", "PUT") else None
                     self.assertEqual(self.call(method, path, role=role, body=body).status, 403)
         self.store.list_all.assert_not_called()
 
     def test_every_route_of_the_router_is_one_of_those_tested(self) -> None:
         paths = {(next(iter(route.methods - {"HEAD"})), route.path.removeprefix(ROOT)) for route in api.router.routes}
-        self.assertEqual(paths, {(method, path.replace("Pixxel", "{name}")) for method, path in self.ROUTES})
+        self.assertEqual(paths, {(method, path.replace("House", "{name}")) for method, path in self.ROUTES})
 
     def test_create_returns_the_etag(self) -> None:
         self.store.create.return_value = _view()
-        response = self.call("POST", body=PIXXEL)
+        response = self.call("POST", body=HOUSE)
         self.assertEqual(response.status, 201)
-        self.assertEqual(response.headers.get("etag"), '"bom-preset:Pixxel BoM V1.0:1"')
+        self.assertEqual(response.headers.get("etag"), '"bom-preset:House BoM V1.0:1"')
         self.assertEqual(self.store.create.call_args.kwargs["updated_by"], "admin@example.org")
 
     def test_writes_need_if_match_and_pass_its_version(self) -> None:
-        self.assertEqual(self.call("PUT", "/Pixxel", body=PIXXEL).status, 428)
-        self.assertEqual(self.call("DELETE", "/Pixxel").status, 428)
-        self.store.update.return_value = _view("Pixxel")
-        response = self.call("PUT", "/Pixxel", body=PIXXEL, etag='"bom-preset:Pixxel:4"')
+        self.assertEqual(self.call("PUT", "/House", body=HOUSE).status, 428)
+        self.assertEqual(self.call("DELETE", "/House").status, 428)
+        self.store.update.return_value = _view("House")
+        response = self.call("PUT", "/House", body=HOUSE, etag='"bom-preset:House:4"')
         self.assertEqual(response.status, 200)
         self.assertEqual(self.store.update.call_args.kwargs["expected_version"], 4)
 
@@ -248,11 +248,11 @@ class CandidateSnapshotTests(unittest.TestCase):
         return build.enqueue.call_args.args[0], lookup
 
     def test_an_organization_preset_travels_with_the_job(self) -> None:
-        definition = bom_presets.definition(bom_presets.validate(PIXXEL))
-        payload, lookup = self._enqueue("Pixxel BoM V1.0", definition)
-        lookup.assert_called_once_with("Pixxel BoM V1.0")
+        definition = bom_presets.definition(bom_presets.validate(HOUSE))
+        payload, lookup = self._enqueue("House BoM V1.0", definition)
+        lookup.assert_called_once_with("House BoM V1.0")
         self.assertEqual(payload["bom_definition"], definition)
-        self.assertEqual(payload["bom_preset"], "Pixxel BoM V1.0")
+        self.assertEqual(payload["bom_preset"], "House BoM V1.0")
 
     def test_a_project_preset_carries_no_snapshot(self) -> None:
         payload, _ = self._enqueue("Fab", None)
@@ -276,22 +276,22 @@ class StoreTests(unittest.TestCase):
     def test_create_read_update_delete(self) -> None:
         from app.core.errors import Conflict, NotFound, StaleVersion
 
-        created = self.store.create(PIXXEL, updated_by="admin@example.org")
-        self.assertEqual(created["etag"], '"bom-preset:Pixxel BoM V1.0:1"')
-        self.assertEqual(self.store.names(), ["Pixxel BoM V1.0"])
+        created = self.store.create(HOUSE, updated_by="admin@example.org")
+        self.assertEqual(created["etag"], '"bom-preset:House BoM V1.0:1"')
+        self.assertEqual(self.store.names(), ["House BoM V1.0"])
         with self.assertRaises(Conflict):
-            self.store.create({**PIXXEL, "name": "pixxel bom v1.0"}, updated_by="admin@example.org")
-        self.assertEqual(self.store.snapshot("Pixxel BoM V1.0"), bom_presets.definition(bom_presets.validate(PIXXEL)))
+            self.store.create({**HOUSE, "name": "house bom v1.0"}, updated_by="admin@example.org")
+        self.assertEqual(self.store.snapshot("House BoM V1.0"), bom_presets.definition(bom_presets.validate(HOUSE)))
         self.assertIsNone(self.store.snapshot("Fab"))
         with self.assertRaises(StaleVersion):
-            self.store.update("Pixxel BoM V1.0", PIXXEL, expected_version=7, updated_by="a")
+            self.store.update("House BoM V1.0", HOUSE, expected_version=7, updated_by="a")
         updated = self.store.update(
-            "Pixxel BoM V1.0", {**PIXXEL, "name": "Pixxel BoM V1.1"}, expected_version=1, updated_by="b"
+            "House BoM V1.0", {**HOUSE, "name": "House BoM V1.1"}, expected_version=1, updated_by="b"
         )
-        self.assertEqual(updated["etag"], '"bom-preset:Pixxel BoM V1.1:2"')
-        self.store.delete("Pixxel BoM V1.1", expected_version=2)
+        self.assertEqual(updated["etag"], '"bom-preset:House BoM V1.1:2"')
+        self.store.delete("House BoM V1.1", expected_version=2)
         with self.assertRaises(NotFound):
-            self.store.get("Pixxel BoM V1.1")
+            self.store.get("House BoM V1.1")
 
 
 if __name__ == "__main__":

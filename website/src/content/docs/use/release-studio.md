@@ -208,7 +208,7 @@ name and revision.
 | Testpoint | Test point views |
 | Drill | Drill drawing, with via types, counts and spans taken from the board |
 | Schematic | The schematic |
-| BOM | The BOM from your chosen preset, as a CSV and a typeset PDF. With an organization preset, the PDF prints the preset's columns and headers; otherwise it prints Reference, Qty, Value, Manufacturer, MPN, Footprint, Datasheet and DNP |
+| BOM | The BOM from your chosen preset, as a CSV and a typeset PDF. With an organization preset, the CSV and the PDF print the preset's columns, order and headers (a field a symbol spells another way still fills its column); otherwise it prints Reference, Qty, Value, Manufacturer, MPN, Footprint, Datasheet and DNP |
 
 The cover's revision history lists this release first, then the earlier
 GitHub or GitLab Releases of the repository. If Prism cannot reach the forge,

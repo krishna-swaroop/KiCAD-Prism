@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from app.services.mcp import compact
-from app.services.mcp.compact import Output, cell, items
+from app.services.mcp.compact import Output, items
 
 #: A net's pins in one cell: a power rail can have hundreds; ``get_net`` lists them all.
 NET_PINS_SHOWN = 40
@@ -24,18 +24,11 @@ _FIELD_SKIP = {
 }
 
 
-_BOM_SKIP = {"reference", "sheetfile", "sheetname"}
-
-
-def _bookkeeping(name: str, *, bom: bool = False) -> bool:
-    """A symbol field that is a column or flag of its own, or KiCad's own bookkeeping.
-
-    A BOM row has no column for the value or footprint apart from its fields, so there they stay.
-    """
+def _bookkeeping(name: str) -> bool:
+    """A symbol field that is a column or flag of its own, or KiCad's own bookkeeping."""
 
     lowered = name.lower()
-    skipped = _BOM_SKIP if bom else _FIELD_SKIP
-    return lowered in skipped or lowered.startswith(("kicad_", "ki_", "_"))
+    return lowered in _FIELD_SKIP or lowered.startswith(("kicad_", "ki_", "_"))
 
 
 def _revision(structured: dict[str, Any]) -> Any:
@@ -201,50 +194,16 @@ def _nets(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
 compact.renders("get_nets", _nets)
 
 
-#: BOM fields that are yes/no flags: ``{field: (column, default)}``; a column prints ``1``/``0``.
-_BOM_FLAGS = {"DNP": ("dnp", "0"), "In BOM": ("bom", "1")}
-_YES_NO = {"yes": "1", "true": "1", "1": "1", "no": "0", "false": "0", "0": "0"}
-
-
-def _bom_columns(lines: list[dict[str, Any]], declared: list[str]) -> list[str]:
-    """The fields worth a column: in the project's column order, with a value somewhere, no bookkeeping."""
-
-    present: dict[str, set[str]] = {}
-    for line in lines:
-        for name, value in (line.get("fields") or {}).items():
-            if not compact.empty(value) and not _bookkeeping(name, bom=True) and name not in {"Qty", "exclude_from_bom", *_BOM_FLAGS}:
-                present.setdefault(name, set()).add(str(value))
-    ordered = [name for name in declared if name in present] + [name for name in present if name not in declared]
-    return ordered
-
-
-def _bom_flag(line: dict[str, Any], name: str) -> str:
-    """``1`` or ``0``: the line's yes/no field, and the usual value where it has none."""
-
-    value = (line.get("fields") or {}).get(name)
-    return _YES_NO.get(str(value).strip().lower(), _BOM_FLAGS[name][1]) if value is not None else _BOM_FLAGS[name][1]
-
-
 def _bom(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     out = Output()
     out.scalar("rev", compact.revision_line(arguments, structured.get("commit")))
     out.scalar("link", structured.get("link"))
-    lines = [line for line in structured.get("lines") or [] if isinstance(line, dict)]
-    columns = _bom_columns(lines, [str(name) for name in structured.get("columns") or []])
-    flags: list[str] = []  # the yes/no fields that differ between lines: a column of 1/0 each
-    for name, (label, default) in _BOM_FLAGS.items():
-        values = {_bom_flag(line, name) for line in lines}
-        if len(values) > 1:
-            flags.append(name)
-        elif values and values != {default}:
-            out.scalar(label, values.pop())  # every line the same, and not the usual: said once
-    rows = [
-        [line.get("quantity"), items(line.get("references") or [], cap=BOM_REFS_SHOWN)]
-        + [_bom_flag(line, name) for name in flags]
-        + [cell((line.get("fields") or {}).get(name)) for name in columns]
-        for line in lines
-    ]
-    out.table("bom", ["qty", "refs", *[_BOM_FLAGS[name][0] for name in flags], *columns], rows, total=structured.get("totalLines"))
+    parts = compact.bom_parts(structured, refs_cap=BOM_REFS_SHOWN)
+    for key, value in parts.scalars:
+        out.scalar(key, value)
+    out.table("bom", parts.header, parts.rows, total=structured.get("totalLines"), keep=parts.keep)
+    if parts.extras:
+        out.text("extra", parts.extras)
     cursor = structured.get("nextCursor")
     page = arguments.get("cursor")
 

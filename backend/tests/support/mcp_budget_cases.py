@@ -51,8 +51,11 @@ def _pin_counts(index: dict[str, Any], key: str) -> list[tuple[str, int]]:
 
 
 @contextlib.contextmanager
-def golden_board(board: str) -> Iterator[None]:
-    """The real design and BOM routes reading ``board``'s semantic index."""
+def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterator[None]:
+    """The real design and BOM routes reading ``board``'s semantic index.
+
+    ``preset`` is the organization BOM preset the project's BOM follows (none by default).
+    """
 
     from app.api import project_bom as bom_api
     from app.api import project_design_query as design_api
@@ -77,6 +80,7 @@ def golden_board(board: str) -> Iterator[None]:
             (design_api.design_revision, "resolve", mock.Mock(return_value=COMMIT)),
             (bom_api.semantic_index_bundle, "ready", mock.Mock(return_value=ready)),
             (bom_api.semantic_index_bundle, "artifact", mock.Mock(return_value=artifact)),
+            (bom_api.bom_default_preset, "for_project", mock.Mock(return_value=preset)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         yield

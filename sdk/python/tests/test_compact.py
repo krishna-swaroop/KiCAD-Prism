@@ -50,6 +50,43 @@ class RenderTests(unittest.TestCase):
             ],
         )
 
+    def test_a_bom_with_an_organization_preset_follows_it_and_never_prunes_a_populated_column(self) -> None:
+        lines = [
+            {"key": f"k{i}", "quantity": 1, "references": [f"R{i}"], "fields": {"Value": "1k", "Manufacturer": "Yageo", "Height": "1"}}
+            for i in range(30)
+        ]
+        lines[29]["fields"].update({"Temp_min (C)": "-40", "Mass (g)": "0.002"})
+        preset = {
+            "name": "Thermal and sourcing",
+            "columns": [
+                {"field": "${ITEM_NUMBER}", "label": "#"},
+                {"field": "Reference", "label": "Reference Designators"},
+                {"field": "${QUANTITY}", "label": "Qty"},
+                {"field": "MFR", "label": "MFR"},
+                {"field": "Alt MPN", "label": "Alt MPN"},
+                {"field": "Temp_min (C)", "label": "Temp_min (C)"},
+                {"field": "Mass (mg)", "label": "Mass (mg)"},
+            ],
+            "populated": ["Temp_min (C)"],
+            "firstItem": 11,
+        }
+        text = compact.render("bom", {"commit": SHA, "columns": ["Value"], "totalLines": 30, "lines": lines, "preset": preset}, project="p1", budget=500)
+        rows = text.splitlines()
+        self.assertEqual(rows[2], "#|Reference Designators|Qty|MFR|Temp_min (C)|Mass (mg)")  # Alt MPN: empty everywhere
+        self.assertEqual(rows[3], "11|R0|1|Yageo")
+        shown = int(rows[1].split("/")[0].split()[-1])
+        self.assertLess(shown, 30)  # the byte budget cut before the line with a temperature
+        self.assertNotIn("Height", text)
+
+    def test_sparse_fields_read_one_line_per_part_and_bookkeeping_is_dropped(self) -> None:
+        lines = [{"key": f"k{i}", "quantity": 1, "references": [f"R{i}"], "fields": {"Value": "1k", "Sim.Device": "R", "Mouser Price/Stock": "https://example.org"}} for i in range(5)]
+        lines[3]["fields"]["Height"] = "1.75"
+        text = compact.render("bom", {"commit": SHA, "columns": ["Value"], "lines": lines, "totalLines": 5}, project="p1")
+        self.assertEqual(text.splitlines()[2], "qty|refs|Value")
+        self.assertIn("R3: Height=1.75", text.splitlines())
+        self.assertNotIn("Sim.Device", text)
+        self.assertNotIn("Price/Stock", text)
+
     def test_the_last_page_has_no_more_line_and_a_pinned_revision_is_not_repeated(self) -> None:
         body = {**_bom(2), "nextCursor": None, "totalLines": 2}
         text = compact.render("bom", body, project="p1", revision=SHA)

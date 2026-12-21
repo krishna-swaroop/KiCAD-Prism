@@ -71,7 +71,7 @@ def _bom_extra_argv(bom_preset: str, bom_definition: Mapping[str, Any] | None = 
         # An organization preset, snapshotted when the build was requested.
         from app.services.bom_presets import cli_argv
 
-        return cli_argv(bom_definition)
+        return cli_argv(bom_definition, aliases=True)
     name = (bom_preset or "").strip()
     if not name or name == _CURRENT_BOM_SETTINGS:
         return ()
@@ -79,6 +79,16 @@ def _bom_extra_argv(bom_preset: str, bom_definition: Mapping[str, Any] | None = 
     if mapped is not None:
         return mapped
     return ("--preset", name)
+
+
+def _fill_bom_aliases(destination: Path, bom_definition: Mapping[str, Any]) -> None:
+    """Fill the BOM CSV's empty cells from a symbol's other spelling of the field, and drop the helper columns."""
+
+    from app.services.bom_presets import fill_aliases
+
+    if destination.is_file():
+        text = destination.read_text(encoding="utf-8", errors="replace")
+        destination.write_text(fill_aliases(text, bom_definition), encoding="utf-8", newline="")
 
 
 #: One `kicad-cli` at a time. Parallel invocations of `sch export bom` have
@@ -576,6 +586,8 @@ def _run_one(
     except ToolError as exc:
         raise StepExecutionError(str(exc)) from exc
     elapsed_ms = int((time.perf_counter() - started) * 1000)
+    if spec.step_id == "bom" and bom_definition and result.returncode == 0:
+        _fill_bom_aliases(destination, bom_definition)
     files = _collect_outputs(destination, spec)
     # A directory export writes one file per layer, so "some output exists" says
     # nothing about completeness: a gerber run that dies after F.Cu leaves a

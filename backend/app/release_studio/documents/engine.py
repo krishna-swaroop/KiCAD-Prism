@@ -579,7 +579,14 @@ def compose_documents(
         report("documents-bom", "Typesetting the bill of materials", 78.0)
         bom_sheet, bom_overflow = sheet_templates.continuation_sheet(
             context,
-            [table_templates.bom_schedule_table(bom_headers, bom_rows, as_exported=inputs.bom_as_exported)],
+            [
+                table_templates.bom_schedule_table(
+                    bom_headers,
+                    bom_rows,
+                    as_exported=inputs.bom_as_exported,
+                    width=sheet_templates.continuation_width(sheet_size, title_height),
+                )
+            ],
             key="bom",
             title="BILL OF MATERIALS",
             size=sheet_size,

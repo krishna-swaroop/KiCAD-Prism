@@ -171,6 +171,9 @@ class Table:
     limit: int | None = None
     #: A primary table is filled before the others share what is left (the parts list before their pins).
     primary: bool = False
+    #: Header names of columns that are never dropped, empty rows or not (a protected column: the
+    #: caller decided it prints, so a cut that happens to fall where it is empty must not move it).
+    keep: tuple[str, ...] = ()
     shown: int = field(default=0, init=False)
 
     def line(self, row: Sequence[str]) -> str:
@@ -188,7 +191,7 @@ class Table:
         if not self.header or not count:
             return
         printed = self.rows[:count]
-        keep = [index for index in range(len(self.header)) if any(row[index] for row in printed)]
+        keep = [index for index in range(len(self.header)) if self.header[index] in self.keep or any(row[index] for row in printed)]
         if len(keep) in {0, len(self.header)}:
             return
         self.header = [self.header[index] for index in keep]
@@ -236,11 +239,12 @@ class Output:
         total: int | None = None,
         limit: int | None = None,
         primary: bool = False,
+        keep: Sequence[str] = (),
     ) -> "Output":
         """A section; ``rows`` hold raw values, formatted here. An empty section is a bare ``name 0``."""
 
         formatted = [[cell(value) for value in row] for row in rows]
-        self.blocks.append(Table(name, list(header), formatted, total=total, limit=limit, primary=primary))
+        self.blocks.append(Table(name, list(header), formatted, total=total, limit=limit, primary=primary, keep=tuple(keep)))
         return self
 
     def text(self, name: str, lines: Iterable[Any], *, total: int | None = None, limit: int | None = None) -> "Output":
@@ -494,7 +498,244 @@ def page_more(tool: str, section: str, arguments: Mapping[str, Any], next_cursor
     return more
 
 
+# --------------------------------------------------------------------- bom
+
+#: Symbol fields the catalog writes and reads (``metadata_descriptors``): a BOM column for one of
+#: these is never pruned or moved for being sparse, however few lines carry it.
+BOM_CATALOG_FIELDS = (
+    "Value", "Footprint", "Description", "Datasheet", "Manufacturer", "Manufacturer Part Number", "Vendor",
+    "Vendor Part Number", "Mass (g)", "Mass (mg)", "RQjC (C/W)", "RQjC_top (C/W)", "Temp_max (C)", "Temp_min (C)",
+    "Power Dissipation (W)", "Rate", "SAP Code",
+)
+#: Spellings of one field: a preset column whose field a symbol lacks reads the first of its other
+#: spellings the symbol has. The catalog's own name comes first.
+BOM_FIELD_ALIASES: tuple[tuple[str, ...], ...] = (
+    ("Manufacturer", "MFR", "Mfr", "MFG", "Manufacturer Name"),
+    ("Manufacturer Part Number", "MPN", "Mfr Part Number", "Mfr Part", "Manufacturer PN", "Mfr PN"),
+    ("Alt MPN", "Alternate MPN", "Alt Manufacturer Part Number", "Alternate Manufacturer Part Number", "Alt Mfr Part Number"),
+    ("Alt MFR", "Alternate MFR", "Alt Manufacturer", "Alternate Manufacturer", "Alt Mfr"),
+    ("Datasheet", "Datasheet link", "Datasheet URL", "Data Sheet"),
+    ("Description", "Desc"),
+    ("Vendor", "Supplier"),
+    ("Price (INR)", "Price INR", "Unit Price (INR)"),
+    ("RQjC (C/W)", "RQjC_bottom (C/W)", "RQjC_bottom", "RQjC bottom (C/W)"),
+    ("RQjC_top (C/W)", "RQjC top (C/W)", "RQjC_top"),
+    ("Temp_min (C)", "Temp min (C)", "Temp_min", "Min Temp (C)"),
+    ("Temp_max (C)", "Temp max (C)", "Temp_max", "Max Temp (C)"),
+    ("Power Dissipation (W)", "Power Dissipation", "Power (W)"),
+)
+#: ``{field: (other unit's field, factor)}``: the catalog writes ``Mass (g)`` or ``Mass (mg)`` by installation.
+BOM_SCALED_ALIASES = {"mass (mg)": ("Mass (g)", 1000.0), "mass (g)": ("Mass (mg)", 0.001)}
+#: KiCad's generated fields a preset column may name, bare or as ``${NAME}``.
+_GENERATED = {"ITEM_NUMBER", "QUANTITY", "DNP", "EXCLUDE_FROM_BOM"}
+_BOM_FLAGS = {"DNP": ("dnp", "0"), "In BOM": ("bom", "1")}
+_YES_NO = {"yes": "1", "true": "1", "1": "1", "no": "0", "false": "0", "0": "0"}
+_BOM_SKIP = {"reference", "sheetfile", "sheetname"}
+#: Sparse extra fields this few lines carry print one line per part instead of a column.
+BOM_SPARSE_LINES = 2
+
+
+def bom_name(name: Any) -> str:
+    """A field name as compared: case, ``_``/``-`` and runs of spaces do not tell fields apart."""
+
+    return " ".join(str(name).replace("_", " ").replace("-", " ").casefold().split())
+
+
+_ALIAS_GROUPS: dict[str, tuple[str, ...]] = {}
+for _group in BOM_FIELD_ALIASES:
+    for _name in _group:
+        _ALIAS_GROUPS[bom_name(_name)] = _group
+
+
+def bom_aliases(name: str) -> tuple[str, ...]:
+    """The other spellings of ``name``, in the order they are tried (none for a field with no alias)."""
+
+    key = bom_name(name)
+    return tuple(other for other in _ALIAS_GROUPS.get(key, ()) if bom_name(other) != key)
+
+
+def bom_field(fields: Mapping[str, Any], name: str) -> str:
+    """A symbol's value for ``name``: the field itself, else the first alias that has a value, else empty."""
+
+    folded = {bom_name(key): value for key, value in fields.items()}
+
+    def text(value: Any) -> str:
+        return "" if value is None else str(value).strip()
+
+    key = bom_name(name)
+    found = text(folded.get(key))
+    if found:
+        return found
+    for other in bom_aliases(name):
+        found = text(folded.get(bom_name(other)))
+        if found:
+            return found
+    scaled = BOM_SCALED_ALIASES.get(key)
+    if scaled:
+        raw = text(folded.get(bom_name(scaled[0])))
+        try:
+            return number(float(raw) * scaled[1]) if raw else ""
+        except ValueError:
+            return raw
+    return ""
+
+
+def bom_generated(field: str) -> str:
+    """``QUANTITY``, ``ITEM_NUMBER``, ``DNP``, ``EXCLUDE_FROM_BOM`` or ``REFERENCE`` for a KiCad-generated field, else empty."""
+
+    bare = field[2:-1] if field.startswith("${") and field.endswith("}") else field
+    upper = bare.strip().upper()
+    if upper in _GENERATED:
+        return upper
+    return "REFERENCE" if bom_name(bare) in {"reference", "refs", "ref"} else ""
+
+
+def _yes(value: Any) -> str:
+    text = str(value if value is not None else "").strip()
+    return "1" if text.casefold() in {"yes", "true", "1"} else ("Mixed" if text == "Mixed" else "")
+
+
+def bom_cell(line: Mapping[str, Any], field: str, item: int, *, refs_cap: int = 120) -> str:
+    """One preset column of one BOM line: a generated field from the line, any other from its fields."""
+
+    fields = line.get("fields") or {}
+    kind = bom_generated(field)
+    if kind == "ITEM_NUMBER":
+        return str(item)
+    if kind == "QUANTITY":
+        return str(line.get("quantity", ""))
+    if kind == "REFERENCE":
+        return items(line.get("references") or [], cap=refs_cap)
+    if kind == "DNP":
+        return _yes(bom_field(fields, "DNP"))
+    if kind == "EXCLUDE_FROM_BOM":
+        return "1" if str(bom_field(fields, "In BOM")).casefold() == "no" else ""
+    if bom_name(field) in {"qty", "quantity"} and not bom_field(fields, field):
+        return str(line.get("quantity", ""))
+    return bom_field(fields, field)
+
+
+def bom_populated(lines: Iterable[Mapping[str, Any]], preset: Mapping[str, Any]) -> list[str]:
+    """The labels of the preset columns that have a value on some line of the whole BOM."""
+
+    columns = _preset_columns(preset)
+    seen = [False] * len(columns)
+    for index, line in enumerate(lines):
+        for position, (name, _label) in enumerate(columns):
+            if not seen[position] and bom_cell(line, name, index + 1, refs_cap=1):
+                seen[position] = True
+    return [label for (_field, label), live in zip(columns, seen) if live]
+
+
+def _preset_columns(preset: Mapping[str, Any]) -> list[tuple[str, str]]:
+    columns = []
+    for column in preset.get("columns") or []:
+        if isinstance(column, Mapping) and str(column.get("field") or "").strip():
+            field = str(column["field"]).strip()
+            columns.append((field, str(column.get("label") or field).strip() or field))
+    return columns
+
+
+def _bom_bookkeeping(name: str) -> bool:
+    """Fields a BOM table never prints on its own: KiCad's, and the simulation and price-link ones."""
+
+    lowered = name.lower()
+    return (
+        lowered in _BOM_SKIP
+        or lowered.startswith(("kicad_", "ki_", "_", "sim."))
+        or lowered.endswith(" price/stock")
+    )
+
+
+@dataclass
+class BomParts:
+    """What a BOM prints: the table, the scalars said once, and the sparse fields that read as lines."""
+
+    header: list[str]
+    rows: list[list[Any]]
+    keep: list[str]
+    scalars: list[tuple[str, Any]] = field(default_factory=list)
+    extras: list[str] = field(default_factory=list)
+
+
+def _bom_flag(line: Mapping[str, Any], name: str) -> str:
+    value = (line.get("fields") or {}).get(name)
+    return _YES_NO.get(str(value).strip().lower(), _BOM_FLAGS[name][1]) if value is not None else _BOM_FLAGS[name][1]
+
+
+def bom_parts(model: Mapping[str, Any], *, refs_cap: int = 120) -> BomParts:
+    """The BOM route's body as compact parts.
+
+    With an organization ``preset`` the table is the preset: its columns, order and labels. A column
+    that has a value on any line prints, however few lines have it; one empty on every line may be
+    left out. Without one, a catalog field is a protected column and any other field set on only a few
+    lines reads as one line per part, not a mostly empty column.
+    """
+
+    lines = [line for line in model.get("lines") or [] if isinstance(line, Mapping)]
+    preset = model.get("preset")
+    if isinstance(preset, Mapping) and _preset_columns(preset):
+        return _preset_parts(lines, preset, refs_cap)
+    return _plain_parts(lines, [str(name) for name in model.get("columns") or []], refs_cap)
+
+
+def _preset_parts(lines: list[Mapping[str, Any]], preset: Mapping[str, Any], refs_cap: int) -> BomParts:
+    columns = _preset_columns(preset)
+    first = preset.get("firstItem")
+    start = first if isinstance(first, int) and first > 0 else 1
+    populated = {str(label) for label in preset.get("populated") or []}
+    grid = [[bom_cell(line, field, start + index, refs_cap=refs_cap) for field, _ in columns] for index, line in enumerate(lines)]
+    live = [position for position, (_field, label) in enumerate(columns) if label in populated or any(row[position] for row in grid)]
+    header = [columns[position][1] for position in live]
+    rows = [[row[position] for position in live] for row in grid]
+    if not any(bom_generated(columns[position][0]) == "REFERENCE" for position in live):
+        header.insert(0, "refs")  # a line is named by its references, whatever the preset prints
+        rows = [[items(line.get("references") or [], cap=refs_cap), *row] for line, row in zip(lines, rows)]
+    return BomParts(header, rows, list(header))
+
+
+def _plain_parts(lines: list[Mapping[str, Any]], declared: list[str], refs_cap: int) -> BomParts:
+    catalog = {bom_name(name) for name in BOM_CATALOG_FIELDS}
+
+    def protected(name: str) -> bool:  # a catalog field, under whichever spelling the symbol has it
+        return bom_name(name) in catalog or bom_name(name) in _ALIAS_GROUPS
+
+    count: dict[str, int] = {}
+    for line in lines:
+        for name, value in (line.get("fields") or {}).items():
+            if not empty(value) and not _bom_bookkeeping(name) and name not in {"Qty", "exclude_from_bom", *_BOM_FLAGS}:
+                count[name] = count.get(name, 0) + 1
+    ordered = [name for name in declared if name in count] + [name for name in count if name not in declared]
+    sparse = [name for name in ordered if not protected(name) and count[name] <= BOM_SPARSE_LINES and len(lines) > BOM_SPARSE_LINES]
+    columns = [name for name in ordered if name not in sparse]
+    scalars: list[tuple[str, Any]] = []
+    flags: list[str] = []  # the yes/no fields that differ between lines: a column of 1/0 each
+    for name, (label, default) in _BOM_FLAGS.items():
+        values = {_bom_flag(line, name) for line in lines}
+        if len(values) > 1:
+            flags.append(name)
+        elif values and values != {default}:
+            scalars.append((label, values.pop()))  # every line the same, and not the usual: said once
+    rows = [
+        [line.get("quantity"), items(line.get("references") or [], cap=refs_cap)]
+        + [_bom_flag(line, name) for name in flags]
+        + [cell((line.get("fields") or {}).get(name)) for name in columns]
+        for line in lines
+    ]
+    extras = []
+    for line in lines:
+        fields = line.get("fields") or {}
+        said = [f"{name}={cell(fields.get(name))}" for name in sparse if not empty(fields.get(name))]
+        if said:
+            extras.append(f"{items(line.get('references') or [], cap=6)}: " + "; ".join(said))
+    header = ["qty", "refs", *[_BOM_FLAGS[name][0] for name in flags], *columns]
+    return BomParts(header, rows, [name for name in header if protected(name) or name in {"qty", "refs", "dnp", "bom"}], scalars, extras)
+
+
 __all__ = [
+    "BOM_CATALOG_FIELDS",
+    "BOM_FIELD_ALIASES",
+    "BomParts",
     "CELL_LIMIT",
     "DEFAULT_BUDGET",
     "LIST_CAP",
@@ -504,6 +745,11 @@ __all__ = [
     "Spec",
     "Table",
     "auto",
+    "bom_aliases",
+    "bom_cell",
+    "bom_field",
+    "bom_parts",
+    "bom_populated",
     "cell",
     "dropped",
     "duplicates",

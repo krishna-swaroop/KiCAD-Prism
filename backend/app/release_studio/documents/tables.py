@@ -15,7 +15,7 @@ from app.release_studio.documents.fonts import (
     DEFAULT_TYPOGRAPHY,
     unsupported_codepoints,
 )
-from app.release_studio.documents.layout import Table, fit_text
+from app.release_studio.documents.layout import Table, _cell_gutter, fit_text, text_width
 
 
 def _mm(value: Any, digits: int = 3) -> str:
@@ -294,20 +294,58 @@ def _bom_header_index(headers: Sequence[str], aliases: Sequence[str]) -> int | N
     return None
 
 
-#: Character counts a BOM column is sized between when the sheet prints the
-#: CSV's own columns: narrow enough that a long description cannot starve the
-#: rest, wide enough that a header stays legible.
-_BOM_MIN_CHARS = 4
-_BOM_MAX_CHARS = 36
+#: Type sizes an exported BOM tries, largest first, until every header fits its column on one line.
+_BOM_FONTS = (2.2, 2.0, 1.8)
+#: The widest a column asks for: a longer cell wraps (two lines) and then ends in an ellipsis.
+_BOM_MAX_COLUMN = 45.0
+#: A typical value this wide or narrower is shown whole, on one line.
+_BOM_SHORT_VALUE = 24.0
 
 
-def _exported_bom_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Table:
-    """The BOM exactly as exported: the CSV's columns, order and headers.
+def _exported_bom_widths(
+    columns: Sequence[str], rows: Sequence[Sequence[str]], available: float
+) -> tuple[tuple[float, ...], float]:
+    """Column widths for the BOM exactly as exported, and the type size they were measured at.
 
-    Each column gets a share of the usual schedule width in proportion to its
-    header or its typical (90th percentile) cell, clamped so one long field
-    cannot take the page.
+    A header always gets room for its own text (no ``Ma…``), a cell the room of its typical value
+    (the 90th percentile, up to :data:`_BOM_MAX_COLUMN`), and what is left is shared in proportion. The
+    type steps down while the headers alone do not fit the sheet's width; below the smallest the
+    columns shrink together.
     """
+
+    for font in _BOM_FONTS:
+        reserved = 2 * _cell_gutter(font)
+        heads = [text_width(name, font, bold=True) + reserved + 0.4 for name in columns]
+        if sum(heads) <= available or font == _BOM_FONTS[-1]:
+            break
+    typical: list[float] = []
+    for index in range(len(columns)):
+        measured = sorted(text_width(row[index], font) + reserved + 0.4 for row in rows)
+        typical.append(measured[min(len(measured) - 1, int(len(measured) * 0.9))] if measured else 0.0)
+    # A short value is never broken mid-word to make room: it keeps its width before a long one gets any.
+    shorts = [size if size <= _BOM_SHORT_VALUE else 0.0 for size in typical]
+    floors = list(heads)
+    room = available - sum(heads)
+    for index in sorted(range(len(heads)), key=lambda i: max(heads[i], shorts[i]) - heads[i]):
+        need = max(heads[index], shorts[index]) - heads[index]
+        if need <= room:
+            floors[index] += need
+            room -= need
+    wants = [max(floor, min(size, _BOM_MAX_COLUMN)) for floor, size in zip(floors, typical)]
+    if sum(floors) >= available:
+        scale = available / sum(floors)
+        return tuple(round(floor * scale, 2) for floor in floors), font
+    if sum(wants) <= available:
+        scale = available / sum(wants)
+        return tuple(round(want * scale, 2) for want in wants), font
+    spare = (available - sum(floors)) / (sum(wants) - sum(floors))
+    return tuple(round(floor + (want - floor) * spare, 2) for floor, want in zip(floors, wants)), font
+
+
+def _exported_bom_table(
+    headers: Sequence[str], rows: Sequence[Sequence[str]], width: float | None = None
+) -> Table:
+    """The BOM exactly as exported: the CSV's columns, order and headers, across the sheet's width."""
 
     columns = tuple(str(name).strip() or "—" for name in headers)
     count = len(columns)
@@ -317,24 +355,18 @@ def _exported_bom_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -
         mapped.append(tuple(cell or "—" for cell in cells))
     if not mapped:
         mapped.append(tuple("—" for _ in columns))
-    weights: list[float] = []
-    for index, name in enumerate(columns):
-        lengths = sorted(len(row[index]) for row in mapped)
-        typical = lengths[min(len(lengths) - 1, int(len(lengths) * 0.9))]
-        weights.append(float(min(_BOM_MAX_CHARS, max(_BOM_MIN_CHARS, len(name), typical))))
-    total = sum(_BOM_WIDTHS)
-    scale = total / sum(weights)
+    widths, font = _exported_bom_widths(columns, mapped, width or sum(_BOM_WIDTHS))
     return Table(
         title="BILL OF MATERIALS",
         columns=columns,
         rows=tuple(mapped),
-        widths=tuple(round(weight * scale, 2) for weight in weights),
+        widths=widths,
         align=tuple("start" for _ in columns),
         bordered=True,
         max_cell_lines=2,
         cell_family="sans",
-        font_size=2.2,
-        row_height=4.0,
+        font_size=font,
+        row_height=round(4.0 * font / _BOM_FONTS[0], 2),
     )
 
 
@@ -343,6 +375,7 @@ def bom_schedule_table(
     rows: Sequence[Sequence[str]],
     *,
     as_exported: bool = False,
+    width: float | None = None,
 ) -> Table:
     """BOM as a bordered schedule: Qty second, manufacturer columns, tight wrap.
 
@@ -351,7 +384,7 @@ def bom_schedule_table(
     """
 
     if as_exported and headers:
-        return _exported_bom_table(headers, rows)
+        return _exported_bom_table(headers, rows, width)
     mapped: list[tuple[str, ...]] = []
     for row in rows:
         cells: list[str] = []
