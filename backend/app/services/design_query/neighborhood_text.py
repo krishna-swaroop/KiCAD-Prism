@@ -40,14 +40,19 @@ BUDGET = 6000
 _PREFIX_BYTES = 80
 _MORE = "more: get_neighborhood(neighbour) / get_net(name) / get_component(ref)"
 
-#: Cell bounds: pins of other parts beside the start part's own on a net row, the
-#: start part's pins on a rail, passives on a rail, outside parts on a net row and
-#: sheet paths. The start part's own pins on a net are never cut.
-OTHER_PINS = 6
-RAIL_PINS = 6
-RAIL_PASSIVES = 4
-OUTSIDE_PARTS = 4
+#: Cell bounds, as ``(pins of other parts beside the start part's own on a net row, the
+#: start part's pins on a rail, passives on a rail, outside parts on a net row)``. The
+#: start part's own pins on a net are never cut. ``render`` tries the levels in order
+#: and keeps the first whose full text fits the budget, so a small neighbourhood is
+#: printed whole and a large one falls back to the tight bounds, which leave room for
+#: more rows. The generous bounds equal the caps of the ranked data (``neighborhood``).
+_CAPS = (
+    (12, 40, 12, 6),
+    (8, 12, 6, 4),
+    (6, 6, 4, 4),
+)
 SHEETS = 4
+OWN_FLOATING_FIRST = 48
 
 
 def _cell(value: Any) -> str:
@@ -110,8 +115,12 @@ def _plan(hood: dict[str, Any]) -> list[tuple[str, int]]:
     floating = hood["floatingPins"]
     own_floating = [i for i, pin in enumerate(floating) if _is_start(pin, start)]
     plan: list[tuple[str, int]] = [("power", i) for i in range(len(hood["powerConnections"]))]
+    # The start part's unconnected pins are a few bytes each and answer a question no
+    # other section can, so up to ``OWN_FLOATING_FIRST`` of them come before its net
+    # rows (a big FPGA's net rows would otherwise use the whole budget); the rest after.
+    plan += [("floating", i) for i in own_floating[:OWN_FLOATING_FIRST]]
     plan += [("nets", i) for i, net in enumerate(nets) if net["distance"] == 0]
-    plan += [("floating", i) for i in own_floating]
+    plan += [("floating", i) for i in own_floating[OWN_FLOATING_FIRST:]]
     parts = hood["parts"]
     for distance in sorted({part["distance"] for part in parts} | {net["distance"] for net in nets} - {0}):
         plan += [("parts", i) for i, part in enumerate(parts) if part["distance"] == distance]
@@ -127,9 +136,10 @@ def _counts(plan: list[tuple[str, int]], n: int) -> dict[str, int]:
     return counts
 
 
-def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int]) -> str:
+def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int], caps: tuple[int, int, int, int]) -> str:
     """The text with ``counts[section]`` rows of each section. Every ``shown/total`` counts the rows printed."""
 
+    other_pins, rail_pins, rail_passives, outside_parts = caps
     totals = hood["totals"]
     cut = False
     lines: list[str] = []
@@ -154,12 +164,12 @@ def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int]) ->
     with_passives = any(rail.get("passiveCount") for rail in rails)
     rail_rows = []
     for rail in rails:
-        pins, pins_cut = _cut([_pin(pin) for pin in rail["pins"]], RAIL_PINS, rail["pinCount"])
+        pins, pins_cut = _cut([_pin(pin) for pin in rail["pins"]], rail_pins, rail["pinCount"])
         cells = [_cell(_name(rail["net"])), pins]
         cut = cut or pins_cut
         if with_passives:
             listed = [f"{_label(p['reference'], p.get('id'))} {p['value']}".strip() for p in rail.get("passives") or []]
-            passives, passives_cut = _cut(listed, RAIL_PASSIVES, rail.get("passiveCount") or 0)
+            passives, passives_cut = _cut(listed, rail_passives, rail.get("passiveCount") or 0)
             cells.append(passives)
             cut = cut or passives_cut
         rail_rows.append(_row(cells))
@@ -179,13 +189,13 @@ def _render(hood: dict[str, Any], commit: str | None, counts: dict[str, int]) ->
         cells = [_cell(_name(net["name"])), str(net["distance"])]
         if walked:
             cells.append("1" if net["power"] else "0")
-        pins, pins_cut = _cut(listed, own + OTHER_PINS, net["pinCount"])
+        pins, pins_cut = _cut(listed, own + other_pins, net["pinCount"])
         cells.append(pins)
         cut = cut or pins_cut
         if with_out:
             port = ports.get(_name(net["name"]))
             if port is not None:
-                out, out_cut = _cut(port["outsideParts"], OUTSIDE_PARTS, port["outsidePartCount"])
+                out, out_cut = _cut(port["outsideParts"], outside_parts, port["outsidePartCount"])
                 cells.append(out)
                 cut = cut or out_cut
             elif net["boundary"]:
@@ -237,25 +247,27 @@ def render(hood: dict[str, Any], commit: str | None = None, budget: int = BUDGET
 
     plan = _plan(hood)
 
-    def text_of(n: int) -> str:
-        return _render(hood, commit, _counts(plan, n))
+    def text_of(n: int, caps: tuple[int, int, int, int]) -> str:
+        return _render(hood, commit, _counts(plan, n), caps)
 
     def fits(text: str) -> bool:
         return len(text.encode("utf-8")) + _PREFIX_BYTES <= budget
 
-    everything = text_of(len(plan))
-    if fits(everything):
-        return everything  # nothing cut: no ``more:`` line, which the shorter prefixes carry
+    for caps in _CAPS:
+        everything = text_of(len(plan), caps)
+        if fits(everything):
+            return everything  # nothing cut: no ``more:`` line, which the shorter prefixes carry
+    caps = _CAPS[-1]
     low, high = 0, len(plan) - 1
-    best = text_of(0)
+    best = text_of(0, caps)
     if fits(best):
         while low < high:
             middle = (low + high + 1) // 2
-            if fits(text_of(middle)):
+            if fits(text_of(middle, caps)):
                 low = middle
             else:
                 high = middle - 1
-        return text_of(low)
+        return text_of(low, caps)
     # Only a start part or sheet name of absurd length gets here: whole lines, ``more:`` last.
     room = budget - _PREFIX_BYTES - len(_MORE) - 1
     kept: list[str] = []

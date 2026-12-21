@@ -172,7 +172,7 @@ class RailTests(unittest.TestCase):
 
     def test_only_a_cut_list_ends_with_plus_n(self) -> None:
         index = self._index()
-        for number in range(20, 30):
+        for number in range(20, 40):
             ref = f"C{number}"
             index["components"].append({"componentUid": f"cmp:{ref.lower()}", "reference": ref, "value": "1u", "footprint": ""})
             for pin, net in (("1", "VIN"), ("2", "GND")):
@@ -180,7 +180,7 @@ class RailTests(unittest.TestCase):
                                            "pinType": "PASSIVE", "netUid": f"net:{net}", "netName": net})
         text = neighborhood_text.render(nbr.neighborhood(index, "U1"))
         row = next(line for line in text.splitlines() if line.startswith("VIN|"))
-        self.assertTrue(row.endswith(" +9"), row)  # 13 passives, 4 shown
+        self.assertTrue(row.endswith(" +11"), row)  # 23 passives, 12 shown
         self.assertIn("more:", text)
 
     def test_a_walked_answer_has_no_power_section_the_rails_are_rows(self) -> None:
@@ -385,6 +385,31 @@ class NetTextTests(unittest.TestCase):
         self.assertEqual(net_text.render({"net": net}).splitlines(), ["net: X", "pins: 1", "parts 1/1", "pins|value", "R1.1"])
         net.update(netClass="Power", aliases=["Y"])
         self.assertEqual(net_text.render({"net": net}).splitlines()[1:3], ["class: Power", "alias: Y"])
+
+
+class FloatingFirstTests(unittest.TestCase):
+    def test_the_start_parts_unconnected_pins_are_not_crowded_out_by_its_net_rows(self) -> None:
+        components = [{"componentUid": "cmp:u1", "reference": "U1", "value": "FPGA", "footprint": ""}]
+        terminals, nets = [], []
+        for number in range(1, 301):  # far more net rows than the budget holds
+            uid = f"net:SIGNAL_WITH_A_LONG_NAME_{number}"
+            components.append({"componentUid": f"cmp:r{number}", "reference": f"R{number}", "value": "10k", "footprint": ""})
+            nets.append({"netUid": uid, "name": f"SIGNAL_WITH_A_LONG_NAME_{number}", "netClass": ""})
+            for part, pin in (("U1", str(number)), (f"R{number}", "1")):
+                terminals.append({"componentUid": f"cmp:{part.lower()}", "reference": part, "pin": pin,
+                                  "pinType": "PASSIVE", "netUid": uid, "netName": nets[-1]["name"]})
+        for pin in ("A1", "A2", "A3"):  # unconnected: a net of one pin
+            uid = f"net:unconnected-{pin}"
+            nets.append({"netUid": uid, "name": f"unconnected-(U1-Pad{pin})", "netClass": ""})
+            terminals.append({"componentUid": "cmp:u1", "reference": "U1", "pin": pin, "pinType": "PASSIVE",
+                              "netUid": uid, "netName": nets[-1]["name"]})
+        index = {"components": components, "nets": nets, "terminals": terminals}
+        text = neighborhood_text.render(nbr.neighborhood(index, "U1", 1, True, True))
+        self.assertLessEqual(len(text.encode()) + neighborhood_text._PREFIX_BYTES, neighborhood_text.BUDGET)
+        self.assertIn("floating 3/3", text)
+        self.assertIn("U1.A1,U1.A2,U1.A3", text.splitlines())
+        self.assertRegex(text, r"nets \d+/300")  # the net rows are what was cut
+        self.assertEqual(text.splitlines()[-1], neighborhood_text._MORE)
 
 
 class NetToolTests(base._RouteBase):

@@ -804,14 +804,14 @@ class CompactTextTests(unittest.TestCase):
         components = [{"componentUid": "cmp:u1", "reference": "U1", "value": "", "footprint": ""}]
         terminals = [{"componentUid": "cmp:u1", "reference": "U1", "pin": "7", "pinType": "OUTPUT",
                       "netUid": "net:BUS", "netName": "BUS"}]
-        for number in range(1, 11):
+        for number in range(1, 21):
             components.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "value": "", "footprint": ""})
             terminals.append({"componentUid": f"cmp:c{number}", "reference": f"C{number}", "pin": "1",
                               "pinType": "PASSIVE", "netUid": "net:BUS", "netName": "BUS"})
         index = {"components": components, "nets": [{"netUid": "net:BUS", "name": "BUS", "netClass": ""}], "terminals": terminals}
         text = neighborhood_text.render(nbr.neighborhood(index, "U1", 1, True, True))
-        # The start part's pin and six others; 11 pins on the net, so four more.
-        self.assertIn("BUS|0|U1.7,C1.1,C2.1,C3.1,C4.1,C5.1,C6.1 +4", text.splitlines())
+        # A small answer gets the generous bound: the data lists twelve pins (the start part's and eleven others); 21 on the net, so nine more.
+        self.assertIn("BUS|0|U1.7," + ",".join(f"C{n}.1" for n in range(1, 12)) + " +9", text.splitlines())
         self.assertEqual(text.splitlines()[-1], neighborhood_text._MORE)
         self.assertEqual(text.count("more:"), 1)
 
