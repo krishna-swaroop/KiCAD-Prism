@@ -40,6 +40,11 @@ usage:
   prism-kicad placement hash-mmh3 --in <file> [COMMON]
   prism-kicad placement embed-model --request <req.json> [-o <form.txt>] [COMMON]
   prism-kicad placement materialize-batch --request <manifest.json> [COMMON]
+  prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids)
+              --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>] [COMMON]
+  prism-kicad layout render-copper --bundle <path.prism> [--request <req.json>]
+              [--cache-dir <dir>] [--svg-out <file.svg>] [COMMON]
+              (without --request, layout reads the request from stdin)
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 
