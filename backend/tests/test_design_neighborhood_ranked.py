@@ -415,8 +415,10 @@ class PinlessPartTests(unittest.TestCase):
         text = neighborhood_text.render(nbr.neighborhood(index, "H1"))
         self.assertEqual(text, "start: H1 M3\nfootprint: MountingHole:M3")
 
-    def test_search_does_not_list_an_occurrence_only_part(self) -> None:
-        self.assertEqual(design_index.find(design_index.indexed(_occurrence_index()), "SHLD", {"component"}), [])
+    def test_search_lists_an_occurrence_only_part(self) -> None:
+        hits = design_index.find(design_index.indexed(_occurrence_index()), "SHLD", {"component"})
+        self.assertEqual([hit["reference"] for hit in hits], ["SHLD1"])
+        self.assertEqual(hits[0]["matched"], "reference")
 
 
 class SheetTests(unittest.TestCase):

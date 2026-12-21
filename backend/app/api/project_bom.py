@@ -72,6 +72,8 @@ class BomOut(BaseModel):
     lines: list[BomLineOut]
     #: Every line of the revision at this assembly filter, whatever page ``lines`` is.
     totalLines: Optional[int] = None
+    #: When ``query`` filters the BOM, how many lines matched it (``totalLines`` stays the full BOM count).
+    matchedLines: Optional[int] = None
     #: With ``limit``: send it back as ``cursor`` for the next page; null on the last one.
     nextCursor: Optional[str] = None
     #: The organization preset this project's BOM follows; null when its default is not one.
@@ -115,6 +117,20 @@ def clear_bom_cache() -> None:
         _BOM_CACHE.clear()
 
 
+def _line_query_rank(line: dict[str, Any], needle: str) -> int | None:
+    """``0`` for an exact reference match, ``1`` for a substring match in refs or fields, else ``None``."""
+
+    refs = [str(ref).casefold() for ref in (line.get("references") or ())]
+    if needle in refs:
+        return 0
+    if any(needle in ref for ref in refs):
+        return 1
+    for value in (line.get("fields") or {}).values():
+        if needle in str(value or "").casefold():
+            return 1
+    return None
+
+
 @router.get("/{project_id}/bom", response_model=BomOut)
 async def get_project_bom(
     project_id: str,
@@ -122,13 +138,15 @@ async def get_project_bom(
     response: Response,
     commit: Optional[str] = Query(default=None),
     assembly: Literal["all", "assembly"] = Query(default="all"),
+    query: Optional[str] = Query(default=None, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),
     cursor: Optional[str] = Query(default=None, max_length=512),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and are opt-in."""
+    """The grouped BOM; ``limit`` and ``cursor`` (``nextCursor``) page its lines, and ``query`` filters them."""
     requested_commit = commit
-    page = page_key(limit, cursor)
+    needle = (query or "").strip().casefold()
+    page = page_key(limit, cursor, needle)
     cache_control = (
         PINNED_CACHE_CONTROL
         if design_revision.is_full_sha(requested_commit)
@@ -157,16 +175,33 @@ async def get_project_bom(
             path, _key = semantic_index_bundle.artifact(read)
             bom = build_bom(_read_index(path).get("components") or [], assembly)
             _store_bom(design_key, generator_digest, assembly, bom)
+        all_lines = bom["lines"]
+        if needle:
+            ranked = [
+                (rank, index, line)
+                for index, line in enumerate(all_lines)
+                if (rank := _line_query_rank(line, needle)) is not None
+            ]
+            ranked.sort(key=lambda item: (item[0], item[1]))
+            filtered_lines = [line for _, _, line in ranked]
+        else:
+            filtered_lines = all_lines
         shown_preset = (
-            {**preset, "populated": bom_populated(bom["lines"], preset), "firstItem": 1} if preset else None
+            {**preset, "populated": bom_populated(filtered_lines, preset), "firstItem": 1} if preset else None
         )
         if not page:
             return etag, BomOut(commit=resolved_commit, designKey=design_key, preset=shown_preset, **bom), extra_headers
-        scope = f"bom:{design_key}:{assembly}"
-        lines, next_cursor = paged(bom["lines"], limit=limit, cursor=cursor, scope=scope)
+        scope = f"bom:{design_key}:{assembly}" + (f":q={needle}" if needle else "")
+        lines, next_cursor = paged(filtered_lines, limit=limit, cursor=cursor, scope=scope)
         if shown_preset:
             shown_preset["firstItem"] = (decode_cursor(cursor, scope) if cursor else 0) + 1
-        shown = {**bom, "lines": lines, "totalLines": len(bom["lines"]), "nextCursor": next_cursor}
+        shown = {
+            **bom,
+            "lines": lines,
+            "totalLines": len(all_lines),
+            "matchedLines": len(filtered_lines) if needle else None,
+            "nextCursor": next_cursor,
+        }
         return etag, BomOut(commit=resolved_commit, designKey=design_key, preset=shown_preset, **shown), extra_headers
 
     with caller_errors((ValueError, 400), (RuntimeError, 503)):

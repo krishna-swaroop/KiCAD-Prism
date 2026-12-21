@@ -93,6 +93,7 @@ def _bom_args(arguments: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     return {"project_id": arguments["project_id"]}, {
         "commit": arguments.get("revision"),
         "assembly": arguments.get("assembly"),
+        "query": arguments.get("query"),
         "limit": arguments.get("limit", DEFAULT_BOM_LINES),
         "cursor": arguments.get("cursor"),
     }
@@ -218,7 +219,7 @@ register(
         title="Get a component",
         description=(
             "One component at a revision: value, footprint, sheet, assembly, fields, pins and their "
-            "nets."
+            "nets. Filter large pin lists with pin_filter."
         ),
         input_schema=_object(
             {
@@ -228,6 +229,11 @@ register(
                     "type": "string",
                     "minLength": 1,
                     "description": "The id in REF[id] when the reference is shared.",
+                },
+                "pin_filter": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Filter printed pins by pin number, name or net substring.",
                 },
                 "revision": _REVISION,
             },
@@ -267,8 +273,8 @@ register(
         name="get_components",
         title="Get several components",
         description=(
-            "Up to 100 components in one call, as get_component, in the order asked. Unknown "
-            "references are listed as missing."
+            "Fetch up to 100 known components by exact references list; use find_in_design to search. "
+            "Unknown references are listed as missing."
         ),
         input_schema=_object(
             {
@@ -295,8 +301,8 @@ register(
         name="get_nets",
         title="Get several nets",
         description=(
-            "Up to 100 nets in one call, as get_net, in the order asked. Unknown names are listed as "
-            "missing."
+            "Fetch up to 100 known nets by exact nets list; use find_in_design to search. "
+            "Unknown names are listed as missing."
         ),
         input_schema=_object(
             {
@@ -359,8 +365,8 @@ register(
         name="get_bom",
         title="Get the BOM",
         description=(
-            "A revision's engineering BOM, grouped as in the UI. Paged: pass the result's cursor back "
-            "as `cursor`."
+            "A revision's engineering BOM, grouped as in the UI. Filter with query, or page with "
+            "cursor."
         ),
         input_schema=_object(
             {
@@ -369,6 +375,11 @@ register(
                 "assembly": {
                     "type": "string",
                     "enum": ["all", "assembly"],
+                },
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Substring match on reference, value, MPN or any BOM field.",
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_BOM_LINES},
                 "cursor": {"type": "string", "description": "Previous page's cursor."},
