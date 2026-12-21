@@ -89,6 +89,15 @@ impl Barrel {
     pub fn drill_mm(&self) -> f64 {
         self.drill.radius * 2.0
     }
+
+    /// True when `piece` is a land of this hole. Vias pasted by other tools
+    /// can share a UID, so a via's land must also meet its drill.
+    #[must_use]
+    pub fn has_land(&self, piece: &Piece) -> bool {
+        !self.uid.is_empty()
+            && piece.uid == self.uid
+            && (!self.via || self.drill.overlaps(&piece.shape))
+    }
 }
 
 /// A net of the board.

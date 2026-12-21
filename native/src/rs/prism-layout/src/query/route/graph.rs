@@ -186,7 +186,9 @@ impl<'a> Builder<'a> {
                 Kind::Via => NodeKind::Via,
                 Kind::Zone | Kind::Graphic => NodeKind::Pour,
                 Kind::Pad => {
-                    if let Some(node) = by_uid.get(piece.uid.as_str()) {
+                    if !piece.uid.is_empty()
+                        && let Some(node) = by_uid.get(piece.uid.as_str())
+                    {
                         self.contact[position] = Some(*node);
                         continue;
                     }
@@ -359,11 +361,12 @@ impl<'a> Builder<'a> {
 
     /// Join what each plated hole meets; returns the via barrels' nodes.
     fn barrels(&mut self, net: usize) -> Vec<(usize, Vec<usize>)> {
-        let mut lands: HashMap<(&str, usize), usize> = HashMap::new();
+        let mut lands: HashMap<(&str, usize), Vec<(&Piece, usize)>> = HashMap::new();
         for position in 0..self.pieces.len() {
             if let Some(node) = self.contact[position] {
                 let piece = self.piece(position);
-                lands.entry((&piece.uid, piece.slice)).or_insert(node);
+                let same = lands.entry((&piece.uid, piece.slice)).or_default();
+                same.push((piece, node));
             }
         }
         let mut stacks = Vec::new();
@@ -374,7 +377,10 @@ impl<'a> Builder<'a> {
             }
             let mut stack = Vec::new();
             for slice in barrel.first..=barrel.last {
-                let land = lands.get(&(barrel.uid.as_str(), slice)).copied();
+                let land = lands
+                    .get(&(barrel.uid.as_str(), slice))
+                    .and_then(|same| same.iter().find(|(piece, _)| barrel.has_land(piece)))
+                    .map(|(_, node)| *node);
                 let node = land.unwrap_or_else(|| self.node(NodeKind::Via, barrel.center, slice));
                 for other in board.near(slice, &barrel.drill.bbox()) {
                     let Some(&position) = self.local.get(&other) else {

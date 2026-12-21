@@ -1,7 +1,7 @@
 //! Every query on the hand-made board of `support`, against answers worked
 //! out by hand.
 
-use crate::support::{ask, bench, bench_path, bench_with_profile, try_ask};
+use crate::support::{ask, bench, bench_path, bench_with_profile, bench_with_twin_vias, try_ask};
 use prism_layout::Command;
 use serde_json::{Value, json};
 
@@ -161,6 +161,20 @@ fn topology_finds_path_stub_and_open_net() {
         2,
         "{lone}"
     );
+}
+
+#[test]
+fn vias_that_share_a_uid_do_not_join_a_net() {
+    let board = bench_with_twin_vias();
+    assert_eq!(board.barrels.iter().filter(|b| b.via).count(), 5);
+    let row = ask(
+        &board,
+        "route-topology",
+        &json!({"nets": ["LONE"], "from": {"pad": "U1.2"}}),
+    );
+    let net = &row["nets"][0];
+    assert_eq!(net["islands"][0]["pads"], json!(["U3.1"]), "{net}");
+    assert_eq!(net["paths"][0]["connected"], false, "{net}");
 }
 
 #[test]

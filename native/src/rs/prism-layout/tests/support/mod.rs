@@ -282,8 +282,12 @@ fn project_text(profile: bool) -> Value {
 }
 
 fn bench_bundle(profile: bool) -> PathBuf {
-    let dir = scratch(if profile { "bench-profile" } else { "bench" });
-    let text = bench_text();
+    let name = if profile { "bench-profile" } else { "bench" };
+    bundle_of(name, bench_text(), profile)
+}
+
+fn bundle_of(name: &str, text: String, profile: bool) -> PathBuf {
+    let dir = scratch(name);
     std::fs::write(dir.join("bench.kicad_pcb"), &text).unwrap();
     let project = dir.join("bench.kicad_pro");
     std::fs::write(&project, project_text(profile).to_string()).unwrap();
@@ -305,6 +309,20 @@ pub fn bench() -> &'static Board {
 
 pub fn bench_with_profile() -> Board {
     Source::open(&bench_bundle(true)).unwrap().board().unwrap()
+}
+
+/// The board with a via in each pad of `LONE`, both with one UID. Nothing
+/// else joins the pads.
+pub fn bench_with_twin_vias() -> Board {
+    let twin = |at: &str| {
+        format!(
+            "(via (at {at}) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"LONE\") (uuid \"00000000-0000-4000-9000-000000000001\"))\n"
+        )
+    };
+    let end = "(embedded_fonts no)";
+    let vias = format!("{}{}{end}", twin("3 5"), twin("20 15"));
+    let bundle = bundle_of("bench-twins", bench_text().replace(end, &vias), false);
+    Source::open(&bundle).unwrap().board().unwrap()
 }
 
 /// Ask `board`; panic on an error.

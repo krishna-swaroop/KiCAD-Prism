@@ -1,7 +1,7 @@
 //! Connectivity: pieces that share positive area on a slice, and pieces a
 //! plated hole joins across slices.
 
-use super::{Board, Piece};
+use super::Board;
 use crate::geom::BBox;
 use std::collections::HashMap;
 
@@ -64,11 +64,6 @@ fn join_overlaps(board: &Board, pieces: &[u32], local: &HashMap<u32, usize>, set
     }
 }
 
-/// True when `piece` is a land of the hole with UID `uid`.
-fn is_land(piece: &Piece, uid: &str) -> bool {
-    !uid.is_empty() && piece.uid == uid
-}
-
 fn join_barrels(
     board: &Board,
     net: usize,
@@ -89,7 +84,7 @@ fn join_barrels(
             .map(|v| {
                 v.iter()
                     .copied()
-                    .filter(|&p| is_land(&board.pieces[pieces[p] as usize], &barrel.uid))
+                    .filter(|&p| barrel.has_land(&board.pieces[pieces[p] as usize]))
                     .collect()
             })
             .unwrap_or_default();
