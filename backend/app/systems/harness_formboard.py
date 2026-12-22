@@ -36,6 +36,8 @@ _ROOM = 32.0
 _LARGEST = 5080.0
 _MOST_SHEETS = 200
 _WHITE = "#ffffff"
+#: Millimetres between lines of the grid, and how each is drawn; the last is labelled.
+_GRID = ((10, 0.08, "#dfe3e7"), (50, 0.12, "#c3cad1"), (100, 0.2, "#aab3bc"))
 
 
 class FormboardBlocked(errors.Invalid):
@@ -143,6 +145,31 @@ def _tiles(size: float, window: float) -> int:
     return max(1, math.ceil((size - _LAP) / (window - _LAP) - 1e-9))
 
 
+def _grid(x: float, y: float, across: float, down: float) -> tuple[list[Any], list[Any]]:
+    """The grid on a sheet whose window starts at ``x``, ``y`` of the board, and its labels. It counts from
+    the leftmost and topmost points a length is measured to, as the Layout view's does."""
+    lines: list[Any] = []
+    labels: list[Any] = []
+
+    def at(start: float, window: float, step: int) -> list[int]:
+        first = math.ceil((start - _ROOM) / step)
+        return [n * step for n in range(first, math.floor((start + window - _ROOM) / step) + 1)]
+
+    for index, (step, width, colour) in enumerate(_GRID):
+        coarser = _GRID[index + 1][0] if index + 1 < len(_GRID) else None
+        for start, window, turned in ((x, across, False), (y, down, True)):
+            for mm in at(start, window, step):
+                if coarser and mm % coarser == 0:
+                    continue
+                here = _EDGE + mm + _ROOM - start
+                lines.append(Line(_EDGE, here, _EDGE + across, here, width=width, colour=colour) if turned
+                             else Line(here, _EDGE, here, _EDGE + down, width=width, colour=colour))
+                if coarser is None:
+                    labels.append(Text(_EDGE + 0.8, here - 0.8, str(mm), size=2.0, colour=MUTED) if turned
+                                  else Text(here + 0.8, _EDGE + 2.6, str(mm), size=2.0, colour=MUTED))
+    return lines, labels
+
+
 def _foot(paper: tuple[float, float], cell: tuple[int, int], grid: tuple[int, int], number: int, count: int, h: Mapping[str, Any], title: Title) -> list[Any]:
     """The strip along the bottom: what this is, a ruler, and which sheet of the board it is."""
     wide, high = paper
@@ -155,7 +182,7 @@ def _foot(paper: tuple[float, float], cell: tuple[int, int], grid: tuple[int, in
     while text_width(f"{revision}  {name}", 2.4, bold=True) > room:
         name = name[:-1]
     out.append(Text(_EDGE, y - 5, f"{revision}  {name}", size=2.4, bold=True, colour=INK))
-    out.append(Text(_EDGE, y + 3.2, "100 mm at 1:1. Print at actual size and check this ruler.", size=2.0, colour=MUTED))
+    out.append(Text(_EDGE, y + 3.2, "100 mm at 1:1. Print at actual size and check this ruler. Grid 10 mm.", size=2.0, colour=MUTED))
     if count > 1:
         side = min(5.0, 10.0 / grid[1], 40.0 / grid[0])
         left, top = wide - _EDGE - side * grid[0], y - 6.5
@@ -189,7 +216,8 @@ def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, paper:
     for row in range(grid[1]):
         for column in range(grid[0]):
             x, y = column * step[0], row * step[1]
-            held = [_moved(e, _EDGE - x, _EDGE - y) for e, box in boxed if box[0] < x + across and box[2] > x and box[1] < y + down and box[3] > y]
+            lines, labels = _grid(x, y, across, down)
+            held = lines + [_moved(e, _EDGE - x, _EDGE - y) for e, box in boxed if box[0] < x + across and box[2] > x and box[1] < y + down and box[3] > y] + labels
             # Paper outside the window is left white, so that a neighbour's lines do not run into the edge.
             for corners in (((0, 0), (size[0], _EDGE)), ((0, _EDGE + down), size), ((0, 0), (_EDGE, size[1])), ((_EDGE + across, 0), size)):
                 (x0, y0), (x1, y1) = corners

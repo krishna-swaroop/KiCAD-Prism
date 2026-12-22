@@ -62,6 +62,24 @@ class FormboardTests(unittest.TestCase):
             ruler = [e for e in sheet.elements if isinstance(e, Line) and e.x2 - e.x1 == 100]
             self.assertEqual(len(ruler), 1)
 
+    def test_the_grid_counts_from_the_harness_on_every_sheet(self) -> None:
+        straight = {f"h1/{b}": {"turn": 0} for b in ("b1", "b2", "b3")}
+        found = formboard.sheets(harness(), straight, TITLE, "a4")
+        zero = min(x for x, _ in crosses(found[0]))
+        tens = {}
+        for n, sheet in enumerate(found):
+            upright = [e for e in sheet.elements if isinstance(e, Line) and e.x1 == e.x2 and e.y2 - e.y1 > 100]
+            for e in upright:
+                mm = round(e.x1 + n * (297 - 2 * 10 - 10) - zero, 3)
+                self.assertEqual(mm % 10, 0)
+                tens.setdefault(mm, []).append(n)
+            words = {e.value: e.x for e in sheet.elements if isinstance(e, Text) and e.value.isdigit() and e.y < 14}
+            for value, x in words.items():
+                self.assertAlmostEqual(x - 0.8 + n * 267 - zero, int(value), places=3)
+        self.assertEqual(sorted(tens), [float(v) for v in range(-30, int(max(tens)) + 1, 10)])
+        # What two sheets share carries the grid on both, to line them up by.
+        self.assertTrue(any(len(on) == 2 for on in tens.values()))
+
     def test_every_sheet_is_a_page_of_its_own_size(self) -> None:
         pages = PdfReader(io.BytesIO(formboard.pdf(harness(), {}, TITLE, "a3"))).pages
         self.assertEqual({tuple(sorted(round(float(v) / 72 * 25.4) for v in (p.mediabox.width, p.mediabox.height))) for p in pages}, {(297, 420)})

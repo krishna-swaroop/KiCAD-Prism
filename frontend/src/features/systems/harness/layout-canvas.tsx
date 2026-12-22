@@ -13,13 +13,14 @@ import { useSvgViewport } from "../use-svg-viewport";
 import { preview } from "../working-copy";
 import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
-import { barLength, board, hinge, middlingOf, shifted, steady, swung, type Board, type Hinge, type Turns } from "./formboard";
+import { board, hinge, middlingOf, shifted, steady, swung, type Board, type Hinge, type Turns } from "./formboard";
 import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
 import { facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
 import { girth, loom, STRAND } from "./loom";
 import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
 import { patchOps } from "./patch";
+import { ScaleGrid, ScaleRulers } from "./scale-grid";
 
 export type LayoutTool = "select" | "bundle" | "branch" | "patch";
 const TOOLS = [
@@ -77,6 +78,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
   const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, scrollPans: true });
+  // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
+  const grid = flat && camera && xs.length ? { scale: flat.scale, origin: { x: Math.min(...xs), y: Math.min(...ys) }, camera, size } : null;
   const slack = 10 / (camera?.zoom ?? 1);
   const under = (at: Point) => landing(settled, harness, at, slack);
 
@@ -258,7 +261,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
           <LayoutDefs />
-          <rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="url(#hl-board)" />
+          {grid ? <ScaleGrid {...grid} /> : <rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="url(#hl-board)" />}
           {loose.map(({ a, b, wires: carried }) => {
             const [p, q] = [at.get(a), at.get(b)];
             if (!p || !q) return null;
@@ -389,8 +392,9 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
           ) : null}
         </svg>
       ) : null}
+      {grid ? <ScaleRulers {...grid} /> : null}
       {canEdit ? (
-        <div data-overlay role="toolbar" aria-label="Tools" className="absolute left-3 top-3 flex items-center gap-1 rounded-lg border bg-card p-1 shadow-sm">
+        <div data-overlay role="toolbar" aria-label="Tools" className={cn("absolute flex", grid ? "left-8 top-8" : "left-3 top-3", "items-center gap-1 rounded-lg border bg-card p-1 shadow-sm")}>
           {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
             <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
           ))}
@@ -407,22 +411,11 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
         </div>
       ) : null}
-      {flat && camera ? <ScaleBar pixels={flat.scale * camera.zoom} /> : null}
       <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
         <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
         <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
         <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={onFit}><Maximize /></Button>
       </div>
-    </div>
-  );
-}
-
-function ScaleBar({ pixels }: { /** To a millimetre. */ pixels: number }) {
-  const length = barLength(160 / pixels);
-  return (
-    <div className="pointer-events-none absolute bottom-3 left-3 select-none rounded-md bg-background/80 px-2 py-1 text-xs tabular-nums text-muted-foreground">
-      {length >= 1000 ? `${mm(length / 1000)} m` : `${mm(length)} mm`}
-      <div className="mt-0.5 h-1.5 border-x border-b border-foreground/70" style={{ width: length * pixels }} />
     </div>
   );
 }

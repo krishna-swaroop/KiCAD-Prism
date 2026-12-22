@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, ViewHarness } from "../api";
-import { barLength, board, hinge, lay, swung, turnsOf } from "./formboard";
+import { board, gridSteps, hinge, lay, swung, ticks, turnsOf } from "./formboard";
 
 const shared = JSON.parse(readFileSync("../backend/tests/fixtures/formboard.json", "utf8")) as { harness: ViewHarness; layout: SystemDocument["layout"]; places: Record<string, [number, number]> };
 const document = { layout: shared.layout } as SystemDocument;
@@ -41,7 +41,9 @@ describe("formboard", () => {
     expect(board(document, some).unknown.map((b) => b.id)).toEqual(["b2"]);
   });
 
-  it("chooses a round scale bar", () => {
-    expect([7, 160, 230, 499, 1200].map(barLength)).toEqual([5, 100, 200, 200, 1000]);
+  it("rules the board in round millimetres, however far in", () => {
+    expect([0.1, 0.5, 1, 5, 200].map(gridSteps)).toEqual([[1000, 200], [200, 50], [100, 20], [20, 5], [0.5, 0.1]]);
+    expect(ticks([-130, 260], 100)).toEqual([-100, 0, 100, 200]);
+    expect(ticks([0.05, 0.42], 0.1)).toEqual([0.1, 0.2, 0.3, 0.4]);
   });
 });

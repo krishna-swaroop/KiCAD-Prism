@@ -110,8 +110,21 @@ export function swung(turns: Turns, { bundle, swings }: Hinge, by: number): Turn
   return Object.fromEntries(Object.entries(turns).map(([id, was]) => [id, tidy(swings.includes(id) ? was + turn : was)]));
 }
 
-/** A round length for the scale bar: the longest of 1, 2 or 5 times a power of ten that fits `most` millimetres. */
-export function barLength(most: number): number {
+/** A round length: the longest of 1, 2 or 5 times a power of ten that fits `most` millimetres. */
+function barLength(most: number): number {
   const ten = 10 ** Math.floor(Math.log10(most));
   return [5, 2, 1].map((n) => n * ten).find((mm) => mm <= most) ?? ten;
+}
+
+/** Millimetres between the grid's labelled lines and between all its lines, for `pixels` to a millimetre. */
+export function gridSteps(pixels: number): [number, number] {
+  const major = barLength(120 / pixels);
+  return [major, major / (String(major).replace(/[0.]/g, "") === "2" ? 4 : 5)];
+}
+
+/** Every multiple of `step` in a range. */
+export function ticks([from, to]: [number, number], step: number): number[] {
+  const first = Math.ceil(from / step);
+  // Counted, not summed, so that a fraction of a millimetre prints as one.
+  return Array.from({ length: Math.max(0, Math.floor(to / step) - first + 1) }, (_, i) => Number(((first + i) * step).toFixed(3)));
 }
