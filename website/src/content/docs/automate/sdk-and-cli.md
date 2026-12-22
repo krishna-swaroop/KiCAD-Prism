@@ -160,13 +160,13 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism supply push-levels <source> <file>` | pushes the whole stock of a push inventory source from a JSON file |
 | `prism systems list`, `show`, `view`, `parts`, `changes`, `addables` | read System Builder systems, when `PRISM_SYSTEMS_ENABLED` is on |
 | `prism systems view <system> --harness H` | lists a harness's wires with their cut lengths, and its BOM |
-| `prism systems nets <system> <query>`, `trace <system> <board> --net N` | finds a net by its name on any board, and follows it from board to board |
+| `prism systems nets <system> <query>`, `trace <system> <board> --net N` | finds a net by its name on any board, or by a wire (`H1-W7`) or patch connector pin (`PC1 12`), and follows it from board to board; `trace <system> --item h1/w7` starts from a wire |
 | `prism systems placements <project>` | lists the systems a board is placed in |
 | `prism systems mates <component>`, `set-pair`, `datums` | reads or sets how connectors mate |
 | `prism systems create <name>`, `delete <system>` | creates or deletes a system |
 | `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
 | `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |
-| `prism systems output <system> <harness> <file> [--revision N] [--paper a4\|a3\|single] [-o FILE]` | downloads a harness's `drawing.pdf`, `formboard.pdf` (1:1, on the paper given), `wires.csv`, `connectors.csv`, `bom.csv` or `matings.csv` (what plugs into what); without `--revision`, the working copy marked as a draft |
+| `prism systems output <system> <harness> <file> [--revision N] [--paper a4\|a3\|single] [--label connectors\|bundles\|wires] [--label-size small\|large] [-o FILE]` | downloads a harness's `drawing.pdf`, `formboard.pdf` (1:1, on the paper given), `labels.pdf` (A4 label sheets with QR codes) or `labels.csv` (for a label printer), `wires.csv`, `connectors.csv`, `bom.csv` or `matings.csv` (what plugs into what); without `--revision`, the working copy marked as a draft |
 | `prism systems bom <system> [--revision N] [-o FILE]` | downloads what to buy and cut for all the system's harnesses together, with feed-throughs and connector savers |
 | `prism systems scene <system>` | lists where each board and part sits in 3D |
 | `prism systems add-model <system> <file>` | brings in a GLB or STEP file for viewing; an `add-body` edit places it |

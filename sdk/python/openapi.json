@@ -75005,7 +75005,7 @@
     },
     "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}": {
       "get": {
-        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;\n`matings.csv` says what plugs into what. A board you cannot see\nkeeps its pins and nets out, as in the view.",
+        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;\n`matings.csv` says what plugs into what. A label carries a QR code: a wire's opens its trace, a connector's or\nbundle's the harness with it selected. A board you cannot see\nkeeps its pins and nets out, as in the view.",
         "operationId": "get_harness_output",
         "parameters": [
           {
@@ -75034,6 +75034,8 @@
               "enum": [
                 "drawing.pdf",
                 "formboard.pdf",
+                "labels.pdf",
+                "labels.csv",
                 "wires.csv",
                 "connectors.csv",
                 "bom.csv",
@@ -75076,6 +75078,45 @@
                 "single"
               ],
               "title": "Paper",
+              "type": "string"
+            }
+          },
+          {
+            "description": "What the labels files hold labels for.",
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "default": [
+                "connectors",
+                "bundles"
+              ],
+              "description": "What the labels files hold labels for.",
+              "items": {
+                "enum": [
+                  "connectors",
+                  "bundles",
+                  "wires"
+                ],
+                "type": "string"
+              },
+              "title": "Label",
+              "type": "array"
+            }
+          },
+          {
+            "description": "The A4 label sheet of `labels.pdf`: 65 of 38.1 \u00d7 21.2 mm, or 21 of 63.5 \u00d7 38.1 mm.",
+            "in": "query",
+            "name": "label_size",
+            "required": false,
+            "schema": {
+              "default": "small",
+              "description": "The A4 label sheet of `labels.pdf`: 65 of 38.1 \u00d7 21.2 mm, or 21 of 63.5 \u00d7 38.1 mm.",
+              "enum": [
+                "small",
+                "large"
+              ],
+              "title": "Label Size",
               "type": "string"
             }
           }
@@ -75222,7 +75263,7 @@
     },
     "/api/v1/systems/{system_id}/nets": {
       "get": {
-        "description": "Finds a net by its name on any board, packages included. Nets that only share a name are listed apart.",
+        "description": "Finds a net by its name on any board, packages included, or by a wire or patch connector pin (`PC1 12`) that carries\nit. Nets that only share a name are listed apart.",
         "operationId": "search_system_nets",
         "parameters": [
           {
@@ -75235,12 +75276,12 @@
             }
           },
           {
-            "description": "Part of a net or pin name, or a connector and pin (`J4 12`).",
+            "description": "Part of a net or pin name, a connector and pin (`J4 12`), or a whole wire number (`H1-W7`, `W7`).",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "Part of a net or pin name, or a connector and pin (`J4 12`).",
+              "description": "Part of a net or pin name, a connector and pin (`J4 12`), or a whole wire number (`H1-W7`, `W7`).",
               "maxLength": 200,
               "minLength": 1,
               "title": "Q",
@@ -75642,14 +75683,14 @@
             }
           },
           {
-            "description": "The board's occurrence ids from the system down, joined by `/`.",
+            "description": "The board's occurrence ids from the system down, joined by `/`. With `item`, the package it is in, if any.",
             "in": "query",
             "name": "at",
-            "required": true,
+            "required": false,
             "schema": {
-              "description": "The board's occurrence ids from the system down, joined by `/`.",
+              "default": "",
+              "description": "The board's occurrence ids from the system down, joined by `/`. With `item`, the package it is in, if any.",
               "maxLength": 1000,
-              "minLength": 1,
               "title": "At",
               "type": "string"
             }
@@ -75707,6 +75748,25 @@
                 }
               ],
               "title": "Pin"
+            }
+          },
+          {
+            "description": "A wire or patch connector pin instead, such as `h1/w7` or `pc1/12`.",
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A wire or patch connector pin instead, such as `h1/w7` or `pc1/12`.",
+              "title": "Item"
             }
           },
           {

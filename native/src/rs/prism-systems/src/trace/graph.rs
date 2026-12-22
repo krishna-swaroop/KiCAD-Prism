@@ -4,7 +4,7 @@
 //! exports, however deep. A board the reader may not see stays closed: no pin of it enters
 //! the graph, whatever a revision froze.
 
-use super::wires::{HarnessPart, HarnessRef, LevelHarness, LevelPatch, Place, Wiring};
+use super::wires::{HarnessPart, HarnessRef, Item, LevelHarness, LevelPatch, Place, Wiring};
 use crate::connector::own_name;
 use crate::document::Source;
 use crate::out::View;
@@ -236,12 +236,24 @@ impl Built {
     }
 }
 
+/// A wire or patch connector pin, in the system it is drawn in.
+pub(super) struct ItemOn {
+    /// The packages that system is in, by occurrence id joined by `/`; empty in the traced one.
+    pub path: String,
+    pub within: Vec<Within>,
+    pub item: Item,
+    /// The unit and pin its net comes to first.
+    pub at: (usize, usize),
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     pub units: Vec<Unit>,
     pub segments: Vec<Segment>,
     /// A board's design data is still being prepared, so parts and nets may be missing.
     pub pending: bool,
+    /// Filled only when asked for.
+    pub items: Vec<ItemOn>,
     crossings: HashMap<(usize, usize), Vec<Crossing>>,
     uses: HashMap<(usize, String), Vec<Use>>,
     dead_ends: HashMap<(usize, usize), DeadEnd>,
@@ -257,6 +269,8 @@ struct Reader<'a> {
     packages: &'a BTreeMap<String, Level>,
     /// The series parts a trace goes on through.
     through: &'a HashSet<&'a str>,
+    /// Wires and patch connector pins are asked for by name.
+    items: bool,
 }
 
 fn closed(status: &str) -> Option<&'static str> {
@@ -291,12 +305,14 @@ impl Graph {
         sources: &Sources,
         packages: &BTreeMap<String, Level>,
         through: &HashSet<&str>,
+        items: bool,
     ) -> Self {
         let mut graph = Self::default();
         let reader = Reader {
             sources,
             packages,
             through,
+            items,
         };
         let built = graph.level(root, &reader, "", &[], 0);
         for export in &root.exports {
@@ -339,6 +355,16 @@ impl Graph {
         let wiring = Wiring::new(&level.harnesses, &level.patches, path);
         for (from, lead) in wiring.leads(&level.connections, reader.through) {
             self.wire(level, &built, &from, lead);
+        }
+        for item in reader.items.then(|| wiring.items()).into_iter().flatten() {
+            if let Ok(at) = self.met(&built, &item.place) {
+                self.items.push(ItemOn {
+                    path: path.to_owned(),
+                    within: within.to_vec(),
+                    item,
+                    at,
+                });
+            }
         }
         built
     }

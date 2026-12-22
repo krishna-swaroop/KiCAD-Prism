@@ -61,19 +61,20 @@ _read("get_system_view", "Derive a system's view",
        "severity": {"type": "string", "enum": ["error", "warning", "info"], "description": "Findings this severe or worse."}},
       ("system_id",))
 _read("search_system_nets", "Find nets in a system",
-      "Nets by their name on any board, packages included, or by connector and pin. Nets that only share a name are "
-      "separate rows. Each gives the `at` and `net` trace_system_net takes.", _SYSTEM + "/nets",
+      "Nets by their name on any board, packages included, by connector and pin, or by wire number. Nets that only "
+      "share a name are separate rows. Each gives the `at` and `net`, or `item`, trace_system_net takes.", _SYSTEM + "/nets",
       {"system_id": _SYSTEM_ID, "q": {"type": "string", "minLength": 1, "maxLength": 200,
-                                      "description": "Part of a net or pin name, or `J4 12`."},
+                                      "description": "Part of a net or pin name, `J4 12`, a wire `H1-W7` or a patch connector pin `PC1 12`."},
        "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, ("system_id", "q"))
 _read("trace_system_net", "Follow a net through a system",
       "Every board a net reaches across mates and links, packages included: the pins, chips and net name on each, how it "
       "was reached and why each open pin stops. Stops at series parts; pass their id in `through` to go on.",
       _SYSTEM + "/trace",
-      {"system_id": _SYSTEM_ID, "at": {"type": "string", "minLength": 1, "description": "Occurrence id, or `package/board`."},
+      {"system_id": _SYSTEM_ID, "at": {"type": "string", "description": "Occurrence id, or `package/board`. Leave out with a top-level `item`."},
+       "item": {"type": "string", "description": "A wire `h1/w7` or patch connector pin `pc1/12`, instead of a net or pin."},
        "net": {"type": "string"}, "conn": {"type": "string", "description": "With `pin`, instead of `net`."},
        "pin": {"type": "string"}, "through": {"type": "array", "items": {"type": "string"}, "maxItems": 100}},
-      ("system_id", "at"))
+      ("system_id",))
 _read("get_system_scene", "Read where a system's boards sit",
       "Each board's and part's place in 3D, contents of packages included: position in mm, rotation as a quaternion, its "
       "own size, and whether a mate, a person or CAD put it there. Move one with a set-poses op.", _SYSTEM + "/scene",
@@ -335,8 +336,8 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
 def _nets(arguments: dict[str, Any], found: dict[str, Any]) -> Output:
     out = Output(more="narrow q")
     out.scalars({"status": found.get("status"), "total": found.get("total")})
-    return out.table("nets", ["matched", "board", "at", "net", "other_names", "boards", "pins"], [
-        [n.get("label"), " / ".join(n.get("board") or []), n["start"].get("at"), n["start"].get("net"),
+    return out.table("nets", ["matched", "board", "at", "net", "item", "other_names", "boards", "pins"], [
+        [n.get("label"), " / ".join(n.get("board") or []), n["start"].get("at"), n["start"].get("net"), n["start"].get("item"),
          items(n.get("names") or []), n.get("boards"), n.get("pins")] for n in found.get("nets") or []])
 
 
@@ -353,7 +354,7 @@ def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
     for index, segment in enumerate(trace.get("segments") or []):
         came = segment.get("from") or {}
         connection = came.get("connection") or {}
-        crossed = [i for h in connection.get("harnesses") or [] for i in (*h["wires"], *h["parts"])]
+        crossed = [i for h in connection.get("harnesses") or [] for i in (*(f"{h['id'].upper()}-{w}" for w in h["wires"]), *h["parts"])]
         by = " ".join(filter(None, [connection.get("id"), *crossed, *(connection.get("patches") or [])])) or came.get("part")
         pin = f"{came['a']['conn']}.{came['a']['number']}>{came['b']['conn']}.{came['b']['number']}" if came else None
         names = [*(w["name"] for w in segment.get("within") or []), segment.get("name")]

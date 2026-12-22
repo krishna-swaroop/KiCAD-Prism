@@ -139,3 +139,49 @@ fn a_pin_list_is_whole_and_names_each_pin_once() {
         "a/b cannot name a pin of J1"
     );
 }
+
+#[test]
+fn a_wire_or_a_patch_connector_pin_is_found_by_its_number_and_traced() {
+    let marked = json!([{ "op": "set-harness-items", "harness": "h2", "list": "wires", "ids": ["w3"], "set": { "markers": ["TAG-9"] } }]);
+    let (doc, none) = (with(&wired(), marked).expect("marked"), BTreeMap::new());
+    let find = |query: &str| {
+        let found = search(&doc, &Sources::default(), &none, query, 10);
+        let nets = found.nets.into_iter();
+        nets.map(|n| (n.label, n.board, n.start))
+            .collect::<Vec<_>>()
+    };
+    let labels = |query: &str| find(query).into_iter().map(|(l, ..)| l).collect::<Vec<_>>();
+    // Both harnesses have a W3; the whole number tells them apart.
+    assert_eq!(labels("w3"), ["H1-W3", "H2-W3"]);
+    assert_eq!(labels("H2-W3"), ["H2-W3"]);
+    assert_eq!(labels("Far W3"), ["H2-W3"]);
+    assert_eq!(labels("tag-9"), ["H2-W3"]);
+    assert_eq!(labels("PC1-3"), ["PC1 3"]);
+    assert!(labels("W").iter().all(|l| !l.contains("-W")));
+    let (_, board, start) = find("H2-W3").remove(0);
+    assert_eq!(
+        (board, start.at.as_str(), start.item.as_deref()),
+        (vec!["Far".to_owned()], "", Some("h2/w3"))
+    );
+    for item in ["h2/w3", "pc1/3"] {
+        let start = Start {
+            item: Some(item.into()),
+            ..Start::default()
+        };
+        let found = trace(&doc, &Sources::default(), &none, &start, &[]).unwrap();
+        assert_eq!(found.names, ["TACH", "SPEED"]);
+        let crossed = found.segments[1]
+            .from
+            .as_ref()
+            .unwrap()
+            .connection
+            .as_ref()
+            .unwrap();
+        assert_eq!(crossed.patches, ["PC1 3"]);
+    }
+    let gone = Start {
+        item: Some("h2/w9".into()),
+        ..Start::default()
+    };
+    assert!(trace(&doc, &Sources::default(), &none, &gone, &[]).is_none());
+}

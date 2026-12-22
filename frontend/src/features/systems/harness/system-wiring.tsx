@@ -600,7 +600,7 @@ export function SystemWiring(props: SystemWiringProps) {
           ))}
           {(document.harnesses ?? []).map((h) => {
             const runs = byHarness.get(h.id);
-            return runs ? <AreaName key={h.id} id={h.id} name={h.name} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} unmapped={unmappedIn(runs)} grow={grow} /> : null;
+            return runs ? <AreaName key={h.id} id={h.id} name={`${h.id.toUpperCase()} ${h.name}`} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} unmapped={unmappedIn(runs)} grow={grow} /> : null;
           })}
           {ghost ? (
             <g pointerEvents="none">

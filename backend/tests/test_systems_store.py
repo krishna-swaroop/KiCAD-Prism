@@ -496,6 +496,9 @@ class SystemStoreTests(StoreCase):
         gone = client.get(f"{url}/trace", params={"at": "u1", "net": "NOPE"})
         self.assertEqual((gone.status_code, gone.json()["code"]), (404, "system_net_not_found"))
         self.assertEqual(client.get(f"{url}/trace", params={"at": "u1", "conn": "J1"}).status_code, 422)
+        self.assertEqual(client.get(f"{url}/trace", params={"net": "VBAT"}).status_code, 422)
+        client.get(f"{url}/trace", params={"item": "h1/w7"})
+        self.assertEqual(self.worker.operations("trace")[-1]["start"], {"at": "", "item": "h1/w7"})
         self.assertEqual(client.get(f"{url}/nets", params={"q": ""}).status_code, 422)
         placed = client.get("/api/systems/placements", params={"project": "open"}).json()["items"]
         self.assertEqual([(p["systemId"], p["at"], p["commit"]) for p in placed], [(system["id"], "u1", COMMIT_A)])

@@ -517,7 +517,7 @@ def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any],
     comments = {"1": f"System: {_text(title.system, 'sans')}", "2": f"Harness: {h['designator']}", "3": f"Status: {_text(title.status, 'sans')}",
                 "4": "Some boards are hidden from whoever made this copy" if title.partial else ""}
     shell = default_worksheet_elements(
-        width_mm=builder.width, height_mm=builder.height, paper_name=builder.size, title=_text(h["name"], "display"), key="harness", style=PRISM_STYLE,
+        width_mm=builder.width, height_mm=builder.height, paper_name=builder.size, title=_text(f"{h['id'].upper()} {h['name']}", "display"), key="harness", style=PRISM_STYLE,
         context={"title_comments": comments, "company": "Prism System Builder", "sheet_index": index, "sheet_count": count,
                  "document_name": title.file.removesuffix(".pdf"), "revision": "Draft" if title.revision is None else str(title.revision), "release_date": title.date})
     sheet = builder.build()

@@ -371,7 +371,8 @@ export interface SystemAddable { kind: OccurrenceKind; name: string; detail: str
 export interface SystemRevision { number: number; label: string; exportedBy: string; exportedAt: string }
 
 /** Where a trace starts: a board's net, or a connector and pin. `at` is occurrence ids joined by `/`. */
-export interface TraceStart { at: string; net?: string | null; conn?: string | null; pin?: string | null }
+/** `item` is a wire or patch connector pin instead (`h1/w7`, `pc1/12`), in the package `at` when it is in one. */
+export interface TraceStart { at: string; net?: string | null; conn?: string | null; pin?: string | null; item?: string | null }
 
 export interface NetHit { start: TraceStart; label: string; board: string[]; names: string[]; boards: number; pins: number }
 
@@ -577,11 +578,14 @@ export function connectionName(id: string): string {
 
 /** Sheets to join, or one as large as the harness. */
 export type FormboardPaper = "a4" | "a3" | "single";
-export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
+export type LabelKind = "connectors" | "bundles" | "wires";
+export interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large" }
+export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
 /** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
-export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, paper?: FormboardPaper): Promise<void> {
-  const query = new URLSearchParams({ ...(revision === null ? {} : { revision: String(revision) }), ...(paper ? { paper } : {}) });
+export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, options: OutputOptions = {}): Promise<void> {
+  const query = new URLSearchParams(revision === null ? {} : { revision: String(revision) });
+  for (const [key, value] of Object.entries(options)) for (const one of [value].flat()) query.append(key, one);
   const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}${harness === null ? "" : `/harnesses/${encodeURIComponent(harness)}`}/${output}${query.size ? `?${query}` : ""}`);
   const href = URL.createObjectURL(await response.blob());
   const anchor = window.document.createElement("a");

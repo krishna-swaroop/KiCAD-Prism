@@ -318,11 +318,12 @@ def get_system_view(
 def search_system_nets(
     system_id: str,
     response: Response,
-    q: str = Query(min_length=1, max_length=200, description="Part of a net or pin name, or a connector and pin (`J4 12`)."),
+    q: str = Query(min_length=1, max_length=200, description="Part of a net or pin name, a connector and pin (`J4 12`), or a whole wire number (`H1-W7`, `W7`)."),
     limit: int = Query(default=50, ge=1, le=200),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """Finds a net by its name on any board, packages included. Nets that only share a name are listed apart."""
+    """Finds a net by its name on any board, packages included, or by a wire or patch connector pin (`PC1 12`) that carries
+    it. Nets that only share a name are listed apart."""
     system = _with_etag(_store.read(user.role, system_id), response)
     found = _engine_service().nets(system["document"], q, role=user.role, limit=limit)
     _retry(response, found)
@@ -334,19 +335,20 @@ def search_system_nets(
 def trace_system_net(
     system_id: str,
     response: Response,
-    at: str = Query(min_length=1, max_length=1000, description="The board's occurrence ids from the system down, joined by `/`."),
+    at: str = Query(default="", max_length=1000, description="The board's occurrence ids from the system down, joined by `/`. With `item`, the package it is in, if any."),
     net: str | None = Query(default=None, max_length=1000, description="The board's net."),
     conn: str | None = Query(default=None, max_length=200, description="With `pin`: a connector or part, instead of `net`."),
     pin: str | None = Query(default=None, max_length=200),
+    item: str | None = Query(default=None, max_length=200, description="A wire or patch connector pin instead, such as `h1/w7` or `pc1/12`."),
     through: list[str] = Query(default=[], max_length=100, description="Series parts to go on through, by `series[].id`."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """Follows mates and links, packages included. A net never continues by name alone, and stops at a series part
     unless ``through`` names it."""
-    if net is None and (conn is None or pin is None):
-        raise errors.Invalid("Name a net, or a connector and pin")
+    if item is None and (not at or (net is None and (conn is None or pin is None))):
+        raise errors.Invalid("Name a board with a net or a connector and pin, or a wire")
     system = _with_etag(_store.read(user.role, system_id), response)
-    found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin},
+    found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
                                     role=user.role, through=through)
     if found is None:
         raise errors.NotFound("This system has no such net", code="system_net_not_found")
@@ -794,15 +796,19 @@ def get_system_bom(
 def get_harness_output(
     system_id: str,
     harness_id: str,
-    output: Literal["drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"],
+    request: Request,
+    output: Literal["drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"],
     revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
     paper: Literal["a4", "a3", "single"] = Query(default="a4", description="What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness."),
+    label: list[Literal["connectors", "bundles", "wires"]] = Query(default=["connectors", "bundles"], description="What the labels files hold labels for."),
+    label_size: Literal["small", "large"] = Query(default="small", description="The A4 label sheet of `labels.pdf`: 65 of 38.1 × 21.2 mm, or 21 of 63.5 × 38.1 mm."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;
-    `matings.csv` says what plugs into what. A board you cannot see
+    `matings.csv` says what plugs into what. A label carries a QR code: a wire's opens its trace, a connector's or
+    bundle's the harness with it selected. A board you cannot see
     keeps its pins and nets out, as in the view."""
-    system, document, view, partial, label, date = _printable(user.role, system_id, revision)
+    system, document, view, partial, note, date = _printable(user.role, system_id, revision)
     try:
         harness = harness_outputs.harness(view, harness_id)
     except harness_outputs.HarnessNotFound:
@@ -812,10 +818,20 @@ def get_harness_output(
     stem, kind = output.split(".")
     name = _file_name(system["name"], harness["name"], "draft" if revision is None else f"rev{revision}", stem) + f".{kind}"
     body: str | bytes
-    if kind == "pdf":
+    if stem == "labels":
+        from app.api.mcp_base_url import base_url
+        from app.systems import harness_labels
+
+        found = harness_labels.labels(harness, system_id, base_url(request), label)
+        state = "Draft" if revision is None else f"Rev {revision}"
+        if kind == "pdf":
+            body, media = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}"), "application/pdf"
+        else:
+            body, media = harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), "text/csv; charset=utf-8"
+    elif kind == "pdf":
         from app.systems import harness_drawing, harness_formboard
 
-        title = harness_drawing.Title(system=system["name"], revision=revision, date=date[:10], file=name, label=label, partial=partial)
+        title = harness_drawing.Title(system=system["name"], revision=revision, date=date[:10], file=name, label=note, partial=partial)
         layout = document.get("layout") or {}
         body = harness_drawing.pdf(harness, layout, title) if output == "drawing.pdf" else harness_formboard.pdf(harness, layout, title, paper)
         media = "application/pdf"

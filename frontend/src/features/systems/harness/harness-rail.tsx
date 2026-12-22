@@ -92,7 +92,7 @@ function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDel
   const gauge = common(wires.map((w) => w.gauge ?? undefined));
   const cut = common(wires.map((w) => w.cutMm ?? undefined));
   const net = common(wires.map((w) => w.signal ?? undefined));
-  const start = one && [one.a, one.b].flatMap((e) => { const end = endOf(harness, e.at); return end?.occ && end.conn && e.cavity ? [{ at: end.occ, conn: end.conn, pin: e.cavity }] : []; })[0];
+  const start = one && [one.a, one.b].some((e) => endOf(harness, e.at)) ? { at: "", item: `${harness.id}/${one.id}` } : null;
   const EXTRA: Record<string, string> = { stripe: "Stripe", odMm: "Diameter", markers: "Markers", note: "Note" };
   const has = (key: string) => added(key) || wires.some((w) => { const v = w[key as keyof ViewWire]; return Array.isArray(v) ? v.length > 0 : v !== undefined; });
   const point = (side: "a" | "b") => {
@@ -293,6 +293,7 @@ function BundlePanel({ harness, bundle, cad, canEdit, onSelect, onApply, onDelet
     <>
       <Head name={bundle.designator} kind={<Between>{`${designator(bundle.a)} – ${designator(bundle.b)}`}</Between>} onDelete={canEdit ? () => onDelete([bundle.id]) : undefined} />
       <Section>
+        {canEdit || bundle.label ? <TextField label="Name" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
         {bundle.measured ? <Fact label="From">{bundle.measured.design}</Fact> : null}
         {routed && routed.state !== "same" ? (
@@ -303,7 +304,6 @@ function BundlePanel({ harness, bundle, cad, canEdit, onSelect, onApply, onDelet
         ) : null}
         {bundle.diameterMm !== null ? <Fact label="Diameter">{`${mm(bundle.diameterMm)} mm`}</Fact> : null}
         {bundle.minBendMm !== null ? <Fact label="Min. bend">{`${mm(bundle.minBendMm)} mm`}</Fact> : null}
-        {bundle.label !== undefined ? <TextField label="Label" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
       </Section>
       <Coverings kinds={COVERINGS} cut={bundle.lengthMm === undefined ? "Unknown" : mm(bundle.lengthMm)} values={bundle.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
       {wires.length ? <Section title="Wires" action={<SelectAll wires={wires} onSelect={onSelect} />}><NetList single label="Wires" lines={wireLines(wires)} onPick={onSelect} /></Section> : null}

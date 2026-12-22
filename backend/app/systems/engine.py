@@ -398,7 +398,7 @@ class Engine:
     def trace(self, document: Mapping[str, Any], start: Mapping[str, Any], *, role: Role,
               through: Iterable[str] = ()) -> dict[str, Any] | None:
         """Everything a net or pin reaches, packages included, or None when the caller sees no such net."""
-        found = self._follow(document, role, {"kind": "trace", "start": _present(start, ("at", "net", "conn", "pin")),
+        found = self._follow(document, role, {"kind": "trace", "start": _present(start, ("at", "net", "conn", "pin", "item")),
                                               "through": list(through)})["trace"]
         return None if found is None else {**found, "retryAfterSeconds": _retry_after(found["status"])}
 

@@ -10104,13 +10104,13 @@ class GeneratedClient:
             path_params={"system_id": system_id, "harness_id": harness_id},
         )
 
-    def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None, paper: str = 'a4') -> Any:
+    def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None, paper: str = 'a4', label: list[str] = ['connectors', 'bundles'], label_size: str = 'small') -> Any:
         """Download a harness output"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}",
             path_params={"system_id": system_id, "harness_id": harness_id, "output": output},
-            query={"revision": revision, "paper": paper},
+            query={"revision": revision, "paper": paper, "label": label, "label_size": label_size},
         )
 
     def get_inline_component(self, component_id: str, *, representation: str = '', revision: str = '') -> InlineBundle:
@@ -12849,13 +12849,13 @@ class GeneratedClient:
             path_params={"request_id": request_id},
         )
 
-    def trace_system_net(self, system_id: str, *, at: str, net: str | None = None, conn: str | None = None, pin: str | None = None, through: list[str] = []) -> SystemTrace:
+    def trace_system_net(self, system_id: str, *, at: str = '', net: str | None = None, conn: str | None = None, pin: str | None = None, item: str | None = None, through: list[str] = []) -> SystemTrace:
         """Follow a net from board to board"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/trace",
             path_params={"system_id": system_id},
-            query={"at": at, "net": net, "conn": conn, "pin": pin, "through": through},
+            query={"at": at, "net": net, "conn": conn, "pin": pin, "item": item, "through": through},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:

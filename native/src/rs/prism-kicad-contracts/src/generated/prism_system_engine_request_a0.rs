@@ -5180,7 +5180,7 @@ pub struct SystemNesting {
 ///      "$ref": "#/$defs/RecordString"
 ///    },
 ///    "query": {
-///      "description": "Part of a net or pin name, or a connector and pin, such as `J4 12`.",
+///      "description": "Part of a net or pin name, a connector and pin such as `J4 12`, or a whole wire number such as `H1-W7`.",
 ///      "type": "string"
 ///    },
 ///    "sources": {
@@ -5203,7 +5203,7 @@ pub struct SystemNetsOperation {
     pub sources: SystemSources,
     ///The keys are `systemId@revision`, as a trace's.
     pub packages: RecordString,
-    ///Part of a net or pin name, or a connector and pin, such as `J4 12`.
+    ///Part of a net or pin name, a connector and pin such as `J4 12`, or a whole wire number such as `H1-W7`.
     pub query: ::std::string::String,
     ///At most this many nets.
     pub limit: ::std::num::NonZeroU64,
@@ -6180,11 +6180,22 @@ pub struct SystemTraceOperation {
 ///  ],
 ///  "properties": {
 ///    "at": {
-///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.",
+///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself.",
 ///      "type": "string"
 ///    },
 ///    "conn": {
 ///      "description": "The connector's or part's reference; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "item": {
+///      "description": "A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -6224,7 +6235,7 @@ pub struct SystemTraceOperation {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemTraceStart {
-    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.
+    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself.
     pub at: ::std::string::String,
     ///The board's net; null when a pin is given.
     #[serde(
@@ -6247,6 +6258,13 @@ pub struct SystemTraceStart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub pin: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub item: ::std::option::Option<::std::option::Option<::std::string::String>>,
 }
 ///What to keep of a view.
 ///

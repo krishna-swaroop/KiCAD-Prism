@@ -60,6 +60,10 @@ struct HarnessNode {
 #[derive(Clone, Debug, Deserialize)]
 struct HarnessWire {
     id: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    markers: Vec<String>,
     a: WireEnd,
     b: WireEnd,
 }
@@ -98,6 +102,20 @@ pub(super) struct Lead {
     pub parts: Vec<HarnessPart>,
     /// Terminals, leads and landings, by the names a reader knows.
     pub loose: Vec<String>,
+}
+
+/// A wire, or a pin of a patch connector: something a person at the bench reads a number off.
+pub(super) struct Item {
+    /// `harness/wire`, or `patch/pin`.
+    pub id: String,
+    /// `H1-W7`, or `PC1 12`.
+    pub label: String,
+    /// What else it answers to, whole: its number alone, or what is written on it.
+    pub also: Vec<String>,
+    /// The harness's name.
+    pub harness: Option<String>,
+    /// The first cavity its net comes to.
+    pub place: Place,
 }
 
 /// What a walk along the wires met: each point with what was crossed on the way to it.
@@ -141,6 +159,8 @@ pub(super) struct Wiring<'a> {
     runs: HashMap<String, Vec<Run<'a>>>,
     places: HashMap<String, Place>,
     loose: HashMap<String, String>,
+    /// The two points of each wire, by harness and wire.
+    ends: HashMap<(&'a str, &'a str), [String; 2]>,
 }
 
 impl<'a> Wiring<'a> {
@@ -152,6 +172,7 @@ impl<'a> Wiring<'a> {
             runs: HashMap::new(),
             places: HashMap::new(),
             loose: HashMap::new(),
+            ends: HashMap::new(),
         };
         for harness in harnesses {
             let end = |id: &str| harness.ends.iter().find(|e| e.id == id);
@@ -170,6 +191,8 @@ impl<'a> Wiring<'a> {
                     }
                     found
                 });
+                let key = (harness.id.as_str(), wire.id.as_str());
+                wiring.ends.insert(key, points.clone());
                 let [a, b] = points;
                 let run = |to: &str| (harness, wire.id.as_str(), to.to_owned());
                 wiring.runs.entry(a.clone()).or_default().push(run(&b));
@@ -183,6 +206,62 @@ impl<'a> Wiring<'a> {
     fn patch(&self, point: &str) -> Option<&'a LevelPatch> {
         let (at, _) = point.split_once('/')?;
         self.patches.iter().find(|p| p.id == at)
+    }
+
+    /// `PC1 12`, for a point on a patch connector.
+    fn patch_pin(&self, point: &str) -> Option<String> {
+        let (_, pin) = point.split_once('/')?;
+        let pin = pin.trim_start_matches('/');
+        Some(format!("{} {pin}", self.patch(point)?.name))
+    }
+
+    /// Every wire and wired patch connector pin whose net comes to a connector.
+    pub fn items(&self) -> Vec<Item> {
+        let mut starts: Vec<(&String, &Place)> = self.places.iter().collect();
+        starts.sort();
+        let mut near: HashMap<String, &Place> = HashMap::new();
+        for (start, place) in starts {
+            for met in self.walk(start, &HashSet::new()) {
+                if !self.places.contains_key(&met.point) || met.point == *start {
+                    near.entry(met.point).or_insert(place);
+                }
+            }
+        }
+        let mut items: Vec<Item> = Vec::new();
+        for harness in self.harnesses {
+            for wire in &harness.wires {
+                let Some(place) = self.ends[&(harness.id.as_str(), wire.id.as_str())]
+                    .iter()
+                    .find_map(|p| near.get(p))
+                else {
+                    continue;
+                };
+                let code = designator(&wire.id);
+                let also = [code.clone(), format!("{} {code}", harness.name)];
+                let written = wire.label.iter().chain(&wire.markers).cloned();
+                items.push(Item {
+                    id: format!("{}/{}", harness.id, wire.id),
+                    label: format!("{}-{code}", designator(&harness.id)),
+                    also: also.into_iter().chain(written).collect(),
+                    harness: Some(harness.name.clone()),
+                    place: (*place).clone(),
+                });
+            }
+        }
+        let mut points: Vec<&String> = self.runs.keys().collect();
+        points.sort();
+        for point in points {
+            if let (Some(label), Some(place)) = (self.patch_pin(point), near.get(point)) {
+                items.push(Item {
+                    id: point.clone(),
+                    label,
+                    also: Vec::new(),
+                    harness: None,
+                    place: (*place).clone(),
+                });
+            }
+        }
+        items
     }
 
     /// The part a point is a side of, its harness, its id for `through`, and the point on its
@@ -228,7 +307,7 @@ impl<'a> Wiring<'a> {
             for (harness, wire, next) in self.runs.get(&here).into_iter().flatten() {
                 if seen.insert(next.clone()) {
                     let mut patches = patches.clone();
-                    patches.extend(self.patch(next).map(|p| p.name.clone()));
+                    patches.extend(self.patch_pin(next));
                     met.push(Met {
                         point: next.clone(),
                         harnesses: onward(&crossed, harness, |h| h.wires.push(designator(wire))),

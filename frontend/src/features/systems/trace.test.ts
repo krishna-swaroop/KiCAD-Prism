@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connectionName, type SystemDocument, type TraceSegment } from "./api";
-import { boardUrl, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
+import { boardUrl, itemName, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
 
 const via = (id: string, path = "") => ({ id, kind: "mate" as const, path, harness: null });
 const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
@@ -47,6 +47,14 @@ it("keeps a trace in the URL beside the rest of the page's state", () => {
   expect(readTraceParams(new URLSearchParams(params.toString()))).toEqual(request);
   expect(withTrace(params, null).toString()).toBe("select=m1");
   expect(readTraceParams(new URLSearchParams("at=a&conn=J1"))).toBeNull();
+});
+
+it("starts from a wire or a patch connector pin, which needs no board", () => {
+  const request = { start: { at: "", item: "h1/w7" }, through: [] };
+  expect(withTrace(new URLSearchParams("at=a&net=X"), request).toString()).toBe("item=h1%2Fw7");
+  expect(readTraceParams(new URLSearchParams("item=h1/w7"))).toEqual(request);
+  expect(itemName("h1/w7", [])).toBe("H1-W7");
+  expect(itemName("pc1/A 2", [{ id: "pc1", name: "PC1" }] as SystemDocument["patches"])).toBe("PC1 A 2");
 });
 
 it("opens a hop on its part, with its net, at the pinned commit", () => {

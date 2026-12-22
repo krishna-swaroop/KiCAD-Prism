@@ -91,7 +91,7 @@ export function HarnessPanel(props: Wired & {
   const extras = (Object.keys(EXTRA) as (keyof typeof EXTRA)[]).filter((key) => defaults[key] !== undefined || added(key));
   return (
     <>
-      <Head name={<Title label="Harness name" name={own.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />}
+      <Head name={<Title label="Harness name" name={own.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />} kind={designator(id)}
         action={onOpen ? <Button size="sm" variant="outline" onClick={onOpen}><Maximize2 /> Open</Button> : null} onDelete={canEdit ? onDelete : undefined} deleteLabel="Delete harness" />
       {lengths && harness?.bundles.length ? <Section title="Bundles"><BundleLengths harness={harness} bundles={harness.bundles} canEdit={canEdit} onSelect={(b) => onBundle?.(b)} onApply={onApply} /></Section> : null}
       <Section title="Links" action={canEdit ? (

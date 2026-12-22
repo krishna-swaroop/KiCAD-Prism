@@ -9,12 +9,13 @@ export interface TraceRequest {
   through: string[];
 }
 
-const KEYS = ["at", "net", "conn", "pin", "through"] as const;
+const KEYS = ["at", "net", "conn", "pin", "item", "through"] as const;
 
 export function readTraceParams(params: URLSearchParams): TraceRequest | null {
-  const [at, net, conn, pin] = KEYS.map((key) => params.get(key));
-  if (!at) return null;
+  const [at, net, conn, pin, item] = KEYS.map((key) => params.get(key));
   const through = params.getAll("through");
+  if (item) return { start: { at: at ?? "", item }, through };
+  if (!at) return null;
   if (conn && pin) return { start: { at, conn, pin }, through };
   return net ? { start: { at, net }, through } : null;
 }
@@ -24,12 +25,20 @@ export function withTrace(params: URLSearchParams, request: TraceRequest | null)
   const next = new URLSearchParams(params);
   for (const key of KEYS) next.delete(key);
   if (!request) return next;
-  for (const key of ["at", "net", "conn", "pin"] as const) {
+  for (const key of ["at", "net", "conn", "pin", "item"] as const) {
     const value = request.start[key];
     if (value) next.set(key, value);
   }
   for (const id of request.through) next.append("through", id);
   return next;
+}
+
+/** What is written on the wire or patch connector pin a trace starts from: `H1-W7`, `PC1 12`. */
+export function itemName(item: string, patches: SystemDocument["patches"]): string {
+  const at = item.indexOf("/");
+  const [own, rest] = [item.slice(0, at), item.slice(at + 1)];
+  const patch = patches?.find((p) => p.id === own);
+  return patch ? `${patch.name} ${rest}` : `${own}-${rest}`.toUpperCase();
 }
 
 /** What a trace lights on the sheet. */

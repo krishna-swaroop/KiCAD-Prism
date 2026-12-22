@@ -599,7 +599,7 @@ model SystemRevisionOperation {
 
 /** Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored. */
 model SystemTraceStart {
-  /** The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port. */
+  /** The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself. */
   at: string;
 
   /** The board's net; null when a pin is given. */
@@ -610,6 +610,9 @@ model SystemTraceStart {
 
   /** The pin number; null when a net is given. */
   pin?: string | null;
+
+  /** A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise. */
+  item?: string | null;
 }
 
 /** Follow a net from board to board. */
@@ -647,7 +650,7 @@ model SystemNetsOperation {
   /** The keys are `systemId@revision`, as a trace's. */
   packages: Record<string>;
 
-  /** Part of a net or pin name, or a connector and pin, such as `J4 12`. */
+  /** Part of a net or pin name, a connector and pin such as `J4 12`, or a whole wire number such as `H1-W7`. */
   query: string;
 
   /** At most this many nets. */
@@ -2169,7 +2172,7 @@ model SystemTraceConnection {
   /** The harnesses crossed, in order; empty for a mate, or a link in no harness. */
   harnesses: SystemTraceHarness[];
 
-  /** The names of the patch connectors gone through, in order. */
+  /** The patch connector pins gone through, as `PC1 12`, in order. */
   patches: string[];
 }
 
@@ -2418,7 +2421,7 @@ model SystemNetHit {
   /** The net or pin that matched, in words. */
   label: string;
 
-  /** The names of the packages it is in, then the board it matched on. Order: outermost first. */
+  /** The names of the packages it is in, then the board it matched on, or the wire's harness. Order: outermost first. */
   board: string[];
 
   /** The net's other names, in segment order. */

@@ -4905,7 +4905,7 @@ pub struct SystemNetCounts {
 ///  ],
 ///  "properties": {
 ///    "board": {
-///      "description": "The names of the packages it is in, then the board it matched on. Order: outermost first.",
+///      "description": "The names of the packages it is in, then the board it matched on, or the wire's harness. Order: outermost first.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
@@ -4950,7 +4950,7 @@ pub struct SystemNetHit {
     pub start: SystemTraceStart,
     ///The net or pin that matched, in words.
     pub label: ::std::string::String,
-    ///The names of the packages it is in, then the board it matched on. Order: outermost first.
+    ///The names of the packages it is in, then the board it matched on, or the wire's harness. Order: outermost first.
     pub board: ::std::vec::Vec<::std::string::String>,
     ///The net's other names, in segment order.
     pub names: ::std::vec::Vec<::std::string::String>,
@@ -7265,7 +7265,7 @@ pub struct SystemTrace {
 ///      "type": "string"
 ///    },
 ///    "patches": {
-///      "description": "The names of the patch connectors gone through, in order.",
+///      "description": "The patch connector pins gone through, as `PC1 12`, in order.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
@@ -7291,7 +7291,7 @@ pub struct SystemTraceConnection {
     pub path: ::std::string::String,
     ///The harnesses crossed, in order; empty for a mate, or a link in no harness.
     pub harnesses: ::std::vec::Vec<SystemTraceHarness>,
-    ///The names of the patch connectors gone through, in order.
+    ///The patch connector pins gone through, as `PC1 12`, in order.
     pub patches: ::std::vec::Vec<::std::string::String>,
 }
 ///The pin a connector pin meets.
@@ -8007,11 +8007,22 @@ pub struct SystemTraceSeries {
 ///  ],
 ///  "properties": {
 ///    "at": {
-///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.",
+///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself.",
 ///      "type": "string"
 ///    },
 ///    "conn": {
 ///      "description": "The connector's or part's reference; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "item": {
+///      "description": "A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -8051,7 +8062,7 @@ pub struct SystemTraceSeries {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemTraceStart {
-    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.
+    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself.
     pub at: ::std::string::String,
     ///The board's net; null when a pin is given.
     #[serde(
@@ -8074,6 +8085,13 @@ pub struct SystemTraceStart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub pin: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub item: ::std::option::Option<::std::option::Option<::std::string::String>>,
 }
 ///Where and why a trace ends.
 ///

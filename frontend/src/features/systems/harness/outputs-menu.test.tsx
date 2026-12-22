@@ -51,3 +51,13 @@ it("prints a revision whatever the draft still lacks", async () => {
   fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: "A3 sheets" }));
   await vi.waitFor(() => expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/formboard.pdf?revision=3&paper=a3"));
 });
+
+it("prints labels for what is ticked", async () => {
+  vi.mocked(fetchChecked).mockReset().mockResolvedValue(new Response("x"));
+  open({ edited: true });
+  fireEvent.click(within(screen.getByRole("group", { name: "Draft" })).getByRole("menuitem", { name: "Labels" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Connectors" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wires, both ends" }));
+  fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+  await vi.waitFor(() => expect(vi.mocked(fetchChecked).mock.calls[0]?.[0]).toBe("/api/systems/sys_1/harnesses/h1/labels.pdf?label=bundles&label=wires&label_size=small"));
+});

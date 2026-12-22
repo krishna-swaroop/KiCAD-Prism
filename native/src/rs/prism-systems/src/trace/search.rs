@@ -1,6 +1,6 @@
-//! Finding a net by any name it goes by, or by a pin on it.
+//! Finding a net by any name it goes by, by a pin on it, or by a wire that carries it.
 
-use super::graph::{Graph, Level};
+use super::graph::{Graph, ItemOn, Level};
 use super::{Start, graph};
 use crate::document::Document;
 use crate::sources::Sources;
@@ -15,7 +15,7 @@ pub struct Hit {
     pub start: Start,
     /// What matched, in words: the net's name, or the pin's.
     pub label: String,
-    /// The board it matched on, after the packages it is in.
+    /// The board it matched on, or the wire's harness, after the packages it is in.
     pub board: Vec<String>,
     /// Every other name the net goes by.
     pub names: Vec<String>,
@@ -87,6 +87,7 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
             net: s.net.clone(),
             conn: Some(part.reference.clone()),
             pin: Some(pin.number.clone()),
+            item: None,
         };
         let place = words(&format!("{} {}", part.reference, pin.number));
         let full = format!("{} {place}", words(&unit.name));
@@ -105,7 +106,18 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
     best
 }
 
-/// The system's nets whose name on any board, or whose pin, matches `query`: best match first,
+/// Whether a wire or patch connector pin is what was asked for. Only its whole number counts:
+/// `W1` is not `W12`.
+fn is_called(on: &ItemOn, query: &str, asked: &str) -> bool {
+    let item = &on.item;
+    words(&item.label) == asked
+        || item
+            .also
+            .iter()
+            .any(|name| casefold(name) == query || words(name) == asked)
+}
+
+/// The system's nets whose name on any board, or whose pin or wire, matches `query`: best match first,
 /// then the ones on most boards. Nets that share a name but no connection are apart.
 pub fn search(
     document: &Document,
@@ -114,7 +126,7 @@ pub fn search(
     query: &str,
     limit: usize,
 ) -> Found {
-    let graph = graph(document, sources, packages, &HashSet::new());
+    let graph = graph(document, sources, packages, &HashSet::new(), true);
     let status = if graph.pending { "pending" } else { "ready" };
     let folded = casefold(query.trim());
     let mut hits: Vec<(u8, Hit)> = Vec::new();
@@ -131,11 +143,35 @@ pub fn search(
                 best.insert(*net, (segment, found));
             }
         }
+        let named: Vec<&ItemOn> = graph
+            .items
+            .iter()
+            .filter(|i| is_called(i, &folded, &asked))
+            .collect();
+        let segment_of = |i: &ItemOn| graph.units[i.at.0].pins[i.at.1].segment;
+        let wanted: HashSet<usize> = named.iter().map(|i| net_of[segment_of(i)]).collect();
         let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
         for (segment, net) in net_of.iter().enumerate() {
-            if best.contains_key(net) {
+            if best.contains_key(net) || wanted.contains(net) {
                 members.entry(*net).or_default().push(segment);
             }
+        }
+        for on in named {
+            let start = Start {
+                at: on.path.clone(),
+                item: Some(on.item.id.clone()),
+                ..Start::default()
+            };
+            let found = Match {
+                rank: 0,
+                label: on.item.label.clone(),
+                start,
+            };
+            let segment = segment_of(on);
+            let mut hit = hit(&graph, segment, found, &members[&net_of[segment]]);
+            let within = on.within.iter().map(|w| w.name.clone());
+            hit.board = within.chain(on.item.harness.clone()).collect();
+            hits.push((0, hit));
         }
         for (net, (segment, found)) in best {
             hits.push((found.rank, hit(&graph, segment, found, &members[&net])));
@@ -147,6 +183,7 @@ pub fn search(
             .then_with(|| natural(&a.label, &b.label))
             .then_with(|| a.start.at.cmp(&b.start.at))
             .then_with(|| a.start.net.cmp(&b.start.net))
+            .then_with(|| a.start.item.cmp(&b.start.item))
     });
     let total = hits.len();
     Found {

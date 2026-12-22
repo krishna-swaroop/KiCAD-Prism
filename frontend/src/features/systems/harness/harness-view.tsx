@@ -18,7 +18,7 @@ import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
-import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
+import { COVERINGS, NODE_NAMES, deleteOps, designator, groupOps, insertOps, items, setItems } from "./model";
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
@@ -148,11 +148,11 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold"><span className="max-w-48 truncate">{harness.name}</span><ChevronDown /></Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold"><span className="font-mono font-normal text-muted-foreground">{designator(harness.id)}</span><span className="max-w-48 truncate">{harness.name}</span><ChevronDown /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             <DropdownMenuItem onSelect={onAll}>All harnesses</DropdownMenuItem>
             <DropdownMenuSeparator />
-            {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}>{h.name}</DropdownMenuItem>)}
+            {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}><span className="font-mono text-muted-foreground">{designator(h.id)}</span> {h.name}</DropdownMenuItem>)}
           </DropdownMenuContent>
         </DropdownMenu>
         {canEdit ? <Button size="sm" variant="outline" className="mr-2" onClick={onNew}><Plus /> New harness</Button> : null}

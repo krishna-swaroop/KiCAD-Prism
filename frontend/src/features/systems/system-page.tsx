@@ -271,7 +271,7 @@ export function SystemPage({ user }: { user: User | null }) {
           </StudioTabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-1.5">
-          <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> Find net</Button>
+          <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> Find</Button>
           {view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
           {failure ? (
             <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
@@ -348,7 +348,7 @@ export function SystemPage({ user }: { user: User | null }) {
           className="bg-card">
           <div className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
-              <TracePanel request={request} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
+              <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : harness ? (
               <HarnessRail document={document} view={view} model={model!} pins={pins} harness={harness} missing={missing} cad={cad} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
@@ -373,7 +373,8 @@ export function SystemPage({ user }: { user: User | null }) {
         </ResizablePanel>
       </div>
       <AddPalette open={adding} onOpenChange={setAdding} systemId={systemId} onPick={(item) => { setTool("select"); setPlacing(item); }} />
-      <NetPalette open={finding} onOpenChange={setFinding} systemId={systemId} etag={record.etag} onPick={(start) => follow({ start, through: [] })} />
+      <NetPalette open={finding} onOpenChange={setFinding} systemId={systemId} etag={record.etag} document={document} view={view}
+        onPick={(start) => follow({ start, through: [] })} onShow={(id) => { if (request) follow(null); show(id); }} />
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
       {creating ? <NewHarnessDialog document={document} occurrences={view.occurrences} onOpenChange={setCreating} onCreate={createHarness} /> : null}

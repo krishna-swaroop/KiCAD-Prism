@@ -638,7 +638,7 @@ fn a_patch_connector_shows_its_pinout_and_joins_its_halves() {
         .as_ref()
         .unwrap();
     assert_eq!(crossed.id, "l1");
-    assert_eq!(crossed.patches, ["PC1"]);
+    assert_eq!(crossed.patches, ["PC1 1"]);
     let names: Vec<_> = crossed
         .harnesses
         .iter()

@@ -22,7 +22,7 @@ use graph::Graph;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-/// Where a trace starts: a net of the board at `at`, or a pin of a connector or part there.
+/// Where a trace starts: a net of the board at `at`, a pin of a connector or part there, or a wire.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Start {
     /// The board's occurrence ids from the system down, joined by `/`.
@@ -33,6 +33,10 @@ pub struct Start {
     pub conn: Option<String>,
     #[serde(default)]
     pub pin: Option<String>,
+    /// A wire or patch connector pin instead, as `harness/wire` or `patch/pin`; `at` is then the
+    /// package it is in, empty for the system itself.
+    #[serde(default)]
+    pub item: Option<String>,
 }
 
 /// The pin on the other side of a connection.
@@ -162,10 +166,11 @@ fn graph(
     sources: &Sources,
     packages: &BTreeMap<String, Level>,
     through: &HashSet<&str>,
+    items: bool,
 ) -> Graph {
     let interfaces = sources::interfaces(document, sources);
     let view = derive(document, &interfaces, &sources.catalog, &BTreeMap::new());
-    Graph::new(&Level::from(&view), sources, packages, through)
+    Graph::new(&Level::from(&view), sources, packages, through, items)
 }
 
 /// Trace from `start`, going on through the series parts in `through` (their [`Series::id`]).
@@ -178,8 +183,13 @@ pub fn trace(
     through: &[String],
 ) -> Option<Trace> {
     let through: HashSet<&str> = through.iter().map(String::as_str).collect();
-    let graph = graph(document, sources, packages, &through);
+    let graph = graph(document, sources, packages, &through, start.item.is_some());
     let first = match (&start.conn, &start.pin, &start.net) {
+        _ if start.item.is_some() => graph
+            .items
+            .iter()
+            .find(|i| i.path == start.at && Some(&i.item.id) == start.item.as_ref())
+            .map(|i| graph.units[i.at.0].pins[i.at.1].segment),
         (Some(conn), Some(pin), _) => graph.segment_of_pin(&start.at, conn, pin),
         (_, _, Some(net)) => graph.segment_of_net(&start.at, net),
         _ => None,

@@ -117,13 +117,13 @@ def _parts(client: Any, args: argparse.Namespace) -> int:
 
 def _nets(client: Any, args: argparse.Namespace) -> int:
     found = client.search_system_nets(args.system, q=args.query, limit=args.limit)
-    return _show(args, found, ["NET", "BOARD", "AT", "ALSO", "BOARDS", "PINS"], [
-        [n["label"], " / ".join(n["board"]), n["start"]["at"], ", ".join(n["names"]), n["boards"], n["pins"]]
+    return _show(args, found, ["NET", "BOARD", "AT", "ITEM", "ALSO", "BOARDS", "PINS"], [
+        [n["label"], " / ".join(n["board"]), n["start"]["at"], n["start"].get("item") or "", ", ".join(n["names"]), n["boards"], n["pins"]]
         for n in found["nets"]])
 
 
 def _trace(client: Any, args: argparse.Namespace) -> int:
-    trace = client.trace_system_net(args.system, at=args.at, net=args.net, conn=args.conn, pin=args.pin,
+    trace = client.trace_system_net(args.system, at=args.at, net=args.net, conn=args.conn, pin=args.pin, item=args.item,
                                     through=args.through or None)
     if trace["status"] != "ready":
         print("A board is still being prepared; this may be incomplete", file=sys.stderr)
@@ -314,7 +314,8 @@ def _carried(link: dict[str, Any]) -> str:
 
 
 def _output(client: Any, args: argparse.Namespace) -> int:
-    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper)
+    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper,
+                                     label=args.label, label_size=args.label_size)
     return _save(body, args.output, f"{args.harness}-{args.file}")
 
 
@@ -602,10 +603,11 @@ def register(commands: Any) -> None:
     view.add_argument("--severity", choices=("error", "warning", "info"), help="findings this severe or worse")
     add("parts", "List a placed board's parts", _parts).add_argument("occurrence")
     nets = add("nets", "Find nets by a name on any board, or by a pin", _nets)
-    nets.add_argument("query", help="part of a net or pin name, or a connector and pin such as 'J4 12'")
+    nets.add_argument("query", help="part of a net or pin name, a connector and pin such as 'J4 12', or a wire such as H1-W7")
     nets.add_argument("--limit", type=int, default=50, metavar="N")
     trace = add("trace", "Follow a net from board to board", _trace)
-    trace.add_argument("at", help="the board's occurrence id; inside a package, the path to it (pkg/board)")
+    trace.add_argument("at", nargs="?", default="", help="the board's occurrence id; inside a package, the path to it (pkg/board)")
+    trace.add_argument("--item", metavar="ID", help="a wire (h1/w7) or patch connector pin (pc1/12), instead of a net or pin")
     trace.add_argument("--net", help="the board's net")
     trace.add_argument("--conn", help="with --pin: a connector or part, instead of --net")
     trace.add_argument("--pin")
@@ -631,11 +633,13 @@ def register(commands: Any) -> None:
     revisions = add("revisions", "List a system's revisions, or read one", _revisions)
     revisions.add_argument("number", nargs="?", type=int)
     add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
-    output = add("output", "Download a harness's drawing, 1:1 formboard, wire list, connector tables, BOM or mating list", _output)
+    output = add("output", "Download a harness's drawing, 1:1 formboard, labels, wire list, connector tables, BOM or mating list", _output)
     output.add_argument("harness")
-    output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"))
+    output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
+    output.add_argument("--label", action="append", choices=("connectors", "bundles", "wires"), help="what to print labels for; repeatable")
+    output.add_argument("--label-size", choices=("small", "large"), help="the A4 label sheet: 65 (small) or 21 to a sheet")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     bom = add("bom", "Download the BOM of all a system's harnesses", _bom)
     bom.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")

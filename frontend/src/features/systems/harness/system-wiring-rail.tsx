@@ -63,7 +63,7 @@ function FreePanel(props: RailProps) {
       {document.harnesses?.length ? (
         <Section title="Harnesses">
           {document.harnesses.map((h) => (
-            <Item key={h.id} onClick={() => onSelect([h.id])} detail={<State>{harnessState(view.harnesses.find((x) => x.id === h.id), model.runs.filter((r) => r.harness === h.id))}</State>}><span className="font-medium">{h.name}</span></Item>
+            <Item key={h.id} code={h.id.toUpperCase()} onClick={() => onSelect([h.id])} detail={<State>{harnessState(view.harnesses.find((x) => x.id === h.id), model.runs.filter((r) => r.harness === h.id))}</State>}><span className="font-medium">{h.name}</span></Item>
           ))}
         </Section>
       ) : null}

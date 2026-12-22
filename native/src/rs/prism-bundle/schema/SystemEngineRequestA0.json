@@ -269,7 +269,7 @@
                 },
                 "query": {
                     "type": "string",
-                    "description": "Part of a net or pin name, or a connector and pin, such as `J4 12`."
+                    "description": "Part of a net or pin name, a connector and pin such as `J4 12`, or a whole wire number such as `H1-W7`."
                 },
                 "limit": {
                     "type": "integer",
@@ -450,7 +450,7 @@
             "properties": {
                 "at": {
                     "type": "string",
-                    "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port."
+                    "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port, or for an `item`; empty for an `item` of the system itself."
                 },
                 "net": {
                     "anyOf": [
@@ -484,6 +484,17 @@
                         }
                     ],
                     "description": "The pin number; null when a net is given."
+                },
+                "item": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "A wire or patch connector pin instead of a net or pin, as `h1/w7` or `pc1/12`; null otherwise."
                 }
             },
             "required": [

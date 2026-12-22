@@ -5,8 +5,8 @@ import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-import { connectionName, connectorKey, type SystemTrace, type TracePin, type TraceSegment, type TraceStop } from "./api";
-import { boardUrl, traceTree, type TraceRequest } from "./trace";
+import { connectionName, connectorKey, type SystemDocument, type SystemTrace, type TracePin, type TraceSegment, type TraceStop } from "./api";
+import { boardUrl, itemName, traceTree, type TraceRequest } from "./trace";
 
 const SHOWN = 6;
 
@@ -45,6 +45,8 @@ function Few<T>({ items, children }: { items: T[]; children: (item: T) => React.
   );
 }
 
+const few = (all: string[]) => (all.length > SHOWN ? [...all.slice(0, SHOWN), `+${all.length - SHOWN}`] : all);
+
 function SegmentView({ segment, depth, request, onSelect, onTrace }: {
   segment: TraceSegment; depth: number; request: TraceRequest; onSelect: (id: string) => void; onTrace: (request: TraceRequest) => void;
 }) {
@@ -53,10 +55,10 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
   const outer = from?.connection?.path === "";
   const landing = from ? `${from.b.conn}.${from.b.number}` : undefined;
   const carried = [
-    ...(from?.connection?.patches ?? []),
+    ...few(from?.connection?.patches ?? []),
     ...(from?.connection?.harnesses ?? []).map((h) => {
-      const crossed = [...h.wires, ...h.parts];
-      return `${h.name} ${crossed.slice(0, SHOWN).join(", ")}${crossed.length > SHOWN ? ` +${crossed.length - SHOWN}` : ""}`.trim();
+      const crossed = [...h.wires.map((w) => `${h.id.toUpperCase()}-${w}`), ...h.parts];
+      return `${h.name} ${few(crossed).join(", ")}`.trim();
     }),
   ].join(" · ") || null;
   const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
@@ -131,8 +133,8 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
 }
 
 /** A net's way through the system: each board it reaches, how it got there and where it stops. */
-export function TracePanel({ request, trace, error, onSelect, onTrace, onClose }: {
-  request: TraceRequest;
+export function TracePanel({ request, patches, trace, error, onSelect, onTrace, onClose }: {
+  request: TraceRequest; patches?: SystemDocument["patches"];
   trace: SystemTrace | undefined;
   error: string | null;
   /** Selects a block, connector or connection and brings it into view. */
@@ -141,6 +143,7 @@ export function TracePanel({ request, trace, error, onSelect, onTrace, onClose }
   onClose: () => void;
 }) {
   const { start } = request;
+  const item = start.item ? itemName(start.item, start.at ? undefined : patches) : null;
   const names = trace?.names ?? [];
   const boards = new Set(trace?.segments.map((s) => s.at)).size;
   const pins = trace?.segments.reduce((n, s) => n + s.pins.length, 0) ?? 0;
@@ -149,8 +152,9 @@ export function TracePanel({ request, trace, error, onSelect, onTrace, onClose }
       <header className="sticky top-0 z-10 flex items-start gap-2 border-b bg-card px-3 py-2">
         <div className="min-w-0 flex-1">
           <h2 className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">
-            {names[0] ?? start.net ?? `${start.conn}.${start.pin}`}
+            {names[0] ?? start.net ?? item ?? `${start.conn}.${start.pin}`}
           </h2>
+          {item && names.length ? <div className="font-mono text-xs [overflow-wrap:anywhere]">{item}</div> : null}
           {names.length > 1 ? <div className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{names.slice(1).join(", ")}</div> : null}
           {trace ? (
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

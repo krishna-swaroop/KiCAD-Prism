@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 
 import type { Op, SystemBomLine, SystemDocument, ViewHarness } from "../api";
 import { WIDE, harnessTab, type HarnessTab } from "./harness-view";
+import { designator } from "./model";
 import { OutputsMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable } from "./parts-table";
 import type { LinkPins } from "./route";
@@ -42,7 +43,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold">All harnesses<ChevronDown /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">{harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}>{h.name}</DropdownMenuItem>)}</DropdownMenuContent>
+          <DropdownMenuContent align="start">{harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}><span className="font-mono text-muted-foreground">{designator(h.id)}</span> {h.name}</DropdownMenuItem>)}</DropdownMenuContent>
         </DropdownMenu>
         {canEdit ? <Button size="sm" variant="outline" className="mr-2" onClick={onNew}><Plus /> New harness</Button> : null}
         <Tabs value={tab} onValueChange={(v) => onTab(harnessTab(v))}>
