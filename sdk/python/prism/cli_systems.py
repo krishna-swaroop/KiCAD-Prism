@@ -260,8 +260,10 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                 if time.monotonic() - sent >= 3 or not sent:
                     found = client.put_harness_cad(args.system, args.harness, body=body)
                     sent = time.monotonic()
-                    count = {s: sum(b["state"] == s for b in found["bundles"]) for s in ("same", "changed", "missing")}
-                    say(f"{design['name']}: {count['same']} bundles agree, {count['changed']} differ, {count['missing']} have no route")
+                    named = {s: [b["bundle"].upper() for b in found["bundles"] if b["state"] == s]
+                             for s in ("same", "changed", "missing", "broken", "ambiguous")}
+                    say(f"{design['name']}: {len(named['same'])} agree, {len(named['changed'])} differ, {len(named['missing'])} have no route"
+                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "routed twice")) if named[s]))
             except SolidCraftError as failure:
                 if args.once:
                     raise SystemExit(str(failure)) from failure

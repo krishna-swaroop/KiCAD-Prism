@@ -11,6 +11,7 @@ import type { HarnessCad, Op, SystemDocument, ViewHarness } from "../api";
 import { fitHarness } from "../use-system";
 import { useSvgViewport } from "../use-svg-viewport";
 import { preview } from "../working-copy";
+import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
 import { landing, planned, type Plan, type Spot } from "./layout-edit";
 import { facings, places, unrouted, type Place } from "./layout-model";
@@ -295,14 +296,16 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
             const clear = width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0);
             // A short run says less, so that its label keeps clear of what is at its ends.
             const own = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
-            const routed = cad?.bundles.find((c) => c.bundle === b.id && c.state === "changed")?.lengthMm ?? null;
-            const length = routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
+            const inCad = cad?.bundles.find((c) => c.bundle === b.id);
+            const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
+            const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
+            const length = problem ? `${own} · ${problem}` : routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
             const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
             const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
             return (
               <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : b.lengthMm === undefined ? "fill-warning" : "fill-foreground")}>{length}</tspan>
+                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || b.lengthMm === undefined ? "fill-warning" : "fill-foreground")}>{length}</tspan>
                 <tspan className="fill-muted-foreground">{rest}</tspan>
               </text>
             );
